@@ -483,7 +483,7 @@ fn read_row(bytes: &[u8], view: &mut View<'_>) -> Option<DesignCapturedPosition>
     };
     view.seek(read.end)?;
     let matrix = match view.u8()? {
-        0 => Some(Located::read(&mut view, |view| {
+        0 => Some(Located::read(view, |view| {
             let mut values = [FiniteReal::ZERO; 16];
             for value in &mut values {
                 *value = FiniteReal::new(view.f64_le()?)?;

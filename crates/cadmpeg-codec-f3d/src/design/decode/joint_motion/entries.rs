@@ -2,7 +2,7 @@
 //! The parents and freedom entries of a registered motion record, read by its
 //! member grammar.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::text::NonBlankString;
 
 use super::{FreedomEntry, JOINT_TYPE_GUID};
