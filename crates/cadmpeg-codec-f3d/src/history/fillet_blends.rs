@@ -624,7 +624,7 @@ pub(super) fn bind_fillet_groups(
                     }
                     Some(Found::Overlapping) => {}
                     Some(Found::Covering { shared }) => {
-                        inferred.push(covering_edge_note(&at, shared))
+                        inferred.push(covering_edge_note(&at, shared));
                     }
                     Some(Found::Shared | Found::Inferred { .. }) | None => {}
                 }

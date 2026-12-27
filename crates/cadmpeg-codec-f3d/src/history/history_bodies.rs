@@ -362,7 +362,10 @@ fn read_kinds(
                 let record_count = archive.revision_count();
                 record_history_body_result(
                     (position, want, record_count, versions.len()),
-                    (&mut kinds, &mut archives, work, losses),
+                    &mut kinds,
+                    &mut archives,
+                    work,
+                    losses,
                     || {
                         let lease = pooled.lease()?;
                         read_kind_from_lease(
@@ -389,7 +392,10 @@ fn read_kinds(
                 let record_count = cached.archive.0.len();
                 record_history_body_result(
                     (position, want, record_count, versions.len()),
-                    (&mut kinds, &mut archives, work, losses),
+                    &mut kinds,
+                    &mut archives,
+                    work,
+                    losses,
                     || {
                         read_kind_from_legacy(
                             ctx,
@@ -580,12 +586,10 @@ fn decode_kind_table(
 
 fn record_history_body_result(
     (position, want, record_count, version_count): (usize, &Want, usize, usize),
-    (kinds, archives, work, losses): (
-        &mut Vec<(usize, BodyKind)>,
-        &mut FastSet<usize>,
-        &WorkBudget,
-        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ),
+    kinds: &mut Vec<(usize, BodyKind)>,
+    archives: &mut FastSet<usize>,
+    work: &WorkBudget,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     read_kind: impl FnOnce() -> Result<Result<BodyKind, Unbuilt>, CodecError>,
 ) -> Result<(), CodecError> {
     if kinds.len() >= MAX_HISTORY_BODIES

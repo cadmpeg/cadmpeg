@@ -923,11 +923,13 @@ fn choose_source(findings: Vec<Finding<SourceHit>>, entering: Option<usize>) -> 
     }
 }
 
+type PointRecord = (Option<u32>, cadmpeg_ir::math::Point2);
+
 struct ResultRecords<'a> {
     placements: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     foot_origin: &'a BTreeSet<String>,
     linear_tolerance: f64,
-    points: HashMap<(&'a str, u32), Option<(Option<u32>, cadmpeg_ir::math::Point2)>>,
+    points: HashMap<(&'a str, u32), Option<PointRecord>>,
     curves: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
 }
 
@@ -1908,6 +1910,7 @@ pub(crate) struct SketchDerivationCaches<'a> {
     live_vertices: SnapshotCache<'a, AsmHistoricalTopology, FamilySlots<'a>>,
 }
 
+#[derive(Clone, Copy)]
 enum ResultPickKind {
     Face,
     Edge,

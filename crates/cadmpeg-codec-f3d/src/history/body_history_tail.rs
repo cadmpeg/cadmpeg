@@ -1006,7 +1006,7 @@ fn precompute_touch_cache<'h>(
         |range| {
             transitions
                 .get(range.start)
-                .map(|&(first_pos, _, _)| first_pos.checked_sub(1).unwrap_or(0))
+                .and_then(|&(first_pos, _, _)| first_pos.checked_sub(1))
         },
         |range| {
             let local = WorkBudget::drawing_from(pool, limit);
