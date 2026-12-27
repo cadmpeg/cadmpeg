@@ -112,6 +112,11 @@ const MAX_COORDINATE_MM: f64 = 1.0e9;
 // resource-cap: MAX_POSITIONS = 2
 pub const MAX_POSITIONS: usize = 15_000_000;
 
+/// Most triangles of a mesh whose curved faces are searched. A larger one is
+/// often a scan and keeps its plane faces.
+// resource-cap: MAX_RECOGNIZED_TRIANGLES = 200000
+const MAX_RECOGNIZED_TRIANGLES: usize = 200_000;
+
 const PLANE_DISTANCE_TOLERANCE_MM: f64 = 0.001;
 
 const PLANE_ANGLE_TOLERANCE_RAD: f64 = 2.0e-3;
@@ -616,11 +621,12 @@ fn finish_mesh(
     }
     let mut merged = None;
     let mut pinned = Vec::new();
-    if options.recognize_curved && mesh.groups.is_empty() {
+    if options.recognize_curved
+        && mesh.groups.is_empty()
+        && mesh.tris.len() <= MAX_RECOGNIZED_TRIANGLES
+    {
         let mut curved = curved::Curved::new(&mesh, &adjacency.twin, &regions)?;
-        let s = std::time::Instant::now();
         pinned = curved.apply(&mut regions)?;
-        eprintln!("DBG apply {:?} regions {}", s.elapsed(), regions.list.len());
         merged = Some(curved);
     }
     let mut run_set = loop {
@@ -644,13 +650,11 @@ fn finish_mesh(
         };
         let mut refused = run_set.fit_curves(&mesh, &adjacency.twin, &regions)?;
         eprintln!(
-            "DBG fit refused {} of {} regions",
             refused.len(),
             regions.list.iter().filter(|r| r.shape.is_some()).count()
         );
         if refused.is_empty() && merged.is_some() {
             refused = clash::clashing(&run_set, &mesh, &regions, &adjacency.twin)?;
-            eprintln!("DBG clash {}", refused.len());
         }
         let Some(curved) = merged.as_ref().filter(|_| !refused.is_empty()) else {
             break run_set;

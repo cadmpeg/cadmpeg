@@ -115,7 +115,6 @@ fn clash(pieces: &mut [Piece], rings: &[Vec<u32>], normal: V3) -> bool {
                     return false;
                 }
                 let near = !meet && close(a, b);
-                if near || crosses(a, b, normal) { eprintln!("DBG hit near {near} meet {meet} count {count} ring {} {} place {} {} a {:.4?}-{:.4?} b {:.4?}-{:.4?}", a.ring,b.ring,a.place,b.place,a.from,a.to,b.from,b.to); }
                 near || crosses(a, b, normal) && (meet || height(a, b, normal) < CLEARANCE_MM)
             })
     })
@@ -179,14 +178,6 @@ pub(super) fn clashing(
             .normal(pieces.first().map_or(region.origin, |piece| piece.from))
             .unwrap_or(region.normal);
         if clash(&mut pieces, rings, normal) {
-            for ring in rings {
-                for &r in ring {
-                    let run = &run_set.runs[r as usize];
-                    let p = &run_set.runs[run.partner as usize];
-                    let other = twin[run.along_curved.first().copied().unwrap_or(0) as usize];
-                    eprintln!("DBG run {r} partner {} {:.4?} -> {:.4?} n{} curve {:.4?} | partner curve {:.4?} | beside {:.3?}", run.partner, mesh.pos[run.start as usize], mesh.pos[run.end as usize], run.along_curved.len(), run.curve, p.curve, regions.list[regions.region_of[other as usize/3] as usize].carrier());
-                }
-            }
             beside.push(to_u32(index)?);
             for side in beside {
                 if regions.curved(side) {

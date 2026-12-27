@@ -69,7 +69,7 @@ const LARGE_PATCH: usize = 8;
 /// Most vertices that a fit reads.
 const FIT_SAMPLES: usize = 150;
 
-const GROWTH_ROUNDS: usize = 6;
+const GROWTH_ROUNDS: usize = 4;
 
 const NEIGHBOUR_PAIRS: usize = 6;
 
@@ -97,23 +97,6 @@ struct Patch {
     members: BTreeSet<usize>,
 }
 
-pub(super) static CNT: [std::sync::atomic::AtomicU64; 12] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 12];
-pub(super) struct Tick(usize, std::time::Instant);
-impl Tick {
-    pub(super) fn new(k: usize) -> Self {
-        CNT[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self(k, std::time::Instant::now())
-    }
-}
-impl Drop for Tick {
-    fn drop(&mut self) {
-        CNT[self.0 + 1].fetch_add(
-            self.1.elapsed().as_micros() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-    }
-}
 impl Patch {
     /// The order of patches for one facet. An exact shape is better than a
     /// larger one that is only near.
@@ -297,7 +280,6 @@ impl<'a> Curved<'a> {
     /// Whether the vertices of `members` lie on `shape` much more closely than
     /// their triangles.
     fn tight(&self, shape: &Shape, members: &BTreeSet<usize>, points: &[V3]) -> bool {
-        let _t = Tick::new(10);
         let mut sags: Vec<f64> = members
             .iter()
             .map(|&facet| shape.distance(self.facets[facet].middle).abs())
@@ -378,7 +360,6 @@ impl<'a> Curved<'a> {
         allowed: f64,
         members: &mut BTreeSet<usize>,
     ) -> Option<Patch> {
-        let _t = Tick::new(0);
         let side = self.side(&shape, start)?;
         let mut shape = shape;
         for _ in 0..GROWTH_ROUNDS {
@@ -402,13 +383,13 @@ impl<'a> Curved<'a> {
                 return None;
             }
             *members = found;
+            if members.len() >= LARGE_PATCH && !self.follows(&shape, members) {
+                return None;
+            }
             let points = self.points(members.iter());
             let stride = points.len().div_ceil(FIT_SAMPLES);
             let samples: Vec<V3> = points.into_iter().step_by(stride.max(1)).collect();
-            {
-                let _s = Tick::new(8);
-                shape = shape.refined(&samples);
-            }
+            shape = shape.refined(&samples);
         }
         if members.len() < MIN_PATCH {
             return None;
@@ -470,9 +451,7 @@ impl<'a> Curved<'a> {
                     .into_iter()
                     .flatten()
                 {
-                    let _s = Tick::new(6);
                     let shape = guess.refined(&points);
-                    drop(_s);
                     if !self.tight(&shape, &seed, &points) {
                         continue;
                     }
@@ -496,7 +475,6 @@ impl<'a> Curved<'a> {
 
     /// The largest patch around `middle` that turns about one of `axes`.
     fn turned(&self, middle: usize, axes: &[(V3, V3)]) -> Option<Patch> {
-        let _t = Tick::new(4);
         let free: Vec<usize> = self.facets[middle]
             .smooth
             .iter()
@@ -546,17 +524,11 @@ impl<'a> Curved<'a> {
         for &facet in &patch.members {
             self.taken[facet] = true;
         }
-        eprintln!(
-            "DBG took n{} exact {} {:.3?}",
-            patch.members.len(),
-            patch.exact,
-            patch.shape
-        );
+        eprintln!(patch.members.len(), patch.exact, patch.shape);
         patches.push(patch);
     }
 
     fn patches(&mut self) -> Vec<Patch> {
-        let clock = std::time::Instant::now();
         let mut patches: Vec<Patch> = Vec::new();
         let mut small: Vec<Option<Patch>> = Vec::new();
         small.resize_with(self.facets.len(), || None);
@@ -587,11 +559,7 @@ impl<'a> Curved<'a> {
                     found => small[middle] = found,
                 }
             }
-            eprintln!(
-                "DBG pass {pass} seeds done {:?} patches {}",
-                clock.elapsed(),
-                patches.len()
-            );
+            eprintln!(clock.elapsed(), patches.len());
             loop {
                 let known = patches.len();
                 // The axes, each with the first patch that has it.
@@ -642,11 +610,6 @@ impl<'a> Curved<'a> {
                 }
             }
         }
-        eprintln!(
-            "DBG settle at {:?} reached/us, -, turned/us, seedfit/us, growfit/us, tight/us {:?}",
-            clock.elapsed(),
-            CNT
-        );
         self.settle(patches)
     }
 
