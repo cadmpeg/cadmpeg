@@ -988,3 +988,227 @@ fn a_change_without_a_direction_shows_no_region() {
         );
     }
 }
+
+/// The box of the unread face over all cells, from `heights[0]` to `heights[1]`.
+fn over_all(heights: [f64; 2]) -> [Point3; 2] {
+    [
+        Point3::new(-1.0, -1.0, heights[0]),
+        Point3::new(4.0, 2.0, heights[1]),
+    ]
+}
+
+/// The bodies with and without the blocks `step`. The outer cells hold material
+/// from -1 to `outer`, and `rest` stands in both states. The outer wall of the
+/// last cell is not read and has the box `hidden`.
+fn step_beside(
+    step: &[Block],
+    rest: &[Block],
+    outer: f64,
+    [low, high]: [Point3; 2],
+) -> [AsmHistoricalTopology; 2] {
+    let mut open = vec![
+        block(11, [0.0, 1.0], -1.0, outer),
+        block(13, [2.0, 3.0], -1.0, outer),
+    ];
+    open.extend(rest);
+    let full = [open.as_slice(), step].concat();
+    [full, open].map(|blocks| {
+        let mut topology = unread(&blocks, UNREAD);
+        topology.face_envelopes.push(AsmHistoricalEnvelope {
+            entity: UNREAD,
+            boundary: Vec::new(),
+            low,
+            high,
+        });
+        topology
+    })
+}
+
+/// The step takes or adds the middle cell but for the strip between `strip[0]`
+/// and `strip[1]`, over which no edge of the cell has its middle.
+fn around_a_strip(strip: [f64; 2]) -> [Block; 2] {
+    [
+        block(12, [1.0, strip[0]], 0.0, 5.0),
+        block(16, [strip[1], 2.0], 0.0, 5.0),
+    ]
+}
+
+#[test]
+fn a_strip_that_the_step_leaves_inside_a_region_refuses_it() {
+    let x = [1.2, 1.3];
+    for depth in [1.0, 5.0] {
+        let long = |slot, bottom, top| Block {
+            y: [0.0, depth],
+            ..block(slot, x, bottom, top)
+        };
+        let solid = vec![long(14, -2.0, 12.0)];
+        let open = vec![long(14, -4.0, -2.0), long(15, 12.0, 14.0)];
+        let shown = |rest: &[Block]| {
+            let cut = step_beside(&around_a_strip(x), rest, 5.0, over_all(OFF));
+            let [full, air] = step_beside(&around_a_strip(x), rest, 2.0, over_all(OFF));
+            [
+                picked_from(cut, DesignExtrudeOperation::Cut),
+                picked_from([air, full], DesignExtrudeOperation::Join),
+            ]
+        };
+        assert_eq!(shown(&solid), [None, Some(middle_cell())], "{depth}");
+        assert_eq!(shown(&open), [Some(middle_cell()), None], "{depth}");
+    }
+}
+
+#[test]
+fn an_unread_face_inside_a_region_refuses_it_in_the_reach() {
+    let x = [1.2, 1.4];
+    let cell = [1.0, 2.0];
+    let rest = [block(14, cell, -4.0, -2.0), block(15, cell, 12.0, 14.0)];
+    for (heights, expected) in [([2.4, 2.6], None), ([13.0, 14.0], Some(middle_cell()))] {
+        let hidden = [
+            Point3::new(x[0], 0.0, heights[0]),
+            Point3::new(x[1], 1.0, heights[1]),
+        ];
+        let states = step_beside(&around_a_strip(x), &rest, 5.0, hidden);
+        assert_eq!(
+            picked_from(states, DesignExtrudeOperation::Cut),
+            expected,
+            "{heights:?}"
+        );
+    }
+}
+
+#[test]
+fn a_change_in_a_narrow_part_off_the_picked_region_shows_no_region() {
+    for (x, expected) in [
+        ([0.2, 0.3], None),
+        ([3.2, 3.3], None),
+        ([1.2, 1.3], Some(middle_cell())),
+    ] {
+        let step = [block(12, [1.0, 2.0], 0.0, 5.0), block(16, x, 5.0, 6.0)];
+        let states = step_beside(&step, &[], 5.0, over_all(OFF));
+        assert_eq!(
+            picked_from(states, DesignExtrudeOperation::Cut),
+            expected,
+            "{x:?}"
+        );
+    }
+}
+
+fn cut_by(drafted: bool) -> ExtrudeTravel {
+    let end = TravelEnd::Distance {
+        length: 5.0,
+        drafted,
+    };
+    travel(DesignExtrudeOperation::Cut, TravelSides::One(end))
+}
+
+fn cut_between(
+    states: [AsmHistoricalTopology; 2],
+    travel: &ExtrudeTravel,
+) -> Option<Vec<BTreeSet<String>>> {
+    picked_between(states.map(|topology| (topology, Vec::new())), travel)
+}
+
+const PART: [f64; 2] = [1.8, 2.0];
+
+/// The step takes the middle cell from 0 to 5, but over [`PART`] only the
+/// heights `taken`.
+fn less_over_a_part(
+    taken: &[[f64; 2]],
+    rest: &[Block],
+    hidden: [f64; 2],
+) -> [AsmHistoricalTopology; 2] {
+    let mut step = vec![block(12, [1.0, PART[0]], 0.0, 5.0)];
+    step.extend(
+        (16..)
+            .zip(taken)
+            .map(|(slot, [low, high])| block(slot, PART, *low, *high)),
+    );
+    step_beside(&step, rest, 5.0, over_all(hidden))
+}
+
+#[test]
+fn an_unread_face_beside_the_changed_heights_refuses_its_region() {
+    let through = travel(
+        DesignExtrudeOperation::Cut,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    let bar = [2.4, 2.6];
+    let low = [[0.0, 0.5]];
+    let both = [[0.0, 2.0], [3.0, 5.0]];
+    let shown = Some(middle_cell());
+    for (taken, hidden, travel, expected) in [
+        (&low[..], bar, &through, None),
+        (&low[..], bar, &cut_by(false), None),
+        (&low[..], bar, &cut_by(true), shown.clone()),
+        (&low[..], OFF, &through, shown.clone()),
+        (&both[..], bar, &cut_by(true), None),
+        (&both[..], OFF, &cut_by(true), shown),
+    ] {
+        let states = less_over_a_part(taken, &[], hidden);
+        assert_eq!(
+            cut_between(states, travel),
+            expected,
+            "{taken:?} {hidden:?} {travel:?}"
+        );
+    }
+}
+
+#[test]
+fn material_under_the_changed_heights_refuses_the_region_of_a_level_step() {
+    let states = || less_over_a_part(&[[4.0, 5.0]], &[block(14, PART, 0.0, 4.0)], OFF);
+    assert_eq!(cut_between(states(), &cut_by(false)), None);
+    assert_eq!(cut_between(states(), &cut_by(true)), Some(middle_cell()));
+}
+
+#[test]
+fn a_slanted_wall_over_a_part_keeps_the_region_of_a_cut() {
+    for (tops, expected) in [([1.0, 4.0], Some(middle_cell())), ([4.0, 4.0], None)] {
+        let [full, _] = less_over_a_part(&[[0.0, 5.0]], &[], OFF);
+        let wall = Block {
+            tops,
+            ..block(14, PART, 0.0, 5.0)
+        };
+        let [_, open] = less_over_a_part(&[], &[wall], OFF);
+        assert_eq!(
+            picked_from([full, open], DesignExtrudeOperation::Cut),
+            expected,
+            "{tops:?}"
+        );
+    }
+}
+
+/// The only material over the first cell ends in a face with an edge that is
+/// read from samples. Without a box the edge can lie anywhere, so the face can
+/// end before the points that are asked.
+#[test]
+fn a_face_with_a_loose_edge_does_not_show_that_a_region_is_not_picked() {
+    const EDGE: i64 = 11_504;
+    let blocks = [
+        block(11, [0.0, 0.2], -4.0, 2.0),
+        block(12, [1.0, 2.0], -1.0, 2.0),
+        block(13, [2.0, 3.0], -1.0, 2.0),
+    ];
+    for (has_box, expected) in [(true, Some(middle_cell())), (false, None)] {
+        let states = [&blocks[..], &[blocks[0], blocks[2]]].map(|blocks| {
+            let mut topology = unread(blocks, UNREAD);
+            topology.curve_axes.retain(|axis| axis.curve != EDGE + 100);
+            let interior = Point3::new(0.1, 0.01, 2.0);
+            topology
+                .edge_samples
+                .push(edge_sample(EDGE, interior, None));
+            if has_box {
+                topology.edge_envelopes.push(AsmHistoricalEnvelope {
+                    entity: EDGE,
+                    boundary: Vec::new(),
+                    low: Point3::new(0.0, 0.0, 2.0),
+                    high: Point3::new(0.2, 0.02, 2.0),
+                });
+            }
+            topology
+        });
+        assert_eq!(
+            picked_from(states, DesignExtrudeOperation::Cut),
+            expected,
+            "{has_box}"
+        );
+    }
+}
