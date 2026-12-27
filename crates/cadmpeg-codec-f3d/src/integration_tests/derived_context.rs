@@ -21,6 +21,7 @@ use crate::test_support::assembly_fixture::{f3z_archive, redirections_json};
 use crate::test_support::record_archive::RecordArchive;
 use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::derived_base::{FAMILY, TYPE_GUID};
 use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;
 
 const RECORD: u32 = 470;
@@ -499,4 +500,71 @@ fn a_derive_of_components_of_version_1_links_its_document_at_the_stored_version(
                 .any(|(_, exactness)| *exactness == cadmpeg_ir::Exactness::Inferred)
         });
     assert!(inferred);
+}
+
+/// The frame body of a derived base scope whose two body references precede a
+/// reference to `owner`.
+fn derived_base_body(owner: u32) -> Vec<u8> {
+    let mut body = vec![0; 8];
+    body.push(1);
+    body.extend_from_slice(&2u32.to_le_bytes());
+    for record in [31, 41] {
+        push_reference_u64(&mut body, record);
+        body.extend_from_slice(&[0; 6]);
+    }
+    body.extend_from_slice(&[1, 0, 0, 0, 0]);
+    push_reference_u64(&mut body, u64::from(owner));
+    body.extend_from_slice(&[0; 6]);
+    body
+}
+
+#[test]
+fn a_derive_of_components_names_the_bodies_of_the_scopes_that_name_it() {
+    let unread = "the bodies of the derived base scopes that name the derive record";
+    for (version, owner, read) in [
+        (8, RECORD, true),
+        (7, RECORD, true),
+        (9, RECORD, false),
+        (8, 471, false),
+    ] {
+        let mut records = RecordArchive::new();
+        records.append_unpaired(
+            (EXTERNAL_DERIVE_TYPE, 3),
+            RECORD,
+            &component_operation_body(),
+        );
+        let body = derived_base_body(owner);
+        records.append_scope((TYPE_GUID, version), 460, &body, &[], FAMILY);
+        let design = records.finish(&super::synthetic_geometry_smbh(), RECORD);
+        let result = decode(&design, DecodeDemand::everything());
+        assert_eq!(linked(&result), [NAME]);
+        let losses = &result.report().losses;
+        let code = F3dLossCode::FeatureDerivedBaseOwnerAssumed.kind();
+        let assumed = losses.iter().filter(|loss| loss.code == code);
+        let assumed = assumed
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(assumed.len(), usize::from(read), "{version} {owner}");
+        for part in ["scopes 460", "record 470", "(DR-122)"] {
+            assert!(
+                assumed.iter().all(|loss| loss.contains(part)),
+                "{assumed:?}"
+            );
+        }
+        assert_eq!(
+            losses.iter().any(|loss| loss.message.contains(unread)),
+            read
+        );
+        let bodies = result.ir().design.features.iter().find_map(|feature| {
+            match &feature.definition.operation {
+                FeatureOperation::Stored {
+                    bodies,
+                    origin: StoredOrigin::Linked(_),
+                    ..
+                } => Some(bodies.clone()),
+                _ => None,
+            }
+        });
+        assert_eq!(bodies, Some(read.then(Vec::new)));
+    }
 }

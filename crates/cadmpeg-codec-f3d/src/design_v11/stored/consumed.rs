@@ -32,21 +32,8 @@ pub(in crate::design_v11) type PairBodies = BTreeMap<(String, u64), Option<BodyI
 pub(in crate::design_v11) const UNREAD_RESULTS: &str =
     "the bodies of the derived base scopes that name the derive record";
 
-/// The message that `feature` leaves the bodies `operand` unread.
-pub(in crate::design_v11) fn unread_bodies(feature: &FeatureId, operand: &str) -> String {
-    format!("feature {feature}: the design operation does not state {operand}.")
-}
-
-/// A feature whose bodies are restated.
-struct Rest {
-    /// The native options that it keeps.
-    options: BTreeSet<String>,
-    /// Whether it is a link, which leaves other operands unread.
-    linked: bool,
-}
-
 #[derive(Default)]
-pub(crate) struct Restated(BTreeMap<FeatureId, Rest>);
+pub(crate) struct Restated(BTreeMap<FeatureId, BTreeSet<String>>);
 
 impl Restated {
     pub(crate) fn note(
@@ -55,25 +42,45 @@ impl Restated {
         incomplete: &mut BTreeSet<FeatureId>,
         cleared: &mut BTreeSet<FeatureId>,
     ) {
-        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
-        for (id, Rest { options, linked }) in &self.0 {
-            refresh_native_loss(losses, id, options);
-            let operand = if *linked {
-                UNREAD_RESULTS
-            } else {
-                UNREAD_BODIES
-            };
-            let message = unread_bodies(id, operand);
-            losses.retain(|loss| loss.code != omitted || loss.message != message);
-            if *linked {
-                continue;
+        for (id, remaining) in &self.0 {
+            refresh_native_loss(losses, id, remaining);
+            if !state_bodies(losses, id) {
+                incomplete.remove(id);
             }
-            incomplete.remove(id);
-            if options.is_empty() {
+            if remaining.is_empty() {
                 cleared.insert(id.clone());
             }
         }
     }
+}
+
+/// Take the bodies out of the operands that the losses of `id` name as omitted,
+/// and return whether they name another one.
+fn state_bodies(losses: &mut Vec<LossNote>, id: &FeatureId) -> bool {
+    let omitted = F3dLossCode::FeatureDesignOperandOmitted;
+    let prefix = format!("feature {id}: the design operation does not state ");
+    let mut others = false;
+    losses.retain_mut(|loss| {
+        let named = loss
+            .message
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix('.'));
+        let Some(named) = named.filter(|_| loss.code == omitted.kind()) else {
+            return true;
+        };
+        let kept = named
+            .split(", ")
+            .filter(|operand| ![UNREAD_BODIES, UNREAD_RESULTS].contains(operand))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if kept.is_empty() {
+            return false;
+        }
+        others = true;
+        *loss = omitted.note(format!("{prefix}{kept}."));
+        true
+    });
+    others
 }
 
 pub(in crate::design_v11) fn restate(
@@ -108,7 +115,6 @@ pub(in crate::design_v11) fn restate(
             } => (native_options, source_settings, origin.clone()),
             _ => continue,
         };
-        let linked = matches!(origin, StoredOrigin::Linked(_));
         let mut native_options = std::mem::take(native_options);
         native_options.remove(&suffix_option());
         let remaining: BTreeSet<String> = native_options
@@ -127,20 +133,20 @@ pub(in crate::design_v11) fn restate(
                 "feature {id}: no body-map pair names {suffixes}; the state after the feature adds as many other bodies, which are read as its results (DR-4190)"
             )));
         }
-        if linked {
+        if matches!(
+            operation,
+            FeatureOperation::Stored {
+                origin: StoredOrigin::Linked(_),
+                ..
+            }
+        ) {
             marks.push(Mark {
                 owner: MarkOwner::Feature(id.clone()),
                 field: "value.bodies".to_owned(),
                 exactness: Exactness::Inferred,
             });
         }
-        restated.0.insert(
-            id,
-            Rest {
-                options: remaining,
-                linked,
-            },
-        );
+        restated.0.insert(id, remaining);
     }
     Ok(restated)
 }

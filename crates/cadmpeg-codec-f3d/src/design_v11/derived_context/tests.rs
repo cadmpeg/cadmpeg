@@ -20,10 +20,12 @@ use cadmpeg_ir::{CadIr, Exactness};
 
 use super::super::exactness::{Mark, MarkOwner};
 use super::super::timeline::Projected;
-use super::{define, definition, definition_id, index, link_items, linked, unite, Context, Linked};
+use super::{
+    consumed, define, definition, definition_id, index, link_items, linked, unite, Context, Linked,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    DesignDerivedBaseOwner, DesignDerivedBaseSource,
+    DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
 };
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedListed, DesignDerivedSource,
@@ -413,6 +415,17 @@ fn source_pair_scope(record: u32, owner: u64) -> DesignParameterScope {
     scope
 }
 
+/// A scope whose body run names `owner` and the result bodies `results`.
+fn run_scope(record: u32, owner: u32, results: &[u32]) -> DesignParameterScope {
+    let located = |value| Located { value, offset: 0 };
+    let mut scope = derived_scope(STREAM, record);
+    scope.derived_base_run = Some(DesignDerivedBaseRun {
+        owner: located(owner),
+        results: results.iter().copied().map(located).collect(),
+    });
+    scope
+}
+
 fn owned_scope(stream: &str, record: u32, owner: u32) -> DesignParameterScope {
     let mut scope = derived_scope(stream, record);
     scope.derived_base_owner = Some(DesignDerivedBaseOwner {
@@ -434,6 +447,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         context(70, &[]),
         context(80, &[]),
         context(90, &[]),
+        context(100, &[]),
     ];
     let mut projected = Projected::default();
     for (record, item, stream, operation) in [
@@ -443,6 +457,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         (70, 70, STREAM, native()),
         (80, 80, STREAM, native()),
         (90, 90, STREAM, native()),
+        (100, 100, STREAM, native()),
         (
             41,
             40,
@@ -465,6 +480,9 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         &[
             owned_scope(STREAM, 71, 70),
             source_pair_scope(91, 90),
+            run_scope(92, 90, &[9]),
+            run_scope(101, 100, &[8]),
+            owned_scope(STREAM, 102, 100),
             owned_scope("f3d:Other/BulkStream.dat", 81, 80),
         ],
         (&mut marks, &mut incomplete),
@@ -477,7 +495,6 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
             matches!(
                 &feature.definition.operation,
                 FeatureOperation::Stored {
-                    bodies: None,
                     origin: StoredOrigin::Linked(_),
                     ..
                 }
@@ -485,7 +502,23 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         })
         .map(|feature| feature.id.clone())
         .collect::<Vec<_>>();
-    let expected = [40, 80].map(|record| feature(record, native()).id);
+    let results = |record: u32| {
+        let id = feature(record, native()).id;
+        let mut features = documents[""].features.iter();
+        let operation = &features
+            .find(|feature| feature.id == id)
+            .unwrap()
+            .definition
+            .operation;
+        let FeatureOperation::Stored { bodies, .. } = operation else {
+            panic!("a link");
+        };
+        (bodies.clone(), consumed::suffixes(operation))
+    };
+    assert_eq!(results(40), (None, None));
+    assert_eq!(results(80), (None, None));
+    assert_eq!(results(90), (Some(Vec::new()), Some(vec![7, 9])));
+    let expected = [40, 80, 90].map(|record| feature(record, native()).id);
     assert_eq!(changed, expected);
     assert_eq!(incomplete, BTreeSet::from(expected.clone()));
     assert_eq!(
@@ -498,11 +531,12 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
     );
     let expected = expected
         .iter()
-        .flat_map(|feature| {
+        .zip(["", "", "the bodies of the derived base scopes that name the derive record, "])
+        .flat_map(|(feature, owned)| {
             let assumed = linked(&contexts[0], &[]).assumed;
             [
                 F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                    "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), the frame of the derived bodies, the associativity of the link."
+                    "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), {owned}the frame of the derived bodies, the associativity of the link."
                 )),
                 F3dLossCode::FeatureDerivedSourceAssumed
                     .note(format!("feature {feature}: {assumed}.")),

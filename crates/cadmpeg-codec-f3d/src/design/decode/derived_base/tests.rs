@@ -6,6 +6,7 @@ use super::{
 use cadmpeg_f3d_native::records::entity_header::{
     BaseTypeGuid, SegmentTypeData, DESIGN_MODULE_FUSION,
 };
+use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseOwner;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 use cadmpeg_f3d_native::records::references::DesignClassTag;
@@ -187,4 +188,53 @@ fn mirror_derived_base_owner_requires_registered_reciprocal_references() {
         malformed[at] ^= 1;
         assert!(read(&malformed, &frames, &owners).is_none(), "{at}");
     }
+}
+
+#[test]
+fn a_body_run_names_a_derive_record_as_the_owner_of_its_scope() {
+    let owners = |derives: &[u64], mirrors: &[u64], scopes: &[u64]| super::RunOwners {
+        mirrors: mirrors.iter().copied().collect(),
+        derives: derives.iter().copied().collect(),
+        scopes: scopes.iter().copied().collect(),
+    };
+    let read = |bodies: &[(u64, bool)], typed, owners: &super::RunOwners, repeated| {
+        let mut scope = DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#6",
+            DesignFeatureKind::native("Derived Base Feature"),
+            6,
+        )
+        .unwrap();
+        scope.derived_base_owner = repeated;
+        let derive = super::mark_run(&mut scope, &mixed_frame(bodies, typed), 0, owners);
+        let run = scope.derived_base_run;
+        (
+            derive,
+            run.map(|run| run.results.iter().map(|body| body.value).collect()),
+        )
+    };
+    let derive = owners(&[51], &[], &[6]);
+    let two = [(31, false), (41, false)];
+    let four = [(31, true), (32, true), (41, true), (42, true)];
+    assert_eq!(read(&two, false, &derive, None), (Some(51), Some(vec![41])));
+    assert_eq!(
+        read(&four, true, &derive, None),
+        (Some(51), Some(vec![41, 42]))
+    );
+    let odd = [(31, false), (32, false), (41, false)];
+    assert_eq!(read(&odd, false, &derive, None), (None, None));
+    let unversioned = owners(&[51], &[], &[]);
+    assert_eq!(read(&two, false, &unversioned, None), (None, None));
+    let other = owners(&[52], &[], &[6]);
+    assert_eq!(read(&two, false, &other, None), (None, None));
+    let mirror = owners(&[], &[51], &[]);
+    assert_eq!(read(&two, false, &mirror, None), (None, Some(vec![41])));
+    let repeated = DesignDerivedBaseOwner {
+        record_index: Located {
+            value: 51,
+            offset: 60,
+        },
+        repeat_offset: 100,
+        result_body: None,
+    };
+    assert_eq!(read(&two, false, &derive, Some(repeated)), (None, None));
 }

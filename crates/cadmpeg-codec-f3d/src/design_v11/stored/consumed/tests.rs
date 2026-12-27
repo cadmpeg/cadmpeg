@@ -70,6 +70,23 @@ fn a_base_feature_states_the_consumed_bodies_that_the_state_after_it_adds() {
 }
 
 #[test]
+fn a_base_feature_that_states_its_bodies_still_omits_their_placement() {
+    let (mut ir, scope) = document(base(&[7]), &[("before", &["x"]), ("base", &["x", "a"])]);
+    let (restated, _) = run(&mut ir, &scope, &[(7, "a")]);
+    let omitted = |operands: &str| {
+        F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+            "feature {}: the design operation does not state {operands}.",
+            id("base")
+        ))
+    };
+    let mut losses = vec![omitted(&format!("{UNREAD_BODIES}, the placement"))];
+    let mut incomplete = BTreeSet::from([id("base")]);
+    restated.note(&mut losses, &mut incomplete, &mut BTreeSet::new());
+    assert_eq!(losses, [omitted("the placement")]);
+    assert_eq!(incomplete, BTreeSet::from([id("base")]));
+}
+
+#[test]
 fn a_base_feature_that_keeps_other_native_options_is_not_cleared() {
     let mut operation = base(&[7]);
     let FeatureOperation::Native { native_options, .. } = &mut operation else {
@@ -372,4 +389,69 @@ fn body_states_rejects_cycles_missing_targets_and_depth_over_limit() {
     assert!(resolver.resolve(4).is_none());
     assert!(resolver.resolve(5).is_some());
     assert!(resolver.resolve(6).is_none());
+}
+
+#[test]
+fn a_link_states_the_result_bodies_of_the_scopes_that_name_its_record() {
+    let link = StoredOrigin::Linked(Box::new(cadmpeg_ir::design::feature::Link::new()));
+    let operation = || {
+        let FeatureOperation::Native { native_options, .. } = base(&[8, 7]) else {
+            panic!("expected a native operation")
+        };
+        FeatureOperation::Stored {
+            bodies: Some(Vec::new()),
+            tessellations: Vec::new(),
+            origin: link.clone(),
+            native_options,
+            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+        }
+    };
+    let omitted = |operands: &str| {
+        F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+            "feature {}: the design operation does not state {operands}.",
+            id("base")
+        ))
+    };
+    let unread = omitted(&format!("{UNREAD_RESULTS}, the frame"));
+    let states: [(&[&str], _, _); 2] = [
+        (
+            &["x", "a", "b"],
+            vec![body("b"), body("a")],
+            omitted("the frame"),
+        ),
+        (&["x", "a"], Vec::new(), unread.clone()),
+    ];
+    for (after, expected, left) in states {
+        let (mut ir, scope) = document(operation(), &[("before", &["x"]), ("base", after)]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let pairs = [(7, "a"), (8, "b")]
+            .map(|(suffix, key)| ((STREAM.to_owned(), suffix), Some(body(key))));
+        let (mut marks, mut found) = (Vec::new(), Vec::new());
+        let pairs = PairBodies::from(pairs);
+        let restated = restate(&ctx, &mut ir, &scope, &pairs, &mut marks, &mut found).unwrap();
+        let stated = !expected.is_empty();
+        let FeatureOperation::Stored { bodies, origin, .. } =
+            &ir.design.features[1].definition.operation
+        else {
+            panic!("expected stored bodies")
+        };
+        assert_eq!((bodies.as_ref(), origin), (Some(&expected), &link));
+        assert_eq!(
+            suffixes(&ir.design.features[1].definition.operation).is_none(),
+            stated
+        );
+        let marked = marks
+            .iter()
+            .map(|mark| (mark.field.as_str(), mark.exactness));
+        let inferred = stated.then_some(("value.bodies", Exactness::Inferred));
+        assert_eq!(marked.collect::<Vec<_>>(), Vec::from_iter(inferred));
+        let mut losses = vec![unread.clone()];
+        let mut incomplete = BTreeSet::from([id("base")]);
+        restated.note(&mut losses, &mut incomplete, &mut BTreeSet::new());
+        assert_eq!(losses, [left]);
+        assert_eq!(incomplete, BTreeSet::from([id("base")]));
+        assert!(found.is_empty());
+    }
 }

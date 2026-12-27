@@ -7,6 +7,7 @@ use crate::card::{
     counted_string, right_justified_number, CardScan, CountedString, CountedStringFault,
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
 };
+use pointers::CurveUses;
 
 use crate::directory::{
     negated_sequence, stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex,
@@ -24,6 +25,8 @@ use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
+
+pub(crate) mod pointers;
 
 struct BackPointer(Option<u32>);
 
@@ -1389,7 +1392,7 @@ fn entity_primary_end_for_global_table_in(
         (186, 0) => Some(list_end(record, record.count_with_stride(3, 2), 4, 2)),
         (502, 1) => Some(list_end(record, positive_count(record, 1), 2, 3)),
         (504, 1) => Some(list_end(record, positive_count(record, 1), 2, 5)),
-        (508, 1) => Some(loop_primary_end(record)),
+        (508, 1) => Some(curve_uses_primary_end(record, CurveUses::LOOP)),
         (510, 1) => Some(list_end(record, positive_count(record, 2), 4, 1)),
         (514, 1 | 2) => Some(list_end(record, positive_count(record, 1), 2, 2)),
         (312, 0..=1) => Some(fixed_primary_end(record, 11)),
@@ -1440,7 +1443,7 @@ fn entity_primary_end_for_global_table_in(
             2,
             1,
         )),
-        (141, 0) => Some(boundary_primary_end(record)),
+        (141, 0) => Some(curve_uses_primary_end(record, CurveUses::BOUNDARY)),
         (142, 0) => Some(fixed_primary_end(record, 6)),
         (100, 0) => Some(fixed_primary_end(record, 8)),
         (140, 0) => Some(fixed_primary_end(record, 6)),
@@ -1828,14 +1831,12 @@ fn attribute_table_instance_primary_end(
         .map_or(end, |values| values.end)
 }
 
-fn loop_primary_end(record: &ParameterRecord) -> usize {
-    let Some(use_count) = positive_count(record, 1) else {
+fn curve_uses_primary_end(record: &ParameterRecord, uses: CurveUses) -> usize {
+    let Some(count) = positive_count(record, uses.count) else {
         return record.tokens.len();
     };
-    walked_end(record, 2, use_count, |index| {
-        let parameter_curve_count = declared_count(record, index.checked_add(4)?)?;
-        let start = index.checked_add(5)?;
-        parameter_curve_count.checked_mul(2)?.checked_add(start)
+    walked_end(record, uses.first(), count, |start| {
+        uses.next(start, declared_count(record, uses.pcurve_count(start)?)?)
     })
 }
 
@@ -1928,26 +1929,14 @@ fn parametric_spline_surface_primary_end(record: &ParameterRecord) -> usize {
 }
 
 fn bounded_surface_primary_end(record: &ParameterRecord) -> usize {
-    declared_count(record, 3)
-        .and_then(|boundary_count| boundary_count.checked_add(4))
-        .unwrap_or(record.tokens.len())
-}
-
-fn boundary_primary_end(record: &ParameterRecord) -> usize {
-    let Some(segment_count) = positive_count(record, 4) else {
-        return record.tokens.len();
-    };
-    (0..segment_count)
-        .try_fold(5_usize, |index, _| {
-            let pcurve_count = declared_count(record, index + 2)?;
-            index.checked_add(3)?.checked_add(pcurve_count)
-        })
+    declared_count(record, pointers::BOUNDED_COUNT)
+        .and_then(|boundary_count| boundary_count.checked_add(pointers::BOUNDED_BOUNDARIES))
         .unwrap_or(record.tokens.len())
 }
 
 fn trimmed_surface_primary_end(record: &ParameterRecord) -> usize {
-    declared_count(record, 3)
-        .and_then(|inner_count| inner_count.checked_add(5))
+    declared_count(record, pointers::TRIMMED_INNER_COUNT)
+        .and_then(|inner_count| inner_count.checked_add(pointers::TRIMMED_INNER_BOUNDARIES))
         .unwrap_or(record.tokens.len())
 }
 

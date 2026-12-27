@@ -250,3 +250,30 @@ fn a_current_source_pair_scope_without_both_states_names_no_owner() {
         }
     }
 }
+
+#[test]
+fn the_results_of_an_owner_need_a_read_result_of_each_of_its_scopes() {
+    let run = |record: u32, owner: u32, results: &[u32]| {
+        let located = |value| Located { value, offset: 0 };
+        let mut scope = derived(record, 1, 2, None);
+        scope.derived_base_run = Some(super::DesignDerivedBaseRun {
+            owner: located(owner),
+            results: results.iter().copied().map(located).collect(),
+        });
+        scope
+    };
+    let scopes = [
+        run(11, 50, &[8, 7]),
+        run(12, 50, &[9]),
+        run(13, 51, &[8]),
+        derived(14, 1, 2, Some(51)),
+        derived(15, 1, 2, Some(52)),
+        run(16, 52, &[8]),
+        derived(17, 1, 2, None),
+    ];
+    let owned = super::owned_results(&scopes);
+    assert_eq!(owned.len(), 3);
+    assert_eq!(owned[&(STREAM, 50)], Some(vec![8, 7, 9]));
+    assert_eq!(owned[&(STREAM, 51)], None);
+    assert_eq!(owned[&(STREAM, 52)], None);
+}

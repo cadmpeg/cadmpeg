@@ -392,13 +392,11 @@ pub(super) fn link_items(
                     if let Some(suffixes) = consumed::suffix_list(results.iter().copied()) {
                         native_options.insert(consumed::suffix_option(), suffixes);
                     }
-                    losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(
-                        consumed::unread_bodies(&feature.id, consumed::UNREAD_RESULTS),
-                    ));
                     Some(Vec::new())
                 }
                 Some(None) => continue,
             };
+            let owns = bodies.is_some();
             let link = linked(context.record, &[]);
             feature.definition.operation = FeatureOperation::Stored {
                 bodies,
@@ -413,6 +411,7 @@ pub(super) fn link_items(
                 feature.id,
                 link.unread
                     .into_iter()
+                    .chain(owns.then_some(consumed::UNREAD_RESULTS))
                     .chain([UNREAD_FRAME, UNREAD_ASSOCIATIVITY])
                     .collect::<Vec<_>>()
                     .join(", ")
