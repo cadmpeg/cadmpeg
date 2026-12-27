@@ -914,3 +914,11 @@ bytes, operand entries and trailing value block.
 **Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
+
+### DR-5426. `Attachments` stream of a drawing
+
+**Question.** Does a drawing store the root stream `Attachments`, and does it hold the site records of an assembly?
+
+**Known.** An assembly stores the stream (§9.3). The decoder asks for the stream in each document type and accepts its absence, so a drawing view whose link does not read states a definition without a path when the stream is absent.
+
+**Need.** Save a drawing with views of two model documents and compare its root streams with those of an assembly of the same documents.

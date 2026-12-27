@@ -11,8 +11,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace, ResourceLimi
 use cadmpeg_ir::topology::{Body, Face};
 
 use crate::body::closure;
+use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
-use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
 use crate::owners::Owners;
 use crate::value::Quantity;

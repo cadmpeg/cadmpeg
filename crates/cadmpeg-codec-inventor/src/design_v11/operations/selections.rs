@@ -45,15 +45,13 @@ pub(in crate::design_v11) fn datum_feature(
     id: &cadmpeg_ir::design::ids::FeatureId,
 ) -> Projected<cadmpeg_ir::design::construction::ConstructionInput> {
     Ok(cadmpeg_ir::design::construction::ConstructionInput {
-        role: None,
         reference: Some(cadmpeg_ir::design::construction::InputReference::Picks(
             selection(vec![Picked::new(PickTarget::Datum {
                 feature: id.clone(),
                 part: None,
             })])?,
         )),
-        value: None,
-        reversed: None,
+        ..cadmpeg_ir::design::construction::ConstructionInput::new()
     })
 }
 
@@ -78,33 +76,33 @@ pub(in crate::design_v11) fn unread_feature(
     record: &PmDcFeatureProperty,
 ) -> Option<OrderedSelection> {
     Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
         native: Some(vec![record.id()].try_into().ok()?),
+        ..Selection::new(Anchor::Input, Picks::Unread)
     })
 }
 
 pub(in crate::design_v11) fn native<O: MemberOrder>(text: &str) -> Projected<Selection<O>> {
     Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
         native: Some(
             vec![text.to_owned()]
                 .try_into()
                 .map_err(|_| "a native selection is blank")?,
         ),
+        ..Selection::new(Anchor::Input, Picks::Unread)
     })
 }
 
 pub(super) fn set(selection: OrderedSelection) -> Projected<SetSelection> {
     Ok(Selection {
-        at: selection.at,
-        picks: match selection.picks {
-            Picks::Named(members) => Picks::Named(Members::new(members.into_vec())?),
-            Picks::Unread => Picks::Unread,
-            Picks::Rule { .. } => return Err("the selection has a rule"),
-        },
         native: selection.native,
+        ..Selection::new(
+            selection.at,
+            match selection.picks {
+                Picks::Named(members) => Picks::Named(Members::new(members.into_vec())?),
+                Picks::Unread => Picks::Unread,
+                Picks::Rule { .. } => return Err("the selection has a rule"),
+            },
+        )
     })
 }
 
@@ -118,11 +116,10 @@ pub(super) fn source_pick(selector: u32) -> Picked {
 }
 
 pub(in crate::design_v11) fn projected_source(edge: u32) -> Projected<OrderedSelection> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![source_pick(edge)])?),
-        native: None,
-    })
+    Ok(Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(vec![source_pick(edge)])?),
+    ))
 }
 
 pub(in crate::design_v11) fn edge_witness(sample: &EdgeGeometry) -> Witness {
@@ -210,11 +207,7 @@ pub(super) fn edges(value: &EdgeRead) -> Projected<OrderedSelection> {
 }
 
 pub(super) fn absent() -> OrderedSelection {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 pub(super) fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSelection> {
@@ -342,6 +335,7 @@ pub(in crate::design_v11) fn state_profile(
                             region: SketchRegion {
                                 outer: boundary_of(outer),
                                 holes: holes.iter().map(|ring| boundary_of(ring)).collect(),
+                                ..SketchRegion::new()
                             },
                         })
                     }

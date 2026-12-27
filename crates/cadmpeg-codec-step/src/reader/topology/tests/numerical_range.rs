@@ -503,3 +503,103 @@ fn established_curve_locus_witness_does_not_repeat_other_seed_inversions() {
         Some(0.0)
     );
 }
+
+#[test]
+fn a_boundary_foot_is_found_in_a_narrow_pocket_of_a_meridian() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralSurface, Surface};
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::math::Vector3;
+
+    // Meridian over [0, 1]: narrow inward pocket at v = 0.125 (r = 2, z = 5)
+    // between 5x5 grid rows v = 0 and v = 0.25, while v = 0.5 is at (r = 10, z = 5),
+    // a closer local minimum for a 5x5 uniform grid.
+    let poles = vec![
+        Point3::new(10.0, 0.0, 0.0),  // v = 0.0
+        Point3::new(10.0, 0.0, 0.0),  // v = 0.0625
+        Point3::new(2.0, 0.0, 5.0),   // v = 0.125 (target pocket)
+        Point3::new(10.0, 0.0, 0.0),  // v = 0.1875
+        Point3::new(10.0, 0.0, 0.0),  // v = 0.25
+        Point3::new(10.0, 0.0, 2.5),  // v = 0.375
+        Point3::new(10.0, 0.0, 5.0),  // v = 0.5 (decoy local minimum)
+        Point3::new(10.0, 0.0, 7.5),  // v = 0.625
+        Point3::new(10.0, 0.0, 10.0), // v = 0.75
+        Point3::new(10.0, 0.0, 12.5), // v = 0.875
+        Point3::new(10.0, 0.0, 15.0), // v = 1.0
+    ];
+    let knots = vec![
+        0.0, 0.0, 0.0625, 0.125, 0.1875, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0, 1.0,
+    ];
+    let meridian = NurbsCurve::from_lanes(1, knots, poles, None, false).unwrap();
+
+    let mut ir = CadIr::empty();
+    let directrix = CurveId::mint("step:test:curve#meridian").unwrap();
+    ir.geometry.curves.push(Curve {
+        id: directrix.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(meridian)),
+        parameter_range: None,
+        source_object: None,
+    });
+    let surface_id = SurfaceId::mint("step:test:surface#rev").unwrap();
+    let proc_id = ProceduralSurfaceId::mint("step:test:proc#rev").unwrap();
+    ir.geometry.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Procedural {
+            construction: proc_id.clone(),
+            cache: None,
+        },
+        source_object: None,
+    });
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        proc_id,
+        ProceduralSurfaceDefinition::AxisRevolution(
+            AxisRevolutionSurfaceConstruction::try_new(
+                directrix,
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).unwrap();
+    let exchange = crate::parse::parse_header(
+        b"ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','2026-01-01T00:00:00',(''),(''),'','','');FILE_SCHEMA(('AP214'));ENDSEC;DATA;ENDSEC;END-ISO-10303-21;",
+        &ctx,
+    )
+    .unwrap();
+    let index = ModelIndex::new_model_only(&ir);
+    let sources = super::super::CurveBoundedSources {
+        exchange: &exchange,
+        index: &index,
+        tolerance: 1.0e-6,
+        ctx: &ctx,
+    };
+    for turn in [0.7, 4.0] {
+        let target = cadmpeg_ir::eval::model_surface_point_by_id(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(&ctx),
+            &index,
+            &surface_id,
+            turn,
+            0.125,
+        )
+        .unwrap()
+        .get();
+        let uv = super::super::boundary_surface_foot(
+            &surface_id,
+            [Some([0.0, std::f64::consts::TAU]), Some([0.0, 1.0])],
+            target,
+            None,
+            sources,
+        )
+        .unwrap()
+        .expect("the search along the directrix finds the narrow pocket");
+        assert!((uv.u - turn).abs() < 1.0e-5, "{uv:?}");
+        assert!((uv.v - 0.125).abs() < 1.0e-5, "{uv:?}");
+    }
+}

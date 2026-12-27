@@ -2059,9 +2059,8 @@ fn conic_interval(
         return Err("the sketch-region intersection interval is ambiguous".into());
     }
     let axes = EllipseAxes {
-        angle,
-        radii: [major, minor],
         range: Some([start, end]),
+        ..EllipseAxes::new(angle, [major, minor])
     };
     Ok(axes.major_first().range.unwrap_or([start, end]))
 }

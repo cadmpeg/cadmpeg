@@ -801,16 +801,7 @@ impl KernelFace<'_> {
 
 /// The faces of `topology`, each with its body and its carrier.
 fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace<'_>>)> {
-    let regions: HashMap<_, _> = topology
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect();
-    let shells: HashMap<_, _> = topology
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect();
+    let owners = topology.body_owners();
     let surfaces: HashMap<_, _> = topology
         .surfaces
         .iter()
@@ -822,7 +813,7 @@ fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace
         .map(|body| (&body.id, body_map(body.transform)))
         .collect();
     let faces = topology.faces.iter().filter_map(|face| {
-        let &body = shells.get(&face.shell)?;
+        let body = owners.of_face(face)?;
         let carrier = surfaces
             .get(&face.surface)
             .and_then(|geometry| match geometry {

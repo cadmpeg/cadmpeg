@@ -39,8 +39,7 @@ fn a_real_array_takes_the_narrowest_compressed_form() {
 
 #[test]
 fn compressed_arrays_read_back() {
-    use crate::test_support::{with_context, with_root};
-    use crate::text::grammar::parse_layer;
+    use crate::test_support::{parse_layer, with_context, with_root};
     let list = |values: Vec<String>| values.join(", ");
     let text = format!(
         "#usda 1.0\ndef Mesh \"M\"\n{{\n    int[] faceVertexIndices = [{}]\n    uint[] u = [{}]\n    int64[] wide = [{}]\n    uint64[] uwide = [{}]\n    float[] whole = [{}]\n    half[] table = [{}]\n    double[] plain = [{}]\n    float[] short = [1.5, 2]\n}}\n",

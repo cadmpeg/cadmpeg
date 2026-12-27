@@ -357,10 +357,22 @@ pub(crate) struct SketchCircularPatternInstance {
     pub(crate) entities: Vec<SketchEntityId>,
 }
 
+/// The part of the pattern angle between two instances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CircularStep {
+    /// The angle divided by the instance count: the next step returns to the
+    /// seed of a full turn.
+    PerInstance,
+    /// The angle divided by the gaps between the instances: the last instance
+    /// stands at the angle.
+    PerGap,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchCircularPattern {
     pub(crate) center: SketchEntityId,
     pub(crate) angle: Angle,
+    pub(crate) step: CircularStep,
     pub(crate) angle_parameter: Option<ParameterId>,
     pub(crate) count_parameter: Option<ParameterId>,
     pub(crate) seed: Vec<SketchEntityId>,

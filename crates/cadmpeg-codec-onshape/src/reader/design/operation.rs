@@ -218,23 +218,19 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         }
     };
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: selection(picks)?,
-        loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(thin.reversed)),
         }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span: Some(thin.span.clone()),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: Some(BodyForm::Thin(ThinWall::new(thin.thickness.clone()))),
-            boolean: Some(boolean),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(
+            selection(picks)?,
+            SolidOutput {
+                body: Some(BodyForm::Thin(ThinWall::new(thin.thickness.clone()))),
+                boolean: Some(boolean),
+                ..SolidOutput::new()
+            },
+        )
     })))
 }
 
@@ -978,8 +974,6 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         None,
     );
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
-        loops: None,
         direction: (source.peek_flag("hasExtrudeDirection") == Ok(false)).then_some(
             ExtrudeDirection::ProfileNormal {
                 reversed: Some(Dimension::Literal(reversed)),
@@ -988,15 +982,14 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         origin: Some(origin),
         span: (!span_unresolved).then_some(span),
         draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: Some(body),
-            boolean: Some(boolean),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(
+            profile,
+            SolidOutput {
+                body: Some(body),
+                boolean: Some(boolean),
+                ..SolidOutput::new()
+            },
+        )
     })))
 }
 
@@ -1135,21 +1128,20 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     };
     source.usage.ignore_false(&["symmetric"]);
     Ok(FeatureOperation::Revolve(Box::new(Revolve {
-        profile,
-        loops: None,
         axis: Some(axis),
         span: Some(span),
-        fit: None,
-        output: SolidOutput {
-            body: Some(if sheet {
-                BodyForm::Sheet
-            } else {
-                BodyForm::Solid
-            }),
-            boolean: Some(output_boolean),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(
+            profile,
+            SolidOutput {
+                body: Some(if sheet {
+                    BodyForm::Sheet
+                } else {
+                    BodyForm::Solid
+                }),
+                boolean: Some(output_boolean),
+                ..SolidOutput::new()
+            },
+        )
     })))
 }
 
@@ -1212,7 +1204,8 @@ fn offset_plane(
         resolved_in: std::collections::BTreeMap::new(),
     };
     Ok(Datum {
-        element: DatumElement::Plane(Construction {
+        source_settings: planes::display_settings(source),
+        ..Datum::new(DatumElement::Plane(Construction {
             inputs: vec![ConstructionInput {
                 role: Some(InputRole {
                     subject: Subject::Whole,
@@ -1222,17 +1215,14 @@ fn offset_plane(
                     support,
                 )))),
                 value: Some(ScalarDimension::Length(Dimension::Literal(distance))),
-                reversed: None,
+                ..ConstructionInput::new()
             }],
             after: Vec::new(),
             solution: None,
             mode: None,
             resolved: Some(resolved),
             resolved_in: std::collections::BTreeMap::new(),
-        }),
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: planes::display_settings(source),
+        }))
     })
 }
 
@@ -1302,8 +1292,7 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
                         source,
                         "lockDirectionQuery",
                     )?)),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 }],
                 after: Vec::new(),
                 solution: None,
@@ -1340,32 +1329,24 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
     let output = SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(boolean(source)?),
+        ..SolidOutput::new()
     };
     if !(can_twist && source.peek_flag("hasTwist")?) {
         source
             .usage
             .account(&["hasTwist", "twistType", "angle", "turns", "pitch", "ccw"]);
     }
-    Ok(FeatureOperation::Sweep(Box::new(Sweep {
+    Ok(FeatureOperation::Sweep(Box::new(Sweep::new(
         section,
         path,
-        controls: SweepControls {
+        SweepControls {
             orientation,
-            twist: None,
             scaling,
+            ..SweepControls::new()
         },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
+        SpineLimits::new(),
         output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    ))))
 }
 
 fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
@@ -1384,7 +1365,6 @@ fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         target: (!target.is_empty())
             .then(|| picks::bodies(&target))
             .transpose()?,
-        tools: picks::bodies(&tools)?,
         op: Some(match operation {
             "UNION" => BooleanOp::Join,
             "SUBTRACTION" => BooleanOp::Cut,
@@ -1396,9 +1376,7 @@ fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         } else {
             ToolDisposition::Consumed
         }),
-        new_component: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Combine::new(picks::bodies(&tools)?)
     })))
 }
 
@@ -1496,10 +1474,7 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             "mateConnectorIndexInFeature",
         ]);
     }
-    let def_ref = DefinitionRef {
-        definition: super::external_definition_id(document, version, element)?,
-        configuration: None,
-    };
+    let def_ref = DefinitionRef::new(super::external_definition_id(document, version, element)?);
     let mut source_selection = None;
     let mut source_settings = NativeOptions::new();
     if let Some(captured) = &source.derived {
@@ -1559,11 +1534,7 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
         origin: StoredOrigin::Linked(Box::new(Link {
             source: source_selection,
             document: Some(def_ref),
-            transform: None,
-            scale: None,
-            associative: None,
-            state: None,
-            native_ref: None,
+            ..Link::new()
         })),
         native_options: NativeOptions::new(),
         source_settings,
@@ -1617,9 +1588,6 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
                 Refusal::form(format!("{array}[{index}].{entities}: {}", refusal.reason))
             })?;
         sections.push(Section {
-            form: SectionForm::Profile(picks::profile(&profile, context)?),
-            flip: None,
-            seam: None,
             condition: if index == 0 {
                 loft_condition(source, "startCondition", "startMagnitude")?
             } else if index + 1 == items.len() {
@@ -1627,8 +1595,7 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             } else {
                 None
             },
-            trim_support: None,
-            spine_point: None,
+            ..Section::new(SectionForm::Profile(picks::profile(&profile, context)?))
         });
     }
     let mut guides = Vec::new();
@@ -1661,11 +1628,9 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
                     "guidesArray[{index}].guideEntities: an ordered sketch curve path is required"
                 )));
             }
-            guides.push(cadmpeg_ir::design::ops::swept::Guide {
-                path: picks::profile(&profile, context)?,
-                tangency: None,
-                influence: None,
-            });
+            guides.push(cadmpeg_ir::design::ops::swept::Guide::new(picks::profile(
+                &profile, context,
+            )?));
         }
         source
             .usage
@@ -1687,36 +1652,26 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
         .usage
         .account(&[array, "bodyType", "startCondition", "endCondition"]);
     Ok(FeatureOperation::Loft(Box::new(Loft {
-        start: None,
         sections,
-        end: None,
-        cross: Vec::new(),
-        spine: None,
         guides,
-        correspondence: None,
-        shape: LoftShape {
-            style: None,
-            max_degree: None,
-            rebuild: None,
-            ruled: None,
-            closed: Some(Dimension::Literal(source.flag("makePeriodic")?)),
-            relimit: Some(Dimension::Literal(
-                if features::parameter(source.record, "trimEnds").is_ok() {
-                    source.flag("trimEnds")?
-                } else {
-                    true
-                },
-            )),
-            merge_tangent_faces: None,
-            smoothing: None,
-            section_law: None,
-        },
-        output: SolidOutput {
-            body: Some(body),
-            boolean: Some(boolean),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Loft::new(
+            LoftShape {
+                closed: Some(Dimension::Literal(source.flag("makePeriodic")?)),
+                relimit: Some(Dimension::Literal(
+                    if features::parameter(source.record, "trimEnds").is_ok() {
+                        source.flag("trimEnds")?
+                    } else {
+                        true
+                    },
+                )),
+                ..LoftShape::new()
+            },
+            SolidOutput {
+                body: Some(body),
+                boolean: Some(boolean),
+                ..SolidOutput::new()
+            },
+        )
     })))
 }
 

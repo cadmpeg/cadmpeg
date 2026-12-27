@@ -49,23 +49,19 @@ pub(in crate::reader::design) fn support(
         if selected == producer {
             if feature_only.insert(feature.clone()) {
                 inputs.push(ConstructionInput {
-                    role: None,
                     reference: Some(InputReference::Picks(selection(vec![Picked::new(
                         PickTarget::Feature(feature),
                     )])?)),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 });
             }
         } else {
             inputs.push(ConstructionInput {
-                role: None,
                 reference: Some(InputReference::Picks(selection(vec![native(
                     selected,
                     Some(NativeOwner::Feature(feature)),
                 )?])?)),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             });
         }
     }
@@ -314,12 +310,10 @@ pub(super) fn blend<O: MemberOrder>(
     tangent: bool,
     excluded: Vec<Picked>,
 ) -> Mapping<Selection<O>> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Rule {
+    Ok(Selection::new(
+        Anchor::Input,
+        Picks::Rule {
             terms: vec![RuleTerm {
-                rule: SelectionRule::Explicit,
-                seeds: Members::new(seeds)?,
                 propagation: Some(if tangent {
                     Propagation::Connected {
                         continuity: Some(Continuity::G1),
@@ -329,20 +323,19 @@ pub(super) fn blend<O: MemberOrder>(
                 } else {
                     Propagation::Off
                 }),
+                ..RuleTerm::new(SelectionRule::Explicit, Members::new(seeds)?)
             }],
             excluded: if excluded.is_empty() {
                 Vec::new()
             } else {
                 vec![RuleTerm {
-                    rule: SelectionRule::Explicit,
-                    seeds: Members::new(excluded)?,
                     propagation: Some(Propagation::Off),
+                    ..RuleTerm::new(SelectionRule::Explicit, Members::new(excluded)?)
                 }]
             },
             resolved: None,
         },
-        native: None,
-    })
+    ))
 }
 
 pub(super) fn face_profile(

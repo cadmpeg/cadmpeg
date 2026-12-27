@@ -23,10 +23,9 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
-use serde_json::{Map, Value};
 
 use crate::dialect::FORMAT;
-use crate::document::{is_list, list, Header};
+use crate::document::Header;
 use crate::inspect::JSON_DOCUMENT_ENTRY;
 use crate::look::Looks;
 use crate::loss::SolidcraftLossCode;
@@ -211,7 +210,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             source_fidelity.retain_unknown_records(
                 FORMAT,
                 [UnknownRecord::retained(
-                    crate::writer::source_image_id(),
+                    crate::decode::source_image_id(),
                     0,
                     bytes,
                     Vec::new(),
@@ -376,45 +375,6 @@ fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
 /// The classes content of an unknown kind can hold.
 const UNKNOWN_CONTENT: [ArenaClass; 2] = [ArenaClass::Model, ArenaClass::Design];
 
-/// What reading one document section into neutral records gave.
-#[derive(Debug, Default)]
-pub(crate) struct SectionOutcome {
-    pub(crate) losses: Vec<LossNote>,
-    /// Whether the section holds content that no neutral record states.
-    pub(crate) unread: bool,
-    /// The blob members that neutral records state.
-    read_blobs: BTreeSet<String>,
-}
-
-impl SectionOutcome {
-    /// The outcome of the section `name` before any of its records is read,
-    /// and those records.
-    pub(crate) fn of<'d>(document: &'d Map<String, Value>, name: &str) -> (Self, &'d [Value]) {
-        let outcome = Self {
-            unread: !is_list(document, name),
-            ..Self::default()
-        };
-        (outcome, list(document, name))
-    }
-
-    /// Marks the section unread where `record` states a field that is not in
-    /// `read`.
-    pub(crate) fn expect_fields(&mut self, record: &Value, read: &[&str]) {
-        self.unread |= record.as_object().is_some_and(|record| {
-            record
-                .iter()
-                .any(|(field, value)| !value.is_null() && !read.contains(&field.as_str()))
-        });
-    }
-
-    /// Notes that a neutral record states the blob that `record` names in
-    /// `field`.
-    pub(crate) fn read_blob(&mut self, record: &Value, field: &str) {
-        self.read_blobs
-            .extend(record.get(field).and_then(Value::as_str).map(str::to_owned));
-    }
-}
-
 /// The classes of the content that no neutral record states, for the parts of
 /// a design that the decoder reads.
 struct Unread {
@@ -524,4 +484,11 @@ fn retained_records(
         }
     }
     Ok(records)
+}
+
+pub(crate) fn source_image_id() -> UnknownId {
+    UnknownId::compose(
+        &cadmpeg_ir::identity_namespace!("solidcraft", "native", "source-image"),
+        cadmpeg_ir::identity_key!("0"),
+    )
 }

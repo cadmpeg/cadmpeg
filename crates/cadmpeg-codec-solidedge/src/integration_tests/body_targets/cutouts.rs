@@ -210,3 +210,46 @@ fn cutout_bodies_respect_later_unknown_effects_and_charge_possible_merges() {
     later.later = Some("JMProtrusionFunction");
     check(&later, &[(10, 1)], true);
 }
+
+#[test]
+fn cutout_after_an_unreadable_feature_keeps_its_extent_and_target_reading() {
+    let proxy = body_proxy(&[101]);
+    for order in [&[9, 10, 20, 30][..], &[10, 20, 9, 30]] {
+        let mut stored = form([&[10], &[20, 30]], Some(&proxy));
+        stored.order = order;
+        check(&stored, &[(20, 101)], false);
+        stored.target_slot = false;
+        check(&stored, &[], false);
+        stored.owner = false;
+        let result = decode(cutout_bodies(&stored));
+        readable_cutout(&result, stored.profiles);
+        assert_eq!(crate::test_support::messages(&result, UNREAD).len(), 1);
+        assert_eq!(
+            crate::test_support::messages(&result, "feature.storage-unread").len(),
+            1
+        );
+        for creator in [10, 20] {
+            let feature = result
+                .ir()
+                .design
+                .features
+                .iter()
+                .find(|feature| feature.id == feature_id(creator))
+                .unwrap();
+            let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+                panic!("extrusion")
+            };
+            if order[0] == creator {
+                assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
+            } else {
+                assert!(matches!(
+                    extrude.output.boolean,
+                    Some(Boolean::Apply {
+                        op: BooleanOp::Join,
+                        ..
+                    })
+                ));
+            }
+        }
+    }
+}
