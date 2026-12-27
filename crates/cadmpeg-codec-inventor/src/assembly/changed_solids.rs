@@ -81,7 +81,7 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
     let mut result = ChangedSolids::default();
     let mut descriptors: HashMap<u32, (u32, u8)> = HashMap::new();
     let mut ambiguous: HashSet<u32> = HashSet::new();
-    for (segment, version, table) in document.record_tables(&[SegmentKind::AmBRep]) {
+    for (_, version, table) in document.record_tables(&[SegmentKind::AmBRep]) {
         for record in &table.records {
             if record.type_id != crate::feature::KERNEL_ENTITY_LINK_TYPE {
                 continue;

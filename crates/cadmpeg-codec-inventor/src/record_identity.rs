@@ -270,15 +270,15 @@ mod tests {
         let (limited, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("limited context");
         let token = cadmpeg_ir::ids::IdentityKey::encode_segment("segment");
+        let record = crate::records::RseRecordFrame::empty([0; 16], 1);
         let mut records = Vec::new();
         assert!(matches!(
             super::push_record(
                 &limited,
                 &mut records,
                 7_u32,
-                [0; 16],
                 &token,
-                1,
+                &record,
                 "admit parsed record",
             ),
             Err(CodecError::ResourceLimit(limit))
@@ -293,9 +293,8 @@ mod tests {
             &service,
             &mut records,
             7_u32,
-            [0; 16],
             &token,
-            1,
+            &record,
             "admit parsed record",
         )
         .expect("append the parsed record");

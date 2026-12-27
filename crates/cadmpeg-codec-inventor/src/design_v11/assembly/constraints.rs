@@ -535,7 +535,7 @@ fn in_mm(point: [f64; 3]) -> [f64; 3] {
 }
 
 fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneValue, String> {
-    let origin = FinitePoint3::new(point_mm(origin))
+    let origin = FinitePoint3::new(point_mm(&origin))
         .ok_or_else(|| "the plane origin is not finite".to_owned())?;
     let normal = UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2]))
         .ok_or_else(|| "the plane normal is zero or not finite".to_owned())?;
@@ -549,7 +549,7 @@ fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneV
 }
 
 fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String> {
-    let origin = FinitePoint3::new(point_mm(point))
+    let origin = FinitePoint3::new(point_mm(&point))
         .ok_or_else(|| "the axis point is not finite".to_owned())?;
     let direction = UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2]))
         .ok_or_else(|| "the axis direction is zero or not finite".to_owned())?;
@@ -1306,7 +1306,7 @@ fn frame_value(
     y_axis: [f64; 3],
     z_axis: [f64; 3],
 ) -> Result<FrameValue, String> {
-    let origin = FinitePoint3::new(point_mm(origin))
+    let origin = FinitePoint3::new(point_mm(&origin))
         .ok_or_else(|| "the frame origin is not finite".to_owned())?;
     if !orthonormal(x_axis, y_axis, z_axis) {
         return Err("the frame axes are not a right-handed orthonormal frame".to_owned());

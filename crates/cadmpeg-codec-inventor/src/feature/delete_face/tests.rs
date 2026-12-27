@@ -68,12 +68,11 @@ fn a_complete_record_states_its_face_collection_for_every_boolean_pair() {
     for (slot_1, slot_2) in [(false, false), (true, false), (false, true)] {
         let properties = properties(slot_1, slot_2);
         let operation = read(&source(), &properties).expect("DeleteFace operation");
-        assert_eq!(
+        assert!(matches!(
             operation,
-            Operation::DeleteFaces {
-                faces: FaceRead::Native(properties[0].id())
-            }
-        );
+            Operation::DeleteFaces { faces: FaceRead::Native(faces) }
+                if faces == properties[0].id()
+        ));
     }
 }
 

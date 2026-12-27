@@ -481,11 +481,11 @@ impl<'a> ParameterIndex<'a> {
     }
 
     pub(crate) fn at(&self, token: &str, ordinal: u32) -> Option<&'a ReadParameter> {
-        self.read((*self.records.get(&(token, ordinal))?)?)
+        self.read(&(*self.records.get(&(token, ordinal))?)?.id())
     }
 
-    pub(crate) fn read(&self, record: &PmDcParameter) -> Option<&'a ReadParameter> {
-        *self.reads.get(record.id().as_str())?
+    pub(crate) fn read(&self, native_ref: &str) -> Option<&'a ReadParameter> {
+        *self.reads.get(native_ref)?
     }
 }
 

@@ -10,7 +10,6 @@ use crate::presentation::{
     PmGraphicsStyleCollection, PresentationInventory, RenderingStyleExtension,
 };
 use crate::record_identity::Located;
-use crate::rse::RecordReferenceTargets;
 
 #[track_caller]
 fn assert_first_entity_refused(inventory: &mut PresentationInventory<'_>, operation: &str) {

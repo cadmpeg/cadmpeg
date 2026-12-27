@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};

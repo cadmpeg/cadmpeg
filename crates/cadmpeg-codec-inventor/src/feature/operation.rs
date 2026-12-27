@@ -749,6 +749,7 @@ impl Operation {
             Self::SplitFace { .. } => "split_face",
             Self::MoveBody { .. } => "move_body",
             Self::MoveFaces { .. } => "move_face",
+            Self::DeleteFaces { .. } => "delete_face",
             Self::Pattern {
                 law: PatternLaw::Linear { .. },
                 ..

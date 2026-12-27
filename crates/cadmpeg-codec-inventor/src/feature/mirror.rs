@@ -425,7 +425,7 @@ impl<'a> MirrorIndex<'a> {
         }
         let normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
-        let origin = FinitePoint3::new(point_mm(origin))?;
+        let origin = FinitePoint3::new(point_mm(&origin))?;
         let mirror_plane = MirrorPlane {
             origin,
             normal,

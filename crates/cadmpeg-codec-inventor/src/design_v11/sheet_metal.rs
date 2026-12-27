@@ -44,7 +44,7 @@ pub(super) fn project(
             FactorSource::Several => return StyleFactor::Unresolved,
             FactorSource::One(parameter) => parameter,
         };
-        match index.read(parameter) {
+        match index.read(&parameter.id()) {
             Some(ReadParameter {
                 dimension: PmDcUnitDimension::Dimensionless,
                 number: Some(value),

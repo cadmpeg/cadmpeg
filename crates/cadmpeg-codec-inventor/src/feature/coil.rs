@@ -325,13 +325,13 @@ fn axis_frame(
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Frame>,
 > {
     use cadmpeg_ir::design::construction::Construction;
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::units::{reference::ReferenceRule, FinitePoint3, UnitVector3};
     let origin = origin.map(cadmpeg_ir::scalar::FiniteReal::get);
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let sign = if reversed { -1.0 } else { 1.0 };
     let z = UnitVector3::normalized(Vector3::new(span[0] * sign, span[1] * sign, span[2] * sign))?;
-    let origin = FinitePoint3::new(point_mm(origin))?;
+    let origin = FinitePoint3::new(point_mm(&origin))?;
     let x = ReferenceRule::INVENTOR_COIL.direction(z);
     Some(Construction {
         resolved: Some(cadmpeg_ir::design::construction::FrameValue::from_axes(

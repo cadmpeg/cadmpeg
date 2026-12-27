@@ -423,7 +423,7 @@ fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
             cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
                 .expect("finite point"),
         )),
-        construction: false,
+        construction: Some(false),
         native_ref: Some(raw[0].id()),
         endpoint_refs: Vec::new(),
     };

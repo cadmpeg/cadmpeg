@@ -4483,7 +4483,8 @@ fn target_plane(
         Vector3::new(value[0].get(), value[1].get(), value[2].get())
     };
     let u_axis = vector(u_axis);
-    let plane = operation::PlaneFrame::new(point_mm(origin), u_axis.cross(vector(v_axis)), u_axis)?;
+    let plane =
+        operation::PlaneFrame::new(point_mm(&origin), u_axis.cross(vector(v_axis)), u_axis)?;
     Some((plane, cadmpeg_core::text::NonBlankString::new(native)?))
 }
 

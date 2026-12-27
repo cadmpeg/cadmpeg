@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
@@ -335,7 +335,7 @@ pub(crate) fn operands<'a>(
         cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))
             .ok_or(NativeReason::Axis)?;
     let mut axis = Axis {
-        origin: FinitePoint3::new(point_mm(origin)).ok_or(NativeReason::Axis)?,
+        origin: FinitePoint3::new(point_mm(&origin)).ok_or(NativeReason::Axis)?,
         direction: NonzeroVector3::from(direction_vector),
     };
     let extent_type = super::extent_type_value(source.save_version_major);

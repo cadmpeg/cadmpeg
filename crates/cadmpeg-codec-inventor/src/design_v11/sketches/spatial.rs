@@ -647,7 +647,7 @@ fn emit_arc(
     transferred: &mut TransferredSketch<'_, '_>,
     counts: &mut NativeCounts,
 ) -> Result<(), CodecError> {
-    let center = point_mm(arc.center);
+    let center = point_mm(&arc.center);
     let normal = Vector3::new(
         arc.normal[0].get(),
         arc.normal[1].get(),
@@ -742,7 +742,7 @@ fn emit_spline(
     };
     let pole = |index: usize| {
         let pole = curve.poles[index];
-        point_mm(pole)
+        point_mm(&pole)
     };
     let first_pole = pole(0);
     let last_pole = pole(pole_count - 1);
@@ -822,7 +822,7 @@ fn emit_route(
         counts.unemitted += 1;
         return Ok(());
     };
-    let origin = point_mm(route.origin);
+    let origin = point_mm(&route.origin);
     let span = Vector3::new(
         route.span[0].get() * MM_PER_CM,
         route.span[1].get() * MM_PER_CM,
@@ -891,7 +891,7 @@ fn emit_ellipse_arc(
         counts.unemitted += 1;
         return Ok(());
     };
-    let center = point_mm(arc.center);
+    let center = point_mm(&arc.center);
     let major_direction = Vector3::new(
         arc.major_direction[0].get(),
         arc.major_direction[1].get(),

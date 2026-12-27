@@ -6,6 +6,7 @@ use crate::feature::operation::Operation;
 use crate::feature::tests::{reference, test_feature, test_projection_index, test_property};
 use crate::feature::PmDcFeatureEnumFamily;
 use crate::test_support::reference_list::packed_list;
+use cadmpeg_core::CodecError;
 
 fn properties(
     targets: &[u32],

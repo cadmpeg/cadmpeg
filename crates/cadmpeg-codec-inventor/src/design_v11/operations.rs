@@ -242,8 +242,8 @@ pub(super) fn project(
                 (recorded, &mut definition.operation)
             {
                 for (face, (_, _, native)) in shell.faces.iter_mut().zip(overrides) {
-                    if let Some(Some(id)) = values.get(native.as_str()) {
-                        face.thickness = Some(Dimension::Parameter((*id).clone()));
+                    if let Some(read) = parameters.read(native) {
+                        face.thickness = Some(Dimension::Parameter(read.id.clone()));
                     }
                 }
             }
@@ -310,7 +310,7 @@ pub(super) fn project(
         if let (Operation::Fillet { sets }, FeatureOperation::Fillet(fillet)) =
             (recorded, &mut definition.operation)
         {
-            bind_stations(fillet, sets, |native| values.get(native).copied().flatten());
+            bind_stations(fillet, sets, |native| Some(&parameters.read(native)?.id));
             losses.extend(station_losses(&node.id, sets));
         }
         target.definition = definition;
