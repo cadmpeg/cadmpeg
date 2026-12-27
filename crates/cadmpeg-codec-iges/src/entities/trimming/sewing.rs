@@ -1718,11 +1718,7 @@ fn component_signed_volume(
             return Ok(None);
         }
     }
-    Ok(if volume.is_flat() {
-        None
-    } else {
-        volume.signed()
-    })
+    Ok(volume.signed())
 }
 
 fn inside_curved_face(

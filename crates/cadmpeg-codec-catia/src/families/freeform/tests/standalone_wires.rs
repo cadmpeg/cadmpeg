@@ -139,6 +139,38 @@ fn standalone_clamped_curve_becomes_a_valid_wire_edge() {
 }
 
 #[test]
+fn wires_with_a_common_end_share_its_vertex() {
+    let mut ir = CadIr::empty();
+    let corners = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+    ];
+    let mut wires = Vec::new();
+    for (index, ends) in corners.windows(2).enumerate() {
+        let id = CurveId::mint(format!("catia:test:curve#{index}")).expect("identity grammar");
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], ends.to_vec(), None, false)
+                    .expect("valid linear NURBS"),
+            )),
+        ));
+        wires.push((id, [0.0, 1.0], index));
+    }
+    assert!(with_admission(|admission| attach_standalone_wires(
+        &mut ir,
+        &mut AnnotationBuilder::new(),
+        &wires,
+        admission
+    ))
+    .expect("attach standalone wires"));
+    let geometry = &ir.geometry;
+    assert_eq!((geometry.vertices.len(), geometry.points.len()), (3, 3));
+    assert_eq!(geometry.edges[0].end(), geometry.edges[1].start());
+}
+
+#[test]
 fn a_full_turn_wire_is_a_closed_edge_without_vertices() {
     let circle = |ir: &mut CadIr, range| {
         let curve_id = CurveId::mint("catia:test:curve#0").expect("identity grammar");

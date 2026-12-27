@@ -57,8 +57,10 @@ const EPS_RADIAL_SPEED: f64 = 1.0e-10;
 const EPS_AXIAL_RATE: f64 = 1.0e-10;
 const EPS_MAJOR_RADIUS: f64 = 1.0e-10;
 use crate::decode::section::SectionGeometry;
+use cadmpeg_ir::geometry::revolved::revolved_circle;
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
 
@@ -182,40 +184,18 @@ pub(in super::super) fn revolved_section_surface(
         SectionGeometry::Arc { center, radius, .. }
         | SectionGeometry::Circle { center, radius } => {
             let center = section_point_in_model(transform, [center.u, center.v]);
-            let (on_axis, radial) = project(center);
-            let major_radius = Vector3::from(radial).norm();
-            let reference = normalize(radial).or_else(|| {
-                [transform.u_axis(), transform.v_axis()]
-                    .into_iter()
-                    .find_map(|candidate| {
-                        let axial = dot(candidate, axis);
-                        normalize(std::array::from_fn(|index| {
-                            candidate[index] - axial * axis[index]
-                        }))
-                    })
-            })?;
-            if major_radius <= EPS_MAJOR_RADIUS {
-                Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                    cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                        point(center),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        radius.get(),
-                    )
-                    .ok()?,
-                )))
-            } else {
-                Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                    cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                        point(on_axis),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        major_radius,
-                        radius.get(),
-                    )
-                    .ok()?,
-                )))
-            }
+            let axis = UnitVector3::new(Vector3::from(axis))?;
+            let side = [transform.u_axis(), transform.v_axis()]
+                .into_iter()
+                .find_map(|side| axis.perpendicular_direction(Vector3::from(side)))?;
+            revolved_circle(
+                FinitePoint3::new(point(center))?,
+                *radius,
+                (point(axis_origin), axis),
+                side,
+                EPS_MAJOR_RADIUS,
+            )
+            .map(SurfaceGeometry::Solved)
         }
         _ => None,
     }
