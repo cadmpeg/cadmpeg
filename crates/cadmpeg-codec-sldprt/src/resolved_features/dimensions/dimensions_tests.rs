@@ -1,13 +1,14 @@
 //! Tests for the `dimensions` module.
 
 use super::project_relation_point_dimensioned_circles;
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputKind, SketchInputLink, SketchRelationKind,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+    SketchInputKind, SketchInputLink, SketchRelationKind,
 };
 use crate::test_support::design::front_sketch;
 use crate::test_support::history::bare_lane;
@@ -35,8 +36,7 @@ fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
         endpoints: Some(["start".into(), "end".into()]),
     };
 
-    let arc = super::transformed_dimensioned_arc(transform, &arc, 1000.0, EPS_FRAME)
-        .expect("valid dimensioned arc");
+    let arc = super::transformed_dimensioned_arc(transform, &arc).expect("valid dimensioned arc");
     assert_eq!(arc.endpoint_refs, vec!["end", "start"]);
     let SketchGeometryDefinition::Arc {
         start_angle,
@@ -175,6 +175,37 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     ));
     assert_eq!(entities[1].geometry_ref.as_deref(), Some("relation"));
 
+    let border = 1.000_000_005;
+    let mut drawn = [
+        SketchGeometryDefinition::Point {
+            position: Point2::new(border + 1.0e-12, 2.0),
+        },
+        SketchGeometryDefinition::Circle {
+            center: Point2::new(border - 1.0e-12, 2.0),
+            radius: Length::new(2.0).unwrap(),
+        },
+    ]
+    .into_iter()
+    .zip(["center", "circle"])
+    .map(|(geometry, name)| {
+        SketchEntity::new(
+            mint::<SketchEntityId>(&format!("synthetic:test:id#{name}")),
+            entities[0].sketch.clone(),
+            SketchGeometry::try_from(geometry).unwrap(),
+        )
+        .with_construction(true)
+        .with_native_ref((name == "center").then(|| marker_id.into()))
+    })
+    .collect::<Vec<_>>();
+    project_relation_point_dimensioned_circles(
+        &mut drawn,
+        std::slice::from_ref(&feature),
+        std::slice::from_ref(&parameter),
+        std::slice::from_ref(&lane),
+    )
+    .unwrap();
+    assert_eq!(drawn.len(), 2);
+
     let mut ambiguous = entities[..1].to_vec();
     ambiguous.push(
         SketchEntity::new(
@@ -209,55 +240,63 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     .unwrap();
     assert_eq!(missing.len(), 1);
 
+    let implicit_markers = |stream: &str| {
+        let center = format!("{stream}implicit-center");
+        [
+            {
+                lane_marker(
+                    &center,
+                    feature_ref,
+                    1,
+                    20,
+                    SketchInputKind::Point,
+                    Some([0.0, 0.0]),
+                )
+                .with_test_identity(Some(1), Some(0))
+            },
+            {
+                let mut constructed_marker = lane_marker(
+                    &format!("{stream}implicit-relation"),
+                    feature_ref,
+                    2,
+                    25,
+                    SketchInputKind::Relation(SketchRelationKind::Distance),
+                    None,
+                )
+                .with_test_identity(Some(1), None);
+                constructed_marker.links = crate::records::SketchInputLinks::new(
+                    0,
+                    vec![
+                        SketchInputLink {
+                            local_id: 0,
+                            entity_ref: center.clone(),
+                        },
+                        SketchInputLink {
+                            local_id: 0,
+                            entity_ref: center.clone(),
+                        },
+                    ],
+                );
+                constructed_marker
+            },
+            lane_marker(
+                &format!("{stream}implicit-radial"),
+                feature_ref,
+                3,
+                30,
+                SketchInputKind::Point,
+                Some([0.002, 0.0]),
+            )
+            .with_test_identity(Some(2), None),
+        ]
+    };
     let mut implicit_lane = lane.clone();
     implicit_lane.relation_instances[0].operands[0].entity_ref = None;
-    implicit_lane.sketch_entities.extend([
-        {
-            lane_marker(
-                "implicit-center",
-                feature_ref,
-                1,
-                20,
-                SketchInputKind::Point,
-                Some([0.0, 0.0]),
-            )
-            .with_test_identity(Some(1), Some(0))
-        },
-        {
-            let mut constructed_marker = lane_marker(
-                "implicit-relation",
-                feature_ref,
-                2,
-                25,
-                SketchInputKind::Relation(SketchRelationKind::Distance),
-                None,
-            )
-            .with_test_identity(Some(1), None);
-            constructed_marker.links = crate::records::SketchInputLinks::new(
-                0,
-                vec![
-                    SketchInputLink {
-                        local_id: 0,
-                        entity_ref: "implicit-center".into(),
-                    },
-                    SketchInputLink {
-                        local_id: 0,
-                        entity_ref: "implicit-center".into(),
-                    },
-                ],
-            );
-            constructed_marker
-        },
-        lane_marker(
-            "implicit-radial",
-            feature_ref,
-            3,
-            30,
-            SketchInputKind::Point,
-            Some([0.002, 0.0]),
-        )
-        .with_test_identity(Some(2), None),
-    ]);
+    implicit_lane.sketch_entities.extend(implicit_markers(""));
+    let other_stream = FeatureInputLane {
+        sketch_entities: implicit_markers("other-").into(),
+        ..bare_lane("other-lane")
+    };
     let mut implicit_entities = vec![SketchEntity::new(
         mint::<SketchEntityId>("synthetic:test:id#implicit-center"),
         entities[0].sketch.clone(),
@@ -272,7 +311,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         &mut implicit_entities,
         std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
-        std::slice::from_ref(&implicit_lane),
+        &[implicit_lane, other_stream],
     )
     .unwrap();
     assert!(matches!(

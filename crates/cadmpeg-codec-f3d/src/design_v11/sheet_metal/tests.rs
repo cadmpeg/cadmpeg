@@ -1175,12 +1175,11 @@ fn sketch_region_selection(
         outer: entity_ids
             .iter()
             .map(|entity| cadmpeg_ir::design::selection::BoundaryUse {
-                entity: entity.clone(),
                 reversed: Some(false),
-                fragment: None,
+                ..cadmpeg_ir::design::selection::BoundaryUse::new(entity.clone())
             })
             .collect(),
-        holes: Vec::new(),
+        ..cadmpeg_ir::design::selection::SketchRegion::new()
     }
 }
 
@@ -1267,16 +1266,8 @@ fn with_sketch_and_curves(
         };
         let native_id = format!("{STREAM}:sketch-curve-identity#{curve_id}");
         entities.push(SketchEntity {
-            id: entity_id,
-            sketch: sketch_id.clone(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: Some(cadmpeg_ir::ids::Identity::new(native_id.clone()).unwrap()),
+            ..SketchEntity::new(entity_id, sketch_id.clone(), EntityDefinition::Free(curve))
         });
         document
             .records
@@ -1299,21 +1290,12 @@ fn with_sketch_and_curves(
                 fixed: None,
             });
     }
-    document.sketches.records.push(Sketch {
-        loops: Vec::new(),
-        id: sketch_id.clone(),
-        owner: document.id(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+    document.sketches.records.push(Sketch::new(
+        sketch_id.clone(),
+        document.id(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     document.sketches.entities = entities;
     (document, sketch_id, entity_ids)
 }
@@ -1572,16 +1554,12 @@ fn move_to_spatial_sketch(sketches: &mut crate::design_v11::sketch::Sketches) ->
     let point = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
     let point = cadmpeg_ir::units::FinitePoint3::new(point).unwrap();
     sketches.spatial_entities.push(SketchEntity {
-        id: id.clone(),
-        sketch: SpatialSketchId::mint("synthetic:test:spatial-sketch#one").unwrap(),
-        definition: EntityDefinition::Free(SpatialCurve::Point(point)),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: entity.native_ref,
+        ..SketchEntity::new(
+            id.clone(),
+            SpatialSketchId::mint("synthetic:test:spatial-sketch#one").unwrap(),
+            EntityDefinition::Free(SpatialCurve::Point(point)),
+        )
     });
     PickTarget::SpatialSketchEntity(id)
 }

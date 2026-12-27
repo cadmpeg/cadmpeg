@@ -1263,9 +1263,10 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                             }
                         };
                         let pairs = parse_radial_pairs(name, fields)?;
-                        block
-                            .radial_maps
-                            .push(SubdRadialSymmetryMap { selector, pairs });
+                        block.radial_maps.push(SubdRadialSymmetryMap {
+                            pairs,
+                            ..SubdRadialSymmetryMap::new(selector)
+                        });
                     }
                 }
             }
@@ -1535,9 +1536,8 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                 unresolved_radial_pairs += projected.unresolved;
                 (
                     SubdSymmetryKind::Radial(SubdRadialSymmetry {
-                        segments,
-                        sweep,
                         radial_maps: maps,
+                        ..SubdRadialSymmetry::new(segments, sweep)
                     }),
                     projected.face,
                     projected.edge,
@@ -1743,17 +1743,17 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         .unwrap_or(name);
     Ok(ParsedCage {
         surface: SubdSurface {
-            id: subd_id(name, source_key)?,
-            scheme: SubdScheme::TSpline,
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: cadmpeg_ir::codec_id!("f3d"),
-                object_id: cadmpeg_core::text::NonBlankString::new(name.to_owned())
+            source_object: Some(SourceObjectAssociation::new(
+                cadmpeg_ir::codec_id!("f3d"),
+                cadmpeg_core::text::NonBlankString::new(name.to_owned())
                     .ok_or_else(|| malformed(name, "source object_id must not be empty"))?,
-                instance_path: Vec::new(),
-            }),
-            cage: cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
-                .map_err(|error| malformed(name, error))?,
+            )),
+            ..SubdSurface::new(
+                subd_id(name, source_key)?,
+                SubdScheme::TSpline,
+                cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
+                    .map_err(|error| malformed(name, error))?,
+            )
         },
         unknown_record_kinds,
         unresolved_radial_pairs,
@@ -2100,28 +2100,28 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
             *radial_maps,
             vec![
                 cadmpeg_ir::SubdRadialSymmetryMap {
-                    selector: cadmpeg_ir::SubdRadialMapSelector::Ef,
                     pairs: vec![[0, 1]],
+                    ..cadmpeg_ir::SubdRadialSymmetryMap::new(cadmpeg_ir::SubdRadialMapSelector::Ef)
                 },
                 cadmpeg_ir::SubdRadialSymmetryMap {
-                    selector: cadmpeg_ir::SubdRadialMapSelector::Er,
                     pairs: vec![[1, 0]],
+                    ..cadmpeg_ir::SubdRadialSymmetryMap::new(cadmpeg_ir::SubdRadialMapSelector::Er)
                 },
                 cadmpeg_ir::SubdRadialSymmetryMap {
-                    selector: cadmpeg_ir::SubdRadialMapSelector::Ff,
                     pairs: vec![[0, 0]],
+                    ..cadmpeg_ir::SubdRadialSymmetryMap::new(cadmpeg_ir::SubdRadialMapSelector::Ff)
                 },
                 cadmpeg_ir::SubdRadialSymmetryMap {
-                    selector: cadmpeg_ir::SubdRadialMapSelector::Fr,
                     pairs: vec![[0, 0]],
+                    ..cadmpeg_ir::SubdRadialSymmetryMap::new(cadmpeg_ir::SubdRadialMapSelector::Fr)
                 },
                 cadmpeg_ir::SubdRadialSymmetryMap {
-                    selector: cadmpeg_ir::SubdRadialMapSelector::Vf,
                     pairs: vec![[0, 1]],
+                    ..cadmpeg_ir::SubdRadialSymmetryMap::new(cadmpeg_ir::SubdRadialMapSelector::Vf)
                 },
                 cadmpeg_ir::SubdRadialSymmetryMap {
-                    selector: cadmpeg_ir::SubdRadialMapSelector::Vr,
                     pairs: vec![[1, 0]],
+                    ..cadmpeg_ir::SubdRadialSymmetryMap::new(cadmpeg_ir::SubdRadialMapSelector::Vr)
                 },
             ]
         );

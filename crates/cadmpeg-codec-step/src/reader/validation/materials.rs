@@ -240,12 +240,8 @@ pub(super) fn decode(
         let material = material.map(|(property, name)| {
             let id = PhysicalMaterialId::from(ids::data(kind!("physical_material"), property));
             ir.model.physical_materials.push(PhysicalMaterial {
-                id: id.clone(),
                 name: Some(name),
-                density: None,
-                static_friction: None,
-                dynamic_friction: None,
-                restitution: None,
+                ..PhysicalMaterial::new(id.clone())
             });
             id
         });

@@ -14,7 +14,6 @@
 mod materials_xml;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt::Write as _;
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -36,6 +35,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, Length};
 use cadmpeg_ir::topology::Color;
 
 use super::emit::{NodeMatch, NodeMatcher};
+use super::images::{ImageTable, ParsedImage};
 use super::mesh_decode::{dequantize_code, read_quantized_code};
 use super::structure::{is_numbered, Component, Structure};
 use super::tree::{
@@ -43,7 +43,7 @@ use super::tree::{
     parse_unit_float, segment_path, ClaimedSide, RecordKind, SegmentId, SegmentTree, SlotKind,
     Span,
 };
-use super::walk::{Image, Material, MaterialValue, Record, RenderingOptions, Texture};
+use super::walk::{Material, MaterialValue, Record, RenderingOptions, Texture};
 use crate::loss::EdrawingsLossCode;
 use materials_xml::{MaterialsXml, XmlMaterial};
 
@@ -167,23 +167,6 @@ struct SubSegmentInfo {
     slots: Vec<u32>,
 }
 
-struct ParsedImage<'a> {
-    offset: usize,
-    name: String,
-    compression: u8,
-    data: &'a [u8],
-    alpha: Option<(u8, &'a [u8])>,
-    reopened_id: Option<u32>,
-}
-
-impl ParsedImage<'_> {
-    fn same_content(&self, other: &Self) -> bool {
-        self.compression == other.compression
-            && self.data == other.data
-            && self.alpha == other.alpha
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StyleMatch {
     Unique(SegmentId),
@@ -196,9 +179,7 @@ struct TreeIndex<'a> {
     seg_app: HashMap<SegmentId, SegmentAppearance>,
     body_segments: Vec<Option<SegmentId>>,
     body_subs: Vec<Vec<SubSegmentInfo>>,
-    images: Vec<ParsedImage<'a>>,
-    seg_images: BTreeMap<SegmentId, Vec<usize>>,
-    global_images: BTreeMap<String, (usize, bool)>,
+    images: ImageTable<'a>,
     style_by_child: HashMap<(SegmentId, &'a str), Option<SegmentId>>,
 }
 
@@ -662,6 +643,8 @@ impl<'a> AppearanceContext<'a> {
             if !resolved.has_override_colour
                 && !resolved.has_transmission
                 && resolved.textures.is_empty()
+                && resolved.name.is_none()
+                && resolved.properties.is_empty()
             {
                 continue;
             }
@@ -732,14 +715,10 @@ fn resolve_appearance(layers: LayerInputs<'_>, textures: Vec<TextureRef>) -> Res
         || layer_transmission(layers.sub, layers.sub_xml, false).is_some()
         || layer_transmission(layers.body, layers.body_xml, false).is_some();
 
-    let opacity = (1.0 - scope_transmission.unwrap_or(0.0)).clamp(0.0, 1.0);
     let base_color = rgb.and_then(|[r, g, b]| {
-        Color::new(
-            r.clamp(0.0, 1.0),
-            g.clamp(0.0, 1.0),
-            b.clamp(0.0, 1.0),
-            opacity,
-        )
+        let [r, g, b, transmission] =
+            [r, g, b, scope_transmission.unwrap_or(0.0)].map(|part| part.clamp(0.0, 1.0));
+        Color::new(r, g, b, transmission).map(Color::invert_alpha)
     });
 
     let mut properties = BTreeMap::new();
@@ -930,9 +909,7 @@ fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex
         seg_app: HashMap::new(),
         body_segments: vec![None; structure.bodies.len()],
         body_subs: (0..structure.bodies.len()).map(|_| Vec::new()).collect(),
-        images: Vec::new(),
-        seg_images: BTreeMap::new(),
-        global_images: BTreeMap::new(),
+        images: ImageTable::default(),
         style_by_child: HashMap::new(),
     };
     let mut body_by_seg: BTreeMap<SegmentId, usize> = BTreeMap::new();
@@ -948,15 +925,7 @@ fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex
     };
     visit_index(&mut visit, tree.root(), VisitScope::default());
 
-    for object in tree.reopened.values() {
-        for record in &object.records {
-            if let RecordKind::Image(span) = record.kind {
-                if let Some(image) = parse_image(tree, span, Some(object.id)) {
-                    index.insert_image(None, image);
-                }
-            }
-        }
-    }
+    index.images.insert_reopened(tree);
 
     let mut needed_names: HashSet<&str> = HashSet::new();
     for app in index.seg_app.values() {
@@ -983,27 +952,6 @@ fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex
         index.style_by_child = style_by_child;
     }
     index
-}
-
-impl<'a> TreeIndex<'a> {
-    fn insert_image(&mut self, seg: Option<SegmentId>, image: ParsedImage<'a>) {
-        let idx = self.images.len();
-        let name = image.name.clone();
-        match self.global_images.get_mut(&name) {
-            Some((first_idx, conflict)) => {
-                if !self.images[*first_idx].same_content(&image) {
-                    *conflict = true;
-                }
-            }
-            None => {
-                self.global_images.insert(name, (idx, false));
-            }
-        }
-        self.images.push(image);
-        if let Some(seg_id) = seg {
-            self.seg_images.entry(seg_id).or_default().push(idx);
-        }
-    }
 }
 
 fn collect_style_index<'a>(
@@ -1196,9 +1144,7 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
                 }
             }
             RecordKind::Image(span) => {
-                if let Some(img) = parse_image(tree, span, None) {
-                    visit.index.insert_image(Some(seg_id), img);
-                }
+                visit.index.images.insert(tree, seg_id, span);
             }
             RecordKind::Style { path, .. } => {
                 visit
@@ -1349,15 +1295,14 @@ fn apply_material_record(mat: &Material<'_>, app: &mut SegmentAppearance) {
 
 fn parse_diffuse_text_colour(text: &str) -> Option<[f64; 3]> {
     let (_, rest) = text.split_once("diffuse color=")?;
+    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+    let group = rest.split_once(')').map_or(rest, |(group, _)| group);
     let mut channels = [None; 3];
-    for token in rest.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '`' | ',')) {
+    for token in group.split(|c: char| c.is_whitespace() || matches!(c, '(' | '`' | ',')) {
         for (slot, key) in channels.iter_mut().zip(["r=", "g=", "b="]) {
             if let Some(number) = token.strip_prefix(key) {
                 *slot = number.parse::<f64>().ok().filter(|v| v.is_finite());
             }
-        }
-        if token.starts_with("diffuse") && !token.starts_with("diffuse color") {
-            break;
         }
     }
     let [Some(r), Some(g), Some(b)] = channels else {
@@ -1418,31 +1363,6 @@ fn parse_texture(tree: &SegmentTree<'_>, span: Span) -> Option<(String, String)>
         return None;
     };
     Some((latin1(name), latin1(image)))
-}
-
-fn parse_image<'a>(
-    tree: &SegmentTree<'a>,
-    span: Span,
-    reopened_id: Option<u32>,
-) -> Option<ParsedImage<'a>> {
-    let Some(Record::Image(Image {
-        name,
-        compression,
-        data,
-        alpha,
-        ..
-    })) = tree.parse_record(span)
-    else {
-        return None;
-    };
-    Some(ParsedImage {
-        offset: span.start,
-        name: latin1(name),
-        compression,
-        data,
-        alpha,
-        reopened_id,
-    })
 }
 
 fn rgb_u8_to_f64([r, g, b]: [u8; 3]) -> [f64; 3] {
@@ -1521,57 +1441,44 @@ fn resolve_style_segment(index: &TreeIndex<'_>, owner: SegmentId, style_path: &s
     }
 }
 
-fn find_image_in_segment(
-    index: &TreeIndex<'_>,
+fn find_image_in_segment<'i, 'a>(
+    index: &'i TreeIndex<'a>,
     seg_id: SegmentId,
     img_name: &str,
     emitter: &mut Emitter,
-) -> Option<usize> {
-    let list = index.seg_images.get(&seg_id)?;
-    let mut found: Option<usize> = None;
-    let mut conflicted = false;
-    for &idx in list {
-        if index.images[idx].name == img_name {
-            if let Some(first) = found {
-                if !index.images[first].same_content(&index.images[idx]) {
-                    conflicted = true;
-                }
-            } else {
-                found = Some(idx);
-            }
-        }
-    }
-    if conflicted {
+) -> Option<&'i ParsedImage<'a>> {
+    let found = index.images.in_segment(seg_id, img_name)?;
+    if found.contested {
         emitter.record_texture_note(
             "duplicate embedded images shared a name in one segment; the first was kept",
             1,
         );
     }
-    found
+    Some(&found.value)
 }
 
-fn find_image_global(
-    index: &TreeIndex<'_>,
+fn find_image_global<'i, 'a>(
+    index: &'i TreeIndex<'a>,
     img_name: &str,
     emitter: &mut Emitter,
-) -> Option<usize> {
-    let &(idx, conflict) = index.global_images.get(img_name)?;
-    if conflict {
+) -> Option<&'i ParsedImage<'a>> {
+    let found = index.images.in_stream(img_name)?;
+    if found.contested {
         emitter.record_texture_note(
             "duplicate embedded images shared a name; the first was kept",
             1,
         );
     }
-    Some(idx)
+    Some(&found.value)
 }
 
-fn find_image_for_texture(
-    index: &TreeIndex<'_>,
+fn find_image_for_texture<'i, 'a>(
+    index: &'i TreeIndex<'a>,
     seg_id: SegmentId,
     fallback_seg: Option<SegmentId>,
     tex_name: &str,
     emitter: &mut Emitter,
-) -> Option<usize> {
+) -> Option<&'i ParsedImage<'a>> {
     if let Some(app) = index.seg_app.get(&seg_id) {
         for (name, img) in &app.texture_defs {
             if name == tex_name {
@@ -1607,8 +1514,8 @@ fn find_image_for_texture(
         }
     }
     if let Some(parent_seg) = fallback_seg {
-        if let Some(idx) = find_image_for_texture(index, parent_seg, None, tex_name, emitter) {
-            return Some(idx);
+        if let Some(image) = find_image_for_texture(index, parent_seg, None, tex_name, emitter) {
+            return Some(image);
         }
     }
     find_image_in_segment(index, seg_id, tex_name, emitter)
@@ -1639,12 +1546,8 @@ fn resolve_segment_textures(
     }
     let mut out = Vec::new();
     for tex_name in names {
-        let Some(img_idx) = find_image_for_texture(index, seg_id, fallback_seg, &tex_name, emitter)
+        let Some(image) = find_image_for_texture(index, seg_id, fallback_seg, &tex_name, emitter)
         else {
-            emitter.record_texture_note("referenced texture images are not embedded", 1);
-            continue;
-        };
-        let Some(image) = index.images.get(img_idx) else {
             emitter.record_texture_note("referenced texture images are not embedded", 1);
             continue;
         };
@@ -2025,10 +1928,6 @@ fn occurrence_path(
     Some(OccurrencePath(steps))
 }
 
-fn colour_key(c: Color) -> String {
-    format!("{:.6},{:.6},{:.6},{:.6}", c.r(), c.g(), c.b(), c.a())
-}
-
 impl Emitter {
     fn record_texture_note(&mut self, reason: &str, count: usize) {
         if count > 0 {
@@ -2057,17 +1956,22 @@ impl Emitter {
         &mut self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
-        image: &ParsedImage<'_>,
+        &ParsedImage {
+            offset,
+            image,
+            reopened_id,
+        }: &ParsedImage<'_>,
         claimed: &mut ClaimedSide,
         admitted: &mut u64,
     ) -> Result<Option<AssetId>, CodecError> {
-        if let Some(reopened_id) = image.reopened_id {
+        if let Some(reopened_id) = reopened_id {
             claimed.objects.insert(reopened_id);
         }
-        if let Some(id) = self.asset_cache.get(&image.offset) {
+        if let Some(id) = self.asset_cache.get(&offset) {
             return Ok(Some(id.clone()));
         }
         let media_type = image_media_type(image.data);
+        let name = latin1(image.name);
         let id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
             self.next_asset,
@@ -2076,7 +1980,7 @@ impl Emitter {
             ctx,
             RETAIN_APPEARANCE,
             id.clone(),
-            Some(image.name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
             Some(media_type.unwrap_or("application/octet-stream")),
             image.data,
         )?
@@ -2115,7 +2019,7 @@ impl Emitter {
             admitted,
             ADMIT_APPEARANCE,
         )?;
-        self.asset_cache.insert(image.offset, id.clone());
+        self.asset_cache.insert(offset, id.clone());
         Ok(Some(id))
     }
 
@@ -2126,45 +2030,15 @@ impl Emitter {
         resolved: &ResolvedAppearance,
         admitted: &mut u64,
     ) -> Result<AppearanceId, CodecError> {
-        let mut key = String::new();
-        if let Some(name) = &resolved.name {
-            key.push_str(name);
-        }
-        key.push('|');
-        if let Some(c) = resolved.base_color {
-            key.push_str(&colour_key(c));
-        }
-        key.push('|');
-        for (k, v) in &resolved.properties {
-            key.push_str(k.as_str());
-            key.push('=');
-            write!(key, "{:.6};", v.get()).unwrap_or(());
-        }
-        key.push('|');
-        for t in &resolved.textures {
-            key.push_str(&t.slot);
-            key.push(':');
-            key.push_str(match &t.asset_guid {
-                TextureAssetId::Asset(id) => id.as_str(),
-                TextureAssetId::Guid(g) => g.as_str(),
-            });
-            for val in [
-                t.mapping.u_scale,
-                t.mapping.v_scale,
-                t.mapping.u_offset,
-                t.mapping.v_offset,
-            ] {
-                if let Some(v) = val {
-                    write!(key, ",{:.6}", v.get()).unwrap_or(());
-                } else {
-                    key.push_str(",-");
-                }
-            }
-            if let Some(rot) = t.mapping.rotation {
-                write!(key, ",r{:.6}", rot.get()).unwrap_or(());
-            }
-            key.push(';');
-        }
+        let key = format!(
+            "{:?}",
+            (
+                &resolved.name,
+                resolved.base_color,
+                &resolved.properties,
+                &resolved.textures
+            )
+        );
         if let Some(id) = self.appearance_cache.get(&key) {
             return Ok(id.clone());
         }

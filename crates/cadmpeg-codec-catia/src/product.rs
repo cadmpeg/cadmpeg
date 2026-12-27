@@ -572,11 +572,10 @@ fn overrides(
             .entry(*outermost)
             .or_default()
             .push(NestedOverride {
-                path: occurrence_path(below),
                 transform: state.transform,
                 suppressed: state.activation.suppressed(),
                 visible: state.visible,
-                representation: None,
+                ..NestedOverride::new(occurrence_path(below))
             });
     }
     Ok(overrides)
@@ -592,10 +591,12 @@ fn emit_attributes(
         ctx.charge_entities(1, "catia occurrence attribute")?;
         let id = format!("catia:product:attribute#{}-{index}", instance.entity_id);
         ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::mint(id).map_err(CodecError::malformed)?,
-            target: AttributeTarget::Occurrence(occurrence.clone()).into(),
-            name: name.clone(),
             values: vec![value.clone()],
+            ..SourceAttribute::new(
+                AttributeId::mint(id).map_err(CodecError::malformed)?,
+                AttributeTarget::Occurrence(occurrence.clone()).into(),
+                name.clone(),
+            )
         });
     }
     Ok(())

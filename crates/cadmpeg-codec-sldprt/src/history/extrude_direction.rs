@@ -16,7 +16,7 @@ use cadmpeg_ir::topology::{Face, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::resolved_features::transforms::Frame;
+use crate::frame::Frame;
 
 const EPS_CARRIER_DISTANCE: f64 = 1.0e-6;
 const EPS_BOUNDARY_DISTANCE: f64 = 1.0e-4;

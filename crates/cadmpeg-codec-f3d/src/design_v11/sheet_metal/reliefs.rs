@@ -72,8 +72,8 @@ pub(super) fn project(
         shape: NonBlankString::new(format!("f3d:bend_relief:{}", stored.shape))
             .map(ReliefShape::Native),
         width: neutral("its bend-relief width", stored.width),
-        width_ratio: None,
         depth: neutral("its bend-relief depth", stored.depth),
+        ..Relief::new()
     }
 }
 

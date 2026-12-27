@@ -46,14 +46,12 @@ fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles, Vec<u8>) {
         .unwrap();
     let start = usize::try_from(name.offset).unwrap();
     let mut exact = ExactProfiles::default();
-    exact.insert(
-        &lane.id,
+    crate::test_support::carchive::walk_of(&mut exact, &lane.id).sketch_profiles =
         vec![crate::carchive::SketchProfile {
             stream,
             owner_start: start,
             owner_end: start + 1,
-        }],
-    );
+        }];
     (ir, fidelity, exact, file)
 }
 
@@ -73,9 +71,8 @@ fn projected(
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
     let mut projected = ir.clone();
-    let configurations =
-        crate::design_read::configurations::read(&native.feature_histories).unwrap();
-    let nodes = crate::design_read::nodes::read(
+    let configurations = crate::configuration::read(&native.feature_histories).unwrap();
+    let nodes = crate::node_read::read(
         &native.feature_histories,
         &crate::resolved_features::datums::Datums::default(),
         &native.feature_input_lanes,
@@ -106,7 +103,7 @@ fn projected(
     super::project_configuration_sketch_states_with_cache(
         &ctx,
         &mut projected,
-        crate::history::configuration::ConfigurationSketchSources {
+        crate::configuration::ConfigurationSketchSources {
             read: &mut read,
             histories: &native.feature_histories,
             exact,

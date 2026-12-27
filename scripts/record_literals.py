@@ -174,6 +174,7 @@ def literals(text, known):
                 record
                 and len(names) == len(set(names))
                 and not is_arm(text, end + 1)
+                and not (before.endswith("|") and text[end + 1:].lstrip().startswith("|"))
                 and not any(start <= begin < stop for start, stop in taken)
             ):
                 path = text[begin:match.end() - 1].rstrip()
@@ -199,10 +200,21 @@ def rewritten(source, text, literal):
     tail = source[literal.parts[-1][2]:literal.end]
     if comments or "//" in tail:
         return None
-    arguments = ", ".join(
+    arguments = [
         source[fields[name][0]:fields[name][1]].strip() for name in literal.record.arguments
-    )
-    built = f"{literal.path}::new({arguments})"
+    ]
+    # The arguments follow the optional fields and each other. A value that is
+    # moved before it is cloned is cloned first and moved last instead.
+    values = [held.split(":", 1)[-1].strip() for held in kept] + arguments
+    for at, value in enumerate(values):
+        clones = [later for later in range(at + 1, len(values)) if values[later] == f"{value}.clone()"]
+        if re.fullmatch(r"[a-z_]\w*", value) and clones:
+            values[at], values[clones[-1]] = f"{value}.clone()", value
+    for at, field in enumerate(kept):
+        name = field.split(":", 1)[0]
+        if values[at] != field.split(":", 1)[-1].strip():
+            kept[at] = f"{name}: {values[at]}"
+    built = f"{literal.path}::new({', '.join(values[len(kept):])})"
     return f"{literal.path} {{ {', '.join(kept)}, ..{built} }}" if kept else built
 
 

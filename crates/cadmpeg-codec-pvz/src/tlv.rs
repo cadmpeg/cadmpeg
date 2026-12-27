@@ -26,7 +26,7 @@ impl Record<'_> {
     }
 }
 
-pub(super) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, CodecError> {
+pub(crate) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, CodecError> {
     if stream.is_empty() {
         return Ok(None);
     }
@@ -37,7 +37,7 @@ pub(super) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, Code
     Ok(Some(Record { tag, payload }))
 }
 
-pub(super) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32, CodecError> {
+pub(crate) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32, CodecError> {
     let first = next(stream)?.filter(|first| {
         first.tag == STREAM_INDEX_TAG && first.payload.window().len() == STREAM_INDEX_LEN
     });
@@ -60,6 +60,7 @@ pub(super) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32,
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::View;
+    use cadmpeg_core::CodecError;
 
     use super::{stream_index, STREAM_INDEX_TAG};
     use crate::test_support::ol::tlv;
@@ -67,7 +68,13 @@ mod tests {
     #[test]
     fn the_stream_index_record_names_its_stream() {
         let stream = tlv(STREAM_INDEX_TAG, &2_u32.to_le_bytes());
-        assert!(stream_index(&mut View::over_retained(&stream), 0x0100_0001).is_err());
+        let refused = |bytes: &[u8], id: u32| {
+            matches!(
+                stream_index(&mut View::over_retained(bytes), id),
+                Err(CodecError::Malformed(_))
+            )
+        };
+        assert!(refused(&stream, 0x0100_0001));
         assert_eq!(
             stream_index(&mut View::over_retained(&stream), 0x0100_0002).unwrap(),
             2
@@ -77,7 +84,7 @@ mod tests {
             stream_index(&mut View::over_retained(&exact), 0x0100_0003).unwrap(),
             3
         );
-        assert!(stream_index(&mut View::over_retained(&tlv(5, &[0; 4])), 0x0100_0000).is_err());
-        assert!(stream_index(&mut View::over_retained(&[]), 0x0100_0000).is_err());
+        assert!(refused(&tlv(5, &[0; 4]), 0x0100_0000));
+        assert!(refused(&[], 0x0100_0000));
     }
 }

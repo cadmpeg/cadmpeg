@@ -1939,36 +1939,20 @@ pub(super) fn validate_parameter_scopes(
                 &native.design_edge_operands,
             )
         }) {
-            findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!(
+            findings.push(Finding { entity: Some(scope.id.clone()), ..Finding::new(Check::NativeLinks, cadmpeg_ir::rule_name!(
                     "f3d/parameter_scopes.fusion-ruled-surface-inputs-assumed"
-                ),
-                related: Vec::new(),
-                check: Check::NativeLinks,
-                severity: Severity::Warning,
-                message:
-                    "Fusion SurfaceRuled boundary groups are not all edge groups, or its selection inputs do not start with the first ruled edge or hold an input of unknown meaning"
-                        .into(),
-                entity: Some(scope.id.clone()),
-            });
+                ), Severity::Warning, "Fusion SurfaceRuled boundary groups are not all edge groups, or its selection inputs do not start with the first ruled edge or hold an input of unknown meaning"
+                        .into()) });
         }
         if split_face_link
             && scope.split_face_operation().is_some_and(
                 cadmpeg_f3d_native::records::feature::split_face::DesignSplitFaceOperation::carrier_type_assumed,
             )
         {
-            findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!(
+            findings.push(Finding { entity: Some(scope.id.clone()), ..Finding::new(Check::NativeLinks, cadmpeg_ir::rule_name!(
                     "f3d/parameter_scopes.fusion-splitface-carrier-registration-conflicts-inline"
-                ),
-                related: Vec::new(),
-                check: Check::NativeLinks,
-                severity: Severity::Warning,
-                message:
-                    "Fusion SplitFace carrier registration conflicts with its inline type qualifier"
-                        .into(),
-                entity: Some(scope.id.clone()),
-            });
+                ), Severity::Warning, "Fusion SplitFace carrier registration conflicts with its inline type qualifier"
+                        .into()) });
         }
     }
     Ok(())

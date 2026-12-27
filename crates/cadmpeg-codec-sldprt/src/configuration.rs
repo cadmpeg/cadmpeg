@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration-lane enrichment and design-state projection.
 
+pub(crate) fn read(histories: &[FeatureHistory]) -> Result<Vec<Configuration>, CodecError> {
+    histories
+        .iter()
+        .flat_map(|history| &history.configurations)
+        .map(|record| {
+            Ok(Configuration {
+                id: neutral_configuration_id(&record.id)?,
+                ordinal: record.ordinal,
+                active: false,
+                source_index: record.partition_index(),
+                name: Some(record.name.clone()),
+                material: record.material.clone(),
+                properties: record.properties.clone(),
+                bodies: None,
+                native_ref: Some(record.id.clone()),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod admission_tests;
 
@@ -14,11 +34,16 @@ mod profile_body_tests;
 mod solid_tests;
 
 use crate::design_read::configurations::Configuration;
-use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReference, Role};
+use crate::design_read::configurations::ConfigurationSamples;
+use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
+use crate::history::project::neutral_configuration_id;
 use crate::records::FeatureHistory;
+use crate::resolved_features::assembly::configuration_lane_assignments;
+use crate::resolved_features::assembly::configuration_state_lane;
 use cadmpeg_core::text::NamedCount;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -30,27 +55,14 @@ use crate::resolved_features::curves::{
     node_plane_frames, reference_plane_frame, SketchPlaneFrame,
 };
 use crate::resolved_features::datums::{Datums, PlaneFrame};
+use crate::resolved_features::stream_votes::StreamVotes;
 
 const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryEnrichment<'a> {
-    Read(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
-    Write(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
-}
-
-pub(crate) fn enrich_history_parameters_semantic(
-    histories: &mut [FeatureHistory],
-    lanes: &[crate::records::FeatureInputLane],
-) {
-    crate::resolved_features::parameters::enrich_history_parameters(histories, lanes, true);
-}
-
-pub(crate) fn enrich_history_parameters_values_only(
-    histories: &mut [FeatureHistory],
-    lanes: &[crate::records::FeatureInputLane],
-) {
-    crate::resolved_features::parameters::enrich_history_parameters(histories, lanes, false);
+    Read(&'a crate::design_read::WalkedStartTags),
+    Write(&'a crate::design_read::WalkedStartTags),
 }
 
 pub(crate) fn enrich_history_semantic(
@@ -62,6 +74,7 @@ pub(crate) fn enrich_history_semantic(
     mode: HistoryEnrichment<'_>,
     part: PartStatement,
 ) -> Result<(Datums, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
+    let mut votes = StreamVotes::new(part.active);
     let (HistoryEnrichment::Read(walked) | HistoryEnrichment::Write(walked)) = mode;
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
         histories, lanes, walked,
@@ -76,6 +89,7 @@ pub(crate) fn enrich_history_semantic(
         histories,
         lanes,
         supplemental_lanes,
+        &mut votes,
     );
     crate::resolved_features::operations::enrich_history_split_lines(histories, lanes);
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(
@@ -84,7 +98,9 @@ pub(crate) fn enrich_history_semantic(
         part.version,
     );
     crate::resolved_features::direct_edits::enrich_history_move_body_translations(histories, lanes);
-    enrich_history_parameters_semantic(histories, lanes);
+    crate::resolved_features::parameters::enrich_history_parameters(
+        histories, lanes, true, &mut votes,
+    );
     if matches!(mode, HistoryEnrichment::Read(_)) {
         crate::resolved_features::holes::enrich_history_hole_constructions(histories, lanes);
         crate::resolved_features::holes::enrich_history_cosmetic_thread_diameters(histories, lanes);
@@ -92,12 +108,13 @@ pub(crate) fn enrich_history_semantic(
         crate::resolved_features::holes::
             enrich_history_cosmetic_thread_diameters_without_hole_constructions(histories, lanes, |_, _| {});
     }
-    let mut datums = Datums::read(histories, lanes, part.length_unit)?;
+    let mut datums = Datums::read(histories, lanes, part.length_unit, &mut votes)?;
     datums.state_distances(histories);
     crate::pmi::enrich_history_parameters(histories, pmi_dimensions);
     apply_evaluated_parameters(ctx, histories)?;
-    datums.place(histories, lanes)?;
+    datums.place(histories, lanes, &mut votes)?;
     let mut losses = sweep_section_notes;
+    losses.extend(votes.loss());
     if ambiguous_body_features > 0 {
         losses.push(crate::loss::SldprtLossCode::FeatureBodyPathAmbiguous.note(format!(
             "{ambiguous_body_features} feature(s) retain ambiguous compact body-path candidates because a local identifier also spells a complete tagged entry."
@@ -153,8 +170,6 @@ fn configuration_history_units(histories: &[FeatureHistory]) -> Option<usize> {
     })
 }
 
-pub(crate) type ConfigurationSamples = HashMap<ConfigurationId, HashSet<ParameterId>>;
-
 #[derive(Default)]
 pub(crate) struct ConfigurationProjection {
     pub(crate) unprojected: usize,
@@ -180,6 +195,8 @@ pub(crate) struct PartStatement {
     pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     /// The version of the part (`sldprt.md` §8.2).
     pub(crate) version: Option<u32>,
+    /// The slot of the active configuration.
+    pub(crate) active: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -190,7 +207,7 @@ pub(crate) struct ConfigurationSources<'a> {
     pub(crate) pmi_dimensions: &'a [crate::records::PmiDimension],
     pub(crate) part: PartStatement,
     pub(crate) nodes: &'a [Node],
-    pub(crate) walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
+    pub(crate) walked_starts: &'a crate::design_read::WalkedStartTags,
 }
 
 fn project_configuration_design_states_within(
@@ -244,6 +261,7 @@ fn project_configuration_design_states_within(
             &mut projection,
             scoped_lanes,
             true,
+            &mut StreamVotes::default(),
             &mut observe,
         );
         crate::resolved_features::holes::
@@ -303,7 +321,7 @@ fn project_configuration_design_states_within(
             HistoryEnrichment::Write(walked_starts),
             part,
         )?;
-        let mut configuration_nodes = design_nodes::read(&projection, &datums, scoped_lanes)?;
+        let mut configuration_nodes = crate::node_read::read(&projection, &datums, scoped_lanes)?;
         shared_planes.inherit(&mut configuration_nodes);
         result.nodes.insert(
             configurations[configuration_index].id.clone(),
@@ -582,7 +600,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &nodes,
             &parameters,
             scoped_lanes,
-        )?;
+        );
         crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
             ctx,
             &mut read.sketch_entities,
@@ -847,81 +865,6 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
     }
 }
 
-#[derive(Clone, Copy)]
-struct SlotMatch {
-    first: usize,
-    unique: bool,
-}
-
-struct ConfigurationSlots {
-    explicit: HashMap<u32, SlotMatch>,
-    ordinal: HashMap<u32, SlotMatch>,
-}
-
-impl ConfigurationSlots {
-    fn new<'a>(slots: impl IntoIterator<Item = (Option<&'a str>, u32)>) -> Self {
-        fn note(matches: &mut HashMap<u32, SlotMatch>, key: u32, index: usize) {
-            matches
-                .entry(key)
-                .and_modify(|found| found.unique = false)
-                .or_insert(SlotMatch {
-                    first: index,
-                    unique: true,
-                });
-        }
-        let mut explicit = HashMap::new();
-        let mut ordinal = HashMap::new();
-        for (index, (id, position)) in slots.into_iter().enumerate() {
-            match id.and_then(|value| value.parse::<u32>().ok()) {
-                Some(id) => note(&mut explicit, id, index),
-                None => note(&mut ordinal, position, index),
-            }
-        }
-        Self { explicit, ordinal }
-    }
-
-    fn index_for_slot(&self, slot_index: u32) -> Option<usize> {
-        let found = self
-            .explicit
-            .get(&slot_index)
-            .or_else(|| self.ordinal.get(&slot_index))?;
-        found.unique.then_some(found.first)
-    }
-}
-
-pub(crate) fn configuration_lane_assignments<'a>(
-    slots: impl IntoIterator<Item = (Option<&'a str>, u32)>,
-    lanes: &[crate::records::FeatureInputLane],
-) -> Vec<(usize, usize)> {
-    let mut lanes_by_configuration = BTreeMap::<u32, Vec<usize>>::new();
-    for (lane_index, lane) in lanes
-        .iter()
-        .enumerate()
-        .filter(|(_, lane)| configuration_state_lane(lane))
-    {
-        let Some(slot_index) = lane
-            .configuration
-            .as_deref()
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let indices = lanes_by_configuration.entry(slot_index).or_default();
-        indices.push(lane_index);
-    }
-    let slots = ConfigurationSlots::new(slots);
-    let mut result = Vec::new();
-    for (slot_index, lane_indices) in lanes_by_configuration {
-        let [lane_index] = lane_indices.as_slice() else {
-            continue;
-        };
-        if let Some(configuration_index) = slots.index_for_slot(slot_index) {
-            result.push((configuration_index, *lane_index));
-        }
-    }
-    result
-}
-
 pub(crate) fn unresolved_configuration_lanes(
     configurations: &[Configuration],
     lanes: &[crate::records::FeatureInputLane],
@@ -952,8 +895,4 @@ pub(crate) fn unresolved_configuration_lanes(
         }
     }
     count
-}
-
-fn configuration_state_lane(lane: &crate::records::FeatureInputLane) -> bool {
-    !crate::resolved_features::assembly::is_supplemental_config_lane(lane)
 }

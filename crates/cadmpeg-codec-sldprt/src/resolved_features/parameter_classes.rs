@@ -19,6 +19,8 @@ use crate::records::{
     ArchiveParameterClass, FeatureInputClass, FeatureInputLane, FeatureInputScalar,
     FeatureInputScalarRole,
 };
+use crate::sole::{sole, unanimous};
+use crate::stored::finite_f64;
 
 /// The bytes of a class declaration before its name: the `ff ff 01 00`
 /// marker and the u16 name length.
@@ -605,16 +607,14 @@ pub(super) fn only_assignments(
         .iter()
         .zip(&backward)
         .map(|(forward, backward)| {
-            let mut both = forward
-                .iter()
-                .zip(backward)
-                .enumerate()
-                .filter(|&(_, (&forward, &backward))| forward && backward)
-                .map(|(declaration, _)| declaration);
-            match (both.next(), both.next()) {
-                (Some(declaration), None) => Some(declaration),
-                _ => None,
-            }
+            sole(
+                forward
+                    .iter()
+                    .zip(backward)
+                    .enumerate()
+                    .filter(|&(_, (&forward, &backward))| forward && backward)
+                    .map(|(declaration, _)| declaration),
+            )
         })
         .collect()
 }
@@ -647,7 +647,7 @@ fn stated(
                 {
                     return None;
                 }
-                View::f64_le_at(payload, offset).filter(|value| value.is_finite())
+                finite_f64(payload, offset)
             })
     };
     Some(match class {
@@ -748,11 +748,10 @@ fn token_classes(
     claims
         .into_iter()
         .filter_map(|(index, claims)| {
-            let (&(first, _), rest) = claims.split_first()?;
-            if rest.iter().any(|&(claim, _)| claim != first) {
+            let Some(class) = unanimous(claims.iter().map(|&(claim, _)| claim)) else {
                 return Some((index, TokenClass::Contested));
-            }
-            let class = first?;
+            };
+            let class = class?;
             Some((
                 index,
                 if claims.iter().all(|&(_, assumed)| assumed) {

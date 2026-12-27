@@ -167,9 +167,8 @@ impl DecodeContext<'_> {
             ),
             Storage::Embedded,
         );
-        let stated_text = |text: &str| (!text.trim().is_empty()).then(|| text.to_owned());
-        stated.source_name = stated_text(&definition.name);
-        stated.description = stated_text(&definition.description);
+        stated.source_name = crate::presentation::named(&definition.name);
+        stated.description = crate::presentation::named(&definition.description);
         stated.native_ref =
             cadmpeg_ir::native::native_record_id(crate::product::definition_id(uuid));
         let document = self.session.edit_appended_model(first)?;

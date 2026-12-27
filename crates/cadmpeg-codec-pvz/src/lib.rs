@@ -46,6 +46,7 @@ mod ol;
 mod package;
 mod pvs;
 mod read;
+mod tlv;
 mod tolerance;
 
 #[doc(hidden)]
