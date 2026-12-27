@@ -502,6 +502,7 @@ fn replaced_hole_start_face_rejects_duplicate_face_surface_bindings() {
     .into();
     let state = |id, previous, topology, versions| {
         let (mut state, _, _) = crate::test_support::history::linked_state(id, previous);
+        state.node_index = id;
         state.parent = "f3d:one:history#0".to_owned();
         state.id = format!("{}:state#{id}", state.parent);
         (state, Some(topology), versions)

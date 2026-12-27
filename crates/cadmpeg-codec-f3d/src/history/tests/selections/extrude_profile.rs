@@ -398,51 +398,55 @@ fn profile_face_group_cardinality_emits_order_assumed_loss() {
         json::from_value::<DesignFaceOperand>(cadmpeg_core::json!({
             "id": format!("f3d:Design/BulkStream.dat:design-face-operand#{record_index}"),
             "scope_record_index": 42,
-            "scope_reference_ordinal": 1,
+            "scope_reference_ordinal": 0,
+            "group_record_index": group_record_index,
+            "group_member_ordinal": group_member_ordinal,
             "record_index": record_index,
             "byte_offset": 0,
-            "class_tag": "267",
-            "paired_byte_offset": 0,
-            "paired_class_tag": "260",
+            "class_tag": "297",
+            "paired_byte_offset": 16,
+            "paired_class_tag": "259",
             "recipe_record_index": record_index + 3,
-            "recipe_record_byte_offset": 0,
+            "recipe_record_byte_offset": 32,
             "recipe_id": format!(
                 "f3d:Design/BulkStream.dat:construction-recipe#{}",
                 record_index + 3
             ),
-            "recipe_prefix_offset": 0,
+            "recipe_prefix_offset": 43,
             "recipe_prefix_bytes": "",
             "recipe_references": [],
+            "recipe_kind": "bounded_face",
             "recipe_program_offset": 0,
-            "recipe_program": [],
+            "recipe_program": [0],
+            "recipe_node_offsets": [],
+            "recipe_nodes": [],
             "next_record_index": record_index + 4,
-            "next_byte_offset": 0,
-            "group": {
-                "record_index": group_record_index,
-                "member_ordinal": group_member_ordinal
-            }
+            "next_byte_offset": 160
         }))
-        .unwrap()
+        .expect("profile face operand")
     };
-    let scope = json::from_value::<DesignParameterScope>(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:scope#42",
-        "record_index": 42,
-        "byte_offset": 0,
-        "class_tag": "267",
-        "kind": "Extrude",
-        "scope_name": "Extrude1",
-        "scope_name_offset": 0,
-        "reference_count": 2,
-        "reference_count_offset": 0,
-        "reference_members": [1, 100],
-        "reference_member_offsets": [0, 11],
-        "parameter_owners": [],
-        "history_state_id": 2,
-        "previous_history_state_id": 1,
-        "tail_bytes": ""
-    }))
+    let mut scope = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#42",
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
+        42,
+    )
     .unwrap();
-    let groups = vec![group(100, 1, vec![110, 120])];
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    vec![100, 110, 120],
+                    vec![14, 25, 36],
+                    "reference_members",
+                )
+                .unwrap();
+            draft.reference_count_offset = 9;
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    let groups = vec![group(100, 0, vec![110, 120])];
     let mut operands = vec![operand(110, 100, 0), operand(120, 100, 1)];
     let state = |state_id, topology, next_ref| {
         (

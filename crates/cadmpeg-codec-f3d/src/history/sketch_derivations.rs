@@ -507,7 +507,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
                 aux_occurrence_records(
                     scan,
                     (&entry.name, bytes, stream),
-                    group,
+                    &group,
                     &mut offsets_cache,
                     &mut meta_types_cache,
                 )
@@ -565,7 +565,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             aux_occurrence_records(
                 scan,
                 (&entry.name, bytes, stream),
-                group,
+                &group,
                 &mut offsets_cache,
                 &mut meta_types_cache,
             )
@@ -1593,8 +1593,8 @@ fn placed_results(
 /// record) return `None` so rotated/translated occurrence projections are never
 /// bound without an explicit `Pick.context`.
 fn aux_occurrence_records<'a>(
-    scan: &ContainerScan<'_>,
-    (entry_name, bytes, stream): (&str, &'a [u8], &'a str),
+    scan: &'a ContainerScan<'a>,
+    (entry_name, bytes, stream): (&'a str, &'a [u8], &'a str),
     group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
     offsets_cache: &mut FastMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
     meta_types_cache: &mut FastMap<&'a str, Option<Vec<(String, u32)>>>,
