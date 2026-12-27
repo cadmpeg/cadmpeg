@@ -22,7 +22,8 @@ use cadmpeg_ir::CadIr;
 use crate::parameter::{Token, TokenValue};
 
 use super::{DirectoryColor, Entity, Presentation, Synthesis};
-use crate::ids::{KeyPart, Word};
+use crate::directory::stated_sequence;
+use crate::ids::{DirectoryId, KeyPart, Word};
 use crate::parameter::pointers::{
     analytic_directions, CurveUses, ANALYTIC_LOCATION, BOUNDED_BOUNDARIES, CURVE_ON_SURFACE_PCURVE,
     TRIMMED_INNER_BOUNDARIES, TRIMMED_OUTER_BOUNDARY,
@@ -660,7 +661,7 @@ fn display_drops(
         let source = source.as_ref().and_then(|value| value.as_str());
         let holders = source
             .filter(|source| !drops.contains_key(*source))
-            .and_then(entity_sequence)
+            .and_then(DirectoryId::sequence)
             .and_then(|sequence| Some((sequence, held.0.get(&sequence)?)));
         let Some((sequence, holders)) = holders else {
             let reason = source
@@ -851,9 +852,7 @@ fn integer(parameters: &[Token], index: usize) -> Option<i64> {
 }
 
 fn pointer(parameters: &[Token], index: usize) -> Option<u32> {
-    integer(parameters, index)
-        .filter(|sequence| *sequence > 0)
-        .and_then(|sequence| u32::try_from(sequence).ok())
+    integer(parameters, index).and_then(stated_sequence)
 }
 
 fn use_pcurve(record: &[Token], uses: CurveUses, use_: usize, index: usize) -> Option<u32> {
@@ -887,12 +886,8 @@ fn transformations_named(record: &NativeRecord) -> Vec<u32> {
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|reference| entity_sequence(reference.get("target")?.as_str()?));
+        .filter_map(|reference| DirectoryId::sequence(reference.get("target")?.as_str()?));
     pointer.into_iter().chain(references).collect()
-}
-
-pub(super) fn entity_sequence(id: &str) -> Option<u32> {
-    id.strip_prefix("iges:entity:directory#")?.parse().ok()
 }
 
 fn is_name_form(record: &NativeRecord) -> bool {
@@ -933,7 +928,7 @@ fn name_property_owners(namespace: &NativeNamespace) -> BTreeMap<u32, BTreeSet<u
                     });
             let Some(source) = record
                 .field("source_entity")
-                .and_then(|value| value.as_str().and_then(entity_sequence))
+                .and_then(|value| value.as_str().and_then(DirectoryId::sequence))
             else {
                 continue;
             };
@@ -946,7 +941,7 @@ fn name_property_owners(namespace: &NativeNamespace) -> BTreeMap<u32, BTreeSet<u
                     .and_then(|value| value.as_array().cloned())
                     .unwrap_or_default()
                     .iter()
-                    .filter_map(|owner| entity_sequence(owner.as_str()?)),
+                    .filter_map(|owner| DirectoryId::sequence(owner.as_str()?)),
             );
         }
     }

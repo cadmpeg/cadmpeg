@@ -433,9 +433,9 @@ pub(crate) fn apply(
             }
             ir.model.drawings.push(record);
             items.push(Placed {
-                drawing: view_id,
                 position: view.position_mm.and_then(FiniteVector::new),
                 rotation: view.rotation_rad.and_then(Angle::new),
+                ..Placed::new(view_id)
             });
         }
 
@@ -472,10 +472,7 @@ pub(crate) fn apply(
             );
         }
         ir.model.drawings.push(record);
-        set_sheets.push(SetSheet {
-            sheet: sheet_id,
-            number: None,
-        });
+        set_sheets.push(SetSheet::new(sheet_id));
     }
 
     ctx.charge_entities(1, "emit CATIA drawing set")?;

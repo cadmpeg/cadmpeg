@@ -303,30 +303,23 @@ impl Document {
     ) -> Self {
         let ordinal = self.parameters.len();
         self.parameters.push(DesignParameter {
-            id: cadmpeg_ir::design::ids::ParameterId::mint(format!(
-                "f3d:model:parameter#{ordinal}"
-            ))
-            .unwrap(),
-            scope: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
             owner: Some(ParameterOwner::Feature(self.id())),
-            position: None,
-            name: None,
             kind: Some(kind),
-            unit: None,
-            definition: ParameterDefinition::Unset,
             value: Some(value),
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: NativeOptions::new(),
             source_settings: BTreeMap::from([(
                 cadmpeg_ir::codec_name!("f3d:role"),
                 NativeOption::Text(Dimension::Literal(
                     cadmpeg_core::text::NonBlankString::new(role).unwrap(),
                 )),
             )]),
-            native_ref: None,
+            ..DesignParameter::new(
+                cadmpeg_ir::design::ids::ParameterId::mint(format!(
+                    "f3d:model:parameter#{ordinal}"
+                ))
+                .unwrap(),
+                cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
+                ParameterDefinition::Unset,
+            )
         });
         self
     }
@@ -387,22 +380,14 @@ impl Document {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let mut features = [Feature {
-            unstated: None,
-            id: self.id(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Combine),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
             component: self.component.clone(),
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(
                 self.records.design_parameter_scopes[0].id.clone(),
             ),
+            ..Feature::new(
+                self.id(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Combine)),
+            )
         }];
         let mut joined = super::super::place::creations(
             &mut features,

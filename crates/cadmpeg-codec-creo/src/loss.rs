@@ -183,6 +183,7 @@ pub(crate) enum CreoLossCode {
     CurveExpressionSolveControlUnresolved,
     CurveExpressionKindProhibited,
     PlaneSupportVariantsCapped,
+    InlineFrameReadingsCapped,
     SectionSignBranchesCapped,
     CurveExpressionTextCapped,
     TocScanCapped,
@@ -378,6 +379,7 @@ impl CreoLossCode {
             }
             Self::CurveExpressionKindProhibited => "curve-expression.kind-prohibited",
             Self::PlaneSupportVariantsCapped => "geometry.plane-support-variants-capped",
+            Self::InlineFrameReadingsCapped => "geometry.inline-frame-readings-capped",
             Self::SectionSignBranchesCapped => "section.sign-branches-capped",
             Self::CurveExpressionTextCapped => "curve-expression.text-capped",
             Self::TocScanCapped => "container.toc-scan-capped",
@@ -549,6 +551,7 @@ impl CreoLossCode {
             | Self::CurveExpressionSolveControlUnresolved
             | Self::CurveExpressionKindProhibited
             | Self::PlaneSupportVariantsCapped
+            | Self::InlineFrameReadingsCapped
             | Self::SectionSignBranchesCapped
             | Self::CurveExpressionTextCapped
             | Self::TocScanCapped
@@ -670,7 +673,8 @@ impl CreoLossCode {
             | Self::ActiveBoundaryPlaneUnresolved
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
-            | Self::PlaneSupportVariantsCapped => LossTaxonomy::GeometryNotTransferred,
+            | Self::PlaneSupportVariantsCapped
+            | Self::InlineFrameReadingsCapped => LossTaxonomy::GeometryNotTransferred,
             Self::CountFramedCurveCarrierUnverified
             | Self::PeriodicTwinCarrierAssumed
             | Self::CylinderPointOutlineAssumed
@@ -952,6 +956,7 @@ mod tests {
                 "curve-expression.solve-control-unresolved",
                 "curve-expression.kind-prohibited",
                 "geometry.plane-support-variants-capped",
+                "geometry.inline-frame-readings-capped",
                 "section.sign-branches-capped",
                 "curve-expression.text-capped",
                 "container.toc-scan-capped",

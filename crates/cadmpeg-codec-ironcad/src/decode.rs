@@ -369,7 +369,9 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
             IronCadLossCode::BodyRecordsRetained
         }
-        AsmLoss::UnmappedSupportChart { .. } => IronCadLossCode::GeometrySupportChartUnresolved,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            IronCadLossCode::GeometrySupportChartUnresolved
+        }
     };
     code.note(loss.to_string())
 }

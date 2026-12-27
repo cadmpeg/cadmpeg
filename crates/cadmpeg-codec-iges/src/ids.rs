@@ -88,6 +88,7 @@ pub(crate) enum Word {
     PlacedDirectrix,
     PlacedGeneratrix,
     PlacedSource,
+    ReversedRail,
     Start,
 }
 
@@ -104,6 +105,7 @@ impl Word {
             Self::PlacedDirectrix => "placed-directrix",
             Self::PlacedGeneratrix => "placed-generatrix",
             Self::PlacedSource => "placed-source",
+            Self::ReversedRail => "reversed-rail",
             Self::Start => "start",
         }
     }
@@ -444,6 +446,35 @@ minter!(
     "model",
     "appearance-binding"
 );
+
+/// The id of the native record of the Directory Entry at this sequence.
+#[derive(Clone, Copy)]
+pub(crate) struct DirectoryId(pub(crate) u32);
+
+impl DirectoryId {
+    const NAMESPACE: &str = "iges:entity:directory#";
+
+    /// The sequence that `id` names, where it is such an id.
+    pub(crate) fn sequence(id: &str) -> Option<u32> {
+        id.strip_prefix(Self::NAMESPACE)?.parse().ok()
+    }
+}
+
+impl fmt::Display for DirectoryId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}{}", Self::NAMESPACE, self.0)
+    }
+}
+
+impl serde::Serialize for DirectoryId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+pub(crate) fn directory_entity(sequence: u32) -> String {
+    DirectoryId(sequence).to_string()
+}
 
 #[cfg(test)]
 mod tests {

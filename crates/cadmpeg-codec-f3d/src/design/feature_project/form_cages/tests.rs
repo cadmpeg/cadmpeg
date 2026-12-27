@@ -564,18 +564,18 @@ fn form_scope(
 
 fn neutral_form_cage(id: &str, uuid: &str) -> cadmpeg_ir::SubdSurface {
     cadmpeg_ir::SubdSurface {
-        id: cadmpeg_ir::ids::SubdId::mint(id).expect("identity grammar"),
-        scheme: cadmpeg_ir::subd::SubdScheme::CatmullClark,
-        source_object: Some(cadmpeg_ir::SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("f3d"),
-            object_id: cadmpeg_core::text::NonBlankString::new(format!(
+        source_object: Some(cadmpeg_ir::SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("f3d"),
+            cadmpeg_core::text::NonBlankString::new(format!(
                 "FusionAssetName[Active]/TSplines.BlobParts/TSpline.{uuid}.tsm"
             ))
             .unwrap(),
-            instance_path: Vec::new(),
-        }),
-        cage: cadmpeg_ir::subd::SubdCage::default(),
+        )),
+        ..cadmpeg_ir::SubdSurface::new(
+            cadmpeg_ir::ids::SubdId::mint(id).expect("identity grammar"),
+            cadmpeg_ir::subd::SubdScheme::CatmullClark,
+            cadmpeg_ir::subd::SubdCage::default(),
+        )
     }
 }
 

@@ -172,18 +172,15 @@ fn a_path_work_plane_without_extra_offset_resolves_sketch_curve_selections() {
                         fixed: Some(false),
                     });
                 document.sketches.entities.push(SketchEntity {
-                    id: SketchEntityId::mint(format!("f3d:model:sketch-entity#{pid}")).unwrap(),
-                    sketch: sketch_id.clone(),
-                    definition: EntityDefinition::Free(PlanarCurve::Point(
-                        cadmpeg_ir::units::FinitePoint2::new(Point2::new(px, 0.0)).unwrap(),
-                    )),
-                    roles: Vec::new(),
                     construction: Some(false),
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::default(),
-                    source_settings: BTreeMap::default(),
                     native_ref: cadmpeg_ir::native::native_record_id(native_id),
+                    ..SketchEntity::new(
+                        SketchEntityId::mint(format!("f3d:model:sketch-entity#{pid}")).unwrap(),
+                        sketch_id.clone(),
+                        EntityDefinition::Free(PlanarCurve::Point(
+                            cadmpeg_ir::units::FinitePoint2::new(Point2::new(px, 0.0)).unwrap(),
+                        )),
+                    )
                 });
             }
         }

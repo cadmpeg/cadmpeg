@@ -697,6 +697,7 @@ fn kernel_stats_report_reduced_surfaces_and_unread_records() {
     for (kind, count) in [
         ("cached-procedural-surface-untyped", 3),
         ("procedural-surface-fields-unprojected", 4),
+        ("procedural-surface-support-pcurve-dropped", 6),
         ("mesh_data", 5),
     ] {
         stats.other_record_kinds.insert(kind.into(), count);
@@ -710,6 +711,10 @@ fn kernel_stats_report_reduced_surfaces_and_unread_records() {
         (
             InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected,
             "4 blend construction(s) ",
+        ),
+        (
+            InventorLossCode::GeometrySupportChartUnresolved,
+            "6 surface construction(s) ",
         ),
         (
             InventorLossCode::GeometryBlendSupportPartial,

@@ -17,6 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::brep::PersistentFaceIdentity;
 use crate::carchive::declaration::{declarations, Declaration};
 use crate::loss::SldprtLossCode;
+use crate::sole::sole;
 
 use super::{short_class, suppressed, tolerance_kind, Entity};
 use crate::framed_string::text_at;
@@ -263,22 +264,22 @@ fn characteristic(text: &str) -> Option<&str> {
 }
 
 fn frame_block(texts: &[&Text]) -> Option<usize> {
-    let mut blocks = texts
-        .windows(4)
-        .enumerate()
-        .filter_map(|(index, block)| match block {
-            [first, second, template, note]
-                if first.end == second.offset
-                    && second.end == template.offset
-                    && template.end == note.offset
-                    && template.value.contains(FRAME_TEMPLATE_TOKEN) =>
-            {
-                Some(index)
-            }
-            _ => None,
-        });
-    let block = blocks.next()?;
-    blocks.next().is_none().then_some(block)
+    sole(
+        texts
+            .windows(4)
+            .enumerate()
+            .filter_map(|(index, block)| match block {
+                [first, second, template, note]
+                    if first.end == second.offset
+                        && second.end == template.offset
+                        && template.end == note.offset
+                        && template.value.contains(FRAME_TEMPLATE_TOKEN) =>
+                {
+                    Some(index)
+                }
+                _ => None,
+            }),
+    )
 }
 
 fn frame_note(texts: &[&Text]) -> Option<String> {
@@ -1033,9 +1034,8 @@ fn pair_rows<'r, 't, 'a>(
             .iter()
             .zip(&kinds)
             .map(|(row, kind)| {
-                let mut matching = tolerances.iter().filter(|tolerance| tolerance.kind == kind);
-                let tolerance = matching.next()?;
-                matching.next().is_none().then_some((row, *tolerance))
+                sole(tolerances.iter().filter(|tolerance| tolerance.kind == kind))
+                    .map(|tolerance| (row, *tolerance))
             })
             .collect();
     }
