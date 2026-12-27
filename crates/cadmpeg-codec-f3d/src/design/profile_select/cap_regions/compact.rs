@@ -9,6 +9,7 @@ use super::{
     SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_core::CodecError;
@@ -16,6 +17,7 @@ use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::{directed_angle_parameter, spans_cover, PlanarSegment};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{HashMap, HashSet};
@@ -123,9 +125,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
                 &points,
                 tolerance,
                 &work,
-                resolution.ctx,
-            )?
-            else {
+            ) else {
                 return Ok(false);
             };
             selected
@@ -605,7 +605,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     else {
         return Ok(None);
     };
-    if work.assumed_flags().into_iter().any(|assumed| assumed) {
+    if work.assumed() != ProfileNotes::NONE {
         return Ok(None);
     }
     let outline = caps
@@ -656,8 +656,10 @@ fn lateral_carrier_agrees(
     {
         let center = frame.project(cylinder.origin);
         return (cylinder.axis.dot(frame.normal).abs() - 1.0).abs() <= PARALLEL_CAP
-            && outline.iter().any(|piece| matches!(piece, PlanarSegment::Arc { center: other, radius, .. }
-                if distance(center, *other) <= tolerance && (radius.get() - cylinder.radius).abs() <= tolerance));
+            && outline.iter().any(|piece| {
+                matches!(piece, PlanarSegment::Arc { center: other, radius, .. }
+                if same_circle((center, cylinder.radius), (*other, radius.get()), tolerance))
+            });
     }
     if let Some(plane) = topology
         .surface_planes

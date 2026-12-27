@@ -31,7 +31,7 @@ use super::StageOutcome;
 mod bodies;
 
 // resource-cap: MAX_OCCURRENCES = 4
-pub(super) const MAX_OCCURRENCES: usize = 100_000;
+pub(crate) const MAX_OCCURRENCES: usize = 100_000;
 pub(super) const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION_FORMATION",
     "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE",
@@ -977,10 +977,8 @@ fn definition_unit_systems(
             result.insert(
                 definition,
                 UnitSystem {
-                    length: first_length,
                     angle,
-                    mass: None,
-                    time: None,
+                    ..UnitSystem::new(first_length)
                 },
             );
         }

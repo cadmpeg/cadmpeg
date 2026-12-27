@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral projection of Protein texture assets and material property names.
 
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::collections::{insert_first, FirstStated};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, BumpMap, TextureAssetId, TextureMap2d, TextureRef};
@@ -20,8 +20,8 @@ use crate::DecodedRecord;
 pub struct AppearanceCatalog {
     /// One appearance for each record that is not a texture, in record order.
     pub appearances: Vec<Appearance>,
-    /// GUIDs that name more than one texture, sorted. No appearance refers to
-    /// one of them. Equal repeats of a texture are one texture.
+    /// GUIDs that name textures that differ, sorted. An appearance refers to the
+    /// first of them.
     pub ambiguous_textures: Vec<String>,
     /// GUIDs of the assets that state a transparency outside the unit
     /// interval. Their base colour keeps the alpha of its colour member.
@@ -31,6 +31,9 @@ pub struct AppearanceCatalog {
     pub untyped_distances: usize,
     /// Texture GUIDs whose properties contribute to `untyped_distances`, in record order.
     pub untyped_distance_textures: Vec<String>,
+    /// The texture GUID of each connection that names no texture record, in
+    /// record order.
+    pub unresolved_textures: Vec<String>,
 }
 
 /// Turns the records of a Protein library into appearances and connects each
@@ -41,7 +44,7 @@ pub fn appearance_catalog<'r, K>(
     mut identity: impl FnMut(K, &DecodedRecord) -> Result<AppearanceId, CodecError>,
 ) -> Result<AppearanceCatalog, CodecError> {
     let mut catalog = AppearanceCatalog::default();
-    let mut textures = HashMap::<&str, Option<TextureAsset>>::new();
+    let mut textures = HashMap::<&str, FirstStated<TextureAsset>>::new();
     for (_, record) in records.clone() {
         let texture = match texture_asset(record)? {
             TextureAssetResult::NotTexture => continue,
@@ -52,18 +55,13 @@ pub fn appearance_catalog<'r, K>(
             }
             TextureAssetResult::Usable(texture) => *texture,
         };
-        match textures.entry(record.guid.as_str()) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(texture));
-            }
-            Entry::Occupied(mut entry) => {
-                if entry.get().as_ref().is_some_and(|known| *known != texture) {
-                    catalog.ambiguous_textures.push(record.guid.clone());
-                    entry.insert(None);
-                }
-            }
-        }
+        insert_first(&mut textures, record.guid.as_str(), texture);
     }
+    catalog.ambiguous_textures = textures
+        .iter()
+        .filter(|(_, texture)| texture.contested)
+        .map(|(guid, _)| (*guid).to_owned())
+        .collect();
     catalog.ambiguous_textures.sort_unstable();
     for (key, record) in records.filter(|(_, record)| !is_texture_schema(&record.schema)) {
         let id = identity(key, record)?;
@@ -74,8 +72,10 @@ pub fn appearance_catalog<'r, K>(
                 properties.insert(neutral_property_name(slot).to_owned(), value);
             }
             for guid in property.connections() {
-                if let Some(Some(texture)) = textures.get(guid.as_str()) {
-                    connected.push(texture.to_ref(slot)?);
+                match textures.get(guid.as_str()) {
+                    Some(texture) => connected.push(texture.value.to_ref(slot)?),
+                    None if catalog.untyped_distance_textures.contains(guid) => {}
+                    None => catalog.unresolved_textures.push(guid.clone()),
                 }
             }
         }
@@ -85,10 +85,12 @@ pub fn appearance_catalog<'r, K>(
                 .then_with(|| left.asset_guid.cmp(&right.asset_guid))
         });
         let mut base_color = base_color_property(record).and_then(|id| color(record, id));
-        match opacity(record) {
+        match transparency(record) {
             Ok(None) => {}
-            Ok(Some(opacity)) => {
-                base_color = base_color.and_then(|color| color.with_alpha(opacity));
+            Ok(Some(transparency)) => {
+                base_color = base_color
+                    .and_then(|color| color.with_alpha(transparency))
+                    .map(Color::invert_alpha);
             }
             Err(InvalidTransparency) if base_color.is_some() => {
                 catalog.invalid_transparencies.push(record.guid.clone());
@@ -154,7 +156,7 @@ fn color(record: &DecodedRecord, id: &str) -> Option<Color> {
 
 struct InvalidTransparency;
 
-fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
+fn transparency(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
     if record.schema != "GenericSchema" {
         return Ok(None);
     }
@@ -166,7 +168,7 @@ fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
         .and_then(PropertyValue::float_value)
         .map(FiniteReal::get)
         .filter(|transparency| (0.0..=1.0).contains(transparency))
-        .map(|transparency| Some(1.0 - transparency))
+        .map(Some)
         .ok_or(InvalidTransparency)
 }
 
@@ -312,7 +314,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         real_world_offset_y: distances[1],
         real_world_scale_x: distances[2],
         real_world_scale_y: distances[3],
-        coordinates: None,
+        ..TextureMap2d::new()
     };
     let bump = if record.schema == "BumpMapSchema" {
         Some(BumpMap {

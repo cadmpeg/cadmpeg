@@ -585,7 +585,7 @@ impl Values<'_, '_, '_, '_> {
                 self.unread.unformed += 1;
                 Ok(())
             }
-            Err(GeometryError::Codec(error)) => Err(error),
+            Err(GeometryError::Codec(error @ CodecError::ResourceLimit(_))) => Err(error),
             Err(_) => {
                 self.unread.failed += 1;
                 Ok(())
@@ -653,7 +653,7 @@ impl Values<'_, '_, '_, '_> {
             DecodedGeometry::Curve { curve } => options
                 .curve(prefix, &curve, Space::Model)
                 .map(|()| Stated::Whole),
-            DecodedGeometry::Surface { surface } => options
+            DecodedGeometry::Surface { surface, .. } => options
                 .surface(prefix, &surface, scale)
                 .map(|()| surface_stated(value.class_id, &surface)),
         }

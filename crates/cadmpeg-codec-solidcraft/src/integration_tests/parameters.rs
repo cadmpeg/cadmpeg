@@ -60,9 +60,10 @@ fn neutral_parameters_recompute_and_patch_only_the_edited_record() {
             .decode(&mut Cursor::new(&bytes), &full())
             .unwrap(),
     );
-    let reference = |name: &str| ParameterRef {
-        target: RefTarget::Parameter(parameter(decoded.ir(), name).id.clone()),
-        through: None,
+    let reference = |name: &str| {
+        ParameterRef::new(RefTarget::Parameter(
+            parameter(decoded.ir(), name).id.clone(),
+        ))
     };
     let neutral = |text: &str, refs: &[ParameterRef]| {
         Expression::Neutral(Neutral(parse(text, refs, &[]).unwrap()))
@@ -158,10 +159,9 @@ fn a_native_function_keeps_its_reference_and_text() {
         tokens,
         &[
             ExpressionToken::Text("hypot(".to_owned()),
-            ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(parameter(decoded.ir(), "Depth").id.clone()),
-                through: None,
-            }),
+            ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(
+                parameter(decoded.ir(), "Depth").id.clone()
+            ))),
             ExpressionToken::Text("; 5 mm)".to_owned()),
         ]
     );
@@ -191,10 +191,9 @@ fn a_reference_with_no_place_in_the_text_is_stated_as_unplaced() {
     );
     assert_eq!(
         unplaced,
-        &[ParameterRef {
-            target: RefTarget::Parameter(parameter(decoded.ir(), "Depth").id.clone()),
-            through: None,
-        }]
+        &[ParameterRef::new(RefTarget::Parameter(
+            parameter(decoded.ir(), "Depth").id.clone()
+        ))]
     );
     assert_eq!(replayed(&bytes, TargetRequest::Inherit), bytes);
 }

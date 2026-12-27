@@ -19,7 +19,7 @@ pub fn header(data: &[u8]) {
 
 /// Exercise the USDA grammar over a whole layer.
 pub fn layer(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<(), CodecError> {
-    crate::text::grammar::parse_layer(ctx, root.window()).map(|_| ())
+    crate::text::grammar::read_layer(ctx, root.window()).map(|_| ())
 }
 
 /// Exercise the USDC reader over a whole layer.
@@ -30,5 +30,5 @@ pub fn crate_layer(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<(), CodecE
 /// Exercise package admission and the root layer reader.
 pub fn package(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<(), CodecError> {
     let mut source = crate::usdz::source::source(ctx, root, None)?;
-    crate::usdz::source::parse(ctx, &mut source).map(|_| ())
+    crate::usdz::source::parse(ctx, &mut source, None).map(|_| ())
 }

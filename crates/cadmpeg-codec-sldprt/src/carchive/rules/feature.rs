@@ -1197,7 +1197,6 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
-use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
     ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
@@ -1209,6 +1208,7 @@ use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
 use super::refs::{pmark_guid_refs_at, refblock};
 use super::{contact, ctx, sketch};
+use crate::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
@@ -1234,6 +1234,7 @@ use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::revolution_end_spec as rev_end;
+use crate::sole::sole;
 use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
@@ -1553,10 +1554,10 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         .last()
         .filter(|(class, _)| PROFILE_OWNERS.contains(&class.as_ref()))
     {
-        let mut profiles = kids
-            .iter()
-            .filter(|kid| kid.class() == Some("moProfileFeature_c"));
-        if let (Some(kid), None) = (profiles.next(), profiles.next()) {
+        if let Some(kid) = sole(
+            kids.iter()
+                .filter(|kid| kid.class() == Some("moProfileFeature_c")),
+        ) {
             let profile = match kid {
                 Ptr::Ref { index, .. } => reader
                     .positions
@@ -3472,26 +3473,23 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
 /// and the center are recorded under `name`.
 fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
     r.u32()?;
-    let mut k = Vec::new();
-    for _ in 0..3 {
-        k.push(V::from(r.f64()?));
-    }
+    let factors = [r.f64()?, r.f64()?, r.f64()?];
     let Some(center) = crate::carchive::reader::ScaleCenter::from_word(r.u32()?) else {
         return Err(bad("scale center word"));
     };
     r.expect_zeros(2, "scale u16 0")?;
-    if let [Some(x), Some(y), Some(z)] = [k[0].as_f64(), k[1].as_f64(), k[2].as_f64()] {
+    if crate::carchive::reader::Scale::is_stated(factors) {
         r.scale_tails.push(crate::carchive::reader::ScaleTail {
             name: name.map(str::to_owned),
             scale: crate::carchive::reader::Scale {
-                factors: [x, y, z],
+                factors,
                 center,
                 bodies: None,
             },
         });
     }
     scaled_bodies(r)?;
-    Ok(k)
+    Ok(factors.map(V::from).to_vec())
 }
 
 /// The bytes of a `moScale_c` after its flag word and u16 `0`: a u16 body
@@ -6880,8 +6878,7 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     };
     let (before, after) = parts.split_at(contact);
     let curve = |part: &&&Ptr| is(part, "moGeneralCurveRef_w");
-    let mut sections = before.iter().filter(curve);
-    let section = sections.next().filter(|_| sections.next().is_none());
+    let section = sole(before.iter().filter(curve));
     let Some(path) = after.iter().find(curve) else {
         return Ok(n);
     };

@@ -247,15 +247,10 @@ fn shared_body_join_requires_one_wrapper_link_key_and_document_body() {
         reference: crate::pmdc::PmDcReference::from_packed(1),
     };
     let mut geometry = Topology::default();
-    geometry.bodies.push(cadmpeg_ir::topology::Body {
-        id: key.body.clone(),
-        kind: cadmpeg_ir::topology::BodyKind::default(),
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+        key.body.clone(),
+        cadmpeg_ir::topology::BodyKind::default(),
+    ));
     let metadata = [metadata()];
     let roots = [root()];
     let scope = Scope {
@@ -483,13 +478,8 @@ fn model_with_bodies(names: &[(&str, Option<&str>)]) -> CadIr {
     let mut ir = CadIr::empty();
     for (id, name) in names {
         ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body(id),
-            kind: cadmpeg_ir::topology::BodyKind::default(),
-            transform: None,
             name: name.map(str::to_owned),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..cadmpeg_ir::topology::Body::new(body(id), cadmpeg_ir::topology::BodyKind::default())
         });
     }
     ir
@@ -902,15 +892,9 @@ fn stored_bodies() -> (Topology, Vec<BodyNativeKey>) {
         ("body:mould", BodyKind::Solid),
         ("body:sheet", BodyKind::Sheet),
     ] {
-        geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body(name),
-            kind,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        geometry
+            .bodies
+            .push(cadmpeg_ir::topology::Body::new(body(name), kind));
     }
     let keys = [("body:part", 7_u64), ("body:mould", 8), ("body:sheet", 9)]
         .into_iter()

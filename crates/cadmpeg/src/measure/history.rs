@@ -6,8 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::anyhow;
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
-use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
 use cadmpeg_ir::design::names::NameTable;
@@ -18,6 +16,8 @@ use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{relist, NestedOverride};
+use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -693,11 +693,8 @@ fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
         } else {
             positions.insert(nested.clone(), occurrence.overrides.len());
             occurrence.overrides.push(NestedOverride {
-                path: nested,
                 transform: Some(*transform),
-                suppressed: None,
-                visible: None,
-                representation: None,
+                ..NestedOverride::new(nested)
             });
         }
     }

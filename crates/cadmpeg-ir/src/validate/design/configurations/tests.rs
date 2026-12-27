@@ -16,13 +16,13 @@ use crate::pmi::LimitsAndFits;
 use crate::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
+use crate::queries::design::DesignRecords;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
 use crate::validate::design::fixture::{
     arrangement, assert_finding, assert_no_design_finding, design_findings, document, feature, id,
     parameter,
 };
-use crate::validate::design::records::DesignRecords;
 
 #[test]
 fn a_scope_names_an_active_configuration_of_its_own() {

@@ -2,10 +2,12 @@
 //! The first solid feature of each `PartDesign` body.
 
 use super::{
-    body_membership_property, bool_property, is_body, is_boolean, is_dress_up, is_pattern,
-    is_primitive, is_stored_geometry_feature, nonempty_link, property,
+    bool_property, is_body, is_boolean, is_dress_up, is_pattern, is_stored_geometry_feature,
+    nonempty_link,
 };
+use crate::native::{body_membership_property, property};
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
+use crate::type_names::is_primitive;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::HashMap;

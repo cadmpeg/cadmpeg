@@ -2,12 +2,13 @@
 //! Complete spline interpolation rows with stored or preceding-row extents.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use cadmpeg_core::CodecError;
 
 use super::fillet::{read_named_field_prefix, read_scalars_with, skip_optional_ref, ScalarLane};
 use super::row_prefix::positional_body_start;
-use super::{surface_array_frames, SplineReplayPrototypes, SurfaceKind, SurfaceRow};
+use super::{rows_within, surface_array_frames, SplineReplayPrototypes, SurfaceKind, SurfaceRow};
 use crate::interpolation_grid::InterpolationGrid;
 use crate::psb;
 
@@ -189,18 +190,13 @@ fn read_row(
 
 fn complete_rows(
     payload: &[u8],
-    bounds: &[(usize, usize)],
+    frames: impl Iterator<Item = Range<usize>>,
     rows: &[SurfaceRow],
 ) -> Result<BTreeMap<usize, Option<SplineRow>>, CodecError> {
-    let mut ordered = rows.iter().collect::<Vec<_>>();
-    ordered.sort_by_key(|row| row.offset);
     let mut complete = BTreeMap::new();
-    for &(start, end) in bounds {
+    for frame in frames {
         let mut previous = None;
-        let frame_rows = ordered
-            .iter()
-            .filter(|row| row.offset >= start && row.offset < end)
-            .collect::<Vec<_>>();
+        let frame_rows = rows_within(rows, &frame);
         for (index, row) in frame_rows.iter().enumerate() {
             if row.kind != SurfaceKind::Spline {
                 continue;
@@ -211,7 +207,7 @@ fn complete_rows(
                         .checked_add(1)
                         .ok_or_else(|| CodecError::malformed("spline row index overflow"))?,
                 )
-                .map_or(end, |next| next.offset);
+                .map_or(frame.end, |next| next.offset);
             let body = positional_body_start(payload, row).and_then(|at| payload.get(at..limit));
             let read = match body {
                 Some(body) => read_row(body, previous)?,
@@ -236,10 +232,8 @@ impl SplineReplayPrototypes {
         let complete = match &mut self.complete_rows {
             Some(complete) => complete,
             slot => {
-                let bounds = surface_array_frames(payload)
-                    .map(|frame| (frame.start, frame.end))
-                    .collect::<Vec<_>>();
-                slot.insert(complete_rows(payload, &bounds, rows)?)
+                let frames = surface_array_frames(payload).map(|frame| frame.span);
+                slot.insert(complete_rows(payload, frames, rows)?)
             }
         };
         Ok(complete.get(&offset).and_then(Option::as_ref))

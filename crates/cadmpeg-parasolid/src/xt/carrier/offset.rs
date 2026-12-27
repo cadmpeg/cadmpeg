@@ -99,8 +99,8 @@ pub(crate) fn saved_offset_carriers(
     let mut fit_cache = std::collections::HashMap::<
         (&SurfaceId, &SurfaceId, u64, u64),
         Option<f64>,
-        cadmpeg_ir::index::FastBuildHasher,
-    >::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
     let mut samples = OffsetSamples::default();
     for offset in offsets
         .iter()
@@ -2250,8 +2250,17 @@ pub(crate) fn intersection_side(
 pub(super) fn surface_parameters(surface: &SurfaceGeometry, uv: [f64; 2]) -> Option<FinitePoint2> {
     let [u, v] = match surface {
         SurfaceGeometry::Procedural { .. } => uv,
-        SurfaceGeometry::Solved(surface) => solved_parameter_map(surface).model(uv),
+        SurfaceGeometry::Solved(surface) => return solved_surface_parameters(surface, uv),
     };
+    FinitePoint2::new(Point2::new(u, v))
+}
+
+/// The model parameters of the serialized parameters `uv` on `surface`.
+pub fn solved_surface_parameters(
+    surface: &SolvedSurfaceGeometry,
+    uv: [f64; 2],
+) -> Option<FinitePoint2> {
+    let [u, v] = solved_parameter_map(surface).model(uv);
     FinitePoint2::new(Point2::new(u, v))
 }
 

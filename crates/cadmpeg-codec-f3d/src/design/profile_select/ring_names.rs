@@ -12,8 +12,7 @@ use cadmpeg_ir::math::Point2;
 use super::stored_rings::member_selections;
 use super::transition_check::{lies_on, profile_groups};
 use super::{ScopedExtrudeProfileResolution, SketchCurveSelectionResolution};
-use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use crate::design::sketches::Sketch;
 
 pub(super) struct RingNames {
     named: Vec<(SketchEntityId, PlanarSegment)>,
@@ -58,7 +57,7 @@ impl RingNames {
                 continue;
             };
             if names.contains(&primary) {
-                named.push((id, whole_segment(entity)?));
+                named.push((id, entity.geometry.whole_segment()?));
             } else if primary < highest && curve.tail_marker != Some(1) {
                 omitted.insert(id);
             }
@@ -88,18 +87,6 @@ impl RingNames {
             lies_on(curve, idle.iter().copied(), resolution)
                 && !lies_on(curve, picked.iter().copied(), resolution)
         })
-    }
-}
-
-fn whole_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
-    match &entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => Some(PlanarSegment::Arc {
-            center: center.get(),
-            radius: *radius,
-            start_angle: 0.0,
-            end_angle: std::f64::consts::TAU,
-        }),
-        geometry => geometry.segment(),
     }
 }
 

@@ -2,13 +2,13 @@
 //! Rhino object-record identity and framing.
 
 use crate::chunks::{
-    bounded_count, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, Chunk,
-    FramingError,
+    bounded_count, chunk_at, direct_checksum_note, warn_checksum, warn_direct_checksum,
+    ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, parse_userdata, require_long, require_short_zero,
-    AttributeUserdata, AttributeUserdataDescriptor, ClassDescriptor, ClassUserdata,
-    UserdataDescriptor, CLASS_END, CLASS_USERDATA,
+    userdata_records, AttributeUserdata, AttributeUserdataDescriptor, ClassDescriptor,
+    ClassUserdata, UserdataDescriptor, UserdataSource, CLASS_END, CLASS_USERDATA,
 };
 use crate::loss::Diagnostics;
 use crate::wire::{finite, read_finite, read_uuid_list, uuid, Uuid, ANONYMOUS};
@@ -260,6 +260,7 @@ pub(crate) fn parse_user_string_list(
     bytes: &[u8],
     payload_range: Range<usize>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<Vec<(String, String)>, FramingError> {
     let list = chunk_at(
         bytes,
@@ -281,9 +282,12 @@ pub(crate) fn parse_user_string_list(
     let count = reader.i32()?;
     let count_bytes = bounded_count(&reader, count, 1)?;
     let mut values = Vec::new();
+    let mut entry_ranges = Vec::new();
     for _ in 0..count_bytes {
         let entry = chunk_at(bytes, reader.position(), list.body().end, archive, false)?;
         require_long(&entry, ANONYMOUS)?;
+        warn_checksum(bytes, &entry, "user-string entry", warnings)?;
+        entry_ranges.push(entry.range());
         let mut entry_reader = BoundedReader::new(bytes, entry.body().start, entry.body().end)?;
         let entry_major = entry_reader.i32()?;
         let entry_minor = entry_reader.i32()?;
@@ -300,6 +304,7 @@ pub(crate) fn parse_user_string_list(
         reader.skip(entry.next_offset() - reader.position())?;
     }
     reader.skip_remaining()?;
+    warn_direct_checksum(bytes, &list, &entry_ranges, "user-string list", warnings)?;
     Ok(values)
 }
 
@@ -922,8 +927,13 @@ pub(crate) fn parse_attribute_userdata(
                 range: item.range(),
             });
         } else {
-            match parse_userdata(bytes, &item, archive, warnings) {
-                Ok(UserdataDescriptor::Known(ClassUserdata {
+            let parsed = parse_userdata(bytes, &item, archive, warnings);
+            match warnings.optional(
+                parsed,
+                None,
+                format_args!("attribute userdata at {} degraded", item.header_start),
+            )? {
+                Some(UserdataDescriptor::Known(ClassUserdata {
                     range,
                     class_uuid,
                     item_uuid,
@@ -942,14 +952,10 @@ pub(crate) fn parse_attribute_userdata(
                         payload_range,
                     }));
                 }
-                Ok(UserdataDescriptor::UnknownVersion { range, .. }) => {
+                Some(UserdataDescriptor::UnknownVersion { range, .. }) => {
                     result.push(AttributeUserdataDescriptor::Unknown { range });
                 }
-                Err(error @ FramingError::Resource(_)) => return Err(error),
-                Err(error) => warnings.push(format_args!(
-                    "attribute userdata at {} degraded: {error}",
-                    item.header_start
-                )),
+                None => {}
             }
         }
         offset = item.next_offset();
@@ -985,22 +991,23 @@ fn parse_obsolete_custom_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
-    let Some(descriptor) = descriptors
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == OBSOLETE_CUSTOM_MESH_USERDATA
-                && descriptor.item_uuid == OBSOLETE_CUSTOM_MESH_USERDATA
-        })
-    else {
+    let Some(descriptor) = userdata_records(
+        descriptors,
+        OBSOLETE_CUSTOM_MESH_USERDATA,
+        OBSOLETE_CUSTOM_MESH_USERDATA,
+        UserdataSource::Any,
+    )
+    .next() else {
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
+    let mut crc_warnings = Diagnostics::new();
     let parsed = (|| {
         let mut reader = BoundedReader::new(bytes, payload_range.start, payload_range.end)?;
         let _legacy_value = reader.i32()?;
         let in_use = reader.bool_with_writer_version(descriptor.writer_version)?;
-        let mut mesh = settings::parse_mesh_parameters(bytes, &mut reader, archive, true)?;
+        let (mut mesh, _) =
+            settings::parse_mesh_parameters(bytes, &mut reader, archive, true, &mut crc_warnings)?;
         reader.skip_remaining()?;
 
         // Read3dmObject converts this carrier into the modern per-object
@@ -1010,17 +1017,18 @@ fn parse_obsolete_custom_mesh_userdata(
         mesh.generation.compute_curvature = false;
         Ok::<_, FramingError>(mesh)
     })();
-    match parsed {
-        Ok(mesh) => Ok(Some(mesh)),
-        Err(error @ FramingError::Resource(_)) => Err(error),
-        Err(error) => {
-            warnings.push(format_args!(
-                "obsolete custom mesh userdata at {} dropped: {error}",
-                descriptor.range.start
-            ));
-            Ok(None)
-        }
+    let mesh = warnings.optional(
+        parsed,
+        None,
+        format_args!(
+            "obsolete custom mesh userdata at {} dropped",
+            descriptor.range.start
+        ),
+    )?;
+    if mesh.is_some() {
+        warnings.append(&mut crc_warnings);
     }
+    Ok(mesh)
 }
 
 fn parse_per_object_mesh_userdata(
@@ -1029,17 +1037,17 @@ fn parse_per_object_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
-    let Some(descriptor) = descriptors
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == PER_OBJECT_MESH_PARAMETERS_USERDATA
-                && descriptor.item_uuid == PER_OBJECT_MESH_PARAMETERS_USERDATA
-        })
-    else {
+    let Some(descriptor) = userdata_records(
+        descriptors,
+        PER_OBJECT_MESH_PARAMETERS_USERDATA,
+        PER_OBJECT_MESH_PARAMETERS_USERDATA,
+        UserdataSource::Any,
+    )
+    .next() else {
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
+    let mut crc_warnings = Diagnostics::new();
     let parsed = (|| {
         let outer = chunk_at(
             bytes,
@@ -1073,9 +1081,29 @@ fn parse_per_object_mesh_userdata(
             ));
         }
         let mut mesh_reader = BoundedReader::new(bytes, inner.body().start, inner.body().end)?;
-        let mut mesh = settings::parse_mesh_parameters(bytes, &mut mesh_reader, archive, true)?;
+        let (mut mesh, subd_range) = settings::parse_mesh_parameters(
+            bytes,
+            &mut mesh_reader,
+            archive,
+            true,
+            &mut crc_warnings,
+        )?;
         mesh_reader.skip_remaining()?;
         outer_reader.skip_remaining()?;
+        warn_direct_checksum(
+            bytes,
+            &inner,
+            subd_range.as_slice(),
+            "per-object mesh userdata mesh child",
+            &mut crc_warnings,
+        )?;
+        warn_direct_checksum(
+            bytes,
+            &outer,
+            &[inner.range()],
+            "per-object mesh userdata",
+            &mut crc_warnings,
+        )?;
 
         // ON_PerObjectMeshParameters::Read applies these class invariants after
         // reading the nested mesh body.
@@ -1083,17 +1111,18 @@ fn parse_per_object_mesh_userdata(
         mesh.generation.compute_curvature = false;
         Ok::<_, FramingError>(mesh)
     })();
-    match parsed {
-        Ok(mesh) => Ok(Some(mesh)),
-        Err(error @ FramingError::Resource(_)) => Err(error),
-        Err(error) => {
-            warnings.push(format_args!(
-                "per-object mesh userdata at {} dropped: {error}",
-                descriptor.range.start
-            ));
-            Ok(None)
-        }
+    let mesh = warnings.optional(
+        parsed,
+        None,
+        format_args!(
+            "per-object mesh userdata at {} dropped",
+            descriptor.range.start
+        ),
+    )?;
+    if mesh.is_some() {
+        warnings.append(&mut crc_warnings);
     }
+    Ok(mesh)
 }
 
 fn resolve_identity(
@@ -1367,7 +1396,7 @@ pub(crate) fn parse_object_record(
         ));
     }
     let mut attributes = if let Some(chunk) = attributes_chunk.as_ref() {
-        match parse_attributes(
+        let parsed = parse_attributes(
             ctx,
             bytes,
             chunk.body(),
@@ -1375,17 +1404,16 @@ pub(crate) fn parse_object_record(
             archive,
             writer_version,
             &mut warnings,
-        ) {
-            Ok(value) => AttributeState::Parsed(Box::new(value)),
-            Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
-            Err(error) => {
-                warnings.push(format_args!(
-                    "object attributes at {} degraded: {error}",
-                    chunk.body().start
-                ));
-                AttributeState::Degraded
-            }
-        }
+        );
+        warnings
+            .optional(
+                parsed,
+                None,
+                format_args!("object attributes at {} degraded", chunk.body().start),
+            )?
+            .map_or(AttributeState::Degraded, |value| {
+                AttributeState::Parsed(Box::new(value))
+            })
     } else {
         AttributeState::Missing
     };

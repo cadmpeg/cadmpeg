@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `TechDraw` page and view graph recovery.
 
-use crate::design::is_link_property_type;
+use crate::drawing_roles::role_of;
+use crate::type_names::is_link_property_type;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -104,44 +104,6 @@ pub(crate) fn transfer(
     Ok(drawings)
 }
 
-pub(crate) struct LinkTargets {
-    drawings: HashMap<String, (DrawingId, Role)>,
-}
-
-impl LinkTargets {
-    pub(crate) fn new(drawings: &[DrawingRecord]) -> Result<Self, CodecError> {
-        let mut targets = Self {
-            drawings: HashMap::new(),
-        };
-        for record in drawings {
-            let Some(role) = role_of(record.kind.as_str()) else {
-                continue;
-            };
-            targets.drawings.insert(
-                record.object.clone(),
-                (neutral_drawing_id(&record.object)?, role),
-            );
-        }
-        Ok(targets)
-    }
-
-    pub(crate) fn id(&self, object: &str) -> Option<&DrawingId> {
-        self.drawings.get(object).map(|(id, _)| id)
-    }
-
-    pub(crate) fn drawing(&self, link: &crate::native::LinkTarget) -> Option<&(DrawingId, Role)> {
-        if link.document().is_some() {
-            return None;
-        }
-        self.drawings.get(link.object()?)
-    }
-}
-
-fn neutral_drawing_id(object: &str) -> Result<DrawingId, CodecError> {
-    DrawingId::mint(crate::native::model_id("drawing", object, "entity"))
-        .map_err(CodecError::malformed)
-}
-
 fn is_registered_drawing_type(runtime_type: &str) -> bool {
     role_of(runtime_type).is_some() || is_deferred_annotation(runtime_type)
 }
@@ -151,61 +113,6 @@ fn is_page_type(runtime_type: &str) -> bool {
         runtime_type,
         "TechDraw::DrawPage" | "TechDraw::DrawPagePython"
     )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Role {
-    Sheet,
-    Template,
-    View,
-    Group,
-    Clip,
-    Native,
-}
-
-pub(crate) fn role_of(runtime: &str) -> Option<Role> {
-    match runtime {
-        "TechDraw::DrawPage" | "TechDraw::DrawPagePython" => Some(Role::Sheet),
-        "TechDraw::DrawTemplate"
-        | "TechDraw::DrawTemplatePython"
-        | "TechDraw::DrawSVGTemplate"
-        | "TechDraw::DrawSVGTemplatePython"
-        | "TechDraw::DrawDXFTemplate"
-        | "TechDraw::DrawParametricTemplate"
-        | "TechDraw::DrawParametricTemplatePython" => Some(Role::Template),
-        "TechDraw::DrawViewClip" | "TechDraw::DrawViewClipPython" => Some(Role::Clip),
-        "TechDraw::DrawProjGroup" => Some(Role::Group),
-        "TechDraw::DrawViewPart"
-        | "TechDraw::DrawViewPartPython"
-        | "TechDraw::DrawViewMulti"
-        | "TechDraw::DrawViewMultiPython"
-        | "TechDraw::DrawViewArch"
-        | "TechDraw::DrawViewDraft"
-        | "TechDraw::DrawViewDraftPython"
-        | "TechDraw::DrawViewSpreadsheet"
-        | "TechDraw::DrawViewSpreadsheetPython"
-        | "TechDraw::DrawBrokenView"
-        | "TechDraw::DrawBrokenViewPython"
-        | "TechDraw::DrawProjGroupItem"
-        | "TechDraw::DrawViewSection"
-        | "TechDraw::DrawViewSectionPython"
-        | "TechDraw::DrawComplexSection"
-        | "TechDraw::DrawComplexSectionPython"
-        | "TechDraw::DrawViewDetail"
-        | "TechDraw::DrawViewDetailPython" => Some(Role::View),
-        "TechDraw::DrawView"
-        | "TechDraw::DrawViewPython"
-        | "TechDraw::DrawViewCollection"
-        | "TechDraw::DrawHatch"
-        | "TechDraw::DrawHatchPython"
-        | "TechDraw::DrawGeomHatch"
-        | "TechDraw::DrawGeomHatchPython"
-        | "TechDraw::DrawTile"
-        | "TechDraw::DrawTilePython"
-        | "TechDraw::DrawTileWeld"
-        | "TechDraw::DrawTileWeldPython" => Some(Role::Native),
-        _ => None,
-    }
 }
 
 fn is_deferred_annotation(runtime: &str) -> bool {

@@ -16,6 +16,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The names of the curves around a region and around each of its holes.
 type Shape = (BTreeSet<String>, Vec<BTreeSet<String>>);
@@ -188,6 +189,7 @@ fn a_part_inside_that_is_not_read_in_full_states_no_region() {
         )
     })
     .unwrap()
+    .and_then(Arc::into_inner)
     .unwrap();
     let outer = regions
         .iter()

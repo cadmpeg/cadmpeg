@@ -2,8 +2,8 @@
 //! The neutral per-site material and preparation the projected site starts
 //! from.
 
-type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
+type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -590,36 +590,34 @@ fn keeps_support_pcurves(
     else {
         return Ok(true);
     };
-    let stored_failures =
-        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
-            ctx,
-            index,
-            curve,
-            context,
-            Some(
-                procedural
-                    .cache_fit_tolerance()
-                    .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-            ),
-        )?;
+    let stored_failures = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
+        ctx,
+        index,
+        curve,
+        context,
+        Some(
+            procedural
+                .cache_fit_tolerance()
+                .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+        ),
+    )?;
     let refined_curve = cadmpeg_ir::geometry::Curve {
         id: curve.id.clone(),
         source_object: curve.source_object.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone())),
         parameter_range: curve.parameter_range,
     };
-    let refined_failures =
-        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
-            ctx,
-            index,
-            &refined_curve,
-            context,
-            Some(
-                refined
-                    .chord_error_mm
-                    .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
-            ),
-        )?;
+    let refined_failures = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
+        ctx,
+        index,
+        &refined_curve,
+        context,
+        Some(
+            refined
+                .chord_error_mm
+                .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
+        ),
+    )?;
     Ok(refined_failures
         .iter()
         .all(|side| stored_failures.contains(side)))
@@ -4328,7 +4326,7 @@ pub fn clear_off_contract_support_pcurves_with_solves(
                 &misses,
                 |ctx, &(slot, owner, context, tolerance, key)| {
                     let run = || {
-                        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+                        cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
                             ctx, &index, owner, context, tolerance,
                         )
                     };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::test_support::empty_sketch;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
@@ -757,7 +758,7 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
         loss.code,
         F3dLossCode::FeatureProfileCutRegionsAssumed.kind()
     );
-    assert_eq!(work.counts()[7], 1);
+    assert_eq!(work.count(ProfileNotes::CUT_REGIONS), 1);
 }
 
 #[test]
@@ -1216,9 +1217,14 @@ fn selected_nested_interiors_without_a_hole_stay_native() {
     };
     let entities: Vec<_> = outer_entities.into_iter().chain(inner_entities).collect();
     crate::test_support::with_decode_context(|ctx| {
-        assert!(
-            super::overlap::regions_are_disjoint(&selected, &entities, TOLERANCE, ctx).unwrap()
-        );
+        assert!(super::overlap::regions_are_disjoint(
+            &selected,
+            &entities,
+            TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx
+        )
+        .unwrap());
         let mut overlapping = selected.clone();
         let SketchProfileRegion::Trimmed {
             hole_boundaries, ..
@@ -1227,9 +1233,14 @@ fn selected_nested_interiors_without_a_hole_stay_native() {
             panic!("trimmed region");
         };
         hole_boundaries.clear();
-        assert!(
-            !super::overlap::regions_are_disjoint(&overlapping, &entities, TOLERANCE, ctx).unwrap()
-        );
+        assert!(!super::overlap::regions_are_disjoint(
+            &overlapping,
+            &entities,
+            TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx
+        )
+        .unwrap());
     });
     sampled[0].nested.clear();
     assert!(trimmed_selection(&sampled, &[0, 1], TOLERANCE).is_none());

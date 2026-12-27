@@ -9,8 +9,8 @@ use super::{
     ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::geometry::{
-    boundary_use_carrier_indexed, boundary_use_samples_indexed, detached_curves,
-    entities_share_carrier, profile_nesting, sketch_geometry_parameter_range,
+    boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
+    profile_nesting, sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -639,7 +639,12 @@ fn shown_regions(
     if stored.complete && !by_index {
         return Ok(Some(given));
     }
-    let nesting = profile_nesting(sketch, resolution.entities, resolution.linear_tolerance);
+    let nesting = profile_nesting(
+        sketch,
+        resolution.entities,
+        resolution.linear_tolerance,
+        resolution.profile_work,
+    );
     if by_index && nesting.is_none() {
         return Ok(None);
     }
@@ -1101,10 +1106,10 @@ fn polygons(
     for ring in &boundary {
         let mut polygon = Vec::new();
         for use_ in ring {
-            let Some(mut points) = boundary_use_samples_indexed(
+            let Some(mut points) = boundary_use_samples(
                 use_,
                 resolution.entities,
-                resolution.profile_work,
+                Some(resolution.profile_work),
                 CHORDS_PER_USE,
                 resolution.ctx,
             )?
@@ -1161,7 +1166,7 @@ fn area_and_length(
         let mut about = None;
         for use_ in ring {
             let segment =
-                boundary_use_carrier_indexed(use_, resolution.entities, resolution.profile_work)?;
+                boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))?;
             let swept = segment.doubled_area(*about.get_or_insert(segment.ends().0));
             doubled += if use_.reversed { -swept } else { swept };
             length += match segment {

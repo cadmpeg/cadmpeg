@@ -304,7 +304,7 @@ impl RecordTableView {
                 _ => {
                     let mut map = FastMap::with_capacity_and_hasher(
                         len,
-                        cadmpeg_ir::index::FastBuildHasher::default(),
+                        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
                     );
                     for (pos, &idx) in indices.iter().enumerate() {
                         let pos_u32 = u32::try_from(pos).map_err(|_| {

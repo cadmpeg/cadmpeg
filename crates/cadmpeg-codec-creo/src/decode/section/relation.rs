@@ -192,6 +192,14 @@ pub(in crate::decode) enum SectionRelationKind {
 }
 
 impl SectionRelationKind {
+    /// The relation of a line whose coordinate `fixed` is one value.
+    pub(in crate::decode) fn fixed_line(fixed: SectionAxis, entity: SketchEntityId) -> Self {
+        match fixed {
+            SectionAxis::U => Self::Vertical { entity },
+            SectionAxis::V => Self::Horizontal { entity },
+        }
+    }
+
     pub(in crate::decode) fn is_stated(&self) -> bool {
         match self {
             Self::ProjectedCopy { source, result } => source != result,

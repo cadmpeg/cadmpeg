@@ -15,8 +15,8 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, CurveId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;

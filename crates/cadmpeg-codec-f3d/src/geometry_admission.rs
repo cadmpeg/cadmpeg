@@ -164,7 +164,7 @@ pub(crate) fn check_spring_candidate(
     let ProceduralCurveDefinition::Spring(spring) = curve.definition() else {
         return Ok(None);
     };
-    let sides = cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+    let sides = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
         ctx,
         index,
         owner,

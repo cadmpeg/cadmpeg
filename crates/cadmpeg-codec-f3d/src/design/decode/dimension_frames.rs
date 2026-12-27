@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse dimension recipe, locus, and annotation frames.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::index_from_u32;
 
@@ -286,7 +287,7 @@ pub(super) struct AdjacentRecipes {
 
 pub(super) fn adjacent_recipes(prefix: &[u8]) -> Option<AdjacentRecipes> {
     const RUNS_AT: usize = 10;
-    if prefix.get(..RUNS_AT)?.iter().any(|byte| *byte != 0) {
+    if !zeros_in(prefix, 0..RUNS_AT) {
         return None;
     }
     let (repeated, repeated_first, at) = consecutive_reference_run(prefix, RUNS_AT)?;
@@ -336,10 +337,7 @@ pub(crate) fn decode_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
 ) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
-    if prefix
-        .get(..10)
-        .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(prefix, 0..10) {
         return Vec::new();
     }
     let runs = adjacent_recipes(prefix).map_or(0, |adjacent| adjacent.len);
@@ -591,9 +589,7 @@ pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
 }
 
 fn recipe_prefix_form(prefix: &[u8]) -> Option<u32> {
-    let headed = prefix
-        .get(..10)
-        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+    let headed = zeros_in(prefix, 0..10)
         && View::u32_le_at(prefix, 10) == Some(1)
         && View::u32_le_at(prefix, 18).is_some_and(|value| value != 0);
     View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT).filter(|_| headed)
@@ -1057,52 +1053,55 @@ pub(crate) fn bind_dimension_recipe_edge_operands(
     records: &mut [DesignDimensionRecipeRecord],
     operands: &[DesignEdgeOperand],
 ) {
+    let tails = EdgeRecipeTails::new(operands);
     for record in records {
-        let ids = dimension_recipe_matching_edge_operand_ids(record, operands);
-        record.matching_edge_operand_ids = ids;
+        record.matching_edge_operand_ids = tails.matching_ids(record);
     }
 }
 
-pub(crate) fn dimension_recipe_matching_edge_operand_ids(
-    record: &DesignDimensionRecipeRecord,
-    operands: &[DesignEdgeOperand],
-) -> Vec<String> {
-    let mut ids: Vec<_> = operands
-        .iter()
-        .filter(|operand| dimension_recipe_edge_matches(record, operand))
-        .map(|operand| operand.id.clone())
-        .collect();
-    ids.sort();
-    ids.dedup();
-    ids
-}
+/// The recipe program after its prelude of each edge operand, by stream.
+pub(crate) struct EdgeRecipeTails<'a>(HashMap<Option<&'a str>, Vec<(&'a [i32], &'a str)>>);
 
-fn dimension_recipe_edge_matches(
-    record: &DesignDimensionRecipeRecord,
-    operand: &DesignEdgeOperand,
-) -> bool {
-    if native_stream(&operand.id) != native_stream(&record.id) {
-        return false;
+impl<'a> EdgeRecipeTails<'a> {
+    pub(crate) fn new(operands: &'a [DesignEdgeOperand]) -> Self {
+        let mut tails = HashMap::<_, Vec<_>>::new();
+        for operand in operands {
+            let prelude = super::operands::recipe_structure::edge_recipe_prelude_length(
+                &operand.recipe_program,
+                &cadmpeg_core::decode::WorkBudget::new(
+                    super::operands::recipe_structure::RECIPE_SIDE_SEARCH_WORK,
+                ),
+            );
+            let tail = prelude.and_then(|length| operand.recipe_program.get(length..));
+            if let Some(tail) = tail.filter(|tail| !tail.is_empty()) {
+                tails
+                    .entry(native_stream(&operand.id))
+                    .or_default()
+                    .push((tail, operand.id.as_str()));
+            }
+        }
+        Self(tails)
     }
-    let Some(prelude_length) = super::operands::recipe_structure::edge_recipe_prelude_length(
-        &operand.recipe_program,
-        &cadmpeg_core::decode::WorkBudget::new(
-            super::operands::recipe_structure::RECIPE_SIDE_SEARCH_WORK,
-        ),
-    ) else {
-        return false;
-    };
-    let Some(tail) = operand
-        .recipe_program
-        .get(prelude_length..)
-        .filter(|tail| !tail.is_empty())
-    else {
-        return false;
-    };
-    record
-        .program
-        .windows(tail.len())
-        .any(|window| window == tail)
+
+    /// The edge operands whose recipe the record embeds.
+    pub(crate) fn matching_ids(&self, record: &DesignDimensionRecipeRecord) -> Vec<String> {
+        let mut ids = self
+            .0
+            .get(&native_stream(&record.id))
+            .into_iter()
+            .flatten()
+            .filter(|(tail, _)| {
+                record
+                    .program
+                    .windows(tail.len())
+                    .any(|window| window == *tail)
+            })
+            .map(|(_, id)| (*id).to_owned())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
 }
 
 pub(super) fn recipe_record_prefix(
@@ -1663,6 +1662,15 @@ pub(crate) fn decode_dimension_annotation_frames(
             *end = (*end).min(offset);
         }
     }
+    let mut curves_of_owner = HashMap::<_, Vec<_>>::new();
+    for curve in curves {
+        if let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) {
+            curves_of_owner
+                .entry((stream, owner))
+                .or_default()
+                .push(curve);
+        }
+    }
     for stream in streams {
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
@@ -1792,10 +1800,11 @@ pub(crate) fn decode_dimension_annotation_frames(
                 .is_some_and(|parameter| {
                     crate::design::dimensions::repeats_a_radial_size(
                         parameter,
-                        frame.owner_reference,
-                        curves
-                            .iter()
-                            .filter(|curve| native_stream(&curve.id) == Some(stream)),
+                        curves_of_owner
+                            .get(&(stream, frame.owner_reference))
+                            .into_iter()
+                            .flatten()
+                            .copied(),
                     )
                 });
             if repeats {
@@ -2140,6 +2149,24 @@ pub(crate) fn decode_dimension_presentation_frames(
 
         sketch_scope_by_entity.insert((stream, placement.entity_id.suffix()), scope_record_index);
     }
+    let mut dimension_owners = HashMap::<_, Vec<_>>::new();
+    for owner in owners {
+        let Some(stream) = native_stream(owner.id()) else {
+            continue;
+        };
+        if parameter_kinds
+            .get(&(stream, owner.parameter_record_index()))
+            .is_some_and(|parameter| parameter.kind() == DesignParameterKind::Dimension)
+        {
+            dimension_owners
+                .entry((stream, owner.scope_record_index()))
+                .or_default()
+                .push(owner);
+        }
+    }
+    for owners in dimension_owners.values_mut() {
+        owners.sort_by_key(|owner| owner.byte_offset());
+    }
     let types = decode_types(scan)?;
     let geometry = dimension_geometry_indices(points, curves);
     let entities = sketch_entity_indices(entities);
@@ -2189,23 +2216,15 @@ pub(crate) fn decode_dimension_presentation_frames(
                 continue;
             };
             let mut frame = parsed;
-            let Some(owner) = owners
-                .iter()
-                .filter(|owner| {
-                    native_stream(owner.id()) == Some(stream.as_str())
-                        && parameter_kinds
-                            .get(&(stream.as_str(), owner.parameter_record_index()))
-                            .is_some_and(|parameter| {
-                                parameter.kind() == DesignParameterKind::Dimension
-                            })
-                        && owner.byte_offset() > frame.paired_byte_offset
-                        && sketch_scope_by_entity
-                            .get(&(stream.as_str(), u64::from(frame.owner_reference)))
-                            .is_some_and(|scope_record_index| {
-                                owner.scope_record_index() == *scope_record_index
-                            })
-                })
-                .min_by_key(|owner| owner.byte_offset())
+            let Some(owner) =
+                sketch_scope_by_entity
+                    .get(&(stream.as_str(), u64::from(frame.owner_reference)))
+                    .and_then(|scope| dimension_owners.get(&(stream.as_str(), *scope)))
+                    .and_then(|owners| {
+                        owners.get(owners.partition_point(|owner| {
+                            owner.byte_offset() <= frame.paired_byte_offset
+                        }))
+                    })
             else {
                 continue;
             };

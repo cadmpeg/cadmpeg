@@ -320,18 +320,10 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 coordinate(entity, "baselineStartY")? * 1000.0,
             ),
             content: TextContent {
-                content,
                 font,
                 height,
                 angle,
-                width_factor: None,
-                horizontal: None,
-                vertical: None,
-                horizontal_box: None,
-                vertical_box: None,
-                tracking: None,
-                oblique: None,
-                filled: None,
+                ..TextContent::new(content)
             },
         });
     }
@@ -407,12 +399,14 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 bounds = Some([start, end]);
             }
             let axes = EllipseAxes {
-                angle: y.atan2(x),
-                radii: [
-                    number(geometry, "radius")? * 1000.0,
-                    number(geometry, "minorRadius")? * 1000.0,
-                ],
                 range: bounds,
+                ..EllipseAxes::new(
+                    y.atan2(x),
+                    [
+                        number(geometry, "radius")? * 1000.0,
+                        number(geometry, "minorRadius")? * 1000.0,
+                    ],
+                )
             }
             .major_first();
             Ok(SolvedGeometry::Ellipse {

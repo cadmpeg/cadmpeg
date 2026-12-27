@@ -63,11 +63,11 @@ pub(crate) fn resolve_scalar_operand_markers<'a>(
                 resolve(second_operand, &|id| id == first.id())
                     .map(|alternative| [*first, alternative]),
             ];
-            let mut alternatives = alternatives
+            let alternatives = alternatives
                 .into_iter()
                 .flatten()
                 .filter(|[left, right]| left.id() != right.id());
-            if let (Some(alternative), None) = (alternatives.next(), alternatives.next()) {
+            if let Some(alternative) = sole(alternatives) {
                 resolved[0] = Some(alternative[0]);
                 resolved[1] = Some(alternative[1]);
             }

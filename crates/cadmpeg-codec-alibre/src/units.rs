@@ -29,10 +29,8 @@ pub(crate) struct DisplayUnits {
 impl DisplayUnits {
     pub(crate) fn system(self) -> Option<UnitSystem> {
         Some(UnitSystem {
-            length: self.length?,
             angle: self.angle,
-            mass: None,
-            time: None,
+            ..UnitSystem::new(self.length?)
         })
     }
 }

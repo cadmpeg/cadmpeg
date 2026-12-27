@@ -365,10 +365,7 @@ pub(super) fn encode_design_bulkstream(
             .iter()
             .enumerate()
             .filter(|(_, design_type)| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(expected.0)
+                design_type.is_type(expected.0)
                     && design_type.version == expected.1
                     && design_type.module == expected.2
                     && design_type
@@ -869,7 +866,7 @@ fn encode_sketch_text(out: &mut Vec<u8>, text: &SketchText) -> Result<(), CodecE
         text.class_version,
         text.record_index,
         0,
-    )?
+    )
     .ok_or_else(|| {
         CodecError::malformed(format_args!("invalid raw sketch-text record {}", text.id))
     })?;
