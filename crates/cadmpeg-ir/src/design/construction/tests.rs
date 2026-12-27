@@ -64,10 +64,9 @@ fn an_input_picks_a_principal_element_in_every_state_but_not_of_another_definiti
     }
 
     let mut elsewhere = plane(None);
-    elsewhere.context = Some(PickContext::Definition(DefinitionRef {
-        definition: ProductDefinitionId::mint("test:model:product-definition#other").unwrap(),
-        configuration: None,
-    }));
+    elsewhere.context = Some(PickContext::Definition(DefinitionRef::new(
+        ProductDefinitionId::mint("test:model:product-definition#other").unwrap(),
+    )));
     assert_eq!(input(Anchor::Input, vec![elsewhere]).principal(), None);
     assert_eq!(
         input(Anchor::Input, vec![plane(None), plane(Some(container))]).principal(),

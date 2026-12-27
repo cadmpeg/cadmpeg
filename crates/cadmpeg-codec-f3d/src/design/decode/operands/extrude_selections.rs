@@ -13,10 +13,12 @@ use crate::layout::{
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::local_reference_len;
 use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
 use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity;
@@ -91,28 +93,20 @@ pub(super) fn parse_extrude_selection_group(
             return None;
         }
         let typed = cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, scope_reference_at).is_some();
-        let width = if typed {
-            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
-        } else {
-            11
-        };
+        let width = local_reference_len(typed);
         let reference = |at: usize| cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed);
         if reference(scope_reference_at)? != scope.record_index {
             return None;
         }
         let member_count_at = scope_reference_at + width;
-        let member_count = usize::try_from(View::u32_le_at(bytes, member_count_at)?).ok()?;
-        let mut position = member_count_at.checked_add(4)?;
-        if member_count == 0 || member_count > bytes.len().checked_sub(position)? / width {
+        let (run, position) = located_references_at(bytes, member_count_at, typed)?;
+        if run.is_empty() {
             return None;
         }
-        let mut members = Vec::new();
-        let mut member_offsets = Vec::new();
-        for _ in 0..member_count {
-            members.push(reference(position)?);
-            member_offsets.push(u64::try_from(position + 1).ok()?);
-            position = position.checked_add(width)?;
-        }
+        let (members, member_offsets) = run
+            .into_iter()
+            .map(|member| (member.value, member.offset))
+            .unzip::<_, _, Vec<_>, Vec<_>>();
         let opaque_index = View::u32_le_at(bytes, position)?;
         let opaque_scalar = View::f64_le_at(bytes, position + 4)?;
         if View::u32_le_at(bytes, position + 12)? != opaque_index

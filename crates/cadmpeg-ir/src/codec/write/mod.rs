@@ -1171,16 +1171,16 @@ fn planned_outputs(
                     Some(name.clone())
                 }
             };
-            Ok(PlannedOutput { definition, name })
+            Ok(PlannedOutput {
+                definition,
+                name,
+                ..PlannedOutput::new()
+            })
         })
         .collect()
 }
 
-static PERMISSIVE: Strictness = Strictness {
-    pinned: false,
-    floor: None,
-    codes: std::collections::BTreeSet::new(),
-};
+static PERMISSIVE: Strictness = Strictness::new(false);
 
 /// Borrowed inputs used to plan an export. Build one with
 /// [`EncodeInput::new`] and its `with_` methods.
@@ -1588,8 +1588,8 @@ impl ExportBody {
         Self::new(
             bytes,
             EntityCensus {
-                basis: CensusBasis::IrArenas,
                 counts: ir.census(),
+                ..EntityCensus::new(CensusBasis::IrArenas)
             },
             WritePath::Synthesized {
                 consumption: Consumption::NotConsumed,

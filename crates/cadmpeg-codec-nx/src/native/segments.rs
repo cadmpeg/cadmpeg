@@ -846,7 +846,8 @@ mod tests {
                 body,
                 &[u8::try_from(body).expect("fixture value fits u8")],
             )
-            .unwrap(),
+            .unwrap()
+            .into(),
             source_offset,
         }
     }

@@ -5,6 +5,8 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::*;
 
+const OM_SECTION_PREFIX: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
+
 fn encode_om_f64(value: f64) -> Vec<u8> {
     if value == 0.0 {
         return vec![if value.is_sign_negative() { 0x80 } else { 0x00 }];
@@ -278,6 +280,63 @@ fn the_one_byte_object_id_of_a_link_row_is_stored_plus_one() {
     assert_eq!(ids.get(0).map(|link| link.object_id), Some(126));
     assert_eq!(ids.get(1).map(|link| link.object_id), Some(127));
     assert_eq!(table([&[0x7f], &[0x00]]), None);
+}
+
+#[test]
+fn ext_link_table_decodes_0x90_three_byte_word_object_id() {
+    let mut section = vec![0x99; 24];
+    section.extend_from_slice(&[0x05, 0x02, 0x90, 0x12, 0x34, 0x03, 0x04, 0x4e]);
+    section.extend_from_slice(&[0x05, 0x01, 0x05, 0x01, 0x02, 0x4e]);
+    section.extend_from_slice(&[0x00; 12]);
+    section.extend_from_slice(&OM_SECTION_TAIL_MAGIC);
+
+    let table = ExtLinkTable::parse(&section).expect("ext link table with 0x90 word oid");
+    assert_eq!(table.len(), 2);
+    assert_eq!(
+        table.get(0),
+        Some(ExtLink {
+            section_kind: 2,
+            object_id: 0x1234,
+        })
+    );
+    assert_eq!(
+        table.get(1),
+        Some(ExtLink {
+            section_kind: 1,
+            object_id: 4,
+        })
+    );
+}
+
+#[test]
+fn ext_link_table_rejects_section_kind_above_two() {
+    let mut section = vec![0x99; 24];
+    section.extend_from_slice(&[0x05, 0x03, 0x10, 0x01, 0x01, 0x4e]);
+    section.extend_from_slice(&[0x05, 0x01, 0x11, 0x01, 0x01, 0x4e]);
+    section.extend_from_slice(&[0x00; 12]);
+    section.extend_from_slice(&OM_SECTION_TAIL_MAGIC);
+
+    assert_eq!(ExtLinkTable::parse(&section), None);
+}
+
+#[test]
+fn scan_om_sections_accepts_compact_terminal_and_nonzero_header_word() {
+    let body = b"OM\x01\x01payload12345";
+    let mut nonzero = vec![0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00];
+    nonzero.extend_from_slice(&u32::try_from(body.len() - 4).unwrap().to_be_bytes());
+    nonzero.extend_from_slice(body);
+    let found_nonzero = scan_om_sections(&nonzero, 100);
+    assert_eq!(found_nonzero.len(), 1);
+    assert_eq!(found_nonzero[0].file_offset, 100);
+    assert_eq!(found_nonzero[0].bytes, nonzero.as_slice());
+
+    let mut compact = vec![0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
+    compact.extend_from_slice(&u32::try_from(body.len()).unwrap().to_be_bytes());
+    compact.extend_from_slice(body);
+    let found_compact = scan_om_sections(&compact, 200);
+    assert_eq!(found_compact.len(), 1);
+    assert_eq!(found_compact[0].file_offset, 200);
+    assert_eq!(found_compact[0].bytes, compact.as_slice());
 }
 
 #[test]

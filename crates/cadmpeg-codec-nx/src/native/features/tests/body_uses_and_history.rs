@@ -22,7 +22,8 @@ fn body_reference(id: &str, body: u8, source_offset: u64) -> FeatureBodyReferenc
             u32::from(body),
             &[body],
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         source_offset,
     }
 }
@@ -222,7 +223,9 @@ fn feature_body_segment_uses_require_one_alias_pair() {
         ordinal: None,
         id: "nx:feature-history:body-reference#1".into(),
         operation_label: reference.operation_label.clone(),
-        body: crate::om::reference_index::FeatureReferenceToken::from_wire(12, &[12]).unwrap(),
+        body: crate::om::reference_index::FeatureReferenceToken::from_wire(12, &[12])
+            .unwrap()
+            .into(),
         source_offset: 91,
     };
     assert!(feature_body_segment_uses(
@@ -268,7 +271,8 @@ fn feature_body_segment_uses_bridge_unique_offset_store_aliases() {
         object: crate::om::compact::LocatedCompactIndex {
             atom: parsed_frames[0].atom,
             offset: 100,
-        },
+        }
+        .into(),
     };
     let uses = feature_body_segment_uses(
         std::slice::from_ref(&reference),
@@ -292,7 +296,7 @@ fn feature_body_segment_uses_bridge_unique_offset_store_aliases() {
     .is_empty());
 
     let mut mismatched_frame = object_frame.clone();
-    mismatched_frame.object.atom = crate::om::compact::CompactIndexAtom::read(&[12]).unwrap();
+    mismatched_frame.object.0.atom = crate::om::compact::CompactIndexAtom::read(&[12]).unwrap();
     assert!(feature_body_segment_uses(
         std::slice::from_ref(&reference),
         std::slice::from_ref(&data_block_use),
