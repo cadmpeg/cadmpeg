@@ -53,6 +53,9 @@ const CONTACT_GAP: f64 = 1.0e-6;
 const CONTACT_LEAST_CURVATURE: f64 = 1.0e-9;
 /// Largest ratio of the relative curvatures of surfaces that touch along a line.
 const CONTACT_LINE_RATIO: f64 = 1.0e-3;
+/// Least ratio of the lengths of the partials, and least sine of their angle,
+/// where the parameters of a surface are not degenerate.
+const LEAST_PARTIAL_RATIO: f64 = 1.0e-10;
 /// Nodes that a closed chart repeats past each end. The effect of a node on
 /// the spline is less than half at each next node.
 const SEAM_NODES: usize = 32;
@@ -68,7 +71,13 @@ struct RollingBallSection {
     contacts: [Point3; 2],
 }
 
-type SectionMemo = HashMap<(usize, u64), Option<RollingBallSection>>;
+type SolvedSections<T> = HashMap<(usize, u64), Option<T>>;
+
+#[derive(Default)]
+struct SectionMemo {
+    fixed: SolvedSections<RollingBallSection>,
+    moving: SolvedSections<(RollingBallSection, Option<SectionRates>)>,
+}
 
 thread_local! {
     static SECTION_MEMO: RefCell<Option<SectionMemo>> = const { RefCell::new(None) };
@@ -93,7 +102,7 @@ pub fn with_section_memo<R>(body: impl FnOnce() -> R) -> R {
         let mut memo = memo.borrow_mut();
         let opened = memo.is_none();
         if opened {
-            *memo = Some(HashMap::new());
+            *memo = Some(SectionMemo::default());
         }
         opened
     });
@@ -101,27 +110,28 @@ pub fn with_section_memo<R>(body: impl FnOnce() -> R) -> R {
     body()
 }
 
-fn memoized_section(
+fn memoized_section<T: Copy>(
+    sections: fn(&mut SectionMemo) -> &mut SolvedSections<T>,
     payload: &BlendSurfacePayload,
     u: f64,
-    solve: impl FnOnce() -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>>,
-) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
+    solve: impl FnOnce() -> Result<Option<T>, EvaluationFailure<Point3>>,
+) -> Result<Option<T>, EvaluationFailure<Point3>> {
     let key = (std::ptr::from_ref(payload).addr(), u.to_bits());
-    let known =
-        SECTION_MEMO.with(|memo| memo.borrow().as_ref().map(|memo| memo.get(&key).copied()));
-    match known {
-        Some(Some(section)) => Ok(section),
-        Some(None) => {
-            let section = solve()?;
-            SECTION_MEMO.with(|memo| {
-                if let Some(memo) = memo.borrow_mut().as_mut() {
-                    memo.insert(key, section);
-                }
-            });
-            Ok(section)
-        }
-        None => solve(),
+    let known = SECTION_MEMO.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        memo.as_mut()
+            .and_then(|memo| sections(memo).get(&key).copied())
+    });
+    if let Some(section) = known {
+        return Ok(section);
     }
+    let section = solve()?;
+    SECTION_MEMO.with(|memo| {
+        if let Some(memo) = memo.borrow_mut().as_mut() {
+            sections(memo).insert(key, section);
+        }
+    });
+    Ok(section)
 }
 
 struct SpineBlend<'ir, 'payload> {
@@ -171,12 +181,17 @@ pub(super) fn spine_rolling_ball_point(
     let radius = constant_radius(payload)
         .filter(|_| has_circular_section(payload, u, v))
         .ok_or(no_value)?;
-    let section = memoized_section(payload, u, || {
-        let blend = SpineBlend::over_supports(admission, index, payload)?;
-        let (seed, tangent) = blend.seeds.seed_at(admission, index, u)?;
-        let solved = supported_section(admission, blend.supports, seed, tangent, radius)?;
-        Ok(solved.map(|(section, _)| section))
-    })?
+    let section = memoized_section(
+        |memo| &mut memo.fixed,
+        payload,
+        u,
+        || {
+            let blend = SpineBlend::over_supports(admission, index, payload)?;
+            let (seed, tangent) = blend.seeds.seed_at(admission, index, u)?;
+            let solved = supported_section(admission, blend.supports, seed, tangent, radius)?;
+            Ok(solved.map(|(section, _)| section))
+        },
+    )?
     .ok_or(no_value)?;
     let point = minor_circular_arc_point(
         section.center,
@@ -199,15 +214,25 @@ pub(super) fn spine_rolling_ball_first_order(
     v: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     let no_value = EvaluationFailure::NoValue;
-    if !has_circular_section(payload, u, v) {
-        return Err(no_value);
-    }
-    let blend = SpineBlend::over_supports(admission, index, payload)?;
-    let (seed, seed_rate) = blend.seeds.seed_at(admission, index, u)?;
-    let (section, supports) =
-        supported_section(admission, blend.supports, seed, seed_rate, blend.radius)?
-            .ok_or(no_value)?;
-    let rates = supported_section_rates(&supports, &section, seed, seed_rate)?;
+    let radius = constant_radius(payload)
+        .filter(|_| has_circular_section(payload, u, v))
+        .ok_or(no_value)?;
+    let (section, rates) = memoized_section(
+        |memo| &mut memo.moving,
+        payload,
+        u,
+        || {
+            let blend = SpineBlend::over_supports(admission, index, payload)?;
+            let (seed, seed_rate) = blend.seeds.seed_at(admission, index, u)?;
+            let solved = supported_section(admission, blend.supports, seed, seed_rate, radius)?;
+            let Some((section, supports)) = solved else {
+                return Ok(None);
+            };
+            let rates = supported_section_rates(&supports, &section, seed, seed_rate)?;
+            Ok(Some((section, rates)))
+        },
+    )?
+    .ok_or(no_value)?;
     let missing = Err(EvaluationFailure::NoValue);
     let (center_rate, contact_rates) = rates
         .map_or((missing, [missing; 2]), |(center, contacts)| {
@@ -217,7 +242,7 @@ pub(super) fn spine_rolling_ball_first_order(
         section.center,
         center_rate,
         [0, 1].map(|side| (section.contacts[side], contact_rates[side])),
-        blend.radius,
+        radius,
         Ok(0.0),
         v,
     )?;
@@ -557,12 +582,13 @@ struct Bends {
 
 impl Bends {
     /// The second fundamental form for `normal` on two tangent vectors `axes`,
-    /// as its values on the pairs `[00, 01, 11]`.
+    /// as its values on the pairs `[00, 01, 11]`. `None` at a pole.
     fn form(&self, normal: Vector3, axes: [Vector3; 2]) -> Option<[f64; 3]> {
         let [su, sv] = self.first;
         let [e, f, g] = [su.dot(su), su.dot(sv), sv.dot(sv)];
         let determinant = e * g - f * f;
-        if !determinant.is_finite() || determinant <= 0.0 {
+        let least = LEAST_PARTIAL_RATIO * e.max(g);
+        if !determinant.is_finite() || determinant <= least * least {
             return None;
         }
         let [first, second] = axes.map(|axis| {
@@ -856,7 +882,8 @@ fn intersection_point_with_tangent(
             point = offset(first, &[(0.5, difference(second, first))]);
             if gap <= CONTACT_GAP {
                 let tangent = contact_tangent(&supports, [first, second], first_normal)?;
-                return Ok(Some((point, tangent)));
+                let on_both = tangent.is_some() || gap <= SECTION_RESIDUAL;
+                return Ok(on_both.then_some((point, tangent)));
             }
             if gap > 0.5 * last_gap {
                 return Ok(None);
@@ -1684,7 +1711,7 @@ mod tests {
         Support,
     };
     use crate::eval::admission::EvaluationAdmission;
-    use crate::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface};
+    use crate::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface};
     use crate::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use crate::ids::{CurveId, SurfaceId};
@@ -2821,6 +2848,45 @@ mod tests {
         }
     }
 
+    fn floor(height: f64) -> SurfaceGeometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, height),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ))
+    }
+
+    #[test]
+    fn a_contact_at_the_pole_of_a_sphere_has_a_point_and_no_direction() {
+        let ball = SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 10.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        );
+        let geometry = [
+            floor(0.0),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(ball.unwrap())),
+        ];
+        let contact = Point3::new(0.0, 0.0, 0.0);
+        let (point, tangent) = super::intersection_point_with_tangent(supports(&geometry), contact)
+            .unwrap()
+            .unwrap();
+        assert!(distance(point, contact) < 1.0e-12);
+        assert_eq!(tangent, None);
+    }
+
+    #[test]
+    fn parallel_planes_have_common_points_only_where_they_coincide() {
+        let seed = Point3::new(3.0, 4.0, 0.0);
+        let at = |height| intersection_point(supports(&[floor(0.0), floor(height)]), seed).unwrap();
+        assert_eq!(at(0.0), Some(seed));
+        assert_eq!(at(5.0e-7), None);
+    }
+
     #[test]
     fn a_rail_contact_lies_on_its_support_and_keeps_the_seed_in_the_section_plane() {
         let upright = cylinder(
@@ -3097,7 +3163,7 @@ mod tests {
             }))
         };
         let center = |u: f64| {
-            memoized_section(&payload, u, || solve(u))
+            memoized_section(|memo| &mut memo.fixed, &payload, u, || solve(u))
                 .unwrap()
                 .unwrap()
                 .center
@@ -3110,9 +3176,12 @@ mod tests {
             assert_eq!(center(0.5).x, 0.5);
             assert_eq!(center(0.5).x, 0.5);
             assert_eq!(center(0.75).x, 0.75);
-            let refused = memoized_section(&payload, 0.25, || {
-                Err(super::EvaluationFailure::WorkExhausted)
-            });
+            let refused = memoized_section(
+                |memo| &mut memo.fixed,
+                &payload,
+                0.25,
+                || Err(super::EvaluationFailure::WorkExhausted),
+            );
             assert!(refused.is_err());
             assert_eq!(center(0.25).x, 0.25, "a failure is solved again");
         });
