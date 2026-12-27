@@ -289,7 +289,7 @@ fn measured_end(
         DesignThreadEnd::High => cadmpeg_core::nonblank_literal!("high"),
         DesignThreadEnd::Low => cadmpeg_core::nonblank_literal!("low"),
     };
-    if stored.layout_assumed {
+    if stored.layout_assumed() {
         source.assume(
             F3dLossCode::ThreadEndAssumed,
             format_args!(

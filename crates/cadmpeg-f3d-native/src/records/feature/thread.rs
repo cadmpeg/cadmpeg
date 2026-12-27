@@ -40,6 +40,17 @@ impl DesignThreadEnd {
     }
 }
 
+/// Whether a Thread record settles each member that is read from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesignThreadLayout {
+    /// The record has the layout of type version `5`.
+    Stated,
+    /// A member is read as in type version `5` in a record that does not
+    /// settle it (DR-142).
+    Assumed,
+}
+
 /// The parameter-owner records that the trailer of a Thread scope names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,9 +93,8 @@ pub struct DesignThreadConstruction {
     pub hole: Option<Located<NonZeroU32>>,
     /// The length and offset owners.
     pub owners: Option<DesignThreadOwners>,
-    /// Whether a member is read as in type version `5` in a record that does not
-    /// settle it (DR-142).
-    pub layout_assumed: bool,
+    /// Whether the record settles its members.
+    pub layout: DesignThreadLayout,
     /// The turning sense that the record stores.
     pub hand: Hand,
     /// The face-selection groups, in selection order.
@@ -112,10 +122,16 @@ impl DesignThreadConstruction {
             == groups.iter().collect::<HashSet<_>>()
     }
 
+    /// Whether a member is read as in type version `5` in a record that does not
+    /// settle it (DR-142).
+    pub fn layout_assumed(&self) -> bool {
+        self.layout == DesignThreadLayout::Assumed
+    }
+
     /// Whether the record does not settle the turning sense: in an assumed
     /// layout, or for the helical faces of a thread with a Hole (DR-142).
     pub fn hand_assumed(&self) -> bool {
-        self.layout_assumed || (self.modeled && self.hole.is_some())
+        self.layout_assumed() || (self.modeled && self.hole.is_some())
     }
 
     /// Whether the scope reference table lists one pair for each face-selection
@@ -298,7 +314,7 @@ impl Serialize for DesignThreadConstruction {
             fields.serialize_field("owners", owners)?;
         }
         fields.serialize_field("end", &self.end)?;
-        fields.serialize_field("layout_assumed", &self.layout_assumed)?;
+        fields.serialize_field("layout", &self.layout)?;
         fields.serialize_field("hand", &self.hand)?;
         fields.serialize_field("face_group_record_indices", &self.face_group_record_indices)?;
         fields.end()
@@ -358,9 +374,8 @@ struct DesignThreadConstructionWire {
     owners: Option<DesignThreadOwners>,
     /// The end that the thread is measured from.
     end: DesignThreadEnd,
-    /// Whether a member is read as in type version `5` in a record that does not
-    /// settle it (DR-142).
-    layout_assumed: bool,
+    /// Whether the record settles its members.
+    layout: DesignThreadLayout,
     /// The turning sense that the record stores.
     hand: Hand,
     /// The face-selection groups, in selection order.
@@ -410,7 +425,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             end: value.end,
             hole,
             owners: value.owners,
-            layout_assumed: value.layout_assumed,
+            layout: value.layout,
             hand: value.hand,
             face_group_record_indices: value.face_group_record_indices,
         })

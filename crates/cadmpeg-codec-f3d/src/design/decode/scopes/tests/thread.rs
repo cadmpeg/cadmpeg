@@ -551,7 +551,7 @@ fn the_type_table_gives_the_version_of_the_thread_record() {
 
 /// The groups of `stored`, and whether they come from the reference table.
 fn groups(stored: &StoredThread) -> (Vec<u32>, bool) {
-    let assumed = thread_losses(&scope(&[]), stored, &[])
+    let assumed = thread_losses(&scope(&[101]), stored, &[])
         .any(|loss| loss.code == F3dLossCode::ThreadFaceGroupsAssumed.kind());
     (
         stored.construction.face_group_record_indices.clone(),
@@ -744,7 +744,7 @@ fn a_reference_target_is_a_nonzero_record_index() {
 }
 
 fn owner_unresolved(stored: &StoredThread) -> bool {
-    thread_losses(&scope(&[]), stored, &[])
+    thread_losses(&scope(&[101]), stored, &[])
         .any(|loss| loss.code == F3dLossCode::ThreadOwnerUnresolved.kind())
 }
 
@@ -911,7 +911,7 @@ fn the_decoded_scope_states_its_thread_and_charges_its_losses() {
     };
     let thread = scope.thread_construction().unwrap();
     assert_eq!(thread.face_group_record_indices, [101]);
-    assert!(thread.full_length && thread.layout_assumed);
+    assert!(thread.full_length && thread.layout_assumed());
     let codes = crate::test_support::loss_codes(&decoded.losses);
     for code in [
         F3dLossCode::ThreadLayoutAssumed,
@@ -952,7 +952,7 @@ fn a_member_that_type_version_five_does_not_settle_charges_an_assumed_layout() {
         (Record::entries_without_copy(), true),
     ] {
         let stored = record.decode().ok().unwrap();
-        assert_eq!(stored.construction.layout_assumed, assumed, "{record:?}");
+        assert_eq!(stored.construction.layout_assumed(), assumed, "{record:?}");
         let codes = thread_losses(&scope(&record.table()), &stored, &owners(0.0, 2.0))
             .map(|loss| loss.code)
             .collect::<Vec<_>>();
@@ -1114,7 +1114,7 @@ fn a_record_that_ends_before_its_pitch_diameter_is_refused() {
             .decode_with(&bytes[..required], &table, &owners)
             .unwrap();
         assert_eq!(stored.construction.owners, None);
-        assert!(stored.construction.layout_assumed && owner_unresolved(&stored));
+        assert!(stored.construction.layout_assumed() && owner_unresolved(&stored));
     }
     let empty = Record {
         groups: Vec::new(),

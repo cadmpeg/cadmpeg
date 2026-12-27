@@ -82,7 +82,7 @@ pub(super) fn stated(
     paths: impl FnOnce() -> Vec<HelicalPath>,
 ) -> Hand {
     construction
-        .layout_assumed
+        .layout_assumed()
         .then(|| hand(&paths(), construction))
         .flatten()
         .unwrap_or(construction.hand)

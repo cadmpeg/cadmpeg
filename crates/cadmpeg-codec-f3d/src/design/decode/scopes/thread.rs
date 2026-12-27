@@ -148,8 +148,8 @@ pub(super) struct StoredThread {
     /// Whether an owner reference that the full-length flag requires is null, or
     /// one of the two is, or one of the two does not read.
     owner_missing: bool,
-    /// Whether the right-handed flag does not read.
-    hand_unread: bool,
+    /// The turning sense of the right-handed flag, where it reads.
+    hand: Option<Hand>,
     /// Whether each member before the zero block reads.
     complete: bool,
     /// Whether the scope reference table gives the face-selection groups in
@@ -267,7 +267,9 @@ pub(super) fn stored_thread(
             external,
             angle,
         )?;
-        stored.construction.layout_assumed |= version != ThreadVersion::Stated;
+        if version != ThreadVersion::Stated {
+            stored.construction.layout = thread::DesignThreadLayout::Assumed;
+        }
         stored.groups_from_table |= !stored.construction.groups_hold(scope)
             || table_groups(&stored, scope, owners)
                 .is_some_and(|table| !stored.construction.names_the_groups(&table));
@@ -446,11 +448,15 @@ fn thread_members(
             end,
             hole: tail.hole,
             owners,
-            layout_assumed: tail.typed
-                || !tail.zero_block
+            layout: if tail.irregular
                 || owners.is_none()
                 || !tail.complete
-                || layout != Layout::STATED,
+                || layout != Layout::STATED
+            {
+                thread::DesignThreadLayout::Assumed
+            } else {
+                thread::DesignThreadLayout::Stated
+            },
             hand: tail.hand.unwrap_or(Hand::Right),
             face_group_record_indices: groups.clone().unwrap_or_default(),
         },
@@ -458,7 +464,7 @@ fn thread_members(
         named_owners: tail.owners,
         owner_missing: owners.is_none()
             && (tail.owner_unread || length.or(offset).is_some() || !full_length),
-        hand_unread: tail.hand.is_none(),
+        hand: tail.hand,
         complete: tail.complete,
         groups_from_table: groups.is_none(),
     })
@@ -473,10 +479,10 @@ struct ThreadTail {
     owners: [Option<u32>; 2],
     owner_unread: bool,
     hand: Option<Hand>,
-    zero_block: bool,
     groups: Option<Vec<u32>>,
-    /// Whether a reference states the type of its target.
-    typed: bool,
+    /// Whether a reference states the type of its target, or the zero block
+    /// before the groups is absent.
+    irregular: bool,
     /// Whether each member before the zero block reads.
     complete: bool,
 }
@@ -489,7 +495,7 @@ fn thread_tail(record: &[u8], record_offset: u64, mut at: usize, hole: bool) -> 
             Some(ThreadReference::Null) => {}
             Some(ThreadReference::Record { target, typed }) => {
                 tail.hole = Some(target);
-                tail.typed |= typed;
+                tail.irregular |= typed;
             }
             Some(ThreadReference::Other) => unread = true,
             None => {
@@ -503,7 +509,7 @@ fn thread_tail(record: &[u8], record_offset: u64, mut at: usize, hole: bool) -> 
             Some(ThreadReference::Null) => {}
             Some(ThreadReference::Record { target, typed }) => {
                 *owner = Some(target.value.get());
-                tail.typed |= typed;
+                tail.irregular |= typed;
             }
             Some(ThreadReference::Other) => tail.owner_unread = true,
             None => {
@@ -518,12 +524,14 @@ fn thread_tail(record: &[u8], record_offset: u64, mut at: usize, hole: bool) -> 
     tail.hand = Some(if right { Hand::Right } else { Hand::Left });
     tail.complete = !unread && !tail.owner_unread;
     at += 1;
-    tail.zero_block = at
+    let zero_block = at
         .checked_add(GROUP_LIST_ZERO_BLOCK)
         .and_then(|end| record.get(at..end))
         .is_some_and(|block| block == [0; GROUP_LIST_ZERO_BLOCK]);
-    if tail.zero_block {
+    if zero_block {
         at += GROUP_LIST_ZERO_BLOCK;
+    } else {
+        tail.irregular = true;
     }
     tail.groups = (|| {
         let count = View::u32_le_at(record, at)?;
@@ -535,7 +543,7 @@ fn thread_tail(record: &[u8], record_offset: u64, mut at: usize, hole: bool) -> 
                 else {
                     return None;
                 };
-                tail.typed |= typed;
+                tail.irregular |= typed;
                 Some(target.value.get())
             })
             .collect()
@@ -608,7 +616,7 @@ pub(super) fn thread_losses(
     owners: &[DesignParameterOwner],
 ) -> impl Iterator<Item = LossNote> {
     let construction = &stored.construction;
-    let assumed = if construction.layout_assumed {
+    let assumed = if construction.layout_assumed() {
         Some(crate::loss::F3dLossCode::ThreadLayoutAssumed.note(format!(
             "Thread scope {} does not have the stated layout of type version 5; its members, with its side, full-length and modeled flags, and its hand where no helical face states it, are read with the assumption that they have the order and the meaning of that version (DR-142).",
             scope.id
@@ -621,13 +629,13 @@ pub(super) fn thread_losses(
             ))
         })
     };
-    let hand = if stored.hand_unread {
+    let hand = if stored.hand.is_none() {
         Some(crate::loss::F3dLossCode::ThreadHandAssumed.note(format!(
             "Thread scope {} has no right-handed flag that reads; where no helical face states its hand, it is read as right-handed (DR-142).",
             scope.id
         )))
     } else {
-        (construction.modeled && construction.hole.is_some() && !construction.layout_assumed).then(
+        (construction.modeled && construction.hole.is_some() && !construction.layout_assumed()).then(
             || {
                 crate::loss::F3dLossCode::ThreadHandAssumed.note(format!(
                     "Thread scope {} is a modeled thread that names a Hole; its helical faces are read with the hand of its right-handed flag, as in a thread without a Hole (DR-142).",
@@ -673,7 +681,7 @@ fn thread_modeled_flag_loss(
     scope: &DesignParameterScope,
     stored: &StoredThread,
 ) -> Option<LossNote> {
-    (stored.construction.layout_assumed
+    (stored.construction.layout_assumed()
         && !stored.construction.modeled
         && scope.history_state_id().is_none())
     .then(|| {

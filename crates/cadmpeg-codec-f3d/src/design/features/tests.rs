@@ -175,7 +175,7 @@ fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
         "profile": "ISO Metric profile", "major_diameter": 0.4,
         "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
         "modeled": false, "angle": 60.0, "full_length": true,
-        "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices": []
+        "end": "high", "layout": "stated", "hand": "right", "face_group_record_indices": []
     }))
     .unwrap();
     construction.hole = Some(Located {

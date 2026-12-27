@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadLayout;
 
 fn path(radius: f64, pitch: f64, hand: Hand) -> HelicalPath {
     HelicalPath {
@@ -52,8 +53,11 @@ fn the_faces_state_the_hand_of_an_assumed_layout_only() {
     let mut construction = modeled_internal();
     construction.hand = Hand::Right;
     let left = || vec![path(4.2, 1.5, Hand::Left)];
-    for (layout_assumed, expected) in [(false, Hand::Right), (true, Hand::Left)] {
-        construction.layout_assumed = layout_assumed;
+    for (layout, expected) in [
+        (DesignThreadLayout::Stated, Hand::Right),
+        (DesignThreadLayout::Assumed, Hand::Left),
+    ] {
+        construction.layout = layout;
         assert_eq!(stated(&construction, left), expected);
         assert_eq!(stated(&construction, Vec::new), Hand::Right);
     }
