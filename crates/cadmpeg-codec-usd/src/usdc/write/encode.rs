@@ -234,8 +234,7 @@ pub(super) fn deltas<T: Into<i64>>(
     let mut previous = 0_i64;
     let differences = values.map(move |value| {
         let value = value.into();
-        // wrapping-exception: integer differences are modulo 2^64, or 2^32
-        // for 32-bit integers (spec §9.4)
+        // wrapping-exception: differences are modulo the integer width (spec §9.4)
         let difference = value.wrapping_sub(previous);
         previous = value;
         match width {

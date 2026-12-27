@@ -69,15 +69,16 @@ enum Interpolation {
 struct Elements {
     points: usize,
     faces: usize,
-    corners: usize,
+    /// `None` when the count is above the address space.
+    corners: Option<usize>,
 }
 
 impl Elements {
-    const fn count(&self, interpolation: Interpolation) -> usize {
+    const fn count(&self, interpolation: Interpolation) -> Option<usize> {
         match interpolation {
-            Interpolation::Constant => 1,
-            Interpolation::Uniform => self.faces,
-            Interpolation::Vertex => self.points,
+            Interpolation::Constant => Some(1),
+            Interpolation::Uniform => Some(self.faces),
+            Interpolation::Vertex => Some(self.points),
             Interpolation::FaceVarying => self.corners,
         }
     }
@@ -105,7 +106,7 @@ impl<const N: usize> Primvar<N> {
         prim: &Prim<'_>,
         name: &str,
         unauthored: Interpolation,
-        expected: impl FnOnce(Interpolation) -> usize,
+        expected: impl FnOnce(Interpolation) -> Option<usize>,
         issues: &mut Issues,
     ) -> Result<Option<Self>, ()> {
         let stated = |name: &str| !matches!(prim.resolve(name), None | Some(Resolved::Blocked));
@@ -145,7 +146,7 @@ impl<const N: usize> Primvar<N> {
             }
         };
         let finite = values.iter().flatten().all(|value| value.is_finite());
-        (finite && values.len() == expected(interpolation))
+        (finite && Some(values.len()) == expected(interpolation))
             .then_some(Some(Self {
                 interpolation,
                 values,
@@ -212,14 +213,14 @@ pub(crate) fn read(
             rejected_faces += counts.len() - face;
             break;
         };
-        let vertices: Option<Vec<u32>> = indices
+        let vertices: Option<Vec<(usize, u32)>> = indices
             .get(start..end)
             .unwrap_or_default()
             .iter()
             .map(|value| {
                 index(*value)
                     .filter(|vertex| *vertex < points.len())
-                    .and_then(|vertex| u32::try_from(vertex).ok())
+                    .and_then(|vertex| Some((vertex, u32::try_from(vertex).ok()?)))
             })
             .collect();
         let face_start = start;
@@ -236,7 +237,7 @@ pub(crate) fn read(
         ring.extend(
             vertices
                 .iter()
-                .filter_map(|vertex| points.get(usize::try_from(*vertex).ok()?))
+                .filter_map(|(vertex, _)| points.get(*vertex))
                 .map(|[x, y, z]| Point3::new(*x, *y, *z)),
         );
         if !cadmpeg_tessellate::polygon(&ring, MAX_CLIPPED_FACE, &mut cuts) {
@@ -256,9 +257,9 @@ pub(crate) fn read(
                 list.push(ordinal);
             }
             let triangle = [first, second, third];
-            triangles.push(triangle.map(|at| vertices[at]));
+            triangles.push(triangle.map(|at| vertices[at].1));
             corners.push(triangle.map(|at| Corner {
-                point: usize::try_from(vertices[at]).unwrap_or(usize::MAX),
+                point: vertices[at].0,
                 face,
                 face_vertex: face_start + at,
             }));
@@ -280,7 +281,7 @@ pub(crate) fn read(
         corners: counts
             .iter()
             .filter_map(|count| index(*count))
-            .fold(0, usize::saturating_add),
+            .try_fold(0, usize::checked_add),
     };
     let (normals, dropped_normals) = match normals(prim, &elements, issues) {
         Ok(None) => (Normals::None, false),
@@ -425,13 +426,13 @@ struct DisplayColor {
 impl DisplayColor {
     fn read(
         prim: &Prim<'_>,
-        expected: impl Fn(Interpolation) -> usize,
+        expected: impl Fn(Interpolation) -> Option<usize>,
         issues: &mut Issues,
     ) -> Self {
         fn primvar<const N: usize>(
             prim: &Prim<'_>,
             name: &str,
-            expected: impl Fn(Interpolation) -> usize,
+            expected: impl Fn(Interpolation) -> Option<usize>,
             issues: &mut Issues,
             dropped: &mut Vec<String>,
         ) -> Option<Primvar<N>> {
@@ -522,7 +523,7 @@ fn mesh_colors(
 /// The display color of a prim that is no mesh, which holds one color, and
 /// whether a stated color or opacity was dropped.
 pub(crate) fn display_color(prim: &Prim<'_>, issues: &mut Issues) -> (Option<[f64; 4]>, bool) {
-    let display = DisplayColor::read(prim, |_| 1, issues);
+    let display = DisplayColor::read(prim, |_| Some(1), issues);
     (display.constant(), !display.dropped.is_empty())
 }
 
