@@ -4,10 +4,10 @@ use super::*;
 use cadmpeg_core::json;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-fn edge(name: &str, geometry: Value) -> Edge {
+fn edge(name: &str, geometry: &Value) -> Edge {
     let id = SketchEntityId::mint(name)
         .or_else(|_| SketchEntityId::mint(format!("synthetic:model:sketch-entity#{name}")));
-    Edge::from_geometry(id.unwrap(), &geometry_from_json(&geometry), None).unwrap()
+    Edge::from_geometry(id.unwrap(), &geometry_from_json(geometry), None).unwrap()
 }
 
 fn half_ring(ellipse: bool, from: f64, to: f64, reverse: bool) -> Ring {
@@ -17,10 +17,10 @@ fn half_ring(ellipse: bool, from: f64, to: f64, reverse: bool) -> Ring {
     } else {
         json!({"kind":"arc","center":{"u":0.0,"v":0.0},"radius":1.0,"start_angle":from,"end_angle":to})
     };
-    let arc = edge("arc", geometry);
+    let arc = edge("arc", &geometry);
     let diameter = edge(
         "diameter",
-        json!({"kind":"line", "start":{"u":arc.b[0],"v":arc.b[1]},
+        &json!({"kind":"line", "start":{"u":arc.b[0],"v":arc.b[1]},
         "end":{"u":arc.a[0],"v":arc.a[1]}}),
     );
     let mut edges = vec![(arc, reverse), (diameter, reverse)];
@@ -60,7 +60,7 @@ fn full_carrier_seams_and_interior_tangencies_do_not_double_count() {
             json!({"kind":"circle","center":{"u":0.0,"v":0.0},"radius":1.0})
         };
         let ring = Ring {
-            edges: vec![(edge("closed", g), false)],
+            edges: vec![(edge("closed", &g), false)],
         };
         assert!(ring.contains([0.0, 0.0]));
         assert!(!ring.contains([-3.0, 0.0]));
@@ -77,14 +77,14 @@ fn rotated_ellipse_endpoints_near_extrema_keep_crossing_parity() {
     for reverse in [false, true] {
         let arc = edge(
             "rotated",
-            json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
+            &json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
             "major_radius":2.0,"minor_radius":1.0,"major_angle":angle,
             "bounds":[phase - 0.0001, phase + 3.0]}),
         );
         let heights = [arc.a[1], arc.b[1]];
         let chord = edge(
             "chord",
-            json!({"kind":"line","start":{"u":arc.b[0],"v":arc.b[1]},
+            &json!({"kind":"line","start":{"u":arc.b[0],"v":arc.b[1]},
             "end":{"u":arc.a[0],"v":arc.a[1]}}),
         );
         let ring = Ring {
@@ -101,12 +101,12 @@ fn isolation_projections_keep_roundoff_near_translated_contacts_unproven() {
     let origin = 1_000_000_000.0;
     let arc = edge(
         "translated",
-        json!({"kind":"arc","center":{"u":origin,"v":origin},"radius":2.0,"start_angle":PI/4.0,"end_angle":3.0*PI/4.0}),
+        &json!({"kind":"arc","center":{"u":origin,"v":origin},"radius":2.0,"start_angle":PI/4.0,"end_angle":3.0*PI/4.0}),
     );
     for (gap, proven) in [(0.0, false), (0.000_001, false), (0.001, true)] {
         let line = edge(
             "line",
-            json!({"kind":"line","start":{"u":origin-1.0,"v":origin+2.0+gap},"end":{"u":origin+1.0,"v":origin+2.0+gap}}),
+            &json!({"kind":"line","start":{"u":origin-1.0,"v":origin+2.0+gap},"end":{"u":origin+1.0,"v":origin+2.0+gap}}),
         );
         assert_eq!(separated(&arc, &line).unwrap(), proven);
     }
@@ -210,7 +210,7 @@ fn a_line_that_ends_on_the_outer_loop_from_outside_does_not_divide_the_face() {
         sketches[0].entities.push(added);
         let witness = edge(
             "synthetic:model:sketch-entity#4",
-            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+            &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
         );
         let region = exterior_region(
             "synthetic:model:sketch#frame",
@@ -264,7 +264,7 @@ fn a_loop_that_only_touches_the_outer_loop_from_outside_does_not_change_the_face
         }
         let witness = edge(
             "synthetic:model:sketch-entity#4",
-            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+            &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
         );
         let region = exterior_region(
             "synthetic:model:sketch#frame",
@@ -289,7 +289,7 @@ fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
     .unwrap();
     let witness = edge(
         "synthetic:model:sketch-entity#4",
-        json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+        &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
     );
     let mut recovery = Recovery::default();
     recovery.budget.bytes = 1024;
@@ -317,7 +317,7 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
         let sketches = frame_sketches();
         let witness = edge(
             "synthetic:model:sketch-entity#4",
-            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+            &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
         );
         let mut recovery = Recovery::default();
         if output_limited {
@@ -402,7 +402,7 @@ fn exterior_region_orients_the_outer_ring_counterclockwise_and_the_hole_clockwis
         let sketches = stored_frame_sketches(clockwise);
         let witness = edge(
             "synthetic:model:sketch-entity#4",
-            json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
+            &json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
         );
         let region = exterior_region(
             "synthetic:model:sketch#frame",
@@ -426,22 +426,22 @@ fn line(a: [f64; 2], b: [f64; 2]) -> Value {
 fn circle(name: &str, center: [f64; 2], radius: f64) -> Edge {
     edge(
         name,
-        json!({"kind":"circle","center":{"u":center[0],"v":center[1]},"radius":radius}),
+        &json!({"kind":"circle","center":{"u":center[0],"v":center[1]},"radius":radius}),
     )
 }
 
 fn ellipse(name: &str, major: f64, minor: f64, angle: f64) -> Edge {
     edge(
         name,
-        json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},"major_radius":major,
+        &json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},"major_radius":major,
         "minor_radius":minor,"major_angle":angle}),
     )
 }
 
 #[test]
 fn line_contact_a_roundoff_past_an_endpoint_is_not_separate() {
-    let first = edge("first", line([-3.7, -2.45], [2.61, 1.5]));
-    let second = edge("second", line([-4.1, 3.93], [2.61, 1.5]));
+    let first = edge("first", &line([-3.7, -2.45], [2.61, 1.5]));
+    let second = edge("second", &line([-4.1, 3.93], [2.61, 1.5]));
     assert!(!separated(&first, &second).unwrap());
     assert!(!separated(&second, &first).unwrap());
     assert_eq!(intersections(&first, &second).unwrap().len(), 1);
@@ -465,7 +465,7 @@ fn coincident_conic_carriers_refuse_instead_of_choosing_roots() {
     }
     let shifted = edge(
         "shifted",
-        json!({"kind":"ellipse","center":{"u":f64::EPSILON,"v":0.0},"major_radius":2.0,
+        &json!({"kind":"ellipse","center":{"u":f64::EPSILON,"v":0.0},"major_radius":2.0,
         "minor_radius":1.0,"major_angle":0.0}),
     );
     assert!(carrier_intersections(&first, &shifted).is_err());
@@ -533,7 +533,7 @@ fn rotated_ellipse_carriers_have_all_four_closed_form_intersections() {
         let ellipse = |angle: f64| {
             edge(
                 "ellipse",
-                json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
+                &json!({"kind":"ellipse","center":{"u":0.0,"v":0.0},
                 "major_radius":3.0 * scale,"minor_radius":scale,"major_angle":angle}),
             )
         };
@@ -554,11 +554,11 @@ fn rotated_ellipse_carriers_have_all_four_closed_form_intersections() {
 fn a_stored_tangent_claim_cannot_hide_a_normal_gap_behind_line_length() {
     let circle = edge(
         "circle",
-        json!({"kind":"circle","center":{"u":0.0,"v":0.0},"radius":1.0}),
+        &json!({"kind":"circle","center":{"u":0.0,"v":0.0},"radius":1.0}),
     );
     let mut line = edge(
         "line",
-        json!({"kind":"line","start":{"u":-1e12,"v":10.0},"end":{"u":1e12,"v":10.0}}),
+        &json!({"kind":"line","start":{"u":-1e12,"v":10.0},"end":{"u":1e12,"v":10.0}}),
     );
     line.tangent_peers.insert(circle.id.clone());
     assert!(intersections(&line, &circle)
@@ -617,7 +617,7 @@ fn trimmed_edge(first: &Value, second: &Value) -> Value {
 
 fn trim_line(curves: &[(&str, Value)], first: &Value, second: &Value) -> Mapping<[f64; 2]> {
     let sketch = trim_sketch(curves);
-    let source = edge("source", curves[0].1.clone());
+    let source = edge("source", &curves[0].1);
     line_interval(
         &trimmed_edge(first, second),
         NATIVE,
@@ -701,7 +701,7 @@ fn a_collinear_curve_at_the_vertex_joins_it_only_where_it_touches() {
 }
 
 fn walked(name: &str, from: [f64; 2], to: [f64; 2]) -> Edge {
-    let mut edge = edge(name, line(from, to));
+    let mut edge = edge(name, &line(from, to));
     edge.side = 1;
     edge
 }
@@ -958,7 +958,7 @@ fn many_interior_segments_stay_inside_the_work_limit() {
     let curves: Vec<_> = (0..count)
         .map(|index| {
             let x = f64::from(u32::try_from(index).unwrap());
-            edge(&format!("s{index}"), line([x, 0.0], [x + 0.5, 0.5]))
+            edge(&format!("s{index}"), &line([x, 0.0], [x + 0.5, 0.5]))
         })
         .collect();
     let mut budget = Budget {
