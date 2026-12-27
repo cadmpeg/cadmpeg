@@ -25,9 +25,9 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
         SurfaceId::mint("test:model:entity#support-b").expect("identity grammar"),
     ];
     for support in &supports {
-        ir.geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -35,8 +35,7 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
     }
     let offsets = [
         SurfaceId::mint("test:model:entity#offset-a").expect("identity grammar"),
@@ -46,14 +45,13 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
         let construction =
             ProceduralSurfaceId::mint(format!("test:model:entity#offset-construction-{ordinal}"))
                 .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
             ProceduralSurfaceDefinition::Offset(
@@ -73,12 +71,10 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
         ));
     }
     let carrier = CurveId::mint("test:model:entity#curve").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: carrier.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        carrier.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
     let _attached = ir.geometry.add_procedural_curve(
         &carrier,
         ProceduralCurve::new(
@@ -87,13 +83,8 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                 context:
                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                         [
-                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: Some(offsets[0].clone()),
-                                pcurve: None,
-                            },
-                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: Some(offsets[1].clone()),
-                                pcurve: Some(
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide { surface: Some(offsets[0].clone()), ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new() },
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide { surface: Some(offsets[1].clone()), pcurve: Some(
                                     PcurveGeometry::Line(
                                         cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
                                             Point2::new(1.0, 2.0),
@@ -102,8 +93,7 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                                         .unwrap(),
                                     )
                                     .into(),
-                                ),
-                            },
+                                ), ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new() },
                         ],
                         [0.0, 1.0],
                         [Vec::new(), Vec::new(), Vec::new()],

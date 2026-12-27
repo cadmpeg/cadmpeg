@@ -115,26 +115,22 @@ pub fn check(bundle: &Bundle) -> Vec<Finding> {
         ctx.finish_session()?;
         let mut findings = report.findings;
         if let Some(reason) = &bundle.incomplete_reason {
-            findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!("registry/repro.cut-incomplete"),
-                check: Check::FragmentSkipped,
-                severity: Severity::Info,
-                entity: None,
-                related: Vec::new(),
-                message: format!("cut incomplete: {reason}"),
-            });
+            findings.push(Finding::new(
+                Check::FragmentSkipped,
+                cadmpeg_ir::rule_name!("registry/repro.cut-incomplete"),
+                Severity::Info,
+                format!("cut incomplete: {reason}"),
+            ));
         }
         Ok::<_, cadmpeg_core::CodecError>(findings)
     })();
     result.unwrap_or_else(|error| {
-        vec![Finding {
-            rule: cadmpeg_ir::rule_name!("registry/repro.fragment-validation-stopped"),
-            check: Check::MeasurementIncomplete,
-            severity: Severity::Blocking,
-            entity: None,
-            related: Vec::new(),
-            message: format!("fragment validation stopped: {error}"),
-        }]
+        vec![Finding::new(
+            Check::MeasurementIncomplete,
+            cadmpeg_ir::rule_name!("registry/repro.fragment-validation-stopped"),
+            Severity::Blocking,
+            format!("fragment validation stopped: {error}"),
+        )]
     })
 }
 

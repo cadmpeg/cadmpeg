@@ -17,6 +17,7 @@ enum Ring {
     AloneWithPcurves,
     AfterAClosedCircle,
     CurvelessOnItsVertex,
+    CurvelessNearItsVertex,
     CurvelessWithLength,
     CurvelessBare,
 }
@@ -35,7 +36,10 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
     let same_vertex = ring_kind != Ring::BetweenVertices;
     let curveless = matches!(
         ring_kind,
-        Ring::CurvelessOnItsVertex | Ring::CurvelessWithLength | Ring::CurvelessBare
+        Ring::CurvelessOnItsVertex
+            | Ring::CurvelessNearItsVertex
+            | Ring::CurvelessWithLength
+            | Ring::CurvelessBare
     );
     let mut source = unit_cube().expect("unit cube fixture is admitted");
     let (loop_index, ring) = source
@@ -156,7 +160,7 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
     }
     if matches!(
         ring_kind,
-        Ring::CurvelessOnItsVertex | Ring::CurvelessWithLength
+        Ring::CurvelessOnItsVertex | Ring::CurvelessNearItsVertex | Ring::CurvelessWithLength
     ) {
         let face_id = source.geometry.loops[loop_index].face.clone();
         let surface_id = source
@@ -179,10 +183,10 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
         surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::new(position, *plane.frame()),
         ));
-        let end = if ring_kind == Ring::CurvelessWithLength {
-            Point2::new(1.0, 0.0)
-        } else {
-            Point2::new(0.0, 0.0)
+        let end = match ring_kind {
+            Ring::CurvelessWithLength => 1.0,
+            Ring::CurvelessNearItsVertex => 0.5 * cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+            _ => 0.0,
         };
         let pcurve = PcurveId::mint("test:model:pcurve#collapsed").unwrap();
         source.geometry.pcurves.push(Pcurve {
@@ -192,7 +196,7 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
                     PcurveNurbsPoles::Polynomial {
-                        points: vec![Point2::new(0.0, 0.0), end],
+                        points: vec![Point2::new(0.0, 0.0), Point2::new(end, 0.0)],
                     },
                     false,
                 )
@@ -290,13 +294,13 @@ fn writer_leaves_an_edge_collapsed_to_one_vertex_out_of_its_loop() {
 #[test]
 fn writer_leaves_a_curveless_edge_whose_pcurve_stays_at_its_vertex_out_without_a_loss() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
-    assert_eq!(
-        written(&cube_with_a_collapsed_edge(Ring::CurvelessOnItsVertex)),
-        Written {
-            losses: vec!["step/pcurve.use-native-metadata".to_owned()],
-            ..plain
-        }
-    );
+    let plain = Written {
+        losses: vec!["step/pcurve.use-native-metadata".to_owned()],
+        ..plain
+    };
+    for ring in [Ring::CurvelessOnItsVertex, Ring::CurvelessNearItsVertex] {
+        assert_eq!(written(&cube_with_a_collapsed_edge(ring)), plain);
+    }
 }
 
 #[test]

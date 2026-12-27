@@ -155,15 +155,13 @@ impl Arc {
         };
         let ring = [("arc", along_arc), ("chord", Sense::Forward)].map(|(key, sense)| {
             let coedge = id(CoedgeId::mint, "coedge", key);
-            ir.geometry.coedges.push(Coedge {
-                id: CoedgeId::clone(&coedge),
-                owner_loop: id(LoopId::mint, "loop", "segment"),
-                edge: id(EdgeId::mint, "edge", key),
-                radial_next: CoedgeId::clone(&coedge),
+            ir.geometry.coedges.push(Coedge::new(
+                CoedgeId::clone(&coedge),
+                id(LoopId::mint, "loop", "segment"),
+                id(EdgeId::mint, "edge", key),
+                CoedgeId::clone(&coedge),
                 sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            ));
             coedge
         });
         ir.geometry.loops.push(Loop {
@@ -171,23 +169,19 @@ impl Arc {
             face: id(FaceId::mint, "face", "segment"),
             boundary: LoopBoundary::Ring(LoopRing::new(ring.to_vec(), Vec::new()).expect("a ring")),
         });
-        ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", "segment"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", "segment"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(origin(), up(), along_x()).expect("a plane"),
             )),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", "segment"),
-            shell: id(ShellId::mint, "shell", "arc"),
-            surface: id(SurfaceId::mint, "surface", "segment"),
-            sense: Sense::Forward,
-            loops: FaceLoops::classified(id(LoopId::mint, "loop", "segment"), Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
+        ir.geometry.faces.push(Face::new(
+            id(FaceId::mint, "face", "segment"),
+            id(ShellId::mint, "shell", "arc"),
+            id(SurfaceId::mint, "surface", "segment"),
+            Sense::Forward,
+            FaceLoops::classified(id(LoopId::mint, "loop", "segment"), Vec::new()),
+        ));
         push_body(&mut ir, BodyKind::Sheet, Shell::new);
         ir.finalize();
         ir
@@ -298,10 +292,11 @@ impl Arc {
         };
         let [start, end] = ends.map(|key| id(VertexId::mint, "vertex", key));
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", "arc"),
-            carrier: EdgeCarrier::new(Some(curve), range).expect("a range of the curve"),
             ends: Some(EdgeEnds::new(start, end)),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, "edge", "arc"),
+                EdgeCarrier::new(Some(curve), range).expect("a range of the curve"),
+            )
         });
         ir
     }
@@ -357,19 +352,18 @@ fn push_curve(
     source_object: Option<SourceObjectAssociation>,
 ) {
     ir.geometry.curves.push(Curve {
-        id: curve,
-        geometry: CurveGeometry::Solved(geometry),
-        parameter_range: None,
         source_object,
+        ..Curve::new(curve, CurveGeometry::Solved(geometry))
     });
 }
 
 fn support() -> SourceObjectAssociation {
     SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("step"),
         geometry_role: Some(SourceGeometryRole::Support),
-        object_id: cadmpeg_core::nonblank_literal!("support"),
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::nonblank_literal!("support"),
+        )
     }
 }
 
@@ -383,13 +377,5 @@ fn push_body(ir: &mut CadIr, kind: BodyKind, shell: impl FnOnce(ShellId, RegionI
         vec![shell.id.clone()],
     ));
     ir.geometry.shells.push(shell);
-    ir.geometry.bodies.push(Body {
-        id: body,
-        kind,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body, kind));
 }

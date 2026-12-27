@@ -46,11 +46,10 @@ impl Model {
 
     fn surface(&mut self, name: &str, geometry: SurfaceGeometry) -> SurfaceId {
         let id = SurfaceId::mint(format!("test:model:surface#{name}")).expect("identity grammar");
-        self.ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        });
+        self.ir
+            .geometry
+            .surfaces
+            .push(Surface::new(id.clone(), geometry));
         id
     }
 
@@ -77,12 +76,10 @@ impl Model {
         knots.insert(0, knots[0]);
         knots.push(knots[knots.len() - 1]);
         let chart = NurbsCurve::from_lanes(1, knots, spine, None, false).expect("a polyline");
-        self.ir.geometry.curves.push(Curve {
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart)),
-            parameter_range: None,
-            source_object: None,
-        });
+        self.ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart)),
+        ));
         let construction = ProceduralSurfaceId::mint(format!("test:model:blend#{name}"))
             .expect("identity grammar");
         let payload = BlendSurfacePayload::try_new(
@@ -135,12 +132,10 @@ impl Model {
     /// The curve `geometry` as a directrix.
     fn directrix(&mut self, geometry: SolvedCurveGeometry) -> CurveId {
         let id = CurveId::mint("test:model:curve#directrix").expect("identity grammar");
-        self.ir.geometry.curves.push(Curve {
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            parameter_range: None,
-            source_object: None,
-        });
+        self.ir
+            .geometry
+            .curves
+            .push(Curve::new(id.clone(), CurveGeometry::Solved(geometry)));
         id
     }
 

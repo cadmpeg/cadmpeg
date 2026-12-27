@@ -89,6 +89,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Bentley MicroStation `.dgn`                        | L0    |
 | Plasticity `.plasticity`                           | L0    |
 | CATIA V4 `.model` and `.exp`                       | L0    |
+| Autodesk Alias `.wire`                             | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1193,6 +1194,34 @@ Content detection, 80-byte-framed chunk validation, EBCDIC header and control-bl
 - **Write:** None.
 
 See [`formats/catiav4.md`](formats/catiav4.md) and [`formats/catiav4-open-items.md`](formats/catiav4-open-items.md).
+
+## Autodesk Alias `.wire`
+
+**Container and kernel:** Binary model container carrying a 12-byte opaque prefix, an ASCII product banner (`Alias PowerAnimator` or `Alias Studio`) at offset `0x0C`, an ASCII version field starting at offset `0x24`/`0x25`, and unframed trailing body bytes.
+
+<!-- generated: dialects wire -->
+
+**Ladder: L0.**
+
+| Dialect                  | Read                   | Write |
+| ------------------------ | ---------------------- | ----- |
+| `wire:poweranimator-7`   | detected               | none  |
+| `wire:studio-8.5`        | detected               | none  |
+| `wire:poweranimator-9.0` | detected               | none  |
+| `wire:studio-9.0`        | detected               | none  |
+| `wire:unknown`           | unclassified-recovered | none  |
+
+<!-- /generated: dialects wire -->
+
+Content detection against the four published PRONOM signatures (`fmt/1916`, `fmt/1170`, `fmt/1171`, `fmt/1175`), residual detection for unclassified `Alias PowerAnimator` and `Alias Studio` banners, header region inspection, header metadata extraction, and explicit pending losses establish L0. Prefix byte-order semantics, post-v9.0 signatures, body chunk framing, compression, document metadata/previews, DAG hierarchy, and NURBS geometry decoding remain open and block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects PRONOM `fmt/1916` (`Alias PowerAnimator` v7), `fmt/1170` (`Alias Studio` v8.5), `fmt/1171` (`Alias PowerAnimator` v9.0), and `fmt/1175` (`Alias Studio` v9.0) at offset `0x0C` as verified dialects, and classifies other `Alias PowerAnimator` or `Alias Studio` banners with `0x00`/`0x20` padding and ASCII digit/dot version prefixes as residual `wire:unknown` with `wire/source.dialect-unverified`. Reports non-NUL, non-space padding bytes as `wire/container.noncanonical`.
+- **Metadata and pending losses:** Records product banner, version text, PRONOM PUID when matched, opaque 12-byte prefix hex, header length, and trailing body byte count in `SourceMeta`, and emits explicit losses for the unverified leading prefix (`wire/header-prefix.decode-pending`), metadata and preview thumbnails (`wire/metadata.decode-pending`), and trailing body payloads (`wire/body.decode-pending`).
+- **Write:** None.
+
+See [`formats/wire.md`](formats/wire.md) and [`formats/wire-open-items.md`](formats/wire-open-items.md).
 
 ## Maintaining these profiles
 

@@ -20,6 +20,8 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis, SketchPatternDirection,
     SketchPatternInstance, SketchPatternLayout, SketchRelation,
 };
+use cadmpeg_ir::math::planar::same_circle;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::read::ReadEntity;
@@ -352,8 +354,12 @@ fn moved(seed: &ReadEntity, copy: &ReadEntity, by: [f64; 2]) -> bool {
                 ..
             },
         ) => {
-            near([from.u, from.v], [to.u, to.v])
-                && (from_radius.get() - to_radius.get()).abs() <= TOLERANCE_MM
+            let from = Point2::new(from.u + by[0], from.v + by[1]);
+            same_circle(
+                (from, from_radius.get()),
+                (to.get(), to_radius.get()),
+                TOLERANCE_MM,
+            )
         }
         _ => false,
     }

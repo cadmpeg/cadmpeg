@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read and write `SolidWorks` `.sldprt` part documents, and read the component
-//! structure of `.sldasm` assembly documents.
+//! Read and write `SolidWorks` `.sldprt` part documents, read the component
+//! structure of `.sldasm` assembly documents, and read sheet, template,
+//! preview, metadata, and external model references of `.slddrw` drawing
+//! documents.
 //!
 //! [`SldprtCodec`] decodes B-rep topology, analytic and NURBS geometry,
 //! tessellation, appearances, selected document attributes, feature history,
@@ -103,6 +105,7 @@ mod decode;
 mod design_read;
 mod design_v11;
 mod dialect;
+mod drawing;
 mod equation;
 mod frame;
 mod framed_string;

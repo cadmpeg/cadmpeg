@@ -107,6 +107,7 @@ fn turned_over(face: &SubdFace) -> Result<SubdFace, cadmpeg_ir::subd::SubdError>
                 reversed: !used.reversed,
             })
             .collect(),
+        ..SubdFaceSide::new()
     };
     SubdFace::new(face.sides().iter().rev().map(turned).collect())
 }
@@ -1500,13 +1501,12 @@ fn materialize(
         .map_err(|error| malformed(level.source_offset, error.to_string()))?
         .into_iter()
         .collect();
-    Ok(SubdSurface {
+    Ok(SubdSurface::new(
         id,
-        scheme: SubdScheme::CatmullClark,
-        source_object: None,
-        cage: cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
+        SubdScheme::CatmullClark,
+        cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
             .map_err(|error| malformed(level.source_offset, error.to_string()))?,
-    })
+    ))
 }
 
 fn validate_partitions(partitions: [u32; 4], offset: usize) -> Result<(), SubdError> {
