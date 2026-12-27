@@ -160,9 +160,10 @@ const _: () = assert!(
 
 const WRITER_ENTITY_TYPES: &[u32] = &[
     100, 102, 104, 108, 110, 116, 120, 122, 123, 124, 126, 128, 141, 142, 143, 144, 186, 190, 192,
-    194, 196, 198, 314, 406, 502, 504, 508, 510, 514,
+    194, 196, 198, 308, 314, 406, 408, 502, 504, 508, 510, 514,
 ];
 
+mod assemblies;
 mod bounded_faces;
 mod covered_uses;
 mod degrade;
@@ -228,8 +229,8 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         procedural_surfaces: Reported,
         procedural_curves: Dropped,
         assets: Omitted,
-        product_definitions: Omitted,
-        occurrences: Omitted,
+        product_definitions: Reported,
+        occurrences: Reported,
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
@@ -328,13 +329,31 @@ enum PresentationOwner<'a> {
     Face(&'a cadmpeg_ir::topology::Face),
 }
 
+/// The presentation of an entity that is known by its name and colour alone.
+fn named_presentation(
+    name: Option<&str>,
+    (color, color_definition): (DirectoryColor, Option<ColorDefinition>),
+) -> Presentation {
+    let name = name.filter(|name| writable_name(name));
+    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
+    Presentation {
+        label: label.map(str::to_owned),
+        name: name.map(str::to_owned),
+        color,
+        color_definition,
+        visible: None,
+        body: None,
+        face: None,
+    }
+}
+
 fn presentation(
     token: NativeToken,
     ir: &CadIr,
     display: &DisplayIndex<'_>,
     owner: PresentationOwner<'_>,
 ) -> Presentation {
-    let (name, (color, color_definition), visible, body, face) = match owner {
+    let (name, color, visible, body, face) = match owner {
         PresentationOwner::Body(body) => (
             body.name.as_deref(),
             directory_color(token, ir, display, &body.id, body.color),
@@ -350,16 +369,11 @@ fn presentation(
             Some(face.id.clone()),
         ),
     };
-    let name = name.filter(|name| writable_name(name));
-    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
     Presentation {
-        label: label.map(str::to_owned),
-        name: name.map(str::to_owned),
-        color,
-        color_definition,
         visible,
         body,
         face,
+        ..named_presentation(name, color)
     }
 }
 
@@ -703,26 +717,10 @@ fn joined_parts(
     let mut presentations = BTreeMap::new();
     let mut losses = Vec::new();
     let mut minimum_resolution = ir.tolerances.linear.get();
-    for part in parts {
-        let offset = entities.len();
-        for mut entity in part.entities {
-            if offset != 0 {
-                entity.parameter_body = with_references(&entity.parameter_body, |index| {
-                    index
-                        .checked_add(offset)
-                        .map(reference_marker)
-                        .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))
-                })?;
-            }
-            entities.push(entity);
-        }
-        presentations.extend(
-            part.presentations
-                .into_iter()
-                .map(|(index, presentation)| (offset + index, presentation)),
-        );
-        losses.extend(part.losses);
+    for mut part in parts {
         minimum_resolution = minimum_resolution.max(part.minimum_resolution);
+        losses.append(&mut part.losses);
+        append_part(&mut entities, &mut presentations, part)?;
     }
     let mut presented = presentations
         .iter()
@@ -763,6 +761,31 @@ fn joined_parts(
         split_bodies: BTreeMap::new(),
         losses,
     })
+}
+
+fn append_part(
+    entities: &mut Vec<Entity>,
+    presentations: &mut BTreeMap<usize, Presentation>,
+    part: WrittenPart,
+) -> Result<(), CodecError> {
+    let offset = entities.len();
+    for mut entity in part.entities {
+        if offset != 0 {
+            entity.parameter_body = with_references(&entity.parameter_body, |index| {
+                index
+                    .checked_add(offset)
+                    .map(reference_marker)
+                    .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))
+            })?;
+        }
+        entities.push(entity);
+    }
+    presentations.extend(
+        part.presentations
+            .into_iter()
+            .map(|(index, value)| (offset + index, value)),
+    );
+    Ok(())
 }
 
 /// The entities that state `ir`, which holds complete topology only, with the
@@ -1456,7 +1479,20 @@ impl crate::IgesVersion {
             crate::IgesVersion::V4_0 => matches!(
                 (entity.type_code, entity.form),
                 (
-                    100 | 102 | 108 | 110 | 116 | 120 | 122 | 124 | 126 | 128 | 142 | 144 | 314,
+                    100 | 102
+                        | 108
+                        | 110
+                        | 116
+                        | 120
+                        | 122
+                        | 124
+                        | 126
+                        | 128
+                        | 142
+                        | 144
+                        | 308
+                        | 314
+                        | 408,
                     0
                 ) | (104, 0 | 2 | 3)
                     | (406, 15)
@@ -1477,7 +1513,9 @@ impl crate::IgesVersion {
                         | 142
                         | 143
                         | 144
-                        | 314,
+                        | 308
+                        | 314
+                        | 408,
                     0
                 ) | (104, 1..=3)
                     | (406, 15)
@@ -1485,7 +1523,7 @@ impl crate::IgesVersion {
             crate::IgesVersion::V5_1 | crate::IgesVersion::V5_2 | crate::IgesVersion::V5_3 => {
                 match entity.type_code {
                     100 | 102 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143 | 144
-                    | 186 | 314 => entity.form == 0,
+                    | 186 | 308 | 314 | 408 => entity.form == 0,
                     110 => matches!(entity.form, 0..=2),
                     104 => matches!(entity.form, 0 | 2 | 3),
                     190 | 192 | 194 | 196 | 198 => entity.form == 1,
@@ -4863,11 +4901,35 @@ fn directory_sequences(entities: &[Entity]) -> Result<Vec<u32>, CodecError> {
 /// `written` gives for the index it names.
 fn with_references(
     parameter_body: &[u8],
-    written: impl Fn(usize) -> Result<String, CodecError>,
+    mut written: impl FnMut(usize) -> Result<String, CodecError>,
 ) -> Result<Vec<u8>, CodecError> {
     let mut replaced = Vec::new();
     let mut index = 0;
     while index < parameter_body.len() {
+        if index == 0 || parameter_body[index - 1] == b',' {
+            let mut end = index;
+            while parameter_body.get(end).is_some_and(u8::is_ascii_digit) {
+                end += 1;
+            }
+            if end > index && parameter_body.get(end) == Some(&b'H') {
+                let count = std::str::from_utf8(&parameter_body[index..end])
+                    .ok()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .ok_or_else(|| {
+                        CodecError::Malformed("IGES Hollerith count overflows".into())
+                    })?;
+                let payload_end = end
+                    .checked_add(1)
+                    .and_then(|end| end.checked_add(count))
+                    .filter(|end| *end <= parameter_body.len())
+                    .ok_or_else(|| {
+                        CodecError::Malformed("IGES Hollerith payload is incomplete".into())
+                    })?;
+                replaced.extend_from_slice(&parameter_body[index..payload_end]);
+                index = payload_end;
+                continue;
+            }
+        }
         if parameter_body[index] == b'@' && parameter_body.get(index + 1) == Some(&b'R') {
             let Some(end_offset) = parameter_body[index + 2..]
                 .iter()
@@ -8398,7 +8460,7 @@ fn generated_line_font(version: crate::IgesVersion, entity_type: u32, form: i64)
         106 => i64::from(!matches!(form, 1..=3)),
         116 | 124 => 0,
         100 | 102 | 104 | 108 | 110 | 112 | 114 | 118 | 120 | 122 | 126 | 128 | 130 | 140 | 142
-        | 144 => 1,
+        | 144 | 308 | 408 => 1,
         _ => 0,
     }
 }
