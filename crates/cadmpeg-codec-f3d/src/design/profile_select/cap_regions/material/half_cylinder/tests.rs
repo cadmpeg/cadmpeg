@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{Meets, EVERYWHERE};
+use super::super::{Aabb2, Meets, EVERYWHERE};
 use super::{Cylinder, Edge, HalfCylinder};
 use cadmpeg_ir::math::{Point2, Vector3};
 
@@ -131,6 +131,58 @@ fn an_unread_edge_hides_the_face_within_its_box() {
     assert!(halves.iter().all(|half| is_unread(half, (3.5, 0.0))));
     let edges = [circle(0.0), hidden(None)];
     assert!(HalfCylinder::both(&level(), &edges, EVERYWHERE, TOLERANCE).is_none());
+}
+
+/// Both ends and the middle of two turns of a helix lie on one line along the
+/// axis.
+#[test]
+fn a_helix_is_no_line_along_the_axis() {
+    let helix = |bounds| Edge {
+        ends: [at(0.0, 0.0, 3.0), at(4.0, 0.0, 3.0)],
+        interior: Some(at(2.0, 0.0, 3.0)),
+        axis: None,
+        bounds,
+    };
+    let edges = |bounds| [circle(-1.0), circle(5.0), helix(bounds)];
+    let halves = read(
+        &level(),
+        &edges(Some([at(0.0, -1.0, 1.0), at(4.0, 1.0, 3.0)])),
+    );
+    assert!(halves.iter().all(|half| is_unread(half, (1.0, 0.6))));
+    assert!(HalfCylinder::both(&level(), &edges(None), EVERYWHERE, TOLERANCE).is_none());
+}
+
+/// The axis runs along the diagonal and passes beside the middle of the area.
+#[test]
+fn the_probes_of_an_area_lie_under_the_axis_and_inside_the_sides() {
+    let cylinder = Cylinder::new(at(0.0, 0.0, 2.0), at(1.0, 1.0, 0.0), 0.1).unwrap();
+    let end = Edge {
+        bounds: Some([at(0.0, 0.0, 1.9), at(2.0, 2.0, 2.1)]),
+        ..circle(0.0)
+    };
+    let [half, _] = read(&cylinder, &[end]);
+    let area = Aabb2 {
+        min_u: 0.0,
+        min_v: 0.0,
+        max_u: 2.0,
+        max_v: 1.0,
+    };
+    let points = half.probes(area, TOLERANCE);
+    assert_eq!(points.len(), 4);
+    let sides = points
+        .iter()
+        .map(|point| (point.v - point.u) * std::f64::consts::FRAC_1_SQRT_2)
+        .collect::<Vec<_>>();
+    for (side, expected) in sides[1..]
+        .iter()
+        .zip([0.0, TOLERANCE - 0.1, 0.1 - TOLERANCE])
+    {
+        assert!((side - expected).abs() < 1.0e-12, "{side} {expected}");
+    }
+    assert!(points.iter().all(|point| area.contains(*point)));
+    let [low, high] = half.span(points[1], TOLERANCE).unwrap();
+    assert!((low - 1.9).abs() < 1.0e-9 && (high - 2.1).abs() < 1.0e-9);
+    assert!(half.span(points[0], TOLERANCE).is_none());
 }
 
 /// The axis rises by 4 over 3, so the line along the normal is in the cylinder
