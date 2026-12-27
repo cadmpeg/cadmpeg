@@ -17,7 +17,7 @@ use super::constraints::{
     ConstraintOutcome, CurveEntry, SketchRefs,
 };
 use super::curves::CurveKind;
-use super::{ids, row_bool, row_f64, row_i64, SketchAccumulator};
+use super::{emit_constraint, ids, row_f64, row_item, row_sketch, SketchAccumulator};
 
 const LEGACY_TABLES: &[&str] = &[
     "ConstraintAngleBetweenCurves",
@@ -64,6 +64,26 @@ fn row_point(refs: &mut SketchRefs<'_>, row: &Row<'_, '_>, col: &str) -> Option<
     (refs.resolve_point)(&key)
 }
 
+fn need_curve(refs: &SketchRefs<'_>, row: &Row<'_, '_>, col: &str) -> Result<CurveEntry, String> {
+    row_curve(refs, row, col).ok_or_else(|| format!("missing {col}"))
+}
+
+fn need_point(
+    refs: &mut SketchRefs<'_>,
+    row: &Row<'_, '_>,
+    col: &str,
+) -> Result<Operand<Planar>, String> {
+    row_point(refs, row, col).ok_or_else(|| format!("missing {col}"))
+}
+
+fn need_round_pair(refs: &SketchRefs<'_>, row: &Row<'_, '_>) -> Result<[CurveEntry; 2], String> {
+    let first = row_circle_or_arc(refs, row, "Circle1ID", "Arc1ID")
+        .ok_or_else(|| "missing first circle/arc".to_owned())?;
+    let second = row_circle_or_arc(refs, row, "Circle2ID", "Arc2ID")
+        .ok_or_else(|| "missing second circle/arc".to_owned())?;
+    Ok([first, second])
+}
+
 fn is_unverified_legacy_table(table: &str) -> bool {
     matches!(
         table,
@@ -78,39 +98,6 @@ fn is_unverified_legacy_table(table: &str) -> bool {
     )
 }
 
-fn emit_outcome(
-    table: &str,
-    raw_id: &str,
-    sk_key: &str,
-    result: Result<ConstraintOutcome, String>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) {
-    match result {
-        Ok(ConstraintOutcome::Neutral(constraint)) => {
-            ir.design.sketch_constraints.push(constraint);
-            if is_unverified_legacy_table(table) {
-                losses.push(Shapr3dLossCode::SketchConstraintUnverified.note(format!(
-                    "{table} row {raw_id} in sketch {sk_key}: legacy table layout and semantics are not established"
-                )));
-            }
-        }
-        Ok(ConstraintOutcome::Native(constraint, reason)) => {
-            ir.design.sketch_constraints.push(constraint);
-            losses.push(
-                Shapr3dLossCode::SketchConstraintNative
-                    .note(format!("{table} row {raw_id} in sketch {sk_key}: {reason}")),
-            );
-        }
-        Err(reason) => {
-            losses.push(
-                Shapr3dLossCode::SketchRowUnreadable
-                    .note(format!("{table} row {raw_id} in sketch {sk_key}: {reason}")),
-            );
-        }
-    }
-}
-
 fn decode_row(
     table: &str,
     refs: &mut SketchRefs<'_>,
@@ -119,15 +106,13 @@ fn decode_row(
 ) -> Result<ConstraintOutcome, String> {
     match table {
         "ConstraintAngleBetweenCurves" => {
-            let c1 =
-                row_curve(refs, row, "CurveID1").ok_or_else(|| "missing CurveID1".to_owned())?;
-            let c2 =
-                row_curve(refs, row, "CurveID2").ok_or_else(|| "missing CurveID2".to_owned())?;
+            let c1 = need_curve(refs, row, "CurveID1")?;
+            let c2 = need_curve(refs, row, "CurveID2")?;
             let value = row_f64(row, "Angle")
                 .and_then(angle_dim_from_rad_f64)
                 .ok_or_else(|| "invalid Angle".to_owned())?;
-            let p1_end = row_bool(row, "PointOfCurve1IsEndPoint").unwrap_or(false);
-            let p2_end = row_bool(row, "PointOfCurve2IsEndPoint").unwrap_or(false);
+            let p1_end = row.get_bool("PointOfCurve1IsEndPoint").unwrap_or(false);
+            let p2_end = row.get_bool("PointOfCurve2IsEndPoint").unwrap_or(false);
             // Reversing curve1 leaves the counterclockwise angle equal to reversing curve2.
             Ok(constraints::build_angle_lines(
                 refs,
@@ -140,42 +125,37 @@ fn decode_row(
             ))
         }
         "ConstraintArcRadius" => {
-            let arc = row_curve(refs, row, "ArcID").ok_or_else(|| "missing ArcID".to_owned())?;
+            let arc = need_curve(refs, row, "ArcID")?;
             let value = row_f64(row, "Radius")
                 .and_then(length_dim_from_m_f64)
                 .ok_or_else(|| "invalid Radius".to_owned())?;
             constraints::build_radial(refs, raw_id, &arc, value)
         }
         "ConstraintCircleRadius" => {
-            let circle =
-                row_curve(refs, row, "CircleID").ok_or_else(|| "missing CircleID".to_owned())?;
+            let circle = need_curve(refs, row, "CircleID")?;
             let value = row_f64(row, "Radius")
                 .and_then(length_dim_from_m_f64)
                 .ok_or_else(|| "invalid Radius".to_owned())?;
             constraints::build_radial(refs, raw_id, &circle, value)
         }
         "ConstraintConcentricCirclesOrArcs" => {
-            let c1 = row_circle_or_arc(refs, row, "Circle1ID", "Arc1ID")
-                .ok_or_else(|| "missing first circle/arc".to_owned())?;
-            let c2 = row_circle_or_arc(refs, row, "Circle2ID", "Arc2ID")
-                .ok_or_else(|| "missing second circle/arc".to_owned())?;
+            let [c1, c2] = need_round_pair(refs, row)?;
             Ok(constraints::build_native_simple(
                 refs,
                 raw_id,
                 "shapr3d:legacy-concentric",
-                vec![Operand::Entity(c1.entity_id), Operand::Entity(c2.entity_id)],
+                vec![c1.operand(), c2.operand()],
                 Vec::new(),
                 false,
                 "concentric constraint kept native".to_owned(),
             ))
         }
         "ConstraintDistanceBetweenPointAndLine" => {
-            let line = row_curve(refs, row, "LineID").ok_or_else(|| "missing LineID".to_owned())?;
+            let line = need_curve(refs, row, "LineID")?;
             if line.kind != CurveKind::Line {
                 return Err("point-line distance targets non-line curve".to_owned());
             }
-            let point =
-                row_point(refs, row, "PointID").ok_or_else(|| "missing PointID".to_owned())?;
+            let point = need_point(refs, row, "PointID")?;
             let value = row_f64(row, "Distance")
                 .and_then(non_negative_length_from_m)
                 .ok_or_else(|| "invalid Distance".to_owned())?;
@@ -183,19 +163,17 @@ fn decode_row(
                 refs,
                 raw_id,
                 point,
-                Operand::Entity(line.entity_id),
+                line.operand(),
                 value,
             ))
         }
         "ConstraintDistanceBetweenPoints" => {
-            let p1 =
-                row_point(refs, row, "PointID1").ok_or_else(|| "missing PointID1".to_owned())?;
-            let p2 =
-                row_point(refs, row, "PointID2").ok_or_else(|| "missing PointID2".to_owned())?;
+            let p1 = need_point(refs, row, "PointID1")?;
+            let p2 = need_point(refs, row, "PointID2")?;
             let dist = row_f64(row, "Distance")
                 .and_then(non_negative_length_from_m)
                 .ok_or_else(|| "invalid Distance".to_owned())?;
-            let kind = row_i64(row, "TypeOfConstraint").unwrap_or(2);
+            let kind = row.get_i64("TypeOfConstraint").unwrap_or(2);
             if kind == 2 {
                 Ok(constraints::build_distance_aligned(
                     refs, raw_id, p1, p2, dist,
@@ -213,33 +191,30 @@ fn decode_row(
             }
         }
         "ConstraintEqualLengthLines" => {
-            let l1 = row_curve(refs, row, "Line1ID").ok_or_else(|| "missing Line1ID".to_owned())?;
-            let l2 = row_curve(refs, row, "Line2ID").ok_or_else(|| "missing Line2ID".to_owned())?;
+            let l1 = need_curve(refs, row, "Line1ID")?;
+            let l2 = need_curve(refs, row, "Line2ID")?;
             constraints::build_equal_lines(refs, raw_id, &l1, &l2)
         }
         "ConstraintEqualRadiusCirclesOrArcs" => {
-            let c1 = row_circle_or_arc(refs, row, "Circle1ID", "Arc1ID")
-                .ok_or_else(|| "missing first circle/arc".to_owned())?;
-            let c2 = row_circle_or_arc(refs, row, "Circle2ID", "Arc2ID")
-                .ok_or_else(|| "missing second circle/arc".to_owned())?;
+            let [c1, c2] = need_round_pair(refs, row)?;
             Ok(constraints::build_native_simple(
                 refs,
                 raw_id,
                 "shapr3d:legacy-equal-radius",
-                vec![Operand::Entity(c1.entity_id), Operand::Entity(c2.entity_id)],
+                vec![c1.operand(), c2.operand()],
                 Vec::new(),
                 false,
                 "equal-radius constraint kept native".to_owned(),
             ))
         }
         "ConstraintHorizontalOrVerticalLine" => {
-            let line = row_curve(refs, row, "LineID").ok_or_else(|| "missing LineID".to_owned())?;
-            let Some(axis) = row_i64(row, "Type") else {
+            let line = need_curve(refs, row, "LineID")?;
+            let Some(axis) = row.get_i64("Type") else {
                 return Ok(constraints::build_native_simple(
                     refs,
                     raw_id,
                     "shapr3d:legacy-horizontal-vertical",
-                    vec![Operand::Entity(line.entity_id)],
+                    vec![line.operand()],
                     Vec::new(),
                     false,
                     "horizontal/vertical constraint missing Type kept native".to_owned(),
@@ -254,19 +229,18 @@ fn decode_row(
             )
         }
         "ConstraintMidpointOnLine" => {
-            let line = row_curve(refs, row, "LineID").ok_or_else(|| "missing LineID".to_owned())?;
-            let point =
-                row_point(refs, row, "PointID").ok_or_else(|| "missing PointID".to_owned())?;
+            let line = need_curve(refs, row, "LineID")?;
+            let point = need_point(refs, row, "PointID")?;
             constraints::build_midpoint(refs, raw_id, point, &line, "shapr3d:legacy-midpoint")
         }
         "ConstraintParallelLine" => {
-            let l1 = row_curve(refs, row, "Line1ID").ok_or_else(|| "missing Line1ID".to_owned())?;
-            let l2 = row_curve(refs, row, "Line2ID").ok_or_else(|| "missing Line2ID".to_owned())?;
+            let l1 = need_curve(refs, row, "Line1ID")?;
+            let l2 = need_curve(refs, row, "Line2ID")?;
             constraints::build_parallel(refs, raw_id, &l1, &l2)
         }
         "ConstraintPerpendicularLine" => {
-            let l1 = row_curve(refs, row, "Line1ID").ok_or_else(|| "missing Line1ID".to_owned())?;
-            let l2 = row_curve(refs, row, "Line2ID").ok_or_else(|| "missing Line2ID".to_owned())?;
+            let l1 = need_curve(refs, row, "Line1ID")?;
+            let l2 = need_curve(refs, row, "Line2ID")?;
             constraints::build_perpendicular(refs, raw_id, &l1, &l2)
         }
         // Legacy ConstraintPointOnArc names its arc foreign-key column `CircleID`.
@@ -274,99 +248,77 @@ fn decode_row(
             let arc = row_curve(refs, row, "CircleID")
                 .or_else(|| row_curve(refs, row, "ArcID"))
                 .ok_or_else(|| "missing arc id".to_owned())?;
-            let point =
-                row_point(refs, row, "PointID").ok_or_else(|| "missing PointID".to_owned())?;
+            let point = need_point(refs, row, "PointID")?;
             Ok(constraints::build_point_on_curve(refs, raw_id, point, &arc))
         }
         "ConstraintPointOnCircle" => {
-            let circle =
-                row_curve(refs, row, "CircleID").ok_or_else(|| "missing CircleID".to_owned())?;
-            let point =
-                row_point(refs, row, "PointID").ok_or_else(|| "missing PointID".to_owned())?;
+            let circle = need_curve(refs, row, "CircleID")?;
+            let point = need_point(refs, row, "PointID")?;
             Ok(constraints::build_point_on_curve(
                 refs, raw_id, point, &circle,
             ))
         }
         "ConstraintPointOnLine" => {
-            let line = row_curve(refs, row, "LineID").ok_or_else(|| "missing LineID".to_owned())?;
-            let point =
-                row_point(refs, row, "PointID").ok_or_else(|| "missing PointID".to_owned())?;
+            let line = need_curve(refs, row, "LineID")?;
+            let point = need_point(refs, row, "PointID")?;
             Ok(constraints::build_point_on_curve(
                 refs, raw_id, point, &line,
             ))
         }
         "ConstraintPointOnSpline" => {
-            let spline =
-                row_curve(refs, row, "SplineID").ok_or_else(|| "missing SplineID".to_owned())?;
-            let point =
-                row_point(refs, row, "PointID").ok_or_else(|| "missing PointID".to_owned())?;
+            let spline = need_curve(refs, row, "SplineID")?;
+            let point = need_point(refs, row, "PointID")?;
             Ok(constraints::build_point_on_curve(
                 refs, raw_id, point, &spline,
             ))
         }
         "ConstraintSymmetryArcOrCircle" => {
-            let c1 = row_circle_or_arc(refs, row, "Circle1ID", "Arc1ID")
-                .ok_or_else(|| "missing first circle/arc".to_owned())?;
-            let c2 = row_circle_or_arc(refs, row, "Circle2ID", "Arc2ID")
-                .ok_or_else(|| "missing second circle/arc".to_owned())?;
-            let axis = row_curve(refs, row, "AxisID").ok_or_else(|| "missing AxisID".to_owned())?;
+            let [c1, c2] = need_round_pair(refs, row)?;
+            let axis = need_curve(refs, row, "AxisID")?;
             Ok(constraints::build_native_simple(
                 refs,
                 raw_id,
                 "shapr3d:legacy-symmetry-arc-or-circle",
-                vec![
-                    Operand::Entity(c1.entity_id),
-                    Operand::Entity(c2.entity_id),
-                    Operand::Entity(axis.entity_id),
-                ],
+                vec![c1.operand(), c2.operand(), axis.operand()],
                 Vec::new(),
                 false,
                 "symmetry constraint kept native".to_owned(),
             ))
         }
         "ConstraintSymmetryLineLine" => {
-            let l1 = row_curve(refs, row, "Line1ID").ok_or_else(|| "missing Line1ID".to_owned())?;
-            let l2 = row_curve(refs, row, "Line2ID").ok_or_else(|| "missing Line2ID".to_owned())?;
-            let axis = row_curve(refs, row, "AxisID").ok_or_else(|| "missing AxisID".to_owned())?;
+            let l1 = need_curve(refs, row, "Line1ID")?;
+            let l2 = need_curve(refs, row, "Line2ID")?;
+            let axis = need_curve(refs, row, "AxisID")?;
             Ok(constraints::build_native_simple(
                 refs,
                 raw_id,
                 "shapr3d:legacy-symmetry-line-line",
-                vec![
-                    Operand::Entity(l1.entity_id),
-                    Operand::Entity(l2.entity_id),
-                    Operand::Entity(axis.entity_id),
-                ],
+                vec![l1.operand(), l2.operand(), axis.operand()],
                 Vec::new(),
                 false,
                 "symmetry constraint kept native".to_owned(),
             ))
         }
         "ConstraintSymmetryPointPoint" => {
-            let p1 =
-                row_point(refs, row, "Point1ID").ok_or_else(|| "missing Point1ID".to_owned())?;
-            let p2 =
-                row_point(refs, row, "Point2ID").ok_or_else(|| "missing Point2ID".to_owned())?;
-            let axis = row_curve(refs, row, "AxisID").ok_or_else(|| "missing AxisID".to_owned())?;
+            let p1 = need_point(refs, row, "Point1ID")?;
+            let p2 = need_point(refs, row, "Point2ID")?;
+            let axis = need_curve(refs, row, "AxisID")?;
             Ok(constraints::build_native_simple(
                 refs,
                 raw_id,
                 "shapr3d:legacy-symmetry-point-point",
-                vec![p1, p2, Operand::Entity(axis.entity_id)],
+                vec![p1, p2, axis.operand()],
                 Vec::new(),
                 false,
                 "symmetry constraint kept native".to_owned(),
             ))
         }
         "ConstraintTangentArcOrCircle" => {
-            let c1 = row_circle_or_arc(refs, row, "Circle1ID", "Arc1ID")
-                .ok_or_else(|| "missing first circle/arc".to_owned())?;
-            let c2 = row_circle_or_arc(refs, row, "Circle2ID", "Arc2ID")
-                .ok_or_else(|| "missing second circle/arc".to_owned())?;
+            let [c1, c2] = need_round_pair(refs, row)?;
             Ok(constraints::build_tangent(refs, raw_id, &c1, &c2, None))
         }
         "ConstraintTangentLineAndArcOrCircle" => {
-            let line = row_curve(refs, row, "LineID").ok_or_else(|| "missing LineID".to_owned())?;
+            let line = need_curve(refs, row, "LineID")?;
             let other = row_circle_or_arc(refs, row, "CircleID", "ArcID")
                 .ok_or_else(|| "missing circle/arc".to_owned())?;
             Ok(constraints::build_tangent(
@@ -374,15 +326,13 @@ fn decode_row(
             ))
         }
         "ConstraintTangentLineAndLine" => {
-            let l1 = row_curve(refs, row, "Line1ID").ok_or_else(|| "missing Line1ID".to_owned())?;
-            let l2 = row_curve(refs, row, "Line2ID").ok_or_else(|| "missing Line2ID".to_owned())?;
+            let l1 = need_curve(refs, row, "Line1ID")?;
+            let l2 = need_curve(refs, row, "Line2ID")?;
             Ok(constraints::build_tangent(refs, raw_id, &l1, &l2, None))
         }
         "ConstraintTangentSplineOnCurve" => {
-            let c1 =
-                row_curve(refs, row, "Curve1ID").ok_or_else(|| "missing Curve1ID".to_owned())?;
-            let c2 =
-                row_curve(refs, row, "Curve2ID").ok_or_else(|| "missing Curve2ID".to_owned())?;
+            let c1 = need_curve(refs, row, "Curve1ID")?;
+            let c2 = need_curve(refs, row, "Curve2ID")?;
             let contact = match row_point(refs, row, "PointID") {
                 Some(Operand::Entity(pt)) => Some(Contact::Via(pt)),
                 _ => None,
@@ -403,40 +353,28 @@ pub(super) fn decode_legacy_constraints(
     let mut seen_constraints = BTreeSet::<(String, String)>::new();
 
     for &table in LEGACY_TABLES {
-        if !db.has_table(table) {
-            continue;
-        }
         let outcome = db.scan_table(table, |row| {
-            let Some(sk_key) = ids::raw_value_key(&row.get("SketchID")) else {
-                losses.push(
-                    Shapr3dLossCode::SketchRowUnreadable
-                        .note(format!("{table} row lacks SketchID")),
-                );
+            let Some((sk_key, acc)) = row_sketch(&row, table, sketches, losses) else {
                 return Ok(());
             };
-            let raw_id = ids::raw_value_key(&row.get("ConstraintID"))
-                .or_else(|| row.rowid().map(|id| format!("{table}-{id}")));
-            let Some(raw_id) = raw_id else {
-                losses.push(
-                    Shapr3dLossCode::SketchRowUnreadable
-                        .note(format!("{table} row in sketch {sk_key} lacks ConstraintID")),
-                );
+            let Some(raw_id) = row_item(
+                &row,
+                table,
+                "ConstraintID",
+                Some(table),
+                &sk_key,
+                &mut seen_constraints,
+                losses,
+            ) else {
                 return Ok(());
             };
-            let Some(acc) = sketches.get_mut(&sk_key) else {
-                losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
-                    "{table} row {raw_id} references unknown sketch {sk_key}"
-                )));
-                return Ok(());
-            };
-            if !seen_constraints.insert((sk_key.clone(), raw_id.clone())) {
-                losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
-                    "duplicate legacy constraint {raw_id} in sketch {sk_key}"
-                )));
-                return Ok(());
-            }
             let result = acc.with_refs(ir, |refs| decode_row(table, refs, &row, &raw_id));
-            emit_outcome(table, &raw_id, &sk_key, result, ir, losses);
+            let subject = format!("{table} row {raw_id} in sketch {sk_key}");
+            if emit_constraint(&subject, result, ir, losses) && is_unverified_legacy_table(table) {
+                losses.push(Shapr3dLossCode::SketchConstraintUnverified.note(format!(
+                    "{subject}: legacy table layout and semantics are not established"
+                )));
+            }
             Ok(())
         })?;
         scan_capped |= outcome == ScanOutcome::Capped;

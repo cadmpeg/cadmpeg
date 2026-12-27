@@ -33,8 +33,8 @@ fn width_through(
         configured(&mut document, *key).parameters.insert(
             width.clone(),
             ParameterOverride {
-                expression: None,
                 value: number(*value),
+                ..ParameterOverride::new()
             },
         );
     }

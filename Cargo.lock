@@ -1083,6 +1083,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-parasolid",
+ "cadmpeg-tessellate",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",

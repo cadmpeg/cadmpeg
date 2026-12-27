@@ -12,7 +12,6 @@ use super::ids::{SketchEntityId, SketchId};
 use super::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Planar, PlanarCurve, SketchEntity,
 };
-use super::options::NativeOptions;
 use super::stated_relation::{CurvePoint, Place};
 use crate::math::point_grid::PointGrid;
 use crate::math::Point2;
@@ -145,9 +144,8 @@ impl<'a> CurvePoints<'a> {
                         self.stands.entry(entity).or_default().push((curve, point));
                     }
                     _ => ambiguous.push(AmbiguousPoint {
-                        curve,
-                        point,
                         entities,
+                        ..AmbiguousPoint::new(curve, point)
                     }),
                 }
             }
@@ -271,9 +269,6 @@ impl<'a> CurvePoints<'a> {
         self.minted.iter().filter_map(move |at| {
             let located = self.located.get(at)?.as_ref()?;
             Some(SketchEntity {
-                id: SketchEntityId::clone(&located.entity),
-                sketch: sketch.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(located.position)),
                 roles: vec![match self.named.get(at) {
                     Some((_, role)) => EntityRole {
                         of: at.0.clone(),
@@ -281,12 +276,11 @@ impl<'a> CurvePoints<'a> {
                     },
                     None => role(*at),
                 }],
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
+                ..SketchEntity::new(
+                    SketchEntityId::clone(&located.entity),
+                    sketch.clone(),
+                    EntityDefinition::Free(PlanarCurve::Point(located.position)),
+                )
             })
         })
     }
