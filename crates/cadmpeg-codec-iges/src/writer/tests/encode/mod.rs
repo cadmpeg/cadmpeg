@@ -1542,6 +1542,21 @@ fn global_maximum_coordinate_survives_conic_and_spline_entities() {
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
         )
     });
+    let spline = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        None,
+        false,
+    )
+    .expect("nurbs curve");
+    ir.geometry.curves.push(Curve {
+        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+        ..Curve::new(
+            CurveId::mint("test:iges:curve#spline").expect("id"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
+        )
+    });
     let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
     let mut output = Vec::new();
     plan.write_to(&mut output).expect("write");

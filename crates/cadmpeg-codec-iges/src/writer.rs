@@ -989,12 +989,14 @@ fn written_part(
     ignored.restated = restated_curves;
     let mut presentations = BTreeMap::new();
 
+    let curve_lookup = CurveLookup::new(ir);
     let entities = if has_brep_topology(ir) {
         brep_entities(
             ctx,
             token,
-            &validate_brep_topology(ctx, &index, &ignored, version, &mut losses)?,
+            &validate_brep_topology(ctx, &index, &ignored, &curve_lookup, version, &mut losses)?,
             &ignored,
+            &curve_lookup,
             &mut presentations,
             &mut losses,
         )?
@@ -1002,9 +1004,16 @@ fn written_part(
         topology_entities(
             ctx,
             token,
-            &validate_trimmed_sheet_topology(ctx, &index, &ignored, version, &mut losses)?,
-            &ignored,
-            &seam_cuts,
+            &validate_trimmed_sheet_topology(
+                ctx,
+                &index,
+                &ignored,
+                &curve_lookup,
+                version,
+                &mut losses,
+            )?,
+            (&ignored, &seam_cuts),
+            &curve_lookup,
             &mut presentations,
             &mut losses,
         )?
@@ -1038,7 +1047,13 @@ fn written_part(
                 surface.id.as_str(),
                 |entities, losses| {
                     append_surface_entities(
-                        ctx, entities, ir, surface, version, &ownership, losses,
+                        ctx,
+                        entities,
+                        ir,
+                        &curve_lookup,
+                        surface,
+                        (version, &ownership),
+                        losses,
                     )?;
                     Ok(())
                 },
@@ -1046,6 +1061,7 @@ fn written_part(
         }
         mark_native_construction_curves(
             ir,
+            &curve_lookup,
             ir.geometry
                 .surfaces
                 .iter()
@@ -1064,6 +1080,7 @@ fn written_part(
                         FreeEdge {
                             ir,
                             index: &index,
+                            lookup: &curve_lookup,
                             version,
                             ownership: &ownership,
                         },
@@ -1082,6 +1099,7 @@ fn written_part(
             token,
             UnownedCurves {
                 ir,
+                lookup: &curve_lookup,
                 version,
                 ownership: &ownership,
                 ignored: &BTreeSet::new(),
@@ -1094,6 +1112,7 @@ fn written_part(
 
         FreeRecordPlan {
             ir,
+            lookup: &curve_lookup,
             ownership: &ownership,
             ignored: &IgnoredCarrierGeometry::default(),
             path: "free-geometry",
@@ -1167,6 +1186,7 @@ fn coedge_nurbs<'ir>(
 struct FreeEdge<'a, 'ir> {
     ir: &'ir CadIr,
     index: &'a TopologyIndex<'ir>,
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     ownership: &'a ownership::SourceOwnership<'ir>,
 }
@@ -1183,6 +1203,7 @@ fn append_free_edge(
     let FreeEdge {
         ir,
         index,
+        lookup,
         version,
         ownership,
     } = request;
@@ -1205,6 +1226,7 @@ fn append_free_edge(
         entities,
         ir,
         CurveEntityRequest {
+            lookup,
             version,
             curve_id,
             geometry: &geometry,
@@ -1215,7 +1237,7 @@ fn append_free_edge(
         },
     )?;
     ensure_version_support(&entities[first..], version)?;
-    mark_curve_descendants(ir, curve_id, consumed_curves)?;
+    mark_curve_descendants(lookup, curve_id, consumed_curves)?;
     let mut restated = vec![edge.id.as_str().to_owned()];
     for vertex in edge.vertices() {
         let point = vertex_point_id(index, vertex)?;
@@ -1500,21 +1522,19 @@ impl crate::IgesVersion {
             return false;
         }
         match entity.type_code {
-            100 | 102 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143 | 144 | 186
-            | 308 | 314 | 408 => entity.form == 0,
-            108 => {
-                matches!(self, crate::IgesVersion::V4_0 | crate::IgesVersion::V5_0)
-                    && entity.form == 0
-            }
-            110 => matches!(entity.form, 0..=2),
             104 => match self {
                 crate::IgesVersion::V5_0 => matches!(entity.form, 1..=3),
                 _ => matches!(entity.form, 0 | 2 | 3),
             },
-            190 | 192 | 194 | 196 | 198 | 502 | 504 | 508 | 510 => entity.form == 1,
+            108 => {
+                matches!(self, crate::IgesVersion::V4_0 | crate::IgesVersion::V5_0)
+                    && entity.form == 0
+            }
+            124 | 126 | 128 => entity.form == 0,
+            190 | 192 | 194 | 196 | 198 => entity.form == 1,
             406 => entity.form == 15,
             514 => entity.form == 1 || (entity.form == 2 && self.defines_open_shells()),
-            _ => false,
+            _ => true,
         }
     }
 }
@@ -1803,8 +1823,9 @@ fn unsolved_carriers(
         .collect::<BTreeSet<_>>();
     let mut restated = BTreeSet::new();
     if !curves.is_empty() {
+        let curve_lookup = CurveLookup::new(ir);
         for surface in native {
-            match native_construction_curves(ir, surface) {
+            match native_construction_curves(ir, &curve_lookup, surface) {
                 Ok(used) => {
                     let unsolved = used
                         .into_iter()
@@ -2054,6 +2075,7 @@ fn validate_brep_topology<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
     ignored_carriers: &IgnoredCarrierGeometry,
+    lookup: &CurveLookup<'a>,
     version: crate::IgesVersion,
     losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
@@ -2179,7 +2201,7 @@ fn validate_brep_topology<'a>(
                             &face.surface,
                             format_args!("face {}", face.id),
                         )?;
-                        surface_entities_for_ir(ctx, ir, surface, 0, version)?;
+                        surface_entities_for_ir(ctx, ir, lookup, surface, 0, version)?;
                         if matches!(
                             surface.geometry,
                             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
@@ -2344,6 +2366,7 @@ fn append_surfaces(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     version: crate::IgesVersion,
     ownership: &ownership::SourceOwnership<'_>,
     losses: &mut Vec<LossNote>,
@@ -2355,9 +2378,16 @@ fn append_surfaces(
         if unbounded.contains(id) {
             continue;
         }
-        if let Some(index) =
-            append_surface_entities(ctx, entities, ir, surface, version, ownership, losses)
-                .map_err(naming(id))?
+        if let Some(index) = append_surface_entities(
+            ctx,
+            entities,
+            ir,
+            lookup,
+            surface,
+            (version, ownership),
+            losses,
+        )
+        .map_err(naming(id))?
         {
             indices.insert(id.to_owned(), index);
         }
@@ -2369,6 +2399,7 @@ fn append_surfaces(
 /// curves and points are written.
 struct FreeRecordPlan<'a, 'ir> {
     ir: &'ir CadIr,
+    lookup: &'a CurveLookup<'ir>,
     ownership: &'a ownership::SourceOwnership<'ir>,
     ignored: &'a IgnoredCarrierGeometry,
     path: &'a str,
@@ -2388,6 +2419,7 @@ impl FreeRecordPlan<'_, '_> {
     ) -> Result<(), Unwritten> {
         mark_native_construction_curves(
             self.ir,
+            self.lookup,
             self.ir
                 .geometry
                 .surfaces
@@ -2400,6 +2432,7 @@ impl FreeRecordPlan<'_, '_> {
             token,
             UnownedCurves {
                 ir: self.ir,
+                lookup: self.lookup,
                 version,
                 ownership: self.ownership,
                 ignored: &self.ignored.curves,
@@ -2461,6 +2494,7 @@ fn brep_entities(
     token: NativeToken,
     topology: &ValidatedTopology<'_>,
     ignored_carriers: &IgnoredCarrierGeometry,
+    lookup: &CurveLookup<'_>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
@@ -2482,7 +2516,8 @@ fn brep_entities(
     }
     let bodies = supported_bodies(ir);
     let mut entities = Vec::new();
-    let surface_indices = append_surfaces(ctx, &mut entities, ir, version, &ownership, losses)?;
+    let surface_indices =
+        append_surfaces(ctx, &mut entities, ir, lookup, version, &ownership, losses)?;
 
     let mut topology_edge_ids = std::collections::BTreeSet::new();
     for coedge in topology.coedges.values() {
@@ -2506,6 +2541,7 @@ fn brep_entities(
                 &mut entities,
                 ir,
                 CurveEntityRequest {
+                    lookup,
                     version,
                     curve_id,
                     geometry: &geometry,
@@ -2516,13 +2552,14 @@ fn brep_entities(
                 },
             )?;
             edge_curve_indices.insert(edge.id.as_str().to_owned(), index);
-            mark_curve_descendants(ir, curve_id, &mut consumed_curve_ids)?;
+            mark_curve_descendants(lookup, curve_id, &mut consumed_curve_ids)?;
             Ok(())
         })?;
     }
 
     let free = FreeRecordPlan {
         ir,
+        lookup,
         ownership: &ownership,
         ignored: ignored_carriers,
         path: "B-rep",
@@ -3352,20 +3389,20 @@ fn ignored_carrier_geometry(
             let window = edge_range[0].abs().max(1.0) * EPS_WRITE_DEGENERATE * 2.0;
             let first =
                 pcurves_by_start.partition_point(|(start, _)| *start < edge_range[0] - window);
-            let mut end_cache = [None; 2];
-            let mut end_matches = |slot: usize,
-                                   param: f64,
+            let mut end_cache = BTreeMap::<u64, Option<cadmpeg_ir::units::FinitePoint3>>::new();
+            let mut end_matches = |param: f64,
                                    vertex: Option<&cadmpeg_ir::ids::VertexId>|
              -> Result<bool, CodecError> {
-                let cached = match end_cache[slot] {
-                    Some(value) => value,
+                let key = param.to_bits();
+                let cached = match end_cache.get(&key) {
+                    Some(&value) => value,
                     None => {
                         let value = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                             cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
                             &curve.geometry,
                             param,
                         ))?;
-                        end_cache[slot] = Some(value);
+                        end_cache.insert(key, value);
                         value
                     }
                 };
@@ -3388,8 +3425,7 @@ fn ignored_carrier_geometry(
                 {
                     continue;
                 }
-                if end_matches(0, range[0], edge.start())? && end_matches(1, range[1], edge.end())?
-                {
+                if end_matches(range[0], edge.start())? && end_matches(range[1], edge.end())? {
                     is_pcurve_carrier = true;
                     break;
                 }
@@ -3471,8 +3507,8 @@ fn topology_entities(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     topology: &ValidatedTopology<'_>,
-    ignored_carriers: &IgnoredCarrierGeometry,
-    seam_cuts: &rational_support::SeamCuts,
+    (ignored_carriers, seam_cuts): (&IgnoredCarrierGeometry, &rational_support::SeamCuts),
+    lookup: &CurveLookup<'_>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
@@ -3487,7 +3523,8 @@ fn topology_entities(
         .map(|coedge| coedge.edge.as_str().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     let mut entities = Vec::new();
-    let surface_indices = append_surfaces(ctx, &mut entities, ir, version, &ownership, losses)?;
+    let surface_indices =
+        append_surfaces(ctx, &mut entities, ir, lookup, version, &ownership, losses)?;
 
     let faces = in_id_order(&ir.geometry.faces);
     let mut boundaries = Vec::new();
@@ -3578,7 +3615,7 @@ fn topology_entities(
         }
         named(edge.id.as_str(), || {
             let (curve_id, _, geometry) = edge_carrier(index, edge)?;
-            mark_curve_descendants(ir, curve_id, &mut consumed_curves)?;
+            mark_curve_descendants(lookup, curve_id, &mut consumed_curves)?;
             let mut restated = vec![edge.id.as_str().to_owned()];
             for vertex in edge.vertices() {
                 let point = vertex_point_id(index, vertex)?.as_str().to_owned();
@@ -3590,6 +3627,7 @@ fn topology_entities(
             };
             let span = edge_span(ctx, index, edge, &geometry)?;
             let request = CurveEntityRequest {
+                lookup,
                 version,
                 curve_id,
                 geometry: &geometry,
@@ -3622,6 +3660,7 @@ fn topology_entities(
 
     let free = FreeRecordPlan {
         ir,
+        lookup,
         ownership: &ownership,
         ignored: ignored_carriers,
         path: "trimmed-sheet",
@@ -3647,6 +3686,7 @@ fn topology_entities(
                     index,
                     &mut entities,
                     CurveOnSurfaceEntityRequest {
+                        lookup,
                         version,
                         boundary,
                         surface_index: *surface_index,
@@ -3832,6 +3872,7 @@ fn validate_trimmed_sheet_topology<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
     ignored_carriers: &IgnoredCarrierGeometry,
+    lookup: &CurveLookup<'a>,
     version: crate::IgesVersion,
     losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
@@ -4344,6 +4385,7 @@ fn boundary_entity(
 
 #[derive(Clone, Copy)]
 struct CurveOnSurfaceEntityRequest<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     boundary: &'a WrittenBoundary<'ir>,
     surface_index: usize,
@@ -4358,6 +4400,7 @@ fn curve_on_surface_entity(
     request: CurveOnSurfaceEntityRequest<'_, '_>,
 ) -> Result<Entity, CodecError> {
     let CurveOnSurfaceEntityRequest {
+        lookup,
         version,
         boundary,
         surface_index,
@@ -4388,6 +4431,7 @@ fn curve_on_surface_entity(
         let carrier = &written.carrier;
         if let Some(span) = span {
             let request = CurveEntityRequest {
+                lookup,
                 version,
                 curve_id: carrier.curve_id,
                 geometry: &carrier.geometry,
@@ -4417,6 +4461,7 @@ fn curve_on_surface_entity(
                 },
                 CarrierEntity::ReversedCopy => {
                     let request = CurveEntityRequest {
+                        lookup,
                         version,
                         curve_id: carrier.curve_id,
                         geometry: &carrier.geometry,
@@ -5626,8 +5671,8 @@ struct CurveSpan {
 fn construction_carrier_interval(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    directrix: &CurveId,
-    geometry: &CurveGeometry,
+    lookup: &CurveLookup<'_>,
+    (directrix, geometry): (&CurveId, &CurveGeometry),
     procedural: &cadmpeg_ir::geometry::ProceduralSurface,
     fallback: [f64; 2],
 ) -> Result<[f64; 2], CodecError> {
@@ -5636,11 +5681,8 @@ fn construction_carrier_interval(
         .map(cadmpeg_ir::geometry::RecordBounds::get)
     {
         None | Some([None, None, _, _]) => {
-            if let Some(range) = ir
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == *directrix)
+            if let Some(range) = lookup
+                .curve(directrix)
                 .and_then(|curve| curve.parameter_range)
             {
                 return Ok(range.endpoints());
@@ -5648,13 +5690,10 @@ fn construction_carrier_interval(
             if matches!(
                 geometry,
                 CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-            ) && ir
-                .geometry
-                .edges
-                .iter()
-                .any(|edge| edge.curve() == Some(directrix))
+            ) && !lookup.edges(directrix).is_empty()
             {
-                curve_reference_span(ctx, ir, directrix, geometry).map(|span| span.range.get())
+                curve_reference_span(ctx, ir, lookup, directrix, geometry)
+                    .map(|span| span.range.get())
             } else {
                 Ok(fallback)
             }
@@ -5784,9 +5823,9 @@ fn append_surface_entities(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     surface: &Surface,
-    version: crate::IgesVersion,
-    ownership: &ownership::SourceOwnership<'_>,
+    (version, ownership): (crate::IgesVersion, &ownership::SourceOwnership<'_>),
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<usize>, CodecError> {
     let Some(status) = ownership.surface_status(surface) else {
@@ -5794,13 +5833,13 @@ fn append_surface_entities(
         return Ok(None);
     };
     let base_index = entities.len();
-    let mut additions = surface_entities_for_ir(ctx, ir, surface, base_index, version)?;
+    let mut additions = surface_entities_for_ir(ctx, ir, lookup, surface, base_index, version)?;
     restate(&mut additions, surface.id.as_str());
     if let Some(entity) = additions.last_mut() {
         entity.status = status;
         entity
             .restates
-            .extend(native_construction_curves(ir, surface)?);
+            .extend(native_construction_curves(ir, lookup, surface)?);
     }
     let surface_offset = additions
         .len()
@@ -5816,6 +5855,7 @@ fn append_surface_entities(
 fn surface_entities_for_ir(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     surface: &Surface,
     base_index: usize,
     version: crate::IgesVersion,
@@ -5851,10 +5891,10 @@ fn surface_entities_for_ir(
                 })?;
             match procedural.definition() {
                 ProceduralSurfaceDefinition::Revolution(_) => {
-                    revolution_surface_entities(ctx, ir, construction, base_index, version)
+                    revolution_surface_entities(ctx, ir, lookup, construction, base_index, version)
                 }
                 ProceduralSurfaceDefinition::Extrusion(_) => {
-                    extrusion_surface_entities(ctx, ir, construction, base_index, version)
+                    extrusion_surface_entities(ctx, ir, lookup, construction, base_index, version)
                 }
                 _ => Err(CodecError::NotImplemented(
                     "IGES semantic writer only encodes procedural Revolution and Extrusion surfaces as native entities".into(),
@@ -5866,6 +5906,7 @@ fn surface_entities_for_ir(
 }
 
 struct SweptDirectrix<'a> {
+    lookup: &'a CurveLookup<'a>,
     id: &'a CurveId,
     geometry: &'a CurveGeometry,
     carrier_interval: [f64; 2],
@@ -5893,7 +5934,7 @@ fn swept_profile_ends(
         profile.geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
     ) {
-        let span = curve_reference_span(ctx, ir, profile.id, profile.geometry)?;
+        let span = curve_reference_span(ctx, ir, profile.lookup, profile.id, profile.geometry)?;
         if !same_range(span.range.get(), profile.parameter_interval.endpoints()) {
             return Err(CodecError::NotImplemented(format!(
                 "IGES {} composite {} range is not its canonical Type 102 range",
@@ -5943,6 +5984,7 @@ fn append_directrix_entity(
         entities,
         ir,
         CurveEntityRequest {
+            lookup: profile.lookup,
             version: profile.version,
             curve_id: profile.id,
             geometry: profile.geometry,
@@ -5976,6 +6018,7 @@ fn append_directrix_entity(
 fn extrusion_surface_entities(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
     base_index: usize,
     version: crate::IgesVersion,
@@ -6030,12 +6073,13 @@ fn extrusion_surface_entities(
     let carrier_interval = construction_carrier_interval(
         ctx,
         ir,
-        directrix,
-        &geometry,
+        lookup,
+        (directrix, &geometry),
         procedural,
         [start_parameter, terminate_parameter],
     )?;
     let profile = SweptDirectrix {
+        lookup,
         id: directrix,
         geometry: &geometry,
         carrier_interval,
@@ -6131,6 +6175,7 @@ impl RevolutionSweep {
 fn revolution_surface_entities(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
     base_index: usize,
     version: crate::IgesVersion,
@@ -6186,12 +6231,13 @@ fn revolution_surface_entities(
     let carrier_interval = construction_carrier_interval(
         ctx,
         ir,
-        directrix,
-        &geometry,
+        lookup,
+        (directrix, &geometry),
         procedural,
         [start_parameter, terminate_parameter],
     )?;
     let profile = SweptDirectrix {
+        lookup,
         id: directrix,
         geometry: &geometry,
         carrier_interval,
@@ -6214,7 +6260,7 @@ fn revolution_surface_entities(
         ) {
             Some(axis) => {
                 let geometry = flatten_curve(solved_curve(axis)?)?;
-                let span = curve_reference_span(ctx, ir, &axis.id, &geometry)?;
+                let span = curve_reference_span(ctx, ir, lookup, &axis.id, &geometry)?;
                 (geometry, span)
             }
             None => (
@@ -6680,6 +6726,7 @@ const NESTED_COMPOSITE: &str = "IGES writer composite curve";
 
 #[derive(Clone, Copy)]
 struct CurveEntityRequest<'a> {
+    lookup: &'a CurveLookup<'a>,
     version: crate::IgesVersion,
     curve_id: &'a CurveId,
     geometry: &'a CurveGeometry,
@@ -6731,12 +6778,11 @@ fn append_curve_entity(
     ir: &CadIr,
     request: CurveEntityRequest<'_>,
 ) -> Result<usize, CodecError> {
-    let lookup = CurveLookup::new(ir);
     let mut emitter = CurveEntityEmitter {
         ctx,
         entities,
         ir,
-        lookup: &lookup,
+        lookup: request.lookup,
         active: BTreeSet::new(),
         version: request.version,
         reference_offset: request.reference_offset,
@@ -6760,12 +6806,11 @@ fn append_curve_constituents(
     else {
         return append_curve_entity(ctx, entities, ir, request).map(|index| vec![index]);
     };
-    let lookup = CurveLookup::new(ir);
     let mut emitter = CurveEntityEmitter {
         ctx,
         entities,
         ir,
-        lookup: &lookup,
+        lookup: request.lookup,
         active: BTreeSet::from([request.curve_id.clone()]),
         version: request.version,
         reference_offset: request.reference_offset,
@@ -6923,11 +6968,11 @@ impl CurveEntityEmitter<'_> {
 fn curve_reference_span(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     curve_id: &CurveId,
     geometry: &CurveGeometry,
 ) -> Result<CurveSpan, CodecError> {
-    let lookup = CurveLookup::new(ir);
-    curve_reference_span_inner(ctx, ir, &lookup, curve_id, geometry, &mut BTreeSet::new())
+    curve_reference_span_inner(ctx, ir, lookup, curve_id, geometry, &mut BTreeSet::new())
 }
 
 fn curve_reference_span_inner(
@@ -7131,17 +7176,19 @@ fn curve_reference_span_inner(
 
 fn mark_native_construction_curves<'ir>(
     ir: &'ir CadIr,
+    lookup: &CurveLookup<'ir>,
     surfaces: impl Iterator<Item = &'ir Surface>,
     consumed: &mut BTreeSet<String>,
 ) -> Result<(), CodecError> {
     for surface in surfaces {
-        consumed.extend(native_construction_curves(ir, surface)?);
+        consumed.extend(native_construction_curves(ir, lookup, surface)?);
     }
     Ok(())
 }
 
 fn native_construction_curves(
     ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     surface: &Surface,
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut found = BTreeSet::new();
@@ -7201,7 +7248,7 @@ fn native_construction_curves(
         }
     }
     for curve in curves {
-        mark_curve_descendants(ir, curve, &mut found)?;
+        mark_curve_descendants(lookup, curve, &mut found)?;
     }
     Ok(found)
 }
@@ -7258,6 +7305,7 @@ fn revolution_axis_curve<'ir>(
 #[derive(Clone, Copy)]
 struct UnownedCurves<'a, 'ir> {
     ir: &'ir CadIr,
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     ownership: &'a ownership::SourceOwnership<'ir>,
     ignored: &'a BTreeSet<String>,
@@ -7275,6 +7323,7 @@ fn append_unowned_curves(
 ) -> Result<usize, CodecError> {
     let UnownedCurves {
         ir,
+        lookup,
         version,
         ownership,
         ignored,
@@ -7325,18 +7374,19 @@ fn append_unowned_curves(
                     (curve.parameter_range, &geometry, form)
                 {
                     append_unbounded_line(entities, &curve.id, line, form, status, version)?;
-                    mark_curve_descendants(ir, &curve.id, consumed)?;
+                    mark_curve_descendants(lookup, &curve.id, consumed)?;
                     return Ok(());
                 }
                 let span = curve
                     .parameter_range
-                    .map(|_| curve_reference_span(ctx, ir, &curve.id, &geometry))
+                    .map(|_| curve_reference_span(ctx, ir, lookup, &curve.id, &geometry))
                     .transpose()?;
                 append_curve_entity(
                     ctx,
                     entities,
                     ir,
                     CurveEntityRequest {
+                        lookup,
                         version,
                         curve_id: &curve.id,
                         geometry: &geometry,
@@ -7347,7 +7397,7 @@ fn append_unowned_curves(
                     },
                 )?;
                 ensure_version_support(&entities[first..], version)?;
-                mark_curve_descendants(ir, &curve.id, consumed)?;
+                mark_curve_descendants(lookup, &curve.id, consumed)?;
                 Ok(())
             },
         )?;
@@ -7456,16 +7506,10 @@ fn append_unbounded_line(
 }
 
 fn mark_curve_descendants(
-    ir: &CadIr,
+    lookup: &CurveLookup<'_>,
     curve_id: &CurveId,
     consumed: &mut BTreeSet<String>,
 ) -> Result<(), CodecError> {
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<BTreeMap<_, _>>();
     let mut active = BTreeSet::new();
     let mut pending = vec![(curve_id, true)];
     while let Some((curve_id, enters)) = pending.pop() {
@@ -7481,7 +7525,7 @@ fn mark_curve_descendants(
         if !consumed.insert(curve_id.as_str().to_owned()) {
             continue;
         }
-        let curve = curves.get(curve_id.as_str()).copied().ok_or_else(|| {
+        let curve = lookup.curve(curve_id).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "IGES curve reference points to missing curve {curve_id}"
             ))
@@ -7511,7 +7555,8 @@ fn edge_span(
                 edge.id
             ))
         })?;
-        return curve_reference_span(ctx, records.ir(), curve_id, geometry);
+        let lookup = CurveLookup::new(records.ir());
+        return curve_reference_span(ctx, records.ir(), &lookup, curve_id, geometry);
     }
     let range = edge.param_range().ok_or_else(|| {
         CodecError::NotImplemented(format!(

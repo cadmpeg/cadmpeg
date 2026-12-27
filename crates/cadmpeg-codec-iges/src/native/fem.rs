@@ -259,9 +259,15 @@ fn finite_element(
 ) -> NativeFemEntity {
     let sequence = entry.sequence;
     let declared_node_count = record_integer(record, 2);
-    let end = record.and_then(|record| record.parameter_end().checked_sub(1));
-    let count = end
-        .and_then(|end| overdeclared.held(sequence, record, end, CountedList::after(2, 1).whole()))
+    let count = record
+        .and_then(|record| {
+            let parameter_end = record.parameter_end();
+            let available = parameter_end.checked_sub(3)?;
+            let has_element_type = available > 0 && record.string(parameter_end - 1).is_some();
+            let present = available - usize::from(has_element_type);
+            let declared = usize::try_from(record.integer(2)?).ok();
+            overdeclared.within(sequence, declared, present)
+        })
         .filter(|count| {
             count
                 .checked_add(3)
@@ -467,6 +473,21 @@ fn nodal_results(
     })
 }
 
+enum ElementItemStop {
+    Truncated,
+    Unreadable,
+}
+
+fn item_count(
+    record: &ParameterRecord,
+    cursor: &mut crate::parameter::TokenCursor<'_>,
+) -> Result<usize, ElementItemStop> {
+    if cursor.pos() >= record.parameter_end() {
+        return Err(ElementItemStop::Truncated);
+    }
+    cursor.count().ok_or(ElementItemStop::Unreadable)
+}
+
 fn element_results_layout(
     sequence: u32,
     record: Option<&ParameterRecord>,
@@ -478,17 +499,20 @@ fn element_results_layout(
     let element_count = usize::try_from(record.integer(6)?).ok()?;
     let mut cursor = 7usize;
     for completed in 0..element_count {
-        let Some((_, _, _, _, next)) = element_result_item_layout(record, cursor) else {
-            overdeclared.charge(
-                sequence,
-                OverdeclaredCount {
-                    declared: element_count,
-                    present: completed,
-                },
-            );
-            return None;
-        };
-        cursor = next;
+        match element_result_item_layout(record, cursor) {
+            Ok((_, _, _, _, next)) => cursor = next,
+            Err(ElementItemStop::Truncated) => {
+                overdeclared.charge(
+                    sequence,
+                    OverdeclaredCount {
+                        declared: element_count,
+                        present: completed,
+                    },
+                );
+                return None;
+            }
+            Err(ElementItemStop::Unreadable) => return None,
+        }
     }
     (cursor <= end).then_some((value_count, element_count, 7))
 }
@@ -496,15 +520,19 @@ fn element_results_layout(
 fn element_result_item_layout(
     record: &ParameterRecord,
     start: usize,
-) -> Option<(usize, usize, usize, usize, usize)> {
+) -> Result<(usize, usize, usize, usize, usize), ElementItemStop> {
     let mut cursor = record.cursor_within(start, record.parameter_end());
-    cursor.skip(5)?;
-    let report_location_count = cursor.count()?;
-    let report = cursor.take(report_location_count)?;
+    cursor.skip(5).ok_or(ElementItemStop::Truncated)?;
+    let report_location_count = item_count(record, &mut cursor)?;
+    let report = cursor
+        .take(report_location_count)
+        .ok_or(ElementItemStop::Truncated)?;
     let value_count_index = cursor.pos();
-    let result_count = cursor.count()?;
-    cursor.skip(result_count)?;
-    Some((
+    let result_count = item_count(record, &mut cursor)?;
+    cursor
+        .skip(result_count)
+        .ok_or(ElementItemStop::Truncated)?;
+    Ok((
         report_location_count,
         report.start,
         value_count_index,
@@ -527,7 +555,7 @@ fn element_results(
         let mut elements = Vec::new();
         for _ in 0..element_count {
             let Some((report_location_count, report_start, value_count_index, result_count, next)) =
-                record.and_then(|record| element_result_item_layout(record, cursor))
+                record.and_then(|record| element_result_item_layout(record, cursor).ok())
             else {
                 break;
             };

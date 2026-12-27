@@ -276,8 +276,9 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
 
     let cases = [
         (
-            "136",
+            "136-with-etyp",
             "nodes",
+            Some("holds 1 in whole or in part"),
             vec![OwnedTestEntity::new(
                 136,
                 0,
@@ -287,13 +288,35 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
             )],
         ),
         (
+            "136-after-count",
+            "nodes",
+            Some("holds 0 in whole or in part"),
+            vec![OwnedTestEntity::new(
+                136, 0, "ELEMENT", "00000000", "136,1,2;",
+            )],
+        ),
+        (
+            "136-no-etyp",
+            "nodes",
+            Some("holds 1 in whole or in part"),
+            vec![OwnedTestEntity::new(
+                136,
+                0,
+                "ELEMENT",
+                "00000000",
+                "136,1,5,1;",
+            )],
+        ),
+        (
             "138",
             "nodes",
+            None,
             vec![OwnedTestEntity::new(138, 0, "DISP", "00000000", "138,2,1;")],
         ),
         (
             "146",
             "nodes",
+            None,
             vec![OwnedTestEntity::new(
                 146,
                 3,
@@ -305,6 +328,7 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
         (
             "148",
             "elements",
+            None,
             vec![OwnedTestEntity::new(
                 148,
                 3,
@@ -316,6 +340,7 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
         (
             "418",
             "case_references",
+            None,
             vec![
                 OwnedTestEntity::new(418, 0, "CONSTRNT", "00000000", "418,3,1,3,5;"),
                 OwnedTestEntity::new(134, 0, "NODE", "00000000", "134,1.0,2.0,3.0,0;"),
@@ -330,7 +355,7 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
         ),
     ];
     let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
-    for (label, list_field, entities) in cases {
+    for (label, list_field, expected_present, entities) in cases {
         let bytes = owned_test_file_with_global(&entities, GLOBAL_V5_0);
         for depth in [DecodeDepth::Design, DecodeDepth::Container] {
             let result = crate::IgesCodec
@@ -343,16 +368,24 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
                 )
                 .unwrap();
             let report = result.report();
+            let losses: Vec<_> = report
+                .losses
+                .iter()
+                .filter(|loss| loss.code == overdeclared)
+                .collect();
             assert_eq!(
-                report
-                    .losses
-                    .iter()
-                    .filter(|loss| loss.code == overdeclared)
-                    .count(),
+                losses.len(),
                 1,
                 "type {label} depth {depth:?}: {:?}",
                 report.losses
             );
+            if let Some(needle) = expected_present {
+                assert!(
+                    losses[0].message.contains(needle),
+                    "type {label}: expected {needle:?} in {:?}",
+                    losses[0].message
+                );
+            }
             let charged = super::codes_charged_to(report, 1);
             assert_eq!(
                 charged
@@ -384,4 +417,34 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
             rejection.loss()
         );
     }
+}
+
+#[test]
+fn element_results_unreadable_nested_count_does_not_charge_overdeclared() {
+    let bytes = owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            148,
+            3,
+            "ERESULT",
+            "00000000",
+            "148,0,0,0.0,3,0,1,1,3,1,1,0,-1,0,3,4.0,5.0,6.0;",
+        )],
+        GLOBAL_V5_0,
+    );
+    let result = decode(bytes);
+    let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == overdeclared),
+        "unexpected overdeclared loss: {:?}",
+        result.report().losses
+    );
+    let record = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+    assert!(record.fields().unwrap()["elements"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
