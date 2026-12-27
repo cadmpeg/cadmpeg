@@ -290,13 +290,12 @@ impl JsonSchema for NonEmptyMap {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let mut schema = BTreeMap::<FieldName, Exactness>::json_schema(generator);
-        schema.insert(
-            "description".into(),
-            "Field exactness overrides, at least one.".into(),
-        );
-        schema.insert("minProperties".into(), 1.into());
-        schema
+        crate::constrained_json_schema::<BTreeMap<FieldName, Exactness>>(
+            generator,
+            "Field exactness overrides, at least one.",
+            "minProperties",
+            1,
+        )
     }
 }
 

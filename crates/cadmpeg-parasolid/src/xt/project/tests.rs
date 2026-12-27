@@ -4,11 +4,11 @@
 use super::{
     bound_trim_range, canonical_trim_range, decoded_tolerance, off_chart_edge_range_with_budget,
     orient_edge_range_for_geometry_with_budget, orient_edge_range_with_budget,
-    polyline_vertex_range, CurvePointCache, EdgeGeometryRange, EdgeRangeReading,
+    polyline_vertex_range, CurvePointCache, EdgeEnds, EdgeGeometryRange, EdgeRangeReading,
 };
 use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
 
@@ -305,13 +305,15 @@ fn an_unevaluated_procedural_edge_keeps_its_stated_direction() {
                     geometry: &geometry,
                     curve: &curve,
                     range,
-                    start_position: Point3::new(1.0, 0.0, 0.0),
-                    start_tolerance: None,
-                    end_position: Point3::new(0.0, 0.0, 0.0),
-                    end_tolerance: None,
-                    edge_tolerance: None,
-                    cache_fit_tolerance: None,
-                    document_tolerance: 1.0e-6,
+                    ends: EdgeEnds::new(
+                        [
+                            (Point3::new(1.0, 0.0, 0.0), None),
+                            (Point3::new(0.0, 0.0, 0.0), None),
+                        ],
+                        None,
+                        None,
+                        1.0e-6,
+                    ),
                     procedural_curve: true,
                 },
                 &mut CurvePointCache::default(),
@@ -349,13 +351,7 @@ fn a_full_turn_circle_range_rounded_past_two_pi_keeps_its_phase() {
                 geometry: &geometry,
                 curve: &curve,
                 range,
-                start_position: vertex,
-                start_tolerance: None,
-                end_position: vertex,
-                end_tolerance: None,
-                edge_tolerance: None,
-                cache_fit_tolerance: None,
-                document_tolerance: 1.0e-6,
+                ends: EdgeEnds::new([(vertex, None), (vertex, None)], None, None, 1.0e-6),
                 procedural_curve: false,
             },
             &mut CurvePointCache::default(),
@@ -385,13 +381,15 @@ fn an_arc_range_rounded_below_zero_starts_at_zero() {
                 geometry: &geometry,
                 curve: &curve,
                 range: [-1.0e-17, std::f64::consts::FRAC_PI_2],
-                start_position: Point3::new(6.0, 0.0, 0.0),
-                start_tolerance: None,
-                end_position: Point3::new(0.0, 6.0, 0.0),
-                end_tolerance: None,
-                edge_tolerance: None,
-                cache_fit_tolerance: None,
-                document_tolerance: 1.0e-6,
+                ends: EdgeEnds::new(
+                    [
+                        (Point3::new(6.0, 0.0, 0.0), None),
+                        (Point3::new(0.0, 6.0, 0.0), None),
+                    ],
+                    None,
+                    None,
+                    1.0e-6,
+                ),
                 procedural_curve: false,
             },
             &mut CurvePointCache::default(),
@@ -420,6 +418,23 @@ fn a_body_of_loopless_faces_on_closed_surfaces_is_a_solid() {
 }
 
 #[test]
+fn a_closed_mesh_with_its_own_corners_for_each_triangle_is_a_solid() {
+    let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
+    let corners: Vec<Point3> = triangles
+        .iter()
+        .flatten()
+        .map(|&corner| vertices[usize::try_from(corner).expect("a corner index")])
+        .collect();
+    let split = (0..4).map(|triangle| [0, 1, 2].map(|corner| 3 * triangle + corner));
+    let mut ir = crate::test_support::mesh::mesh_body(corners, split.collect());
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+}
+
+#[test]
 fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
@@ -438,8 +453,10 @@ fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     ));
     let ([low, high], reversed) = polyline_vertex_range(
         &chart,
-        [Point3::new(2.5, 0.1, 0.0), Point3::new(0.5, -0.1, 0.0)],
-        0.2,
+        &super::EdgeEnds {
+            positions: [Point3::new(2.5, 0.1, 0.0), Point3::new(0.5, -0.1, 0.0)],
+            allowance: 0.2,
+        },
     )
     .expect("both vertices lie within the allowance");
     assert!((low - 0.5).abs() < 1e-12);
@@ -447,8 +464,10 @@ fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     assert!(reversed);
     assert!(polyline_vertex_range(
         &chart,
-        [Point3::new(0.5, 0.5, 0.0), Point3::new(2.5, 0.0, 0.0)],
-        0.2,
+        &super::EdgeEnds {
+            positions: [Point3::new(0.5, 0.5, 0.0), Point3::new(2.5, 0.0, 0.0)],
+            allowance: 0.2,
+        },
     )
     .is_none());
 }
@@ -479,13 +498,12 @@ fn trim_limits_that_miss_the_vertices_take_the_range_the_vertices_give() {
                     geometry: &chart,
                     curve: &curve,
                     range,
-                    start_position: vertices[0],
-                    start_tolerance: None,
-                    end_position: vertices[1],
-                    end_tolerance: None,
-                    edge_tolerance: None,
-                    cache_fit_tolerance: Some(0.01),
-                    document_tolerance: 1.0e-6,
+                    ends: EdgeEnds::new(
+                        [(vertices[0], None), (vertices[1], None)],
+                        None,
+                        Some(0.01),
+                        1.0e-6,
+                    ),
                     procedural_curve: false,
                 },
                 Some([0.0, 3.0]),
@@ -556,13 +574,12 @@ fn trim_limits_past_a_b_curve_domain_clamp_and_bind_at_their_vertices() {
                     geometry: &line,
                     curve: &curve,
                     range,
-                    start_position: vertices[0],
-                    start_tolerance: None,
-                    end_position: vertices[1],
-                    end_tolerance: None,
-                    edge_tolerance: None,
-                    cache_fit_tolerance: Some(0.01),
-                    document_tolerance: 1.0e-6,
+                    ends: EdgeEnds::new(
+                        [(vertices[0], None), (vertices[1], None)],
+                        None,
+                        Some(0.01),
+                        1.0e-6,
+                    ),
                     procedural_curve: false,
                 },
                 Some([0.0, 3.0]),
@@ -689,13 +706,12 @@ fn trim_limits_at_the_chart_points_closest_to_off_chart_vertices_bind() {
                     geometry,
                     curve: &carrier,
                     range,
-                    start_position: vertices[0],
-                    start_tolerance: None,
-                    end_position: vertices[1],
-                    end_tolerance: None,
-                    edge_tolerance: None,
-                    cache_fit_tolerance: Some(0.01),
-                    document_tolerance: 1.0e-6,
+                    ends: EdgeEnds::new(
+                        [(vertices[0], None), (vertices[1], None)],
+                        None,
+                        Some(0.01),
+                        1.0e-6,
+                    ),
                     procedural_curve: true,
                 },
                 &mut CurvePointCache::default(),
@@ -1138,7 +1154,7 @@ fn an_unclamped_open_b_curve_has_no_ring_range() {
 }
 
 #[test]
-fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
+fn parallel_vertex_range_nurbs_matches_serial() {
     let mut curves = Vec::new();
     let mut jobs = Vec::new();
     for index in 0..16_u32 {
@@ -1212,15 +1228,6 @@ fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
     let (par_results, par_state) = run(4);
     assert_eq!(par_results, serial_results);
     assert_eq!(par_state, serial_state);
-
-    with_decode_context(|ctx| {
-        let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curves[0].clone()));
-        assert_eq!(
-            crate::xt::emitted::project::nurbs_vertex_range_ref(ctx, &curves[0], jobs[0], 1.0e-6)
-                .unwrap(),
-            crate::xt::emitted::project::nurbs_vertex_range(ctx, &solved, jobs[0], 1.0e-6).unwrap(),
-        );
-    });
 }
 
 #[test]
@@ -1444,5 +1451,41 @@ fn curve_sense_preserves_non_trimmed_curves_and_reversed_basis_fallback() {
     assert_eq!(
         super::curve_sense(&graph, &reversed_curves, 50),
         Some(Sense::Reversed)
+    );
+}
+
+#[test]
+fn a_closed_face_with_unread_loops_does_not_close_its_body() {
+    use cadmpeg_ir::topology::{BodyKind, FaceLoops};
+
+    let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
+    let mut ir = crate::test_support::mesh::mesh_body(vertices, triangles);
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_sphere(2.0));
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    ir.geometry.faces[0].loops = FaceLoops::PartialUnspecified { loops: Vec::new() };
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Sheet);
+}
+
+/// The active domain runs from knot `degree` to knot `poles`, not from the
+/// first knot to the last.
+#[test]
+fn a_pcurve_trim_range_ends_at_the_active_domain() {
+    use cadmpeg_ir::math::Point2;
+    let (ir, _) = model_with_pcurve(
+        vec![0.0, 1.0, 2.0, 3.0, 4.0],
+        vec![
+            Point2::new(1.0, 2.0),
+            Point2::new(2.0, 2.0),
+            Point2::new(2.0, 4.0),
+        ],
+        None,
+    );
+    let geometry = &ir.geometry.pcurves[0].geometry;
+    assert_eq!(
+        super::canonical_pcurve_trim_range(geometry, [0.999_999_99, 3.000_000_01]),
+        [1.0, 3.0]
     );
 }

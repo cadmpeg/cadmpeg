@@ -21,18 +21,13 @@ use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::linked;
+use crate::records::node_type::{
+    INTEGER_COMB, INTEGER_TOOTH, MESH, POINTER_LIS_BLOCK, PSM_MESH, TRANSFORM, VECTOR_COMB,
+    VECTOR_TOOTH,
+};
 use crate::records::primary::Node;
-use crate::records::PrimaryRecords;
+use crate::records::{PrimaryRecords, NULL_XMT};
 
-const MESH: u16 = 201;
-const PSM_MESH: u16 = 189;
-const VECTOR_COMB: u16 = 193;
-const VECTOR_TOOTH: u16 = 192;
-const INTEGER_COMB: u16 = 191;
-const INTEGER_TOOTH: u16 = 190;
-const TRANSFORM: u16 = 100;
-const POINTER_LIS_BLOCK: u16 = 74;
-const NULL_XMT: u32 = 1;
 const DOUBLE_PRECISION: u8 = 1;
 const VERTEX_NORMALS: u8 = 2;
 const POSITION_COMPONENTS: usize = 3;
