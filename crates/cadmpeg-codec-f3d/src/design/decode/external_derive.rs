@@ -151,7 +151,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
     let (count, at) = results(frame, record_index)?;
     let asset_end = at.checked_add(ASSET_SEARCH)?;
     let (source_asset_guid, after_asset) = (at..asset_end).find_map(|start| {
-        let (text, end) = lp_utf16(frame, start)?;
+        let (text, end) = name(frame, start)?;
         is_guid_hyphenated(&text).then_some((text, end))
     })?;
     let (_, after_root) = external_element(frame, after_asset)?;
@@ -184,7 +184,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
             continue;
         }
         if derived_name.is_none() && View::u32_le_at(frame, at) == Some(KIND_UNITS) {
-            if let Some((text, kind_end)) = lp_utf16(frame, at) {
+            if let Some((text, kind_end)) = name(frame, at) {
                 if text == KIND {
                     derived_name =
                         name(frame, kind_end.checked_add(NAME_GAP)?).map(|(text, _)| text);
@@ -239,23 +239,6 @@ fn lp_ascii(frame: &[u8], at: usize) -> Option<(&str, usize)> {
 fn name(frame: &[u8], at: usize) -> Option<(String, usize)> {
     let (text, end) = lp_utf16_bounded_view_no_control(frame, at, 0..=frame.len())?;
     Some((text.to_owned_string(), end))
-}
-
-fn lp_utf16(frame: &[u8], at: usize) -> Option<(String, usize)> {
-    let units = usize::try_from(View::u32_le_at(frame, at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(units.checked_mul(2)?)?;
-    let mut text = String::new();
-    for pair in frame.get(start..end)?.chunks_exact(2) {
-        let [low, high] = pair else {
-            return None;
-        };
-        if *high != 0 || !(0x20..0x7f).contains(low) {
-            return None;
-        }
-        text.push(char::from(*low));
-    }
-    Some((text, end))
 }
 
 #[cfg(test)]
