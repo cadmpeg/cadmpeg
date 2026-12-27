@@ -15,17 +15,17 @@ mod sketches;
 
 use super::dimensions::from_cache;
 use super::parameters::cache_in;
-use super::records::DesignRecords;
 use super::Held;
 use crate::design::configuration::DesignConfiguration;
 use crate::design::dimension::{Bound, Dimension, ParameterRef, RefTarget};
-use crate::design::edit::{cache_value, evaluate, Value};
 use crate::design::expr::{Expression, Node};
+use crate::design::expr_eval::{cache_value, evaluate, Value};
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::shared::{Coupling, JointKind};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
 use crate::design::program::{ProgramBody, Statement};
 use crate::design::units::ValueKind;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 
 const RELATIVE: f64 = 1e-9;

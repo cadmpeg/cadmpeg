@@ -35,21 +35,15 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::collection::flagged_objects;
 use crate::extents::model_point;
-use crate::extents::named;
 use crate::extents::named_of_class;
-use crate::extents::real_at;
+use crate::extents::positive_depth;
 use crate::extents::slot;
 use crate::extents::PART_CLASS;
 use crate::face_names::{face_topo_name, is_blend_operation, ProducerLink, ProducerLinks};
-use crate::feature_list::feature_id;
-use crate::feature_list::feature_indices;
-use crate::feature_list::function_name;
-use crate::feature_list::function_span;
-use crate::feature_list::Kind;
-use crate::feature_list::Listed;
-use crate::feature_list::ListedIndex;
-use crate::feature_list::GROUP_CLASS;
-use crate::feature_list::PLANE_CLASS;
+use crate::feature_list::{
+    apply, feature_id, feature_indices, function_name, function_span, Kind, Listed, ListedIndex,
+    GROUP_CLASS, PLANE_CLASS,
+};
 use crate::layout::{
     arc_2d, dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots,
     fast_pattern_seed_list, line_2d, mirror_group, pattern_group, pattern_group_older,
@@ -61,7 +55,7 @@ use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
-use crate::slots::MARK_REF;
+use crate::slots::{named, real_at, MARK_REF};
 use crate::units::MM_PER_M;
 
 /// The function of the part that stores a pattern's profile (§8.1).
@@ -401,13 +395,11 @@ pub(crate) fn user_defined_hole_group_parts(
 }
 
 fn pattern(seeds: PatternSeeds, layout: PatternLayout) -> FeatureOperation {
-    FeatureOperation::Pattern(Box::new(Pattern {
+    FeatureOperation::Pattern(Box::new(Pattern::new(
         seeds,
         layout,
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        PatternInstances::Implicit(Vec::new()),
+    )))
 }
 
 fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
@@ -488,18 +480,9 @@ fn linear_run(
 ) -> Result<LinearRun, String> {
     let from = pair(line, line_2d::X0, "pattern line")?;
     let to = pair(line, line_2d::X1, "pattern line")?;
-    let pitch = metres * MM_PER_M;
-    if !(pitch.is_finite() && pitch > 0.0) {
-        return Err(format!("the {what} spacing {metres} is not positive"));
-    }
     Ok(LinearRun {
         direction: run_direction(frame, from, to)?,
-        run: run(
-            count,
-            Dimension::Literal(
-                Length::new(pitch).ok_or_else(|| format!("the {what} spacing is not finite"))?,
-            ),
-        ),
+        run: run(count, positive_depth(metres, &format!("{what} spacing"))?),
     })
 }
 
@@ -712,15 +695,15 @@ fn sketch_layout_with_direction(
                 )?)
             };
             let layout = PatternLayout::Linear(LinearLayout {
-                first: linear_run(
+                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
+                second,
+                ..LinearLayout::new(linear_run(
                     frame,
                     first,
                     count(first_count, "first")?,
                     first_step,
                     "first",
-                )?,
-                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
-                second,
+                )?)
             });
             Ok((layout, None))
         }
@@ -746,15 +729,13 @@ fn sketch_layout_with_direction(
             }
             let step = Angle::new(first_step)
                 .ok_or_else(|| "the angle between instances is not finite".to_owned())?;
-            let layout = PatternLayout::Circular(CircularLayout {
-                axis: Construction::<kinds::Axis> {
+            let layout = PatternLayout::Circular(CircularLayout::new(
+                Construction::<kinds::Axis> {
                     resolved: Some(axis),
                     ..Construction::default()
                 },
-                angular: run(instances, Dimension::Literal(step)),
-                radial: None,
-                orientation: None,
-            });
+                run(instances, Dimension::Literal(step)),
+            ));
             Ok((layout, arc_direction))
         }
         other => Err(format!("the pattern kind {other} is not 1 or 2")),
@@ -899,10 +880,7 @@ fn mirror_layout(
                 "the mirror plane selection is invalid",
             )?));
     }
-    Ok(PatternLayout::Mirror(MirrorLayout {
-        plane: stated,
-        stitch_tolerance: None,
-    }))
+    Ok(PatternLayout::Mirror(MirrorLayout::new(stated)))
 }
 
 /// The mirror of `group` that reads the seed identifiers `stored` and the
@@ -1457,8 +1435,7 @@ pub(crate) fn project(
             }
             None
         };
-        let mut stored_idx = None;
-        match read {
+        let projected = match read {
             Ok(operation) => {
                 if what == "fast mirror" && !wrapped_fast_mirror {
                     losses.push(SolidEdgeLossCode::FeatureMirrorLayoutAssumed.note(
@@ -1482,22 +1459,21 @@ pub(crate) fn project(
                          are read as a mirror pattern",
                     ));
                 }
-                if let Some(&idx) = feature_indices.get(&feature_id(entry.object)) {
-                    ir.design.features[idx].definition.operation = operation;
-                    stored_idx = Some(idx);
-                }
+                Ok((operation, false))
             }
-            Err(reason) => {
-                if let Some(&idx) = feature_indices.get(&feature_id(entry.object)) {
-                    ir.design.features[idx].unstated =
-                        Some(cadmpeg_ir::topology::Unstated::Members);
-                }
-                losses.push(SolidEdgeLossCode::FeaturePatternUnread.note(format!(
+            Err(reason) => Err((
+                SolidEdgeLossCode::FeaturePatternUnread,
+                format!(
                     "the {what} feature object {:#x} does not read: {reason}; the feature stays \
                      unresolved",
                     entry.object
-                )));
-            }
+                ),
+            )),
+        };
+        let found = feature_indices.get(&feature_id(entry.object)).copied();
+        let stored_idx = found.filter(|_| projected.is_ok());
+        if let Some(index) = found {
+            apply(&mut ir.design.features[index], projected, losses);
         }
         let group_op = stored_idx.map(|idx| &ir.design.features[idx].definition.operation);
         let is_mirror_op = matches!(

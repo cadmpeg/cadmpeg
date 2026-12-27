@@ -351,10 +351,7 @@ fn placed_side(
         |reason: String| Rejection::new(InventorLossCode::AssemblyConstraintPathNative, reason);
     if side.path.is_empty() {
         return Ok((
-            PickContext::Definition(DefinitionRef {
-                definition: root.clone(),
-                configuration: None,
-            }),
+            PickContext::Definition(DefinitionRef::new(root.clone())),
             Some(Transform::identity()),
         ));
     }
@@ -396,10 +393,7 @@ fn occurrence_context(id: &OccurrenceId) -> PickContext {
 
 fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejection> {
     let mut steps = Vec::with_capacity(1 + later.len());
-    steps.push(PathStep {
-        occurrence: StepRef::Occurrence(id.clone()),
-        configuration: None,
-    });
+    steps.push(PathStep::new(StepRef::Occurrence(id.clone())));
     for step in later {
         let text = NonBlankString::new(step.to_string()).ok_or_else(|| {
             Rejection::new(
@@ -407,13 +401,10 @@ fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejec
                 "a path step has no identifier",
             )
         })?;
-        steps.push(PathStep {
-            occurrence: StepRef::Native(NativeName {
-                codec: cadmpeg_ir::codec_id!("inventor"),
-                value: NativeNameValue::Text(text),
-            }),
-            configuration: None,
-        });
+        steps.push(PathStep::new(StepRef::Native(NativeName {
+            codec: cadmpeg_ir::codec_id!("inventor"),
+            value: NativeNameValue::Text(text),
+        })));
     }
     Ok(PickContext::Occurrence(OccurrencePath(steps)))
 }
@@ -849,16 +840,17 @@ fn feature(
     let key = IdentityKey::try_new(format!("{}-{}", node.segment_token, node.record_ordinal))
         .map_err(CodecError::malformed)?;
     Ok(Feature {
-        id: FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
-            key,
-        ),
-        name: None,
         suppressed: node.suppressed().then_some(Dimension::Literal(true)),
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Joint(Box::new(Joint {
-                connectors: [first, second],
-                kind,
+        native_ref: native_record_id(format!(
+            "inventor:assembly:constraint#{}-{}",
+            node.segment_token, node.record_ordinal
+        )),
+        ..Feature::new(
+            FeatureId::compose(
+                &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
+                key,
+            ),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                 alignment,
                 native_options: NativeOptions::from([
                     (
@@ -870,20 +862,9 @@ fn feature(
                         NativeOption::Integer(Dimension::Literal(i64::from(node.bits))),
                     ),
                 ]),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: native_record_id(format!(
-            "inventor:assembly:constraint#{}-{}",
-            node.segment_token, node.record_ordinal
-        )),
-        unstated: None,
+                ..Joint::new([first, second], kind)
+            }))),
+        )
     })
 }
 
@@ -1406,6 +1387,7 @@ fn motion_kind(
                 y: Some(zero()),
                 z: separation,
                 angle,
+                ..JointOffset::new()
             },
             limits: Vec::new(),
             drives: Vec::new(),

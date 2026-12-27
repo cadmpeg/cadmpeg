@@ -8,19 +8,19 @@
 //! any loop runs, and no collection is sized from a parsed count.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_container::compound::CompoundStreamEntry;
 use cadmpeg_core::decode::{View, WorkBudget};
-use cadmpeg_ir::report::loss::LossNote;
-
-use crate::loss::SolidEdgeLossCode;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::layout::{
     cluster_header, cluster_table_entry, cluster_table_header, object_frame, space_map_header,
     space_map_item, type_compact_record, type_declaration,
     type_table_section_header as section_header,
 };
+use crate::loss::SolidEdgeLossCode;
 
 /// The stream that maps cluster streams to their space-map identifiers (§3.1).
 const CLUSTER_TABLE_STREAM: &str = "PSMclustertable";
@@ -268,14 +268,6 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     }
     let mut found = None;
     for expected in 0..count {
-        let name_len = usize::try_from(View::u32_le_at(
-            bytes,
-            at.checked_add(cluster_table_entry::NAME_LEN)?,
-        )?)
-        .ok()?;
-        if name_len < 2 || name_len % 2 != 0 {
-            return None;
-        }
         if *bytes.get(at.checked_add(cluster_table_entry::FLAG)?)?
             != cluster_table_entry::FLAG_VALUE
         {
@@ -294,9 +286,14 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
             at.checked_add(cluster_table_entry::LEN)?,
             4,
         )?;
-        let name_end = name_at.checked_add(name_len)?;
-        let name_raw = bytes.get(name_at..name_end)?;
-        if name_raw.get(name_len - 2..) != Some(&[0, 0]) {
+        let (name_raw, name_end) = crate::counted_rows(
+            bytes,
+            at.checked_add(cluster_table_entry::NAME_LEN)?,
+            name_at,
+            1,
+        )?;
+        let name_len = name_raw.len();
+        if name_len % 2 != 0 || name_raw.get(name_len.checked_sub(2)?..) != Some(&[0, 0]) {
             return None;
         }
         let name = crate::utf16le(&name_raw[..name_len - 2])?;
@@ -326,13 +323,13 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
 const OBJECT_WORK_FLOOR: usize = 1 << 24;
 const OBJECT_WORK_PER_BYTE: usize = 64;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Cluster<'a> {
     bytes: &'a [u8],
     items: Vec<SpaceItem>,
     by_id: BTreeMap<u32, usize>,
     free_lists: BTreeMap<u32, &'a BTreeSet<u16>>,
-    work: WorkBudget,
+    work: Rc<WorkBudget>,
 }
 
 impl<'a> Cluster<'a> {
@@ -385,7 +382,7 @@ impl<'a> Cluster<'a> {
             items,
             by_id,
             free_lists,
-            work: WorkBudget::new(work),
+            work: Rc::new(WorkBudget::new(work)),
         })
     }
 
@@ -473,7 +470,7 @@ impl<'a> Cluster<'a> {
             let loss = SolidEdgeLossCode::ObjectReadsCapped.note(
                 "the PSM object-read work limit was reached; remaining shared-record scans are not transferred",
             );
-            if !losses.contains(&loss) {
+            if losses.iter().all(|existing| existing.code != loss.code) {
                 losses.push(loss);
             }
         }
@@ -669,7 +666,9 @@ mod work_tests {
         let mut losses = Vec::new();
         cluster.state_losses(&mut losses);
         assert!(losses.is_empty());
-        let _ = cluster.charge_scan(&object);
+        let shared = cluster.clone();
+        let _ = shared.charge_scan(&object);
+        assert!(cluster.reads_exhausted());
         assert_eq!(cluster.object(1), Some(object));
         cluster.state_losses(&mut losses);
         cluster.state_losses(&mut losses);

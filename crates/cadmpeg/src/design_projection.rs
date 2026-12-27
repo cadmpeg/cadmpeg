@@ -17,7 +17,6 @@ use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{ConfiguredFeature, DesignDependencies, EditError, HistoryEntry};
 use cadmpeg_ir::design::evaluation::Evaluation;
 use cadmpeg_ir::design::expr::{print, Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily, StoredOrigin};
@@ -27,7 +26,9 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
+use cadmpeg_ir::edit::{ConfiguredFeature, DesignDependencies, HistoryEntry};
 use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::CadIr;
 
 use crate::digits::number;

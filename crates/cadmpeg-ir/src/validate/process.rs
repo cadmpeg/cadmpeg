@@ -8,12 +8,11 @@
 
 mod bindings;
 mod caches;
-pub(crate) mod evaluations;
+mod evaluations;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod operations;
 mod order;
-mod records;
 mod references;
 mod scope;
 mod unread;
@@ -26,14 +25,14 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::design::matching::Matchers;
-use super::design::records::DesignRecords;
 use crate::document::CadIr;
 use crate::index::ModelIndex;
+use crate::queries::design::DesignRecords;
+use crate::queries::process::ProcessRecords;
 use crate::report::{
     check::{Check, Finding},
     Severity,
 };
-use records::ProcessRecords;
 
 #[cfg(test)]
 pub(super) fn check_design_and_process(

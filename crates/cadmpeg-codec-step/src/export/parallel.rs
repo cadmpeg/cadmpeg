@@ -18,17 +18,17 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::ShellId;
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::{BodyKind, Region};
 
 use super::closed_surfaces::ClosedBound;
 use super::face_emit::{self, EmitStore, ModelTables, WrittenShells};
 use super::implicit_outer::OuterBound;
 use super::{Builder, FastMap, Helices, RegionItem, WrittenAnalyticSurface, WrittenSurface};
+use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::writer::{
     checked_ref_u32, checked_span_u32, push_ref, usize_from_u32, ChunkPiece, CoordinateKey,
     DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,

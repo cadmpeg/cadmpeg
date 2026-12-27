@@ -9,8 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{effects_after_first, targets_of};
-use crate::feature_list::index::FeatureIndex;
-use crate::feature_list::Listed;
+use crate::feature_list::{feature_id, feature_indices, Listed};
 use crate::loss::SolidEdgeLossCode;
 
 fn unread(targets: &Targets) -> bool {
@@ -25,7 +24,7 @@ pub(crate) fn project(listed: &[Listed], ir: &mut CadIr, losses: &mut Vec<LossNo
     if effects.contains(&BodyEffect::Unknown) {
         return;
     }
-    let features = FeatureIndex::of(ir);
+    let features = feature_indices(&ir.design.features);
     let mut assumed = 0_usize;
     for entry in listed
         .iter()
@@ -33,8 +32,8 @@ pub(crate) fn project(listed: &[Listed], ir: &mut CadIr, losses: &mut Vec<LossNo
         .filter(|entry| entry.suppressed == Some(false))
     {
         let targets = features
-            .get_mut(ir, entry.object)
-            .and_then(|feature| targets_of(&mut feature.definition.operation))
+            .get(&feature_id(entry.object))
+            .and_then(|&index| targets_of(&mut ir.design.features[index].definition.operation))
             .filter(|targets| targets.as_ref().is_none_or(unread));
         if let Some(targets) = targets {
             *targets = Some(Targets::All);

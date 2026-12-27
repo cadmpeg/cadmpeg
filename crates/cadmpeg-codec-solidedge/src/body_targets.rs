@@ -8,9 +8,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::DesignBody;
-use crate::feature_list::index::FeatureIndex;
-use crate::feature_list::{Kind, Listed};
-use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
+use crate::feature_list::{
+    feature_id, feature_indices, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION,
+};
 use crate::loss::SolidEdgeLossCode;
 
 pub(crate) mod unrecorded;
@@ -23,7 +23,7 @@ pub(crate) fn project(
 ) {
     let proved = proofs(listed);
     let record = record.filter(|record| holds_one_body(listed, record));
-    let features = FeatureIndex::of(ir);
+    let features = feature_indices(&ir.design.features);
     let mut assumed = 0_usize;
     for (entry, single) in listed.iter().zip(proved) {
         let recorded = !single
@@ -32,10 +32,10 @@ pub(crate) fn project(
         if !(single || recorded) || entry.suppressed.is_none() {
             continue;
         }
-        let Some(feature) = features.get_mut(ir, entry.object) else {
+        let Some(&index) = features.get(&feature_id(entry.object)) else {
             continue;
         };
-        if let Some(targets) = targets_of(&mut feature.definition.operation) {
+        if let Some(targets) = targets_of(&mut ir.design.features[index].definition.operation) {
             *targets = Some(Targets::All);
             assumed += usize::from(recorded);
         }

@@ -5,11 +5,6 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 use super::scope::{DesignFeatureKind, DesignParameterScope};
 
-fn empty_scope(kind: DesignFeatureKind) -> serde_json::Value {
-    json_wire::to_value(DesignParameterScope::try_empty("scope", kind, 1).unwrap())
-        .expect("serialize scope")
-}
-
 #[test]
 fn absent_flattened_scope_payloads_preserve_the_wire() {
     for kind in [
@@ -77,20 +72,6 @@ mod fillet_law;
 mod fillet_sets;
 
 mod revolve_targets;
-
-#[test]
-fn required_surface_operations_reject_absence() {
-    for (kind, field) in [
-        (DesignFeatureKind::SurfaceStitch, "surface_stitch_operation"),
-        (DesignFeatureKind::SurfaceRuled, "ruled_surface_operation"),
-    ] {
-        assert!(super::scope::DesignScopePayload::try_from(kind.clone()).is_err());
-        let mut wire = empty_scope(DesignFeatureKind::Sketch);
-        wire["kind"] = cadmpeg_core::json!(kind.as_str());
-        let error = json_wire::from_value::<DesignParameterScope>(wire).unwrap_err();
-        assert!(error.to_string().contains(field));
-    }
-}
 
 mod three_point_planes;
 

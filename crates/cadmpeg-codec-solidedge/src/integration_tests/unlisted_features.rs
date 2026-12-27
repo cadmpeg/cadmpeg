@@ -595,3 +595,43 @@ fn partitions_that_are_not_primary_are_charged() {
     assert!(incomplete_notes[0].contains("PARASOLID/DESIGNREGIONS.P_B"));
     assert!(incomplete_notes[0].contains("planar region cache"));
 }
+
+#[test]
+fn a_section_view_owner_holds_the_parts_of_its_own_entries() {
+    let object = |id, form, body| Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    };
+    let unlisted = |entry: [u32; 4]| {
+        let mut owner = vec![0; 48];
+        owner[12..16].copy_from_slice(&19_u32.to_le_bytes());
+        owner[16..34].copy_from_slice(b"SECTIONVIEWMANAGER");
+        owner[44..48].copy_from_slice(&1_u32.to_le_bytes());
+        owner.push(0);
+        owner.extend(entry.into_iter().flat_map(u32::to_le_bytes));
+        let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
+        objects.push(object(10, 1, part_body("JMCutoutFunction")));
+        objects.push(object(30, 1, part_body("JMCutoutFunction")));
+        objects.push(object(40, 3, owner[8..].to_vec()));
+        objects.push(object(5000, 2, navigator_body([1, 2, 3], &[10])));
+        let (cluster, map) = cluster_and_map(&objects);
+        let classes = [
+            "ReferencePlaneObject",
+            "CLSID_JMPart",
+            "FeatureNavigatorObject",
+            "CLSID_JMPartOwner",
+        ];
+        let result = decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            ("PSMtypetable", type_table(&classes, &[])),
+        ]));
+        messages(&result, "feature.unlisted").len()
+    };
+    assert_eq!(unlisted([30, 0, 40, 30]), 0);
+    assert_eq!(unlisted([30, 0, 41, 30]), 1);
+    assert_eq!(unlisted([30, 0, 40, 31]), 1);
+}

@@ -29,6 +29,7 @@ struct Stored {
     flag_word: u32,
     step_end: &'static [u8],
     repeated: bool,
+    group_version: u32,
 }
 
 impl Default for Stored {
@@ -45,6 +46,7 @@ impl Default for Stored {
             flag_word: 0,
             step_end: &[],
             repeated: false,
+            group_version: 2,
         }
     }
 }
@@ -97,7 +99,13 @@ impl Stored {
         records.push((CARRIER, u64::try_from(bulk.len()).unwrap()));
         indexed_header(&mut bulk, *b"258", 42);
         let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
-            (GROUP_TYPE, GROUP_BASE, 2, "Fusion", &[GROUP]),
+            (
+                GROUP_TYPE,
+                GROUP_BASE,
+                self.group_version,
+                "Fusion",
+                &[GROUP],
+            ),
             (
                 DERIVED_INSTANCE_RELATION_TYPE_GUID,
                 STEP_BASE,
@@ -163,6 +171,18 @@ fn a_budget_that_refuses_the_rows_leaves_the_group_unread() {
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "history.new-component-unread");
     }
+}
+
+#[test]
+fn a_group_of_another_type_version_is_reported() {
+    let (groups, losses) = Stored {
+        group_version: 3,
+        ..Stored::default()
+    }
+    .read();
+    assert!(groups.is_empty());
+    let codes = losses.iter().map(|loss| loss.code.local_code());
+    assert_eq!(codes.collect::<Vec<_>>(), ["history.new-component-unread"]);
 }
 
 #[test]

@@ -203,23 +203,6 @@ fn reverse_storage_keeps_feature_order_and_values() {
 }
 
 #[test]
-fn a_bad_object_frame_keeps_the_other_object() {
-    use crate::psm::{Cluster, SpaceMap};
-    let read = [1, 2].map(|id| Object {
-        id,
-        form: 0,
-        flags: 0,
-        body: vec![0; 16],
-    });
-    let (mut bytes, map) = crate::test_support::cluster_and_map(&read);
-    let maps = [(0, SpaceMap::parse(&map).unwrap())];
-    bytes[crate::layout::cluster_header::LEN] ^= 1;
-    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    assert!(cluster.object(1).is_none());
-    assert_eq!(cluster.object(2).unwrap().bytes.len(), 24);
-}
-
-#[test]
 fn self_and_parent_cycles_keep_independent_geometry() {
     use crate::loss::SolidEdgeLossCode;
     for previous in [[1, 1], [2, 1]] {
@@ -240,4 +223,97 @@ fn self_and_parent_cycles_keep_independent_geometry() {
             1
         );
     }
+}
+
+#[test]
+fn repeated_navigator_entries_keep_features_and_charge_one_loss() {
+    use crate::feature_list::feature_id;
+    use crate::loss::SolidEdgeLossCode;
+    use crate::test_support::{feature_document, navigator_body, Feature};
+
+    let document = feature_document(&[
+        Feature::Part("JMProtrusionFunction"),
+        Feature::Part("JMCutoutFunction"),
+    ]);
+    let stored = streams(&document);
+    let mut read = objects(&stored);
+    let mut entries = vec![10; 1024];
+    entries.push(11);
+    read.iter_mut()
+        .find(|object| object.id == 5000)
+        .unwrap()
+        .body = navigator_body([1, 2, 3], &entries);
+    let result = crate::test_support::decode(written(&with_objects(&stored, &read)));
+    assert_eq!(
+        result
+            .ir()
+            .design
+            .features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect::<Vec<_>>(),
+        [feature_id(10), feature_id(11)]
+    );
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == SolidEdgeLossCode::FeatureStorageUnread.note("").code)
+            .count(),
+        1
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != SolidEdgeLossCode::ObjectReadsCapped.note("").code));
+}
+
+#[test]
+fn an_unread_feature_frame_keeps_adjacent_features() {
+    use crate::feature_list::feature_id;
+    use crate::layout::object_frame;
+    use crate::loss::SolidEdgeLossCode;
+    use crate::psm::SpaceMap;
+    use crate::test_support::{feature_document, Feature};
+
+    let document = feature_document(&[
+        Feature::Part("JMProtrusionFunction"),
+        Feature::Part("JMCutoutFunction"),
+        Feature::Part("JMHoleFunction"),
+    ]);
+    let mut stored = streams(&document);
+    let map = SpaceMap::parse(stream(&stored, MAP)).unwrap();
+    let at = map
+        .items()
+        .iter()
+        .find(|item| item.id == 11)
+        .unwrap()
+        .offset;
+    stored
+        .iter_mut()
+        .find(|(path, _)| path == CLUSTER)
+        .unwrap()
+        .1[at + object_frame::TAG] ^= 1;
+    let result = crate::test_support::decode(written(&stored));
+    assert_eq!(
+        result
+            .ir()
+            .design
+            .features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect::<Vec<_>>(),
+        [feature_id(10), feature_id(12)]
+    );
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == SolidEdgeLossCode::FeatureStorageUnread.note("").code)
+            .count(),
+        1
+    );
 }

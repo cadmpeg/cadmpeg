@@ -15,7 +15,10 @@ fn decode(text: &str) -> (CadIr, Vec<LossNote>) {
         crate::cam::parse(
             ctx,
             View::over_retained(text.as_bytes()),
-            "Toolpath/Iron.Document/a.irondoc",
+            crate::cam::Place {
+                archive_member: None,
+                entry: "Toolpath/Iron.Document/a.irondoc",
+            },
             &mut cam,
             &mut losses,
         )

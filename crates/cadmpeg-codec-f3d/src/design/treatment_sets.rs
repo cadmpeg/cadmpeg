@@ -452,11 +452,16 @@ pub(crate) fn bevels<'a>(
             records,
         ),
         (Some(list), Some(fixed)) => {
-            let size = fixed_bevel(fixed);
+            let lanes = fixed
+                .lanes()
+                .into_iter()
+                .flatten()
+                .map(lane)
+                .collect::<Vec<_>>();
             completed(
                 listed(&list.sets, &groups),
-                size.scalars(),
-                &paired(&[size], &groups),
+                &lanes,
+                &paired(&[fixed_bevel(fixed)], &groups),
                 records,
             )
         }
@@ -474,16 +479,23 @@ fn unreversed<'a>(stored: &DesignChamferScope, mut sets: Vec<BevelSet<'a>>) -> V
     sets
 }
 
+fn lane<'a>(lane: &DesignFixedChamferDistance) -> Scalar<'a> {
+    Scalar::Lane {
+        record: lane.record_index,
+        value: lane.value.get(),
+    }
+}
+
 fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
-    let lane = |distance: &DesignFixedChamferDistance| Scalar::Lane {
-        record: distance.record_index,
-        value: distance.value.get(),
-    };
     match fixed {
         DesignFixedChamferParameters::EqualDistance { distance } => Bevel::Distance(lane(distance)),
         DesignFixedChamferParameters::TwoDistances { first, second } => {
             Bevel::Distances([lane(first), lane(second)])
         }
+        DesignFixedChamferParameters::DistanceAngle { distance, angle } => {
+            Bevel::DistanceAngle([lane(distance), lane(angle)])
+        }
+        DesignFixedChamferParameters::Unnamed { .. } => Bevel::Unread,
     }
 }
 

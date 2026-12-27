@@ -17,6 +17,7 @@ use crate::design::selection::OccurrencePath;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{E}InstanceTarget"))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct InstanceTarget<E> {
     /// The targeted entity.
     pub entity: E,
@@ -78,5 +79,3 @@ cadmpeg_core::named_optional_field!(deserialize_state, StateRef, "state");
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

@@ -4,14 +4,14 @@
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
 use super::fast_nurbs::LocalSpanPatch;
-use super::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use super::foot::{definitely_farther, surface_foot, FootAxis, FootJet, FootSearch};
 use super::pole_hull_bounds::{CoarseHullState, COARSE_AXIS, COARSE_NODES};
 use super::surface_local::{
     nurbs_surface_first_order_with_patch, nurbs_surface_point_only_with_hint,
 };
 use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure, SurfacePartials};
 use crate::geometry::nurbs::NurbsSurface;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::math::{Point2, Point3};
 use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::topology::ParameterInterval;
@@ -80,7 +80,7 @@ fn nurbs_surface_foot(
     patch: &mut Option<LocalSpanPatch>,
     search: &FootSearch<2>,
 ) -> Result<Option<FootWithPartials>, EvaluationRefusal> {
-    let foot = surface_foot(search, point, start.coordinates(), |[u, v]| {
+    let foot = surface_foot(search, point, start.coordinates(), |[u, v], _| {
         let at = FinitePoint2::from_coordinates(u, v);
         value_or_refusal(nurbs_surface_partials_with_patch(
             admission, surface, at, span_hint, patch,
@@ -399,27 +399,6 @@ pub(super) fn nurbs_surface_parameter_and_partials_near_point_cached(
     .or_else(EvaluationRefusal::absent)
 }
 
-/// Returns `true` only when `a.distance(b) > threshold` strictly in IEEE-754
-/// arithmetic, avoiding `portable_hypot` on clearly rejected candidates.
-#[inline]
-fn definitely_farther(a: Point3, b: Point3, threshold: f64) -> bool {
-    let dx = (a.x - b.x).abs();
-    let dy = (a.y - b.y).abs();
-    let dz = (a.z - b.z).abs();
-    let max_d = dx.max(dy).max(dz);
-    if max_d > threshold {
-        return true;
-    }
-    if (1.0e-120..=1.0e120).contains(&threshold) {
-        let sq = dx * dx + dy * dy + dz * dz;
-        let bound = threshold * threshold * (1.0 + 32.0 * f64::EPSILON);
-        if sq > bound {
-            return true;
-        }
-    }
-    false
-}
-
 const KEPT_SURFACE_POLES: usize = 1 << 12;
 const KEPT_POLES: usize = 1 << 16;
 
@@ -538,62 +517,4 @@ fn nurbs_surface_partials_with_patch(
         nurbs_surface_first_order_with_patch(&scratch, surface, at.u, at.v, span_hint, Some(patch))
             .and_then(super::SurfaceFirstOrder::partials);
     scratch.settle(result)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn definitely_farther_never_false_positives() {
-        let origin = Point3::new(0.0, 0.0, 0.0);
-        let scales = [
-            0.0,
-            f64::MIN_POSITIVE * 0.25,
-            1.0e-120,
-            1.0e-10,
-            1.0,
-            1.0e120,
-            1.0e200,
-        ];
-        for scale in scales {
-            for (dx, dy, dz) in [
-                (scale, 0.0, 0.0),
-                (scale, scale, 0.0),
-                (scale, scale, scale),
-                (0.5 * scale, 0.8 * scale, 0.9 * scale),
-                (
-                    scale * 0.577_350_269_189_625_8,
-                    scale * 0.577_350_269_189_625_8,
-                    scale * 0.577_350_269_189_625_8,
-                ),
-            ] {
-                let candidate = Point3::new(dx, dy, dz);
-                let dist = candidate.distance(origin);
-                if dist.is_finite() {
-                    for threshold in [
-                        dist.next_down().next_down(),
-                        dist.next_down(),
-                        dist,
-                        dist.next_up(),
-                        dist.next_up().next_up(),
-                    ] {
-                        if threshold >= 0.0 && definitely_farther(candidate, origin, threshold) {
-                            assert!(
-                                dist > threshold,
-                                "false positive at scale={scale} dist={dist:e} threshold={threshold:e}"
-                            );
-                        }
-                    }
-                }
-                for special in [f64::INFINITY, f64::NAN] {
-                    assert!(!definitely_farther(candidate, origin, special));
-                }
-            }
-        }
-        let overflow = Point3::new(1.0e308, 1.0e308, 1.0e308);
-        assert!(definitely_farther(overflow, origin, 1.0e300));
-        assert!(!definitely_farther(overflow, origin, f64::INFINITY));
-        assert!(!definitely_farther(overflow, origin, f64::NAN));
-    }
 }
