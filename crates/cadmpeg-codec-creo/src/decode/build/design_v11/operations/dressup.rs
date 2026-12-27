@@ -39,15 +39,13 @@ pub(super) fn round(
                     .unwrap_or_else(selections::unread),
                 section: FilletSection {
                     size,
-                    profile: None,
-                    weight: None,
+                    ..FilletSection::new()
                 },
                 spine: None,
                 hold: [None, None],
             }],
-            controls: BlendControls::default(),
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Fillet::new(BlendControls::default())
         })),
     }
 }
@@ -65,16 +63,14 @@ pub(super) fn chamfer(
         partial: size.is_none(),
         operation: FeatureOperation::Chamfer(Box::new(Chamfer {
             sets: vec![ChamferSet {
-                edges: selections::edges(&value.edges, holder, stated)
-                    .unwrap_or_else(selections::unread),
                 size,
-                reference: None,
-                flip: None,
-                measure: None,
+                ..ChamferSet::new(
+                    selections::edges(&value.edges, holder, stated)
+                        .unwrap_or_else(selections::unread),
+                )
             }],
-            controls: BlendControls::default(),
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Chamfer::new(BlendControls::default())
         })),
     }
 }
@@ -144,29 +140,24 @@ pub(super) fn hole(
     Ok(Projected {
         partial: true,
         operation: FeatureOperation::Hole(Box::new(Hole {
-            positions: HolePositions::Placed(positions),
             start: value
                 .entry
                 .as_ref()
                 .and_then(|entry| selections::faces(entry, holder, stated)),
             direction: hole_direction(&value.placements)
                 .map(|direction| selections::unread_construction(Some(direction))),
-            shape: HoleShape::Bore(Bore {
-                diameter: value.diameter.map(Dimension::Literal),
-                head: head(value.form),
-                taper: None,
-                bottom: bottom(value),
-                near_chamfer: None,
-                neck_chamfer: None,
-                far_chamfer: None,
-            }),
             extent: value.depth.and_then(swept::amount).map(Limit::Amount),
-            standard: None,
-            thread: None,
             targets: Some(Targets::unread(Anchor::Input)),
-            series: Vec::new(),
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Hole::new(
+                HolePositions::Placed(positions),
+                HoleShape::Bore(Bore {
+                    diameter: value.diameter.map(Dimension::Literal),
+                    head: head(value.form),
+                    bottom: bottom(value),
+                    ..Bore::new()
+                }),
+            )
         })),
     })
 }
@@ -194,15 +185,11 @@ pub(super) fn draft(
         operation: FeatureOperation::Draft(Box::new(Draft {
             sets: vec![DraftSet {
                 faces: Some(selections::unread()),
-                fixed: None,
-                angle: None,
+                ..DraftSet::new()
             }],
-            pull: None,
             neutral: Some(Construction::new(vec![input], None)),
-            parting: None,
-            steps: None,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Draft::new()
         })),
     }
 }
@@ -216,8 +203,6 @@ pub(super) fn thicken(
     Projected {
         partial: true,
         operation: FeatureOperation::Thicken(Box::new(Thicken {
-            faces: selections::faces(&value.faces, holder, stated)
-                .unwrap_or_else(selections::unread),
             thickness: value.offset.map(|(offset, side)| Thickness::OneSide {
                 value: Some(Dimension::Literal(offset)),
                 side: Some(match side {
@@ -225,10 +210,10 @@ pub(super) fn thicken(
                     ThickenSide::Reverse => WallSide::Inside,
                 }),
             }),
-            join: None,
-            boolean: None,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Thicken::new(
+                selections::faces(&value.faces, holder, stated).unwrap_or_else(selections::unread),
+            )
         })),
     }
 }
@@ -249,17 +234,14 @@ pub(super) fn shell(
             || side.is_none(),
         operation: FeatureOperation::Shell(Box::new(
             cadmpeg_ir::design::ops::dressup::ShellFeature {
-                bodies: None,
-                removed: selection.unwrap_or_else(selections::unread),
                 thickness: (thickness.is_some() || side.is_some()).then(|| Thickness::OneSide {
                     value: thickness.map(Dimension::Literal),
                     side,
                 }),
-                faces: Vec::new(),
-                join: None,
-                face_meeting: None,
                 native_options,
-                source_settings: NativeOptions::new(),
+                ..cadmpeg_ir::design::ops::dressup::ShellFeature::new(
+                    selection.unwrap_or_else(selections::unread),
+                )
             },
         )),
     }
