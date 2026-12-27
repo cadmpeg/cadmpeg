@@ -525,7 +525,6 @@ fn support_deviation_and_endpoint_memo_invalidation() {
                         cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                             surface: sides[0].surface.clone(),
                             pcurve: Some(pcurve),
-                            ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()
                         },
                         sides[1].clone(),
                     ],
@@ -577,7 +576,6 @@ fn support_deviation_and_endpoint_memo_invalidation() {
                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                         surface: sides[0].surface.clone(),
                         pcurve: Some(pcurve2),
-                        ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()
                     },
                     sides[1].clone(),
                 ],

@@ -60,9 +60,9 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Projecte
     let coedge = CoedgeId::mint("test:audit:coedge#1").unwrap();
     let edge = EdgeId::mint("test:audit:edge#1").unwrap();
     let vertex = VertexId::mint("test:audit:vertex#1").unwrap();
-    out.surfaces.push(Surface::new(
-        surface.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    out.surfaces.push(Surface {
+        id: surface.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(
                 Point3::new(0., 0., 0.),
                 Vector3::new(0., 0., 1.),
@@ -71,40 +71,47 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Projecte
             )
             .unwrap(),
         )),
-    ));
-    out.curves.push(Curve::new(
-        curve.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        source_object: None,
+    });
+    out.curves.push(Curve {
+        parameter_range: None,
+        id: curve.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(center, axis, reference, 1.).unwrap(),
         )),
-    ));
-    out.faces.push(Face::new(
-        face.clone(),
-        ShellId::mint("test:audit:shell#1").unwrap(),
+        source_object: None,
+    });
+    out.faces.push(Face {
+        id: face.clone(),
+        shell: ShellId::mint("test:audit:shell#1").unwrap(),
         surface,
-        Sense::Forward,
-        FaceLoops::Unspecified {
+        sense: Sense::Forward,
+        loops: FaceLoops::Unspecified {
             loops: vec![owner_loop.clone()],
         },
-    ));
+        name: None,
+        color: None,
+        tolerance: None,
+    });
     out.loops.push(Loop {
         id: owner_loop.clone(),
         face,
         boundary: LoopBoundary::Ring(LoopRing::single(coedge.clone())),
     });
-    out.coedges.push(Coedge::new(
-        coedge.clone(),
+    out.coedges.push(Coedge {
+        id: coedge.clone(),
         owner_loop,
-        edge.clone(),
-        coedge,
-        Sense::Forward,
-    ));
+        edge: edge.clone(),
+        radial_next: coedge,
+        sense: Sense::Forward,
+        pcurves: vec![],
+        use_curve: None,
+    });
     out.edges.push(Edge {
+        id: edge,
+        carrier: EdgeCarrier::new(Some(curve), Some([0., std::f64::consts::TAU])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        ..Edge::new(
-            edge,
-            EdgeCarrier::new(Some(curve), Some([0., std::f64::consts::TAU])).unwrap(),
-        )
+        tolerance: None,
     });
     out
 }

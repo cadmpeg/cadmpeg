@@ -37,9 +37,10 @@ fn torus_loop() -> ProjectedBrep {
         PcurveId::mint(key("pcurve", "2")).unwrap(),
     ];
     let mut brep = ProjectedBrep::default();
-    brep.surfaces.push(Surface::new(
-        surface.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+    brep.surfaces.push(Surface {
+        id: surface.clone(),
+        source_object: None,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
             TorusSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -49,14 +50,17 @@ fn torus_loop() -> ProjectedBrep {
             )
             .unwrap(),
         )),
-    ));
-    brep.faces.push(Face::new(
-        face.clone(),
-        ShellId::mint(key("shell", "torus")).unwrap(),
+    });
+    brep.faces.push(Face {
+        id: face.clone(),
+        shell: ShellId::mint(key("shell", "torus")).unwrap(),
         surface,
-        Sense::Forward,
-        FaceLoops::unspecified(vec![lp.clone()]),
-    ));
+        sense: Sense::Forward,
+        loops: FaceLoops::unspecified(vec![lp.clone()]),
+        name: None,
+        color: None,
+        tolerance: None,
+    });
     brep.loops.push(Loop {
         id: lp.clone(),
         face,
@@ -64,26 +68,31 @@ fn torus_loop() -> ProjectedBrep {
     });
     let ranges = [None, None, Some([2.4, 2.6])];
     for index in 0..3 {
-        brep.edges.push(Edge::new(
-            edges[index].clone(),
-            EdgeCarrier::new(
+        brep.edges.push(Edge {
+            id: edges[index].clone(),
+            carrier: EdgeCarrier::new(
                 Some(CurveId::mint(key("curve", &index.to_string())).unwrap()),
                 ranges[index],
             )
             .unwrap(),
-        ));
+            ends: None,
+            tolerance: None,
+        });
         brep.coedges.push(Coedge {
+            id: coedges[index].clone(),
+            owner_loop: lp.clone(),
+            edge: edges[index].clone(),
+            radial_next: coedges[index].clone(),
+            sense: Sense::Forward,
             pcurves: (index > 0)
-                .then(|| PcurveUse::new(pcurves[index - 1].clone()))
+                .then(|| PcurveUse {
+                    pcurve: pcurves[index - 1].clone(),
+                    isoparametric: None,
+                    parameter_range: None,
+                })
                 .into_iter()
                 .collect(),
-            ..Coedge::new(
-                coedges[index].clone(),
-                lp.clone(),
-                edges[index].clone(),
-                coedges[index].clone(),
-                Sense::Forward,
-            )
+            use_curve: None,
         });
     }
     let nurbs = PcurveNurbs::new(

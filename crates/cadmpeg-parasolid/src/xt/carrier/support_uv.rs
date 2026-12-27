@@ -5017,9 +5017,11 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         if let Some(&coedge_index) = coedge_indices.get(&coedge_id) {
             let coedge = &mut ir.geometry.coedges[coedge_index];
             if coedge.pcurves.is_empty() {
-                coedge
-                    .pcurves
-                    .push(cadmpeg_ir::topology::PcurveUse::new(pcurve_id));
+                coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
+                    pcurve: pcurve_id,
+                    isoparametric: None,
+                    parameter_range: None,
+                });
             }
         }
     }
@@ -5427,8 +5429,8 @@ fn completed_pcurve_departure(
             _ => None,
         };
         Ok::<_, ResourceLimit>(Some(FootJet {
+            point,
             partials: tangent.map(|tangent| [tangent]),
-            ..FootJet::new(point)
         }))
     };
     let search = FootSearch {

@@ -71,9 +71,9 @@ fn blend_grid_samples_a_wide_finite_spine_domain() {
             (first.clone(), Vector3::new(1.0, 0.0, 0.0)),
             (second.clone(), Vector3::new(0.0, 1.0, 0.0)),
         ] {
-            ir.geometry.surfaces.push(Surface::new(
+            ir.geometry.surfaces.push(Surface {
                 id,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         normal,
@@ -81,13 +81,15 @@ fn blend_grid_samples_a_wide_finite_spine_domain() {
                     )
                     .expect("finite support plane"),
                 )),
-            ));
+                source_object: None,
+            });
         }
         let spine =
             CurveId::mint("test:model:entity#nx:test:wide-blend-spine").expect("identity grammar");
-        ir.geometry.curves.push(Curve::new(
-            spine.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: spine.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
@@ -97,19 +99,21 @@ fn blend_grid_samples_a_wide_finite_spine_domain() {
                 )
                 .expect("finite wide spine"),
             )),
-        ));
+            source_object: None,
+        });
         let surface = SurfaceId::mint("test:model:entity#nx:test:wide-blend-surface")
             .expect("identity grammar");
         let construction =
             ProceduralSurfaceId::mint("test:model:entity#nx:test:wide-blend-construction")
                 .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface::new(
-            surface.clone(),
-            SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface {
+            id: surface.clone(),
+            geometry: SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-        ));
+            source_object: None,
+        });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
             ProceduralSurfaceDefinition::Blend(
@@ -164,9 +168,9 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
         let second = SurfaceId::mint("test:model:entity#synthetic:second-intersection-plane")
             .expect("identity grammar");
         ir.geometry.surfaces.extend([
-            Surface::new(
-                first.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface {
+                id: first.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(1.0, 0.0, 0.0),
@@ -174,10 +178,11 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
                     )
                     .unwrap(),
                 )),
-            ),
-            Surface::new(
-                second.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                source_object: None,
+            },
+            Surface {
+                id: second.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 1.0, 0.0),
@@ -185,7 +190,8 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
                     )
                     .unwrap(),
                 )),
-            ),
+                source_object: None,
+            },
         ]);
         let chart = vec![
             Point3::new(1.0e-4, -2.0e-4, 0.0),
@@ -248,9 +254,9 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
             SurfaceId::mint("test:model:entity#synthetic:intersection-section-plane")
                 .expect("identity grammar");
         ir.geometry.surfaces.extend([
-            Surface::new(
-                cylinder.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            Surface {
+                id: cylinder.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                     cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -259,10 +265,11 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
                     )
                     .unwrap(),
                 )),
-            ),
-            Surface::new(
-                section_plane.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                source_object: None,
+            },
+            Surface {
+                id: section_plane.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -270,7 +277,8 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
                     )
                     .unwrap(),
                 )),
-            ),
+                source_object: None,
+            },
         ]);
         let circular_chart = [0.0_f64, 0.3, 0.8]
             .map(|angle| Point3::new(2.0 * angle.cos(), 2.0 * angle.sin(), 1.0e-5));
@@ -309,9 +317,9 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
         let tangent_plane =
             SurfaceId::mint("test:model:entity#synthetic:tangent-plane").expect("identity grammar");
         ir.geometry.surfaces.extend([
-            Surface::new(
-                tangent_cylinder.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            Surface {
+                id: tangent_cylinder.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                     cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                         Point3::new(0.0, 0.0, 1.0),
                         Vector3::new(0.0, 1.0, 0.0),
@@ -320,10 +328,11 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
                     )
                     .unwrap(),
                 )),
-            ),
-            Surface::new(
-                tangent_plane.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                source_object: None,
+            },
+            Surface {
+                id: tangent_plane.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -331,7 +340,8 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
                     )
                     .unwrap(),
                 )),
-            ),
+                source_object: None,
+            },
         ]);
         let tangent_chart = [0.0, 1.0, 3.0, 6.0].map(|y| Point3::new(0.0, y, 0.0));
         let tangent_lanes = continue_surface_intersection_parameters(
@@ -376,13 +386,16 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
             true,
         );
         ir.geometry.surfaces.extend([
-            Surface::new(
-                periodic_nurbs.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(periodic_geometry.clone())),
-            ),
-            Surface::new(
-                nurbs_section.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface {
+                id: periodic_nurbs.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                    periodic_geometry.clone(),
+                )),
+                source_object: None,
+            },
+            Surface {
+                id: nurbs_section.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.5),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -390,7 +403,8 @@ fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
                     )
                     .unwrap(),
                 )),
-            ),
+                source_object: None,
+            },
         ]);
         let nurbs_chart = [3.8, 3.9, 4.1, 4.2].map(|u| {
             cadmpeg_ir::eval::decode::nurbs_surface_point(
@@ -429,9 +443,9 @@ fn surface_intersection_jacobian_is_stable_at_large_model_coordinates() {
             .expect("identity grammar");
         let origin = Point3::new(1.0e16, 1.0e16, 0.0);
         ir.geometry.surfaces.extend([
-            Surface::new(
-                horizontal.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface {
+                id: horizontal.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         origin,
                         Vector3::new(0.0, 0.0, 1.0),
@@ -439,10 +453,11 @@ fn surface_intersection_jacobian_is_stable_at_large_model_coordinates() {
                     )
                     .unwrap(),
                 )),
-            ),
-            Surface::new(
-                vertical.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                source_object: None,
+            },
+            Surface {
+                id: vertical.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         origin,
                         Vector3::new(0.0, 1.0, 0.0),
@@ -450,7 +465,8 @@ fn surface_intersection_jacobian_is_stable_at_large_model_coordinates() {
                     )
                     .unwrap(),
                 )),
-            ),
+                source_object: None,
+            },
         ]);
         let chart =
             [0.0, 4.0, 8.0].map(|distance| Point3::new(origin.x + distance, origin.y, origin.z));
@@ -594,9 +610,10 @@ fn nurbs_curve_closest_parameter_does_not_trust_a_remote_seed() {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let curve =
             CurveId::mint("test:model:entity#synthetic:piecewise-spine").expect("identity grammar");
-        ir.geometry.curves.push(Curve::new(
-            curve.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: curve.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 0.5, 1.0, 1.0],
@@ -610,7 +627,8 @@ fn nurbs_curve_closest_parameter_does_not_trust_a_remote_seed() {
                 )
                 .unwrap(),
             )),
-        ));
+            source_object: None,
+        });
 
         let actual = closest_spine_parameter(
             geometry_ctx,
@@ -791,19 +809,18 @@ fn blend_contact_matches_separate_analytic_offset_carriers() {
         SurfaceId::mint("test:model:entity#synthetic:support-cylinder").expect("identity grammar");
     let offset =
         SurfaceId::mint("test:model:entity#synthetic:offset-cylinder").expect("identity grammar");
-    let cylinder = |id, radius| {
-        Surface::new(
-            id,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(-46.75, 0.0, -112.06),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, -1.0),
-                    radius,
-                )
-                .unwrap(),
-            )),
-        )
+    let cylinder = |id, radius| Surface {
+        id,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(-46.75, 0.0, -112.06),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, -1.0),
+                radius,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
     };
     ir.geometry.surfaces.extend([
         cylinder(support.clone(), 294.0),
@@ -838,18 +855,17 @@ fn blend_contact_matches_separate_analytic_offset_carriers() {
         SurfaceId::mint("test:model:entity#synthetic:support-plane").expect("identity grammar");
     let offset_plane =
         SurfaceId::mint("test:model:entity#synthetic:offset-plane").expect("identity grammar");
-    let plane = |id, origin| {
-        Surface::new(
-            id,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    origin,
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            )),
-        )
+    let plane = |id, origin| Surface {
+        id,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                origin,
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
     };
     ir.geometry.surfaces.extend([
         plane(support_plane.clone(), Point3::new(10.0, 20.0, 30.0)),
@@ -883,23 +899,19 @@ fn torus_offset_distance_follows_the_oriented_normal() {
 
     let support = SurfaceId::mint("test:model:entity#synthetic:support-torus").unwrap();
     let offset = SurfaceId::mint("test:model:entity#synthetic:offset-torus").unwrap();
-    let torus = |id: &SurfaceId, radius, reversed| {
-        Surface::new(
-            id.clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                TorusSurface::with_parameter_frame_reversed(
-                    FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-                    OrthonormalFrame3::new(
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
+    let torus = |id: &SurfaceId, radius, reversed| Surface {
+        id: id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::with_parameter_frame_reversed(
+                FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+                OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0))
                     .unwrap(),
-                    PositiveLength::new(20.0).unwrap(),
-                    NonZeroLength::new(radius).unwrap(),
-                    reversed,
-                ),
-            )),
-        )
+                PositiveLength::new(20.0).unwrap(),
+                NonZeroLength::new(radius).unwrap(),
+                reversed,
+            ),
+        )),
+        source_object: None,
     };
     for (radius, reversed) in [(5.0, false), (5.0, true), (-5.0, false), (-5.0, true)] {
         let source = torus(&support, radius, reversed);
@@ -911,7 +923,11 @@ fn torus_offset_distance_follows_the_oriented_normal() {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.extend([
             source,
-            Surface::new(offset.clone(), SurfaceGeometry::Solved(moved)),
+            Surface {
+                id: offset.clone(),
+                geometry: SurfaceGeometry::Solved(moved),
+                source_object: None,
+            },
         ]);
         assert_eq!(
             constant_surface_offset_between(&ir, &support, &offset, 0),
@@ -939,14 +955,12 @@ fn blend_contact_matches_concentric_blend_carriers() {
         SurfaceId::mint("test:model:entity#synthetic:first-offset").expect("identity grammar");
     let second_offset =
         SurfaceId::mint("test:model:entity#synthetic:second-offset").expect("identity grammar");
-    let plane = |id, origin, normal, u_axis| {
-        Surface::new(
-            id,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, normal, u_axis)
-                    .unwrap(),
-            )),
-        )
+    let plane = |id, origin, normal, u_axis| Surface {
+        id,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, normal, u_axis).unwrap(),
+        )),
+        source_object: None,
     };
     ir.geometry.surfaces.extend([
         plane(
@@ -987,13 +1001,14 @@ fn blend_contact_matches_concentric_blend_carriers() {
     ] {
         let construction =
             ProceduralSurfaceId::mint(format!("{surface}:construction")).expect("identity grammar");
-        ir.geometry.surfaces.push(Surface::new(
-            surface.clone(),
-            SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface {
+            id: surface.clone(),
+            geometry: SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-        ));
+            source_object: None,
+        });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
             ProceduralSurfaceDefinition::Blend(
@@ -1088,18 +1103,17 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
         let blend_construction =
             ProceduralSurfaceId::mint("test:model:entity#synthetic:reverse-contact-blend-record")
                 .expect("identity grammar");
-        let plane = |id, origin, normal| {
-            Surface::new(
-                id,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        origin,
-                        normal,
-                        Vector3::new(0.0, 0.0, 1.0),
-                    )
-                    .unwrap(),
-                )),
-            )
+        let plane = |id, origin, normal| Surface {
+            id,
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    origin,
+                    normal,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+            source_object: None,
         };
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.extend([
@@ -1118,13 +1132,14 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
             ),
-            Surface::new(
-                blend.clone(),
-                SurfaceGeometry::Procedural {
+            Surface {
+                id: blend.clone(),
+                geometry: SurfaceGeometry::Procedural {
                     construction: blend_construction.clone(),
                     cache: None,
                 },
-            ),
+                source_object: None,
+            },
         ]);
         let _attached = ir.geometry.add_procedural_surface(
             &support_offset,
@@ -1162,16 +1177,18 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
             ),
             None,
         ));
-        ir.geometry.curves.push(Curve::new(
-            spine.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: spine.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
                 )
                 .unwrap(),
             )),
-        ));
+            source_object: None,
+        });
         let contact_pcurve = test_pcurve(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
@@ -1188,12 +1205,10 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
                             IntcurveSupportSide {
                                 surface: Some(support_offset),
                                 pcurve: Some(contact_pcurve.clone().into()),
-                                ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
                                 surface: Some(other),
                                 pcurve: Some(contact_pcurve.into()),
-                                ..IntcurveSupportSide::new()
                             },
                         ],
                         [0.0, 1.0],
@@ -1273,9 +1288,12 @@ fn closest_spine_parameter_inverts_periodic_analytic_curves() {
         .unwrap()
         .get();
         point.y += 3.0;
-        ir.geometry
-            .curves
-            .push(Curve::new(ellipse.clone(), geometry));
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: ellipse.clone(),
+            geometry,
+            source_object: None,
+        });
 
         let first = closest_spine_parameter(geometry_ctx, &ir, &ellipse, point, None).unwrap();
         let continued = closest_spine_parameter(
@@ -1330,12 +1348,11 @@ fn a_seed_beside_the_wrong_leg_of_a_contact_pcurve_still_reaches_the_boundary() 
         .unwrap(),
     ));
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry
-        .surfaces
-        .push(cadmpeg_ir::geometry::Surface::new(
-            support.clone(),
-            plane.clone(),
-        ));
+    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+        id: support.clone(),
+        geometry: plane.clone(),
+        source_object: None,
+    });
     let legs = test_pcurve(
         1,
         vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
