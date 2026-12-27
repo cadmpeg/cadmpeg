@@ -447,7 +447,6 @@ pub(crate) fn decode_xt_stream(
         .iter()
         .chain(&facts.native)
         .chain(&facts.transfer)
-        .filter(|fact| fact.states_loss())
     {
         losses.push(VwxLossCode::SolidBodyPartial.note(format!("{label}: {fact}")));
     }
