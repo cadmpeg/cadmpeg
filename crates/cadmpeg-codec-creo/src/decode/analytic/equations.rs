@@ -261,15 +261,25 @@ impl CarrierEquation {
         }
         let form = self.revolved_form()?;
         let radius = match form.profile {
-            RevolvedProfile::Ruled { radius, .. } => {
+            RevolvedProfile::Ruled { radius, slope, .. } => {
                 let height = point.vector_from(form.origin).dot(form.z);
-                form.radius_at(height).abs().max(radius)
+                let radius = form.radius_at(height).abs().max(radius);
+                if slope == 0.0 {
+                    radius
+                } else {
+                    let extent = point.x.abs().max(point.y.abs()).max(point.z.abs());
+                    radius.max(CONE_APEX_RADIUS_SHARE * extent)
+                }
             }
             RevolvedProfile::Circular { offset, radius } => radius.max(offset),
         };
         Some((form.signed_distance(point)?, Some(radius)))
     }
 }
+
+/// The share of its coordinates that a point at the apex of a cone has for a radius, so that a
+/// tolerance on the radius leaves room for the rounding of the point.
+const CONE_APEX_RADIUS_SHARE: f64 = 1.0e-2;
 
 #[derive(Clone, Copy)]
 struct QuadricEquation {
