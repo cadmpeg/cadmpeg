@@ -350,7 +350,7 @@ fn name_stored(
         }
     }
     for state in current {
-        if let Position::After(Member::Feature(feature)) = &state.at {
+        if let Some(feature) = state.at.feature() {
             if let Some(bodies) = named.get_mut(feature) {
                 bodies.retain(|body| state.bodies.contains(body));
             }
@@ -1195,13 +1195,7 @@ mod tests {
     }
 
     fn entity_of_position(at: &Position) -> u32 {
-        match at {
-            Position::After(Member::Feature(feature)) => entity_of(feature.as_str()),
-            Position::After(Member::Container(container)) | Position::Start(container) => {
-                entity_of(container.as_str())
-            }
-        }
-        .expect("an entity")
+        entity_of(at.id()).expect("an entity")
     }
 
     fn stored_part(listed: &[(u32, &str)]) -> CadIr {
