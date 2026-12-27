@@ -401,19 +401,53 @@ assembly. The practice's Part 28 XML EER scope exclusion also means that an
 ordinary BO-Model `uid`/`uidRef` reference is not an EER.
 
 CADIR decision: the STEP codec classifies and decodes a BO-Model or Domain
-Model XML document independently by its published namespace. It reads
+Model XML document independently by its published namespace, recording
+`xml_schema_model` (`bo_model` or `domain_model`), `xml_schema_version`
+(`10303-3001-ed-1`, `10303-3001-ed-2`, `10303-4442-ed-1`, `10303-4442-ed-3`,
+`10303-4442-ed-4`, or `10303-4442-ed-5`), and `xml_root_namespace` separately
+from any AP edition. It reads
 `Uos/Header` metadata, `Part`/`PartVersion`/`PartView` definitions,
 `NextAssemblyOccurrenceUsage` and `PromissoryUsage` assembly edges,
 `CartesianTransformation` and `AxisPlacement` placement transforms scaled by
 `ExchangeContext.DefaultUnit`, and external file links from
 `ExternalGeometricModel`, `DigitalFile`, `FileLocations`, and
-`DocumentAssignment`. It does not discover a same-stem XML file, read linked
-external files, or infer an association from `FILE_NAME`, filename suffix, XML
-prefix, `Uos`, XML `uid`, XML `Id`, text value, or serialization order. It does
-not compose an XML graph with a Part 21 graph and does not let XML values
-override Part 21 values. A caller that composes separate documents must provide
-the explicit resource binding, the declared XML schema edition, an identity map
-for the domain fields it chooses to connect, and a conflict policy.
+`DocumentAssignment`. When the XML arrives in a ZIP package (`.stpxZ` or
+`.stpA`), external Part 21 references are resolved strictly from supplied
+archive members relative to the root XML member's directory, rejecting URI
+schemes, absolute paths, NUL bytes, queries/fragments, directory escapes
+(including backslash and percent-encoded traversal), and self-references. Each
+referenced Part 21 member is opened under the session archive limits, decoded
+once with a distinct identity scope, and attached to its referencing
+`ProductDefinition` as `Storage::File { document, source: Some(...) }` without
+duplicating bodies. Host filesystem paths are never read. Missing, unsafe,
+non-Part-21, or standalone unresolved external references keep the assembly
+structure (`Storage::External`) and report `step/container.reference-unresolved`
+naming the unresolved resource. For AP242 Domain Model XML semantic PMI
+(ISO/TS 10303-4442, separate from Part 21 AP242 edition 4), the reader also
+decodes `DiameterSize` (nominal and plus/minus or range limits scaled to
+millimetres, with optional dimension modifiers), `Datum` / `DatumFeature`
+(retaining datum letter identifications), `DatumSystem` / `DatumReferenceFrame`
+(preserving exact primary/secondary/tertiary datum precedence order and datum
+modifiers, both referenced and inline), and `PositionTolerance` (zone magnitude
+scaled to millimetres, cylindrical/spherical zone form, datum-system reference,
+and tolerance modifiers). Cross-file PMI targets expressed through
+`ShapeElement`, `DatumFeature`, `ExternalElementReference`, or
+`ExternalGeometricModel` resolve against already-opened linked Part 21 archive
+members by Part 21 entity label (`#id`), `ANCHOR` name, or unique face name
+into the member's rescoped `FaceId` or `SurfaceId` (or `ProductDefinitionId`
+for part-level references). Unresolved, missing, unsafe, or ambiguous
+cross-file targets remain `PmiTarget::External` or `PmiTarget::Unresolved` and
+report `step/container.reference-unresolved` without guessing a face;
+unrecognized tolerance or size subtypes report
+`step/decode.opaque-record-preserved`, malformed or negative magnitudes report
+`step/pmi.tolerance-magnitude-unread`, unresolved datum systems report
+`step/pmi.datum-system-unresolved`, and unresolved unit references report
+`step/pmi.length-unit-unresolved`. The codec does not discover a same-stem XML
+file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
+`Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
+composes separate documents outside a package must provide the explicit
+resource binding, the declared XML schema edition, an identity map for the
+domain fields it chooses to connect, and a conflict policy.
 
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:
@@ -464,6 +498,31 @@ the archive has:
 An index that names several files, and an archive with several Part 21 members
 and neither of the first two roots, are refused with the names of those files.
 An archive with no root is not a STEP package. An encrypted root is refused.
+
+Callers that need to inspect or choose among declared roots use
+`StepCodec::list_archive_roots`, `StepCodec::inspect_root`, and
+`StepCodec::decode_root`. `list_archive_roots` returns an `ArchiveRoots` value
+whose `source` identifies whether the source is a single stream, an Annex A.4
+archive (`ISO-10303.p21`), a `stpa.ini` index, or a scanned archive. For ZIP
+archives, it reads only the archive directory, `stpa.ini` when present, and
+bounded leading prefixes of the declared roots under `InspectOptions::limits`,
+classifying each member as Part 21, AP242 BO-Model XML, AP242 Domain Model XML,
+recognized-but-unsupported Part 28 XML or Part 26 HDF5, unrecognized, missing,
+or unreadable. Repeated root names in `stpa.ini` are separated into
+`ArchiveRoots::duplicates`.
+
+Without a selected root, `inspect` and `decode` keep the ambiguity refusal for
+multi-root archives (`NotImplemented`), while refusing repeated names in
+`stpa.ini` as malformed and missing sole roots as malformed. With a selected
+root name, `inspect_root` and `decode_root` enforce the same archive safety
+and resource limits, resolve relative `REFERENCE` and `ANCHOR` URIs from the
+selected root's directory, keep unselected roots out of the selected product
+tree, and report each excluded declared root with `step/container.root-excluded`
+(naming both the excluded and selected roots). Requesting an unsafe path, a
+name not declared as a root, a declared root absent from the archive, or a root
+from an archive whose `stpa.ini` repeats names returns `Malformed`; requesting
+a recognized but unsupported encoding returns `UnsupportedDialect`; calling
+`inspect_root` or `decode_root` on a bare or GZIP stream returns `WrongFormat`.
 
 A Part 21 ZIP container uses PKZIP 2.04g compression. It admits stored and
 Deflate entries. PKZIP 2.04g excludes encryption, Unicode filename support,
@@ -861,6 +920,16 @@ The writer's supported schema identifiers are:
 | `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 3 1 4 }`                                    | AP242 edition 2      |
 | `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }`                                    | AP242 edition 3      |
 
+The reader also recognizes the AP242 edition 4 identifier
+`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }` as
+the read-only dialect row `step:ap242-e4`. No write target exists for edition 4
+yet. The reader uses the shared Part 21 grammar and AP242 entity vocabulary;
+entities introduced in edition 4 (such as tessellated B-rep shells, hybrid
+B-rep representations, UUID attributes, and edition-4 PMI entities) are not yet
+decoded and remain named opaque records reported with
+`decode.opaque-record-preserved`. The nearest-strategy fallback for
+`step:unknown` remains AP242 edition 3.
+
 `AUTOMOTIVE_DESIGN_CC2` is the schema name of the AP214 committee draft. Its
 schema identity is AP214, with or without an object identifier. The object
 identifier of the committee draft is `{ 1 2 10303 214 -1 1 5 4 }`. The fifth
@@ -876,9 +945,10 @@ edition between the Edition 1 module (`442 1`) and the Edition 2 module
 (`442 3`).
 
 For the CADIR AP242 edition report, the first identifier must have the exact
-long-form name and one of the exact numeric object identifiers in the table, or
-the ISO/TS 10303-442:2018 identifier `{ 1 0 10303 442 2 1 4 }`, which reports
-Edition 2. An AP242 identifier with no object identifier, an ASN.1 named object
+long-form name and one of the exact numeric object identifiers in the table,
+the edition 4 identifier `{ 1 0 10303 442 7 1 4 }`, or the ISO/TS
+10303-442:2018 identifier `{ 1 0 10303 442 2 1 4 }`, which reports Edition 2.
+An AP242 identifier with no object identifier, an ASN.1 named object
 identifier, or another numeric object identifier reports an unspecified
 edition. ASCII case differences compare equal. Later identifiers do not
 override the first identifier's report.
@@ -4216,7 +4286,31 @@ system or the property of a note is a semantic link of the presentation of each 
 a `DATUM_FEATURE` is a link to the datum it establishes, and one with another
 shape aspect or with a product is a set of targets of it. An association with a
 record that states neither leaves the members of the presentation unstated and
-remains a named opaque record. A draughting model is annotated model space and
-no sheet or view, so neither it nor a callout is a drawing record.
+remains a named opaque record. A callout is no drawing record, and a draughting
+model is one only where it states a saved view.
 Unsupported drawing graphics retain their source entity and references without
 becoming geometric carriers.
+
+### Saved views
+
+A saved view is a named view of the model that no sheet lists. It transfers as a
+drawing record of the kind view with no scale. `MODEL_GEOMETRIC_VIEW(name,
+description, item, rep)` states one: `item` is its camera and `rep` is its
+`DRAUGHTING_MODEL`. A draughting model that no such record names, and that lists a
+camera that no `CAMERA_USAGE` names, states one too. The cameras of a
+`CAMERA_USAGE` belong to the views of sheets. A complex instance states the name
+and the description in its `CHARACTERIZED_OBJECT` partial and the item and the
+representation in its `CHARACTERIZED_ITEM_WITHIN_REPRESENTATION` partial.
+
+- **Name:** The name is that of the `MODEL_GEOMETRIC_VIEW`, else that of the camera, else that of the draughting model. A name of blanks is no name. CADIR decision: the camera name `origin assumed` is made up by the writer and names no view.
+- **Camera:** The camera states the direction, the horizontal axis, the origin, the perspective and the section as it does for a view on a sheet. The origin is the model point under the centre of the view window, because no image box moves it. A camera that the `MODEL_GEOMETRIC_VIEW` names is that of the view where the draughting model lists it or lists no camera; each further listed camera that is of no other view is named in `drawing.fact-unstated`. Where the two records name different cameras, or where the view has no camera or several and none is named, the view keeps its name and what it shows, states no projection, and `drawing.fact-unstated` names the cameras. An origin or an eye distance that is not finite is absent and named in the same loss.
+- **Section:** A camera clipped by one `PLANE` states the plane. A camera clipped by several states a section with no plane, because a CADIR section holds one plane; `drawing.fact-unstated` names each clipping record.
+- **Shown shape:** A `MAPPED_ITEM` of the draughting model that maps a shape representation onto itself shows its product. One that maps it elsewhere shows the one occurrence of that product with this placement. A representation of no product shows its bodies, and so does a body, or a `STYLED_ITEM` of a body, that is an item. Where the map origin is a camera, the target is the placement. Any other item is named in `drawing.fact-unstated`.
+- **Shown annotations:** The annotations of a view are the callouts and annotation occurrences that the draughting model lists, directly or as elements of an `ANNOTATION_PLANE`. An occurrence of a callout counts as the callout. A CADIR view names an annotation only where it is a dimension. A view thus names each dimension that a listed presentation depicts. An annotation that is not the one presentation of exactly one dimension is not named, and `drawing.view-annotations-unnamed` gives the number of them, once for each view.
+- **Default view:** A `DEFAULT_MODEL_GEOMETRIC_VIEW` states the default view. A CADIR view has no member for it: the source setting `step:default_view` holds it, and `drawing.default-view-unstated` reports it.
+- **Order:** The order of instances in the exchange structure has no meaning, and no record that this reader reads states an order of saved views. The views have no order.
+- **Visibility:** `INVISIBILITY` on the draughting model sets `visible=false` on the view.
+- **Number of views:** The validation property `number of views` is compared with the number of saved views. Properties of different definitions add up. `drawing.view-count-differs` reports a difference, or two different numbers for one definition.
+
+The draughting model and the camera stay opaque where no other rule reads them,
+as the camera of a view on a sheet does.

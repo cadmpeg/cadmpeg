@@ -58,13 +58,8 @@ fn a_split_piece_pick_lies_in_the_split_targets() {
 
 fn component(context: Option<PickContext>) -> Picked {
     Picked {
-        target: PickTarget::Component,
         context,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Component)
     }
 }
 

@@ -58,16 +58,16 @@ impl ShellVolume {
 
     /// Whether the faces enclose nothing beyond the rounding of the sum, as two
     /// faces on one ring do that have no inside points.
-    #[must_use]
-    pub fn is_flat(&self) -> bool {
+    fn is_flat(&self) -> bool {
         self.six_volume.abs() <= FLAT_PART * self.six_volume_bound
     }
 
     /// The enclosed volume: positive where the rings run counterclockwise
-    /// seen from outside the shell. `None` where the sum is not finite.
+    /// seen from outside the shell. `None` where the faces enclose nothing or
+    /// the sum is not finite.
     #[must_use]
     pub fn signed(&self) -> Option<f64> {
-        self.six_volume.is_finite().then_some(self.six_volume / 6.0)
+        (self.six_volume.is_finite() && !self.is_flat()).then_some(self.six_volume / 6.0)
     }
 }
 
@@ -156,13 +156,13 @@ mod tests {
             let mut volume = ShellVolume::default();
             volume.add_face(std::slice::from_ref(&ring), None).unwrap();
             volume.add_face(&[turned(ring)], None).unwrap();
-            assert!(volume.is_flat(), "{volume:?}");
+            assert_eq!(volume.signed(), None, "{volume:?}");
         }
         let mut volume = ShellVolume::default();
         let above = |z| Some(Point3::new(0.0, 0.0, z));
         volume.add_face(&[square()], above(1.0e-3)).unwrap();
         volume.add_face(&[turned(square())], above(0.0)).unwrap();
-        assert!(!volume.is_flat());
+        assert!(volume.signed().is_some());
     }
 
     #[test]

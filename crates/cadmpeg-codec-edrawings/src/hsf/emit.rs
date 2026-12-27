@@ -950,14 +950,19 @@ pub(super) fn emit(
                         }
                     }
                     if prepared.has_textures {
+                        let tex_id = prepared
+                            .group_textures
+                            .get(usize::try_from(group_id).unwrap_or(0))
+                            .cloned()
+                            .flatten();
                         let added_pos = mesh.positions.len() - pos_start;
                         let shell_uvs = parse_shell_uvs(
                             attributes,
                             u32::try_from(added_pos).unwrap_or(0),
                             tree.grammar.version(),
                         );
-                        let mut shell_missing_uv = shell_uvs.is_none();
-                        if shell_uvs.is_some() {
+                        let mut shell_missing_uv = tex_id.is_some() && shell_uvs.is_none();
+                        if tex_id.is_some() && shell_uvs.is_some() {
                             any_uv = true;
                         }
                         for vi in 0..added_pos {
@@ -968,7 +973,9 @@ pub(super) fn emit(
                             {
                                 Some(uv) => uv,
                                 None => {
-                                    shell_missing_uv = true;
+                                    if tex_id.is_some() {
+                                        shell_missing_uv = true;
+                                    }
                                     FinitePoint2::ZERO
                                 }
                             };
@@ -977,11 +984,6 @@ pub(super) fn emit(
                         if shell_missing_uv {
                             missing_uv_shells += 1;
                         }
-                        let tex_id = prepared
-                            .group_textures
-                            .get(usize::try_from(group_id).unwrap_or(0))
-                            .cloned()
-                            .flatten();
                         tri_textures.extend(std::iter::repeat_n(tex_id, added_tris));
                     }
                 }

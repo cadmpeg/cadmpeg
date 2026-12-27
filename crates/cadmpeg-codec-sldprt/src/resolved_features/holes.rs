@@ -197,16 +197,12 @@ pub(crate) fn hole_profiles<'a>(
             interval.push((feature_index, profile));
         }
     }
-    let mut interval_claim_counts = HashMap::<&str, usize>::new();
-    for (_, profile) in &interval {
-        *interval_claim_counts
-            .entry(profile.id.as_str())
-            .or_insert(0) += 1;
-    }
+    let claimed_once =
+        cadmpeg_core::decode::unique_keys(interval.iter().map(|(_, profile)| profile.id.as_str()));
     profiles.extend(
         interval
             .iter()
-            .filter(|(_, profile)| interval_claim_counts.get(profile.id.as_str()) == Some(&1)),
+            .filter(|(_, profile)| claimed_once.contains(profile.id.as_str())),
     );
     profiles
 }
@@ -425,13 +421,12 @@ pub(crate) fn serialized_hole_profiles<'a>(
         .filter(|(_, profile, near)| *near || !near_profiles.contains(profile.id.as_str()))
         .map(|(hole, profile, _)| (*hole, *profile))
         .collect::<Vec<_>>();
-    let mut counts = HashMap::<&str, usize>::new();
-    for (_, profile) in &candidates {
-        *counts.entry(profile.id.as_str()).or_default() += 1;
-    }
+    let claimed_once = cadmpeg_core::decode::unique_keys(
+        candidates.iter().map(|(_, profile)| profile.id.as_str()),
+    );
     candidates
         .into_iter()
-        .filter(|(_, profile)| counts.get(profile.id.as_str()) == Some(&1))
+        .filter(|(_, profile)| claimed_once.contains(profile.id.as_str()))
         .collect()
 }
 

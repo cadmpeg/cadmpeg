@@ -24,8 +24,8 @@
 //!
 //! The code is the native relation taxonomy of
 //! `SketchRelationKind::from_native_code`. A flag-0 row's solved geometry
-//! satisfies its relation; what flag 1 marks is open (`sldprt-open-items.md`
-//! DI-45), so a flag-1 row is retained and never typed.
+//! satisfies its relation. A flag-1 row is a relation that the sketch does not
+//! apply (open item DI-45): it is never typed, and the design leaves it out.
 
 use crate::stored::NATIVE_TO_IR;
 use std::collections::{BTreeMap, HashMap, HashSet};

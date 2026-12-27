@@ -56,7 +56,7 @@ fn construction_count(projected: &Projected) -> usize {
         .reads
         .entities
         .iter()
-        .filter(|entity| entity.construction)
+        .filter(|entity| entity.is_construction())
         .count()
 }
 

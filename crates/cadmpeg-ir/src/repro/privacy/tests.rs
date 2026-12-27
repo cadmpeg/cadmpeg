@@ -47,6 +47,8 @@ fn a_byte_payload_that_holds_text_keeps_only_its_length() {
         framed(b"Karl's part"),
         framed(b"PART"),
         framed("Деталь".as_bytes()),
+        framed(b"\xc4\xe5\xf2\xe0\xeb\xfc"),
+        framed(b"\x8e\x95\x8e\xd4\x90\x7d\x96\xca"),
         framed(&utf16("Karl")),
         framed(&utf16("Деталь")),
         framed(&utf16("歯車図面")),
@@ -81,4 +83,163 @@ fn a_byte_payload_of_numbers_and_guids_is_kept() {
         );
     }
     assert_eq!(projected("name_bytes", &[1, 2]), "0000");
+}
+
+/// The record that `T` reads from `json` after the privacy projection.
+fn projected_record<T: serde::de::DeserializeOwned + serde::Serialize>(record: &T) -> Value {
+    let id = "synthetic:s:record#1";
+    let mut namespace = crate::native::NativeNamespace::default();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx =
+        cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 1 << 20).unwrap();
+    let mut row = cadmpeg_core::serde_erase::json::to_value(record).unwrap();
+    row["id"] = id.into();
+    namespace.set_arena(&ctx, "rows", &[row.clone()]).unwrap();
+    let fields = crate::native::privacy::collect(100, || {
+        namespace
+            .arena_as_for_decode::<T>(&ctx, "rows")
+            .map_err(CodecError::from)?;
+        Ok(())
+    })
+    .unwrap();
+    let mut replacements = BTreeMap::from([(id.to_owned(), id.to_owned())]);
+    sanitize_native(&mut row, "", "", false, &fields[id], &mut replacements);
+    row
+}
+
+#[test]
+fn a_payload_stored_as_numbers_that_holds_text_keeps_only_its_length() {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct Lanes {
+        id: String,
+        raw: Vec<u8>,
+        code_page: Vec<u8>,
+        units: Vec<u16>,
+        rows: Vec<Vec<u8>>,
+        name_units: [u16; 2],
+        flags: Vec<u8>,
+        members: Vec<u32>,
+    }
+    let row = projected_record(&Lanes {
+        id: String::new(),
+        raw: b"\x07\0Karl".to_vec(),
+        code_page: b"\xc4\xe5\xf2\xe0\xeb\xfc".to_vec(),
+        units: "Деталь".encode_utf16().collect(),
+        rows: vec![vec![1, 0], b"Karl".to_vec()],
+        name_units: [75, 97],
+        flags: vec![0, 1, 2, 1],
+        members: vec![65, 66, 67, 200, 201, 202],
+    });
+    assert_eq!(
+        row,
+        cadmpeg_core::json!({
+            "id": "synthetic:s:record#1",
+            "raw": [0, 0, 0, 0, 0, 0],
+            "code_page": [0, 0, 0, 0, 0, 0],
+            "units": [0, 0, 0, 0, 0, 0],
+            "rows": [[1, 0], [0, 0, 0, 0]],
+            "name_units": [0, 0],
+            "flags": [0, 1, 2, 1],
+            "members": [65, 66, 67, 200, 201, 202],
+        })
+    );
+}
+
+#[test]
+fn a_text_that_its_record_repeats_as_code_units_is_replaced_in_both_places() {
+    #[derive(serde::Deserialize)]
+    struct Wire {
+        id: String,
+        code_units: Vec<u16>,
+        value: String,
+    }
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(try_from = "Wire")]
+    struct Property {
+        id: String,
+        code_units: Vec<u16>,
+        value: String,
+    }
+    impl TryFrom<Wire> for Property {
+        type Error = &'static str;
+        fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+            if !wire
+                .value
+                .encode_utf16()
+                .eq(wire.code_units.iter().copied())
+            {
+                return Err("code_units disagrees with value");
+            }
+            Ok(Self {
+                id: wire.id,
+                code_units: wire.code_units,
+                value: wire.value,
+            })
+        }
+    }
+    for text in ["Karl's part", "Деталь"] {
+        let row = projected_record(&Property {
+            id: String::new(),
+            code_units: text.encode_utf16().collect(),
+            value: text.into(),
+        });
+        assert_ne!(row["value"], text);
+        let read: Property = cadmpeg_core::serde_erase::json::from_value(row).unwrap();
+        assert_ne!(read.value, text);
+    }
+}
+
+#[test]
+fn every_key_of_a_private_map_gets_its_own_replacement() {
+    let mut value = cadmpeg_core::json!([
+        {"bom_properties": {"Part": 1}},
+        {"bom_properties": {"Author": 2, "Part": 3}},
+    ]);
+    let mut replacements = BTreeMap::new();
+    sanitize(
+        &mut value,
+        "",
+        "",
+        false,
+        &Tokens::default(),
+        &mut replacements,
+    );
+    let maps: Vec<_> = (0..2)
+        .map(|index| value[index]["bom_properties"].as_object().unwrap())
+        .collect();
+    let numbers = |map: &serde_json::Map<String, Value>| {
+        map.values()
+            .filter_map(Value::as_u64)
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(numbers(maps[0]), BTreeSet::from([1]));
+    assert_eq!(numbers(maps[1]), BTreeSet::from([2, 3]));
+    assert!(!value.to_string().contains("Author"));
+}
+
+#[test]
+fn integer_attributes_that_spell_text_are_cleared() {
+    fn numbers(value: &Value) -> Vec<u64> {
+        match value {
+            Value::Array(items) => items.iter().flat_map(numbers).collect(),
+            Value::Object(fields) => fields.values().flat_map(numbers).collect(),
+            value => value.as_u64().into_iter().collect(),
+        }
+    }
+
+    let mut value = cadmpeg_core::json!({"attributes": [{"values": [
+        {"kind": "integer", "value": 75}, {"kind": "integer", "value": 97},
+        {"kind": "integer", "value": 114}, {"kind": "integer", "value": 108},
+    ]}, {"values": [{"kind": "integer", "value": 5}, {"kind": "integer", "value": 7}]}]});
+    sanitize(
+        &mut value,
+        "",
+        "",
+        false,
+        &Tokens::default(),
+        &mut BTreeMap::new(),
+    );
+    assert_eq!(numbers(&value["attributes"][0]), [0; 4]);
+    assert_eq!(numbers(&value["attributes"][1]), [5, 7]);
 }

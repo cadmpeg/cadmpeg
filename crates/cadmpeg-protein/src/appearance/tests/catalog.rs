@@ -87,22 +87,50 @@ fn a_transparency_outside_the_unit_interval_is_named_and_not_applied() {
     }
 }
 
-#[test]
-fn a_connection_that_names_no_texture_record_is_listed() {
-    let mut look = record(
-        "GenericSchema",
-        BTreeMap::from([color("generic_diffuse", [0.125, 0.25, 0.375, 1.0])]),
-    );
-    let PropertyContent::Value { connections, .. } = &mut look
-        .properties
-        .get_mut("generic_diffuse")
-        .expect("the stated colour")
-        .content
-    else {
-        panic!("a value property");
+fn connected(schema: &str, slot: &str, targets: &[&str]) -> DecodedRecord {
+    let targets = targets.iter().map(|guid| (*guid).to_owned()).collect();
+    let reference = DecodedProperty {
+        value_offset: 0,
+        content: PropertyContent::Reference(targets),
     };
-    connections.push("absent-texture".to_owned());
-    let listed = catalog(&look);
-    assert!(listed.appearances[0].textures.is_empty());
-    assert_eq!(listed.unresolved_textures, ["absent-texture"]);
+    record(schema, BTreeMap::from([(slot.to_owned(), reference)]))
+}
+
+#[test]
+fn only_a_connection_that_should_give_a_texture_is_unresolved() {
+    let asset = |schema: &str, guid: &str| DecodedRecord {
+        guid: guid.to_owned(),
+        ..record(schema, BTreeMap::new())
+    };
+    let records = [
+        connected(
+            "PrismOpaqueSchema",
+            "surface_normal",
+            &["bitmap", "absent", "noise"],
+        ),
+        connected(
+            "PhysMatSchema",
+            "physmat_aspects",
+            &["appearance", "structure", "absent-aspect"],
+        ),
+        asset("StructuralMetalSchema", "structure"),
+        asset("UnifiedBitmapSchema", "bitmap"),
+        asset("NoiseSchema", "noise"),
+    ];
+    let listed = appearance_catalog(records.iter().enumerate(), |ordinal, _| {
+        Ok(
+            AppearanceId::mint(format!("test:protein:appearance#{ordinal}"))
+                .expect("valid identity"),
+        )
+    })
+    .expect("the records have named properties");
+    let textures = &listed.appearances[0].textures;
+    assert_eq!(textures.len(), 1);
+    assert_eq!(textures[0].slot, "surface_normal");
+    assert!(listed.appearances[1].textures.is_empty());
+    assert_eq!(
+        listed.unresolved_textures,
+        BTreeMap::from([(None, 1), (Some("NoiseSchema".to_owned()), 1)])
+    );
+    assert_eq!(listed.unresolved_texture_messages().count(), 2);
 }

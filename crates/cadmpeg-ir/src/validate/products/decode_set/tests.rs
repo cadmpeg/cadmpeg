@@ -135,6 +135,24 @@ fn features_and_topology_of_a_component_file_carry_its_key() {
     );
 }
 
+#[test]
+fn a_subdivision_surface_of_a_component_file_carries_its_key() {
+    const RULE: &str = "products.component-record-scope-unqualified";
+    let mut ir = with_design_and_topology("test:pin@design:feature#301", "test:pin@model:region#r");
+    let shell: crate::ids::ShellId = "test:pin@model:shell#s".try_into().unwrap();
+    let region = &mut ir.geometry.regions[0];
+    region.push_shell(shell.clone());
+    let mut shell = crate::topology::Shell::new(shell, region.id.clone());
+    shell.members.push(crate::topology::ShellMember::Subd {
+        id: "test:model:subd#cage".try_into().unwrap(),
+    });
+    ir.geometry.shells.push(shell);
+    assert_eq!(
+        found(&ir, RULE),
+        [(Severity::Error, Some("test:model:subd#cage".to_owned()))]
+    );
+}
+
 fn digest_findings(ir: &CadIr, key: &str) -> Vec<Finding> {
     let mut fidelity = SourceFidelity::new(Sha256Digest::digest(&[]));
     fidelity

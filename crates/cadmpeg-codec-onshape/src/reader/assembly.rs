@@ -670,6 +670,7 @@ struct StudioInfo {
 }
 struct Placement {
     id: OccurrenceId,
+    prototype: ProductDefinitionId,
     world: Option<Transform>,
 }
 struct Structure<'a, 'ctx> {
@@ -727,17 +728,7 @@ impl Structure<'_, '_> {
         let component = if mate.listed.is_empty() {
             None
         } else {
-            let placed = self.placements.get(&mate.listed)?;
-            Some(
-                self.model
-                    .ir
-                    .model
-                    .occurrences
-                    .iter()
-                    .find(|occurrence| occurrence.id == placed.id)?
-                    .prototype
-                    .clone(),
-            )
+            Some(self.placements.get(&mate.listed)?.prototype.clone())
         };
         let local = |path: &[String]| {
             (mate.listed.len() + 1..=path.len())
@@ -1078,7 +1069,7 @@ impl Structure<'_, '_> {
         let oid: OccurrenceId = id("occurrence", &key(&path))
             .try_into()
             .map_err(|e| Error::Decode(format!("{e}")))?;
-        let mut placed = Occurrence::new(oid.clone(), prototype, local);
+        let mut placed = Occurrence::new(oid.clone(), prototype.clone(), local);
         placed.representation = representation;
         placed.name = instance
             .get("name")
@@ -1107,6 +1098,7 @@ impl Structure<'_, '_> {
             path,
             Placement {
                 id: oid.clone(),
+                prototype,
                 world: trusted_world,
             },
         );
@@ -1134,7 +1126,7 @@ impl Structure<'_, '_> {
             self.index
                 .names
                 .get(&(document.clone(), element.clone(), name.into()))
-                == Some(&1)
+                == Some(&Some(()))
         });
         product.label = name.filter(|s| !s.trim().is_empty()).map(str::to_owned);
         let eid = text(instance, "elementId").map_err(Error::Decode)?;
@@ -1148,7 +1140,7 @@ impl Structure<'_, '_> {
             .and_then(Value::as_str)
             .is_none_or(|value| matches!(value, "" | "default"));
         let single_part =
-            part.is_some() && self.index.studios.get(&(document, element)) == Some(&1);
+            part.is_some() && self.index.studios.get(&(document, element)) == Some(&Some(()));
         let single_body = self.single_bodies.get(eid).and_then(Option::as_ref);
         let fetched = super::external::resolve(self.index.manifest, instance);
         let part_id = instance.get("partId").and_then(Value::as_str).unwrap_or("");

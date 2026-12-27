@@ -233,7 +233,7 @@ fn a_body_that_leads_to_another_body_is_not_closed() {
     );
 }
 
-fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
+fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
     let edge = geometry.edges[0].id.clone();
     let members = geometry
         .coedges
@@ -245,10 +245,13 @@ fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
     assert_eq!(members.len(), 2);
     let free: cadmpeg_ir::ids::EdgeId = "inventor:brep:entity#free".try_into().expect("identity");
     geometry.coedges[members[1]].edge = free.clone();
-    geometry
-        .edges
-        .push(cadmpeg_ir::topology::Edge::new(free, EdgeCarrier::Free));
-    members[0]
+    for &member in &members {
+        geometry.coedges[member].radial_next = geometry.coedges[member].id.clone();
+    }
+    geometry.edges.push(cadmpeg_ir::topology::Edge {
+        ends: geometry.edges[0].ends.clone(),
+        ..cadmpeg_ir::topology::Edge::new(free, EdgeCarrier::Free)
+    });
 }
 
 fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
@@ -278,9 +281,7 @@ fn carrier_on_first_edge(
 #[test]
 fn a_point_loop_on_an_edge_collapsed_to_a_point_is_closed() {
     let mut geometry = cube();
-    let first = alone_on_first_edge(&mut geometry);
-    let id = geometry.coedges[first].id.clone();
-    geometry.coedges[first].radial_next = id;
+    alone_on_first_edge(&mut geometry);
     collapse_first_edge(&mut geometry);
     carrier_on_first_edge(
         &mut geometry,
@@ -299,9 +300,7 @@ fn a_point_loop_on_an_edge_collapsed_to_a_point_is_closed() {
 #[test]
 fn a_self_partnered_coedge_on_a_full_circle_edge_is_not_closed() {
     let mut geometry = cube();
-    let first = alone_on_first_edge(&mut geometry);
-    let id = geometry.coedges[first].id.clone();
-    geometry.coedges[first].radial_next = id;
+    alone_on_first_edge(&mut geometry);
     collapse_first_edge(&mut geometry);
     let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
@@ -360,6 +359,22 @@ fn a_sheet_has_border_edges_and_no_edge_with_more_than_two_uses() {
     assert!(matches!(measure_cube(&geometry), Ok(Some(_))));
     join_edges(&mut geometry, 1, 2);
     assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+#[test]
+fn a_body_whose_radial_ring_crosses_edges_is_not_closed() {
+    let mut geometry = cube();
+    let edge = geometry.edges[0].id.clone();
+    let [on, off] = [true, false].map(|on| {
+        (geometry.coedges.iter())
+            .position(|coedge| (coedge.edge == edge) == on)
+            .expect("a coedge")
+    });
+    geometry.coedges[on].radial_next = geometry.coedges[off].id.clone();
+    assert!(matches!(
+        measure_cube(&geometry),
+        Err(Unbuilt::NotClosed(_))
+    ));
 }
 
 #[test]
@@ -510,6 +525,7 @@ fn a_second_named_body_gives_up_only_the_feature_that_cannot_keep_it() {
         schema_assumed: 0,
         records: records.to_vec(),
         unread: None,
+        cut: Vec::new(),
         bodies: built,
         step_effects: BTreeMap::new(),
     });

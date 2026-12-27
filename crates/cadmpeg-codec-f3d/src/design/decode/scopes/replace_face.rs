@@ -20,7 +20,7 @@ pub(super) fn exact_replace_face_operation(
     let Some(frame) = frame(bytes, scope) else {
         return Ok(None);
     };
-    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at)? else {
+    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at) else {
         return Ok(None);
     };
     let copy = |run: &[u8]| -> Result<Vec<u32>, CodecError> {
