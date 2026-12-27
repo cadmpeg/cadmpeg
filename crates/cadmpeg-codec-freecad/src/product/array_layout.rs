@@ -11,7 +11,7 @@ use crate::enumeration::Enumeration;
 use crate::native::frame::FiniteFrame;
 use crate::native::{ProductNodeRecord, PropertyRecord};
 
-const EPS_FULL_TURN_DEGREES: f64 = 1.0e-9;
+pub(crate) const EPS_FULL_TURN_DEGREES: f64 = 1.0e-9;
 
 const ORTHO: &str = "ortho";
 const POLAR: &str = "polar";
@@ -76,17 +76,27 @@ fn property<'a>(owned: &[&'a PropertyRecord], name: &str) -> Option<&'a Property
     owned.iter().copied().find(|property| property.name == name)
 }
 
-fn ortho(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
+pub(crate) fn is_full_turn(degrees: f64) -> bool {
+    (degrees - 360.0).abs() <= EPS_FULL_TURN_DEGREES
+}
+
+pub(crate) fn read_ortho<E>(
+    owned: &[&PropertyRecord],
+    mut read_count: impl FnMut(&[&PropertyRecord], &str) -> Result<u32, E>,
+    mut read_vector: impl FnMut(&[&PropertyRecord], &str) -> Result<Vector3, E>,
+    mut keep: impl FnMut(&[&PropertyRecord], &str, u32, bool) -> bool,
+    mut no_direction: impl FnMut(&'static str) -> E,
+) -> Result<Vec<CopyRun>, E> {
     let mut runs = Vec::new();
     for name in ["X", "Y", "Z"] {
         let number = format!("Number{name}");
-        let count = count(owned, &number)?;
-        let interval = stored_vector(owned, &format!("Interval{name}"))?;
+        let count = read_count(owned, &number)?;
+        let interval = read_vector(owned, &format!("Interval{name}"))?;
         let has_direction = UnitVector3::normalized(interval).is_some();
         if count > 1 && !has_direction {
-            return Err(Refusal::Reason(format!("Interval{name} has no direction")));
+            return Err(no_direction(name));
         }
-        if count > 1 || (has_direction && is_bound(owned, &number)) {
+        if keep(owned, &number, count, has_direction) {
             runs.push(CopyRun {
                 name,
                 count,
@@ -94,39 +104,75 @@ fn ortho(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
             });
         }
     }
-    Ok(CopyLayout::Ortho(runs))
+    Ok(runs)
+}
+
+fn ortho(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
+    read_ortho(
+        owned,
+        count,
+        stored_vector,
+        |owned, number, count, has_direction| {
+            count > 1 || (has_direction && is_bound(owned, number))
+        },
+        |name| Refusal::Reason(format!("Interval{name} has no direction")),
+    )
+    .map(CopyLayout::Ortho)
+}
+
+pub(crate) fn read_polar<E>(
+    owned: &[&PropertyRecord],
+    mut read_count: impl FnMut(&[&PropertyRecord], &str) -> Result<u32, E>,
+    mut read_angle: impl FnMut(&[&PropertyRecord], &str) -> Result<f64, E>,
+    mut read_axis: impl FnMut(&[&PropertyRecord], &str) -> Result<Vector3, E>,
+    mut read_center: impl FnMut(&[&PropertyRecord], &str) -> Result<Vector3, E>,
+    mut rejected: impl FnMut(&'static str) -> E,
+) -> Result<CopyLayout, E> {
+    if property(owned, "AxisReference").is_some_and(|reference| {
+        reference
+            .links()
+            .iter()
+            .flatten()
+            .any(|link| link.document().is_some() || link.object().is_some())
+    }) {
+        return Err(rejected("AxisReference replaces its Axis and Center"));
+    }
+    if let Some(interval) = property(owned, "IntervalAxis") {
+        let interval = vector(interval).ok_or_else(|| rejected("IntervalAxis does not read"))?;
+        if interval != Vector3::new(0.0, 0.0, 0.0) {
+            return Err(rejected("IntervalAxis moves its copies along the axis"));
+        }
+    }
+    let axis = read_axis(owned, "Axis")?;
+    if UnitVector3::normalized(axis).is_none() {
+        return Err(rejected("Axis has no direction"));
+    }
+    let degrees = read_angle(owned, "Angle")?;
+    Ok(CopyLayout::Polar {
+        count: read_count(owned, "NumberPolar")?,
+        degrees,
+        axis,
+        center: read_center(owned, "Center")?,
+    })
 }
 
 fn polar(owned: &[&PropertyRecord]) -> Result<CopyLayout, Refusal> {
-    if property(owned, "AxisReference").is_some_and(|reference| {
-        let mut links = reference.links().iter().flatten();
-        links.any(|link| link.document().is_some() || link.object().is_some())
-    }) {
-        return Err("AxisReference replaces its Axis and Center".into());
-    }
-    if let Some(interval) = property(owned, "IntervalAxis") {
-        let interval = vector(interval).ok_or("IntervalAxis does not read")?;
-        if interval != Vector3::new(0.0, 0.0, 0.0) {
-            return Err("IntervalAxis moves its copies along the axis".into());
-        }
-    }
-    let axis = stored_vector(owned, "Axis")?;
-    if UnitVector3::normalized(axis).is_none() {
-        return Err("Axis has no direction".into());
-    }
-    let angle = property(owned, "Angle").ok_or("it stores no Angle")?;
-    let degrees = single_value(angle, "App::PropertyAngle", "Angle", "Float")?
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|degrees| degrees.is_finite() && *degrees != 0.0)
-        .ok_or("Angle turns no copy")?;
-    Ok(CopyLayout::Polar {
-        count: count(owned, "NumberPolar")?,
-        degrees,
-        axis,
-        center: stored_vector(owned, "Center")?,
-    })
+    read_polar(
+        owned,
+        count,
+        |owned, name| {
+            let angle = property(owned, name).ok_or("it stores no Angle")?;
+            single_value(angle, "App::PropertyAngle", name, "Float")?
+                .attributes
+                .get("value")
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|degrees| degrees.is_finite() && *degrees != 0.0)
+                .ok_or_else(|| Refusal::Reason("Angle turns no copy".into()))
+        },
+        stored_vector,
+        stored_vector,
+        |reason| Refusal::Reason(reason.to_owned()),
+    )
 }
 
 fn count(owned: &[&PropertyRecord], name: &str) -> Result<u32, Refusal> {
@@ -178,8 +224,7 @@ fn agree(layout: &CopyLayout, copies: &[FiniteFrame]) -> Result<(), Refusal> {
 
 impl CopyLayout {
     fn is_full_turn(&self) -> bool {
-        matches!(self, Self::Polar { degrees, .. }
-            if (degrees - 360.0).abs() <= EPS_FULL_TURN_DEGREES)
+        matches!(self, Self::Polar { degrees, .. } if is_full_turn(*degrees))
     }
 
     fn turns_back_a_full_turn(&self) -> bool {

@@ -885,7 +885,7 @@ fn transfers_partdesign_mixed_extrusion_side_controls() {
     );
     assert_eq!(mixed.loops, Some(LoopNesting::Alternate));
     assert!(
-        mixed.draft.as_ref().unwrap().start.is_some()
+        mixed.draft.as_ref().unwrap().start.is_none()
             && mixed.draft.as_ref().unwrap().end.is_some()
     );
     let symmetric = extrude("Symmetric");
