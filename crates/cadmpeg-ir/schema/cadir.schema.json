@@ -17269,7 +17269,7 @@
       "$ref": "#/$defs/Identity"
     },
     "EvaluationStatus": {
-      "description": "The status of stored solved values.",
+      "description": "The status of stored solved values, in order of severity.",
       "oneOf": [
         {
           "description": "The source does not flag the values.",

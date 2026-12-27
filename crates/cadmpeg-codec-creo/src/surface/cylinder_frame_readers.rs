@@ -281,7 +281,7 @@ fn named_rotation_cylinder_slots(
     cache: &scalar::ScalarCache,
 ) -> Option<(cadmpeg_ir::units::FiniteVector<12>, bool, bool)> {
     let field = prototype.field("local_sys")?;
-    let body = field.body.strip_prefix(&[psb::token::SCALAR_BODY, 4, 3])?;
+    let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let (slots, end) = scalar::decode_cylinder_rotation_prefix(body, cache)?;
     let mut cursor = 0;
     let mut previous = None;

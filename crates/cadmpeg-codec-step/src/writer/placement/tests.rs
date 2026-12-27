@@ -205,3 +205,193 @@ fn the_pcurves_of_a_scaled_revolution_stay_on_its_written_spline() {
         assert!(gap < ON_SPLINE_EDGE, "{sheet:?}: {gap}");
     }
 }
+
+#[test]
+fn cacheless_procedural_surfaces_place_directly_and_preserve_points() {
+    use cadmpeg_ir::eval::model_surface_point_by_id;
+    use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::{
+        AxisRevolutionSurfaceConstruction, ExtrusionSurfaceConstruction,
+        LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
+        ParallelOffsetSurfaceConstruction,
+    };
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+
+    let transforms = [
+        Transform::affine([
+            [SCALE, 0.0, 0.0, 5.0],
+            [0.0, SCALE, 0.0, -3.0],
+            [0.0, 0.0, SCALE, 2.0],
+        ])
+        .unwrap(),
+        Transform::affine([
+            [-1.0, 0.0, 0.0, 7.0],
+            [0.0, 1.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0, 4.0],
+        ])
+        .unwrap(),
+        Transform::affine([
+            [-SCALE, 0.0, 0.0, 1.0],
+            [0.0, SCALE, 0.0, 2.0],
+            [0.0, 0.0, SCALE, 3.0],
+        ])
+        .unwrap(),
+    ];
+
+    for transform in transforms {
+        let mut ir = unit_cube().expect("unit cube");
+        let dir_id = CurveId::mint("test:proc:curve#directrix").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: dir_id.clone(),
+            parameter_range: None,
+            source_object: None,
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+                FinitePoint3::new(Point3::new(1.0, 2.0, 0.0)).unwrap(),
+                UnitVector3::X_AXIS,
+            ))),
+        });
+        let base_plane_id = SurfaceId::mint("test:proc:surface#base-plane").unwrap();
+        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+            id: base_plane_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+
+        let defs = [
+            (
+                "sweep",
+                ProceduralSurfaceDefinition::LinearSweep(
+                    LinearSweepSurfaceConstruction::try_new(
+                        dir_id.clone(),
+                        Vector3::new(0.0, 3.0, 1.0),
+                    )
+                    .unwrap(),
+                ),
+                0.5,
+                0.7,
+            ),
+            (
+                "extrusion",
+                ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+                    dir_id.clone(),
+                    None,
+                    FiniteVector3::new(Vector3::new(0.0, 2.0, 5.0)).unwrap(),
+                    Some(FinitePoint3::new(Point3::new(1.0, 0.0, 2.0)).unwrap()),
+                    None,
+                )),
+                0.5,
+                0.7,
+            ),
+            (
+                "axis_rev",
+                ProceduralSurfaceDefinition::AxisRevolution(
+                    AxisRevolutionSurfaceConstruction::try_new(
+                        dir_id.clone(),
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 1.0, 0.0),
+                    )
+                    .unwrap(),
+                ),
+                0.8,
+                0.5,
+            ),
+            (
+                "offset",
+                ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                    base_plane_id.clone(),
+                    FiniteReal::new(2.5).unwrap(),
+                )),
+                0.4,
+                -0.6,
+            ),
+            (
+                "parallel_offset",
+                ProceduralSurfaceDefinition::ParallelOffset(
+                    ParallelOffsetSurfaceConstruction::try_new(base_plane_id.clone(), -1.5, None)
+                        .unwrap(),
+                ),
+                0.4,
+                0.6,
+            ),
+        ];
+
+        for (name, def, u, v) in defs {
+            let mut doc = ir.clone();
+            let face_surface_id = doc.geometry.faces[0].surface.clone();
+            let proc_id =
+                ProceduralSurfaceId::mint(format!("test:proc:procedural-surface#{name}")).unwrap();
+            doc.geometry
+                .procedural_surfaces
+                .push(ProceduralSurface::new(proc_id.clone(), def, None));
+            doc.geometry
+                .surfaces
+                .iter_mut()
+                .find(|s| s.id == face_surface_id)
+                .unwrap()
+                .geometry = SurfaceGeometry::Procedural {
+                construction: proc_id,
+                cache: None,
+            };
+            doc.geometry.bodies[0].transform = Some(transform);
+
+            let orig_idx = ModelIndex::build(&doc);
+            let orig_pt = model_surface_point_by_id(Standard, &orig_idx, &face_surface_id, u, v)
+                .expect(name)
+                .get();
+            let expected = transform.apply_point(orig_pt).expect("finite").get();
+
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let (placed, losses) =
+                placed_bodies(&ctx, &doc, StepSchema::Ap242Edition3).expect("placed");
+            assert!(
+                losses.is_empty(),
+                "{name} produced unexpected losses: {losses:?}"
+            );
+            assert_eq!(placed.geometry.bodies[0].transform, None, "{name}");
+
+            let placed_idx = ModelIndex::build(&placed);
+            let scale = transform.linear_columns()[0].get().norm();
+            let (pu, pv) = match name {
+                "sweep" | "extrusion" => (u * scale, v),
+                "axis_rev" => (u, v * scale),
+                "offset" | "parallel_offset" => {
+                    let orig_base = &doc
+                        .geometry
+                        .surfaces
+                        .iter()
+                        .find(|s| s.id == base_plane_id)
+                        .unwrap()
+                        .geometry;
+                    let (_, chart, _) =
+                        cadmpeg_ir::geometry::placement::image::surface_image(orig_base, transform)
+                            .expect("plane image");
+                    let mapped = chart.apply(Point2::new(u, v));
+                    (mapped.u, mapped.v)
+                }
+                _ => (u, v),
+            };
+            let actual = model_surface_point_by_id(Standard, &placed_idx, &face_surface_id, pu, pv)
+                .expect(name)
+                .get();
+            assert!(
+                actual.distance(expected) <= 1.0e-9 * scale.max(1.0),
+                "{name}: expected {expected:?}, got {actual:?}"
+            );
+        }
+    }
+}

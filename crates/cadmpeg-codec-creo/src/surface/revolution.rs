@@ -331,7 +331,7 @@ pub(super) fn named_frame(
     let (_, own) = super::row_spans(row, rows, frames)?;
     let prototype = crate::uniqueness::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
     let field = prototype.field("local_sys")?;
-    let body = field.body.strip_prefix(&[psb::token::SCALAR_BODY, 4, 3])?;
+    let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let decoded = revolution_frames::cylinder_prefix(body, cache)?;
     let admitted = (|| {
         let (slots, end) = decoded.ok()?;

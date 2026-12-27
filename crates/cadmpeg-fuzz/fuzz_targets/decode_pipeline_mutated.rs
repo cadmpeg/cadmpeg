@@ -17,6 +17,8 @@ use cadmpeg_codec_3dxml::ThreeDxmlCodec;
 use cadmpeg_codec_catia::CatiaCodec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
+#[cfg(feature = "dgn")]
+use cadmpeg_codec_dgn::DgnCodec;
 #[cfg(feature = "dwg")]
 use cadmpeg_codec_dwg::DwgCodec;
 #[cfg(feature = "edrawings")]
@@ -165,6 +167,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(Zw3dCodec),
         #[cfg(feature = "plasticity")]
         Box::new(PlasticityCodec),
+        #[cfg(feature = "dgn")]
+        Box::new(DgnCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

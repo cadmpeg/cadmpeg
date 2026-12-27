@@ -212,13 +212,7 @@ fn stored_offset_plane(
         features: vec![plane],
     }];
     let mut datums = Datums {
-        planes: super::super::reference_planes(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &histories,
-            &[lane],
-            unit,
-        )
-        .unwrap(),
+        planes: super::super::reference_planes(&histories, &[lane], unit).unwrap(),
         ..Datums::default()
     };
     datums.state_distances(&mut histories);

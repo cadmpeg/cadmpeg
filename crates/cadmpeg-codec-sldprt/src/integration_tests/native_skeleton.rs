@@ -48,8 +48,11 @@ fn generated_part_object_streams_walk_to_their_end() {
     let scan = crate::test_support::container::scan(&bytes);
     let config = written_payload(&scan, "Contents/Config-0");
     let resolved = written_payload(&scan, "Contents/Config-0-ResolvedFeatures");
-    let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(&scan), config, None);
+    let version = crate::container::stated_walk_version(
+        crate::container::declared_sw_version(&scan),
+        config,
+        None,
+    );
     walk_to_the_end(config, resolved, version);
     for stream in [
         "swXmlContents/KeyWords",

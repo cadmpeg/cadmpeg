@@ -380,7 +380,7 @@ pub(crate) fn project(
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
     let hems = crate::resolved_features::hems::read(histories, lanes);
     let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
-    let conversions = crate::resolved_features::conversions::read(ctx, histories, lanes)?;
+    let conversions = crate::resolved_features::conversions::read(histories, lanes);
     if !listed
         && !global_parameters
         && read.sketches.is_empty()
@@ -772,7 +772,7 @@ pub(crate) fn project(
             }
         };
         let (mut rollback, mut at) = Rollback::built_through(&id, &members, built);
-        if let Position::After(Member::Feature(feature)) = &at {
+        if let Some(feature) = at.feature() {
             if joins.as_ref().is_some_and(|joined| joined.earlier(feature)) {
                 (rollback, at) = Rollback::built_through(&id, &members, None);
             }
