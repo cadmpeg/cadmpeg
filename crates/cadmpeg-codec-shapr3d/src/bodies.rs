@@ -125,12 +125,7 @@ pub(crate) fn decode_bodies(
         source_fidelity.attach_native_unknown_records(ir, "shapr3d", sink.unknowns, ctx)?;
     }
     if !sink.given_up.is_empty() {
-        losses.extend(GivenUpPart::commit_all(
-            sink.given_up,
-            ctx,
-            ir,
-            source_fidelity,
-        )?);
+        GivenUpPart::commit_all(sink.given_up, ctx, ir, source_fidelity, losses)?;
     }
 
     let transferred = !ir.geometry.bodies.is_empty()

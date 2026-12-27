@@ -254,12 +254,13 @@ pub(crate) fn decode(
     let digest = Sha256Digest::digest(root.window());
     if ctx.container_only() {
         let mut source_fidelity = SourceFidelity::new(digest);
-        losses.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             bodies.given_up,
             ctx,
             &mut ir,
             &mut source_fidelity,
-        )?);
+            &mut losses,
+        )?;
         return Ok(Decoded {
             ir,
             body: {
@@ -298,13 +299,13 @@ fn optional_last(
     vba::project(ctx, snapshot, ir, &mut spare)?;
     let losses = &mut decoded.body.losses;
     losses.append(&mut spare.losses);
-    losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         spare.given_up,
         ctx,
         ir,
         &mut decoded.source_fidelity,
-    )?);
-    Ok(())
+        losses,
+    )
 }
 
 #[derive(Default)]
@@ -473,12 +474,7 @@ fn transfer(
         && ir.geometry.points.is_empty()
         && ir.geometry.faces.is_empty());
     let mut source_fidelity = SourceFidelity::with_annotations(annotations.build(), digest);
-    losses.extend(GivenUpPart::commit_all(
-        given_up,
-        ctx,
-        &mut ir,
-        &mut source_fidelity,
-    )?);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let spans: Option<Vec<ResultSpan>> = results
         .iter()
         .map(|(ordinal, _)| scene.record_spans.get(*ordinal).copied().flatten())

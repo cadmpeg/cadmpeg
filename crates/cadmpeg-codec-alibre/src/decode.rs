@@ -218,12 +218,13 @@ pub(crate) fn decode_part<'a>(
     if let Some(note) = container.undecoded_streams_loss(ctx, &carried) {
         decoded.body.losses.insert(undecoded_at, note);
     }
-    decoded.body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         withheld,
         ctx,
         &mut decoded.ir,
         &mut decoded.source_fidelity,
-    )?);
+        &mut decoded.body.losses,
+    )?;
     Ok(decoded)
 }
 

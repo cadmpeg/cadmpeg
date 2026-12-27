@@ -5,7 +5,7 @@
 //! the feature made. The faces show the feature alone only where no other
 //! feature can have changed them.
 
-use std::collections::BTreeMap;
+use cadmpeg_ir::index::records::TopologyRecords;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::document::CadIr;
@@ -47,16 +47,11 @@ impl StoredFace<'_> {
 pub(crate) fn faces_with_surfaces(
     ir: &CadIr,
 ) -> impl Iterator<Item = (&Face, Option<&SurfaceGeometry>)> {
-    let surfaces: BTreeMap<_, _> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
-    ir.geometry
-        .faces
-        .iter()
-        .map(move |face| (face, surfaces.get(&face.surface).copied()))
+    let records = TopologyRecords::new(&ir.geometry);
+    ir.geometry.faces.iter().map(move |face| {
+        let surface = records.surfaces(face.surface.as_str());
+        (face, surface.map(|surface| &surface.geometry))
+    })
 }
 
 /// The origin and the normal of a plane, without the sense of a face on it.
@@ -92,12 +87,7 @@ pub(crate) fn faces_of<'a>(
     if ir.geometry.bodies.len() != 1 {
         return Err(Unproven::Reason("the part does not store one body"));
     }
-    let constructions: BTreeMap<_, _> = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|construction| (&construction.id, construction))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     faces_with_surfaces(ir)
         .map(|(_, geometry)| {
             let surface = geometry
@@ -109,7 +99,7 @@ pub(crate) fn faces_of<'a>(
             };
             let fit = geometry
                 .and_then(SurfaceGeometry::procedural_construction)
-                .and_then(|id| constructions.get(id).copied())
+                .and_then(|id| records.procedural_surfaces(id.as_str()))
                 .and_then(ProceduralSurface::cache_fit_tolerance)
                 .or(own);
             Ok(StoredFace {

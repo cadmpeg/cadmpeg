@@ -48,9 +48,9 @@ API: `cadmpeg_ir::validate::admit::{admit, admit_with_annotations, admit_with_ad
 | Route | Policy | Notes |
 | --- | --- | --- |
 | F3D result body | Core via `admit_closed_topology` | Single closed history-state body; failure emits `feature.history-body-undecoded`. |
-| Rhino draft | `RHINO_DRAFT` (core + annotation rules) | Pre-finalize (arena order excluded). |
-| Rhino instance | `RHINO_INSTANCE` (core) | Pre-finalize; no mid-expansion finalize. |
-| CATIA admission | `CATIA_ADMISSION` (core) | Finalize first; pending native identities passed via helper. |
+| Rhino draft | `ANNOTATED_DRAFT` (core + annotation rules) | Pre-finalize (arena order excluded). |
+| Rhino instance | `DRAFT_CORE` (core) | Pre-finalize; no mid-expansion finalize. |
+| CATIA admission | `DRAFT_CORE` (core) | Finalize first; pending native identities passed via helper. |
 | Solid Edge partition | Core via `admit` | Finalize first; each partition alone, before it joins the document. A refused partition is a given-up part. |
 | IGES projection check | Full `validate_neutral` | Non-refusing; each Error becomes `iges/projection.invalid`. |
 

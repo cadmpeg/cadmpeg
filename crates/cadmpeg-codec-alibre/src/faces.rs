@@ -8,18 +8,19 @@
 //! face the plane through it with its outward normal, and a cylindrical face
 //! its axis.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::topology::Sense;
 
 use crate::assembly::{Datum, DatumKind, Datums};
 use crate::autograph::Autograph;
 use crate::operands::{Elements, NoConnector, NoConnectors};
-use crate::stored_body::{faces_with_surfaces, plane_value};
+use crate::stored_body::plane_value;
 
 fn word(geometry: Option<&SolvedSurfaceGeometry>) -> &'static str {
     match geometry {
@@ -33,9 +34,7 @@ fn word(geometry: Option<&SolvedSurfaceGeometry>) -> &'static str {
 
 pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
     let split = crate::selections::split_records(ir);
-    let faces: BTreeMap<_, _> = faces_with_surfaces(ir)
-        .map(|(face, geometry)| (&face.id, (face, geometry.and_then(SurfaceGeometry::solved))))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut stated = BTreeMap::new();
     for (entity, entry) in ir.design.names.entries() {
         let (EntityRef::Face(id), Some(native)) = (entity, &entry.native) else {
@@ -55,9 +54,12 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         if split.contains(&number) {
             continue;
         }
-        let Some((face, geometry)) = faces.get(id) else {
+        let Some(face) = records.faces(id.as_str()) else {
             continue;
         };
+        let geometry = records
+            .surfaces(face.surface.as_str())
+            .and_then(|surface| surface.geometry.solved());
         let datum = |kind, origin, direction| Datum {
             kind,
             origin,
@@ -65,7 +67,7 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
             reference: None,
             name: entry.name.clone(),
         };
-        let element = match *geometry {
+        let element = match geometry {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 let (origin, normal) = plane_value(plane);
                 let sign = match face.sense {

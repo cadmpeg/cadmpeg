@@ -510,7 +510,7 @@ fn assert_spline_geometry(
     middle: [f64; 3],
     direction: [f64; 3],
 ) {
-    let millimetres = |p: [f64; 3]| p.map(|v| v * CM_TO_MM);
+    let millimetres = |p: [f64; 3]| p.map(|v| v * MM_PER_CM);
     let [x, y, z] = millimetres(start);
     assert!(same_point(value.start.as_raw(), x, y, z));
     let [x, y, z] = millimetres(end);

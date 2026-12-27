@@ -490,6 +490,8 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     DesignInContextCopyUnread,
     DesignParameterOwnerAssumed,
+    /// The mates of a body move do not tell which entity is on a moved body.
+    DesignBodyMateSideAssumed,
     /// A dimension takes a parameter of its name that no feature object holds.
     DesignLooseParameterAssumed,
     DesignInContextConfigurationAssumed,
@@ -540,6 +542,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchLocusUnplaced,
     DesignSketchLocusAmbiguous,
     DesignSketchRelationSinglePoint,
+    /// A relation-table row of row flag `1`, which the design leaves out.
+    DesignSketchRelationNotApplied,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -1004,6 +1008,7 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignBodyMateSideAssumed => "design.body-mate-side-assumed",
             Self::DesignLooseParameterAssumed => "design.loose-parameter-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
@@ -1047,6 +1052,7 @@ impl SldprtLossCode {
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
+            Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1406,6 +1412,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
@@ -1439,6 +1446,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1663,6 +1671,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
@@ -1694,6 +1703,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -2353,6 +2363,7 @@ mod tests {
                 "design.operand-native",
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
+                "design.body-mate-side-assumed",
                 "design.loose-parameter-assumed",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
@@ -2384,6 +2395,7 @@ mod tests {
                 "design.sketch-locus-unplaced",
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
+                "design.sketch-relation-not-applied",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

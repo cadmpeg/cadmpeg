@@ -810,33 +810,16 @@ impl Fixture {
             0,
         );
         let design = crate::design::DesignInventory {
-            parameters: Vec::new(),
-            expressions: Vec::new(),
-            units: Vec::new(),
-            parameter_tables: Vec::new(),
             model_roots: vec![root],
             brep_segments: vec![BrepSegmentName {
                 display_name: "Model".to_owned(),
                 role: BrepSegmentRole::Document,
             }],
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            display_units: crate::design::DocumentDisplayUnits::default(),
+            ..crate::design::DesignInventory::default()
         };
         let sketch = crate::sketch::SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
-            sketches: Vec::new(),
-            entities: Vec::new(),
             transforms: self.transforms.clone(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            patterns: Vec::new(),
-            block_definitions: Vec::new(),
-            block_folders: Vec::new(),
-            issues: Vec::new(),
+            ..crate::sketch::SketchInventory::default()
         };
         (inventory, design, sketch)
     }

@@ -8,6 +8,7 @@ use super::super::{
 };
 use super::NativeReason;
 use crate::feature::operation::operands::EdgeRead;
+use crate::units::point_mm;
 use cadmpeg_core::{
     decode::{DecodeContext, View},
     CodecError,
@@ -178,12 +179,8 @@ pub(in crate::feature) fn read(
             else {
                 return Err(NativeReason::StationPoint);
             };
-            let point = cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                origin[0].get() * 10.0,
-                origin[1].get() * 10.0,
-                origin[2].get() * 10.0,
-            ))
-            .ok_or(NativeReason::StationPoint)?;
+            let point = cadmpeg_ir::units::FinitePoint3::new(point_mm(origin))
+                .ok_or(NativeReason::StationPoint)?;
             let value = length_reference(
                 source.identity.segment_token.as_str(),
                 radius.index(),

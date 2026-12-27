@@ -2,6 +2,7 @@
 //! The boundary that a stored sweep definition implies, and its comparison
 //! with a kernel body (`ironcad.md` §6.3).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -10,14 +11,18 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::regions::linear_form::Side as AxisSide;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
-use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::{
+    finite_or_refusal, nurbs_surface_parameter_and_partials_near_point_cached,
+    nurbs_surface_partials, NurbsSurfaceNearPointCache,
+};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{BodyKind, Edge, EdgeCarrier, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 /// The distance up to which a stored definition and the kernel body agree.
 const AGREEMENT_MM: f64 = 1.0e-4;
@@ -556,15 +561,18 @@ impl Swept {
 
 /// The position of each vertex of `topology`, in the frame of its body.
 fn vertex_points(topology: &Topology) -> HashMap<&VertexId, Point3> {
-    let points: HashMap<_, _> = topology
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect();
+    let records = TopologyRecords::new(topology);
     topology
         .vertices
         .iter()
-        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
+        .filter_map(|vertex| {
+            Some((
+                &vertex.id,
+                records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?,
+            ))
+        })
         .collect()
 }
 
@@ -584,17 +592,13 @@ fn edge_middles<'a>(
     topology: &'a Topology,
     placement: Transform,
 ) -> Result<HashMap<&'a EdgeId, Point3>, CodecError> {
-    let curves: HashMap<_, _> = topology
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, &curve.geometry))
-        .collect();
+    let records = TopologyRecords::new(topology);
     let mut middles = HashMap::new();
     for edge in &topology.edges {
         let EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
             continue;
         };
-        let Some(geometry) = curves.get(curve) else {
+        let Some(geometry) = records.curves(curve.as_str()).map(|curve| &curve.geometry) else {
             continue;
         };
         let [start, end] = interval.endpoints();
@@ -762,6 +766,73 @@ fn turned(outlines: &[Outline], turn: f64, place: Place) -> Option<Boundary> {
     Some(boundary)
 }
 
+/// Unwraps proper-rigid [`SolvedSurfaceGeometry::Transformed`] wrappers to a
+/// [`NurbsSurface`] carrier and its composed placement and inverse.
+fn nurbs_target(
+    mut surface: &SolvedSurfaceGeometry,
+) -> Option<(&NurbsSurface, Transform, Transform)> {
+    let mut placement = Transform::identity();
+    while let SolvedSurfaceGeometry::Transformed(placed) = surface {
+        if !placed.transform().is_proper_rigid() {
+            return None;
+        }
+        placement = placement.compose(*placed.transform()).ok()?;
+        surface = placed.basis();
+    }
+    match surface {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => {
+            let inverse = placement.try_inverse_affine().ok()?;
+            Some((nurbs, placement, inverse))
+        }
+        _ => None,
+    }
+}
+
+/// Evaluates the distance from `point` to a [`NurbsSurface`] carrier and its
+/// oriented unit normal there via a reusable near-point cache.
+fn nurbs_at(
+    ctx: &DecodeContext<'_>,
+    cache: &mut NurbsSurfaceNearPointCache<'_>,
+    surface: &NurbsSurface,
+    point: Point3,
+) -> Result<Option<(f64, UnitVector3)>, CodecError> {
+    let found = nurbs_surface_parameter_and_partials_near_point_cached(ctx, cache, point, None)?;
+    let Some((uv, foot, partials)) = found else {
+        return Ok(None);
+    };
+    let distance = point.distance(foot.get());
+    if !distance.is_finite() {
+        return Ok(None);
+    }
+    let [du, dv] = match partials {
+        Some(partials) => partials,
+        None => match finite_or_refusal(outer_refusal(nurbs_surface_partials(
+            ctx, surface, uv.u, uv.v,
+        ))?)? {
+            Some(partials) => [partials.du, partials.dv],
+            None => return Ok(None),
+        },
+    };
+    let Some(normal) = UnitVector3::normalized(du.get().cross(dv.get())) else {
+        return Ok(None);
+    };
+    let normal = if surface.normal_reversed() {
+        normal.negated()
+    } else {
+        normal
+    };
+    Ok(Some((distance, normal)))
+}
+
+/// Reusable near-point state for a [`NurbsSurface`] carrier and its composed
+/// proper-rigid wrapper transforms.
+struct NurbsCarrier<'a> {
+    cache: NurbsSurfaceNearPointCache<'a>,
+    surface: &'a NurbsSurface,
+    placement: Transform,
+    inverse: Transform,
+}
+
 /// A kernel face with the map from its carrier to millimetres.
 #[derive(Clone, Copy)]
 struct KernelFace<'a> {
@@ -772,41 +843,106 @@ struct KernelFace<'a> {
     scale: f64,
 }
 
-impl KernelFace<'_> {
+impl<'a> KernelFace<'a> {
+    fn nurbs_cache(&self) -> Option<NurbsCarrier<'a>> {
+        let (surface, placement, inverse) = nurbs_target(self.surface)?;
+        Some(NurbsCarrier {
+            cache: NurbsSurfaceNearPointCache::new(surface),
+            surface,
+            placement,
+            inverse,
+        })
+    }
+
     /// The distance of `point` from the carrier, and the outward normal there.
-    fn at(&self, point: Point3) -> Option<(f64, Vector3)> {
-        let local = self.inverse.apply_point(point)?.get();
-        let distance = self.surface.signed_distance(local)? * self.scale;
-        let normal = self.surface.normal_at(local)?;
-        let normal = self.placement.apply_unit_normal(normal)?;
+    fn at(
+        &self,
+        ctx: &DecodeContext<'_>,
+        point: Point3,
+        nurbs: Option<&mut NurbsCarrier<'a>>,
+    ) -> Result<Option<(f64, Vector3)>, CodecError> {
+        let Some(local) = self.inverse.apply_point(point).map(FinitePoint3::get) else {
+            return Ok(None);
+        };
+        let (distance, normal) = match self
+            .surface
+            .signed_distance(local)
+            .zip(self.surface.normal_at(local))
+        {
+            Some(pair) => pair,
+            None => match nurbs {
+                Some(carrier) => {
+                    let Some(inner) = carrier.inverse.apply_point(local).map(FinitePoint3::get)
+                    else {
+                        return Ok(None);
+                    };
+                    let Some((distance, normal)) =
+                        nurbs_at(ctx, &mut carrier.cache, carrier.surface, inner)?
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(normal) = carrier.placement.apply_unit_normal(normal) else {
+                        return Ok(None);
+                    };
+                    (distance, normal)
+                }
+                None => return Ok(None),
+            },
+        };
+        let Some(normal) = self.placement.apply_unit_normal(normal) else {
+            return Ok(None);
+        };
         let side = if self.reversed { -1.0 } else { 1.0 };
-        Some((distance, normal.as_raw().scale(side)))
+        Ok(Some((distance * self.scale, normal.as_raw().scale(side))))
     }
 
     /// Whether the carrier holds each sample with its normal, or with the
     /// opposite normal where `opposed`.
-    fn holds(&self, samples: &[Sample], opposed: bool) -> bool {
+    fn holds(
+        &self,
+        ctx: &DecodeContext<'_>,
+        samples: &[Sample],
+        opposed: bool,
+    ) -> Result<bool, CodecError> {
+        if samples.is_empty() {
+            return Ok(false);
+        }
         let side = if opposed { -1.0 } else { 1.0 };
-        samples.iter().all(|sample| {
-            self.at(sample.point).is_some_and(|(distance, normal)| {
-                distance.abs() <= AGREEMENT_MM && side * normal.dot(sample.normal) >= PARALLEL
-            })
-        })
+        let mut cache = self.nurbs_cache();
+        for sample in samples {
+            let Some((distance, normal)) = self.at(ctx, sample.point, cache.as_mut())? else {
+                return Ok(false);
+            };
+            if distance.abs() > AGREEMENT_MM || side * normal.dot(sample.normal) < PARALLEL {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
-    fn is_flat(&self) -> bool {
-        matches!(self.surface, SolvedSurfaceGeometry::Plane(_))
+    /// Whether the matched face fixes position in more than one direction.
+    /// For a NURBS carrier (which may be a flat loft side), require two
+    /// matched samples whose normals are not parallel.
+    fn is_curved(&self, samples: &[Sample]) -> bool {
+        match self.surface {
+            SolvedSurfaceGeometry::Plane(_) => false,
+            SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Transformed(_) => {
+                if let Some((first, rest)) = samples.split_first() {
+                    rest.iter()
+                        .any(|sample| first.normal.dot(sample.normal).abs() < PARALLEL)
+                } else {
+                    false
+                }
+            }
+            _ => true,
+        }
     }
 }
 
 /// The faces of `topology`, each with its body and its carrier.
 fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace<'_>>)> {
     let owners = topology.body_owners();
-    let surfaces: HashMap<_, _> = topology
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
+    let records = TopologyRecords::new(topology);
     let maps: HashMap<_, _> = topology
         .bodies
         .iter()
@@ -814,8 +950,9 @@ fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace
         .collect();
     let faces = topology.faces.iter().filter_map(|face| {
         let body = owners.of_face(face)?;
-        let carrier = surfaces
-            .get(&face.surface)
+        let carrier = records
+            .surfaces(face.surface.as_str())
+            .map(|surface| &surface.geometry)
             .and_then(|geometry| match geometry {
                 SurfaceGeometry::Solved(surface) => Some(surface),
                 SurfaceGeometry::Procedural { cache, .. } => cache.as_ref(),
@@ -837,15 +974,14 @@ fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace
 
 /// The edges of each face of `topology`.
 fn face_edges(topology: &Topology) -> HashMap<&FaceId, Vec<&Edge>> {
-    let edges: HashMap<_, _> = topology.edges.iter().map(|edge| (&edge.id, edge)).collect();
-    let loops: HashMap<_, _> = topology
-        .loops
-        .iter()
-        .map(|ring| (&ring.id, &ring.face))
-        .collect();
+    let records = TopologyRecords::new(topology);
     let mut of: HashMap<_, Vec<_>> = HashMap::new();
     for coedge in &topology.coedges {
-        if let Some((&face, &edge)) = loops.get(&coedge.owner_loop).zip(edges.get(&coedge.edge)) {
+        if let Some((face, edge)) = records
+            .loops(coedge.owner_loop.as_str())
+            .map(|ring| &ring.face)
+            .zip(records.edges(coedge.edge.as_str()))
+        {
             of.entry(face).or_default().push(edge);
         }
     }
@@ -912,7 +1048,11 @@ impl Boundary {
             return Ok(false);
         };
         if body.kind != BodyKind::Solid
-            || !self.covers(&BodyFaces::new(topology), std::slice::from_ref(&body.id))
+            || !self.covers(
+                ctx,
+                &BodyFaces::new(topology),
+                std::slice::from_ref(&body.id),
+            )?
         {
             return Ok(false);
         }
@@ -971,17 +1111,19 @@ impl Boundary {
                 let ends = edge.ends.as_ref()?;
                 Some(placement.apply_point(*points.get(&ends.start)?)?.get())
             };
-            let samples: Vec<Sample> = edges
+            let mut cache = kernel.nurbs_cache();
+            let mut samples = Vec::new();
+            for point in edges
                 .get(id)
                 .into_iter()
                 .flatten()
                 .flat_map(|edge| [ends(edge), middles.get(&edge.id).copied()])
                 .flatten()
-                .filter_map(|point| {
-                    let (_, normal) = kernel.at(point)?;
-                    Some(Sample { point, normal })
-                })
-                .collect();
+            {
+                if let Some((_, normal)) = kernel.at(ctx, point, cache.as_mut())? {
+                    samples.push(Sample { point, normal });
+                }
+            }
             if !samples.is_empty() {
                 faces.push(samples);
             }
@@ -1009,18 +1151,44 @@ impl Boundary {
 
     /// Whether each face of `bodies` lies on a face of this boundary, and the
     /// reverse.
-    pub(crate) fn covers(&self, faces: &BodyFaces<'_>, bodies: &[BodyId]) -> bool {
+    pub(crate) fn covers(
+        &self,
+        ctx: &DecodeContext<'_>,
+        faces: &BodyFaces<'_>,
+        bodies: &[BodyId],
+    ) -> Result<bool, CodecError> {
         let kernel = faces.of(bodies);
-        !kernel.is_empty()
-            && kernel.iter().all(|face| {
-                face.is_some_and(|face| self.faces.iter().any(|samples| face.holds(samples, false)))
-            })
-            && self.faces.iter().all(|samples| {
-                kernel
-                    .iter()
-                    .flatten()
-                    .any(|face| face.holds(samples, false))
-            })
+        if kernel.is_empty() {
+            return Ok(false);
+        }
+        for face in &kernel {
+            let Some(face) = face else {
+                return Ok(false);
+            };
+            let mut matched = false;
+            for samples in &self.faces {
+                if face.holds(ctx, samples, false)? {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return Ok(false);
+            }
+        }
+        for samples in &self.faces {
+            let mut matched = false;
+            for face in kernel.iter().flatten() {
+                if face.holds(ctx, samples, false)? {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// This boundary under a rigid `placement`.
@@ -1060,24 +1228,31 @@ impl Boundary {
     /// Whether faces of `bodies` that hold the position of this solid in two
     /// directions or more lie on its faces: with its outward normals, or with
     /// the opposite ones where it `removes` material.
-    pub(crate) fn meets(&self, faces: &BodyFaces<'_>, bodies: &[BodyId], removes: bool) -> bool {
+    pub(crate) fn meets(
+        &self,
+        ctx: &DecodeContext<'_>,
+        faces: &BodyFaces<'_>,
+        bodies: &[BodyId],
+        removes: bool,
+    ) -> Result<bool, CodecError> {
         let mut flat: Option<Vector3> = None;
         for face in faces.of(bodies).iter().flatten() {
-            for samples in self
-                .faces
-                .iter()
-                .filter(|samples| face.holds(samples, removes))
-            {
+            for samples in &self.faces {
+                if !face.holds(ctx, samples, removes)? {
+                    continue;
+                }
                 let Some(normal) = samples.first().map(|sample| sample.normal) else {
                     continue;
                 };
-                if !face.is_flat() || flat.is_some_and(|flat| flat.dot(normal).abs() < PARALLEL) {
-                    return true;
+                if face.is_curved(samples)
+                    || flat.is_some_and(|flat| flat.dot(normal).abs() < PARALLEL)
+                {
+                    return Ok(true);
                 }
                 flat = Some(normal);
             }
         }
-        false
+        Ok(false)
     }
 }
 
