@@ -298,6 +298,52 @@ fn dot3_inline(a: [f64; 3], b: [f64; 3]) -> f64 {
     super::sum::dot_after_plain(a, b, [p0, p1, p2])
 }
 
+#[inline]
+fn max_finite(a: f64, b: f64) -> f64 {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+#[inline]
+fn min_finite(a: f64, b: f64) -> f64 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+#[inline]
+fn max3_abs_finite(v: Vector3) -> f64 {
+    max_finite(max_finite(v.x.abs(), v.y.abs()), v.z.abs())
+}
+
+#[inline]
+fn dot3_finite_bounded(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let p0 = a[0] * b[0];
+    let p1 = a[1] * b[1];
+    let p2 = a[2] * b[2];
+    let abs0 = p0.abs();
+    let abs1 = p1.abs();
+    let abs2 = p2.abs();
+    let maybe_subnormal = min_finite(min_finite(abs0, abs1), abs2) < f64::MIN_POSITIVE;
+    if !maybe_subnormal
+        || !((abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
+            || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
+            || (abs2 < f64::MIN_POSITIVE && a[2] != 0.0 && b[2] != 0.0))
+    {
+        let scale = max_finite(max_finite(abs0, abs1), abs2);
+        let sum = ((0.0 + p0) + p1) + p2;
+        if sum.abs() >= scale * f64::EPSILON {
+            return sum;
+        }
+    }
+    super::sum::dot_after_plain(a, b, [p0, p1, p2])
+}
+
 /// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
 /// binary64, avoiding `ExactSignedSum` stalls when `du · r ≈ 0` at
 /// convergence. Falls back to [`least_squares_step`] for extreme scales or
@@ -309,12 +355,14 @@ pub fn fast_gauss_newton_step(
     dv: FiniteVector3,
     residual: Vector3,
 ) -> Option<(FiniteReal, FiniteReal)> {
+    if !residual.is_finite() {
+        return None;
+    }
     let (du_v, dv_v) = (du.get(), dv.get());
-    let du_s = du_v.x.abs().max(du_v.y.abs()).max(du_v.z.abs());
-    let dv_s = dv_v.x.abs().max(dv_v.y.abs()).max(dv_v.z.abs());
-    let res_s = residual.x.abs().max(residual.y.abs()).max(residual.z.abs());
-    if residual.is_finite()
-        && (1.0e-100..=1.0e100).contains(&du_s)
+    let du_s = max3_abs_finite(du_v);
+    let dv_s = max3_abs_finite(dv_v);
+    let res_s = max3_abs_finite(residual);
+    if (1.0e-100..=1.0e100).contains(&du_s)
         && (1.0e-100..=1.0e100).contains(&dv_s)
         && res_s <= 1.0e100
     {
@@ -327,18 +375,18 @@ pub fn fast_gauss_newton_step(
         let juu = if (1.0e-70..=1.0e70).contains(&du_s) {
             (du_v.x * du_v.x + du_v.y * du_v.y) + du_v.z * du_v.z
         } else {
-            dot3_inline(du_a, du_a)
+            dot3_finite_bounded(du_a, du_a)
         };
-        let juv = dot3_inline(du_a, dv_a);
+        let juv = dot3_finite_bounded(du_a, dv_a);
         let jvv = if (1.0e-70..=1.0e70).contains(&dv_s) {
             (dv_v.x * dv_v.x + dv_v.y * dv_v.y) + dv_v.z * dv_v.z
         } else {
-            dot3_inline(dv_a, dv_a)
+            dot3_finite_bounded(dv_a, dv_a)
         };
         let j_det = juu * jvv - juv * juv;
         if j_det > 1.0e-14 * (juu * jvv) {
-            let gu = dot3_inline(du_a, r_a);
-            let gv = dot3_inline(dv_a, r_a);
+            let gu = dot3_finite_bounded(du_a, r_a);
+            let gv = dot3_finite_bounded(dv_a, r_a);
             let step_u = (jvv * gu - juv * gv) / j_det;
             let step_v = (juu * gv - juv * gu) / j_det;
             if let (Some(step_u), Some(step_v)) = (FiniteReal::new(step_u), FiniteReal::new(step_v))
@@ -591,6 +639,25 @@ mod tests {
             gn_scaled.1.get().to_bits(),
             ((juu_exact * gv_exact - juv_exact * gu_exact) / det_exact).to_bits()
         );
+    }
+
+    #[test]
+    fn dot3_finite_bounded_matches_dot3_inline_bit_exact() {
+        let pairs = [
+            ([1.0, 2.0, 3.0], [4.0, -5.0, 6.0]),
+            ([0.0, 1.0, -2.0], [3.0, 0.0, 4.0]),
+            ([0.0, 0.0, 0.0], [1.0, -2.0, 3.0]),
+            ([1.0, 1.0, 1.0e-16], [1.0, -1.0, 1.0]),
+            ([1.0e-160, 1.0, 0.0], [1.0e-160, 2.0, 3.0]),
+            ([1.0e100, -1.0e100, 1.0], [1.0e100, 1.0e100, 1.0]),
+        ];
+        for (a, b) in pairs {
+            assert_eq!(
+                super::dot3_finite_bounded(a, b).to_bits(),
+                super::dot3_inline(a, b).to_bits(),
+                "mismatch for {a:?} · {b:?}"
+            );
+        }
     }
 
     #[test]

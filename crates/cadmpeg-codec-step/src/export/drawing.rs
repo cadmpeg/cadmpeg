@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, Sheet, SheetSize,
     Template, View,
@@ -19,11 +18,14 @@ use cadmpeg_ir::scalar::{Angle, PositiveReal};
 use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
-use super::pmi::{listed, literal, occurrence};
+use super::charges::{Charged, Charges};
+use super::instances::ProductGraph;
+use super::pmi::{literal, occurrence};
+use super::representations::Uses;
 use super::Builder;
+use crate::dialect::StepSchema;
 use crate::geometry;
-use crate::loss::StepLossCode;
-use crate::options::StepSchema;
+use crate::loss::{told, StepLossCode};
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod camera;
@@ -38,7 +40,7 @@ pub(super) struct Plan<'a> {
     sheets: Vec<PlannedSheet<'a>>,
     views: BTreeMap<&'a str, PlannedView<'a>>,
     frames: BTreeMap<&'a str, Option<Frame<'a>>>,
-    charges: Charges<'a>,
+    charges: Charges<'a, Drawing>,
 }
 
 struct PlannedSheet<'a> {
@@ -100,48 +102,14 @@ struct Base<'a> {
     group: Option<&'a ProjectionGroup>,
 }
 
-#[derive(Default)]
-struct Charges<'a> {
-    by_code: BTreeMap<(StepLossCode, &'static str), BTreeSet<&'a str>>,
-}
+impl Charged for Drawing {
+    const NOUN: &'static str = "drawing(s)";
+    const OMITTED: StepLossCode = StepLossCode::DrawingPresentationRecordsOmitted;
+    const REDUCED: StepLossCode = StepLossCode::DrawingReduced;
+    const ASSUMED: StepLossCode = StepLossCode::DrawingCameraAssumed;
 
-impl<'a> Charges<'a> {
-    fn not_written(&mut self, drawing: &'a Drawing, why: &'static str) {
-        self.add(
-            StepLossCode::DrawingPresentationRecordsOmitted,
-            drawing,
-            why,
-        );
-    }
-
-    fn reduced(&mut self, drawing: &'a Drawing, what: &'static str) {
-        self.add(StepLossCode::DrawingReduced, drawing, what);
-    }
-
-    fn assumed(&mut self, drawing: &'a Drawing, what: &'static str) {
-        self.add(StepLossCode::DrawingCameraAssumed, drawing, what);
-    }
-
-    fn add(&mut self, code: StepLossCode, drawing: &'a Drawing, what: &'static str) {
-        let ids = self.by_code.entry((code, what)).or_default();
-        ids.insert(drawing.id.as_str());
-    }
-
-    fn notes(&self) -> Vec<(StepLossCode, String)> {
-        let notes = self.by_code.iter().map(|((code, what), ids)| {
-            let verb = match code {
-                StepLossCode::DrawingReduced => "were written to STEP without",
-                StepLossCode::DrawingCameraAssumed => "were written to STEP with an assumed",
-                _ => "were not written to STEP;",
-            };
-            let message = format!(
-                "{} drawing(s) {verb} {what}: {}",
-                ids.len(),
-                listed(ids.iter().copied())
-            );
-            (*code, message)
-        });
-        notes.collect()
+    fn id(&self) -> &str {
+        self.id.as_str()
     }
 }
 
@@ -401,12 +369,7 @@ fn owners(definitions: &[ProductDefinition]) -> HashMap<&str, Option<&str>> {
 fn states(ir: &CadIr) -> HashMap<&str, &[BodyId]> {
     let states = ir.design.scopes.iter().flat_map(|scope| &scope.current);
     states
-        .filter_map(|state| match &state.at {
-            Position::After(Member::Feature(feature)) => {
-                Some((feature.as_str(), state.bodies.as_slice()))
-            }
-            _ => None,
-        })
+        .filter_map(|state| Some((state.at.feature()?.as_str(), state.bodies.as_slice())))
         .collect()
 }
 
@@ -414,13 +377,13 @@ struct Writer<'b, 'a> {
     b: &'b mut Builder<'a>,
     model: Ref,
     flat: Ref,
-    charges: Charges<'a>,
+    charges: Charges<'a, Drawing>,
     contexts: PmiContexts<'a>,
     by_id: BTreeMap<&'a str, &'a Drawing>,
     areas: HashMap<&'a str, Ref>,
     cameras: BTreeMap<u64, Vec<Ref>>,
-    extents: Extents<'a>,
-    root: Option<&'a ProductDefinition>,
+    extents: Extents<'b>,
+    root: Option<&'b ProductDefinition>,
     owners: HashMap<&'a str, Option<&'a str>>,
     states: HashMap<&'a str, &'a [BodyId]>,
     parts: HashMap<Vec<u64>, Ref>,
@@ -438,6 +401,7 @@ impl<'a> Builder<'a> {
         &mut self,
         plan: Plan<'a>,
         placements: &[Placement<'a>],
+        graph: &ProductGraph<'a>,
         model: Ref,
     ) {
         let Plan {
@@ -449,7 +413,7 @@ impl<'a> Builder<'a> {
         } = plan;
         let ir = self.ir;
         if sheets.is_empty() && sets.is_empty() {
-            return self.charge_drawings(&charges);
+            return self.charge(&charges);
         }
         let flat = if sheets.is_empty() {
             model
@@ -476,11 +440,11 @@ impl<'a> Builder<'a> {
                 .collect(),
             areas: HashMap::new(),
             cameras: BTreeMap::new(),
-            extents: Extents::new(ir),
-            root: ir
-                .model
-                .product_definitions
+            extents: Extents::new(graph),
+            root: graph
+                .definitions
                 .iter()
+                .map(|definition| &**definition)
                 .find(|definition| definition.is_root()),
             owners: owners(&ir.model.product_definitions),
             states: states(ir),
@@ -499,12 +463,6 @@ impl<'a> Builder<'a> {
         }
         writer.sets(&sets);
         writer.finish(placements);
-    }
-
-    fn charge_drawings(&mut self, charges: &Charges<'_>) {
-        for (code, message) in charges.notes() {
-            self.loss(code, message);
-        }
     }
 
     fn emit_flat_context(&mut self) -> Ref {
@@ -805,42 +763,37 @@ impl<'a> Writer<'_, 'a> {
         if !self.hidden.is_empty() {
             self.b.emitter.emit("INVISIBILITY", &refs(&self.hidden));
         }
-        self.b.charge_drawings(&self.charges);
+        self.b.charge(&self.charges);
     }
 
     /// Links each presentation to what it depicts. ISO 10303-43
     /// `item_identified_representation_usage` UR1 and UR2 admit an item and a
     /// definition once in a sheet or a view.
     fn associations(&mut self, placements: &[Placement<'a>]) {
-        let mut links = BTreeSet::new();
+        let mut links = Uses::default();
         let mut lost = BTreeSet::new();
         for placement in placements {
             let Some(area) = self.areas.get(placement.area).copied() else {
                 continue;
             };
             for definition in &placement.definitions {
-                let used = [placement.item, *definition]
-                    .iter()
-                    .any(|end| links.contains(&(area.0, end.0)));
-                if used {
+                let ends = [(area, placement.item), (area, *definition)];
+                if !links.first(ends) {
                     lost.insert(placement.annotation);
                     continue;
                 }
-                links.extend([(area.0, placement.item.0), (area.0, definition.0)]);
                 self.b.emitter.emit(
                     "DRAUGHTING_MODEL_ITEM_ASSOCIATION",
                     &format!("'','',{definition},{area},{}", placement.item),
                 );
             }
         }
-        if !lost.is_empty() {
-            let message = format!(
-                "{} PMI annotation(s) were written to STEP without a further link of a presentation on a drawing: {}",
-                lost.len(),
-                listed(lost.iter().copied())
-            );
-            self.b.loss(StepLossCode::PmiAnnotationReduced, message);
-        }
+        self.b.losses.extend(told(
+            StepLossCode::PmiAnnotationReduced,
+            "PMI annotation(s)",
+            "were written to STEP without a further link of a presentation on a drawing",
+            &lost,
+        ));
     }
 }
 

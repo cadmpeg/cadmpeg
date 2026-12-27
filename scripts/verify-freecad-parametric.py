@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Run the writer tests or check a cache-free FCStd file in FreeCAD."""
+"""Run the writer tests or check in FreeCAD an FCStd file that caches no shape.
+
+The objects that the expectations list under `stored` hold geometry of their
+own. Every other shape must come from a recompute.
+"""
 
 import argparse
 import json
@@ -128,17 +132,30 @@ def check_edit(document, edit, content):
     return sheet, address
 
 
-def without_shapes(saved):
+def stored_entries(xml, stored):
+    """The archive entries that hold the shapes of the objects `stored`."""
+    return {part.attrib["file"]
+            for obj in xml.findall("./ObjectData/Object") if obj.attrib["name"] in stored
+            for part in obj.findall("./Properties/Property[@name='Shape']/Part")}
+
+
+def without_shapes(saved, stored):
     cold = saved.with_suffix(".cold.FCStd")
     with zipfile.ZipFile(saved) as source, zipfile.ZipFile(cold, "w") as target:
         xml = ET.fromstring(source.read("Document.xml"))
-        for props in xml.findall("./ObjectData/Object/Properties"):
+        kept = stored_entries(xml, stored)
+        for obj in xml.findall("./ObjectData/Object"):
+            props = obj.find("Properties")
+            if props is None or obj.attrib["name"] in stored:
+                continue
             for shape in props.findall("./Property[@name='Shape']"):
                 props.remove(shape)
                 props.set("Count", str(len(props.findall("Property"))))
         target.writestr("Document.xml", ET.tostring(xml, encoding="utf-8", xml_declaration=True))
         for entry in source.infolist():
-            if entry.filename != "Document.xml" and not entry.filename.lower().endswith(SHAPE_EXTENSIONS):
+            if entry.filename != "Document.xml" and (
+                    entry.filename in kept
+                    or not entry.filename.lower().endswith(SHAPE_EXTENSIONS)):
                 target.writestr(entry, source.read(entry))
     return cold
 
@@ -162,10 +179,13 @@ def native_check(request):
             app.closeDocument(source.Name)
     document = app.openDocument(case["input"])
     edit = case.get("edit")
+    stored = case.get("stored", [])
     edited = request.with_suffix(".FCStd")
     try:
-        for name in case["shapes"]:
+        for name in case["shapes"].keys() - set(stored):
             require(document.getObject(name).Shape.isNull(), f"{name} already has a shape")
+        for name in stored:
+            require(not document.getObject(name).Shape.isNull(), f"{name} has no stored shape")
         require(document.recompute() >= 0, "initial recompute failed")
         check_carriers(document, case["input"])
         check_document(document, case, interop)
@@ -179,11 +199,11 @@ def native_check(request):
     finally:
         app.closeDocument(document.Name)
     if edit:
-        for path in (edited, without_shapes(edited)):
+        for path in (edited, without_shapes(edited, stored)):
             document = app.openDocument(str(path))
             try:
                 if path != edited:
-                    for name in edit["after"]["shapes"]:
+                    for name in edit["after"]["shapes"].keys() - set(stored):
                         require(document.getObject(name).Shape.isNull(), f"{name} already has a shape")
                 interop["recompute"](document)
                 check_edit(document, edit, edit["value"])
@@ -198,7 +218,8 @@ def native_check(request):
 def verify_input(cli, path, case, work):
     with zipfile.ZipFile(path) as archive:
         require("Document.xml" in archive.namelist(), "missing Document.xml")
-        require(not any(name.lower().endswith(SHAPE_EXTENSIONS)
+        stored = stored_entries(ET.fromstring(archive.read("Document.xml")), case.get("stored", []))
+        require(not any(name.lower().endswith(SHAPE_EXTENSIONS) and name not in stored
                         for name in archive.namelist()), "input has a shape cache")
     require(case.get("shapes"), "missing shape expectations")
     request = work / "case.json"

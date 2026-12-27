@@ -166,6 +166,13 @@ fn row(
     })
 }
 
+static COUNTED_NAME_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_NAME));
+static COUNTED_VISIBILITY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_VISIBILITY));
+static COUNTED_OVERRIDE_VISIBILITY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_OVERRIDE_VISIBILITY));
+
 fn read(
     ctx: &DecodeContext<'_>,
     view: View<'_>,
@@ -175,7 +182,7 @@ fn read(
     let mut rows = Vec::new();
     let mut refused = 0_u64;
     let mut first = None;
-    for relative in memchr::memmem::find_iter(view.window(), COUNTED_NAME) {
+    for relative in COUNTED_NAME_FINDER.find_iter(view.window()) {
         let offset = view
             .start()
             .checked_add(relative)
@@ -201,8 +208,10 @@ fn read(
             first.unwrap_or_default()
         )));
     }
-    let native_names = memchr::memmem::find_iter(view.window(), COUNTED_VISIBILITY).count()
-        + memchr::memmem::find_iter(view.window(), COUNTED_OVERRIDE_VISIBILITY).count();
+    let native_names = COUNTED_VISIBILITY_FINDER.find_iter(view.window()).count()
+        + COUNTED_OVERRIDE_VISIBILITY_FINDER
+            .find_iter(view.window())
+            .count();
     if native_names != 0 {
         losses.push(F3dLossCode::SceneVisibilityNative.note(format!(
             "{stream}: {native_names} saved scene visibility name(s) remain in the native source image with unresolved node framing and instance bindings (DR-252)."
@@ -464,12 +473,13 @@ pub(crate) fn validate(
                 return None;
             };
             Some(cadmpeg_ir::report::check::Finding {
-                related: Vec::new(),
-                check: cadmpeg_ir::report::check::Check::NativeLinks,
-                rule: cadmpeg_ir::rule_name!("f3d/scene.displayed-pose-binding"),
-                severity: cadmpeg_ir::report::Severity::Error,
-                message: message.to_owned(),
                 entity: Some(row.id.clone()),
+                ..cadmpeg_ir::report::check::Finding::new(
+                    cadmpeg_ir::report::check::Check::NativeLinks,
+                    cadmpeg_ir::rule_name!("f3d/scene.displayed-pose-binding"),
+                    cadmpeg_ir::report::Severity::Error,
+                    message.to_owned(),
+                )
             })
         })
         .collect()

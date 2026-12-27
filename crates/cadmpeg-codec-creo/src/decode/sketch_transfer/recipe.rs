@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature recipe, schema class, and revolution-extent helpers.
 
-use super::super::uniqueness::{unique_feature_definition_for_transform, UniqueById};
+use super::super::uniqueness::unique_feature_definition_for_transform;
 use crate::container::ContainerScan;
 use crate::feature::schema::SchemaClass;
+use crate::uniqueness::{all_equal, UniqueById};
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,14 +58,13 @@ fn row_form_recipe(
     scan: &ContainerScan,
     feature_id: u32,
 ) -> Option<crate::feature::operations::FeatureRecipe> {
-    let mut recipes = scan
+    let recipes = scan
         .features
         .rows
         .iter()
         .filter(|row| row.feature_id == feature_id)
         .map(crate::feature::rows::FeatureRow::section_sweep_form_recipe);
-    let first = recipes.next()??;
-    recipes.all(|recipe| recipe == Some(first)).then_some(first)
+    all_equal(recipes).flatten()
 }
 
 pub(in super::super) fn admitted_feature_recipe_parent(

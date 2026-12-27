@@ -354,15 +354,18 @@ one of these target namespaces:
 The [edition-5 schema](https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model/DomainModel.xsd)
 is the governing declaration of that edition.
 
-CADIR decision: alternate-encoding detection accepts a BO-Model or Domain Model
-marker only when the XML document element has local name `Uos` and its root
-start tag binds one of the published namespace URIs of that model with an
-`xmlns` attribute. The namespace URI is compared as an exact value. A prefix
-spelling, `xsi:schemaLocation`, filename, XML declaration, text, comment,
-attribute value, or namespace declaration on a child element does not identify
-either exchange. The codec refuses a Domain Model document as
-`step:ap242-domain-model-xml` and reads none of its graph. XML validation and
-schema selection remain outside this bounded marker check.
+CADIR decision: detection accepts a BO-Model or Domain Model marker only when
+the XML document element has local name `Uos` and its root start tag binds one
+of the published namespace URIs of that model with an `xmlns` attribute. The
+namespace URI is compared as an exact value. A prefix spelling,
+`xsi:schemaLocation`, filename, XML declaration, text, comment, attribute
+value, or namespace declaration on a child element does not identify either
+exchange. The codec decodes a BO-Model document as `step:ap242-bo-model-xml`
+and a Domain Model document as `step:ap242-domain-model-xml` for header
+metadata, product definitions, assembly occurrences, placement transforms, and
+external part references (`Storage::External`). Unsupported root elements and
+relationship types record `step/decode.opaque-record-preserved`. Full XML Schema
+validation remains outside this bounded reader.
 
 The BO-Model XML identity system is local to each XML document. In the common
 schema, `uid` has XML Schema type `ID` and `uidRef` has type `IDREF`; they
@@ -397,19 +400,20 @@ navigation in an existing assembly; it does not create or replace the target
 assembly. The practice's Part 28 XML EER scope exclusion also means that an
 ordinary BO-Model `uid`/`uidRef` reference is not an EER.
 
-CADIR decision: the STEP codec classifies a document by its published BO-Model
-namespace and refuses it as an alternate encoding. It does not discover a
-same-stem XML file or infer an association from `FILE_NAME`, filename suffix,
-XML prefix, `Uos`, XML `uid`, XML `Id`, text value, or serialization order. It
-does not compose a BO-Model graph with a Part 21 graph and does not let XML
-values override Part 21 values. A caller that composes the documents must
-provide the explicit resource binding, the declared XML schema edition, an
-identity map for the domain fields it chooses to connect, and a conflict
-policy. CADIR retains both source graphs and source identities. No source
-representation has default precedence. A neutral value is projected only
-when the caller's mapping identifies one semantic field and the source values
-agree. A missing mapping or conflicting values retains both source values,
-emits a composition conflict, and selects no neutral value.
+CADIR decision: the STEP codec classifies and decodes a BO-Model or Domain
+Model XML document independently by its published namespace. It reads
+`Uos/Header` metadata, `Part`/`PartVersion`/`PartView` definitions,
+`NextAssemblyOccurrenceUsage` and `PromissoryUsage` assembly edges,
+`CartesianTransformation` and `AxisPlacement` placement transforms scaled by
+`ExchangeContext.DefaultUnit`, and external file links from
+`ExternalGeometricModel`, `DigitalFile`, `FileLocations`, and
+`DocumentAssignment`. It does not discover a same-stem XML file, read linked
+external files, or infer an association from `FILE_NAME`, filename suffix, XML
+prefix, `Uos`, XML `uid`, XML `Id`, text value, or serialization order. It does
+not compose an XML graph with a Part 21 graph and does not let XML values
+override Part 21 values. A caller that composes separate documents must provide
+the explicit resource binding, the declared XML schema edition, an identity map
+for the domain fields it chooses to connect, and a conflict policy.
 
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:
@@ -1245,11 +1249,22 @@ statement stands. The repetition gives up neither the file nor the DATA
 section.
 
 CADIR decision: a DATA statement with a reference that names no instance and
-no REFERENCE binding is given up as a `data_record` part over its exact
-source with `record.unreadable`. An ANCHOR or DATA item whose expansion
+no REFERENCE binding, or with a resource value that names no anchor outside
+its name attribute, is given up as a `data_record` part over its exact
+source with `record.unreadable`. Each entry of an ANCHOR or REFERENCE section
+is a part of its own, up to its semicolon: an entry that breaks the grammar,
+and an anchor that names no stated instance or value, are given up as an
+`anchor_record` or `reference_record` part with `record.unreadable`. The
+first entry of a repeated anchor name or reference integer stands, and a copy
+of it is left out or given up as a repeated DATA statement is. A REFERENCE
+entry whose integer names a DATA instance is given up, and the instance
+stands. A value instance, an EXPRESS constant, and an ANCHOR, REFERENCE, or
+SIGNATURE section at an implementation level that forbids it are read as in
+`4;3`, and each kind charges one `step/parse.implementation-level-unverified`
+loss. An ANCHOR or DATA item whose expansion
 exceeds its bound is given up as an `anchor_record` or `data_record` part
-with `record.undecoded`. An item that exceeds its bound
-only because it names an omitted anchor drops with the part of that anchor.
+with `record.undecoded`. An item that names an omitted
+anchor drops with the part of that anchor.
 An anchor or record that needs a given-up statement drops with that part, and
 its exact source is retained as an omitted statement. The part names each
 dropped statement by the id of its omitted statement
@@ -1518,12 +1533,22 @@ heights, and the section radius is affine in the height, so the net is the
 surface exactly as a point set. `v` stays the height over the axis. The `u`
 parameter runs over the four quarter arcs and is not the section angle, so
 the pcurves a face stores in the cone's chart are not written for a net
-surface: the writer omits them with `pcurve.on-elliptical-cone-net`, and the
-face boundary stays exact through the 3D edge curves. The heights cover the
-vertices and three interior points of each edge of every face on the cone,
-each end widened by a quarter of the span and by a thousandth of the section
-radius, and stopped halfway between its face and the apex, or at the apex
-itself when the face reaches it. The first pole
+surface or for a surface written over the net: the writer omits them with
+`pcurve.on-elliptical-cone-net`, and the face boundary stays exact through the
+3D edge curves. A `RECTANGULAR_TRIMMED_SURFACE` over the net states the `u`
+parameters of its two section angles, and its heights end where the net ends.
+The net is a B-spline, over which ISO 10303-42 admits only a trim whose values
+run in the direction that `usense` states, so the net starts outside every part
+that such a trim keeps. Where parts of one cone leave no such start, the writer
+states the net without the trim that passes over its start and reports
+`geometry.procedural-reduced-to-carrier`.
+The heights cover the vertices, sample points and spline poles of each edge of
+every face on the cone and on a surface constructed over it. The writer takes
+the points of a face on a replica back through the transformation, and widens
+the heights by the distance of an offset. A part of the cone without edges gives
+its own range of heights. Each end is widened by a quarter of the span and by a
+thousandth of the section radius, and stopped halfway between its face and the
+apex, or at the apex itself when the face reaches it. The first pole
 keeps clear of the ellipse's axes and of the face vertices. The written
 normal of the net is `du x dv`; it opposes the cone's normal on a span that
 lies beyond the apex.
@@ -1531,6 +1556,11 @@ lies beyond the apex.
 A cone under a placement, and a span that crosses the apex where the section
 radius changes sign, state no net: the writer emits the circular
 `CONICAL_SURFACE` with `geometry.elliptical-cone-reduced`.
+
+ISO 10303-42 admits one or two members in the `associated_geometry` of a
+`SURFACE_CURVE`. Where three or more pcurves belong to one edge record, as at an
+edge of three faces of a sheet, the writer states the first two and reports the
+others with `pcurve.beyond-two`.
 
 A carrier that only constructs other geometry is not a shape loss when the file
 holds that geometry. The writer charges
@@ -1567,8 +1597,19 @@ values have endpoint multiplicity `degree + 1`, interior multiplicity `degree`,
 and a control count that forms an integral number of degree-sized spans.
 ISO 10303-42 admits a multiplicity of `degree + 1` at the two end knots only and
 of at most `degree` at an interior knot. The writer states an interior join of
-multiplicity `degree + 1` between two equal poles, or between two equal rows or
-columns of poles, as one pole and the multiplicity `degree`.
+multiplicity `degree + 1` between two poles at one place, or between two such
+rows or columns of poles, as the first pole and the multiplicity `degree`. Poles
+are at one place within 0.01 mm, and within `1e-9` in a parameter plane. Two
+such poles with weights in one ratio scale the weights of all poles after the
+join by that ratio. Weights that depart from one ratio
+by a share count as a distance of twice that share of the extent of the poles. A
+curve, a surface or a pcurve with an interior join of poles further apart, or
+with a weight that is not positive, has no STEP record: the writer leaves the
+carrier out and reports it. Such a join parts the carrier in pieces, and each
+piece has a record. An edge, a face or a pcurve use that lies on one piece is
+written over that piece, with the parameters of the carrier. The writer finds
+the piece of a face from the pcurves of its bounds, or else from points of its
+edges. An edge or a face that passes over the join is left out.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.
@@ -1680,6 +1721,15 @@ parameter selects, because a Cartesian select needs a solved carrier.
 
 ISO 10303-42 defines `TRIMMED_CURVE` as a selected portion of an unchanged
 basis curve. Trim selects are parameter values, Cartesian points, or both.
+`master_representation` has the type `trimming_preference`, which states the
+preferred way of trimming where the trimming is multiply defined. A trim that
+states one form is therefore defined by that form under each value of the
+attribute. CADIR decision: `decode.warning` names a stated preference for an
+absent form. A preferred form that gives no parameter of the basis leaves the
+trim to the other form, and an absent `master_representation` is read as
+`UNSPECIFIED`; `geometry.trim-selector-assumed` reports both. A trimmed curve in a
+parameter space follows the same rules, and its Cartesian selects are read on a
+line, a circle or an ellipse.
 Cartesian selects on lines, circles, and ellipses resolve through the basis
 curve's parameterization. Its local parameter domain is the directed trim
 interval measured from the first select. For basis parameter `t` and trim
@@ -2317,9 +2367,13 @@ loss, then applies the same attribute rule. An empty partial that supplies no
 boundary parameters cannot create a loop or an implicit surface.
 
 CADIR decision: when input declares more than one outer bound, the decoder
-keeps every bound loop in serialized source order and creates the neutral
-`Face` with unclassified loops. The source states no single outer boundary,
-so the decoder states none: it assigns no outer role and the face carries
+keeps every bound loop. The face domain is connected and finite (§5.5.19), so on
+a plane one loop encloses the others. Where the surface is a plane, every loop
+has straight edges, and one loop has the largest area and encloses every other
+loop, that loop is the outer loop and the others are inner loops. The areas
+and enclosure tests use the vertices of straight edges. Intersecting loops and
+loops outside the surface plane stay unclassified. Elsewhere the loops stay in
+serialized source order, no loop has the outer role, and the face carries
 `FaceLoops::Unspecified`. Loop, edge, coedge, surface, and shell admission
 follow the normal path, and the enclosing root is retained. The
 `topology.face-multiple-outer-bounds` warning identifies the face and the
@@ -2743,15 +2797,39 @@ CADIR export decision: Open CASCADE builds a right-handed frame from the axes
 of a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`, so it turns a body that the
 operator reflects. It also ignores the operator's `scale` or applies its
 inverse to the body and to the local origin. The writer therefore states a body
-under a similarity that is not a proper rigid motion by its image, in every
-schema: the points, curves, surfaces and pcurves are placed, the parameters of
-a line and of each parameter range take the scale, a reflection reverses each
-loop, and the body has no `MAPPED_ITEM`. A procedural carrier is then written
-as its placed solved carrier, charged `geometry.procedural-reduced-to-carrier`.
-A body with a carrier that has no exact image, such as a procedural surface
-without a solved form, keeps the operator. The writer charges
-`placement.transformation-operator` for each such body and for each occurrence
-with an operator, because a reader can place them wrongly.
+or an occurrence under a similarity that is not a proper rigid motion without
+that operator, in every schema:
+
+- **Bodies:** points, curves, surfaces and pcurves are placed, the parameters
+  of a line and of each parameter range take the scale, a reflection reverses
+  each loop, and the body has no `MAPPED_ITEM`. A procedural carrier with a
+  solved form is written as its placed solved carrier, charged
+  `geometry.procedural-reduced-to-carrier`. A procedural surface without a
+  solved form whose construction has an exact similarity image (`linear_sweep`,
+  `extrusion`, `axis_revolution`, `revolution`, `offset`, `parallel_offset`,
+  and `subset`) places its construction directly: its directrix or support
+  carrier is placed, its sweep direction and axis transform (negating the
+  revolved axis under a reflection to keep rotation angles unchanged), and an
+  offset distance scales and flips sign when a reflection reverses the placed
+  support normal.
+- **Occurrences:** each occurrence whose similarity transform `T` is not proper
+  rigid factors as `T = R * S`, where `R` is proper rigid and `S` is
+  `diag(s, s, s)` or `diag(s, s, -s)` (reflection across the prototype's XY
+  plane). The occurrence is written as a rigid `ITEM_DEFINED_TRANSFORMATION`
+  for `R` referencing a variant `PRODUCT_DEFINITION` whose cloned bodies carry
+  the placed image under `S` (deduplicated across occurrences of the same
+  prototype that share the same `(s, reflected)` factor). `S` propagates
+  recursively to nested child occurrences so every assembly level uses rigid
+  placements, and prototype definitions left unreferenced after splitting are
+  pruned. Appearance bindings, presentation layers, source attributes, and
+  compatible PMI targets are remapped onto the variant's cloned entities.
+  Occurrences carrying nested transform overrides, external storage, or cyclic
+  references remain unsplit.
+
+A body with a carrier that has no exact image (such as a subdivision surface or
+an opaque procedural surface without a solved form), or an unsplit similarity
+occurrence, keeps `CARTESIAN_TRANSFORMATION_OPERATOR_3D` where the schema
+supports it and charges `placement.transformation-operator` at Info.
 
 ISO 10303-41 §23.4.4 defines `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` as the
 association of a shape-representation relationship with a product-definition
@@ -3091,8 +3169,9 @@ without a placement. The writer reports each other measure with
 a basis that is not a validation value, a state target, a target that names
 no bodies or does not resolve, a product definition that is not written,
 bodies that are not all bodies of one product definition, or a target body
-that is not written, is written in a placement, or whose items are outside
-the definition's shape representations. It reports the precision of a written
+that is not written, is written in a placement or as its image under a scale
+or a reflection, since a measure of bodies holds in their own coordinates, or
+whose items are outside the definition's shape representations. It reports the precision of a written
 measure with `validation.declared-measure-precision-omitted`.
 
 A shape representation contains at least one representation item. In a
@@ -3251,11 +3330,18 @@ second value. Distinct surface sides are handled by the CADIR side projection
 above. The format does not define a color or transparency precedence for other
 applicable style characteristics.
 
-CADIR decision: if a malformed rendering record contains multiple finite
-`SURFACE_STYLE_TRANSPARENT` values, the decoder retains the resolved color,
+CADIR decision: if a malformed rendering record contains multiple
+`SURFACE_STYLE_TRANSPARENT` values in `0.0..1.0`, or none in that range and
+multiple finite values outside it, the decoder retains the resolved color,
 omits transparency for that rendering, and records
 `presentation.surface-transparency-conflict`. It never selects a value from
-the SET serialization order.
+the SET serialization order. A sole value inside the range is the transparency
+of the rendering, also beside values outside the range. A sole finite value
+outside the range, with none inside it, is read as the nearer end of the range:
+0 for a negative value and 1 for a value above 1.
+`presentation.surface-transparency-out-of-range` names each value outside the
+range where a transparency transfers. The standard gives no meaning to such a
+value (open item AP-15).
 
 ISO 10303-46 lists the members of `surface_style_element_select`; a
 transparency enters a surface side style as a `rendering_properties_select`
@@ -3532,6 +3618,10 @@ A measure that is also a `QUALIFIED_REPRESENTATION_ITEM` holds qualifiers. A
 `TYPE_QUALIFIER` states a qualifier of the dimension, such as `maximum`,
 `minimum` or `average`. A `VALUE_FORMAT_TYPE_QUALIFIER` states the format of
 the number: `NR2 x.y` is `x` digits before the decimal mark and `y` after it.
+A `MEASURE_QUALIFICATION` gives the same qualifiers to the measure that its
+`qualified_measure` names (ISO 10303-45). It can name any `MEASURE_WITH_UNIT`,
+so it also qualifies the magnitude of a geometric tolerance and the bounds of a
+`TOLERANCE_VALUE`.
 The name of the `SHAPE_DIMENSION_REPRESENTATION` is `independency` or
 `envelope requirement` where it states a tolerance principle.
 
@@ -3544,7 +3634,11 @@ principle are modifiers of the dimension. The format of the nominal is the
 number format of the one dimension presentation that depicts the dimension, and
 `step:value_format` of the dimension where there is none or several. `NR2..x.y`
 shows no zeros at the ends and states `trim_zeros`; `NR2 x.y` adds them and states
-it false. Neither states a prefix or a suffix. Orientations or formats that disagree transfer none
+it false. Neither states a prefix or a suffix. The format and the type qualifier
+of a tolerance magnitude are `step:value_format` and `step:type_qualifier` of
+the tolerance. Those of the bounds of a `TOLERANCE_VALUE` are
+`step:tolerance_value_format` and `step:tolerance_type_qualifier` of the
+dimension, where the bounds agree. Orientations or formats that disagree transfer none
 and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
 
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's
@@ -3695,7 +3789,9 @@ complex instance uses the `GEOMETRIC_TOLERANCE` partial for inherited `name`,
 `description`, `magnitude`, and `toleranced_shape_aspect`; its exact
 characteristic leaf partial supplies the kind. `magnitude` is optional, and no
 measure of another partial stands for it: a tolerance with none transfers
-without a magnitude. A magnitude that is stated and is not a measure of at least
+without a magnitude. A measure whose type names no quantity, such as a
+`CONTEXT_DEPENDENT_MEASURE`, has the quantity of its length or plane angle unit.
+A magnitude that is stated and is not a measure of at least
 0 does not transfer, and `pmi.tolerance-magnitude-unread` reports it. CAx-IF AP242 PMI Recommended
 Practices 4.1 §6.9.3 shows the same complex form with
 `GEOMETRIC_TOLERANCE_WITH_MODIFIERS` and `POSITION_TOLERANCE` partials.
@@ -3725,7 +3821,9 @@ partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in
 any letter case, and another one is a `Native` name.
 A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a length
-by its type. A value of another quantity, or one that is not positive where the
+by its type. CADIR decision: a typed length measure in the place of the
+`LENGTH_MEASURE_WITH_UNIT` states no unit. It is read in the length unit of the
+document and reports `pmi.length-unit-unresolved`. A value of another quantity, or one that is not positive where the
 arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
 as does a type that AP242 does not name, which is a `Native` modifier without its
 value, and a modifier that is neither an enumerator nor such a record.
@@ -3740,7 +3838,8 @@ circular` and `spherical`. `PROJECTED_ZONE_DEFINITION` adds a boundary set,
 projection-end shape aspect, and positive projected length to a zone.
 `PROJECTED_ZONE_DEFINITION_WITH_OFFSET` adds a signed offset. A zone can have
 more than one projected definition. CADIR decision: the end is every item of its aspect. Zone references supply ownership;
-aggregate order does not. All length values use their explicit measure units.
+aggregate order does not. A length that names a `LENGTH_MEASURE_WITH_UNIT` uses
+the unit of that measure.
 ISO 10303-47 `tolerance_zone_target` admits a geometric tolerance, a
 dimensional location, a dimensional size, and a general datum reference as a
 defining tolerance. `PLUS_MINUS_TOLERANCE` is of another type.
@@ -3933,7 +4032,9 @@ with no relationship and is reported.
 A value format is the one that the source states, or `NR2 x.y` with the digits
 of the written nominal as `x` and the decimals of the one presentation that
 depicts the dimension as `y`. The text of the source is not written where a
-presentation states other decimals.
+presentation states other decimals. An angle has no value format: its decimals
+are those of the shown degrees, and the nominal is in radians. The dimension
+reports the format.
 
 A presentation with one part is an annotation occurrence, and any other is a
 `DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a

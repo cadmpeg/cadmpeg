@@ -1,4 +1,5 @@
 use super::super::{reconcile_direct_circle_dimension_carriers, MarkerCircleInputs};
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
@@ -6,8 +7,8 @@ use crate::design_read::sketches::{
 };
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+    SketchInputEntity, SketchInputKind,
 };
 use crate::test_support::records::feature_node;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};

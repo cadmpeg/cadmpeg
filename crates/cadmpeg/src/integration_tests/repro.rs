@@ -89,12 +89,13 @@ fn repro_cli_nonreproducing_cut_is_written_before_optional_failure() {
     let document = cadmpeg_ir::examples::unit_cube().unwrap();
     std::fs::write(&input, json::to_vec(&document).unwrap()).unwrap();
     let finding = cadmpeg_ir::report::check::Finding {
-        rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-finding-requiring-additional-context"),
-        check: Check::GeometricConsistency,
-        severity: cadmpeg_ir::report::Severity::Error,
         entity: Some(document.geometry.bodies[0].id.to_string()),
-        related: Vec::new(),
-        message: "synthetic finding requiring additional context".into(),
+        ..cadmpeg_ir::report::check::Finding::new(
+            Check::GeometricConsistency,
+            cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-finding-requiring-additional-context"),
+            cadmpeg_ir::report::Severity::Error,
+            "synthetic finding requiring additional context".into(),
+        )
     };
     let payload =
         cadmpeg_core::json!({"input_path": input, "check_report": {"findings": [finding]}});
@@ -165,9 +166,8 @@ fn repro_bundle_holds_the_one_zero() {
     });
     for coedge in &mut document.geometry.coedges {
         coedge.pcurves.push(PcurveUse {
-            pcurve: pcurve.clone(),
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new([-0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(pcurve.clone())
         });
     }
     document.finalize();
@@ -204,4 +204,21 @@ fn repro_bundle_holds_the_one_zero() {
         .flat_map(|coedge| &coedge.pcurves)
         .any(|use_| use_.parameter_range.is_some()));
     assert!(!holds_negative_zero(&json::from_slice(&bytes).unwrap()));
+}
+
+#[test]
+fn a_fragment_check_refuses_the_flags_of_a_native_read() {
+    for flags in [
+        &["--input-format", "cadir"][..],
+        &["--limits", "service"],
+        &["--max-input-bytes", "4"],
+        &["--no-salvage"],
+        &["--container-only"],
+    ] {
+        let args = ["cadmpeg", "check", "--fragment", "bundle.json"];
+        let error = crate::Cli::try_parse_from(args.iter().chain(flags))
+            .map(|cli| format!("{:?}", cli.command))
+            .expect_err(flags[0]);
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
 }

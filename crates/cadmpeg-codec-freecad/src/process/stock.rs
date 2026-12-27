@@ -105,8 +105,8 @@ pub(super) fn workpieces<'a>(
             continue;
         };
         workpieces.setups.push(WorkpieceSetup {
-            workpiece: selection,
             placement,
+            ..WorkpieceSetup::new(selection)
         });
         workpieces.places.insert(
             clone.id(),
@@ -135,8 +135,10 @@ pub(super) fn stock(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
             let mut side = |names: [&str; 3]| names.map(|name| fields.dimension(name, Length::new));
             let offsets = BoxOffsets {
                 corner,
-                low: side(["ExtXneg", "ExtYneg", "ExtZneg"]),
-                high: side(["ExtXpos", "ExtYpos", "ExtZpos"]),
+                ..BoxOffsets::new(
+                    side(["ExtXneg", "ExtYneg", "ExtZneg"]),
+                    side(["ExtXpos", "ExtYpos", "ExtZpos"]),
+                )
             };
             fields.take("Base");
             Some(StockRule::Relative(offsets))
@@ -174,10 +176,7 @@ pub(super) fn stock(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
 fn fixed(fields: &mut Fields<'_, '_>) -> StockPlacement {
     let Some(placement) = fields.placement() else {
         fields.charge("the stock stores no placement");
-        let side = || BoxAlignment {
-            side: None,
-            offset: None,
-        };
+        let side = || BoxAlignment::new();
         return StockPlacement::Aligned([side(), side(), side()]);
     };
     StockPlacement::Transform(placement)

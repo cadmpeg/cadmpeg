@@ -140,7 +140,7 @@ impl ChartSamples {
         Some((self.extended_to(end, limit, chord_scale?)?, true))
     }
 
-    fn extended_to(&self, end: usize, point: Point3, base_scale: f64) -> Option<Self> {
+    pub(super) fn extended_to(&self, end: usize, point: Point3, base_scale: f64) -> Option<Self> {
         let point = FinitePoint3::new(point)?;
         let mut samples: Vec<_> = self.samples.iter().copied().collect();
         let (terminal, direction) = if end == 0 {

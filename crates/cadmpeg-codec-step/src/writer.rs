@@ -12,10 +12,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cadmpeg_core::text::maybe_halfway_tie_f64;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use hashbrown::HashTable;
 
-use crate::options::StepSchema;
+use crate::dialect::StepSchema;
 
 static NON_FINITE_EVER: AtomicBool = AtomicBool::new(false);
 
@@ -116,8 +116,7 @@ step_tallies! {
     MechanicalDesignGeometricPresentationRepresentation => "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
 }
 
-mod placement;
-pub(crate) mod target;
+pub(crate) mod placement;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Ref(pub u64);

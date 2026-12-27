@@ -10,13 +10,28 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::CodecError;
 
-/// Maximum uncompressed size admitted for a single `Snappy` block.
-// resource-cap: MAX_SNAPPY_BLOCK_UNCOMPRESSED_BYTES = 2
-const MAX_SNAPPY_BLOCK_UNCOMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
-
 /// Maximum encoded varint bytes for a 32-bit `Snappy` uncompressed length.
 // resource-cap: MAX_SNAPPY_VARINT_BYTES = 1
 const MAX_SNAPPY_VARINT_BYTES: usize = 5;
+
+/// Maximum uncompressed bytes a valid raw `Snappy` block of `compressed_len`
+/// bytes can emit.
+///
+/// After at least 1 byte for the length varint and 2 bytes for the initial
+/// literal (1 output byte), each 3-byte copy-2 element emits at most 64 bytes;
+/// 1 or 2 trailing bytes add at most 1 (literal extension) or 11 (copy-1).
+fn max_snappy_uncompressed(compressed_len: u64) -> u64 {
+    if compressed_len < 3 {
+        return 0;
+    }
+    let rem = compressed_len - 3;
+    let tail = match rem % 3 {
+        0 => 0,
+        1 => 1,
+        _ => 11,
+    };
+    1 + (rem / 3) * 64 + tail
+}
 
 /// Result of walking the `u32` LE block framing without decompressing payloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,9 +187,10 @@ fn validate_and_sum_blocks(body: View<'_>, work: &WorkBudget) -> BlockPlan {
             ));
         };
         let block_u64 = u64::from(uncompressed_len);
-        if block_u64 > MAX_SNAPPY_BLOCK_UNCOMPRESSED_BYTES {
+        let max_output = max_snappy_uncompressed(u64::from(compressed_len));
+        if block_u64 > max_output {
             return BlockPlan::Unreadable(format!(
-                "Snappy block {block_index} declares {block_u64} uncompressed bytes above block bound"
+                "Snappy block {block_index} declares {block_u64} uncompressed bytes above format bound {max_output}"
             ));
         }
         let Some(next_total) = total.checked_add(block_u64) else {
@@ -196,13 +212,22 @@ enum BlockOutcome {
 }
 
 fn decompress_block(mut input: View<'_>, out: &mut Vec<u8>, work: &WorkBudget) -> BlockOutcome {
+    let max_output = max_snappy_uncompressed(u64_from_index(input.remaining()));
     let Some(expected_u32) = read_varint_u32(&mut input) else {
         return BlockOutcome::Unreadable("invalid uncompressed length varint");
     };
-    if u64::from(expected_u32) > MAX_SNAPPY_BLOCK_UNCOMPRESSED_BYTES {
-        return BlockOutcome::Unreadable("block uncompressed length exceeds bound");
+    if u64::from(expected_u32) > max_output {
+        return BlockOutcome::Unreadable("block uncompressed length exceeds format bound");
     }
     let expected_len = index_from_u32(expected_u32);
+    if expected_len > out.capacity() {
+        let Some(additional) = expected_len.checked_sub(out.len()) else {
+            return BlockOutcome::Unreadable("Snappy reservation length overflow");
+        };
+        if out.try_reserve(additional).is_err() {
+            return BlockOutcome::Unreadable("out of memory while reserving Snappy block");
+        }
+    }
 
     while !input.is_empty() {
         if !work.charge() {
@@ -239,18 +264,22 @@ fn decompress_block(mut input: View<'_>, out: &mut Vec<u8>, work: &WorkBudget) -
             if new_len > expected_len {
                 return BlockOutcome::Unreadable("Snappy copy exceeds declared block length");
             }
-            let Some(mut src_index) = out.len().checked_sub(offset) else {
+            let Some(src_start) = out.len().checked_sub(offset) else {
                 return BlockOutcome::Unreadable("invalid Snappy backreference offset");
             };
-            for _ in 0..copy_len {
-                let Some(&byte) = out.get(src_index) else {
-                    return BlockOutcome::Unreadable("Snappy backreference out of bounds");
-                };
-                out.push(byte);
-                let Some(next_src) = src_index.checked_add(1) else {
+            if offset >= copy_len {
+                let Some(src_end) = src_start.checked_add(copy_len) else {
                     return BlockOutcome::Unreadable("Snappy backreference index overflow");
                 };
-                src_index = next_src;
+                out.extend_from_within(src_start..src_end);
+            } else {
+                let mut remaining = copy_len;
+                while remaining > 0 {
+                    let avail = out.len() - src_start;
+                    let take = remaining.min(avail);
+                    out.extend_from_within(src_start..src_start + take);
+                    remaining -= take;
+                }
             }
         }
     }
@@ -259,9 +288,6 @@ fn decompress_block(mut input: View<'_>, out: &mut Vec<u8>, work: &WorkBudget) -
         return BlockOutcome::Unreadable(
             "Snappy decoded length differs from declared block length",
         );
-    }
-    if u64_from_index(out.len()) != u64::from(expected_u32) {
-        return BlockOutcome::Unreadable("Snappy decoded length mismatch");
     }
     BlockOutcome::Ok
 }
@@ -373,6 +399,36 @@ mod tests {
         let work = WorkBudget::new(1024);
         let outcome = decompress_stream(&ctx, root, &work).unwrap();
         assert!(matches!(outcome, ExpandOutcome::Unreadable(_)));
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn bounds_block_uncompressed_length_by_compressed_size() {
+        assert_eq!(super::max_snappy_uncompressed(0), 0);
+        assert_eq!(super::max_snappy_uncompressed(1), 0);
+        assert_eq!(super::max_snappy_uncompressed(2), 0);
+        assert_eq!(super::max_snappy_uncompressed(3), 1);
+        assert_eq!(super::max_snappy_uncompressed(4), 2);
+        assert_eq!(super::max_snappy_uncompressed(5), 12);
+        assert_eq!(super::max_snappy_uncompressed(6), 65);
+        assert_eq!(super::max_snappy_uncompressed(7), 66);
+        assert_eq!(super::max_snappy_uncompressed(8), 76);
+
+        // 6-byte block declaring 16 MiB must fail pre-validation before expansion.
+        let hostile_block = [0x80_u8, 0x80, 0x80, 0x08, 0x00, b'A'];
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&u32::try_from(hostile_block.len()).unwrap().to_le_bytes());
+        stream.extend_from_slice(&hostile_block);
+
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&stream, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(1024);
+        let outcome = decompress_stream(&ctx, root, &work).unwrap();
+        let ExpandOutcome::Unreadable(reason) = outcome else {
+            panic!("expected unreadable outcome, got {outcome:?}");
+        };
+        assert!(reason.contains("format bound"), "{reason}");
         ctx.finish_session().unwrap();
     }
 }

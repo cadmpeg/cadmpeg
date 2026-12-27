@@ -109,8 +109,6 @@ pub(crate) const ROLE_VALUE: u16 = 0;
 pub(crate) const ROLE_LOWER: u16 = 1;
 pub(crate) const ROLE_UPPER: u16 = 2;
 
-pub(crate) const MM_PER_CM: f64 = 10.0;
-
 // resource-cap: MAX_TEXT_UNITS = 2
 const MAX_TEXT_UNITS: usize = 256;
 

@@ -363,17 +363,15 @@ fn decode_skips_a_composite_child_count_over_its_projection_limit() {
 fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_session() {
     let base_id = CurveId::mint("test:model:curve#base").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: base_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
+    ir.geometry.curves.push(Curve::new(
+        base_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
             None,
         ))),
-        source_object: None,
-    });
+    ));
     ir.geometry.points.extend([
         Point::new(
             PointId::mint("test:model:point#base-start-point").expect("identity grammar"),
@@ -389,36 +387,34 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: VertexId::mint("test:model:vertex#base-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#base-start-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#base-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#base-end-point").expect("identity grammar"),
-            tolerance: None,
-        },
+        Vertex::new(
+            VertexId::mint("test:model:vertex#base-start").expect("identity grammar"),
+            PointId::mint("test:model:point#base-start-point").expect("identity grammar"),
+        ),
+        Vertex::new(
+            VertexId::mint("test:model:vertex#base-end").expect("identity grammar"),
+            PointId::mint("test:model:point#base-end-point").expect("identity grammar"),
+        ),
     ]);
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:edge#base-edge").expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(base_id.clone()), Some([0.0, 1.0]))
-            .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::mint("test:model:vertex#base-start").expect("identity grammar"),
             VertexId::mint("test:model:vertex#base-end").expect("identity grammar"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#base-edge").expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(base_id.clone()), Some([0.0, 1.0]))
+                .unwrap(),
+        )
     });
 
     let mut child_id = base_id;
     for level in 0..65 {
         let composite_id =
             CurveId::mint(format!("test:model:curve#composite-{level}")).expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: composite_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        ir.geometry.curves.push(Curve::new(
+            composite_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
                 segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(vec![
                     CompositeCurveSegment {
                         curve: child_id,
@@ -429,8 +425,7 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
                 .unwrap(),
                 self_intersect: None,
             }),
-            source_object: None,
-        });
+        ));
         child_id = composite_id;
     }
 
@@ -453,18 +448,16 @@ fn composite_index_lookups_match_the_unindexed_scan() {
         let absent = CurveId::mint("test:model:curve#absent").expect("identity grammar");
         let mut ir = CadIr::empty();
         for id in [bounded.clone(), edgeless.clone()] {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
+            ir.geometry.curves.push(Curve::new(
                 id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(1.0, 0.0, 0.0),
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
         }
         ir.geometry.points.extend([
             Point::new(
@@ -481,42 +474,36 @@ fn composite_index_lookups_match_the_unindexed_scan() {
             ),
         ]);
         ir.geometry.vertices.extend([
-            Vertex {
-                id: VertexId::mint("test:model:vertex#start").expect("identity grammar"),
-                point: PointId::mint("test:model:point#start-point").expect("identity grammar"),
-                tolerance: None,
-            },
-            Vertex {
-                id: VertexId::mint("test:model:vertex#end").expect("identity grammar"),
-                point: PointId::mint("test:model:point#end-point").expect("identity grammar"),
-                tolerance: None,
-            },
+            Vertex::new(
+                VertexId::mint("test:model:vertex#start").expect("identity grammar"),
+                PointId::mint("test:model:point#start-point").expect("identity grammar"),
+            ),
+            Vertex::new(
+                VertexId::mint("test:model:vertex#end").expect("identity grammar"),
+                PointId::mint("test:model:point#end-point").expect("identity grammar"),
+            ),
         ]);
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("test:model:edge#edge").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(bounded.clone()),
-                Some([0.0, 2.0]),
-            )
-            .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("test:model:vertex#start").expect("identity grammar"),
                 VertexId::mint("test:model:vertex#end").expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("test:model:edge#edge").expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(bounded.clone()), Some([0.0, 2.0]))
+                    .unwrap(),
+            )
         });
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: bounded.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            bounded.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 1.0, 0.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
 
         let index = CompositeIndex::from_ir(&ir);
         assert_eq!(
@@ -587,33 +574,29 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
     let point = PointId::mint("test:model:point#base").expect("identity grammar");
     let corner = Point3::new(0.0, 0.0, 0.0);
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: base.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
+    ir.geometry.curves.push(Curve::new(
+        base.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
             1,
             vec![0.0, 0.0, 1.0, 2.0, 2.0],
             vec![corner, Point3::new(1.0, 0.0, 0.0), corner],
             None,
         ))),
-        source_object: None,
-    });
+    ));
     ir.geometry.points.push(Point::new(
         point.clone(),
         cadmpeg_ir::units::FinitePoint3::new(corner).expect("a finite position is a point"),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:edge#base").expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(base.clone()), Some([0.0, 2.0]))
-            .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#base").expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(base.clone()), Some([0.0, 2.0])).unwrap(),
+        )
     });
     let mut levels = vec![base];
     for level in 1..=50 {
@@ -624,10 +607,9 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
             same_sense: true,
             transition: CompositeCurveTransition::Continuous,
         };
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
                 segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(vec![
                     segment.clone(),
                     segment,
@@ -635,8 +617,7 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
                 .unwrap(),
                 self_intersect: None,
             }),
-            source_object: None,
-        });
+        ));
         levels.push(id);
     }
 

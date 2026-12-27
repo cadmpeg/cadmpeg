@@ -105,7 +105,7 @@ pub(super) fn read(
     links: &Links<'_>,
     grouped: bool,
 ) -> Result<Option<ReadBinder>, CodecError> {
-    let support = required!(super::property(properties, "Support"));
+    let support = required!(crate::native::property(properties, "Support"));
     let mut sources = Vec::new();
     for link in support
         .links()

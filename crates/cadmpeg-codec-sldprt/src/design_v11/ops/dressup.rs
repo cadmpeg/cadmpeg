@@ -37,6 +37,7 @@ use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
 use crate::resolved_features::projections::RadiusStation;
 use crate::sole;
+use crate::stored::NATIVE_TO_IR;
 
 pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
@@ -123,7 +124,10 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     if !third.is_empty() {
         reader.unread("the hold lines of a face fillet");
     }
-    let (size, profile) = fillet_section(reader);
+    let (size, profile) = match face_distances(reader) {
+        Some((size, names)) => (Some(size), conic_beside(reader, &names)),
+        None => fillet_section(reader),
+    };
     let side = |faces| FaceSide { faces, hold: None };
     Some(FilletSet::Faces {
         first: side(first),
@@ -314,6 +318,26 @@ fn walked_size<'a>(reader: &mut Reader<'a>) -> Option<(FilletSize, Vec<&'a str>)
     Some((FilletSize::Offsets { first, second }, names))
 }
 
+/// The size of a face fillet of two lengths: a distance on the faces of each
+/// side. The object does not tell which side each belongs to: `D1` is taken for
+/// the first one. The dimensions that state the size come with it.
+fn face_distances<'a>(reader: &mut Reader<'a>) -> Option<(FilletSize, Vec<&'a str>)> {
+    let mut names = reader.dimensions();
+    names.retain(|name| conic_rho(reader, name).is_none());
+    names.sort_unstable();
+    let [first, second] = names[..] else {
+        return None;
+    };
+    if !names.iter().all(|name| reader.holds(name, &LENGTH)) {
+        return None;
+    }
+    let [first, second] =
+        [first, second].map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+    let feature = reader.feature.id.clone();
+    reader.out.fillet_distances.push(feature);
+    Some((FilletSize::Offsets { first, second }, names))
+}
+
 fn rounds_faces(reader: &Reader<'_>) -> bool {
     let lists = reader.context.read.fillet_lists(reader.record);
     lists.is_some_and(|lists| matches!(&lists[..], [_, faces, _, _, ..] if !faces.is_empty()))
@@ -473,7 +497,13 @@ fn value_station(
             along: Along::Chain {},
             fraction: Some(Dimension::Literal(Fraction::new(station.position)?)),
         },
-        value: reader.bind(&station.dimension, &LENGTH, Some(radius)),
+        value: match &station.dimension {
+            Some(dimension) => reader.bind(dimension, &LENGTH, Some(radius)),
+            None => {
+                reader.unread("the dimensions of variable fillet edges whose ends name none");
+                Some(Dimension::Literal(radius))
+            }
+        },
     })
 }
 
@@ -680,7 +710,7 @@ fn wrap_effect(reader: &mut Reader<'_>, walked: &WalkedWrap) -> Option<EmbossEff
         return Some(EmbossEffect::Scribe);
     }
     // The record of a wrap can list the dimensions of its sketch in place of its own.
-    let depth = PositiveLength::new(walked.depth_m * 1000.0)?;
+    let depth = PositiveLength::new(walked.depth_m * NATIVE_TO_IR)?;
     let own = reader.value("D1", &LENGTH, PositiveLength::new);
     let own = own.and_then(|Value(own)| own);
     let own = own.is_some_and(|own| (own.get() - depth.get()).abs() < EPS_WRAP_DEPTH);
@@ -878,7 +908,7 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
     };
     let context = reader.context;
     let holds = |list: &Vec<u32>, start: [f64; 3], end: [f64; 3]| {
-        let mut held = context
+        let held = context
             .names
             .identities()
             .iter()
@@ -891,20 +921,18 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
                 let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
                 let geometry = surface.geometry.solved()?;
                 let near = |point: [f64; 3]| {
-                    let point = Point3::from(point.map(|metres| metres * 1000.0));
+                    let point = Point3::from(point.map(|metres| metres * NATIVE_TO_IR));
                     Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)
                 };
                 near(end)?.then(|| near(start)).flatten()
             });
-        let first = held.next()?;
-        held.all(|other| other == first).then_some(first)
+        sole::unanimous(held)
     };
     let measured = context.read.measured(reader.record, setback);
-    let mut sides = measured
+    let sides = measured
         .iter()
         .map(|&(start, end)| reference_side([holds(first, start, end), holds(second, start, end)]));
-    let side = sides.next()??;
-    sides.all(|other| other == Some(side)).then_some(side)
+    sole::unanimous(sides).flatten()
 }
 
 fn chamfer_reference(
@@ -1029,11 +1057,12 @@ fn selected_sides<'a>(
 
 fn shared_face<'a>(bounds: &[[&'a Vec<u32>; 2]]) -> Option<&'a Vec<u32>> {
     let (first, others) = bounds.split_first()?;
-    let mut shared = first
-        .iter()
-        .filter(|face| others.iter().all(|edge| edge.contains(face)));
-    let face = shared.next()?;
-    shared.next().is_none().then_some(*face)
+    sole::sole(
+        first
+            .iter()
+            .filter(|face| others.iter().all(|edge| edge.contains(face))),
+    )
+    .copied()
 }
 
 fn selected_faces<'a>(

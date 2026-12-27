@@ -27,7 +27,7 @@ use super::super::tree::Plane;
 use super::{resolve, METRES_PER_MILLIMETRE};
 use crate::design_v11::profile_check;
 use crate::records::SketchRelationKind;
-use crate::resolved_features::write_prepare::GENERATED_NAME;
+use crate::writer::write_prepare::GENERATED_NAME;
 
 /// Largest sine of the angle between a sketch normal and the normal of its
 /// default plane.

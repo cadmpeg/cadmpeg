@@ -19,7 +19,7 @@ use super::ids::{ArchiveKey, ArchiveRecordKey, ArchiveRevisions, RevisionId};
 use super::lease::{ArchiveLease, BoundRevisions, MaterializeError, TokenCursor};
 use super::ledger::{MemoryLedger, MemoryReservation};
 use super::raw::RevisionMeta;
-use crate::brep::FastMap;
+use crate::fast_hash::FastMap;
 use crate::kernel_header::RefWidth;
 use crate::sab::{lex, Lexed, Token};
 use crate::stream_error::StreamError;

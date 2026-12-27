@@ -30,9 +30,10 @@ use serde::{Deserialize, Serialize};
 /// };
 /// record.links.push(String::from("malformed"));
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct NativeUnknownRecord {
     /// Arena id.
     pub id: UnknownId,
@@ -107,6 +108,7 @@ impl From<&NativeUnknownRecord> for crate::native::NativeRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct UnknownRecord {
     /// Arena id.
     id: UnknownId,
@@ -122,6 +124,7 @@ pub struct UnknownRecord {
     /// The classes its bytes can hold undecoded, which the sidecar record of
     /// it states. The record itself does not store them.
     #[serde(skip)]
+    #[identities(literal)]
     untyped: BTreeSet<ArenaClass>,
 }
 

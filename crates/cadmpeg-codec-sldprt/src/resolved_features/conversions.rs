@@ -4,19 +4,18 @@
 //! follows its bend features, the fixed face, and the bends
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+use crate::sheet_classes::BEND_CLASS;
+use crate::sole::{sole, unanimous};
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
 use super::is_class_token;
 use super::lane_objects;
-use super::sheet_classes::BEND_CLASS;
 use super::terminations::declared_single_face_path;
 use crate::layout::sheet_metal_convert_parameters_head as head;
 use crate::records::{Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane};
-use crate::sole::unanimous;
 
 pub(crate) const CONVERT_CLASS: &str = "moSolidToSheetMetal_c";
 const PARAMETERS_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x16\x00moCompSheetmetalFeat_c";
@@ -61,11 +60,7 @@ pub(crate) struct Stated {
     pub(crate) bends: Vec<BendRadius>,
 }
 
-pub(crate) fn read(
-    ctx: &DecodeContext<'_>,
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
-) -> Result<Vec<Conversion>, CodecError> {
+pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<Conversion> {
     let mut conversions = Vec::new();
     for history in histories {
         let by_source = history.features_by_source();
@@ -75,7 +70,7 @@ pub(crate) fn read(
             .filter(|feature| feature.input_class.as_deref() == Some(CONVERT_CLASS))
         {
             let stated = match feature.source_value() {
-                Some(source) => agreed(ctx, lanes, source, &by_source)?,
+                Some(source) => agreed(lanes, source, &by_source),
                 None => None,
             };
             conversions.push(Conversion {
@@ -84,23 +79,22 @@ pub(crate) fn read(
             });
         }
     }
-    Ok(conversions)
+    conversions
 }
 
 fn agreed(
-    ctx: &DecodeContext<'_>,
     lanes: &[FeatureInputLane],
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
-) -> Result<Option<Stated>, CodecError> {
+) -> Option<Stated> {
     let mut readings = Vec::new();
     for lane in lanes {
         let Some(window) = window(lane, source, by_source) else {
             continue;
         };
-        readings.push(stated(ctx, &lane.native_payload, window)?.map(|(stated, _)| stated));
+        readings.push(stated(&lane.native_payload, window).map(|(stated, _)| stated));
     }
-    Ok(unanimous(readings).flatten())
+    unanimous(readings).flatten()
 }
 
 fn window(
@@ -124,83 +118,51 @@ fn window(
 }
 
 pub(crate) fn fixed_face(
-    ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
     lane: &FeatureInputLane,
     feature: &Feature,
-) -> Result<Option<(usize, Vec<FeatureInputComponentPathEntry>)>, CodecError> {
-    let Some(source) = feature.source_value() else {
-        return Ok(None);
-    };
-    let Some(history) = histories
+) -> Option<(usize, Vec<FeatureInputComponentPathEntry>)> {
+    let source = feature.source_value()?;
+    let history = histories
         .iter()
-        .find(|history| history.features.iter().any(|held| held.id == feature.id))
-    else {
-        return Ok(None);
-    };
-    let Some(window) = window(lane, source, &history.features_by_source()) else {
-        return Ok(None);
-    };
-    Ok(stated(ctx, &lane.native_payload, window)?.map(|(stated, marker)| (marker, stated.fixed)))
+        .find(|history| history.features.iter().any(|held| held.id == feature.id))?;
+    let window = window(lane, source, &history.features_by_source())?;
+    stated(&lane.native_payload, window).map(|(stated, marker)| (marker, stated.fixed))
 }
 
-fn stated(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    (start, end): (usize, usize),
-) -> Result<Option<(Stated, usize)>, CodecError> {
-    let Some(window) = payload.get(start..end) else {
-        return Ok(None);
-    };
-    let Some(parameters) = only(window, PARAMETERS_DECLARATION).map(|at| start + at) else {
-        return Ok(None);
-    };
+fn stated(payload: &[u8], (start, end): (usize, usize)) -> Option<(Stated, usize)> {
+    let window = payload.get(start..end)?;
+    let parameters = only(window, PARAMETERS_DECLARATION).map(|at| start + at)?;
     let parameters = parameters + PARAMETERS_DECLARATION.len();
     let thickness_at = parameters + head::THICKNESS;
-    let Some(thickness) = View::f64_le_at(payload, thickness_at).filter(|value| length(*value))
-    else {
-        return Ok(None);
-    };
+    let thickness = View::f64_le_at(payload, thickness_at).filter(|value| length(*value))?;
     let face = parameters + head::FIXED_FACE_CLASS;
-    let Some(face_body) = class_end(payload, face, FACE_DECLARATION) else {
-        return Ok(None);
-    };
+    let face_body = class_end(payload, face, FACE_DECLARATION)?;
     let frame = FRAME
         .iter()
         .flat_map(|value| value.to_le_bytes())
         .collect::<Vec<_>>();
-    let Some(after_face) = payload
+    let after_face = payload
         .get(face..end)
         .and_then(|bytes| memchr::memmem::find(bytes, &frame))
-        .map(|at| face + at)
-    else {
-        return Ok(None);
-    };
-    let Some((marker, fixed)) = declared_single_face_path(ctx, payload, face_body, after_face)?
-    else {
-        return Ok(None);
-    };
+        .map(|at| face + at)?;
+    let (marker, fixed) = declared_single_face_path(payload, face_body, after_face)?;
     let ratio_at = after_face + frame.len() + RATIO_AT;
-    let tail = (|| {
-        let relief_ratio = View::f64_le_at(payload, ratio_at)?;
-        let radius = View::f64_le_at(payload, ratio_at + F64_BYTES)?;
-        let gap = View::f64_le_at(payload, ratio_at + 2 * F64_BYTES)?;
-        let count = View::u32_le_at(payload, ratio_at + COUNT_AT)?;
-        (relief_ratio.is_finite()
-            && relief_ratio > 0.0
-            && length(radius)
-            && length(gap)
-            && (1..=BEND_CEILING).contains(&count))
-        .then_some((relief_ratio, radius, count))
-    })();
-    let Some((relief_ratio, radius, count)) = tail else {
-        return Ok(None);
-    };
+    let relief_ratio = View::f64_le_at(payload, ratio_at)?;
+    let radius = View::f64_le_at(payload, ratio_at + F64_BYTES)?;
+    let gap = View::f64_le_at(payload, ratio_at + 2 * F64_BYTES)?;
+    let count = View::u32_le_at(payload, ratio_at + COUNT_AT)?;
+    if !relief_ratio.is_finite()
+        || relief_ratio <= 0.0
+        || !length(radius)
+        || !length(gap)
+        || !(1..=BEND_CEILING).contains(&count)
+    {
+        return None;
+    }
     let first = ratio_at + COUNT_AT + U32_BYTES;
-    let Some(bends) = bends(payload, first, end, count) else {
-        return Ok(None);
-    };
-    Ok(Some((
+    let bends = bends(payload, first, end, count)?;
+    Some((
         Stated {
             thickness,
             radius,
@@ -209,7 +171,7 @@ fn stated(
             bends,
         },
         marker,
-    )))
+    ))
 }
 
 /// The `count` bend elements from `first`. Each writes the class of
@@ -271,7 +233,5 @@ fn length(value: f64) -> bool {
 }
 
 fn only(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    let mut found = memchr::memmem::find_iter(haystack, needle);
-    let at = found.next()?;
-    found.next().is_none().then_some(at)
+    sole(memchr::memmem::find_iter(haystack, needle))
 }

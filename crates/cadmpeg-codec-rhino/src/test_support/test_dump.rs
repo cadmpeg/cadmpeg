@@ -223,7 +223,7 @@ pub(crate) fn versioned_anonymous_chunk(
     crc_chunk(archive, 0x4000_8000, &payload)
 }
 
-fn anonymous_chunk_excluding(
+pub(crate) fn anonymous_chunk_excluding(
     archive: ArchiveVersion,
     minor: i32,
     body: &[u8],
@@ -809,6 +809,20 @@ pub(crate) fn mesh_parameters(archive: ArchiveVersion) -> Vec<u8> {
     body
 }
 
+pub(crate) fn mesh_parameters_crc_chunk(archive: ArchiveVersion) -> Vec<u8> {
+    let body = mesh_parameters(archive);
+    let subd_start = body
+        .windows(4)
+        .position(|window| window == 0x4000_8000_u32.to_le_bytes())
+        .expect("SubD display parameters anonymous chunk");
+    crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &body,
+        std::slice::from_ref(&(subd_start..body.len())),
+    )
+}
+
 pub(crate) fn object_record_without_end(
     archive: ArchiveVersion,
     object_type: i64,
@@ -839,11 +853,11 @@ pub(crate) fn minimal_document(version: &str, tables: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn metadata_record(typecode: u32, data: Vec<u8>) -> (Vec<u8>, crate::container::Record) {
+pub(crate) fn metadata_record(typecode: u32, data: Vec<u8>) -> (Vec<u8>, crate::records::Record) {
     let length = data.len();
     (
         data,
-        crate::container::Record::long(typecode, 0..length, 0..length),
+        crate::records::Record::long(typecode, 0..length, 0..length),
     )
 }
 
@@ -868,29 +882,6 @@ pub(crate) fn point_payload(point: [f64; 3]) -> Vec<u8> {
     let mut payload = vec![0x10];
     for value in point {
         payload.extend(value.to_le_bytes());
-    }
-    payload
-}
-
-pub(crate) fn nurbs_curve_payload(points: [[f64; 3]; 2]) -> Vec<u8> {
-    let mut payload = vec![0x10];
-    payload.extend(3_i32.to_le_bytes());
-    payload.extend(0_i32.to_le_bytes());
-    payload.extend(2_i32.to_le_bytes());
-    payload.extend(2_i32.to_le_bytes());
-    payload.extend(0_i32.to_le_bytes());
-    payload.extend(0_i32.to_le_bytes());
-    for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 1.0] {
-        payload.extend(value.to_le_bytes());
-    }
-    payload.extend(2_i32.to_le_bytes());
-    payload.extend(0.0_f64.to_le_bytes());
-    payload.extend(1.0_f64.to_le_bytes());
-    payload.extend(2_i32.to_le_bytes());
-    for point in points {
-        for value in point {
-            payload.extend(value.to_le_bytes());
-        }
     }
     payload
 }

@@ -2,7 +2,7 @@
 //! Scope history binding.
 
 use super::brep_source::{active_brep_face_matches_source, is_history_of_blob, sole_history};
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{insert_scope_history_binding, StateLookup};
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
@@ -186,13 +186,13 @@ struct ScopeBodies<'a> {
     scopes: FastMap<Option<&'a str>, Vec<u32>>,
     bindings: FastMap<Option<&'a str>, Vec<&'a DesignBodyBinding>>,
     /// The scope whose stored result bodies have an entity suffix.
-    stored_results: HashMap<(Option<&'a str>, u64), &'a str>,
+    stored_results: FastMap<(Option<&'a str>, u64), &'a str>,
 }
 
 impl<'a> ScopeBodies<'a> {
     fn new(scopes: &'a [DesignParameterScope], body_bindings: &'a [DesignBodyBinding]) -> Self {
         let mut by_occurrence = FastMap::<_, Vec<_>>::default();
-        let mut stored_results = HashMap::new();
+        let mut stored_results = FastMap::default();
         for scope in scopes {
             let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
             by_occurrence
@@ -318,7 +318,7 @@ fn bind_by_state_pair_groups(
         groups.entry(key).or_default().push(index);
     }
     for members in groups.values() {
-        let mut candidate_histories = HashSet::new();
+        let mut candidate_histories = FastSet::default();
         for index in members {
             for history in &candidates[*index].1 {
                 candidate_histories.insert(history.id.as_str());
@@ -328,7 +328,7 @@ fn bind_by_state_pair_groups(
             continue;
         }
         loop {
-            let mut assigned = HashSet::new();
+            let mut assigned = FastSet::default();
             for index in members {
                 if let Some(history_id) = resolved.get(&candidates[*index].0.id) {
                     let copy = history_id.to_owned();
@@ -381,11 +381,11 @@ fn bind_by_state_pair_groups(
 /// run of a timeline gives authored construction order (f3d.md, feature
 /// timeline); record order is creation order, and a feature inserted after a
 /// rollback is recorded after the features it precedes.
-struct TimelinePositions(HashMap<(String, u32), (u64, usize)>);
+struct TimelinePositions(FastMap<(String, u32), (u64, usize)>);
 
 impl TimelinePositions {
     fn new(timelines: &[DesignFeatureTimeline]) -> Self {
-        let mut positions = HashMap::new();
+        let mut positions = FastMap::default();
         for timeline in timelines {
             let Some(stream) = cadmpeg_f3d_native::ids::native_stream(timeline.id()) else {
                 continue;
@@ -476,7 +476,7 @@ fn confirms_results(
     let [sole] = candidates else {
         return derived_result_history(scope, body_bindings, candidates).is_some();
     };
-    let results = results.into_iter().collect::<HashSet<_>>();
+    let results = results.into_iter().collect::<FastSet<_>>();
     body_bindings
         .iter()
         .filter(|binding| results.contains(&binding.entity_suffix))

@@ -7,14 +7,20 @@ use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
-use crate::container::ContainerScan;
+use crate::classification::FeatureInputClassRole;
+use crate::container::{
+    is_configuration, section_named, section_payload, section_stem, ContainerScan,
+};
+use crate::dialect::walk_version;
 use crate::loss::SldprtLossCode;
-use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
+use crate::records::{ArchiveParameterClass, FeatureInputLane};
+use crate::sole::sole;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::Exactness;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-resolvedfeatures";
@@ -146,6 +152,7 @@ pub(crate) fn lanes(
     let mut walked_patterns = WalkedPatterns::new();
     let mut base_bodies = Vec::new();
     let mut sheet_allowances = Vec::new();
+    let mut scales_by_lane = Vec::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
             continue;
@@ -153,7 +160,7 @@ pub(crate) fn lanes(
         if if has_explicit_lanes {
             !contains_ascii_case_insensitive(section, "resolvedfeatures")
         } else {
-            !legacy_feature_input_section(section)
+            !is_configuration(section)
         } {
             continue;
         }
@@ -184,13 +191,8 @@ pub(crate) fn lanes(
             sheet_allowances.extend(allowances);
             let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
             let mut lengths = super::setbacks::measured_lengths(source.payload());
-            if let Some(config_name) = configuration_name(section) {
-                if let Some(config) = scan.sections().find_map(|other| {
-                    other
-                        .name()
-                        .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
-                        .map(|_| other.payload())
-                }) {
+            if let Some(config_name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) {
+                if let Some(config) = section_payload(scan, &config_name) {
                     lengths.extend(super::setbacks::measured_lengths(config));
                     if config.windows(9).any(|window| window == b"moScale_c") {
                         let readings = (
@@ -214,14 +216,14 @@ pub(crate) fn lanes(
                     }
                 }
             }
-            exact.insert_measured_lengths(&lane.id, lengths);
-            super::scale_tail::store_scales(scales, histories);
+            exact.measured_lengths.insert(lane.id.clone(), lengths);
+            scales_by_lane.push(scales);
             for cabinet in tails.cabinets {
-                let mut features = histories
+                let features = histories
                     .iter_mut()
                     .flat_map(|history| &mut history.features)
                     .filter(|feature| cabinet.name.as_deref() == Some(feature.name.as_str()));
-                if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
+                if let Some(feature) = sole(features) {
                     let mut parameters = vec![
                         (
                             cadmpeg_core::nonblank_literal!("detail_cabinet.selector"),
@@ -258,7 +260,7 @@ pub(crate) fn lanes(
                 losses.push(note);
             }
             mark_spans.insert(lane.id.clone(), edge_mark_spans(&marks, stopped_in));
-            if let Some(name) = configuration_name(section) {
+            if let Some(name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) {
                 mark_owners.insert(
                     name.to_ascii_lowercase(),
                     crate::rollback::HeldMarks {
@@ -275,12 +277,17 @@ pub(crate) fn lanes(
             }
         }
         if !has_explicit_lanes {
-            let scales = super::scale_tail::lane_scales(Vec::new(), &lane, losses);
-            super::scale_tail::store_scales(scales, histories);
+            scales_by_lane.push(super::scale_tail::lane_scales(Vec::new(), &lane, losses));
         }
         super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);
     }
+    super::scale_tail::store_scales(
+        result.iter().zip(scales_by_lane),
+        super::stream_votes::active_slot(scan, histories),
+        histories,
+        losses,
+    );
     Ok((
         result,
         exact,
@@ -293,6 +300,15 @@ pub(crate) fn lanes(
     ))
 }
 
+/// The version that the archive walk of `lane` reads with.
+pub(crate) fn lane_version(scan: &ContainerScan<'_>, lane: &FeatureInputLane) -> Option<u32> {
+    let config = lane
+        .configuration
+        .as_deref()
+        .and_then(|index| section_payload(scan, &format!("Contents/Config-{index}")));
+    walk_version(scan, config.unwrap_or_default())
+}
+
 fn type_scalars_from_archive(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -302,7 +318,7 @@ fn type_scalars_from_archive(
     exact: &mut super::profiles::ExactProfiles,
     losses: &mut Vec<LossNote>,
 ) -> Result<ArchiveReadings, cadmpeg_core::CodecError> {
-    let Some(config_name) = configuration_name(section) else {
+    let Some(config_name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) else {
         return Ok((
             Vec::new(),
             None,
@@ -314,12 +330,7 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let Some(config) = scan.sections().find_map(|other| {
-        other
-            .name()
-            .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
-            .map(|_| other)
-    }) else {
+    let Some(config) = section_named(scan, &config_name) else {
         return Ok((
             Vec::new(),
             None,
@@ -333,11 +344,7 @@ fn type_scalars_from_archive(
     };
     let config_lane = config_lane_id(config);
     let config = config.payload();
-    let version = crate::carchive::walk_version(
-        crate::container::declared_sw_version(scan),
-        config,
-        crate::container::storage_sw_version(scan),
-    );
+    let version = walk_version(scan, config);
     let (map, confirmed, count, compound) =
         if let Some(count) = crate::archive::resolved_count(resolved) {
             let read = crate::carchive::configuration_map(ctx, config, resolved, version)?;
@@ -525,24 +532,14 @@ fn type_scalars_from_archive(
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),
     };
-    let marks = std::mem::take(&mut walk.marks);
+    let mut marks = std::mem::take(&mut walk.marks);
     let stopped_in = walk.stopped_in;
     let patterns = std::mem::take(&mut walk.pattern_seeds);
-    keep_reads(exact, &lane.id, &mut walk);
-    exact.insert_body_moves(&lane.id, std::mem::take(&mut walk.body_moves));
-    exact.insert_turn_faces(&lane.id, std::mem::take(&mut walk.turn_faces));
-    exact.insert_nested(&lane.id, std::mem::take(&mut walk.nested_features));
-    exact.insert_helices(&lane.id, std::mem::take(&mut walk.helices));
-    exact.insert_split_lines(&lane.id, std::mem::take(&mut walk.split_lines));
-    exact.insert_wraps(&lane.id, std::mem::take(&mut walk.wraps));
-    exact.insert_drafts(&lane.id, std::mem::take(&mut walk.drafts));
-    exact.insert_plane_references(&lane.id, std::mem::take(&mut walk.plane_references));
     let object_ids = scalar_archive_object_ids(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }
-    if let Some(stopped) = walk.stop_description() {
-        let mut marks = marks;
+    let settled = if let Some(stopped) = walk.stop_description() {
         if let Some(site) = walk.stop_site.as_ref() {
             empty_unfinished_marks(&mut marks, site.at);
         }
@@ -550,21 +547,15 @@ fn type_scalars_from_archive(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((
-            marks,
-            configuration,
-            patterns,
-            bodies,
-            allowances,
-            tails,
-            stopped_in,
-            false,
-        ));
-    }
-    let classes = scalar_archive_classes(&walk);
-    for scalar in &mut lane.scalars {
-        scalar.archive_class = classes.get(&scalar.offset).copied();
-    }
+        false
+    } else {
+        let classes = scalar_archive_classes(&walk);
+        for scalar in &mut lane.scalars {
+            scalar.archive_class = classes.get(&scalar.offset).copied();
+        }
+        !walk.jumped
+    };
+    exact.walks.insert(lane.id.clone(), walk);
     Ok((
         marks,
         configuration,
@@ -573,71 +564,8 @@ fn type_scalars_from_archive(
         allowances,
         tails,
         stopped_in,
-        !walk.jumped,
+        settled,
     ))
-}
-
-/// Keep what the operands of features take from the walk `walk` of the lane `lane`.
-fn keep_reads(
-    exact: &mut super::profiles::ExactProfiles,
-    lane: &str,
-    walk: &mut crate::carchive::Walk,
-) {
-    exact
-        .inputs
-        .insert(lane.to_owned(), std::mem::take(&mut walk.profile_inputs));
-    exact.insert_object_order(
-        lane,
-        std::mem::take(&mut walk.top_references),
-        std::mem::take(&mut walk.numbered),
-    );
-    exact.insert_flag_fields(lane, std::mem::take(&mut walk.block_flags));
-    exact.insert_planes(lane, std::mem::take(&mut walk.sketch_planes));
-    exact
-        .texts
-        .insert(lane.to_owned(), std::mem::take(&mut walk.texts));
-    exact.insert_hole_scopes(lane, std::mem::take(&mut walk.hole_scopes));
-    exact.insert_made_bodies(lane, std::mem::take(&mut walk.made_bodies));
-    exact.insert_hole_targets(lane, std::mem::take(&mut walk.hole_targets));
-    exact.insert_face_details(
-        lane,
-        std::mem::take(&mut walk.face_refs),
-        std::mem::take(&mut walk.plane_face_refs),
-        std::mem::take(&mut walk.known_tags),
-    );
-    exact.insert_sweeps(lane, std::mem::take(&mut walk.sweeps));
-    exact.insert_guides(lane, std::mem::take(&mut walk.guides));
-    exact.insert_threads(lane, std::mem::take(&mut walk.threads));
-    exact.insert_thread_values(lane, std::mem::take(&mut walk.thread_values));
-    exact.insert_flat_faces(lane, std::mem::take(&mut walk.flat_faces));
-    exact.insert_contexts(lane, std::mem::take(&mut walk.contexts));
-    exact.insert_entities(lane, std::mem::take(&mut walk.entities));
-    exact.insert_edge_radii(lane, std::mem::take(&mut walk.edge_radii));
-    exact.insert_fillet_lists(lane, std::mem::take(&mut walk.fillet_lists));
-    exact.insert_thin_walls(lane, std::mem::take(&mut walk.thin_walls));
-    exact.insert_turn_ends(lane, std::mem::take(&mut walk.turn_ends));
-    exact.insert_surface_turns(lane, std::mem::take(&mut walk.surface_turns));
-    exact.insert_reference_lists(lane, std::mem::take(&mut walk.reference_lists));
-    exact.insert_chamfers(lane, std::mem::take(&mut walk.chamfers));
-    exact.insert_mesh_sources(lane, std::mem::take(&mut walk.mesh_sources));
-    exact.insert_displayed(lane, std::mem::take(&mut walk.displayed));
-    exact.insert_children(lane, std::mem::take(&mut walk.feature_children));
-    exact.insert_extensions(lane, std::mem::take(&mut walk.extensions));
-    exact.insert_curve_contacts(lane, std::mem::take(&mut walk.curve_contacts));
-    exact.insert_loft_merges(lane, std::mem::take(&mut walk.loft_merges));
-    exact.insert_mirrors(lane, std::mem::take(&mut walk.mirrors));
-    exact.insert_combine_words(lane, std::mem::take(&mut walk.combine_words));
-    exact.insert_lines(lane, std::mem::take(&mut walk.lines));
-    exact.insert_edge_refs(lane, std::mem::take(&mut walk.edge_refs));
-    exact.insert_end_specs(lane, std::mem::take(&mut walk.end_specs));
-    exact.insert_starts(lane, std::mem::take(&mut walk.starts));
-    exact.insert_start_types(lane, std::mem::take(&mut walk.start_types));
-    exact.insert_long_tags(lane, std::mem::take(&mut walk.long_tags));
-    exact.insert_point_references(lane, std::mem::take(&mut walk.point_references));
-    exact.insert_walk_stop(lane, walk.stop());
-    if walk.status == crate::carchive::Status::End {
-        exact.insert(lane, std::mem::take(&mut walk.sketch_profiles));
-    }
 }
 
 /// Keep what the walk of each lane with the objects of a `Config-N` stream reads. A feature can
@@ -656,18 +584,14 @@ pub(crate) fn walk_config_lanes(
             walk
         } else {
             let config = lane.native_payload.as_slice();
-            let version = crate::carchive::walk_version(
-                crate::container::declared_sw_version(scan),
-                config,
-                crate::container::storage_sw_version(scan),
-            );
+            let version = walk_version(scan, config);
             crate::carchive::walk_part(ctx, config, version)?
         };
         let Some(mut walk) = walk else {
             continue;
         };
         patterns.insert(lane.id.clone(), std::mem::take(&mut walk.pattern_seeds));
-        keep_reads(exact, &lane.id, &mut walk);
+        exact.walks.insert(lane.id.clone(), walk);
     }
     Ok(())
 }
@@ -783,18 +707,6 @@ fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stop
     }
 }
 
-fn configuration_name(section: &str) -> Option<String> {
-    let normalized = section.replace('\\', "/");
-    normalized
-        .len()
-        .checked_sub(RESOLVED_FEATURES_SUFFIX.len())
-        .filter(|&length| {
-            normalized.is_char_boundary(length)
-                && normalized[length..].eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX)
-        })
-        .map(|length| normalized[..length].to_owned())
-}
-
 fn scalar_archive_object_ids(walk: &crate::carchive::Walk) -> HashMap<u64, u32> {
     walk.parameters
         .iter()
@@ -824,7 +736,7 @@ pub(crate) fn configuration_object_classes(
 ) -> Result<HashMap<u32, String>, cadmpeg_core::CodecError> {
     let mut classes = HashMap::<u32, Option<String>>::new();
     for source in scan.sections() {
-        if !source.name().is_some_and(legacy_feature_input_section) {
+        if !source.name().is_some_and(is_configuration) {
             continue;
         }
         let parent = format!("sldprt:feature-input:config-objects#{}", source.ordinal());
@@ -848,9 +760,7 @@ pub(crate) fn configuration_parameters(
 ) -> Result<Vec<(String, f64)>, cadmpeg_core::CodecError> {
     let mut parameters = Vec::new();
     for source in scan.sections() {
-        let section = source
-            .name()
-            .filter(|name| legacy_feature_input_section(name));
+        let section = source.name().filter(|name| is_configuration(name));
         let Some(section) = section else {
             continue;
         };
@@ -915,7 +825,7 @@ pub(crate) fn supplemental_config_lanes(
         let Some(section) = source.name() else {
             continue;
         };
-        if legacy_feature_input_section(section) && legacy_sketch_object_stream(source.payload())? {
+        if is_configuration(section) && legacy_sketch_object_stream(source.payload())? {
             lanes.push(feature_input_lane(
                 ctx,
                 source,
@@ -1010,19 +920,6 @@ fn feature_input_lane(
     })
 }
 
-fn legacy_feature_input_section(section: &str) -> bool {
-    let bytes = section.as_bytes();
-    if bytes.len() < "Contents/Config-".len()
-        || !matches!(bytes[8], b'/' | b'\\')
-        || !((bytes[..8] == *b"Contents" && bytes[9..16] == *b"Config-")
-            || (bytes[..8] == *b"contents" && bytes[9..16] == *b"config-"))
-    {
-        return false;
-    }
-    let configuration = &section[16..];
-    !configuration.is_empty() && configuration.bytes().all(|byte| byte.is_ascii_digit())
-}
-
 pub(super) fn contains_ascii_case_insensitive(text: &str, needle: &str) -> bool {
     text.as_bytes()
         .windows(needle.len())
@@ -1035,6 +932,85 @@ fn legacy_sketch_object_stream(payload: &[u8]) -> Result<bool, cadmpeg_core::Cod
         && classes
             .iter()
             .any(|class| class.role() == FeatureInputClassRole::SketchEntity))
+}
+
+pub(crate) fn configuration_lane_assignments<'a>(
+    slots: impl IntoIterator<Item = (Option<&'a str>, u32)>,
+    lanes: &[crate::records::FeatureInputLane],
+) -> Vec<(usize, usize)> {
+    let mut lanes_by_configuration = BTreeMap::<u32, Vec<usize>>::new();
+    for (lane_index, lane) in lanes
+        .iter()
+        .enumerate()
+        .filter(|(_, lane)| configuration_state_lane(lane))
+    {
+        let Some(slot_index) = lane
+            .configuration
+            .as_deref()
+            .and_then(|value| value.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let indices = lanes_by_configuration.entry(slot_index).or_default();
+        indices.push(lane_index);
+    }
+    let slots = ConfigurationSlots::new(slots);
+    let mut result = Vec::new();
+    for (slot_index, lane_indices) in lanes_by_configuration {
+        let [lane_index] = lane_indices.as_slice() else {
+            continue;
+        };
+        if let Some(configuration_index) = slots.index_for_slot(slot_index) {
+            result.push((configuration_index, *lane_index));
+        }
+    }
+    result
+}
+
+pub(crate) fn configuration_state_lane(lane: &crate::records::FeatureInputLane) -> bool {
+    !crate::resolved_features::assembly::is_supplemental_config_lane(lane)
+}
+
+struct ConfigurationSlots {
+    explicit: HashMap<u32, SlotMatch>,
+    ordinal: HashMap<u32, SlotMatch>,
+}
+
+impl ConfigurationSlots {
+    fn new<'a>(slots: impl IntoIterator<Item = (Option<&'a str>, u32)>) -> Self {
+        fn note(matches: &mut HashMap<u32, SlotMatch>, key: u32, index: usize) {
+            matches
+                .entry(key)
+                .and_modify(|found| found.unique = false)
+                .or_insert(SlotMatch {
+                    first: index,
+                    unique: true,
+                });
+        }
+        let mut explicit = HashMap::new();
+        let mut ordinal = HashMap::new();
+        for (index, (id, position)) in slots.into_iter().enumerate() {
+            match id.and_then(|value| value.parse::<u32>().ok()) {
+                Some(id) => note(&mut explicit, id, index),
+                None => note(&mut ordinal, position, index),
+            }
+        }
+        Self { explicit, ordinal }
+    }
+
+    fn index_for_slot(&self, slot_index: u32) -> Option<usize> {
+        let found = self
+            .explicit
+            .get(&slot_index)
+            .or_else(|| self.ordinal.get(&slot_index))?;
+        found.unique.then_some(found.first)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SlotMatch {
+    first: usize,
+    unique: bool,
 }
 
 #[cfg(test)]

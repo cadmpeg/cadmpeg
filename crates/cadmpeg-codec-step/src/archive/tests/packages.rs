@@ -280,17 +280,42 @@ fn references_of_a_root_in_a_folder_resolve_from_that_folder() {
 
 #[test]
 fn an_alternate_encoding_in_a_package_is_refused_by_name() {
+    const XML: &[u8] = include_bytes!("../../parse/tests/data/ce03_part28_ap242.xml");
+    let index = b"[root files]\nNames = \"root.xml\"\n";
+    for bytes in [
+        gzip_member(XML),
+        stored_archive(&[("stpa.ini", index), ("root.xml", XML)]),
+    ] {
+        let CodecError::UnsupportedDialect { dialects, .. } = refusal(&bytes) else {
+            panic!("the encoding is not readable");
+        };
+        assert_eq!(dialects.primary().dialect().as_str(), "step:part28-xml");
+    }
+}
+
+#[test]
+fn a_bo_model_xml_in_a_package_decodes() {
     const XML: &[u8] = include_bytes!("../../parse/tests/data/bm01_ap242_bo_model_ed2.stpx");
     let index = b"[root files]\nNames = \"root.stpx\"\n";
     for bytes in [
         gzip_member(XML),
         stored_archive(&[("stpa.ini", index), ("root.stpx", XML)]),
+        stored_archive(&[("model.stpx", XML)]),
     ] {
-        let CodecError::UnsupportedDialect { dialects, .. } = refusal(&bytes) else {
-            panic!("the encoding is not readable");
-        };
+        let decoded = StepCodec::default()
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("packaged AP242 XML decodes");
         assert_eq!(
-            dialects.primary().dialect().as_str(),
+            decoded
+                .ir()
+                .source
+                .as_ref()
+                .expect("source meta")
+                .dialects()
+                .expect("dialects")
+                .primary()
+                .dialect()
+                .as_str(),
             "step:ap242-bo-model-xml"
         );
     }

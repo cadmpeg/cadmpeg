@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::records::{FeatureInputName, ObjectId};
+use crate::sheet_classes::BEND_CLASS;
+use crate::sheet_classes::CORNER_RELIEF_CLASS;
 use crate::test_support::history::{bare_lane, classed_feature};
 use crate::test_support::records::{input_class, input_name};
 

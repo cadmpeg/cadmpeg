@@ -2,6 +2,7 @@
 //! Full-round sets named by the prefix of a `Fillet` scope.
 
 use super::fillet_set::fillet_scope_prefix;
+use super::shared_frames::zeros_in;
 use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
 use crate::layout::fillet_set_full_round as set_frame;
 use crate::layout::full_round_face_list as face_list;
@@ -59,15 +60,15 @@ fn full_round(
     };
     let end = start.checked_add(set_frame::LEN)?;
     let frame = bytes.get(*start..end)?;
-    if !is_zero(&frame[set_frame::ZERO_RUN_40..set_frame::GROUP_REFERENCE])
+    if !zeros_in(frame, set_frame::ZERO_RUN_40..set_frame::GROUP_REFERENCE)
         || marked_record_reference(frame, set_frame::GROUP_REFERENCE)? != group_record_index
-        || !is_zero(&frame[set_frame::ZERO_RUN_15..])
+        || !zeros_in(frame, set_frame::ZERO_RUN_15..frame.len())
         || !records.offsets(group_record_index).contains(&end)
     {
         return None;
     }
     let group = bytes.get(end..end.checked_add(group_head::LEN)?)?;
-    if !is_zero(&group[group_head::ZERO_RUN_10..group_head::MEMBER_COUNT])
+    if !zeros_in(group, group_head::ZERO_RUN_10..group_head::MEMBER_COUNT)
         || View::u32_le_at(group, group_head::MEMBER_COUNT)? != group_head::MEMBER_COUNT_VALUE
     {
         return None;
@@ -92,7 +93,7 @@ fn selection(
     };
     let head = bytes.get(*start..start.checked_add(prefix::LEN)?)?;
     let face_list_record = record_index.checked_add(9)?;
-    if !is_zero(&head[prefix::ZERO_RUN_10..prefix::FACE_LIST_REFERENCE])
+    if !zeros_in(head, prefix::ZERO_RUN_10..prefix::FACE_LIST_REFERENCE)
         || marked_record_reference(head, prefix::FACE_LIST_REFERENCE)? != face_list_record
         || View::u32_le_at(head, prefix::FIRST_WORD)? != prefix::FIRST_WORD_VALUE
         || View::u32_le_at(head, prefix::SECOND_WORD)? != prefix::SECOND_WORD_VALUE
@@ -128,7 +129,7 @@ fn selection(
     let tail_word = View::u32_le_at(end, tail::WORD)?;
     if View::u32_le_at(end, tail::FIRST_WORD)? != tail::FIRST_WORD_VALUE
         || View::u64_le_at(end, tail::ROLE_WORD)? != tail::ROLE_WORD_VALUE
-        || !is_zero(&end[tail::ZERO_RUN_6..tail::WORD])
+        || !zeros_in(end, tail::ZERO_RUN_6..tail::WORD)
         || View::u32_le_at(end, tail::WORD_REPEAT)? != tail_word
         || marked_record_reference(end, tail::SECOND_RECORD_REFERENCE)?
             != record_index.checked_add(2)?
@@ -185,7 +186,7 @@ fn face(
 ) -> Option<DesignFullRoundFace> {
     let (start, frame) = paired_frame(bytes, records, record_index, face_pick::LEN)?;
     let recipe_record_index = marked_record_reference(frame, face_pick::RECIPE_REFERENCE)?;
-    if !is_zero(&frame[face_pick::ZERO_RUN_10..face_pick::PARAMETERS])
+    if !zeros_in(frame, face_pick::ZERO_RUN_10..face_pick::PARAMETERS)
         || recipe_record_index.checked_add(1)? != record_index
     {
         return None;
@@ -217,7 +218,7 @@ fn face_list_names(
         return false;
     };
     let [first, second] = sides;
-    is_zero(&frame[face_list::ZERO_RUN_10..face_list::MARKER])
+    zeros_in(frame, face_list::ZERO_RUN_10..face_list::MARKER)
         && frame[face_list::MARKER] == face_list::MARKER_VALUE
         && [
             (
@@ -244,8 +245,4 @@ fn face_list_names(
             View::u32_le_at(frame, count_at) == Some(count)
                 && marked_record_reference(frame, reference_at) == Some(face.record_index)
         })
-}
-
-fn is_zero(bytes: &[u8]) -> bool {
-    bytes.iter().all(|byte| *byte == 0)
 }

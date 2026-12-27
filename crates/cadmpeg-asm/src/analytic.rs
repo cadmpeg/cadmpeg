@@ -5,7 +5,7 @@
 //! Positions, vectors, and radii are in the stored length unit. A field that
 //! the neutral geometry cannot hold gives none.
 
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, PlaneSurface, SphereSurface,
     TorusSurface,

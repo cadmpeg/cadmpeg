@@ -9,7 +9,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::decode::pmi::attributes::{self, Value};
+use crate::attributes::{self, Value};
 use crate::legacy::{NumericPayload, ObjectPayload, ObjectRecord, Persistence, RealRecord};
 use crate::loss::CreoLossCode;
 use crate::psb::{expect, framing};
@@ -353,7 +353,11 @@ impl Record {
         );
         let stated = linear.is_some() || angular.is_some();
         (
-            stated.then_some(GeneralTolerance { linear, angular }),
+            stated.then_some(GeneralTolerance {
+                linear,
+                angular,
+                ..GeneralTolerance::new()
+            }),
             unstated,
         )
     }

@@ -827,11 +827,6 @@ fn a_body_that_the_item_of_its_component_ends_and_no_state_holds_charges_a_loss(
         (9, body("hidden", None).id),
     ]);
     let evaluation = |bodies: Vec<Body>| Evaluation {
-        id: evaluation_id(STREAM, 10).expect("an evaluation id"),
-        scope: design.scope.definition.clone(),
-        configuration: None,
-        of: after("a"),
-        status: EvaluationStatus::Current,
         content: Some(cadmpeg_ir::design::evaluation::StateContent {
             base: StateBase::Current(design.scope.at.clone()),
             delta: StateDelta {
@@ -842,7 +837,12 @@ fn a_body_that_the_item_of_its_component_ends_and_no_state_holds_charges_a_loss(
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation_id(STREAM, 10).expect("an evaluation id"),
+            design.scope.definition.clone(),
+            after("a"),
+            EvaluationStatus::Current,
+        )
     };
     let charged = |creating: &[usize], bodies: Vec<Body>| {
         let evals = [evaluation(bodies)];

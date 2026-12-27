@@ -4,7 +4,7 @@ use crate::application::{
     artifact_store::{FileDestination, ReportDestination},
     refusal::{ApplicationError, ConversionRefusal},
 };
-use crate::commands::reporting::{
+use crate::reporting::{
     command_report_json, payload_report_json, write_payload_report, Payload, ReportBody,
 };
 use anyhow::{bail, Context, Result};
@@ -72,18 +72,13 @@ pub(crate) struct ReproArgs {
 }
 
 fn parse_shrink_budget(text: &str) -> Result<f64, String> {
-    let seconds: f64 = text
-        .parse()
-        .map_err(|_| format!("{text} is not a number"))?;
-    if !seconds.is_finite() || seconds <= 0.0 {
-        return Err(format!(
-            "{text} is not a finite number of seconds greater than 0"
-        ));
-    }
-    if Duration::try_from_secs_f64(seconds).is_err() {
-        return Err(format!("{text} is outside the time budget range"));
-    }
-    Ok(seconds)
+    crate::parse_f64(
+        text,
+        |seconds| {
+            (seconds > 0.0 && Duration::try_from_secs_f64(seconds).is_ok()).then_some(seconds)
+        },
+        "a number of seconds greater than 0 in the time budget range",
+    )
 }
 
 pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
@@ -284,9 +279,9 @@ pub(crate) fn check_fragment(
     json: bool,
     output: Option<&ReportDestination>,
 ) -> Result<(), ApplicationError> {
-    crate::commands::admit_report_destination(
+    crate::reporting::admit_report_destination(
         output,
-        Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+        Some(crate::reporting::REPORT_ON_STDOUT_ADVICE),
     )?;
     let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)
         .map_err(|error| crate::application::artifact_store::read_error(path, error))?;
@@ -297,8 +292,10 @@ pub(crate) fn check_fragment(
     let findings = check(&bundle);
     let report = ValidationReport {
         entity_counts: bundle.document.census(),
-        coverage: cadmpeg_ir::report::check::ValidationCoverage::for_document(&bundle.document),
         findings,
+        ..ValidationReport::new(cadmpeg_ir::report::check::ValidationCoverage::for_document(
+            &bundle.document,
+        ))
     };
     let body = FragmentCheck {
         check_report: &report,
@@ -315,10 +312,10 @@ pub(crate) fn check_fragment(
     if json {
         println!("{}", payload_report_json("check", &payload)?);
     } else {
-        crate::commands::reporting::print_check_report(
+        crate::reporting::print_check_report(
             &mut std::io::stdout(),
             &report,
-            crate::commands::reporting::listing::FullReport::of(output),
+            crate::reporting::listing::FullReport::of(output),
         )?;
     }
     match refusal {

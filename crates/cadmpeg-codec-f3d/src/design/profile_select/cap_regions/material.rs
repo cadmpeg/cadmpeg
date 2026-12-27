@@ -20,21 +20,22 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::joined::body_faces;
 use super::{
-    atomic_sketch_regions_cached, boundary_use_carrier_indexed, carrier_pieces_contain,
-    chosen_regions, distance, edge_piece, full_circle, oriented_loops, refined_samples,
-    ring_bounds, sides_of_middle, unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex,
-    PlaneFrame, Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
+    atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
+    edge_piece, full_circle, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
+    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
+    PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity};
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4
@@ -107,10 +108,11 @@ impl Wall {
                     center: other_center,
                     radius: other_radius,
                 },
-            ) => {
-                distance(*center, *other_center) <= tolerance
-                    && (radius - other_radius).abs() <= tolerance
-            }
+            ) => same_circle(
+                (*center, *radius),
+                (*other_center, *other_radius),
+                tolerance,
+            ),
             _ => false,
         }
     }
@@ -125,6 +127,7 @@ struct State<'a> {
     frame: &'a PlaneFrame,
     topology: &'a AsmHistoricalTopology,
     index: HistoricalTopologyIndex<'a>,
+    bodies: CompleteBodyIndex<'a>,
     cones: FastMap<i64, Option<&'a AsmHistoricalCone>>,
     envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
     edge_envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
@@ -152,6 +155,7 @@ impl<'a> State<'a> {
             frame,
             topology,
             index: HistoricalTopologyIndex::new(topology),
+            bodies: CompleteBodyIndex::new(topology),
             cones,
             envelopes,
             edge_envelopes,
@@ -204,7 +208,7 @@ impl<'a> State<'a> {
     /// The faces of a body that are no side walls. `None` when one is not read.
     fn covers(&self, body: i64) -> Option<Vec<Cover>> {
         let mut covers = Vec::new();
-        for face in body_faces(self.topology, body)? {
+        for face in self.bodies.sole_owner_body_faces(body)? {
             if let Reading::Cover(cover) = self.face(face)? {
                 covers.push(cover);
             }
@@ -249,7 +253,7 @@ impl<'a> State<'a> {
             }
             let bounds = pieces
                 .iter()
-                .map(piece_bounds)
+                .map(|piece| Aabb2::from(piece.bounds()))
                 .fold(Aabb2::EMPTY, Aabb2::union);
             (!pieces.is_empty()).then_some((pieces, bounds, sampled))
         };
@@ -300,18 +304,6 @@ impl<'a> State<'a> {
             && agrees(bounds.low.z, bounds.high.z, normal.z))
         .then(|| full_circle(center, radius, start))
         .flatten()
-    }
-}
-
-fn piece_bounds(piece: &PlanarSegment) -> Aabb2 {
-    match *piece {
-        PlanarSegment::Line { start, end } => ring_bounds(&[start, end]).unwrap_or(Aabb2::EMPTY),
-        PlanarSegment::Arc { center, radius, .. } => Aabb2 {
-            min_u: center.u - radius.get(),
-            min_v: center.v - radius.get(),
-            max_u: center.u + radius.get(),
-            max_v: center.v + radius.get(),
-        },
     }
 }
 
@@ -385,10 +377,11 @@ fn changed_bodies(
     topology: &AsmHistoricalTopology,
     changed: &FastSet<i64>,
 ) -> Option<FastSet<i64>> {
+    let index = CompleteBodyIndex::new(topology);
     let mut bodies = FastSet::default();
     let mut owned = 0;
     for body in &topology.bodies {
-        let faces = body_faces(topology, *body)?;
+        let faces = index.sole_owner_body_faces(*body)?;
         let count = faces.iter().filter(|face| changed.contains(*face)).count();
         if count > 0 {
             bodies.insert(*body);
@@ -442,7 +435,7 @@ impl Change {
                 .filter(|body| bodies.contains(*body))
             {
                 let mut covers = Vec::new();
-                for face in body_faces(topology, *body)? {
+                for face in state.bodies.sole_owner_body_faces(*body)? {
                     match state.face(face)? {
                         Reading::Cover(cover) => covers.push(cover),
                         Reading::Wall(wall) if !is_after => old_walls.push(wall),
@@ -540,7 +533,7 @@ fn outlines<'a>(
                 let [a, b] = use_.parameter_range.endpoints();
                 pieces.push((
                     (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits()),
-                    boundary_use_carrier_indexed(use_, entities, work)?,
+                    boundary_use_carrier(use_, entities, Some(work))?,
                 ));
             }
         }
@@ -745,7 +738,7 @@ pub(in crate::design::profile_select) fn changed_regions(
         return Ok(None);
     };
     let Some(regions) =
-        atomic_sketch_regions_cached(sketch, resolution.entities, tolerance, work, resolution.ctx)?
+        atomic_sketch_regions(sketch, resolution.entities, tolerance, work, resolution.ctx)?
     else {
         return Ok(None);
     };

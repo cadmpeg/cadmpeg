@@ -54,12 +54,10 @@ fn extrusion(ir: &mut CadIr, z: f64) -> SurfaceGeometry {
         false,
     )
     .expect("directrix");
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ));
     let direction = FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("direction");
     let definition = ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
         directrix, None, direction, None, None,
@@ -108,11 +106,9 @@ fn an_offset_is_fitted_over_the_loops_and_states_its_distance() {
     add_sheet(&mut ir, "offset", 6.0);
     let support = SurfaceId::mint("catia:test:surface#support").expect("id");
     let geometry = extrusion(&mut ir, 4.0);
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        geometry,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(support.clone(), geometry));
     ir.geometry.surfaces[0].geometry = stated(
         &mut ir,
         ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
@@ -181,11 +177,9 @@ fn chained_offsets_cache_in_dependency_order() {
     let base = SurfaceId::mint("catia:test:surface#base").expect("id");
     let middle = SurfaceId::mint("catia:test:surface#middle").expect("id");
     let base_geom = extrusion(&mut ir, 4.0);
-    ir.geometry.surfaces.push(Surface {
-        id: base.clone(),
-        geometry: base_geom,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(base.clone(), base_geom));
     let middle_geom = stated(
         &mut ir,
         ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
@@ -193,11 +187,9 @@ fn chained_offsets_cache_in_dependency_order() {
             FiniteReal::new(2.0).expect("distance"),
         )),
     );
-    ir.geometry.surfaces.push(Surface {
-        id: middle.clone(),
-        geometry: middle_geom,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(middle.clone(), middle_geom));
     ir.geometry.surfaces[0].geometry = stated(
         &mut ir,
         ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
@@ -240,4 +232,20 @@ fn small_variable_radius_jet_is_not_masked_by_one_mm_floor() {
             .expect("stations"),
     );
     assert!(super::is_variable_radius(&def));
+}
+
+#[test]
+fn rolling_ball_caches_before_general_completion_without_charging() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let mut ir = CadIr::empty();
+    add_sheet(&mut ir, "early-blend", 4.0);
+    ir.geometry.surfaces[0].geometry = stated(&mut ir, rolling_ball([quarter; 2]));
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    crate::test_support::with_service_context(|ctx| {
+        super::complete_rolling_balls(ctx, &mut ir, &mut annotations)
+    })
+    .expect("complete rolling balls");
+    let early = cache(&ir, 0).clone();
+    assert!(complete(&mut ir).is_empty());
+    assert_eq!(cache(&ir, 0), &early);
 }

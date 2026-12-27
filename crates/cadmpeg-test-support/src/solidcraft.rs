@@ -155,10 +155,7 @@ pub fn with_outside_driver(mut ir: CadIr) -> CadIr {
         dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
         tokens: vec![
             ExpressionToken::Text("2 * ".to_owned()),
-            ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(w_id),
-                through: None,
-            }),
+            ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(w_id))),
             ExpressionToken::Text(" + 5 mm".to_owned()),
         ],
         unplaced: Vec::new(),
@@ -265,9 +262,9 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
     };
     extrude.output.boolean = Some(Boolean::Apply {
         op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+        targets: Some(Targets::Selected(Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked {
                     target: PickTarget::Native { within: None },
                     context: None,
@@ -279,17 +276,9 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
                 }])
                 .unwrap(),
             ),
-            native: None,
-        })),
+        ))),
     });
     ir.design.evaluations = vec![Evaluation {
-        id: "synthetic:test:evaluation#boundary".try_into().unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(
-            ir.design.features[0].id.clone(),
-        ))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -297,7 +286,14 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
                 ..Default::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            "synthetic:test:evaluation#boundary".try_into().unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(
+                ir.design.features[0].id.clone(),
+            ))),
+            EvaluationStatus::Current,
+        )
     }];
     ir.design.scopes[0].current.clear();
     ir
