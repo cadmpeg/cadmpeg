@@ -24,14 +24,14 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::Tolerances;
 
 use super::geometry::projection_mode;
-use super::record::{ConstraintRecord, SketchRecord};
 use super::SketchRecords;
+use crate::classes::SKETCH_SUPPORTS;
 use crate::design_feature::DesignFeatureTransfer;
-use crate::design_v11::classes::SKETCH_SUPPORTS;
-use crate::design_v11::dimensions::degrees_to_radians;
 use crate::ids::neutral_history_id;
+use crate::math::degrees_to_radians;
 use crate::native::feature_tree::NamedFields;
 use crate::native::named_records::{NamedRecord, NamedRecords};
+use crate::sketch_record::{ConstraintRecord, SketchRecord};
 use crate::wire::stored_identity::StoredIdentity;
 
 const FIXED: u32 = 32;
@@ -87,10 +87,13 @@ pub(super) fn transfer(
                 .transpose()
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut owners = HashMap::<&str, usize>::new();
-    for member in sketches.iter().flatten().flat_map(|owned| &owned.members) {
-        *owners.entry(member.entity.id.as_str()).or_default() += 1;
-    }
+    let once_owned = cadmpeg_core::decode::unique_keys(
+        sketches
+            .iter()
+            .flatten()
+            .flat_map(|owned| &owned.members)
+            .map(|member| member.entity.id.as_str()),
+    );
     let mut transferred = Vec::new();
     let mut results = Vec::with_capacity(sketches.len());
     for (sketch, owned) in feature_transfer.sketches().zip(sketches) {
@@ -100,7 +103,7 @@ pub(super) fn transfer(
         };
         let mut leftover = false;
         for member in std::mem::take(&mut owned.members) {
-            let recorded = if owners.get(member.entity.id.as_str()) == Some(&1) {
+            let recorded = if once_owned.contains(member.entity.id.as_str()) {
                 owned.record(ctx, member)?
             } else {
                 Recorded::Unstated

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::nonblank_literal;
 
-use super::{lowering_report, FreezeCut};
+use super::lowering_report;
+use crate::freeze::{Boundary, FreezeCut};
 use cadmpeg_ir::design::feature::{Driver, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
@@ -37,12 +38,13 @@ fn design() -> CadIr {
 }
 
 fn cut(frozen: Vec<FeatureId>) -> FreezeCut {
-    FreezeCut {
-        targets: vec![nonblank_literal!("Stored")],
+    let boundary = Boundary {
         trigger: id(3),
+        end: 0,
         frozen,
         downstream: vec![id(1), id(4)],
-    }
+    };
+    boundary.written_as(vec![nonblank_literal!("Stored")])
 }
 
 #[test]
@@ -100,7 +102,7 @@ fn a_boundary_names_the_links_it_severs_and_what_stays_live() {
                         .then(|| vec![nonblank_literal!("Kept")]),
                 )
             }),
-            [cut(vec![id(3)]), cut(Vec::new())],
+            [cut(vec![id(3)])],
         )
         .unwrap()
         .freeze_boundaries

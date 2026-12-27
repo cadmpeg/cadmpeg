@@ -278,7 +278,7 @@ pub(super) fn emit_faces(
     plan: &TransferPlan,
     emitted: &EmittedFaceInputs<'_>,
     _refusal: &mut crate::nurbs::LaneRefusals,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let surface_ids = emitted.surface_ids;
     let pcurve_uses = emitted.pcurve_uses;
@@ -301,13 +301,8 @@ pub(super) fn emit_faces(
         }
         admission.charge()?;
         ir.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind: body.kind,
-            transform: None,
-            name: None,
-            color: None,
             visible: body.hidden.then_some(false),
-            unstated: None,
+            ..Body::new(body_id.clone(), body.kind)
         });
         body_of_component.extend(body.components.clone().map(|_| body_id.clone()));
     }
@@ -374,16 +369,13 @@ pub(super) fn emit_faces(
         let face_shell_id = shell_id.clone();
         let face_surface_id = surface_ids[&face.surface].clone();
         admission.charge()?;
-        ir.geometry.faces.push(Face {
-            id: face_record_id,
-            shell: face_shell_id,
-            surface: face_surface_id,
-            sense: plan.face_senses[face_index],
-            loops: face_loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            face_record_id,
+            face_shell_id,
+            face_surface_id,
+            plan.face_senses[face_index],
+            face_loops,
+        ));
         for loop_id_value in &face.loops {
             let loop_ = &graph.loops[loop_id_value];
             let orientation = &loop_orientation[loop_id_value];
@@ -443,17 +435,18 @@ pub(super) fn emit_faces(
                 }
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {
-                    id: coedge_record_id,
-                    owner_loop: owner_loop_id,
-                    edge: edge_ref_id,
-                    radial_next: id,
-                    sense: if reversed {
-                        Sense::Reversed
-                    } else {
-                        Sense::Forward
-                    },
                     pcurves: coedge_pcurves,
-                    use_curve: None,
+                    ..Coedge::new(
+                        coedge_record_id,
+                        owner_loop_id,
+                        edge_ref_id,
+                        id,
+                        if reversed {
+                            Sense::Reversed
+                        } else {
+                            Sense::Forward
+                        },
+                    )
                 });
             }
         }

@@ -18,17 +18,19 @@ use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use super::millimetres;
 use super::option_key;
-use super::positive;
-use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{is, positive_depth, FeatureSlots, KIND_FINITE};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::{
+    finite_depth, nonnegative_length, positive_depth, positive_length, profile_side, FeatureSlots,
+};
+use crate::feature_list::{native, project_part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 mod side;
 
@@ -36,8 +38,12 @@ const FUNCTION: &str = "JMBaseContourFlangeFunction";
 
 const THICKNESS_SIDES: [(f64, i64); 2] = [(1.0, 1), (2.0, 2)];
 const LEFT_OF_WALK: i64 = 1;
-/// The side values of the projection side slot (§6.2).
-const PROJECTION_SIDES: [(f64, i64); 3] = [(1.0, 1), (2.0, 2), (3.0, 3)];
+
+fn state_code(native_options: &mut NativeOptions, name: &str, code: i64) {
+    if let Some(key) = option_key(name) {
+        native_options.insert(key, NativeOption::Integer(Dimension::Literal(code)));
+    }
+}
 
 fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
     losses.push(
@@ -110,19 +116,17 @@ pub(crate) fn project(
             }
             let slots = FeatureSlots::new(cluster, types, object, end);
             match slots.scalar(contour_slots::RADIUS, "radius", Double) {
-                Ok(metres) => match millimetres(metres).filter(|_| metres > 0.0) {
-                    Some(radius) => {
-                        radius_value = NonNegativeLength::new(radius.get());
-                        if let Some(key) = option_key("inside_bend_radius") {
+                Ok(metres) => match nonnegative_length(metres, "bend radius") {
+                    Ok(radius) => {
+                        radius_value = Some(radius);
+                        if let (Some(key), Some(radius)) =
+                            (option_key("inside_bend_radius"), millimetres(metres))
+                        {
                             native_options
                                 .insert(key, NativeOption::Length(Dimension::Literal(radius)));
                         }
                     }
-                    None => unread(
-                        losses,
-                        entry,
-                        &format!("the bend radius {metres} is not positive"),
-                    ),
+                    Err(reason) => unread(losses, entry, &reason),
                 },
                 Err(reason) => unread(losses, entry, &reason),
             }
@@ -140,49 +144,36 @@ pub(crate) fn project(
                 },
                 Err(reason) => unread(losses, entry, &format!("the neutral factor: {reason}")),
             }
-            for (name, after, what, allowed) in [
-                (
-                    "thickness_side",
-                    contour_slots::THICKNESS_SIDE,
-                    "thickness side",
-                    &THICKNESS_SIDES[..],
-                ),
-                (
-                    "projection_side",
-                    contour_slots::PROJECTION_SIDE,
-                    "projection side",
-                    &PROJECTION_SIDES[..],
-                ),
-            ] {
-                match slots.scalar(after, what, Double) {
-                    Ok(side) => match allowed.iter().find(|(stored, _)| is(side, *stored)) {
-                        Some((_, code)) => {
-                            if name == "thickness_side" {
-                                thickness_side = Some(*code);
-                            }
-                            if name == "projection_side" {
-                                projection = Some(*code);
-                            }
-                            if let Some(key) = option_key(name) {
-                                native_options
-                                    .insert(key, NativeOption::Integer(Dimension::Literal(*code)));
-                            }
-                        }
-                        None => unread(losses, entry, &format!("the {what} {side} is not stated")),
-                    },
-                    Err(reason) => unread(losses, entry, &reason),
-                }
-            }
-            let extent = slots
-                .scalar(contour_slots::KIND, "extent kind", Double)
-                .and_then(|kind| {
-                    if !is(kind, KIND_FINITE) {
-                        return Err(format!("the extent kind {kind} is not 13"));
+            match slots.scalar(contour_slots::THICKNESS_SIDE, "thickness side", Double) {
+                Ok(side) => match THICKNESS_SIDES.iter().find(|(stored, _)| is(side, *stored)) {
+                    Some((_, code)) => {
+                        thickness_side = Some(*code);
+                        state_code(&mut native_options, "thickness_side", *code);
                     }
-                    let metres = slots.scalar(contour_slots::WIDTH, "extent", Measure)?;
-                    positive_depth(metres, "extent")
-                });
-            match extent {
+                    None => unread(
+                        losses,
+                        entry,
+                        &format!("the thickness side {side} is not stated"),
+                    ),
+                },
+                Err(reason) => unread(losses, entry, &reason),
+            }
+            match slots
+                .scalar(contour_slots::PROJECTION_SIDE, "projection side", Double)
+                .and_then(profile_side)
+            {
+                Ok(side) => {
+                    projection = Some(side);
+                    let code = match side {
+                        (_, true) => 3,
+                        (true, false) => 1,
+                        (false, false) => 2,
+                    };
+                    state_code(&mut native_options, "projection_side", code);
+                }
+                Err(reason) => unread(losses, entry, &reason),
+            }
+            match finite_depth(&slots, contour_slots::KIND, contour_slots::WIDTH) {
                 Ok(length) => {
                     if let Some(key) = option_key("extent_distance") {
                         native_options.insert(key, NativeOption::Length(length.clone()));
@@ -197,14 +188,14 @@ pub(crate) fn project(
             let thickness = match slots
                 .scalar(contour_slots::THICKNESS, "thickness", Double)
                 .and_then(|metres| {
-                    positive(metres)
-                        .zip(millimetres(metres))
-                        .ok_or_else(|| format!("the thickness {metres} is not positive"))
+                    Ok((
+                        positive_length(metres, "thickness")?,
+                        positive_depth(metres, "thickness")?,
+                    ))
                 }) {
                 Ok((thickness, length)) => {
                     if let Some(key) = option_key("thickness") {
-                        native_options
-                            .insert(key, NativeOption::Length(Dimension::Literal(length)));
+                        native_options.insert(key, NativeOption::Length(length));
                     }
                     Some(thickness)
                 }
@@ -281,12 +272,13 @@ pub(crate) fn project(
                 (typed_profile, radius_value, distance, projection)
             {
                 let extent = match side {
-                    1 => Span::one_side(Limit::Amount(amount)).turned(),
-                    3 => Span::symmetric(amount, SymmetricMeasure::Total),
-                    _ => Span::one_side(Limit::Amount(amount)),
+                    (_, true) => Span::symmetric(amount, SymmetricMeasure::Total),
+                    (true, false) => Span::one_side(Limit::Amount(amount)).turned(),
+                    (false, false) => Span::one_side(Limit::Amount(amount)),
                 };
                 FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                    kind: SheetMetalKind::ContourFlange {
+                    native_options,
+                    ..SheetMetal::new(SheetMetalKind::ContourFlange {
                         profile,
                         edges: None,
                         width: None,
@@ -298,9 +290,9 @@ pub(crate) fn project(
                             },
                         ),
                         bend: BendSpec {
-                            radius: Some(Dimension::Literal(radius)),
+                            radius: Some(radius),
                             radius_side: Some(RadiusSide::Inside),
-                            relief: None,
+                            ..BendSpec::new()
                         },
                         vertex_bends: Vec::new(),
                         rule: ir
@@ -308,20 +300,11 @@ pub(crate) fn project(
                             .sheet_metal_rules
                             .first()
                             .map(|rule| rule.id.clone()),
-                    },
-                    allowance: None,
-                    native_options,
-                    source_settings: NativeOptions::new(),
+                    })
                 }))
-            } else if let Some(kind) = option_key(FUNCTION) {
-                FeatureOperation::Native {
-                    kind,
-                    marker: None,
-                    native_options,
-                    source_settings: NativeOptions::new(),
-                }
             } else {
-                feature.definition.operation.clone()
+                native(FUNCTION, native_options)
+                    .unwrap_or_else(|| feature.definition.operation.clone())
             };
             Ok((operation, incomplete))
         },

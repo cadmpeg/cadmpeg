@@ -23,18 +23,19 @@ fn a_center_on_a_nurbs_surface_is_local_to_its_knot_spans() {
     append_e5_record(&mut bytes, 0xe7, 400, &payload);
     append_e5_record(&mut bytes, 0xc8, 401, &[]);
     let records = records(&bytes).collect::<Vec<_>>();
-    let circle = |arcs: [u32; 2]| E5Pcurve::Circle {
+    let circle = |arcs: [u32; 2]| E5Pcurve {
         surface: 400,
-        center: finite_pair([0.5, 0.25]),
-        arcs,
-        radius: crate::test_support::test_b5::positive(1.0),
         range: finite_pair([0.0, 1.0]),
-        tail: finite_pair([0.0, 0.0]),
+        kind: E5PcurveKind::Circle {
+            center: finite_pair([0.5, 0.25]),
+            arcs,
+            radius: crate::test_support::test_b5::positive(1.0),
+        },
     };
     for (arcs, expected) in [([1, 1], [0.5, 1.25]), ([2, 2], [3.5, 2.25])] {
         let mut pcurve = circle(arcs);
         pcurve.resolve_center(&records[0]).expect("stored spans");
-        let E5Pcurve::Circle { center, arcs, .. } = pcurve else {
+        let E5PcurveKind::Circle { center, arcs, .. } = pcurve.kind else {
             panic!("circle");
         };
         assert_eq!(center, finite_pair(expected));

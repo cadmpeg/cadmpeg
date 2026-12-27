@@ -92,8 +92,8 @@ fn triangle_groups_and_colours_are_reported_as_unstated() {
         }])
         .expect("one group covers every triangle")
         .with_colors(Some(MeshColors {
-            addressing: ColorAddressing::Triangle,
             values: vec![Color::new(1.0, 0.0, 0.0, 1.0).expect("a colour"); 4],
+            ..MeshColors::new(ColorAddressing::Triangle)
         }))
         .expect("one colour per triangle");
     source.model.tessellations.push(grouped);

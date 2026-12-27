@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The property-set streams that the saved-property reader and the scrub read.
 
+use crate::sole::sole;
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section, Slots};
 use cadmpeg_container::property_set::value::{code_page, reads_code_page};
 use cadmpeg_container::property_set::{Fault, PID_CODE_PAGE};
@@ -33,8 +34,7 @@ pub(crate) fn open(root: View<'_>) -> Result<PropertySetStream<'_>, CodecError> 
 }
 
 pub(crate) fn stated_code_page(slots: &Slots<'_>) -> Result<u16, CodecError> {
-    let mut controls = slots.iter().filter(|slot| slot.id == PID_CODE_PAGE);
-    let (Some(control), None) = (controls.next(), controls.next()) else {
+    let Some(control) = sole(slots.iter().filter(|slot| slot.id == PID_CODE_PAGE)) else {
         return Err(CodecError::malformed("saved-property CodePage identity"));
     };
     let Some(page) = code_page(control.view)? else {

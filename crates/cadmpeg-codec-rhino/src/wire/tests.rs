@@ -64,34 +64,3 @@ fn uuid_text_reads_with_and_without_braces_and_hyphens() {
         assert_eq!(Uuid::from_text(text), None, "{text:?}");
     }
 }
-
-#[test]
-fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
-    use super::Unscaled;
-    let scale = crate::test_support::millimeter_scale(25.4);
-    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert_eq!(
-            super::scaled_coordinate(value, scale),
-            Err(Unscaled::NonFinite),
-            "{value}"
-        );
-    }
-    assert_eq!(
-        super::scaled_coordinate(2.0, scale),
-        Ok(crate::test_support::finite(50.8))
-    );
-
-    let huge = crate::test_support::millimeter_scale(f64::MAX);
-    assert_eq!(
-        super::scaled_coordinate(f64::MAX, huge),
-        Err(Unscaled::Overflow)
-    );
-    assert_eq!(
-        super::scaled_point([1.0, f64::MAX, 0.0], huge),
-        Err(Unscaled::Overflow)
-    );
-    assert_eq!(
-        super::scaled_point([1.0, f64::MAX, f64::NAN], huge),
-        Err(Unscaled::NonFinite)
-    );
-}

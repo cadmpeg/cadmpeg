@@ -182,7 +182,7 @@ fn a_wrapper_with_an_unreadable_later_frame_is_given_up_by_every_worker_count() 
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&partition).unwrap();
     let member = encoder.finish().unwrap();
-    let mut wrapped = crate::container::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    let mut wrapped = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
     wrapped.extend_from_slice(&u32::try_from(partition.len()).unwrap().to_le_bytes());
     wrapped.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
     wrapped.extend_from_slice(&member);
@@ -295,7 +295,7 @@ fn parallel_container_and_display_match_serial() {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&ps_payload).unwrap();
     let member = encoder.finish().unwrap();
-    let mut wrapped = crate::container::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    let mut wrapped = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
     wrapped.extend_from_slice(&u32::try_from(ps_payload.len()).unwrap().to_le_bytes());
     wrapped.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
     wrapped.extend_from_slice(&member);

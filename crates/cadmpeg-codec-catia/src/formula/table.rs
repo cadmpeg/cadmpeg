@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::ParameterOverride;
-use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, kind_value, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -109,9 +109,7 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
                     .options
                     .extend(native_integer("design_table_row", row));
             }
-            let free = !drivers
-                .output_counts
-                .contains_key(output.entity.id.as_str());
+            let free = !drivers.outputs.contains_key(output.entity.id.as_str());
             if free && matches!(parameter.definition, ParameterDefinition::Expression(_)) {
                 columns.push(Column {
                     name,
@@ -260,6 +258,7 @@ fn cell(text: &str, unit: Option<&str>, kind: &ValueKind) -> Option<ParameterOve
     Some(ParameterOverride {
         expression: Some(expression),
         value: Some(value),
+        ..ParameterOverride::new()
     })
 }
 

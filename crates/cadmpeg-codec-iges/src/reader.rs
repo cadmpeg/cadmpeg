@@ -133,7 +133,7 @@ fn push_occurrence_loss(
     }
 }
 
-fn attributed_sequences(losses: &[LossNote]) -> BTreeSet<u32> {
+fn attributed_sequences<'a>(losses: impl IntoIterator<Item = &'a LossNote>) -> BTreeSet<u32> {
     fn rendered_sequence(rendered: &str) -> Option<u32> {
         if rendered.len() > 1 && rendered.starts_with('0')
             || !rendered.bytes().all(|byte| byte.is_ascii_digit())
@@ -144,7 +144,7 @@ fn attributed_sequences(losses: &[LossNote]) -> BTreeSet<u32> {
     }
 
     let sequences = losses
-        .iter()
+        .into_iter()
         .filter_map(|loss| loss.provenance.as_ref()?.tag.as_deref())
         .filter_map(|tag| {
             tag.strip_prefix("directory_entry:D")
@@ -269,7 +269,7 @@ fn unresolved_transfer_target<'a>(
         .entries
         .iter()
         .filter_map(TransferRecord::target)
-        .collect::<std::collections::HashSet<_, cadmpeg_ir::index::FastBuildHasher>>(
+        .collect::<std::collections::HashSet<_, cadmpeg_ir::identity_hash::FastBuildHasher>>(
     );
     let records = ir
         .native
@@ -805,6 +805,17 @@ fn decode_with_limits(
             &directory,
         );
     }
+    for source_sequence in product_occurrence_expansion.cyclic_sequences {
+        push_occurrence_loss(
+            &mut losses,
+            IgesLossCode::OccurrenceExpansionCyclic,
+            format_args!(
+                "IGES product occurrence expansion omitted the repetition of an instance that contains itself"
+            ),
+            source_sequence,
+            &directory,
+        );
+    }
     for source_sequence in product_occurrence_expansion.malformed_definition_sequences {
         push_occurrence_loss(&mut losses,
             IgesLossCode::OccurrenceRootInferenceBlocked,
@@ -855,14 +866,16 @@ fn decode_with_limits(
             &directory,
         );
     }
-    for (source_sequence, refusal) in unstatable_attribute_tables {
+    let count_code = IgesLossCode::AttributeTableCountUnstatable;
+    let charged = attributed_sequences(losses.iter().filter(|loss| loss.code == count_code.kind()));
+    for (source_sequence, refusal) in unstatable_attribute_tables
+        .into_iter()
+        .filter(|(sequence, _)| !charged.contains(sequence))
+    {
         push_occurrence_loss(
             &mut losses,
-            IgesLossCode::AttributeTableCountUnstatable,
-            format_args!(
-                "IGES attribute table instance D{source_sequence} {}, so no attribute row was read",
-                refusal.reason()
-            ),
+            count_code,
+            format_args!("{}", refusal.message(source_sequence)),
             source_sequence,
             &directory,
         );
@@ -896,7 +909,7 @@ fn decode_with_limits(
     transfer_ledger
         .entries
         .reserve(directory.len() + quarantined_directory.len() + quarantined_parameters.len());
-    let native_arenas = native::delivers_native_arenas(ctx);
+    let native_arenas = crate::depth::delivers_native_arenas(ctx);
     for entry in directory.iter().filter(|entry| entry.entity_type != 0) {
         let attributed_loss = attributed.contains(&entry.sequence);
         let projected = if ctx.container_only() {
@@ -919,7 +932,7 @@ fn decode_with_limits(
         let source = format!("D{}", entry.sequence);
         let outcome = if native_arenas {
             TransferOutcome::Retained {
-                target: format!("iges:entity:directory#{}", entry.sequence),
+                target: crate::ids::directory_entity(entry.sequence),
                 note: Some(format!("native record retained; {projected}")),
             }
         } else {

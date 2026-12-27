@@ -9,8 +9,8 @@ use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects;
-use super::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::sole::unanimous;
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";

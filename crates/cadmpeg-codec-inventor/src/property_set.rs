@@ -19,7 +19,7 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
-use crate::container::streams::stream_part;
+use crate::streams::stream_part;
 
 // resource-cap: MAX_STREAM_SIZE = 2
 const MAX_STREAM_SIZE: usize = 2_097_152;

@@ -3,10 +3,19 @@
 
 use super::fast_map::FastMap;
 use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec, SharedVecIter};
+use std::sync::OnceLock;
 
+#[derive(Clone, Copy)]
 struct RankBlock {
     first: usize,
     keys: u64,
+}
+
+/// The ranks of the keys of a table, one block for 64 key values.
+#[derive(Clone)]
+pub struct DenseRanks {
+    first: i64,
+    blocks: Vec<RankBlock>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,59 +136,23 @@ impl<'a, T> Iterator for RowSourceIter<'a, '_, T> {
 pub struct KeyedRows<'a, T> {
     rows: RowSource<'a, T>,
     order: Option<Vec<usize>>,
-    blocks: Vec<RankBlock>,
+    dense: Option<DenseRanks>,
 }
 
 impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     pub fn new(rows: &'a SharedVec<T>) -> Self {
-        let sorted = rows.in_key_order();
         let mut source: RowSource<'a, T> = rows.into();
         source.materialize_refs();
-        let order = (!sorted).then(|| {
-            let mut order = (0..source.len()).collect::<Vec<_>>();
-            order.sort_by_key(|&row| source.get(row).key());
-            order
-        });
         Self {
             rows: source,
-            order,
-            blocks: Vec::new(),
+            order: key_order(rows),
+            dense: None,
         }
     }
 
     pub fn indexed(rows: &'a SharedVec<T>) -> Self {
         let mut keyed = Self::new(rows);
-        if keyed.rows.len() < 64 || keyed.order.is_some() {
-            return keyed;
-        }
-        let first = keyed.rows.get(0).key();
-        let span = keyed.rows.get(keyed.rows.len() - 1).key().abs_diff(first);
-        let Ok(count) = usize::try_from(span / 64 + 1) else {
-            return keyed;
-        };
-        if count > keyed.rows.len() / 2 {
-            return keyed;
-        }
-        let mut blocks = Vec::new();
-        drop(blocks.try_reserve(count));
-        for (rank, row) in keyed.rows.iter().enumerate() {
-            let offset = row.key().abs_diff(first);
-            let Ok(index) = usize::try_from(offset / 64) else {
-                return keyed;
-            };
-            while blocks.len() <= index {
-                blocks.push(RankBlock {
-                    first: rank,
-                    keys: 0,
-                });
-            }
-            let bit = 1_u64 << (offset % 64);
-            if blocks[index].keys & bit != 0 {
-                return keyed;
-            }
-            blocks[index].keys |= bit;
-        }
-        keyed.blocks = blocks;
+        keyed.dense = DenseRanks::new(rows);
         keyed
     }
 
@@ -199,19 +172,8 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
 
     #[inline]
     pub fn rank(&self, key: i64) -> Option<usize> {
-        if !self.blocks.is_empty() {
-            let first = self.rows.get(0).key();
-            if key < first {
-                return None;
-            }
-            let offset = key.abs_diff(first);
-            let block = self.blocks.get(usize::try_from(offset / 64).ok()?)?;
-            let bit = 1_u64 << (offset % 64);
-            if block.keys & bit == 0 {
-                return None;
-            }
-            let preceding = (block.keys & (bit - 1)).count_ones();
-            return Some(block.first + usize::try_from(preceding).ok()?);
+        if let Some(dense) = &self.dense {
+            return dense.rank(key);
         }
         let after = match &self.order {
             Some(order) => order.partition_point(|&row| self.rows.get(row).key() <= key),
@@ -279,6 +241,172 @@ impl<'a> KeyedRows<'a, AsmHistoricalRelation> {
     }
 }
 
+/// The places of `rows` by key, rows of one key in table order. `None` where
+/// the table has that order.
+fn key_order<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Vec<usize>> {
+    (!rows.in_key_order()).then(|| {
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by_key(|&index| rows[index].key());
+        order
+    })
+}
+
+impl DenseRanks {
+    /// `None` where the table is small, sparse or not in key order, or repeats
+    /// a key.
+    pub fn new<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Self> {
+        if rows.len() < 64 || !rows.in_key_order() {
+            return None;
+        }
+        let first = rows[0].key();
+        let span = rows[rows.len() - 1].key().abs_diff(first);
+        let count = usize::try_from(span / 64 + 1).ok()?;
+        if count > rows.len() / 2 {
+            return None;
+        }
+        let mut blocks = Vec::new();
+        drop(blocks.try_reserve(count));
+        for (rank, row) in rows.iter().enumerate() {
+            let offset = row.key().abs_diff(first);
+            let index = usize::try_from(offset / 64).ok()?;
+            while blocks.len() <= index {
+                blocks.push(RankBlock {
+                    first: rank,
+                    keys: 0,
+                });
+            }
+            let bit = 1_u64 << (offset % 64);
+            if blocks[index].keys & bit != 0 {
+                return None;
+            }
+            blocks[index].keys |= bit;
+        }
+        Some(Self { first, blocks })
+    }
+
+    #[inline]
+    pub fn rank(&self, key: i64) -> Option<usize> {
+        if key < self.first {
+            return None;
+        }
+        let offset = key.abs_diff(self.first);
+        let block = self.blocks.get(usize::try_from(offset / 64).ok()?)?;
+        let bit = 1_u64 << (offset % 64);
+        if block.keys & bit == 0 {
+            return None;
+        }
+        let preceding = (block.keys & (bit - 1)).count_ones();
+        Some(block.first + usize::try_from(preceding).ok()?)
+    }
+}
+
+/// The rows of a table that a cache owns, which it sorts at the first lookup.
+pub struct LazyKeyedRows<T> {
+    rows: SharedVec<T>,
+    order: OnceLock<Option<Vec<usize>>>,
+    dense: OnceLock<Option<DenseRanks>>,
+}
+
+impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
+    pub fn new(rows: &SharedVec<T>) -> Self {
+        Self {
+            rows: rows.clone(),
+            order: OnceLock::new(),
+            dense: OnceLock::new(),
+        }
+    }
+
+    pub const fn rows(&self) -> &SharedVec<T> {
+        &self.rows
+    }
+
+    fn order(&self) -> Option<&[usize]> {
+        self.order.get_or_init(|| key_order(&self.rows)).as_deref()
+    }
+
+    /// The rank in key order of the first row of `key`.
+    #[inline]
+    pub fn first_rank(&self, key: i64) -> Option<usize> {
+        if let Some(Some(dense)) = self.dense.get() {
+            return dense.rank(key);
+        }
+        let (rank, row) = match self.order() {
+            Some(order) => {
+                let rank = order.partition_point(|&row| self.rows[row].key() < key);
+                (rank, *order.get(rank)?)
+            }
+            None => {
+                let rank = self.rows.partition_point(|row| row.key() < key);
+                (rank, rank)
+            }
+        };
+        (self.rows.get(row)?.key() == key).then_some(rank)
+    }
+
+    /// Finds the keys of a dense table without a search from now on. Whether
+    /// the table is dense.
+    pub fn ensure_dense(&self) -> bool {
+        self.dense
+            .get_or_init(|| DenseRanks::new(&self.rows))
+            .is_some()
+    }
+
+    /// The precomputed dense ranks, where [`Self::ensure_dense`] found the
+    /// table dense.
+    #[inline]
+    pub fn dense_ranks(&self) -> Option<&DenseRanks> {
+        self.dense.get()?.as_ref()
+    }
+
+    /// The rank of the row of `key`, where [`Self::ensure_dense`] found the
+    /// table dense.
+    #[inline]
+    pub fn dense_rank(&self, key: i64) -> Option<usize> {
+        self.dense.get()?.as_ref()?.rank(key)
+    }
+
+    #[inline]
+    pub fn sole(&self, key: i64) -> Option<&T> {
+        if let Some(Some(dense)) = self.dense.get() {
+            return dense.rank(key).map(|rank| &self.rows[rank]);
+        }
+        if let Some(order) = self.order() {
+            let after = order.partition_point(|&row| self.rows[row].key() <= key);
+            return last_if_sole(after, key, |rank| &self.rows[order[rank]]);
+        }
+        if let [flat] = self.rows.pages() {
+            let after = flat.partition_point(|row| row.key() <= key);
+            return last_if_sole(after, key, |rank| &flat[rank]);
+        }
+        let after = self.rows.partition_point(|row| row.key() <= key);
+        last_if_sole(after, key, |rank| &self.rows[rank])
+    }
+}
+
+/// The row before `after`, where it alone has `key`.
+#[inline]
+fn last_if_sole<'r, T: AsmHistoricalRow>(
+    after: usize,
+    key: i64,
+    at: impl Fn(usize) -> &'r T,
+) -> Option<&'r T> {
+    let rank = after.checked_sub(1)?;
+    let row = at(rank);
+    let repeated = rank > 0 && at(rank - 1).key() == key;
+    (row.key() == key && !repeated).then_some(row)
+}
+
+/// The owner of each member that `relations` name once.
+pub fn sole_owners(relations: &SharedVec<AsmHistoricalRelation>) -> FastMap<i64, Option<i64>> {
+    let members = relations.iter().flat_map(|relation| {
+        relation
+            .member_refs
+            .iter()
+            .map(|member| (*member, relation.owner_ref))
+    });
+    sized_unique_rows(relations.len(), members)
+}
+
 pub fn unique_rows<K: Eq + std::hash::Hash, V>(
     rows: impl IntoIterator<Item = (K, V)>,
 ) -> FastMap<K, Option<V>> {
@@ -299,8 +427,8 @@ pub fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyedRows, Several};
-    use crate::history_records::{AsmHistoricalCarrierBinding, SharedVec};
+    use super::{KeyedRows, LazyKeyedRows, Several};
+    use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalRow, SharedVec};
 
     fn binding(entity: i64) -> AsmHistoricalCarrierBinding {
         AsmHistoricalCarrierBinding {
@@ -317,7 +445,10 @@ mod tests {
                 .map(|offset| binding(first + offset))
                 .collect::<SharedVec<_>>();
             let indexed = KeyedRows::indexed(&rows);
-            assert_eq!(indexed.blocks.len(), 4);
+            assert_eq!(
+                indexed.dense.as_ref().map(|dense| dense.blocks.len()),
+                Some(4)
+            );
             for key in (first..=first + 255).chain([i64::MIN, i64::MAX]) {
                 assert_eq!(
                     indexed.rank(key),
@@ -342,7 +473,7 @@ mod tests {
                 rows.reverse();
             }
             let indexed = KeyedRows::indexed(&rows);
-            assert!(indexed.blocks.is_empty());
+            assert!(indexed.dense.is_none());
             for key in [0, 63, 64, 127, 128] {
                 let last = rows.iter().rfind(|row| row.entity == key);
                 for rank in [0, 63, 64, 65, 128, usize::MAX] {
@@ -376,6 +507,34 @@ mod tests {
     }
 
     #[test]
+    fn a_table_that_a_cache_owns_gives_the_sole_rows_of_the_borrowed_one() {
+        let ordered: SharedVec<_> = [3, 5, 5, 8, 9, 9, 9, 12].map(binding).into_iter().collect();
+        let unordered: SharedVec<_> = [9, 5, 12, 9, 3, 8, 5, 9].map(binding).into_iter().collect();
+        let dense: SharedVec<_> = (0..128).map(|key| binding(1000 + key * 2)).collect();
+        for (table, keys) in [
+            (&ordered, 2..=13),
+            (&unordered, 2..=13),
+            (&SharedVec::default(), 2..=13),
+            (&dense, 999..=1256),
+        ] {
+            let (owned, borrowed) = (LazyKeyedRows::new(table), KeyedRows::new(table));
+            let agree = || {
+                for key in keys.clone() {
+                    assert_eq!(owned.sole(key), borrowed.sole(key), "{key}");
+                    let first = (0..table.len()).find(|&rank| borrowed.at(rank).key() == key);
+                    assert_eq!(owned.first_rank(key), first, "{key}");
+                }
+            };
+            agree();
+            assert_eq!(owned.dense_rank(1000), None);
+            let is_dense = owned.ensure_dense();
+            assert_eq!(is_dense, table.len() == dense.len());
+            assert_eq!(owned.dense_rank(1002), is_dense.then_some(1));
+            agree();
+        }
+    }
+
+    #[test]
     fn a_table_that_changes_forgets_its_key_order() {
         let mut rows = SharedVec::from(vec![binding(1), binding(2)]);
         assert!(rows.in_key_order());
@@ -390,7 +549,7 @@ mod tests {
         rows[0].entity = i64::MIN;
         rows[127].entity = i64::MAX;
         let indexed = KeyedRows::indexed(&rows);
-        assert!(indexed.blocks.is_empty());
+        assert!(indexed.dense.is_none());
         assert_eq!(indexed.rank(i64::MIN), Some(0));
         assert_eq!(indexed.rank(i64::MAX), Some(127));
         assert_eq!(indexed.rank(-1), None);

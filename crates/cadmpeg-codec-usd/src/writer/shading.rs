@@ -14,8 +14,9 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::appearance::Appearance;
 
-use super::text::{asset, float, floats, quoted};
+use super::text::{float, floats, quoted};
 use super::Writer;
+use crate::asset_path::asset;
 
 const PREVIEW: &str = "UsdPreviewSurface";
 const OPEN_PBR: &str = "ND_open_pbr_surface_surfaceshader";
@@ -297,7 +298,8 @@ impl<'ir> Writer<'ir, '_> {
             .as_ref()
             .map(|(_, sub)| inputs(appearance, own_family, (sub, mdl_column), &mut written));
         let planned = self.planned_textures(appearance);
-        self.prim_head("def Material", name, &[]);
+        let shown = super::display_name(appearance.name.as_deref(), name);
+        self.prim_head("def Material", name, shown.as_slice());
         self.out.open();
         self.out.line(&format!(
             "token outputs:surface.connect = <{path}/PreviewSurface.outputs:surface>"

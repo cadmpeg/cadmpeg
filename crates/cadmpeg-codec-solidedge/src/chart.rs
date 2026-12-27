@@ -10,9 +10,8 @@ use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_allowance;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{ChartPreamble, ChartSamples};
 
-use crate::geometry::Nodes;
-
-const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
+use crate::carrier::Nodes;
+use crate::units::MM_PER_M;
 
 #[derive(Debug)]
 pub(crate) enum ChartError {
@@ -31,6 +30,7 @@ pub(crate) struct Chart {
     pub(crate) curve: NurbsCurve,
     pub(crate) range: [f64; 2],
     pub(crate) fit: LegacyCache,
+    pub(crate) rows_past_count: bool,
 }
 
 fn invalid(message: &'static str) -> ChartError {
@@ -52,7 +52,7 @@ fn terminator(nodes: &Nodes<'_>, curve: Node<'_>, name: &str) -> Option<(Point3,
 }
 
 fn millimetres([x, y, z]: [f64; 3]) -> Point3 {
-    Point3::new(x * MM_PER_METRE, y * MM_PER_METRE, z * MM_PER_METRE)
+    Point3::new(x * MM_PER_M, y * MM_PER_M, z * MM_PER_M)
 }
 
 pub(crate) fn project(
@@ -72,9 +72,11 @@ pub(crate) fn project(
     let raw = chart
         .hvec_points("hvec")
         .ok_or_else(|| invalid("intersection chart points are absent"))?;
-    if raw.len() < 2 || u32::try_from(raw.len()).ok() != chart.integer("chart_count") {
-        return Err(invalid("intersection chart count is inconsistent"));
-    }
+    let rows = chart
+        .integer("chart_count")
+        .and_then(|count| raw.get(..usize::try_from(count).ok()?))
+        .filter(|rows| rows.len() >= 2)
+        .ok_or_else(|| invalid("intersection chart count is inconsistent"))?;
     if chart.is_null("base_scale") == Some(true) {
         return Err(invalid("intersection chart scale is absent"));
     }
@@ -89,12 +91,12 @@ pub(crate) fn project(
     .ok_or_else(|| invalid("intersection chart preamble is absent"))?
     .map_err(invalid)?;
     let mut points = ctx.alloc_filled(
-        raw.len(),
+        rows.len(),
         Point3::new(0.0, 0.0, 0.0),
         "project intersection chart points",
     )?;
-    for (point, metres) in points.iter_mut().zip(raw) {
-        *point = millimetres(metres);
+    for (point, metres) in points.iter_mut().zip(rows) {
+        *point = millimetres(*metres);
     }
     // A repeated point has no chord; its knot would only stop the refinement.
     points.dedup();
@@ -142,6 +144,7 @@ pub(crate) fn project(
         curve,
         range,
         fit,
+        rows_past_count: rows.len() < raw.len(),
     })
 }
 
@@ -246,6 +249,53 @@ mod tests {
             project(&ctx, &nodes, source),
             Err(ChartError::Data(_))
         ));
+        ctx.finish_session().expect("session");
+    }
+
+    #[test]
+    fn a_chart_with_more_rows_than_its_count_reads_the_first_rows() {
+        let mut bytes = crate::test_support::chart_partition(1.0);
+        let (count, limit) = {
+            let records = PrimaryRecords::read(&bytes)
+                .expect("header")
+                .expect("partition");
+            let field = |index: u32, name: &str| {
+                records
+                    .nodes()
+                    .find(|node| node.index() == index)
+                    .and_then(|node| node.field_range(name))
+                    .expect("field")
+            };
+            (field(5, "chart_count"), field(7, "hvec"))
+        };
+        bytes[count].copy_from_slice(&3u32.to_be_bytes());
+        for (at, value) in [1.0_f64, 1.0, 0.0].into_iter().enumerate() {
+            let at = limit.start + 8 * at;
+            bytes[at..at + 8].copy_from_slice(&value.to_be_bytes());
+        }
+        let records = PrimaryRecords::read(&bytes)
+            .expect("header")
+            .expect("partition");
+        let nodes = records.nodes().map(|node| (node.index(), node)).collect();
+        let source = records
+            .nodes()
+            .find(|node| node.kind() == node_type::INTERSECTION)
+            .expect("intersection");
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
+        let chart = project(&ctx, &nodes, source).expect("chart");
+        assert!(chart.rows_past_count);
+        let points: Vec<_> = chart
+            .curve
+            .control_points()
+            .iter()
+            .map(|point| [point.get().x, point.get().y, point.get().z])
+            .collect();
+        assert_eq!(
+            points,
+            [[0.0, 0.0, 0.0], [1000.0, 0.0, 0.0], [1000.0, 1000.0, 0.0]]
+        );
         ctx.finish_session().expect("session");
     }
 

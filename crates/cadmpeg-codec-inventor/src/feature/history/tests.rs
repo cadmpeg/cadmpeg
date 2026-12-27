@@ -11,10 +11,10 @@ use crate::feature::tests::{
     work_point,
 };
 use crate::feature::{
-    ClassId, FeatureInventory, PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureTerminator,
-    PmDcFeatureTerminatorPayload, FEATURE_LABEL_TYPE, FEATURE_TYPE, ORIGIN_FOLDER_TYPE,
-    USER_COORDINATE_SYSTEM_TYPE,
+    FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureTerminator, PmDcFeatureTerminatorPayload,
+    FEATURE_TYPE, ORIGIN_FOLDER_TYPE, USER_COORDINATE_SYSTEM_TYPE,
 };
+use crate::label::{ClassId, PmDcFeatureLabel, FEATURE_LABEL_TYPE};
 use crate::record_identity::{Located, RecordIdentity, RecordTypeId};
 
 const EXTRUSION: ClassId = crate::feature::EXTRUSION_CLASS_ID;
@@ -71,7 +71,6 @@ fn design() -> DesignInventory {
         ],
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
-        assembly: crate::design::AssemblyDesignRecords::default(),
         display_units: crate::design::DocumentDisplayUnits::default(),
     }
 }

@@ -144,6 +144,8 @@ impl NativeOption {
 /// A text of white space only, the empty text included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct BlankText(String);
 
 one_zero_wrapper!(BlankText);
@@ -230,7 +232,7 @@ pub enum LoopNesting {
 }
 
 /// What a profile-driven operation makes and how it changes existing bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -518,7 +520,7 @@ impl Targets {
 
 /// What an operation that builds sheets makes and how it changes existing
 /// bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

@@ -642,7 +642,7 @@
             "property_links": [],
             "references": [
               {
-                "expected": "type-314",
+                "expected": "type-314-form-0",
                 "kind": "color",
                 "raw_pointer": -13,
                 "resolution": "resolved",

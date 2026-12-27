@@ -214,7 +214,15 @@ fn a_slot_is_open_inside_only_when_regions_border_every_side() {
             .map(|side: &usize| region(vec![edge(&side.to_string(), [0.0, 1.0], false)]))
             .collect::<Vec<_>>();
         let found = crate::test_support::with_decode_context(|ctx| {
-            leaves_open_inside(&regions, &ring, &entities, 1.0e-7, ctx).unwrap()
+            leaves_open_inside(
+                &regions,
+                &ring,
+                &entities,
+                1.0e-7,
+                &ProfileGeometryWork::new(),
+                ctx,
+            )
+            .unwrap()
         });
         assert_eq!(found, open, "{sides:?}");
     }

@@ -18,8 +18,8 @@ use super::edits::{
     HistoryEdits, PersistentReferenceEdit, SketchCurveEdit, SketchPointEdit,
 };
 use cadmpeg_asm::edit::AsmEditSet;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_asm::sab::Record;
+use cadmpeg_asm::units::LEN_TO_MM;
 
 const EPS_RECORDS_LINE_SCALAR_COUNT_E9: f64 = 1.0e-9;
 
@@ -183,15 +183,8 @@ fn patch_utf16_if_changed(
 }
 
 pub(crate) fn native_stream(id: &str, delimiter: &str) -> Result<String, CodecError> {
-    let Some((stream, _)) = id
-        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
-        .and_then(|id| id.rsplit_once(delimiter))
-    else {
-        return Err(CodecError::malformed(format_args!(
-            "invalid native record id {id}"
-        )));
-    };
-    cadmpeg_core::text::percent_decoded(stream)
+    id.rsplit_once(delimiter)
+        .and_then(|(stream, _)| cadmpeg_f3d_native::ids::stream_entry_name(stream))
         .ok_or_else(|| CodecError::malformed(format_args!("invalid native record id {id}")))
 }
 

@@ -4,7 +4,7 @@ use super::compact_reference_planes::{
     CompactReferencePlaneIndex, PlaneBinding, PlaneSource, PrincipalPlacement, SourceRoute,
 };
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
-use super::datums::{parallel_plane_offset, PARALLEL_NORMAL_SINE};
+use super::datums::same_plane;
 use super::hole_profile::{
     display_length, drawn_hole, is_hole_profile_construction, DrawnHole, HoleHead, HoleProfile,
     HoleTip, ProfileSizes, Shown,
@@ -12,12 +12,14 @@ use super::hole_profile::{
 use super::reference_geometry::{
     explicit_reference_plane_frame, reference_plane_frame_key, WalkedClasses,
 };
-use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjects, LaneObjects};
+use super::scalars::{named_lanes, FeatureObjects, LaneObjects, NamedLane};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
+use crate::records::classify;
 use crate::records::FeatureInputLane;
 use crate::sole::{sole, unanimous};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveLength, SlopeAngle};
@@ -28,7 +30,6 @@ use std::ops::Range;
 
 pub(crate) mod catalog;
 
-const EPS_HOLE_POSITION: f64 = 1.0e-8;
 const EPS_HOLE_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 use crate::records::FeatureSource;
@@ -36,12 +37,12 @@ use crate::records::ObjectId;
 
 fn hole_position_sketch_source(
     feature: &crate::records::Feature,
-    lane: &FeatureInputLane,
+    (lane, names): &NamedLane<'_>,
 ) -> Option<u32> {
     if classify(feature) != Some(FeatureClass::Hole) {
         return None;
     }
-    let name = feature_object_name(feature, lane)?;
+    let name = names.of(feature)?;
     let source = feature
         .source_value()
         .or_else(|| name.object_id.and_then(ObjectId::value))?;
@@ -83,12 +84,7 @@ fn hole_position_sketch_source(
                 == Some(&child_source.to_le_bytes()))
         .then_some(child_source)
     });
-    let mut sources = sources.chain(children);
-    let source = sources.next()?;
-    if sources.any(|candidate| candidate != source) {
-        return None;
-    }
-    Some(source)
+    unanimous(sources.chain(children))
 }
 
 pub(crate) fn enrich_history_hole_constructions(
@@ -113,6 +109,7 @@ pub(crate) fn hole_profiles<'a>(
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
 ) -> Vec<(usize, &'a crate::records::Feature)> {
+    let named = named_lanes(lanes);
     let mut found = Vec::new();
     for (feature_index, feature) in history.features.iter().enumerate() {
         if classify(feature) != Some(FeatureClass::Hole)
@@ -123,7 +120,7 @@ pub(crate) fn hole_profiles<'a>(
         let profile = if let Some(profile) = hole_profile_from_position_source(
             feature,
             history,
-            lanes,
+            &named,
             &is_hole_profile_construction,
             false,
         ) {
@@ -200,16 +197,12 @@ pub(crate) fn hole_profiles<'a>(
             interval.push((feature_index, profile));
         }
     }
-    let mut interval_claim_counts = HashMap::<&str, usize>::new();
-    for (_, profile) in &interval {
-        *interval_claim_counts
-            .entry(profile.id.as_str())
-            .or_insert(0) += 1;
-    }
+    let claimed_once =
+        cadmpeg_core::decode::unique_keys(interval.iter().map(|(_, profile)| profile.id.as_str()));
     profiles.extend(
         interval
             .iter()
-            .filter(|(_, profile)| interval_claim_counts.get(profile.id.as_str()) == Some(&1)),
+            .filter(|(_, profile)| claimed_once.contains(profile.id.as_str())),
     );
     profiles
 }
@@ -228,7 +221,7 @@ fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<String
 fn hole_profile_from_position_source<'a>(
     feature: &crate::records::Feature,
     history: &'a crate::records::FeatureHistory,
-    lanes: &[FeatureInputLane],
+    lanes: &[NamedLane<'_>],
     profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
     serialized_only: bool,
 ) -> Option<(&'a crate::records::Feature, u8)> {
@@ -238,12 +231,10 @@ fn hole_profile_from_position_source<'a>(
             .filter_map(|lane| hole_position_sketch_source(feature, lane)),
     )?;
     let unique_position = || {
-        let mut positions = history.features.iter().filter(|candidate| {
+        sole(history.features.iter().filter(|candidate| {
             (candidate.source_value() == Some(source) || candidate.source_ordinal() == source)
                 && classify(candidate) == Some(FeatureClass::Sketch)
-        });
-        let position = positions.next()?;
-        positions.next().is_none().then_some(position)
+        }))
     };
     let serialized_successor = || -> Option<(&'a crate::records::Feature, u8)> {
         let position = unique_position()?;
@@ -262,7 +253,7 @@ fn hole_profile_from_position_source<'a>(
             if hole_position_sketch_source(feature, lane) != Some(source) {
                 continue;
             }
-            let objects = FeatureObjects::among(&history.features, lane);
+            let objects = FeatureObjects::among(&history.features, lane.0);
             let successors = objects.after(objects.names().start(position)?);
             let mut skipped_threads = false;
             let mut successor = None;
@@ -383,6 +374,7 @@ pub(crate) fn serialized_hole_profiles<'a>(
     lanes: &[FeatureInputLane],
     profile_matches: &impl Fn(&'a crate::records::Feature) -> bool,
 ) -> Vec<(&'a crate::records::Feature, &'a crate::records::Feature)> {
+    let named = named_lanes(lanes);
     let claimed = claimed_hole_profiles(&history.features);
     let candidates = history
         .features
@@ -393,8 +385,8 @@ pub(crate) fn serialized_hole_profiles<'a>(
         })
         .filter_map(|hole| {
             let (profile, rank) =
-                hole_profile_from_position_source(hole, history, lanes, profile_matches, true)?;
-            let position = lanes
+                hole_profile_from_position_source(hole, history, &named, profile_matches, true)?;
+            let position = named
                 .iter()
                 .find_map(|lane| hole_position_sketch_source(hole, lane))?;
             let source = hole.source_value()?;
@@ -429,13 +421,12 @@ pub(crate) fn serialized_hole_profiles<'a>(
         .filter(|(_, profile, near)| *near || !near_profiles.contains(profile.id.as_str()))
         .map(|(hole, profile, _)| (*hole, *profile))
         .collect::<Vec<_>>();
-    let mut counts = HashMap::<&str, usize>::new();
-    for (_, profile) in &candidates {
-        *counts.entry(profile.id.as_str()).or_default() += 1;
-    }
+    let claimed_once = cadmpeg_core::decode::unique_keys(
+        candidates.iter().map(|(_, profile)| profile.id.as_str()),
+    );
     candidates
         .into_iter()
-        .filter(|(_, profile)| counts.get(profile.id.as_str()) == Some(&1))
+        .filter(|(_, profile)| claimed_once.contains(profile.id.as_str()))
         .collect()
 }
 
@@ -451,12 +442,12 @@ fn hole_profile_from_child_order<'a>(
     };
     let ordinals = [first_ordinal, second_ordinal];
     let unique_child = |ordinal| {
-        let mut children = history
-            .features
-            .iter()
-            .filter(|child| child.source_ordinal() == ordinal);
-        let child = children.next()?;
-        children.next().is_none().then_some(child)
+        sole(
+            history
+                .features
+                .iter()
+                .filter(|child| child.source_ordinal() == ordinal),
+        )
     };
     let (Some(first_child), Some(second_child)) =
         (unique_child(ordinals[0]), unique_child(ordinals[1]))
@@ -547,10 +538,7 @@ fn inherited_thread_diameters(
                 let Some(diameter) = major else {
                     continue;
                 };
-                inherited
-                    .entry(thread.id.clone())
-                    .and_modify(|kept| *kept = kept.filter(|kept| *kept == diameter))
-                    .or_insert(Some(diameter));
+                insert_consistent(&mut inherited, thread.id.clone(), diameter);
             }
         }
     }
@@ -1074,7 +1062,7 @@ pub(crate) fn outlined_hole<'a>(
 }
 
 pub(crate) struct HolePositionSketches<'a> {
-    lanes: &'a [FeatureInputLane],
+    lanes: Vec<NamedLane<'a>>,
     by_source: HashMap<u32, Option<&'a crate::records::Feature>>,
 }
 
@@ -1083,10 +1071,7 @@ impl<'a> HolePositionSketches<'a> {
         histories: &'a [crate::records::FeatureHistory],
         lanes: &'a [FeatureInputLane],
     ) -> Self {
-        let lane_names = lanes
-            .iter()
-            .map(|lane| FeatureObjectNames::new(&lane.names))
-            .collect::<Vec<_>>();
+        let lanes = named_lanes(lanes);
         let mut by_source = HashMap::new();
         let mut sources = Vec::new();
         for candidate in histories.iter().flat_map(|history| &history.features) {
@@ -1097,7 +1082,7 @@ impl<'a> HolePositionSketches<'a> {
             if let Some(source) = candidate.source_value() {
                 sources.push(source);
             } else {
-                for names in &lane_names {
+                for (_, names) in &lanes {
                     let Some(source) = names
                         .of(candidate)
                         .and_then(|name| name.object_id.and_then(ObjectId::value))
@@ -1173,7 +1158,7 @@ fn resolved_support_component_frame(
         return None;
     }
     let component = plane_index.profile_component_frame(context_start, start, end)?;
-    coplanar_plane_frames(reference.as_tuple(), component).then_some(component)
+    same_plane(reference.as_tuple(), component).then_some(component)
 }
 
 /// The placement that the principal-plane component records of a profile
@@ -1534,13 +1519,13 @@ fn scoped_reference_support_frame(
     };
     match reference {
         Some((reference, binding)) => {
-            let component = component
-                .filter(|component| coplanar_plane_frames(reference.as_tuple(), *component));
+            let component =
+                component.filter(|component| same_plane(reference.as_tuple(), *component));
             if reference.u_axis_source == SketchPlaneUAxisSource::ConstructedMidPlane {
                 match component {
                     Some(component) => Some(SupportFrame::stored(component)),
                     None => explicit()
-                        .filter(|frame| coplanar_plane_frames(reference.as_tuple(), *frame))
+                        .filter(|frame| same_plane(reference.as_tuple(), *frame))
                         .map(SupportFrame::stored),
                 }
             } else {
@@ -1555,28 +1540,6 @@ fn scoped_reference_support_frame(
         }
         None => component.or_else(explicit).map(SupportFrame::stored),
     }
-}
-
-pub(crate) fn coplanar_plane_frames(
-    reference: (Point3, Vector3, Vector3),
-    candidate: (Point3, Vector3, Vector3),
-) -> bool {
-    let scale = reference
-        .0
-        .x
-        .abs()
-        .max(reference.0.y.abs())
-        .max(reference.0.z.abs())
-        .max(candidate.0.x.abs())
-        .max(candidate.0.y.abs())
-        .max(candidate.0.z.abs())
-        .max(1.0);
-    parallel_plane_offset(
-        (reference.0, reference.1),
-        (candidate.0, candidate.1),
-        PARALLEL_NORMAL_SINE,
-    )
-    .is_some_and(|(distance, _)| distance.abs() <= EPS_HOLE_POSITION * scale)
 }
 
 pub(super) struct SketchFeatureFrames {
@@ -1645,7 +1608,7 @@ pub(super) fn sketch_feature_frames_with_cache(
         for feature in histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|feature| feature.xml_tag == "Sketch")
+            .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
         {
             let Some(interval) = profile_interval(objects, feature) else {
                 continue;

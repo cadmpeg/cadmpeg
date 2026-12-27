@@ -5,11 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use super::records::DesignRecords;
 use crate::design::parameter::{DesignParameter, Deviations, ParameterValue, Tolerance};
 use crate::design::units::{Quantity, ValueKind};
 use crate::pmi::{LimitsAndFits, PmiQuantity};
 use crate::products::{AngularGeneral, GeneralTolerance, LinearGeneral};
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 
 pub(super) fn check_tolerances(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {

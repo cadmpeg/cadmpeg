@@ -324,13 +324,80 @@ fn variable_radius_round_states_a_station_at_each_vertex() {
 }
 
 #[test]
-fn variable_radius_vertices_at_one_end_stay_unresolved() {
+fn variable_radius_vertices_at_one_end_leave_the_radius_unread() {
     let result = variable_round(
         [[-0.02, -0.015, 0.02], [-0.02, -0.015, 0.02]],
         [0.002, 0.004],
         0.04,
     );
-    assert!(unresolved(&result, OperationFamily::Fillet));
+    assert_eq!(set_sizes(fillet(&result)), [None]);
+    assert_one_operand_unread(&result);
+}
+
+fn set_sizes(fillet: &Fillet) -> Vec<Option<&FilletSize>> {
+    let sizes = fillet.sets.iter().map(|set| match set {
+        FilletSet::Edges { section, .. } => section.size.as_ref(),
+        other => panic!("expected an edge set, found {other:?}"),
+    });
+    sizes.collect()
+}
+
+fn assert_one_operand_unread(result: &DecodeResult) {
+    let codes = codes(result);
+    let unread = codes
+        .iter()
+        .filter(|code| *code == "feature.dressup-unread");
+    assert_eq!(unread.count(), 1);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
+#[test]
+fn a_round_set_of_an_unknown_kind_keeps_the_other_set() {
+    let result = round_with(&[Slot::Dim(0.002), Slot::Dim(0.003)], &[1.0, 7.0]);
+    let fillet = fillet(&result);
+    assert_eq!(fillet.sets.len(), 2);
+    assert!(near(radius(&fillet.sets[0]), 2.0));
+    assert!(set_sizes(fillet)[1].is_none());
+    assert_one_operand_unread(&result);
+}
+
+#[test]
+fn a_counterbore_whose_depth_slot_names_another_class_keeps_the_rest() {
+    let mut stored = props(2, 0.004);
+    stored.head_diameter = 0.008;
+    let depth = (super::HOLE_COUNTERBORE_DEPTH_AFTER_NAME, Dress::Proxy);
+    let result = hole_with(stored, 16.0, 1.0, &[[0.0, 0.0]], &[depth]);
+    let hole = hole(&result);
+    assert_eq!(points(&result, hole).len(), 1);
+    assert_eq!(hole.extent, Some(Limit::ThroughAll));
+    assert!(near(mm(bore(hole).diameter.as_ref()), 4.0));
+    let Some(HoleHead::Counterbore { diameter, depth }) = &bore(hole).head else {
+        panic!("expected a counterbore, found {:?}", bore(hole).head);
+    };
+    assert!(near(mm(diameter.as_ref()), 8.0));
+    assert!(depth.is_none());
+    assert_one_operand_unread(&result);
+}
+
+#[test]
+fn a_variable_radius_edge_with_a_lost_record_leaves_the_radius_unread() {
+    let two_stated: fn() -> Vec<u8> = || {
+        let mut proxy = 2_u32.to_le_bytes().to_vec();
+        proxy.extend_from_slice(&[0; 11]);
+        proxy.extend_from_slice(&[
+            0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02, 3,
+        ]);
+        for value in [-0.02, -0.015, 0.02, 1.0, 0.0, 0.0, 0.0, 0.04, 0.0_f64] {
+            proxy.extend_from_slice(&value.to_le_bytes());
+        }
+        proxy
+    };
+    let ends = [[-0.02, -0.015, 0.02], [0.02, -0.015, 0.02]];
+    let result = variable_round_on(Dress::Proxied(two_stated), ends, [0.002, 0.004]);
+    assert_eq!(set_sizes(fillet(&result)), [None]);
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
@@ -831,7 +898,7 @@ fn threaded_hole_flag_states_bore_diameter_and_inline_thread() {
 }
 
 #[test]
-fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
+fn disagreeing_hole_2d_bores_state_no_diameter() {
     use crate::test_support::{
         feature_with_groups, part_body_with_profile, profile_2d_body, profile_body, slot_object,
         Object, ProfileFrame, EXTENT_CLASSES, EXTENT_SET,
@@ -845,7 +912,9 @@ fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
     let mut body = part_body_with_profile("JMHoleFunction", 68, EXTENT_SET + 1);
     let end = body.len() - 68 - 4;
     body.resize(end + 268, 0);
-    body[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+    for (after, id) in [(96, 400_u32), (208, 401), (236, 402)] {
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+    }
 
     let mut prop = vec![0_u8; 100 - 8];
     prop[0..4].copy_from_slice(&0_u32.to_le_bytes());
@@ -899,11 +968,8 @@ fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
         slot_object(402, Slot::Double(1.0)).unwrap(),
     ];
     let result = decode(feature_with_groups(body, extra, &classes));
-    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
-    assert!(matches!(
-        result.ir().design.features[0].definition.operation,
-        FeatureOperation::Unresolved { .. }
-    ));
+    assert!(bore(hole(&result)).diameter.is_none());
+    assert_one_operand_unread(&result);
 }
 
 /// A topology proxy, frame included, that stores the geometry records

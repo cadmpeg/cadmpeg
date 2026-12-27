@@ -7,9 +7,9 @@ use super::super::geometry::collect_carrier;
 use crate::nurbs::proc_curve::{
     analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, CachelessCurveSupports,
 };
-use crate::nurbs::reader::millimetres;
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
+use crate::units::millimetres;
+use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -196,7 +196,7 @@ pub(super) fn recover_cacheless_intcurve(
     ctx: &DecodeContext<'_>,
     record_reversed: bool,
     embedded: Option<&CachelessCurveSupports>,
-    surface_geo: &super::super::FastMap<i64, SurfaceGeometry>,
+    surface_geo: &crate::fast_hash::FastMap<i64, SurfaceGeometry>,
     uses: &[EdgeUseContext],
 ) -> Result<Option<RecoveredCurve>, CodecError> {
     recover_cacheless_intcurve_with(

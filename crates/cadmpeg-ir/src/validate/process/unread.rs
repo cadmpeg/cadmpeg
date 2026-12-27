@@ -7,7 +7,7 @@ use crate::process::technology::{ChamferCut, FinishingSteps, Tabs, Technology};
 use crate::process::Choice;
 use crate::report::check::Finding;
 
-use super::records::ProcessRecords;
+use crate::queries::process::ProcessRecords;
 
 pub(super) fn check_unread(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     for setup in &records.ir.process.setups {

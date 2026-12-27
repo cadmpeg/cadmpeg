@@ -198,7 +198,7 @@ fn decode_expands_and_retains_compressed_jpeg_thumbnail() {
     assert_eq!(scan.framing.expanded_sections[0].data, jpeg);
     assert!(container::has_thumbnail(&scan));
     let classification = crate::dialect::classify(&scan).expect("dialect classification admitted");
-    assert!(container::summarize(&scan, classification)
+    assert!(crate::summary::summarize(&scan, classification)
         .notes
         .iter()
         .any(|note| note.contains("THMB_IMG_MAIN carries a JPEG preview")));

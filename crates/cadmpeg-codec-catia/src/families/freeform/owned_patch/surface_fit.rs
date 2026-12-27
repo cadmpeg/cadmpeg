@@ -144,25 +144,39 @@ fn spline_axis(points: &[f64], degree: usize) -> Option<NurbsSurfaceAxis> {
     ))
 }
 
+fn clamp_near_domain(bounds: [f64; 2], knots: &[f64]) -> [f64; 2] {
+    let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
+        return bounds;
+    };
+    bounds.map(|value| {
+        let clamped = value.clamp(first, last);
+        if (value - clamped).abs() <= RAIL_TOLERANCE {
+            clamped
+        } else {
+            value
+        }
+    })
+}
+
 pub(in crate::families::freeform) fn offset(
     source: &NurbsSurface,
     distance: f64,
     [u, v]: [[f64; 2]; 2],
 ) -> Option<NurbsSurface> {
+    let u = clamp_near_domain(u, source.u_knots().as_slice());
+    let v = clamp_near_domain(v, source.v_knots().as_slice());
     let tensor = Tensor::new(source);
-    fit(
-        &BICUBIC,
-        &seeds(source.u_knots().iter().copied(), u),
-        &seeds(source.v_knots().iter().copied(), v),
-        &|u| {
-            let row = tensor.as_ref().and_then(|tensor| tensor.row(u));
-            Some(move |v| {
-                row.as_ref()
-                    .and_then(|row| row.offset_point(v, distance))
-                    .or_else(|| offset_point(source, distance, u, v))
-            })
-        },
-    )
+    let u_breaks = seeds(source.u_knots().iter().copied(), u);
+    let v_breaks = seeds(source.v_knots().iter().copied(), v);
+    let row = |u| {
+        let row = tensor.as_ref().and_then(|tensor| tensor.row(u));
+        Some(move |v| {
+            row.as_ref()
+                .and_then(|row| row.offset_point(v, distance))
+                .or_else(|| offset_point(source, distance, u, v))
+        })
+    };
+    fit(&BICUBIC, &u_breaks, &v_breaks, &row).or_else(|| fit(&QUINTIC, &u_breaks, &v_breaks, &row))
 }
 
 struct Tensor<'a> {
@@ -462,6 +476,52 @@ fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_rolling_ball_fits_a_range_that_ends_at_or_below_zero() {
+        use cadmpeg_ir::geometry::blends::{
+            RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation,
+            RollingBallJetStations,
+        };
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::FiniteReal;
+        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+
+        let finite = |value| FiniteReal::new(value).expect("finite");
+        let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite");
+        let derivative = |x| {
+            let along = FiniteVector3::from_components(finite(x), finite(0.0), finite(0.0));
+            RollingBallJetDerivative {
+                first_limit: along,
+                second_limit: along,
+                center: along,
+                angle: finite(0.0),
+            }
+        };
+        for range in [[-1.0, 0.0], [-2.0, -1.0], [1.0, 2.0]] {
+            let stations = range
+                .map(|u| RollingBallJetStation {
+                    knot: finite(u),
+                    multiplicity: 6,
+                    site: RollingBallJetSite {
+                        first_limit: point(u, 1.0, 0.0),
+                        second_limit: point(u, 0.0, 1.0),
+                        center: point(u, 0.0, 0.0),
+                        angle: finite(std::f64::consts::FRAC_PI_2),
+                        first_derivative: derivative(1.0),
+                        second_derivative: derivative(0.0),
+                    },
+                })
+                .to_vec();
+            let jet = RollingBallJetStations::from_parts(5, stations).expect("jet");
+            let definition = ProceduralSurfaceDefinition::RollingBallJet(jet);
+            let surface = super::rolling(&definition, false, [range, [0.0, 1.0]])
+                .expect("a straight quarter pipe fits");
+            let end = surface.pole(surface.u_count() - 1, 0).expect("pole").get();
+            assert!(end.distance(Point3::new(range[1], 1.0, 0.0)) < 1.0e-9);
+        }
+    }
+
     use super::*;
 
     #[test]

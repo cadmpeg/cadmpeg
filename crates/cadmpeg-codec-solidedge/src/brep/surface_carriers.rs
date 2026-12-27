@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface carriers and their dependency boundary.
 
-use super::{curve_id, ptr, resolved_surface, surface_id, Emitted, MM_PER_METRE};
-use crate::geometry::{self, Nodes};
+use super::{curve_id, ptr, resolved_surface, surface_id, Emitted};
+use crate::carrier;
+use crate::carrier::Nodes;
 use crate::loss::SolidEdgeLossCode;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
 use cadmpeg_ir::geometry::ProceduralSurface;
@@ -15,6 +17,7 @@ use cadmpeg_ir::geometry::{
     Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{FaceId, Identity, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::dropped_with;
 use cadmpeg_ir::CadIr;
@@ -22,6 +25,7 @@ use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::topology;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 // resource-cap: MAX_OFFSET_LINKS = 2
 const MAX_OFFSET_LINKS: usize = 32;
@@ -44,14 +48,13 @@ pub(super) fn admit_procedural_surface(
         &cadmpeg_ir::identity_namespace!("solidedge", "brep", "surface-construction"),
         (u64::from(stream) << 32) | u64::from(index),
     );
-    ir.geometry.surfaces.push(Surface {
-        id: owner.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        owner.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     let admitted = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
         .add_surface(
             &mut ir.geometry,
@@ -276,7 +279,7 @@ fn construction_surface_inner(
                 return Ok(false);
             };
             let offsets = [first, second];
-            let Some(radius) = cadmpeg_ir::scalar::Length::new(radii[0] * MM_PER_METRE) else {
+            let Some(radius) = cadmpeg_ir::scalar::Length::new(radii[0] * MM_PER_M) else {
                 return Ok(false);
             };
             let Ok(payload) = BlendSurfacePayload::try_new(
@@ -330,8 +333,7 @@ fn construction_surface_inner(
                     node.char("sense") == Some(b'-'),
                 ),
             };
-            let Some(distance) =
-                cadmpeg_ir::scalar::FiniteReal::new(distance * MM_PER_METRE * factor)
+            let Some(distance) = cadmpeg_ir::scalar::FiniteReal::new(distance * MM_PER_M * factor)
             else {
                 return Ok(false);
             };
@@ -341,14 +343,10 @@ fn construction_surface_inner(
             )
         }
         _ => {
-            let Some(geometry) = geometry::surface(nodes, node) else {
+            let Some(geometry) = carrier::surface(nodes, node) else {
                 return Ok(false);
             };
-            ir.geometry.surfaces.push(Surface {
-                id: owner,
-                geometry,
-                source_object: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(owner, geometry));
             return Ok(true);
         }
     };
@@ -394,16 +392,19 @@ pub(super) fn spun_lineage(nodes: &Nodes<'_>, surface: Node<'_>) -> bool {
 }
 
 fn offset_terminal<'a>(nodes: &Nodes<'a>, surface: Node<'a>) -> Option<Node<'a>> {
-    let mut node = surface;
-    for _ in 0..=MAX_OFFSET_LINKS {
+    let Ok(base) = walk_offset_lineage(&surface, MAX_OFFSET_LINKS + 1, |node| {
         if node.kind() != kind::OFFSET_SURF {
-            return Some(node);
+            return Ok::<_, Infallible>(OffsetStep::Base(*node));
         }
-        node = *node
-            .pointer("surface")
-            .and_then(|index| nodes.get(&index))?;
-    }
-    None
+        let support = node.pointer("surface").and_then(|index| nodes.get(&index));
+        Ok(
+            support.map_or(OffsetStep::Stop, |support| OffsetStep::Offset {
+                support,
+                distance: 0.0,
+            }),
+        )
+    });
+    base.map(|(terminal, _)| terminal)
 }
 
 pub(super) fn spun_surface(
@@ -445,20 +446,14 @@ pub(super) fn spun_surface(
     if let Err(reason) = stated {
         before.restore(ir, emitted, losses);
         losses.push(SolidEdgeLossCode::SurfaceSpunUnsupported.note(reason));
-        ir.geometry.surfaces.push(Surface {
-            id: owner,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
-    } else {
-        losses.push(SolidEdgeLossCode::SurfaceSpunDirectionAssumed.note(
-            "SPUN_SURF uses the profile curve parameter direction and positive right-hand rotation about the stated axis; the bytes do not settle these parameter directions",
+        ir.geometry.surfaces.push(Surface::new(
+            owner,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         ));
-        if !states_full_revolution(node) {
-            losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
-                "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
-            ));
-        }
+    } else if !states_full_revolution(node) {
+        losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
+            "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
+        ));
     }
     Ok(())
 }

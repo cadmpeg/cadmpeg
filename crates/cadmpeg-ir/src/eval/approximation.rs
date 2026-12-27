@@ -21,8 +21,9 @@ use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CurveId, SurfaceId};
-use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
 use crate::topology::{Edge, Face};
 use crate::CadIr;
@@ -2529,7 +2530,7 @@ impl Axis {
         knots
     }
 
-    fn refine(&mut self, grow: &HashSet<usize>) {
+    fn refine(&mut self, grow: &HashSet<usize, FastBuildHasher>) {
         self.patches = self
             .patches
             .iter()
@@ -2605,10 +2606,11 @@ fn sample(
     if !tolerance.is_finite() || tolerance <= 0.0 {
         return None;
     }
-    let mut known: HashMap<(u64, u64), Point3> = HashMap::new();
+    let mut known: HashMap<(u64, u64), Point3, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
     let poles_left = budget.poles;
     let (samples, ran_out) = (&mut budget.samples, &mut budget.samples_ran_out);
-    let mut point = |known: &mut HashMap<(u64, u64), Point3>, u: f64, v: f64| {
+    let mut point = |known: &mut HashMap<(u64, u64), Point3, FastBuildHasher>, u: f64, v: f64| {
         let key = (u.to_bits(), v.to_bits());
         if let Some(&point) = known.get(&key) {
             return Some(point);
@@ -2667,8 +2669,8 @@ fn sample(
         } else {
             axes[1].patches.as_slice()
         };
-        let mut grow: [HashSet<usize>; 2] = Default::default();
-        let mut interior: [HashSet<usize>; 2] = Default::default();
+        let mut grow: [HashSet<usize, FastBuildHasher>; 2] = Default::default();
+        let mut interior: [HashSet<usize, FastBuildHasher>; 2] = Default::default();
         let mut miss = 0.0_f64;
         for (u_index, u_patch) in axes[0].patches.iter().copied().enumerate() {
             for (v_index, &v_patch) in v_patches.iter().enumerate() {
@@ -2710,7 +2712,14 @@ fn sample(
                 });
             }
             let [u_interior, v_interior] = interior;
-            grow = [u_interior, if curve { HashSet::new() } else { v_interior }];
+            grow = [
+                u_interior,
+                if curve {
+                    HashSet::with_hasher(FastBuildHasher::default())
+                } else {
+                    v_interior
+                },
+            ];
         }
         for (axis, grow) in axes.iter_mut().zip(&grow) {
             axis.refine(grow);
@@ -2724,7 +2733,7 @@ fn sample(
                 .into_iter()
                 .chain(probes)
                 .map(f64::to_bits)
-                .collect::<HashSet<_>>()
+                .collect::<HashSet<_, FastBuildHasher>>()
         });
         known.retain(|(u, v), _| next_u.contains(u) && next_v.contains(v));
     }

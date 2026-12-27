@@ -11,16 +11,24 @@
 //! `B(t, s) = C + r(cos(sα)·E0 + sin(sα)·T × E0)`, and the carrier normal is
 //! the radial direction `(B − C)/r`.
 
+use crate::cached_values::CanalColumn;
+use crate::cached_values::FootGrid;
+use crate::cached_values::Frame;
+use crate::cached_values::Rates;
 use std::sync::Arc;
 
+use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
+use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::procedural::{refine, refine_with_cache, skipped, RefineCache};
+use super::procedural::{refine, skipped, RefineCache};
 use super::{Chart, Partials, SecondPartials};
+use crate::cached_values::Placement;
 use crate::canonical::curve::CurveChart;
-use crate::canonical::placement::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset};
@@ -36,10 +44,9 @@ const MAX_CANAL_CENTRE_STEPS: usize = 32;
 // resource-cap: MAX_CANAL_FOOT_STEPS = 4
 const MAX_CANAL_FOOT_STEPS: usize = 32;
 
-const CANAL_INVERSION_SPINE_GRID: u32 = 16;
+const CANAL_FOOT_TRIALS: usize = 8;
 
-// resource-cap: MAX_CANAL_INVERSION_STARTS = 4
-const MAX_CANAL_INVERSION_STARTS: usize = 4;
+const CANAL_INVERSION_SPINE_GRID: u32 = 16;
 
 const CANAL_CURVE_FOOT_GRID: u32 = 32;
 
@@ -80,8 +87,6 @@ pub(crate) struct CanalChart<'ir> {
     pub(crate) normal_reversed: bool,
 }
 
-pub(crate) type FootGrid = Arc<[([f64; 2], Option<Point3>)]>;
-
 #[derive(Debug, Clone, Copy)]
 struct Foot {
     point: Point3,
@@ -95,26 +100,6 @@ struct FrameCache {
     anchor_rate: Vector3,
     foot_second: [Option<SecondPartials>; 2],
     foot_hessians: Option<([Vector3; 2], [Rows; 2])>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Frame {
-    centre: Point3,
-    axis: Vector3,
-    start: Vector3,
-    across: Vector3,
-    beta: f64,
-    seeds: [Option<[f64; 2]>; 2],
-}
-
-pub(crate) type CanalFrame = Frame;
-
-#[derive(Debug, Clone, Copy)]
-struct Rates {
-    centre: Vector3,
-    start: Vector3,
-    axis: Vector3,
-    beta: f64,
 }
 
 impl Rates {
@@ -147,13 +132,6 @@ impl Rates {
             beta,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CanalColumn {
-    centre: Frame,
-    rates: Rates,
-    across_rate: Vector3,
 }
 
 impl CanalColumn {
@@ -362,7 +340,7 @@ fn nearest_parameter(
         (None, Some(period), Some([low, _])) => low + (t - low).rem_euclid(period),
         _ => t,
     };
-    let mut t = match (seed, curve.closed_form_parameter(point), interval) {
+    let seed = match (seed, curve.closed_form_parameter(point), interval) {
         (Some(seed), _, _) | (None, Some(seed), _) => seed,
         (None, None, Some([low, high])) => {
             let mut best = (NearestDist::None, low);
@@ -375,29 +353,27 @@ fn nearest_parameter(
         }
         (None, None, None) => 0.0,
     };
-    let width = interval.map_or(1.0, |[low, high]| (high - low).max(f64::MIN_POSITIVE));
-    let clamp = |t: f64| match (curve.closed_period(), curve.domain()) {
-        (None, Some([low, high])) => t.clamp(low, high),
-        _ => t,
+    let Some(seed) = FiniteReal::new(seed) else {
+        return Ok(seed);
     };
-    for _ in 0..MAX_CANAL_FOOT_STEPS {
-        let (curve_point, tangent) = curve.point_and_tangent(eval, wrap_eval(t))?;
-        let speed = tangent.dot(tangent);
-        if !speed.is_finite() || speed <= 0.0 {
-            break;
-        }
-        let step = point.vector_from(curve_point).dot(tangent) / speed;
-        let next = clamp(t + step);
-        if !next.is_finite() {
-            break;
-        }
-        let moved = (next - t).abs();
-        t = next;
-        if moved <= INVERSION_PARAMETER_RESOLUTION * width {
-            break;
-        }
-    }
-    Ok(t)
+    let search = FootSearch {
+        axes: [match (curve.period(), curve.closed_period(), interval) {
+            (Some(_), ..) | (.., None) => FootAxis::Free,
+            (None, Some(_), Some(ends)) => FootAxis::around(ends),
+            (None, None, Some(ends)) => FootAxis::between(ends),
+        }],
+        steps: MAX_CANAL_FOOT_STEPS,
+        trials: CANAL_FOOT_TRIALS,
+        reach: 0.0,
+    };
+    let foot = curve_foot(&search, point, seed, |t| {
+        let (point, tangent) = curve.point_and_tangent(eval, t.get())?;
+        Ok::<_, MeasureFailure>(FinitePoint3::new(point).map(|point| FootJet {
+            partials: FiniteVector3::new(tangent).map(|tangent| [tangent]),
+            ..FootJet::new(point)
+        }))
+    })?;
+    Ok(foot.map_or(seed, |foot| foot.parameters[0]).get())
 }
 
 impl<'ir> CanalChart<'ir> {
@@ -487,7 +463,7 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         x: Point3,
         seed: Option<[f64; 2]>,
-        cache: &mut RefineCache,
+        cache: &mut RefineCache<'ir>,
     ) -> Measure<Foot> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
@@ -513,11 +489,8 @@ impl<'ir> CanalChart<'ir> {
                     Some(start) => start,
                     None => self.grid_start(eval, index, chart, x)?,
                 };
-                let resolution =
-                    start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, reached)) =
-                    refine_with_cache(chart, eval, x, start, |uv| uv, (resolution, None), cache)?
-                else {
+                let axes = [FootAxis::Free; 2];
+                let Some((uv, reached)) = refine(chart, eval, x, start, axes, 0.0, cache)? else {
                     return Err(no_value("a blend support has no foot point"));
                 };
                 Ok(Foot {
@@ -655,7 +628,7 @@ impl<'ir> CanalChart<'ir> {
         spine: &CurveChart<'ir>,
         t: f64,
         seeds: [Option<[f64; 2]>; 2],
-        support_caches: &mut [RefineCache; 2],
+        support_caches: &mut [RefineCache<'ir>; 2],
     ) -> Measure<(Frame, FrameCache)> {
         let (anchor, anchor_rate) =
             spine.point_and_tangent(eval, Self::spine_parameter(spine, t))?;
@@ -1165,19 +1138,25 @@ impl<'ir> CanalChart<'ir> {
         let spine = self.spine()?;
         let period = spine.closed_period();
         let domain = spine.domain();
-        let normalize = |[t, s]: [f64; 2]| match (period, domain) {
+        let along = match (period, domain) {
             (Some(period), _) => {
                 let low = domain.map_or(0.0, |[low, _]| low);
-                [low + (t - low).rem_euclid(period), s]
+                FootAxis::around([low, low + period])
             }
-            (None, Some([low, high])) => [t.clamp(low, high), s],
-            (None, None) => [t, s],
+            (None, bounds) => bounds.map_or(FootAxis::Free, FootAxis::between),
         };
-        let resolution = Self::resolution(&spine);
-        let slack = Some(self.point_resolution(point));
+        let axes = [along, FootAxis::Free];
+        let noise = self.point_resolution(point);
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
-            let Some((mut uv, reached)) =
-                refine(chart, eval, point, start, normalize, resolution, slack)?
+            let Some((mut uv, reached)) = refine(
+                chart,
+                eval,
+                point,
+                start,
+                axes,
+                noise,
+                &mut RefineCache::default(),
+            )?
             else {
                 return Ok(None);
             };
@@ -1186,18 +1165,10 @@ impl<'ir> CanalChart<'ir> {
             }
             match self.cached_frame(eval, uv[0]) {
                 Ok(frame) => {
-                    let beta = frame.beta.abs();
-                    if beta > 0.0 {
-                        let period_s = std::f64::consts::TAU / beta;
-                        if period_s.is_finite() {
-                            let turns = ((uv[1] - 0.5) / period_s).round();
-                            if turns != 0.0 {
-                                let wrapped_s = uv[1] - turns * period_s;
-                                if self.point(&frame, wrapped_s).distance(point) <= tolerance {
-                                    uv[1] = wrapped_s;
-                                }
-                            }
-                        }
+                    let turned = section_turn(uv[1] * frame.beta, frame.beta, 0.5);
+                    if turned.is_finite() && self.point(&frame, turned).distance(point) <= tolerance
+                    {
+                        uv[1] = turned;
                     }
                 }
                 Err(failure) if skipped(&failure) => {}
@@ -1205,44 +1176,35 @@ impl<'ir> CanalChart<'ir> {
             }
             Ok(Some(uv))
         };
-        if let Some(seed) = seed {
-            if let Some(uv) = attempt(seed)? {
-                return Ok(Some(uv));
-            }
-        }
-        let mut starts = Vec::new();
-        let t = nearest_parameter(eval, &spine, point, None)?;
-        match self.cached_frame(eval, t) {
-            Ok(frame) => {
-                let radial = point.vector_from(frame.centre);
-                let angle = frame
-                    .start
-                    .cross(radial)
-                    .dot(frame.axis)
-                    .atan2(frame.start.dot(radial));
-                let s = if frame.beta == 0.0 {
-                    0.0
-                } else {
-                    angle / frame.beta
-                };
-                starts.push((0.0, [t, s]));
-            }
-            Err(failure) if skipped(&failure) => {}
-            Err(failure) => return Err(failure),
-        }
-        let nearest = starts.first().map(|&(_, start)| start);
-        if let Some(start) = nearest {
-            if let Some(uv) = attempt(start)? {
-                return Ok(Some(uv));
-            }
-        }
-        let interval = period
-            .map(|period| {
+        let section = || -> Measure<Option<[f64; 2]>> {
+            let t = nearest_parameter(eval, &spine, point, None)?;
+            let frame = match self.cached_frame(eval, t) {
+                Ok(frame) => frame,
+                Err(failure) if skipped(&failure) => return Ok(None),
+                Err(failure) => return Err(failure),
+            };
+            let radial = point.vector_from(frame.centre);
+            let angle = frame
+                .start
+                .cross(radial)
+                .dot(frame.axis)
+                .atan2(frame.start.dot(radial));
+            let s = if frame.beta == 0.0 {
+                0.0
+            } else {
+                section_turn(angle, frame.beta, 0.5)
+            };
+            Ok(Some([t, s]))
+        };
+        let grid = || -> Measure<Vec<(f64, [f64; 2])>> {
+            let mut starts = Vec::new();
+            let interval = period.map_or(domain, |period| {
                 let low = domain.map_or(0.0, |[low, _]| low);
-                [low, low + period]
-            })
-            .or(domain);
-        if let Some([low, high]) = interval {
+                Some([low, low + period])
+            });
+            let Some([low, high]) = interval else {
+                return Ok(starts);
+            };
             for index in 0..=CANAL_INVERSION_SPINE_GRID {
                 let t = grid_parameter(low, high, index, CANAL_INVERSION_SPINE_GRID);
                 let frame = match self.cached_frame(eval, t) {
@@ -1250,30 +1212,13 @@ impl<'ir> CanalChart<'ir> {
                     Err(failure) if skipped(&failure) => continue,
                     Err(failure) => return Err(failure),
                 };
-                for s in [0.0, 0.5, 1.0] {
-                    let distance = self.point(&frame, s).distance(point);
-                    starts.push((distance, [t, s]));
-                }
+                starts.extend(
+                    [0.0, 0.5, 1.0].map(|s| (self.point(&frame, s).distance(point), [t, s])),
+                );
             }
-        }
-        if nearest.is_none() {
-            if let Some(&(_, start)) = starts.first() {
-                if let Some(uv) = attempt(start)? {
-                    return Ok(Some(uv));
-                }
-            }
-        }
-        let mut starts: Vec<(usize, (f64, [f64; 2]))> = starts.into_iter().enumerate().collect();
-        starts.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
-        for (position, (_, start)) in starts.into_iter().take(MAX_CANAL_INVERSION_STARTS) {
-            if position == 0 {
-                continue;
-            }
-            if let Some(uv) = attempt(start)? {
-                return Ok(Some(uv));
-            }
-        }
-        Ok(None)
+            Ok(starts)
+        };
+        canal_parameters(seed, section, grid, attempt)
     }
 }
 
@@ -1352,7 +1297,7 @@ fn foot_grid(eval: &Eval<'_, '_>, chart: &Chart<'_>) -> Measure<FootGrid> {
 mod tests {
     use super::*;
     use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::surface::{
         CylinderChart, NurbsChart, PlaneChart, SphereChart, TorusChart,
     };
@@ -1400,14 +1345,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#spine").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let floor_id = ir.geometry.surfaces[0].id.clone();
         let wall_id = ir.geometry.surfaces[1].id.clone();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(floor_nurbs)) =
@@ -1618,6 +1561,17 @@ mod tests {
             "wrapped s = {}, expected {sample_s}",
             wrapped[1]
         );
+
+        for share in [-0.49, -0.26, 0.26, 0.49] {
+            let s = 0.5 + share * period_s;
+            let around = canal.point(&sample_frame, s);
+            let [t, found] = canal
+                .invert(&eval, &canal_chart, around, None, 1.0e-6)
+                .unwrap()
+                .expect("a point on either side of the half turn inverts");
+            assert!((t - sample_t).abs() < 1.0e-6, "{t}");
+            assert!((found - s).abs() < 1.0e-6, "{found}, expected {s}");
+        }
     }
 
     #[test]
@@ -1643,14 +1597,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#spine_round").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let ctx = service_context();
         let owners = Owners::new(&ir);
         let pass = PassAllowance::new(1 << 24);
@@ -1726,14 +1678,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#closed_spine").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
             &ir.geometry.surfaces[0].geometry
         else {
@@ -1821,14 +1771,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#frame_cache").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
             &ir.geometry.surfaces[0].geometry
         else {
@@ -2069,14 +2017,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#hessian_cache").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
             &ir.geometry.surfaces[0].geometry
         else {

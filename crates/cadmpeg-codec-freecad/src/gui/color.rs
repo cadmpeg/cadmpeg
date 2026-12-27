@@ -13,7 +13,9 @@ pub(super) fn decode_color(value: u32, transparency: Option<f32>) -> Result<Colo
     let color = Color::from_rgba8(r, g, b, a);
     match transparency {
         None => Some(color),
-        Some(transparency) => color.with_alpha(1.0 - f64::from(transparency)),
+        Some(transparency) => color
+            .with_alpha(f64::from(transparency))
+            .map(Color::invert_alpha),
     }
     .ok_or_else(|| CodecError::Malformed("GUI color components must be in [0, 1]".into()))
 }

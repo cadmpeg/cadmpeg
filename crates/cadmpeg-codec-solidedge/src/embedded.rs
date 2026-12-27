@@ -18,10 +18,11 @@ use cadmpeg_ir::products::{InstanceBodies, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
-use crate::assembly::{occurrence_id, placement, REFERENCE_CLASSES, SITE_CLASSES};
+use crate::assembly::{occurrence_id, REFERENCE_CLASSES, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::layout::{external_reference, inter_part_node, reference_engine, weld_part_tail};
 use crate::loss::SolidEdgeLossCode;
+use crate::placement::placement;
 use crate::proxy::counted_name_end;
 use crate::psm::{open_cluster_maps, Cluster, SpaceMap, TypeTable, TYPE_TABLE_STREAM};
 use crate::settings::CLUSTER_STREAM;
@@ -210,13 +211,14 @@ impl Embedded<'_, '_> {
         else {
             return Ok(());
         };
+        let placed: BTreeSet<&OccurrenceId> = root.occurrences.iter().collect();
         let mut shown: BTreeMap<&OccurrenceId, Vec<BodyId>> = BTreeMap::new();
         let mut transforms = BTreeMap::new();
         for (identifier, body) in keys {
             let Some(link) = self.links.get(identifier) else {
                 continue;
             };
-            if root.occurrences.contains(&link.occurrence) {
+            if placed.contains(&link.occurrence) {
                 shown
                     .entry(&link.occurrence)
                     .or_default()
@@ -227,8 +229,8 @@ impl Embedded<'_, '_> {
         for (occurrence, bodies) in shown {
             ctx.charge_entities(1, "project Solid Edge instance bodies")?;
             root.instance_bodies.push(InstanceBodies {
-                occurrence: std::iter::once(occurrence.clone()).collect(),
                 bodies,
+                ..InstanceBodies::new(std::iter::once(occurrence.clone()).collect())
             });
         }
         for body in &mut ir.geometry.bodies {

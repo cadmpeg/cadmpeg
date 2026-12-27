@@ -5,6 +5,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::super::lane_objects::DECLARATION_PREFIX;
 use super::*;
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole, ObjectId};
 use crate::test_support::history::{bare_lane, classed_feature};
 use crate::test_support::records::{input_class, input_name};
@@ -48,7 +49,7 @@ fn lane(count: u16) -> FeatureInputLane {
     );
     put(&mut payload, MARKER_AT - 12, &4_u32.to_le_bytes());
     put(&mut payload, MARKER_AT - 8, &[0, 2, 0, 0]);
-    put(&mut payload, MARKER_AT, &COMPACT_EDGE_VECTOR_MARKER);
+    put(&mut payload, MARKER_AT, &MARKER_VALUE);
     put(&mut payload, MARKER_AT + 16, &[0, 0]);
     let mut at = MARKER_AT + 18;
     for (instance, local) in [(0x821c_u16, 3_u32), (0x80b7, 0), (0x821c, 2), (0x821c, 4)] {

@@ -52,12 +52,33 @@ fn proxy_body(header: [u8; 5], first_at: usize, second_at: usize, target: u32) -
 
 #[test]
 fn resolves_csys_and_perpendicular_ref_plane_origin_proxies_and_rejects_mismatches() {
+    use crate::feature_list::{Kind, Listed, ListedIndex};
+    use cadmpeg_ir::design::ops::sketch::Operand;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+
+    let empty_listed = ListedIndex::from_listed(&[]);
     let classes = [
         "CLSID_JMTopologyProxy",
         "CLSID_JMCoordinateSystem",
         "ReferencePlaneObject",
         "CLSID_JProfile",
     ];
+    let csys_axis_proxy =
+        |total_len: usize, extended: bool, header_target: u32, slot_target: u32| {
+            let mut raw = vec![0_u8; total_len];
+            let flags: u32 = if extended { 0x8000_0024 } else { 0x0000_0024 };
+            raw[8..12].copy_from_slice(&flags.to_le_bytes());
+            let hdr_off = if extended { 20 } else { 16 };
+            raw[hdr_off..hdr_off + 5].copy_from_slice(&[0xC8, 0x02, 0x93, 0x43, 0x02]);
+            raw[hdr_off + 5..hdr_off + 9].copy_from_slice(&header_target.to_le_bytes());
+            for from_end in [176usize, 148usize] {
+                let slot = total_len - from_end;
+                raw[slot..slot + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+                raw[slot + 4..slot + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+                raw[slot + 8..slot + 12].copy_from_slice(&slot_target.to_le_bytes());
+            }
+            raw[8..].to_vec()
+        };
     let objects = [
         Object {
             id: 10,
@@ -119,6 +140,36 @@ fn resolves_csys_and_perpendicular_ref_plane_origin_proxies_and_rejects_mismatch
             flags: 0x2000,
             body: proxy_body([0xC8, 0x04, 0x93, 0x48, 0x00], 368, 396, 21),
         },
+        Object {
+            id: 105,
+            form: 0,
+            flags: 0x2000,
+            body: slotted_ref_plane_proxy(673, true, 20),
+        },
+        Object {
+            id: 106,
+            form: 0,
+            flags: 0x2000,
+            body: csys_axis_proxy(592, false, 10, 10),
+        },
+        Object {
+            id: 107,
+            form: 0,
+            flags: 0x2000,
+            body: csys_axis_proxy(729, true, 10, 10),
+        },
+        Object {
+            id: 108,
+            form: 0,
+            flags: 0x2000,
+            body: csys_axis_proxy(592, false, 10, 11),
+        },
+        Object {
+            id: 109,
+            form: 0,
+            flags: 0x2000,
+            body: csys_axis_proxy(592, false, 11, 11),
+        },
     ];
     let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
     let map = SpaceMap::parse(&map_bytes).unwrap();
@@ -128,29 +179,91 @@ fn resolves_csys_and_perpendicular_ref_plane_origin_proxies_and_rejects_mismatch
 
     // Sketch on z = 100 mm, origin (0, 0, 100).
     let frame = xy_frame([0.0, 0.0, 100.0]);
-    assert!(super::resolves_to_frame_origin(
-        &cluster, &types, &frame, 100, 0x40
+    assert!(matches!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 100, 0x40),
+        Some(p) if p.u == 0.0 && p.v == 0.0 && matches!(p.operand, Operand::Frame(PrincipalEntity::Origin))
     ));
     // Wrong selector rejected.
-    assert!(!super::resolves_to_frame_origin(
-        &cluster, &types, &frame, 100, 0x20
-    ));
+    assert!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 100, 0x20).is_none()
+    );
     // Shifted CSys (x = 50 mm) does not project to sketch origin.
-    assert!(!super::resolves_to_frame_origin(
-        &cluster, &types, &frame, 101, 0x40
-    ));
+    assert!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 101, 0x40).is_none()
+    );
     // Non-CSys source (CLSID_JProfile) rejected.
-    assert!(!super::resolves_to_frame_origin(
-        &cluster, &types, &frame, 102, 0x40
-    ));
+    assert!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 102, 0x40).is_none()
+    );
     // Perpendicular RefPlane at origin resolves with selector 0x20.
-    assert!(super::resolves_to_frame_origin(
-        &cluster, &types, &frame, 103, 0x20
+    assert!(matches!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 103, 0x20),
+        Some(p) if matches!(p.operand, Operand::Frame(PrincipalEntity::Origin))
+    ));
+    // Extended slotted RefPlane proxy at origin resolves with selector 0x20.
+    assert!(matches!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 105, 0x20),
+        Some(p) if matches!(p.operand, Operand::Frame(PrincipalEntity::Origin))
     ));
     // Parallel RefPlane rejected.
-    assert!(!super::resolves_to_frame_origin(
-        &cluster, &types, &frame, 104, 0x20
+    assert!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 104, 0x20).is_none()
+    );
+    // Slotted CSys axis/origin proxy (0xC8 0x02 0x93 0x43 0x02, selector 0x1) at frame origin.
+    assert!(matches!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 106, 0x1),
+        Some(p) if p.u == 0.0 && p.v == 0.0 && matches!(p.operand, Operand::Frame(PrincipalEntity::Origin))
     ));
+    // Mismatched header vs slot target rejected.
+    assert!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 108, 0x1).is_none()
+    );
+    // Wrong selector for CSys axis/origin proxy rejected.
+    assert!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &frame, 106, 0x40).is_none()
+    );
+    // Shifted sketch frame: unlisted world-origin CSys projects to Model(PrincipalEntity::Origin).
+    let shifted_frame = xy_frame([20.0, -5.0, 100.0]);
+    let projected =
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &shifted_frame, 107, 0x1)
+            .unwrap();
+    assert!((projected.u - (-20.0)).abs() < 1e-9);
+    assert!((projected.v - 5.0).abs() < 1e-9);
+    assert!(matches!(
+        projected.operand,
+        Operand::Model(sel)
+            if matches!(
+                &sel.picks,
+                Picks::Named(picks)
+                    if matches!(
+                        picks.as_slice(),
+                        [pick]
+                            if matches!(
+                                pick.target,
+                                PickTarget::Principal {
+                                    entity: PrincipalEntity::Origin,
+                                    container: None,
+                                }
+                            )
+                    )
+            )
+    ));
+    // Listed CSys does not map to PrincipalEntity::Origin when off frame origin.
+    let listed_csys = [Listed {
+        object: 10,
+        kind: Kind::Other("CLSID_JMCoordinateSystem".to_owned()),
+        suppressed: None,
+    }];
+    let listed_index = ListedIndex::from_listed(&listed_csys);
+    assert!(
+        super::resolve_origin_point(&cluster, &types, &listed_index, &shifted_frame, 107, 0x1)
+            .is_none()
+    );
+    // Non-origin CSys does not map to PrincipalEntity::Origin when off frame origin.
+    assert!(
+        super::resolve_origin_point(&cluster, &types, &empty_listed, &shifted_frame, 109, 0x1)
+            .is_none()
+    );
 }
 
 fn slotted_ref_plane_proxy(total_len: usize, extended: bool, target: u32) -> Vec<u8> {
@@ -170,7 +283,7 @@ fn slotted_ref_plane_proxy(total_len: usize, extended: bool, target: u32) -> Vec
 
 #[test]
 fn resolves_ref_plane_line_for_axes_and_listed_datums_and_rejects_invalid() {
-    use crate::features::{Kind, Listed, ListedIndex};
+    use crate::feature_list::{Kind, Listed, ListedIndex};
     use cadmpeg_ir::design::ops::sketch::Operand;
     use cadmpeg_ir::design::selection::PrincipalEntity;
 

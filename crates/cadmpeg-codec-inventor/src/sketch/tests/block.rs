@@ -27,7 +27,7 @@ fn definition_bytes(members: &[u32], instances: &[u32]) -> Vec<u8> {
     bytes
 }
 
-fn label(owner: u32, members: &[u32], name: &str) -> crate::feature::PmDcFeatureLabel {
+fn label(owner: u32, members: &[u32], name: &str) -> crate::label::PmDcFeatureLabel {
     let mut bytes = Vec::new();
     push_fields(&mut bytes, "u32:0 u16:0 u32:0 u32:0");
     bytes.extend_from_slice(&(owner + 1).to_le_bytes());
@@ -36,7 +36,7 @@ fn label(owner: u32, members: &[u32], name: &str) -> crate::feature::PmDcFeature
     push_lp_utf16(&mut bytes, name);
     push_fields(&mut bytes, "00*16");
     let parsed = parse(&bytes, |ctx, source| {
-        crate::feature::parse_label(ctx, source, 22).expect("label")
+        crate::label::parse_label(ctx, source, 22).expect("label")
     });
     located(parsed, [0; 16], owner + 1000)
 }
@@ -106,7 +106,7 @@ pub(crate) fn stated_inventory() -> SketchInventory {
     inventory
 }
 
-pub(crate) fn labels() -> Vec<crate::feature::PmDcFeatureLabel> {
+pub(crate) fn labels() -> Vec<crate::label::PmDcFeatureLabel> {
     vec![
         label(DEFINITION, &[], "Vane"),
         label(FOLDER, &[DEFINITION + 1], "Blocks"),
@@ -115,7 +115,7 @@ pub(crate) fn labels() -> Vec<crate::feature::PmDcFeatureLabel> {
 
 pub(crate) fn attached(
     inventory: &SketchInventory,
-    labels: &[crate::feature::PmDcFeatureLabel],
+    labels: &[crate::label::PmDcFeatureLabel],
 ) -> SketchProjection {
     let mut projected = projection(inventory);
     assert_eq!(projected.unresolved_sketches, 0);
@@ -127,7 +127,7 @@ fn native_losses(inventory: &SketchInventory, projected: &SketchProjection) -> u
     super::super::curve::native_losses_of(inventory, Some(&projected.stated_records)).len()
 }
 
-fn assert_no_block(inventory: &SketchInventory, labels: &[crate::feature::PmDcFeatureLabel]) {
+fn assert_no_block(inventory: &SketchInventory, labels: &[crate::label::PmDcFeatureLabel]) {
     let projected = attached(inventory, labels);
     assert!(projected.reads.blocks.is_empty());
     assert_no_instance(inventory, &projected);

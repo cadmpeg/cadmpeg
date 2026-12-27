@@ -13,9 +13,7 @@ use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, HyperbolaCurve, LineCurve,
     ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
-use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
-};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{
     CirclePcurve, EllipsePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
@@ -35,10 +33,11 @@ use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, HypotDirection2, UnitVector3};
 
 use crate::brep::{
-    AnalyticSurface, Brep, Catalog, CurveKind, Frame, PcurveKind, Reference, SurfaceKind,
+    finite_point, rational, AnalyticSurface, Brep, Catalog, CurveKind, Frame, PcurveKind,
+    Reference, SurfaceKind,
 };
 use crate::ids::brep as id;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
@@ -75,8 +74,9 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
-    let length = dot(values, values).sqrt();
-    (length.is_finite() && length > 0.0).then(|| values.map(|value| value / length))
+    let unit = UnitVector3::normalized_nonzero(FiniteVector3::new(vector(values))?)?;
+    let Vector3 { x, y, z } = *unit.as_raw();
+    Some([x, y, z])
 }
 
 fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), Refusal> {
@@ -132,22 +132,6 @@ fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
         },
         (Catalog::Nurbs, _) => [1.0, 1.0],
     }
-}
-
-fn rational(weights: &[f64]) -> Option<Vec<f64>> {
-    weights
-        .iter()
-        .any(|weight| *weight != 1.0)
-        .then(|| weights.to_vec())
-}
-
-fn finite_point(point: [f64; 3], scale: f64) -> Result<FinitePoint3, Refusal> {
-    FinitePoint3::new(Point3::new(
-        point[0] * scale,
-        point[1] * scale,
-        point[2] * scale,
-    ))
-    .ok_or_else(|| "a position is not finite".to_owned())
 }
 
 fn curve_geometry(
@@ -305,37 +289,11 @@ fn surface_shape(
         }
         (Catalog::Nurbs, index) => {
             let record = &brep.nurbs_surfaces[index];
-            let mut rows = Vec::new();
-            let mut weights = Vec::new();
-            for i in 0..record.u_count {
-                let mut row = Vec::new();
-                let mut weight_row = Vec::new();
-                for j in 0..record.v_count {
-                    let at = i * record.v_count + j;
-                    row.push(finite_point(record.points[at], scale)?.get());
-                    weight_row.push(record.weights[at]);
-                }
-                rows.push(row);
-                weights.push(weight_row);
-            }
-            let degree =
-                |order: usize| u32::try_from(order - 1).map_err(|_| "an order exceeds u32");
-            let (u_degree, v_degree) = (degree(record.u_order)?, degree(record.v_order)?);
-            let build = |periodic: [bool; 2]| {
-                let lanes = rational(&record.weights).map(|_| weights.clone());
-                NurbsPoleGrid::from_lanes(rows.clone(), lanes).and_then(|poles| {
-                    NurbsSurface::new(
-                        NurbsSurfaceAxis::new(u_degree, record.u_knots.clone(), periodic[0]),
-                        NurbsSurfaceAxis::new(v_degree, record.v_knots.clone(), periodic[1]),
-                        poles,
-                        false,
-                    )
-                })
-            };
             let periodic =
                 [record.u_form, record.v_form].map(|form| form == crate::brep::Form::Periodic);
-            build(periodic)
-                .or_else(|_| build([false, false]))
+            record
+                .surface(scale, periodic)
+                .or_else(|_| record.surface(scale, [false; 2]))
                 .map(|surface| SurfaceShape::Solved(SolvedSurfaceGeometry::Nurbs(surface)))
                 .map_err(|error| format!("NURBS surface {index}: {error}"))
         }
@@ -352,17 +310,9 @@ fn pcurve_geometry(
         (Catalog::Analytic, index) => {
             let record = &brep.analytic_pcurves[index];
             let center = Point2::new(record.position[0] * scale, record.position[1] * scale);
-            let length = (record.ref_direction[0].powi(2) + record.ref_direction[1].powi(2)).sqrt();
-            if !(length.is_finite() && length > 0.0) {
-                return Err(format!(
-                    "analytic pcurve {index} has a zero reference direction"
-                ));
-            }
-            let x = Point2::new(
-                record.ref_direction[0] / length,
-                record.ref_direction[1] / length,
-            );
-            let y = Point2::new(-x.v, x.u);
+            let (x, _) = HypotDirection2::normalized_with_length(record.ref_direction)
+                .ok_or_else(|| format!("analytic pcurve {index} has a zero reference direction"))?;
+            let [x, y] = [x, x.quarter_turn()].map(|axis| Point2::from(axis.get()));
             let param = |position: usize| record.params.get(position).copied().unwrap_or_default();
             let geometry = match record.kind {
                 PcurveKind::Circle => CirclePcurve::try_new(center, x, y, param(0) * scale)
@@ -456,9 +406,8 @@ fn pcurve_use(
         },
     });
     Ok(PcurveUse {
-        pcurve: pcurve_id,
-        isoparametric: None,
         parameter_range,
+        ..PcurveUse::new(pcurve_id)
     })
 }
 
@@ -559,12 +508,10 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         );
         let curve_id = id::curve(key, catalog_name(reference.0), index);
         let geometry = curve_geometry(brep, reference, scale)?;
-        out.curves.push(Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            parameter_range: None,
-            source_object: None,
-        });
+        out.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(geometry),
+        ));
         curve_ids.insert((catalog, index), curve_id);
     }
     let mut surface_ids: BTreeMap<(u8, usize), (SurfaceId, usize)> = BTreeMap::new();
@@ -574,19 +521,15 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             curve_ids.get(&(catalog_key(profile.0), profile.1)).cloned()
         })?;
         match shape {
-            SurfaceShape::Solved(geometry) => out.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(geometry),
-                source_object: None,
-            }),
+            SurfaceShape::Solved(geometry) => out.surfaces.push(Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(geometry),
+            )),
             SurfaceShape::Constructed(definition) => {
-                out.surfaces.push(Surface {
-                    id: surface_id.clone(),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                        record: None,
-                    }),
-                    source_object: None,
-                });
+                out.surfaces.push(Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+                ));
                 out.constructions.push((
                     surface_id.clone(),
                     ProceduralSurface::new(id::construction(key, reference.1), *definition, None),
@@ -619,11 +562,8 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             finite_point(brep.vertices[*vertex], scale)?,
             None,
         ));
-        out.vertices.push(Vertex {
-            id: id::vertex(key, *vertex),
-            point,
-            tolerance: None,
-        });
+        out.vertices
+            .push(Vertex::new(id::vertex(key, *vertex), point));
     }
 
     let edge_ids: BTreeMap<usize, EdgeId> = used_edges
@@ -665,13 +605,12 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             .filter(|tolerance| *tolerance > brep.tolerance)
             .and_then(|tolerance| cadmpeg_ir::scalar::PositiveLength::new(tolerance * scale));
         out.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 id::vertex(key, start),
                 id::vertex(key, end),
             )),
             tolerance,
+            ..Edge::new(edge_id.clone(), carrier)
         });
     }
 
@@ -732,17 +671,18 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 )?);
             }
             out.coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: id::edge(key, use_.edge),
-                radial_next: coedge_id.clone(),
-                sense: if edge.same_sense == use_.orientation {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
                 pcurves,
-                use_curve: None,
+                ..Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    id::edge(key, use_.edge),
+                    coedge_id.clone(),
+                    if edge.same_sense == use_.orientation {
+                        Sense::Forward
+                    } else {
+                        Sense::Reversed
+                    },
+                )
             });
             coedge_ids.push(coedge_id);
         }
@@ -775,9 +715,8 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 .cloned()
                 .ok_or_else(|| format!("loop {loop_} has a pole after no oriented edge"))?;
             vertex_uses.push(AnchoredVertexUse {
-                vertex: id::vertex(key, vertex),
-                after,
                 pcurves,
+                ..AnchoredVertexUse::new(id::vertex(key, vertex), after)
             });
         }
         if coedge_ids.is_empty() {
@@ -821,20 +760,17 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             }
         };
         let shell = face_shell[face].unwrap_or_default();
-        out.faces.push(Face {
-            id: face_id.clone(),
-            shell: id::shell(key, shell),
-            surface: surface.clone(),
-            sense: if record.same_sense {
+        out.faces.push(Face::new(
+            face_id.clone(),
+            id::shell(key, shell),
+            surface.clone(),
+            if record.same_sense {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
             loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         out.face_ids.insert(record.id, face_id);
     }
     for (shell, record) in brep.shells.iter().enumerate() {

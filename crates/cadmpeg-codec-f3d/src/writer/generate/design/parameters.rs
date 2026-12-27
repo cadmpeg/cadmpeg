@@ -23,8 +23,8 @@ use cadmpeg_ir::codec::write::{
     record_residual_unavailable, value_unwritable,
 };
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
-use cadmpeg_ir::design::edit::{cache_value, Value};
 use cadmpeg_ir::design::expr::Expression;
+use cadmpeg_ir::design::expr_eval::{cache_value, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{

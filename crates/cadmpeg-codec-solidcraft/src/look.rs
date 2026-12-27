@@ -8,8 +8,9 @@
 //! that the document gives a material binds the material's name as the
 //! `physical_material` channel; a user material is an appearance and a
 //! physical material with its density, which the mass record of each body of
-//! that material names. A hidden body is not visible. A look
-//! of a whole component is retained without decoding.
+//! that material names. A hidden body is not visible. A look that names no
+//! decoded body or face, and a look of a whole component, stay in the retained
+//! section.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,15 +67,31 @@ fn unread_opacity(look: &Value) -> Option<f64> {
         .filter(|opacity| !(0.0..=1.0).contains(opacity))
 }
 
-fn appearance(look: &Value) -> Option<(String, Value)> {
+/// The appearance record of a look, with the names of its fields that the
+/// record does not state.
+fn appearance(look: &Value) -> Option<(String, Value, Vec<&str>)> {
     let color = color(look)?;
     let name = look.get("name").and_then(Value::as_str);
     let mut properties = Map::new();
-    if let Some(pbr) = look.get("pbr").and_then(Value::as_object) {
-        for (key, value) in pbr {
-            if value.is_f64() {
-                properties.insert(key.clone(), value.clone());
+    let mut unread = Vec::new();
+    for (key, value) in look.as_object()? {
+        match (key.as_str(), value) {
+            (_, Value::Null)
+            | ("color", _)
+            | ("name", Value::String(_))
+            | ("opacity", Value::Number(_)) => {}
+            ("pbr", Value::Object(pbr)) => {
+                for (key, value) in pbr {
+                    match value.as_f64() {
+                        Some(number) if !key.trim().is_empty() => {
+                            properties.insert(key.clone(), json!(number));
+                        }
+                        _ if value.is_null() => {}
+                        _ => unread.push(key.as_str()),
+                    }
+                }
             }
+            (key, _) => unread.push(key),
         }
     }
     let mut record = json!({
@@ -86,12 +103,37 @@ fn appearance(look: &Value) -> Option<(String, Value)> {
     if let Some(name) = name {
         record["name"] = json!(name);
     }
-    Some((look.to_string(), record))
+    Some((look.to_string(), record, unread))
+}
+
+/// The looks of an `appearances` section, each as its path in the section.
+fn paths(appearances: &Value) -> BTreeSet<String> {
+    let Some(kinds) = appearances.as_object() else {
+        return std::iter::once("appearances".to_owned())
+            .filter(|_| !appearances.is_null())
+            .collect();
+    };
+    let mut paths = BTreeSet::new();
+    for (kind, looks) in kinds {
+        match looks {
+            Value::Null => {}
+            Value::Object(looks) => {
+                paths.extend(looks.keys().map(|name| format!("{kind}/{name}")));
+            }
+            Value::Array(looks) => {
+                paths.extend((0..looks.len()).map(|index| format!("{kind}/{index}")));
+            }
+            _ => {
+                paths.insert(kind.clone());
+            }
+        }
+    }
+    paths
 }
 
 pub(crate) struct Looks<'a> {
     appearances: Option<&'a Value>,
-    faces: BTreeMap<Option<&'a str>, Vec<&'a Value>>,
+    faces: BTreeMap<Option<&'a str>, Vec<(usize, &'a Value)>>,
     materials: Option<&'a Map<String, Value>>,
     user_materials: &'a [Value],
     hidden: BTreeSet<&'a str>,
@@ -99,7 +141,10 @@ pub(crate) struct Looks<'a> {
     records: BTreeMap<String, Value>,
     bindings: Vec<Value>,
     assigned: Vec<(BodyId, String)>,
+    /// The looks that no body or face has yet, by their path.
+    unplaced: BTreeSet<String>,
     unread_opacities: BTreeSet<String>,
+    unread_fields: BTreeSet<String>,
 }
 
 impl<'a> Looks<'a> {
@@ -108,16 +153,17 @@ impl<'a> Looks<'a> {
         let visibility = get("visibility");
         let appearances = get("appearances");
         let mut faces: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for look in appearances
+        for (index, look) in appearances
             .and_then(|appearances| appearances.get("faces"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
+            .enumerate()
         {
             faces
                 .entry(look.get("body").and_then(Value::as_str))
                 .or_default()
-                .push(look);
+                .push((index, look));
         }
         Self {
             appearances,
@@ -135,18 +181,22 @@ impl<'a> Looks<'a> {
             records: BTreeMap::new(),
             bindings: Vec::new(),
             assigned: Vec::new(),
+            unplaced: appearances.map(paths).unwrap_or_default(),
             unread_opacities: BTreeSet::new(),
+            unread_fields: BTreeSet::new(),
         }
     }
 
     fn appearance(&mut self, look: &Value) -> Option<(String, Value)> {
-        let appearance = appearance(look)?;
+        let (key, record, unread) = appearance(look)?;
+        let name = look.get("name").and_then(Value::as_str).unwrap_or("");
         if let Some(opacity) = unread_opacity(look) {
-            let name = look.get("name").and_then(Value::as_str).unwrap_or("");
             self.unread_opacities
                 .insert(format!("{name:?} ({opacity})"));
         }
-        Some(appearance)
+        self.unread_fields
+            .extend(unread.iter().map(|field| format!("{name:?} ({field})")));
+        Some((key, record))
     }
 
     fn record(&mut self, look: &Value) -> Option<String> {
@@ -191,12 +241,16 @@ impl<'a> Looks<'a> {
     }
 
     pub(crate) fn body(&mut self, body: &mut Body, faces: &[String], face_names: &[String]) {
-        let Some(name) = body.name.clone() else {
+        let name = body.name.clone();
+        if self.visibility {
+            let hidden = name
+                .as_deref()
+                .is_some_and(|name| self.hidden.contains(name));
+            body.visible = Some(!hidden);
+        }
+        let Some(name) = name else {
             return;
         };
-        if self.visibility {
-            body.visible = Some(!self.hidden.contains(name.as_str()));
-        }
         let material = self
             .materials
             .and_then(|materials| materials.get(&name))
@@ -206,6 +260,9 @@ impl<'a> Looks<'a> {
             .appearances
             .and_then(|appearances| appearances.get("bodies")?.get(&name))
             .and_then(|look| self.record(look));
+        if look.is_some() {
+            self.unplaced.remove(&format!("bodies/{name}"));
+        }
         if let Some(material) = &material {
             self.assigned.push((body.id.clone(), material.clone()));
         }
@@ -236,12 +293,12 @@ impl<'a> Looks<'a> {
             .rev()
             .map(|(i, n)| (n.as_str(), i))
             .collect();
-        for face in looks {
+        for (index, face) in looks {
             let found = face
                 .get("name")
                 .and_then(Value::as_str)
                 .and_then(|face_name| indices.get(face_name).copied())
-                .and_then(|index| faces.get(index));
+                .and_then(|face| faces.get(face));
             let (Some(face_id), Some(appearance)) =
                 (found, face.get("look").and_then(|look| self.record(look)))
             else {
@@ -249,15 +306,53 @@ impl<'a> Looks<'a> {
             };
             let target = json!({"kind": "face", "value": face_id});
             self.bind(&format!("face:{face_id}"), &target, &appearance, &json!({}));
+            self.unplaced.remove(&format!("faces/{index}"));
         }
     }
 
+    /// The losses of the looks that `object` states, where no body of the
+    /// design is decoded.
+    pub(crate) fn without_bodies(object: &'a Map<String, Value>) -> Vec<LossNote> {
+        Self::new(Some(object)).losses()
+    }
+
+    /// The looks and their fields that no neutral record states.
+    fn losses(self) -> Vec<LossNote> {
+        [
+            (
+                SolidcraftLossCode::LookOpacityUnread,
+                self.unread_opacities,
+                "looks whose opacity is not in 0 to 1 are read as opaque",
+            ),
+            (
+                SolidcraftLossCode::LookUnplaced,
+                self.unplaced,
+                "looks that do not read, or that name no decoded body or face, stay in the \
+                 retained section",
+            ),
+            (
+                SolidcraftLossCode::LookParameterUnread,
+                self.unread_fields,
+                "look fields that are not numbers stay in the retained section",
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, items, _)| !items.is_empty())
+        .map(|(code, items, text)| {
+            let items: Vec<_> = items.into_iter().collect();
+            code.note(format!("{text}: {}", items.join(", ")))
+        })
+        .collect()
+    }
+
+    /// Adds the looks and materials to `ir`, and gives the losses of the
+    /// `appearances` section.
     pub(crate) fn finish(
         mut self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         annotations: &mut AnnotationBuilder,
-    ) -> Result<Option<LossNote>, CodecError> {
+    ) -> Result<Vec<LossNote>, CodecError> {
         for appearance_id in self.records.keys() {
             annotations.field_exactness(
                 &Identity::new(appearance_id.clone()).map_err(malformed)?,
@@ -315,23 +410,16 @@ impl<'a> Looks<'a> {
             u64_from_index(self.records.len() + self.bindings.len()),
             "solidcraft looks",
         )?;
-        for record in self.records.into_values() {
+        for record in std::mem::take(&mut self.records).into_values() {
             ir.model
                 .appearances
                 .push(cadmpeg_core::serde_erase::json::from_value(record).map_err(malformed)?);
         }
-        for binding in self.bindings {
+        for binding in std::mem::take(&mut self.bindings) {
             ir.model
                 .appearance_bindings
                 .push(cadmpeg_core::serde_erase::json::from_value(binding).map_err(malformed)?);
         }
-        if self.unread_opacities.is_empty() {
-            return Ok(None);
-        }
-        let looks: Vec<_> = self.unread_opacities.into_iter().collect();
-        Ok(Some(SolidcraftLossCode::LookOpacityUnread.note(format!(
-            "looks whose opacity is not in 0 to 1 are read as opaque: {}",
-            looks.join(", ")
-        ))))
+        Ok(self.losses())
     }
 }

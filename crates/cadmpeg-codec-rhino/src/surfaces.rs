@@ -4,7 +4,6 @@
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::{
     nurbs::{
@@ -18,8 +17,12 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};
-use crate::curves::{decode_embedded_curve, error, exact_nurbs, DecodedCurve, GeometryError};
+use crate::chunks::{chunk_at, warn_checksum, warn_direct_checksum, ArchiveVersion, BoundedReader};
+use crate::decoded_curve::DecodedCurve;
+use crate::geometry_error::error;
+use crate::geometry_error::GeometryError;
+use crate::loss::Diagnostics;
+use crate::nurbs_join::exact_nurbs;
 use crate::settings::{
     bbox, interval, plane, point, vector as native_vector, MillimeterScale, Plane,
 };
@@ -240,14 +243,15 @@ pub(crate) fn plane_parameters(
 }
 
 pub(crate) fn decode(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     class: Uuid,
     range: Range<usize>,
     scale: MillimeterScale,
     archive: ArchiveVersion,
     depth: usize,
-) -> Result<DecodedSurface, GeometryError> {
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
+) -> Result<(DecodedSurface, Diagnostics), GeometryError> {
+    let mut warnings = Diagnostics::new();
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let result = if matches!(
         class,
@@ -264,11 +268,11 @@ pub(crate) fn decode(
             derived: scale != MillimeterScale::IDENTITY,
         }
     } else if class == CLIPPING_PLANE_SURFACE {
-        read_clipping_plane_surface(data, &mut reader, scale, archive)?
+        read_clipping_plane_surface(data, &mut reader, scale, archive, &mut warnings)?
     } else if matches!(class, REV_SURFACE | REV_SURFACE_LEGACY) {
-        read_revolution(ctx, data, &mut reader, scale, archive, depth)?
+        read_revolution(&mut reader, scale, depth, embedded)?
     } else if matches!(class, SUM_SURFACE | SUM_SURFACE_LEGACY) {
-        read_sum(ctx, data, &mut reader, scale, archive, depth)?
+        read_sum(&mut reader, scale, depth, embedded)?
     } else {
         return Err(GeometryError::unsupported(
             range.start,
@@ -276,7 +280,7 @@ pub(crate) fn decode(
         ));
     };
     reader.skip_remaining()?;
-    Ok(result)
+    Ok((result, warnings))
 }
 
 fn read_clipping_plane_surface(
@@ -284,6 +288,7 @@ fn read_clipping_plane_surface(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
     let outer = chunk_at(data, reader.position(), reader.end(), archive, false)?;
@@ -312,9 +317,17 @@ fn read_clipping_plane_surface(
         BoundedReader::new(data, plane_chunk.body().start, plane_chunk.body().end)?;
     let geometry = read_plane_surface_with_parameterization(&mut plane_reader, scale)?;
     plane_reader.skip_remaining()?;
+    warn_checksum(data, &plane_chunk, "clipping-plane carrier", warnings)?;
     payload.skip(plane_chunk.next_offset() - payload.position())?;
-    read_clipping_plane(data, &mut payload, archive)?;
+    let clipping_plane_range = read_clipping_plane(data, &mut payload, archive, warnings)?;
     payload.skip_remaining()?;
+    warn_direct_checksum(
+        data,
+        &outer,
+        &[plane_chunk.range(), clipping_plane_range],
+        "clipping-plane surface",
+        warnings,
+    )?;
     reader.skip(outer.next_offset() - reader.position())?;
     Ok(DecodedSurface::Typed {
         geometry,
@@ -326,7 +339,8 @@ fn read_clipping_plane(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<(), GeometryError> {
+    warnings: &mut Diagnostics,
+) -> Result<Range<usize>, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
     let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
     if chunk.typecode != ANONYMOUS || chunk.short() {
@@ -351,9 +365,11 @@ fn read_clipping_plane(
     let native_plane = plane(&mut payload)?;
     validate_plane(native_plane, payload.position())?;
     let _enabled = payload.bool()?;
-    if minor != 0 {
-        read_uuid_list(data, &mut payload, archive)?;
-    }
+    let uuid_list_range = if minor != 0 {
+        Some(read_uuid_list(data, &mut payload, archive, warnings)?)
+    } else {
+        None
+    };
     if minor >= 2 {
         let depth = payload.f64()?;
         if !depth.is_finite() {
@@ -367,15 +383,23 @@ fn read_clipping_plane(
         read_clipping_participation(&mut payload)?;
     }
     payload.skip_remaining()?;
+    warn_direct_checksum(
+        data,
+        &chunk,
+        uuid_list_range.as_slice(),
+        "clipping plane",
+        warnings,
+    )?;
     reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(())
+    Ok(chunk.range())
 }
 
 fn read_uuid_list(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<(), GeometryError> {
+    warnings: &mut Diagnostics,
+) -> Result<Range<usize>, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
     let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
     if chunk.typecode != ANONYMOUS || chunk.short() {
@@ -392,8 +416,9 @@ fn read_uuid_list(
     let count = crate::wire::element_count(&mut payload, 16)?;
     payload.skip(count * 16)?;
     payload.skip_remaining()?;
+    warn_checksum(data, &chunk, "clipping viewport list", warnings)?;
     reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(())
+    Ok(chunk.range())
 }
 
 fn read_clipping_participation(reader: &mut BoundedReader<'_>) -> Result<(), GeometryError> {
@@ -429,12 +454,10 @@ fn read_clipping_participation(reader: &mut BoundedReader<'_>) -> Result<(), Geo
 }
 
 fn read_revolution(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
-    archive: ArchiveVersion,
     depth: usize,
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
 ) -> Result<DecodedSurface, GeometryError> {
     let version_offset = reader.position();
     let version = reader.u8()?;
@@ -445,13 +468,14 @@ fn read_revolution(
             "unsupported revolution-surface version",
         ));
     }
-    let from = crate::wire::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
-        unscaled.charge(error(
-            reader.position(),
-            "scaled revolution axis is invalid",
-        ))
-    })?;
-    let to = crate::wire::scaled_point(point(reader)?.0.get(), scale)
+    let from =
+        crate::settings::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
+            unscaled.charge(error(
+                reader.position(),
+                "scaled revolution axis is invalid",
+            ))
+        })?;
+    let to = crate::settings::scaled_point(point(reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(
                 reader.position(),
@@ -506,7 +530,7 @@ fn read_revolution(
     })?;
     let turn = RationalArc::circular(angular_interval, parameter_interval)
         .ok_or_else(|| error(reader.position(), "revolution intervals are invalid"))?;
-    let mut child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let mut child = embedded(reader, depth + 1)?;
     let profile = child_nurbs(&mut child, version_offset)?;
     let geometry = revolution_nurbs(
         &profile,
@@ -536,12 +560,10 @@ fn child_nurbs(child: &mut DecodedCurve, offset: usize) -> Result<NurbsCurve, Ge
 }
 
 fn read_sum(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
-    archive: ArchiveVersion,
     depth: usize,
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
 ) -> Result<DecodedSurface, GeometryError> {
     let version_offset = reader.position();
     if reader.u8()? >> 4 != 1 {
@@ -552,25 +574,25 @@ fn read_sum(
     }
     let native = native_vector(reader)?;
     let offset = Vector3::new(
-        crate::wire::scaled_coordinate(native.0[0], scale)
+        crate::settings::scaled_coordinate(native.0[0], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
             .get(),
-        crate::wire::scaled_coordinate(native.0[1], scale)
+        crate::settings::scaled_coordinate(native.0[1], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
             .get(),
-        crate::wire::scaled_coordinate(native.0[2], scale)
+        crate::settings::scaled_coordinate(native.0[2], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
             .get(),
     );
     bbox(reader)?;
-    let mut first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let mut second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let mut first = embedded(reader, depth + 1)?;
+    let mut second = embedded(reader, depth + 1)?;
     let first_nurbs = child_nurbs(&mut first, version_offset)?;
     let second_nurbs = child_nurbs(&mut second, version_offset)?;
     // The record adds its base vector to the two curves, and the neutral
@@ -859,9 +881,11 @@ fn read_plane_surface_with_parameterization(
     };
     let geometry = TypedSurface::Plane {
         plane: cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-            crate::wire::scaled_point(native_plane.origin.get(), scale).map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
-            })?,
+            crate::settings::scaled_point(native_plane.origin.get(), scale).map_err(
+                |unscaled| {
+                    unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
+                },
+            )?,
             frame,
         ),
         parameterization: PlaneParameterization {
@@ -1173,23 +1197,10 @@ fn increasing_interval(
 }
 
 fn validate_plane(value: Plane, offset: usize) -> Result<OrthonormalFrame3, GeometryError> {
-    let x = vector(value.xaxis.get());
-    let y = vector(value.yaxis.get());
-    let z = vector(value.zaxis.get());
-    if (x.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (y.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (z.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(y).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || y.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || !crate::wire::close_vector(x.cross(y), z, EPS_SURFACE_DEGENERATE)
-    {
-        return Err(error(
-            offset,
-            "plane frame is not orthonormal and right-handed",
-        ));
-    }
-    OrthonormalFrame3::new(z, x)
+    let [x, y, z] = [value.xaxis, value.yaxis, value.zaxis].map(|axis| vector(axis.get()));
+    cadmpeg_ir::transform::Transform::from_columns([x, y, z])
+        .filter(|frame| frame.rigid_mirrored(2.0 * EPS_SURFACE_DEGENERATE) == Some(false))
+        .and_then(|_| OrthonormalFrame3::new(z, x))
         .ok_or_else(|| error(offset, "plane frame is not orthonormal and right-handed"))
 }
 

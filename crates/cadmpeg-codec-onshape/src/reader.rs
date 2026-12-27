@@ -263,12 +263,7 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             let [body] = definition.bodies.as_slice() else {
                 return None;
             };
-            let name = definition
-                .label
-                .as_ref()
-                .or(definition.source_name.as_ref())
-                .filter(|name| !name.trim().is_empty())?;
-            Some((body.as_str().to_owned(), name.clone()))
+            Some((body.as_str().to_owned(), definition.name()?.to_owned()))
         })
         .collect();
     for body in &mut model.ir.geometry.bodies {
@@ -302,13 +297,12 @@ pub(super) fn part_bodies(
     model: &Model,
     final_state: usize,
 ) -> std::collections::BTreeMap<usize, Vec<cadmpeg_ir::ids::BodyId>> {
-    let mut named: std::collections::BTreeMap<&str, Vec<&cadmpeg_ir::ids::BodyId>> =
-        std::collections::BTreeMap::new();
-    for body in &model.ir.geometry.bodies {
-        if let Some(name) = body.name.as_deref() {
-            named.entry(name).or_default().push(&body.id);
-        }
-    }
+    let bodies = &model.ir.geometry.bodies;
+    let named = cadmpeg_core::decode::unique_index(
+        bodies
+            .iter()
+            .filter_map(|body| Some((body.name.as_deref()?, &body.id))),
+    );
     let last = inputs.parts(final_state).ok();
     let mut claims = Vec::new();
     for &ordinal in creators {
@@ -324,7 +318,7 @@ pub(super) fn part_bodies(
             if state.values().filter(|n| n.as_ref() == Some(name)).count() != 1 {
                 continue;
             }
-            if let Some([body]) = named.get(name.as_str()).map(Vec::as_slice) {
+            if let Some(Some(body)) = named.get(name.as_str()) {
                 claims.push((ordinal, *body, evidence.is_some()));
             }
         }

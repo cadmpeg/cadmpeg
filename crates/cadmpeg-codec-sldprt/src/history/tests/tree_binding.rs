@@ -424,7 +424,7 @@ fn keywords_root_id_does_not_create_feature_parentage() {
         history.features[1].parent_source_id(),
         FeatureSource::from_value(1)
     );
-    assert!(crate::resolved_features::validate::validate_native(
+    assert!(crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()

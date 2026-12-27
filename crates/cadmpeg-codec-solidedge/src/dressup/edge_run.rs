@@ -99,9 +99,8 @@ pub(super) fn stop_at_edges<O: MemberOrder>(sets: &mut [&mut Selection<O>]) {
         set.picks = match std::mem::replace(&mut set.picks, Picks::Unread) {
             Picks::Named(seeds) => Picks::Rule {
                 terms: vec![RuleTerm {
-                    rule: SelectionRule::Explicit,
-                    seeds,
                     propagation: Some(Propagation::Off),
+                    ..RuleTerm::new(SelectionRule::Explicit, seeds)
                 }],
                 excluded: Vec::new(),
                 resolved: None,

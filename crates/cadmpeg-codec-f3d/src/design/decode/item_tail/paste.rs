@@ -5,13 +5,13 @@
 use cadmpeg_core::decode::{bounded_len, unique_keys, View};
 
 use super::{
-    ItemTails, ResultsForm, COMPANION_TYPE_GUID, KIND_UNITS, LOCAL_REFERENCE_LEN, OWNER_GUID,
-    RESULTS_FORMS, RESULTS_TYPE_GUID, STATE_LEN, TIMESTAMPS_TYPE_GUID,
+    associated_count_at, reference, ClosingForm, ItemTails, COMPANION_TYPE_GUID, KIND_UNITS,
+    LOCAL_REFERENCE_LEN, OWNER_GUID, RESULTS_TYPE_GUID, STATE_LEN, TIMESTAMPS_TYPE_GUID,
 };
 use crate::design::decode::scopes::base_feature::PASTE_BODIES_TYPE_GUID;
-use crate::design::decode::scopes::parameter_scope::{family, tail_label};
+use crate::design::decode::scopes::parameter_scope::family;
 use crate::layout::named_parameter_scope_tail as tail;
-use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view_no_control, take_reference};
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control;
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelinePaste};
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
@@ -54,14 +54,7 @@ impl ItemTails<'_> {
 
     fn associated(&self, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
         let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=KIND_UNITS)?;
-        let label_at = kind_end.checked_add(tail::LABEL_LENGTH)?;
-        let count_at = if View::u32_le_at(record, label_at)? == 0 {
-            let unlabeled = View::u32_le_at(record, kind_end)? != 0
-                && View::u32_le_at(record, kind_end.checked_add(tail::ZERO_WORD)?)? == 0;
-            unlabeled.then_some(kind_end.checked_add(tail::ASSOCIATED_COUNT)?)?
-        } else {
-            kind_end.checked_add(tail_label(record, kind_end)?.1)?
-        };
+        let count_at = associated_count_at(record, kind_end)?;
         let mut cursor = count_at.checked_add(4)?;
         let count = bounded_len(
             u64::from(View::u32_le_at(record, count_at)?),
@@ -70,59 +63,30 @@ impl ItemTails<'_> {
         )?;
         let mut associated = Vec::new();
         for _ in 0..count {
-            associated.push(self.local(record, &mut cursor)?);
+            let member = reference(record, &mut cursor)?;
+            let target = u64::from(member.record.value);
+            member
+                .inline_type
+                .is_none_or(|guid| self.registers(target, guid))
+                .then_some(())?;
+            associated.push(target);
         }
         let state = cursor;
         cursor = cursor.checked_add(tail::FIRST_REFERENCE - tail::STATE_BYTES)?;
         (record.get(state..cursor)? == [0; tail::FIRST_REFERENCE - tail::STATE_BYTES])
             .then_some(())?;
-        self.refers(record, &mut cursor, RESULTS_TYPE_GUID)?;
-        let mut flags = RESULTS_FORMS.iter().flat_map(|form| {
-            [true, false]
-                .into_iter()
-                .filter_map(move |one| self.no_result(record, cursor, *form, one))
+        let results = reference(record, &mut cursor)?;
+        self.refers(results, RESULTS_TYPE_GUID).then_some(())?;
+        let mut flags = ClosingForm::all().filter_map(|form| {
+            let closing = form.read(record, cursor)?;
+            (self.refers(closing.companion, COMPANION_TYPE_GUID)
+                && self.refers(closing.timestamps, TIMESTAMPS_TYPE_GUID)
+                && closing
+                    .middle
+                    .is_none_or(|middle| self.refers(middle, OWNER_GUID)))
+            .then(|| record.get(closing.flags) == Some(&1))
         });
         (flags.next() == Some(false) && flags.next().is_none()).then_some(associated)
-    }
-
-    fn no_result(
-        &self,
-        record: &[u8],
-        mut at: usize,
-        form: ResultsForm,
-        one: bool,
-    ) -> Option<bool> {
-        match form.slot {
-            0 => {}
-            1 => {
-                (record.get(at) == Some(&0)).then_some(())?;
-                at += 1;
-            }
-            _ => self.refers(record, &mut at, OWNER_GUID)?,
-        }
-        at = at.checked_add(form.preceding_to_companion)?;
-        self.refers(record, &mut at, COMPANION_TYPE_GUID)?;
-        if one {
-            (record.get(at) == Some(&1)).then_some(())?;
-            at += 1;
-        }
-        let no_result = *record.get(at).filter(|flag| **flag <= 1)?;
-        record.get(at + 1).filter(|flag| **flag <= 1)?;
-        at += 2;
-        self.refers(record, &mut at, TIMESTAMPS_TYPE_GUID)?;
-        Some(no_result == 1)
-    }
-
-    fn refers(&self, record: &[u8], at: &mut usize, type_guid: &str) -> Option<()> {
-        let target = self.local(record, at)?;
-        self.registers(target, type_guid).then_some(())
-    }
-
-    fn local(&self, record: &[u8], at: &mut usize) -> Option<u64> {
-        let (target, inline) = take_reference(record, at)?.into_local()?;
-        inline
-            .is_none_or(|guid| self.registers(target, guid))
-            .then_some(target)
     }
 
     fn is_base(&self, target: u64) -> bool {

@@ -110,13 +110,14 @@ fn rectangle_loop(
             length,
         );
         sheet.ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", &name),
-            owner_loop: id(LoopId::mint, "loop", key),
-            edge: id(EdgeId::mint, "edge", &name),
-            radial_next: id(CoedgeId::mint, "coedge", &name),
-            sense,
             pcurves: vec![pcurve],
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, "coedge", &name),
+                id(LoopId::mint, "loop", key),
+                id(EdgeId::mint, "edge", &name),
+                id(CoedgeId::mint, "coedge", &name),
+                sense,
+            )
         });
         coedges.push(id(CoedgeId::mint, "coedge", &name));
     }
@@ -502,16 +503,13 @@ fn faces(mut sheet: Sheet, loops: FaceLoops, others: Vec<(&str, LoopId)>) -> Cad
         let mut sheet_body = ir.geometry.bodies[0].clone();
         sheet_body.id = body;
         ir.geometry.bodies.push(sheet_body);
-        ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", key),
+        ir.geometry.faces.push(Face::new(
+            id(FaceId::mint, "face", key),
             shell,
-            surface: id(SurfaceId::mint, "surface", "face"),
-            sense: Sense::Forward,
-            loops: FaceLoops::classified(other, Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            id(SurfaceId::mint, "surface", "face"),
+            Sense::Forward,
+            FaceLoops::classified(other, Vec::new()),
+        ));
     }
     ir.finalize();
     ir
@@ -819,10 +817,11 @@ fn a_band_whose_b_spline_circle_crosses_the_seam_cut_cuts_the_b_spline_there() {
 fn with_composite_lower_circle(mut band: CadIr) -> CadIr {
     let circle = id(CurveId::mint, "curve", "lower-circle");
     band.geometry.curves.push(Curve {
-        id: circle.clone(),
-        geometry: CurveGeometry::Solved((CYLINDER.along_u)(0.0)),
         parameter_range: IncreasingParameterInterval::new([0.0, TAU]),
-        source_object: None,
+        ..Curve::new(
+            circle.clone(),
+            CurveGeometry::Solved((CYLINDER.along_u)(0.0)),
+        )
     });
     let mut band = with_lower_curve(
         band,
@@ -1170,13 +1169,14 @@ fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
             length,
         );
         sheet.ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", &name),
-            owner_loop: id(LoopId::mint, "loop", key),
-            edge: id(EdgeId::mint, "edge", &name),
-            radial_next: id(CoedgeId::mint, "coedge", &name),
-            sense,
             pcurves: vec![pcurve],
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, "coedge", &name),
+                id(LoopId::mint, "loop", key),
+                id(EdgeId::mint, "edge", &name),
+                id(CoedgeId::mint, "coedge", &name),
+                sense,
+            )
         });
         coedges.push(id(CoedgeId::mint, "coedge", &name));
     }

@@ -43,15 +43,15 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
-use crate::carchive::declaration::{declarations, Declaration};
-use crate::carchive::word::{word_at, Word, CLASS_TAG_BIT};
 use crate::container::ContainerScan;
+use crate::declaration::{declarations, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use crate::word::{word_at, Word, CLASS_TAG_BIT};
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_configuration_count");
@@ -138,7 +138,7 @@ pub(crate) fn coverage(
     let mut reconciled = 0_usize;
     let mut declarations = 0_usize;
     for (name, payload) in &streams {
-        if !is_configuration_object_stream(name) {
+        if !crate::container::is_configuration(name) {
             continue;
         }
         let Some(features) = streams.get(&format!("{name}-resolvedfeatures")).copied() else {
@@ -178,11 +178,6 @@ pub(crate) fn compound_opening(resolved: &[u8]) -> bool {
 
 fn declaration_at(stream: &[u8], at: usize) -> bool {
     stream.get(at..at + NEW_CLASS_TAG.len()) == Some(&NEW_CLASS_TAG[..])
-}
-
-fn is_configuration_object_stream(name: &str) -> bool {
-    name.strip_prefix("contents/config-")
-        .is_some_and(|slot| !slot.is_empty() && slot.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn count_overflow() -> CodecError {
@@ -436,20 +431,22 @@ struct StreamIndex<'p> {
     tags: Vec<Vec<usize>>,
     openings: FastMap<&'p [u8], Vec<usize>>,
     feature_openings: FastMap<&'p [u8], Vec<usize>>,
-    opening_counts: FastMap<&'p [u8], usize>,
+    single_openings: FastMap<&'p [u8], Option<()>>,
     site_openings: FastMap<&'p [u8], &'p str>,
 }
 
 impl<'p> StreamIndex<'p> {
     fn new(payload: &'p [u8], features: &'p [u8]) -> Self {
         let declarations = class_declarations(payload).collect::<Vec<_>>();
-        let mut opening_counts = FastMap::<&[u8], usize>::default();
-        for declaration in &declarations {
-            *opening_counts
-                .entry(opening(payload, declaration.body()))
-                .or_default() += 1;
-        }
-        let unique = |bytes: &[u8]| opening_counts.get(bytes) == Some(&1) && distinct_bytes(bytes);
+        let mut single_openings = FastMap::default();
+        cadmpeg_core::decode::extend_unique(
+            &mut single_openings,
+            declarations
+                .iter()
+                .map(|declaration| (opening(payload, declaration.body()), ())),
+        );
+        let unique =
+            |bytes: &[u8]| single_openings.get(bytes) == Some(&Some(())) && distinct_bytes(bytes);
         let mut site_openings = FastMap::default();
         let mut openings = FastMap::<&[u8], Vec<usize>>::default();
         for declaration in &declarations {
@@ -503,7 +500,7 @@ impl<'p> StreamIndex<'p> {
             tags,
             openings,
             feature_openings,
-            opening_counts,
+            single_openings,
             site_openings,
         }
     }
@@ -643,7 +640,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let bytes = opening(self.payload, found.body());
         let mut index = self.next;
         let mut confirmed = false;
-        if self.index.opening_counts.get(bytes) == Some(&1) && distinct_bytes(bytes) {
+        if self.index.single_openings.get(bytes) == Some(&Some(())) && distinct_bytes(bytes) {
             let readings = self.readings(found.body(), index)?;
             if readings.get(&0).is_some_and(|count| *count > 0) {
                 confirmed = true;
@@ -896,7 +893,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 return Ok(());
             }
             let bytes = opening(self.payload, body);
-            if self.index.opening_counts.get(bytes) == Some(&1)
+            if self.index.single_openings.get(bytes) == Some(&Some(()))
                 && distinct_bytes(bytes)
                 && self.recurrences(old, body, bytes)? > self.recurrences(target, body, bytes)?
             {

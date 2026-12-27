@@ -355,12 +355,18 @@ fn a_zero_pair_body_map_classifies_the_blob_it_names_and_selects_no_body() {
         let archive = f3d_with_model_breps_and_zero_pair_carrier(blobs, basename, extra);
         crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             crate::design::decode::body::design_model_selection(scan)
-                .map(|selection| (selection.blob_names, selection.explicitly_empty))
-                .map_err(|error| error.to_string())
+                .map(|selection| {
+                    let losses = selection.losses.into_iter().map(|loss| loss.code);
+                    (selection.blob_names, losses.collect::<Vec<_>>())
+                })
+                .unwrap()
         })
     };
-    let model_only = Ok((vec!["BREP.model.smbh".to_string()], false));
-    let unclassified = "do not classify every binary BREP entry exactly once";
+    let model_only = (vec!["BREP.model.smbh".to_string()], Vec::new());
+    let unclassified = (
+        model_only.0.clone(),
+        vec![F3dLossCode::BodyMapBlobUnmatched.kind()],
+    );
     let other: &[u8] = &[0; 16];
 
     assert_eq!(
@@ -369,19 +375,21 @@ fn a_zero_pair_body_map_classifies_the_blob_it_names_and_selects_no_body() {
     );
     assert_eq!(selected(&blobs, "BREP.other.smbh", &[]), model_only);
     assert_eq!(selected(&blobs, "BREP.model.smbh", &[]), model_only);
-    assert!(
-        selected(&blobs, "BREP.other.smbh", &[("BREP.third.smbh", other)])
-            .unwrap_err()
-            .contains(unclassified)
+    assert_eq!(
+        selected(&blobs, "BREP.other.smbh", &[("BREP.third.smbh", other)]),
+        unclassified
     );
-    assert!(
-        selected(&blobs, "BREP.other.smb", &[("BREP.other.smb", other)])
-            .unwrap_err()
-            .contains(unclassified)
+    assert_eq!(
+        selected(&blobs, "BREP.other.smb", &[("BREP.other.smb", other)]),
+        (
+            vec!["BREP.model.smbh".to_string(), "BREP.other.smb".to_string()],
+            vec![F3dLossCode::BodyMapUnread.kind()]
+        ),
+        "a carrier that does not read may name the entry"
     );
     assert_eq!(
         selected(&[], "BREP.other.smbh", &[("BREP.other.smbh", other)]),
-        Ok((vec!["BREP.other.smbh".to_string()], false))
+        (vec!["BREP.other.smbh".to_string()], Vec::new())
     );
 }
 
