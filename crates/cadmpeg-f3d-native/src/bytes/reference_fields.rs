@@ -1,4 +1,4 @@
-use super::{lp_u32_bytes_at, lp_utf16_raw, Reference, Utf16View};
+use super::{lp_u32_bytes_at, lp_utf16_raw, push_lp_text, push_lp_utf16, Reference, Utf16View};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use serde::{Deserialize, Serialize};
@@ -113,21 +113,13 @@ impl<G: AsRef<str>, L: AsRef<str>> ReferenceFields<G, L> {
         fn ascii<G: AsRef<str>>(out: &mut Vec<u8>, field: &ReadField<G>) -> Option<()> {
             match field {
                 ReadField::Absent => {}
-                ReadField::Value(guid) => {
-                    let guid = guid.as_ref().as_bytes();
-                    out.extend_from_slice(&u32::try_from(guid.len()).ok()?.to_le_bytes());
-                    out.extend_from_slice(guid);
-                }
+                ReadField::Value(guid) => push_lp_text(out, guid.as_ref()).ok()?,
                 ReadField::Unread => return None,
             }
             Some(())
         }
         fn utf16<L: AsRef<str>>(out: &mut Vec<u8>, field: &ReadField<L>) -> Option<()> {
-            let text = field.value()?.as_ref();
-            let count = u32::try_from(text.encode_utf16().count()).ok()?;
-            out.extend_from_slice(&count.to_le_bytes());
-            out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-            Some(())
+            push_lp_utf16(out, field.value()?.as_ref()).ok()
         }
         if !self.complete || self.present != ReadField::Value(1) {
             return None;

@@ -8,10 +8,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::node::{Node, NodeKind};
 use super::operation::PlaneFrame;
 use super::PmDcWorkPlane;
+use crate::units::MM_PER_CM;
 
 const EPS_WORK_PLANE_FRAME: f64 = 1.0e-10;
-
-const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
 pub(crate) const NATIVE_KIND: &str = "WorkPlane";
 
@@ -24,9 +23,7 @@ pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {
     {
         return None;
     }
-    let origin = record
-        .origin
-        .map(|value| value.get() * CENTIMETRE_TO_MILLIMETRE);
+    let origin = record.origin.map(|value| value.get() * MM_PER_CM);
     PlaneFrame::new(Point3::new(origin[0], origin[1], origin[2]), u.cross(v), u)
 }
 

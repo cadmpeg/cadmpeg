@@ -13,9 +13,8 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 
 use super::{
     bool_list, bool_value, object_placement, parse_placement_list, parse_vector_list,
-    product_cycle_nodes, product_kind, properties_by_owner, scale_property, single_link,
-    single_value, stored, ParentMap, Placed, ProductKind, ProductNodes, Stored,
-    MAX_LINK_ARRAY_ELEMENTS,
+    product_cycle_nodes, product_kind, scale_property, single_link, single_value, stored,
+    ParentMap, Placed, ProductKind, ProductNodes, Stored, MAX_LINK_ARRAY_ELEMENTS,
 };
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
@@ -95,7 +94,7 @@ impl<'a> Document<'a> {
         };
         let payload = crate::brep::stored_payload(ctx, shape, self.shapes)?
             .ok_or("its Base Shape has no readable payload for the transient placement")?;
-        let tables = crate::brep::Tables::from_shape(&payload)
+        let tables = cadmpeg_brep::Tables::from_shape(&payload)
             .ok_or("its Base Shape is null and states no transient placement")?;
         let [root] = tables.roots else {
             return Err("its Base Shape has no single root for the transient placement".into());
@@ -124,7 +123,7 @@ pub(crate) fn transfer<'a>(
     shapes: &'a [EntryRecord<'a>],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (by_owner, _) = properties_by_owner(properties);
+    let by_owner = crate::native::properties_by_owner(properties);
     let arrays = objects
         .iter()
         .filter(|object| {
@@ -254,15 +253,24 @@ fn record(object: &ObjectRecord, link: LinkOccurrence) -> ProductNodeRecord {
     }
 }
 
-pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
+        && properties
+            .iter()
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| proxy.is_python_class("draftobjects.patharray", "PathArray"))
+}
+
+pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    (object.type_name == "Part::FeaturePython"
         && properties
             .iter()
             .filter(|property| property.name == "Proxy")
             .any(|proxy| {
                 proxy.is_python_class("draftobjects.array", "Array")
                     || proxy.is_python_class("draftobjects.pointarray", "PointArray")
-            })
+            }))
+        || is_draft_path_array(object, properties)
 }
 
 fn array(
@@ -278,8 +286,17 @@ fn array(
     if flag(owned, "ExpandArray")? {
         return Err("ExpandArray keeps their placements in other objects".into());
     }
+    let path_array = document
+        .objects
+        .get(object)
+        .is_some_and(|record| is_draft_path_array(record, owned));
     let target = value(stored(owned, "Base", |property| {
-        Ok(single_link(property, "App::PropertyLink", "Link", "Base")?.cloned())
+        let expected = if path_array && property.type_name == "App::PropertyLinkGlobal" {
+            "App::PropertyLinkGlobal"
+        } else {
+            "App::PropertyLink"
+        };
+        Ok(single_link(property, expected, "Link", "Base")?.cloned())
     }))?
     .flatten();
     let base = target

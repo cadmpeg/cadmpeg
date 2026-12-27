@@ -50,7 +50,27 @@ use crate::wire::records::{
 const EPS_B2_RECORD_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_B2_RECORD_EXACT_GEOMETRY: f64 = 1.0e-12;
 const EPS_PARAMETER_LINE: f64 = 1.0e-12;
-pub(crate) const B2_SINGLE_CHILD_ALLOCATION_PAYLOAD: &[u8; 4] = &[0x81, 0x03, 0x05, 0x0d];
+/// Whether `record` is the class-`0x65` group separator, which starts a new
+/// allocation sequence.
+pub(crate) fn is_group_separator(data: &[u8], record: &ConsolidatedRecord) -> bool {
+    const SINGLE_CHILD_PAYLOAD: [u8; 4] = [0x81, 0x03, 0x05, 0x0d];
+    record.family() == crate::wire::records::ConsolidatedFamily::B
+        && record.class() == 0x65
+        && record
+            .payload()
+            .and_then(|payload| data.get(payload))
+            .is_some_and(|payload| payload == SINGLE_CHILD_PAYLOAD)
+}
+
+/// Whether the allocation sequence before `record` ends at it. A class-`0x65`
+/// record whose payload spans two sources can be a separator, so it ends the
+/// sequence too.
+pub(crate) fn ends_allocation_group(data: &[u8], record: &ConsolidatedRecord) -> bool {
+    is_group_separator(data, record)
+        || (record.family() == ConsolidatedFamily::B
+            && record.class() == 0x65
+            && record.payload().is_none())
+}
 
 /// Offset-surface constructor stored in a `b2 03 31` support record or a
 /// kind-`0x01` `b2 03 30` construction-use record.
@@ -860,13 +880,7 @@ pub(crate) fn b2_owner_identity_targets_from_records(
         if index > 0 && !crate::wire::records::records_are_contiguous(&records[index - 1..=index]) {
             allocation.clear();
         }
-        if record.family() == crate::wire::records::ConsolidatedFamily::B
-            && record.class() == 0x65
-            && record
-                .payload()
-                .and_then(|payload| data.get(payload))
-                .is_some_and(|payload| payload == B2_SINGLE_CHILD_ALLOCATION_PAYLOAD.as_slice())
-        {
+        if ends_allocation_group(data, record) {
             allocation.clear();
             continue;
         }

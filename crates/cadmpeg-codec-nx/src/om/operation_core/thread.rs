@@ -57,12 +57,8 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<[u8; 2]> {
     }
     r.fixed(b"\xff")?;
     r.take(10)?;
-    r.fixed(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\x01\x02")?;
-    r.byte()?;
-    r.body()?;
-    r.fixed(b"\x97\x75\x01\x02")?;
-    let endpoint = NonZeroU8::new(r.byte()?)?.get();
-    r.body()?;
+    r.fixed(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0")?;
+    let endpoint = r.body_write_frame()?;
     r.fixed(b"\xff\0\0\0\x0b\0")?;
     r.payload()?;
     r.fixed(b"\x02\x02")?;
@@ -78,10 +74,8 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<[u8; 2]> {
         }
         _ => return None,
     }
-    r.inherited_prefix([0, 0])?;
-    r.feature()?;
-    r.feature()?;
-    r.fixed(b"\x01\x03\x02\x01")?;
+    r.inherited_tail([0, 0])?;
+    r.fixed(b"\x01")?;
     r.fixed(&[match family {
         Family::Threads => 2,
         Family::DetailedThread => 1,

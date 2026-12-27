@@ -104,7 +104,9 @@ fn decode_places_a_tabulated_surface_and_its_exact_directrix() {
             directrix_geometry,
             cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Transformed(_))
         ));
-        let parameter = parameter_interval[0].midpoint(parameter_interval[1]);
+        let parameter = parameter_interval
+            .lower()
+            .midpoint(parameter_interval.upper());
         let directrix_point = point_on_curve(directrix_geometry, parameter);
         let surface_point = point_on_surface(&result, &surface.id, parameter, 1.0);
         assert!(

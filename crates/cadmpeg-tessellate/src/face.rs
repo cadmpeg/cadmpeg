@@ -45,107 +45,6 @@ pub struct CoedgeTrace {
     pub derived: Option<DerivedPcurve>,
 }
 
-/// One coedge of a face as a curve in the parameters of the surface.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BoundaryTrace {
-    /// The traced coedge.
-    pub coedge: CoedgeId,
-    /// The parameters of the edge curve at the samples, in traversal order. A
-    /// degenerate edge has none.
-    pub params: Vec<f64>,
-    /// The samples on the surface, in traversal order, continuous along the
-    /// loop. A degenerate edge has its two ends.
-    pub uv: Vec<[f64; 2]>,
-    /// The curve that follows the edge curve to
-    /// [`crate::Options::pcurve_tolerance`], where the chords of
-    /// [`Self::uv`] miss that tolerance.
-    pub derived: Option<DerivedPcurve>,
-    /// The largest distance found between the edge curve and the surface.
-    pub deviation: f64,
-}
-
-/// The boundary of `face_id`, one list for each loop, without a mesh.
-pub(crate) fn boundary(
-    scope: Scope<'_, '_>,
-    face_id: &FaceId,
-) -> Result<Vec<Vec<BoundaryTrace>>, Refusal> {
-    let index = scope.index;
-    let face = index
-        .faces(face_id.as_str(), StandardIndex)
-        .ok_or_else(|| Refusal::new(format!("the face {face_id} is not in the model")))?;
-    let work = WorkBudget::new(FACE_WORK);
-    let carrier = Carrier::new(index, &work, scope.admission, &face.surface)?;
-    let forward = (face.sense != Sense::Reversed) == (carrier.normal_sign > 0.0);
-    let sampler = Sampler {
-        index,
-        work: &work,
-        admission: scope.admission,
-        chord: scope.options.chord,
-        angle: scope.options.angle,
-    };
-    let loops = match layout(&sampler, scope.edges, &carrier, face, forward) {
-        Err(refusal) if refusal.misoriented => {
-            layout(&sampler, scope.edges, &carrier, face, !forward).map_err(|_| refusal)?
-        }
-        laid => laid?,
-    }
-    .0;
-    let tolerance = scope
-        .options
-        .pcurve_tolerance
-        .unwrap_or(scope.options.chord);
-    let mut boundary = Vec::with_capacity(loops.len());
-    for traced in loops {
-        let mut coedges = Vec::with_capacity(traced.coedges.len());
-        for coedge in traced.coedges {
-            let mut deviation = 0.0_f64;
-            let mut derived = None;
-            if !coedge.degenerate {
-                for (uv, point) in coedge.uv.iter().zip(&coedge.points) {
-                    if let Some(on) = carrier.point(*uv)? {
-                        deviation = deviation.max(crate::plane::distance(on, *point));
-                    }
-                }
-                // The end samples are the vertices, which can lie off the curve.
-                let edge = index.edges(coedge.coedge.edge.as_str(), StandardIndex);
-                if let Some(curve) = edge.and_then(Edge::curve) {
-                    for (t, uv) in [
-                        (coedge.params.first(), coedge.uv.first()),
-                        (coedge.params.last(), coedge.uv.last()),
-                    ] {
-                        let (Some(t), Some(uv)) = (t, uv) else {
-                            continue;
-                        };
-                        if let (Some(at), Some(on)) =
-                            (sampler.curve_point(curve, *t)?, carrier.point(*uv)?)
-                        {
-                            deviation = deviation.max(crate::plane::distance(on, at));
-                        }
-                    }
-                }
-                // No curve on the surface is nearer to the edge than the surface is.
-                let tolerance = tolerance.max(2.0 * deviation);
-                if let Some((curve, off)) =
-                    crate::pcurve::derive(&sampler, &carrier, &coedge, tolerance)?
-                {
-                    deviation = deviation.max(off);
-                    derived = Some(curve);
-                }
-                deviation = deviation.max(tolerance);
-            }
-            coedges.push(BoundaryTrace {
-                coedge: coedge.coedge.id.clone(),
-                params: coedge.params,
-                uv: coedge.uv,
-                derived,
-                deviation,
-            });
-        }
-        boundary.push(coedges);
-    }
-    Ok(boundary)
-}
-
 /// The triangles of one face.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FaceMesh {
@@ -162,6 +61,12 @@ pub struct FaceMesh {
     pub deviation: f64,
     /// Refinement stopped before its chord or angle limits were verified.
     pub refinement_exhausted: bool,
+    /// At least one vertex had no surface normal and zero accumulated
+    /// triangle normal, so a placeholder `+Z` normal was emitted.
+    pub fallback_normals: bool,
+    /// The stored face sense disagreed with its declared outer loop and was
+    /// reversed to triangulate the face.
+    pub sense_reversed: bool,
 }
 
 fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
@@ -256,12 +161,14 @@ pub(crate) fn tessellate_within(
         chord: options.chord,
         angle: options.angle,
     };
+    let mut sense_reversed = false;
     let (traced_loops, regions) =
         match layout(&sampler, scope.edges, &carrier, face, orientation > 0.0) {
             Err(refusal) if refusal.misoriented => {
                 let laid = layout(&sampler, scope.edges, &carrier, face, orientation < 0.0)
                     .map_err(|_| refusal)?;
                 orientation = -orientation;
+                sense_reversed = true;
                 laid
             }
             laid => laid?,
@@ -393,6 +300,7 @@ pub(crate) fn tessellate_within(
         coedges,
         deviation,
         refinement_exhausted,
+        sense_reversed,
     ))
 }
 
@@ -557,6 +465,7 @@ fn finish(
     coedges: Vec<CoedgeTrace>,
     deviation: f64,
     refinement_exhausted: bool,
+    sense_reversed: bool,
 ) -> FaceMesh {
     let smallest = DEGENERATE_AREA_RATIO * carrier.size * carrier.size;
     let mut triangles = Vec::new();
@@ -580,12 +489,14 @@ fn finish(
         }
         triangles.push(triangle);
     }
+    let mut fallback_normals = false;
     let normals = mesh
         .normals
         .iter()
         .zip(&accumulated)
         .map(|(surface, sum)| {
-            let fallback = unit(*sum).unwrap_or(Vector3::new(0.0, 0.0, 1.0));
+            let averaged = unit(*sum);
+            let fallback = averaged.unwrap_or(Vector3::new(0.0, 0.0, 1.0));
             match *surface {
                 Some(normal) => {
                     let oriented = scaled(normal, orientation);
@@ -595,7 +506,12 @@ fn finish(
                         oriented
                     }
                 }
-                None => fallback,
+                None => {
+                    if averaged.is_none() {
+                        fallback_normals = true;
+                    }
+                    fallback
+                }
             }
         })
         .collect();
@@ -606,6 +522,8 @@ fn finish(
         coedges,
         deviation,
         refinement_exhausted,
+        fallback_normals,
+        sense_reversed,
     }
 }
 

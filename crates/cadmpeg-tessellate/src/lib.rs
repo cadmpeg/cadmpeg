@@ -33,7 +33,7 @@ mod refusal;
 mod surface;
 mod triangulate;
 
-pub use face::{BoundaryTrace, CoedgeTrace, FaceMesh};
+pub use face::{CoedgeTrace, FaceMesh};
 pub use pcurve::DerivedPcurve;
 pub use refusal::Refusal;
 pub use triangulate::polygon;
@@ -44,6 +44,15 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::CadIr;
+
+pub(crate) fn eval_in_slice<T, R>(
+    admission: EvaluationAdmission<'_, '_>,
+    work: &cadmpeg_core::decode::WorkBudget,
+    eval: impl FnOnce(EvaluationAdmission<'_, '_>) -> Result<T, cadmpeg_ir::eval::EvaluationFailure<R>>,
+) -> Result<Option<T>, Refusal> {
+    cadmpeg_ir::eval::finite_or_refusal(admission.within_work_slice(work, eval))
+        .map_err(Refusal::resource)
+}
 
 /// Accuracy and size limits of a tessellation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,25 +148,6 @@ impl<'ir> Tessellator<'ir> {
     /// samples this call uses is taken from there.
     pub fn faces(&mut self, faces: &[&FaceId]) -> Vec<Result<FaceMesh, Refusal>> {
         self.faces_deriving(faces, |_| true)
-    }
-
-    /// The boundary of each of `faces`, in order, as curves in the parameters
-    /// of its surface: one list for each loop. No face is meshed.
-    pub fn boundaries(
-        &mut self,
-        faces: &[&FaceId],
-    ) -> Vec<Result<Vec<Vec<BoundaryTrace>>, Refusal>> {
-        let mut batch = self.batch();
-        batch.sample_edges(faces);
-        let scope = batch.scope();
-        let early = faces.iter().map(|_| None).collect();
-        ahead::take_or_run(
-            batch.schedule,
-            batch.admission,
-            faces,
-            early,
-            |admission, face| face::boundary(face::Scope { admission, ..scope }, face),
-        )
     }
 
     /// [`Self::faces`], with the pcurves of a face for which `derives`

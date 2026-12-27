@@ -720,3 +720,192 @@ fn a_digest_scope_keeps_the_key_of_a_surface_and_restores_the_outer_scope() {
     }
     assert_eq!(digests(), None);
 }
+
+#[test]
+fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+        SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
+    use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+    use crate::xt::emitted::project::site::clear_off_contract_support_pcurves_with_solves;
+
+    let torus_surface = |parameter_frame_reversed: bool| {
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::OrthonormalFrame3::new(
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+            cadmpeg_ir::scalar::PositiveLength::new(10.0).unwrap(),
+            cadmpeg_ir::scalar::NonZeroLength::from(
+                cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
+            ),
+            parameter_frame_reversed,
+        ))
+    };
+    let torus_endpoint_ir = |parameter_frame_reversed: bool| {
+        let mut ir = CadIr::empty();
+        let surface_id = SurfaceId::mint("test:torus:surface#1").unwrap();
+        let curve_id = CurveId::mint("test:torus:curve#1").unwrap();
+        let proc_id = ProceduralCurveId::mint("test:torus:proc#1").unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(torus_surface(parameter_frame_reversed)),
+        ));
+        // Circle of radius 12 matches the positive torus at v=0 (major 10 + minor 2 = 12),
+        // and misses the reversed-frame torus at v=0 (which evaluates to (u+pi, pi-v), radius 8).
+        let circle = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            12.0,
+        )
+        .unwrap();
+        ir.geometry.curves.push(Curve {
+            parameter_range: Some(
+                cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 0.5]).unwrap(),
+            ),
+            ..Curve::new(
+                curve_id,
+                CurveGeometry::Procedural {
+                    construction: proc_id.clone(),
+                    cache: Some(SolvedCurveGeometry::Circle(circle)),
+                },
+            )
+        });
+        let pcurve = SupportPcurve {
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+            ),
+            parameter_range: None,
+        };
+        let context = IntcurveSupportContext::try_new(
+            [
+                IntcurveSupportSide {
+                    surface: Some(surface_id),
+                    pcurve: Some(pcurve),
+                    ..IntcurveSupportSide::new()
+                },
+                IntcurveSupportSide::new(),
+            ],
+            [0.0, 0.5],
+            [Vec::new(), Vec::new(), Vec::new()],
+        )
+        .unwrap();
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            proc_id,
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: None,
+            },
+        ));
+        ir
+    };
+    let endpoint_key = |ir: &CadIr, solves: &ReplaySolves| {
+        let index = ModelIndex::build(ir);
+        let proc_curve = &ir.geometry.procedural_curves[0];
+        let owner = index
+            .curves(ir.geometry.curves[0].id.as_str(), StandardIndex)
+            .unwrap();
+        let ProceduralCurveDefinition::Intersection { context, .. } = proc_curve.definition()
+        else {
+            panic!("expected intersection curve");
+        };
+        SupportEndpointKey::from_inputs(solves, &index, owner, context, None).unwrap()
+    };
+
+    let pos_geom = torus_surface(false);
+    let neg_geom = torus_surface(true);
+    let mut pos_key = CompactInputKey::default();
+    let mut neg_key = CompactInputKey::default();
+    pos_key.surface(&pos_geom).unwrap();
+    neg_key.surface(&neg_geom).unwrap();
+    assert_ne!(
+        pos_key, neg_key,
+        "KeySink::surface must distinguish positive and reversed-frame tori"
+    );
+
+    let baseline = Arc::new(StateBaseline::for_test(&[(10, 0), (20, 1)]));
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    let pos_ir = torus_endpoint_ir(false);
+    let neg_ir = torus_endpoint_ir(true);
+
+    // Cold diagnostic control: real geometry answers differ.
+    let mut pos_cold = pos_ir.clone();
+    let mut neg_cold = neg_ir.clone();
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(&ctx, &mut pos_cold, None).unwrap(),
+        0
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(&ctx, &mut neg_cold, None).unwrap(),
+        1
+    );
+
+    // Stamps and endpoint keys must not collide.
+    let probe = ReplaySolves::default();
+    assert_ne!(
+        probe.support_surface_stamp(&SurfaceGeometry::Solved(pos_geom)),
+        probe.support_surface_stamp(&SurfaceGeometry::Solved(neg_geom))
+    );
+    assert_ne!(endpoint_key(&pos_ir, &probe), endpoint_key(&neg_ir, &probe));
+
+    // Order A: warming positive must not suppress clearing negative.
+    let solves_pos_first = ReplaySolves::default();
+    let mut a1 = pos_ir.clone();
+    let mut a2 = neg_ir.clone();
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut a1,
+            Some(&solves_pos_first.at_mark(&baseline, 10)),
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut a2,
+            Some(&solves_pos_first.at_mark(&baseline, 20)),
+        )
+        .unwrap(),
+        1
+    );
+
+    // Order B: warming negative must not clear positive.
+    let solves_neg_first = ReplaySolves::default();
+    let mut b1 = neg_ir;
+    let mut b2 = pos_ir;
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut b1,
+            Some(&solves_neg_first.at_mark(&baseline, 10)),
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut b2,
+            Some(&solves_neg_first.at_mark(&baseline, 20)),
+        )
+        .unwrap(),
+        0
+    );
+}

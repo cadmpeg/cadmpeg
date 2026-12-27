@@ -25,8 +25,7 @@ pub(super) fn decode(
     let Some(rows) = frame(stream, scope, owner.body_count) else {
         return Ok(None);
     };
-    let typed =
-        owner.paired && !owner.pastes && typed_body_run_entry(rows.window(), &mut 0).is_some();
+    let typed = owner.paired && typed_body_run_entry(rows.window(), &mut 0).is_some();
     let width = if typed {
         typed_row::LEN
     } else {

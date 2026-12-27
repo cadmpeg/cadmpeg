@@ -11,16 +11,16 @@ use super::face_boundaries::{
     face_operand_support_candidates,
 };
 use super::face_resolution::{
-    effective_faces, grouped_reference_face_candidate, plane_turns,
-    resolve_bounded_face_recipe_target, resolve_direct_face_recipe_clauses,
-    resolve_draft_face_by_surface_transition, resolve_pattern_face_by_surface_radius,
-    resolve_split_tool_face, resolve_thread_face_by_transition,
-    select_legacy_extrude_face_candidate, LegacyFaceResolution,
+    grouped_reference_face_candidate, plane_turns, resolve_bounded_face_recipe_target,
+    resolve_direct_face_recipe_clauses, resolve_draft_face_by_surface_transition,
+    resolve_pattern_face_by_surface_radius, resolve_split_tool_face,
+    resolve_thread_face_by_transition, select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
+use crate::design::face_resolve::effective_faces;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::StateLookup;
@@ -139,7 +139,7 @@ fn earlier_features_loss(operand: &str, face: i64) -> cadmpeg_ir::report::loss::
 }
 
 /// Select `face`, the one that the first prefix operand of the recipe names.
-fn select_own_face(
+pub(super) fn select_own_face(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     face: i64,
     withdrawals: &mut super::fallback_face::Withdrawals,
@@ -519,27 +519,75 @@ fn is_mirror_plane(
         })
 }
 
+enum RepeatedNames {
+    Dropped(Vec<i64>),
+    NoFace,
+    Exhausted,
+}
+
 /// Keep the selected faces of a simple recipe that repeat every stored name of
-/// it in full, where one of them does.
+/// it in full, where one of them does. Returns the faces that it drops.
 fn keep_repeated_names(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &AsmHistoricalTopology,
     withdrawals: &mut super::fallback_face::Withdrawals,
-) {
+) -> RepeatedNames {
     let work =
         cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
     match super::face_recipe::own_name::repeated_names(operand, topology, &work) {
-        Ok(faces) if faces.is_empty() => {}
-        Ok(faces) => operand
-            .resolved_face_slots
-            .retain(|slot| faces.contains(slot)),
-        Err(cadmpeg_core::decode::BudgetExhausted) => withdrawals.losses.push(
-            crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that it selects; it keeps every face.",
-                operand.id
-            )),
-        ),
+        Ok(faces) if faces.is_empty() => RepeatedNames::NoFace,
+        Ok(faces) => {
+            let (kept, dropped) = operand
+                .resolved_face_slots
+                .iter()
+                .copied()
+                .partition(|slot| faces.contains(slot));
+            operand.resolved_face_slots = kept;
+            RepeatedNames::Dropped(dropped)
+        }
+        Err(cadmpeg_core::decode::BudgetExhausted) => {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                    "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that it selects; it keeps every face.",
+                    operand.id
+                )),
+            );
+            RepeatedNames::Exhausted
+        }
     }
+}
+
+/// The loss of a `Split` tool whose faces the names of its recipe decide, or
+/// leave open. An exhausted comparison has its own loss.
+fn split_tool_names_note(
+    operand: &str,
+    kept: &[i64],
+    names: &RepeatedNames,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let named = |faces: &[i64]| {
+        let slots = faces.iter().map(i64::to_string).collect::<Vec<_>>();
+        slots
+            .iter()
+            .map(String::as_str)
+            .collect::<crate::loss::named_records::NamedRecords>()
+    };
+    let selection = match names {
+        RepeatedNames::Dropped(dropped) if !dropped.is_empty() => format!(
+            "the preceding faces that repeat every name of the first prefix operand of its recipe: {}. It drops the other faces with the own Design reference of the recipe: {}",
+            named(kept),
+            named(dropped)
+        ),
+        RepeatedNames::NoFace if kept.len() > 1 => format!(
+            "every preceding face with the own Design reference of its recipe, because none of them repeats every name of the first prefix operand: {}",
+            named(kept)
+        ),
+        _ => return None,
+    };
+    Some(
+        crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+            "Face operand {operand} selects as the tool of its Split {selection}."
+        )),
+    )
 }
 
 fn own_name_face(
@@ -555,6 +603,55 @@ fn own_name_face(
         index.resolve_own_name(operand, topology, &work),
         withdrawals,
     )
+}
+
+/// The face that the names of the first prefix operand of `operand` give: its
+/// own face, or where its nodes give none, the one that repeats every name.
+fn face_of_own_names(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<i64> {
+    own_name_face(operand, topology, index, withdrawals).or_else(|| {
+        let work =
+            cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+        let named = super::face_recipe::own_name::faces_with_every_name(operand, topology, &work)
+            .map(|faces| {
+                let mut faces = faces.into_iter();
+                faces.next().filter(|_| faces.next().is_none())
+            });
+        own_name_within_work(operand, named, withdrawals)
+    })
+}
+
+/// Whether the names of a recipe replace the faces that the candidate rules
+/// select for an operation of this kind. The other operations have a rule of
+/// their own for the names or for the faces that they change.
+fn names_replace_candidates(
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    is_extrude_profile: bool,
+) -> bool {
+    use crate::design::DesignFeatureFamily as Family;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
+    match crate::design::design_feature_family(kind) {
+        Some(Family::Extrude) => is_extrude_profile,
+        Some(
+            Family::Fillet
+            | Family::Chamfer
+            | Family::Split
+            | Family::SilhouetteSplit
+            | Family::Hole
+            | Family::Thread,
+        ) => false,
+        _ => {
+            !super::face_recipe::operation_binds(kind)
+                && !matches!(
+                    kind,
+                    Kind::DeleteFace | Kind::SurfaceDeleteFace | Kind::SplitFace
+                )
+        }
+    }
 }
 
 /// The face of `named`, or none under a loss where its search exhausted its
@@ -1903,6 +2000,13 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             );
         } else if is_mirror_plane(operand, scope) {
             keep_repeated_names(operand, topology, withdrawals);
+        } else if feature_family == Some(crate::design::DesignFeatureFamily::Split) {
+            let names = keep_repeated_names(operand, topology, withdrawals);
+            withdrawals.losses.extend(split_tool_names_note(
+                &operand.id,
+                &operand.resolved_face_slots,
+                &names,
+            ));
         }
         return Ok(());
     }
@@ -2081,12 +2185,39 @@ let mut groups=matching_groups();
     if is_treated_face && recipe_face.is_none() && own_face.is_none() {
         super::fallback_face::withdraw_neighbor_faces(operand, &changed_faces, withdrawals);
     }
+    if recipe_face.is_none()
+        && own_face.is_none()
+        && operand.recipe_kind
+            == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
+        && grouped_reference_face_candidates.is_none()
+        && operand.alternate_selector_candidate_faces.is_empty()
+        && operand.resolved_face_slots == fallback_slots
+        && names_replace_candidates(
+            &scope.kind(),
+            is_profile_operand(operand, scope, operand_groups),
+        )
+        && super::face_recipe::own_name::contradicts_resolved_faces(operand, topology)
+    {
+        // The plane of a drafted face turns, and no named face does.
+        let named = if feature_family == Some(crate::design::DesignFeatureFamily::Draft) {
+            None
+        } else {
+            let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+            face_of_own_names(operand, topology, recipe_index, withdrawals)
+        };
+        super::fallback_face::replace_contradicted_faces(operand, named, withdrawals);
+    }
     if operand.resolved_face_slots.is_empty()
         && scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
     {
         if let Some(result) = history.topology(state) {
-            if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, &result)
-            {
+            let withdrawn = withdrawals.faces.get(&operand.id);
+            if let Some(face) = resolve_draft_face_by_surface_transition(
+                operand,
+                topology,
+                &result,
+                withdrawn.map_or(&[], Vec::as_slice),
+            ) {
                 operand.resolved_face_slots = vec![face];
             }
         }

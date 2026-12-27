@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact surface extend, offset, boundary and stitch operation scopes.
 
-use super::shared_frames::{marked_reference_run, zeros_in, MARKED_REFERENCE_LEN};
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::reference_run;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::zero_run_end;
 use crate::design::decode::operands::construction_groups::parse_construction_operand_group;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -18,7 +23,6 @@ use crate::layout::compact_flag_record as flag_record;
 use crate::layout::surface_boundary_group_tail_87 as tail_87;
 use crate::layout::surface_boundary_group_tail_88 as tail_88;
 use crate::layout::surface_extend_scope_prologue as extend;
-use crate::layout::surface_extend_short_prologue as short_extend;
 use crate::layout::surface_untrim_prologue as untrim;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -113,30 +117,11 @@ fn surface_extend_method(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let frame_end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
     let bytes = bytes.get(..frame_end)?;
-    let at = |offset: usize| start.checked_add(offset);
-    let all_zero = |from: Option<usize>, to: Option<usize>| {
-        from.zip(to)
-            .is_some_and(|(from, to)| zeros_in(bytes, from..to))
-    };
-    let names_distance = |offset: Option<usize>| {
-        offset.and_then(|offset| marked_record_reference(bytes, offset))
-            == Some(distance_record_index)
-    };
-    let method = if all_zero(at(extend::ZERO_RUN_9), at(extend::PROLOGUE_MARKER))
-        && at(extend::PROLOGUE_MARKER).and_then(|marker| bytes.get(marker)) == Some(&1)
-        && all_zero(at(extend::ZERO_RUN_8), at(extend::EXTENSION_METHOD))
-        && names_distance(at(extend::DISTANCE_REFERENCE))
-    {
-        at(extend::EXTENSION_METHOD)?
-    } else if all_zero(
-        at(short_extend::ZERO_RUN_14),
-        at(short_extend::EXTENSION_METHOD),
-    ) && names_distance(at(short_extend::DISTANCE_REFERENCE))
-    {
-        at(short_extend::EXTENSION_METHOD)?
-    } else {
+    let method = zero_run_end(bytes, empty_prologue_end(bytes, start)?, U32_LEN)?;
+    let distance = method.checked_add(extend::DISTANCE_REFERENCE - extend::EXTENSION_METHOD)?;
+    if marked_record_reference(bytes, distance)? != distance_record_index {
         return None;
-    };
+    }
     Some((View::u32_le_at(bytes, method)?, u64_from_index(method)))
 }
 
@@ -209,7 +194,7 @@ pub(super) fn exact_surface_untrim_operation(
             "SurfaceUntrim {} reads the uniquely closed unpadded reference runs as the same loop-removal frame (DR-600).", scope.id
         )));
     }
-    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at)? else {
+    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at) else {
         return Ok(None);
     };
     if identity.as_str() != "00000000-0000-0000-0000-000000000000" {
@@ -243,7 +228,7 @@ fn surface_untrim_frame<'a>(
         return None;
     }
     let mut view = View::over_retained(bytes.get(count_at..)?);
-    let groups = marked_reference_run(&mut view)?;
+    let groups = reference_run(&mut view, false)?;
     let mut cursor = count_at.checked_add(view.position())?;
     let extension_record_index = marked_record_reference(bytes, cursor)?;
     cursor = cursor.checked_add(MARKED_REFERENCE_LEN)?;
@@ -741,14 +726,11 @@ fn exact_surface_boundary_group(
         && class_tag.len() == 3
         && class_tag.bytes().all(|byte| byte.is_ascii_digit())
         && bytes.get(start + 11..start + 21)? == [0; 10]
-        && View::u32_le_at(bytes, start + 21)?
-            == u32::try_from(member_record_indices.len()).ok()?
-        && member_record_indices
+        && located_references_at(bytes, start + 21, false)?
+            .0
             .iter()
-            .enumerate()
-            .all(|(position, record_index)| {
-                marked_record_reference(bytes, start + 25 + position * 11) == Some(*record_index)
-            })
+            .map(|member| &member.value)
+            .eq(member_record_indices)
         && bytes.get(tail + layout.absent_optional_references..tail + layout.trailing_count)?
             == [0; 2]
         && View::u32_le_at(bytes, tail + layout.trailing_count)? == 1
