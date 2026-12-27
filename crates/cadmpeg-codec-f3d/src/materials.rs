@@ -1011,16 +1011,22 @@ pub(crate) fn bind_with_body_bindings(
     face_assignments.extend(assumed_faces);
     let mut index = AppearanceIndex::new(&appearances);
     let mut shared_presets = NamedRecords::default();
+    let mut undecoded = BTreeSet::new();
+    let mut placeholders = BTreeSet::new();
     for assignment in assignments {
         let by_token = index.token(&appearances, &assignment.visual_guid);
         if !matches!(by_token, Selection::Absent) {
             continue;
         }
+        let id = cadmpeg_f3d_native::ids::appearance_id(assignment.visual_guid.identity_key());
         match index.assignment(&appearances, assignment) {
             Selection::One(_) | Selection::Assumed(_) => continue,
             Selection::Several => shared_presets.push(&assignment.visual_guid),
-            Selection::Absent => {}
+            Selection::Absent => {
+                undecoded.insert(id.clone());
+            }
         }
+        placeholders.insert(id.clone());
         appearances.push(Appearance {
             name: (assignment
                 .visual_preset
@@ -1034,9 +1040,7 @@ pub(crate) fn bind_with_body_bindings(
                 .as_ref()
                 .map(|field| field.value.as_str()))
             .map(std::borrow::ToOwned::to_owned),
-            ..Appearance::new(cadmpeg_f3d_native::ids::appearance_id(
-                assignment.visual_guid.identity_key(),
-            ))
+            ..Appearance::new(id)
         });
         let position = appearances.len() - 1;
         index.insert(position, &appearances[position]);
@@ -1094,6 +1098,30 @@ pub(crate) fn bind_with_body_bindings(
     }
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
+    let snapshot_bodies = body_bindings
+        .iter()
+        .filter(|binding| binding.of_snapshot_map())
+        .filter_map(|binding| binding.body.as_ref())
+        .collect::<BTreeSet<_>>();
+    let mut snapshot_owners = NamedRecords::default();
+    for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
+        for &entity in &stream.body_appearances.records {
+            if appearance_body(stream, body_map, &body_index, entity)?
+                .is_some_and(|body| snapshot_bodies.contains(&body))
+            {
+                snapshot_owners.push(&format!(
+                    "{} entity {entity}",
+                    cadmpeg_f3d_native::ids::native_scope(&stream.stream)
+                ));
+            }
+        }
+    }
+    if !snapshot_owners.is_empty() {
+        losses.push(F3dLossCode::SnapshotBodyMapOwnerAssumed.note_records(
+            &snapshot_owners,
+            "body-presentation record(s) give the appearance, physical material, face appearances, display name, display flag, and opacity that they state to the body of the snapshot body-map pair with their entity suffix; that the pair names their body is assumed (DR-4351).",
+        ));
+    }
     if !shared_presets.is_empty() {
         losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
             &shared_presets,
@@ -1260,6 +1288,8 @@ pub(crate) fn bind_with_body_bindings(
     let mut versions = NamedRecords::default();
     let mut owners = NamedRecords::default();
     let mut assumed_tokens = NamedRecords::default();
+    let mut unread_assignments = NamedRecords::default();
+    let mut shown_bodies = BTreeSet::new();
     stored_appearances.retain(|body| !selections.several.contains(body));
     for binding in &bindings {
         if let AppearanceTarget::Body(body) = &binding.target.entity {
@@ -1274,7 +1304,20 @@ pub(crate) fn bind_with_body_bindings(
                     bodies.push(body.as_str());
                 }
             }
+            if !placeholders.contains(&binding.appearance) {
+                shown_bodies.insert(body);
+            } else if undecoded.contains(&binding.appearance) && snapshot_bodies.contains(body) {
+                unread_assignments.push(body.as_str());
+            }
         }
+    }
+    occurrence_appearances
+        .yield_undecoded(|body| snapshot_bodies.contains(body) && !shown_bodies.contains(body));
+    if !unread_assignments.is_empty() {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
+            &unread_assignments,
+            "body or bodies of a snapshot body map have a material assignment whose visual token and preset no decoded appearance has; each states the identifiers of the record and no colour, unless it takes the appearance of an occurrence.",
+        ));
     }
     if !assumed_tokens.is_empty() {
         losses.push(F3dLossCode::VisualTokenAssumed.note_records(
@@ -1812,6 +1855,8 @@ fn is_lowercase_guid(value: &str) -> bool {
 
 #[derive(Default)]
 struct BodyAppearances {
+    /// The entity suffix of each body-presentation record.
+    records: BTreeSet<u64>,
     set: Vec<(u64, DesignVisualToken)>,
     material: Vec<(u64, DesignVisualToken)>,
     stored: Vec<u64>,
@@ -1839,7 +1884,10 @@ fn collect_body_appearances(
     metadata: &crate::metastream::MetaStream,
 ) -> Result<BodyAppearances, CodecError> {
     let bodies = body_presentation_versions(metadata);
-    let mut out = BodyAppearances::default();
+    let mut out = BodyAppearances {
+        records: bodies.keys().copied().collect(),
+        ..BodyAppearances::default()
+    };
     if bodies.is_empty() {
         return Ok(out);
     }

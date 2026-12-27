@@ -11,6 +11,7 @@ mod extrude;
 mod flex;
 mod hole;
 mod offset_witness;
+pub(super) mod outside;
 mod pattern;
 mod picks;
 pub(super) mod revolve;

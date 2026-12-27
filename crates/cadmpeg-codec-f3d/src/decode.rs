@@ -1777,6 +1777,7 @@ struct F3dDecodeSession<'a> {
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     superseded_poses: std::collections::BTreeSet<String>,
     insertion_frames: InsertionFrames,
+    removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
@@ -1915,6 +1916,8 @@ impl<'a> F3dDecodeSession<'a> {
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
+                removed_occurrences:
+                    crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -1991,6 +1994,8 @@ impl<'a> F3dDecodeSession<'a> {
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
+                removed_occurrences:
+                    crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -2672,6 +2677,7 @@ impl<'a> F3dDecodeSession<'a> {
                     prereqs.feature_timelines().unwrap_or_default(),
                 )?,
                 &local_components,
+                &mut self.removed_occurrences,
             ));
         self.report.losses.extend(local.losses);
         if matches!(finalize_path, FinalizePath::Geometry(_)) {
@@ -3057,7 +3063,11 @@ impl<'a> F3dDecodeSession<'a> {
                 sketches: self.sketches,
                 tail_nodes: self.tail_nodes,
                 joints: self.joints,
-                records: self.native.into(),
+                records: {
+                    let mut records = crate::design_v11::records::Records::from(self.native);
+                    records.removed_occurrences = self.removed_occurrences;
+                    records
+                },
                 native_compact: self.native_compact,
             },
             &mut admitted_entities,
@@ -3276,6 +3286,17 @@ fn standalone(
         &std::collections::BTreeMap::new(),
     )?;
     decoded.body.losses.extend(owned.losses);
+    let removed = std::mem::take(&mut decoded.records.removed_occurrences);
+    decoded
+        .records
+        .removed_occurrences
+        .extend_mapped(&removed, |id| {
+            owned
+                .renamed
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.to_owned())
+        })?;
     let root_identity = crate::tree::state_root_definition(ctx, token, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
     crate::design::decode::units::state_document_units(
@@ -4696,6 +4717,8 @@ fn decode_result(
     ir.finalize();
     let mut joints = retained.joints;
     joints.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut records = retained.records;
+    records.drop_named_beside_unread(container::possible_history_entries(scan));
     Ok(AuthoredDecoded {
         untyped: retained.untyped,
         scene_sources: crate::scene::Sources::new(),
@@ -4711,7 +4734,7 @@ fn decode_result(
         insertion_frames: retained.insertion_frames,
         sketches: retained.sketches,
         tail_nodes: retained.tail_nodes,
-        records: retained.records,
+        records,
         joints,
     })
 }

@@ -874,9 +874,7 @@ pub(crate) fn body_bindings(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyBinding>, CodecError> {
-    let carriers = body_map_carriers(bytes, meta, &mut Vec::new())?;
-    Ok(carriers
-        .maps
+    Ok(selected_body_map_records(bytes, meta)?
         .into_iter()
         .flat_map(|record| record.bindings)
         .collect())
