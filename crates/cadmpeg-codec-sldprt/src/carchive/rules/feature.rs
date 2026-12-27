@@ -4625,8 +4625,8 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
         r.skip(4);
         let pid = r.u32()?;
         let object = r.ptr(None)?;
-        if let Some(z) = (0..=PMARK_GROUP_REACH).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z)) {
-            r.skip(z);
+        if let Some(next) = object_after_zeros(r, r.p, PMARK_GROUP_REACH) {
+            r.p = next;
             return Ok(V::List(vec![
                 V::from("range"),
                 V::from(big_x),

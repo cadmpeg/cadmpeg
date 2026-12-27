@@ -5,7 +5,8 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
-    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or,
+    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, object_after_zeros,
+    ver_or,
 };
 use super::frame::{frame, frame_end};
 use crate::framed_string::MARKER as STRING_MARKER;
@@ -252,11 +253,8 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         let values = f64s(r, FAV_VALUES)?;
         r.p = name_at;
         s.push(V::from(r.cstring()?));
-        let Some(z) = (0..=FAV_TAIL_SHORTEST * 2).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z))
-        else {
-            return Err(bad(format!("favourite handle values tail at +{}", r.p)));
-        };
-        r.skip(z);
+        r.p = object_after_zeros(r, r.p, FAV_TAIL_SHORTEST * 2)
+            .ok_or_else(|| bad(format!("favourite handle values tail at +{}", r.p)))?;
         s.push(V::List(values));
         return Ok(list(s));
     }
@@ -340,14 +338,10 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     if fl & 0x80 != 0 {
-        let lead = if r.eq(r.p + FAV_STRING_LEAD, &STRING_MARKER) {
-            FAV_STRING_LEAD
-        } else {
-            (FAV_STRING_LEAD..FAV_STRING_REACH)
-                .find(|&n| r.zeros(r.p, n) && r.eq(r.p + n, &STRING_MARKER))
-                .unwrap_or(FAV_STRING_LEAD)
-        };
-        r.skip(lead);
+        let shortest = r.p + FAV_STRING_LEAD;
+        r.p = r
+            .string_after_zeros(r.p, FAV_STRING_REACH - 1)
+            .map_or(shortest, |string| string.max(shortest));
         s.push(V::from(r.cstring()?));
         let mut l = if ver_or(r, 0) >= 16000 || r.ver.is_none() {
             18
@@ -448,12 +442,10 @@ fn short_favhandle(r: &mut Reader<'_>) -> Res<Option<V>> {
     };
     // Zero bytes up to the next object, or none before the owner's block
     // tail.
-    let z = (0..=FAV_SHORT_TAIL)
-        .find(|&z| r.zeros(from, z) && objat(r, from + z))
-        .unwrap_or(0);
+    let end = object_after_zeros(r, from, FAV_SHORT_TAIL).unwrap_or(from);
     r.p = flag_at;
     let values = frame(r, "favourite handle frame")?;
-    r.p = from + z;
+    r.p = end;
     Ok(Some(V::map([("frame", V::List(values))])))
 }
 

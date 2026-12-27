@@ -407,12 +407,9 @@ pub(crate) fn unit_list_tail(r: &mut Reader<'_>) -> Res<()> {
         r.p = end;
         return Ok(());
     }
-    let Some(z) =
-        (0..SK_DIM_UNIT_TAIL_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &STRING_MARKER))
-    else {
-        return Err(bad(format!("dimension handle unit tail at +{}", r.p)));
-    };
-    r.skip(z);
+    r.p = r
+        .string_after_zeros(r.p, SK_DIM_UNIT_TAIL_REACH - 1)
+        .ok_or_else(|| bad(format!("dimension handle unit tail at +{}", r.p)))?;
     Ok(())
 }
 
