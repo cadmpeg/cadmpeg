@@ -4067,6 +4067,7 @@ fn helix_differential(
     })
 }
 
+#[cfg(test)]
 fn model_curve_differential_by_id(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
