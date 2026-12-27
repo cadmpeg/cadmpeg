@@ -155,22 +155,10 @@ fn stored(origin: StoredOrigin) -> FeatureOperation {
 }
 
 fn feature(record: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: FeatureId::mint(format!("f3d:model:feature#{record}")).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    Feature::new(
+        FeatureId::mint(format!("f3d:model:feature#{record}")).unwrap(),
+        FeatureDefinition::new(operation),
+    )
 }
 
 fn native() -> FeatureOperation {

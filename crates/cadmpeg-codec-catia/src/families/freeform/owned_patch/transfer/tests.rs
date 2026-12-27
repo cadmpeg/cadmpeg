@@ -149,14 +149,13 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
             definition.as_ref().as_ref().clone(),
             None,
         ));
-    source.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("catia:test:surface#0").expect("fixture surface ID"),
-        geometry: SurfaceGeometry::Procedural {
+    source.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint("catia:test:surface#0").expect("fixture surface ID"),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
 
     let corners = [[u[0], 0.0], [u[1], 0.0], [u[1], radius], [u[0], radius]];
     let boundary = Boundary {

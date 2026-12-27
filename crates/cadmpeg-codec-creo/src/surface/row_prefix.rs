@@ -157,8 +157,10 @@ pub(super) fn packed_id_ending_at(
         .map(|(value, _)| (value, start))
 }
 
-pub(super) fn packed_id_anchored(payload: &[u8], offset: usize, frame_starts: &[usize]) -> bool {
-    frame_starts.contains(&offset)
+/// Whether an identifier starts where a row can: at the start of its frame, or
+/// after a compound close.
+pub(super) fn id_anchored(payload: &[u8], offset: usize, frame_start: Option<usize>) -> bool {
+    frame_start == Some(offset)
         || offset.checked_sub(1).and_then(|before| payload.get(before)) == Some(&ROW_CLOSE)
 }
 

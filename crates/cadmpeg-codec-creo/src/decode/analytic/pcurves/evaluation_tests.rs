@@ -71,15 +71,12 @@ fn upper_semicircle_range(chart_points: &[[f64; 2]]) -> [f64; 2] {
             plane.clone(),
         )
     });
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.curves
-        .two_chart_pcurves
-        .push(crate::curve::TwoChartPcurveSamples {
-            curve_id: 7,
-            faces: [10, 11],
-            samples: chart_points.iter().map(|&point| [point; 2]).collect(),
-            offset: 0,
-        });
+    let record = crate::curve::TwoChartPcurveSamples {
+        curve_id: 7,
+        faces: [10, 11],
+        samples: chart_points.iter().map(|&point| [point; 2]).collect(),
+        offset: 0,
+    };
     let mut geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -93,9 +90,8 @@ fn upper_semicircle_range(chart_points: &[[f64; 2]]) -> [f64; 2] {
     crate::decode::with_service_context(|ctx| {
         super::sampled_pcurve_periodic_conic_parameter_range(
             ctx,
-            &scan,
+            &[&record],
             &mut geometry,
-            (7, [10, 11]),
             &surfaces,
             points,
             &SourceUnitCarriers::default(),

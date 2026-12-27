@@ -50,12 +50,10 @@ pub(crate) fn cgm_source_key(
     let object_id = cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("CATIA CGM source object id is blank")
     })?;
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+    Ok(SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
         object_id,
-        instance_path: Vec::new(),
-    })
+    ))
 }
 
 pub(crate) fn annotate(
@@ -1275,15 +1273,13 @@ mod route_tests {
     fn neutral_model_admissibility_canonicalizes_arena_order() {
         let mut ir = CadIr::empty();
         for key in [9_u32, 10] {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(format!("catia:test:curve#{key}")).expect("identity grammar"),
-                geometry: line_curve(
+            ir.geometry.curves.push(Curve::new(
+                CurveId::mint(format!("catia:test:curve#{key}")).expect("identity grammar"),
+                line_curve(
                     Point3::new(0.0, 0.0, f64::from(key)),
                     Vector3::new(1.0, 0.0, 0.0),
                 ),
-                source_object: None,
-            });
+            ));
         }
         let unsorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
@@ -1321,14 +1317,12 @@ mod route_tests {
         let record_id = UnknownId::mint("catia:test:unknown#0").expect("identity grammar");
         let mut ir = CadIr::empty();
         let curve_id = CurveId::mint("catia:test:curve#0").expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                 record: Some(record_id.clone()),
             }),
-            source_object: None,
-        });
+        ));
         ir.geometry
             .add_procedural_curve(
                 &curve_id,
@@ -1363,26 +1357,22 @@ mod route_tests {
         let mut ir = CadIr::empty();
         let curve_id =
             CurveId::mint("catia:test:curve#curve-0".to_string()).expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         let surface_id =
             SurfaceId::mint("catia:test:surface#surface-0".to_string()).expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
         let offset_id =
             SurfaceId::mint("catia:test:surface#surface-1".to_string()).expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: offset_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            offset_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
         assert_eq!(unresolved_carrier_counts(&ir), (1, 2));
 
         ir.geometry
@@ -1474,19 +1464,14 @@ mod route_tests {
         let chain = |terminal: SurfaceGeometry| {
             let mut ir = CadIr::empty();
             for index in 0..CHAIN {
-                ir.geometry.surfaces.push(Surface {
-                    id: surface_id(index),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                        record: None,
-                    }),
-                    source_object: None,
-                });
+                ir.geometry.surfaces.push(Surface::new(
+                    surface_id(index),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+                ));
             }
-            ir.geometry.surfaces.push(Surface {
-                id: surface_id(CHAIN),
-                geometry: terminal,
-                source_object: None,
-            });
+            ir.geometry
+                .surfaces
+                .push(Surface::new(surface_id(CHAIN), terminal));
             for index in 0..CHAIN {
                 let construction =
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
@@ -1602,12 +1587,10 @@ mod route_tests {
     fn payload_links_the_unknown_curve_carrier() {
         let mut ir = CadIr::empty();
         let id = CurveId::mint("catia:test:curve#link".to_string()).expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         let run = |_: &cadmpeg_core::decode::DecodeContext<'_>| {
             let mut payload = UnknownRecord::retained(
                 UnknownId::mint("catia:test:unknown#payload".to_string())

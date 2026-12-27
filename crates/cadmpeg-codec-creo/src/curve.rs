@@ -486,6 +486,39 @@ pub(crate) struct TwoChartPcurveSamples {
     pub(crate) offset: usize,
 }
 
+/// The stored two-chart sample records of each curve, in stored order.
+#[derive(Default)]
+pub(crate) struct ChartPaths<'a>(BTreeMap<u32, Vec<&'a TwoChartPcurveSamples>>);
+
+impl<'a> ChartPaths<'a> {
+    pub(crate) fn new(records: &'a [TwoChartPcurveSamples]) -> Self {
+        let mut paths = BTreeMap::<_, Vec<_>>::new();
+        for record in records {
+            paths.entry(record.curve_id).or_default().push(record);
+        }
+        Self(paths)
+    }
+
+    pub(crate) fn of(&self, curve_id: u32) -> &[&'a TwoChartPcurveSamples] {
+        self.0.get(&curve_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The records of a curve that hold more than its two ends.
+    pub(crate) fn interior(
+        &self,
+        curve_id: u32,
+    ) -> impl Iterator<Item = &'a TwoChartPcurveSamples> + '_ {
+        self.of(curve_id)
+            .iter()
+            .copied()
+            .filter(|record| record.samples.len() > 2)
+    }
+
+    pub(crate) fn curve_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0.keys().copied()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fc02ShortPcurveEndpoints {
     pub(crate) curve_id: u32,
@@ -6989,11 +7022,11 @@ fn named_curve_matrix_shape(
     (owner != 0 && kind == 8).then_some(())?;
     let points = unique_find_in(payload, b"\xe0\x02crv_pnt_arr\0", start, topology_label)?
         + b"\xe0\x02crv_pnt_arr\0".len();
-    (payload.get(points) == Some(&0xf9)).then_some(())?;
-    let (count, cursor) = generic_compact_at(payload, points + 1)?;
-    let (columns, cursor) = generic_compact_at(payload, cursor)?;
-    (count >= 2 && columns == 4).then_some(())?;
-    let matrix_end = scalar_matrix_end(payload.get(..topology_label)?, cursor, count)?;
+    let header = scalar::dimensioned_scalar_header(payload.get(points..)?)?;
+    let count = header.dimensions;
+    (count >= 2 && header.count == 4).then_some(())?;
+    let values_start = points + header.values_start;
+    let matrix_end = scalar_matrix_end(payload.get(..topology_label)?, values_start, count)?;
     (payload.get(matrix_end..matrix_end + b"\xe0\x01crv_hdr_geom_ptr[0]\0".len())
         == Some(b"\xe0\x01crv_hdr_geom_ptr[0]\0"))
     .then_some(())?;

@@ -238,9 +238,9 @@ pub(super) fn rectangular(
         run(stored, axis, record, direction, source)
     });
     let layout = PatternLayout::Linear(LinearLayout {
-        first: first?,
         seed_only: Some(Dimension::Literal(false)),
         second: Some(second?),
+        ..LinearLayout::new(first?)
     });
     let mut native_options = NativeOptions::new();
     let run = source.scope.component_pattern.as_ref();

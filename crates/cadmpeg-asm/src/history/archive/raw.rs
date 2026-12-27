@@ -22,9 +22,9 @@ use super::summary::{
     RecordKindTag, SparseChunk,
 };
 use crate::history::{
-    after_state_separator, delta_state_offsets, inserted_count_of_changes, read_delta_state,
-    snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView, EntityChange,
-    StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
+    after_state_separator, delta_state_offsets, dense_revision_slots, inserted_count_of_changes,
+    read_delta_state, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView,
+    EntityChange, StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
 };
 use crate::kernel_header::RefWidth;
 use crate::sab::{RecordScan, RecordScanner, RecordSink, ScanToken, Token};
@@ -1440,38 +1440,16 @@ type Resolved = (
     HashSet<SlotId, FastBuildHasher>,
 );
 
-/// Stage A: map every revision to its slot from `0..active` and the old
-/// references of all changes, refusing a revision two changes place. Stage
-/// B: resolve every non-negative reference, refusing one that names no
-/// placed revision. Both stages refuse exactly what `resolve_revisions`
-/// refuses.
+/// Stage A: map every revision to its slot with [`dense_revision_slots`].
+/// Stage B: resolve every non-negative reference, refusing one that names no
+/// placed revision.
 fn resolve(
     mut tables: Tables,
     active: usize,
     mut meta: Vec<RevisionMeta>,
     changes: &[EntityChange],
 ) -> Option<Resolved> {
-    let total = meta.len();
-    let mut rev_to_slot: Vec<Option<SlotId>> = Vec::with_capacity(total);
-    for index in 0..total {
-        rev_to_slot.push(if index < active {
-            SlotId::new(i64::try_from(index).ok()?)
-        } else {
-            None
-        });
-    }
-    for change in changes {
-        let Some(old) = change.old_ref() else {
-            continue;
-        };
-        let cell = rev_to_slot.get_mut(usize::try_from(old).ok()?)?;
-        if cell
-            .replace(SlotId::new(change.new_ref().unwrap_or(old))?)
-            .is_some()
-        {
-            return None;
-        }
-    }
+    let rev_to_slot = dense_revision_slots(active, &meta, changes)?;
     let map = |raw: i64| -> Option<SlotId> { *rev_to_slot.get(usize::try_from(raw).ok()?)? };
     let refs = tables
         .refs

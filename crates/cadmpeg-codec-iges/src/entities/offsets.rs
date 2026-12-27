@@ -233,10 +233,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(source_sequence) = record
-            .integer(1)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(source_sequence) = super::pointer(record, 1) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -732,10 +729,7 @@ pub(super) fn project(
                 )
             }
             3 => {
-                let Some(function_sequence) = record
-                    .integer(3)
-                    .and_then(|value| u32::try_from(value).ok())
-                else {
+                let Some(function_sequence) = super::pointer(record, 3) else {
                     super::push_geometry_loss(
                         &mut losses,
                         entry,
