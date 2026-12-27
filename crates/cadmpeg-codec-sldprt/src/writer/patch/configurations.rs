@@ -188,8 +188,8 @@ impl Patcher<'_> {
                     {
                         let configuration = &mut self.replayed.design.configurations[at];
                         let kept = ParameterOverride {
-                            expression: None,
                             value: old,
+                            ..ParameterOverride::new()
                         };
                         configuration
                             .overrides

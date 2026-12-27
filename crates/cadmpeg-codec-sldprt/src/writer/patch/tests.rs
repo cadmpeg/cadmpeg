@@ -901,10 +901,9 @@ fn a_configuration_that_keeps_its_number_under_a_new_formula_is_reported() {
     let mut ir = source.ir().clone();
     let own = &ir.design.configurations[1].overrides.parameters;
     assert!(own.contains_key(&owned_parameter(&ir, "Sketch1", "D1").id));
-    let used = ParameterRef {
-        target: RefTarget::Parameter(owned_parameter(&ir, "Sketch1", "D1").id.clone()),
-        through: None,
-    };
+    let used = ParameterRef::new(RefTarget::Parameter(
+        owned_parameter(&ir, "Sketch1", "D1").id.clone(),
+    ));
     let formula = Expression::Neutral(Neutral(Node::Reference(used)));
     let id = owned_parameter(&ir, "Sketch1", "D2").id.clone();
     let mut parameters = ir.design.parameters.iter_mut();
