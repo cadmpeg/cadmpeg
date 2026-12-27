@@ -97,7 +97,7 @@ fn positional_plane_cross_overflow_loses_that_plane() {
     push_support_plane(
         &mut scan,
         18,
-        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0].map(Some),
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0].map(Some),
     );
     let mut ir = CadIr::empty();
     let losses = transfer_surface_planes(&scan, &mut ir, &mut SourceUnitCarriers::default())
