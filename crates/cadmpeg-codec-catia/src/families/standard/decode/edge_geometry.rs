@@ -9,7 +9,7 @@ use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
 use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle_within};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, TorusSurface};
 use cadmpeg_ir::geometry::section::{
-    equal_cylinders, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
+    equal_cylinders, plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
     CylinderSectionLimits,
 };
 use cadmpeg_ir::index::ModelIndex;
@@ -80,54 +80,13 @@ pub(super) fn attach_free_vertices(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    if ir.geometry.vertices.is_empty() {
-        return Ok(());
-    }
-    let body_id = BodyId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "standard", "body"),
-        cadmpeg_ir::identity_key!("unbound-points"),
-    );
-    let region_id = RegionId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "standard", "region"),
-        cadmpeg_ir::identity_key!("unbound-points"),
-    );
-    let shell_id = ShellId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "standard", "shell"),
-        cadmpeg_ir::identity_key!("unbound-points"),
-    );
-    for key in [
-        cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
-        cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
-        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
-    ] {
-        annotate(
-            annotations,
-            &key,
-            "MainDataStream+SurfacicReps",
-            None,
-            "unbound_point_owner",
-            Exactness::Inferred,
-        )?;
-    }
-    let free_vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| vertex.id.clone())
-        .collect();
-    for _ in 0..3 {
-        admission.charge()?;
-    }
-    ir.geometry.push_wire_body(
-        WireBodyIds {
-            body: body_id,
-            region: region_id,
-            shell: shell_id,
-        },
-        Vec::new(),
-        free_vertices,
-    );
-    Ok(())
+    crate::families::attach_unbound_point_owner(
+        ir,
+        annotations,
+        admission,
+        "standard",
+        "MainDataStream+SurfacicReps",
+    )
 }
 
 pub(super) fn unresolved_conic_branches(ir: &CadIr) -> u64 {
@@ -588,14 +547,14 @@ fn support_section(
                     let normal = *normal.as_raw();
                     let major = *major_direction.as_raw();
                     let minor = normal.cross(major);
-                    let on_ellipse = |point: Point3| {
-                        let offset = point.vector_from(center);
-                        let along = offset.dot(major) / major_radius;
-                        let across = offset.dot(minor) / radius;
-                        let equation = along * along + across * across;
-                        (equation - 1.0).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE
-                    };
-                    if !on_ellipse(start) || !on_ellipse(end) {
+                    if !endpoints_on_ellipse(
+                        [start, end],
+                        center,
+                        major,
+                        minor,
+                        major_radius,
+                        radius,
+                    ) {
                         return None;
                     }
                     // The ellipse starts on the side to which the normal of the plane leans.
@@ -610,6 +569,38 @@ fn support_section(
                         .map(SolvedCurveGeometry::Ellipse)
                 }
             }
+        }
+        [Cone(cone), Plane(plane)] | [Plane(plane), Cone(cone)] => {
+            let normal = *plane.frame().axis();
+            let section = plane_cone(
+                (plane.origin().get(), normal),
+                cone,
+                CYLINDER_PLANE_CONIC_TOLERANCE,
+            )?;
+            let on_section = match &section {
+                SolvedCurveGeometry::Circle(circle) => {
+                    let center = circle.center().get();
+                    let radius = circle.radius().get();
+                    let major = *circle.frame().reference().as_raw();
+                    let minor = circle.frame().axis().as_raw().cross(major);
+                    endpoints_on_ellipse([start, end], center, major, minor, radius, radius)
+                }
+                SolvedCurveGeometry::Ellipse(ellipse) => {
+                    let center = ellipse.center().get();
+                    let major = *ellipse.frame().reference().as_raw();
+                    let minor = ellipse.frame().axis().as_raw().cross(major);
+                    endpoints_on_ellipse(
+                        [start, end],
+                        center,
+                        major,
+                        minor,
+                        ellipse.major_radius().get(),
+                        ellipse.minor_radius().get(),
+                    )
+                }
+                _ => false,
+            };
+            on_section.then_some(section)
         }
         [Cylinder(first), Cylinder(second)] => {
             let radii = [first, second].map(|cylinder| cylinder.radius().get());
@@ -645,6 +636,23 @@ fn support_section(
         }
         _ => None,
     }
+}
+
+fn endpoints_on_ellipse(
+    [start, end]: [Point3; 2],
+    center: Point3,
+    major: Vector3,
+    minor: Vector3,
+    major_radius: f64,
+    minor_radius: f64,
+) -> bool {
+    let on = |point: Point3| {
+        let offset = point.vector_from(center);
+        let along = offset.dot(major) / major_radius;
+        let across = offset.dot(minor) / minor_radius;
+        (along * along + across * across - 1.0).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE
+    };
+    on(start) && on(end)
 }
 
 fn section_circle(center: Point3, normal: UnitVector3, radius: f64) -> Option<SolvedCurveGeometry> {
@@ -1668,6 +1676,15 @@ pub(super) fn native_support_circle_param_range(
     .transpose()
 }
 
+fn surface_index_map(ir: &CadIr) -> HashMap<SurfaceId, usize> {
+    ir.geometry
+        .surfaces
+        .iter()
+        .enumerate()
+        .map(|(index, surface)| (surface.id.clone(), index))
+        .collect()
+}
+
 pub(super) fn attach_standard_circles(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -1675,10 +1692,7 @@ pub(super) fn attach_standard_circles(
     supports: &[crate::families::standard::records::StandardCurveSupport],
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut surface_indices = HashMap::new();
-    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.insert(surface.id.clone(), index);
-    }
+    let surface_indices = surface_index_map(ir);
     for support in supports {
         let crate::families::standard::records::StandardCurveGeometry::Circle { center, radius } =
             support.geometry
@@ -1936,10 +1950,7 @@ pub(super) fn attach_standard_lines(
     supports: &[crate::families::standard::records::StandardCurveSupport],
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut surface_indices = HashMap::new();
-    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.insert(surface.id.clone(), index);
-    }
+    let surface_indices = surface_index_map(ir);
     for support in supports {
         if !matches!(
             support.geometry,
@@ -1996,6 +2007,10 @@ fn plane_for_face(
     }
 }
 
+fn singularity_tolerance(radius: f64) -> f64 {
+    radius.abs() * EPS_STANDARD_DECODE_COARSE_GEOMETRY
+}
+
 fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point2; 2]> {
     let apex_height = |end: Point3| {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = surface else {
@@ -2004,7 +2019,7 @@ fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point
         let height = -cone.radius().get() / cone.half_angle().get().tan();
         let axis = *cone.frame().axis().as_raw();
         let apex = cone.origin().get().translated(axis, height);
-        (end.distance(apex) <= STANDARD_SURFACE_POINT_TOLERANCE).then_some(height)
+        (end.distance(apex) <= singularity_tolerance(cone.radius().get())).then_some(height)
     };
     let beside = |own: Option<Point2>, height: f64, other: Point2| {
         Point2::new(other.u, own.map_or(height, |own| own.v))
@@ -2030,7 +2045,7 @@ fn snap_sphere_pole_azimuths(
         center.translated(axis, radius),
         center.translated(axis, -radius),
     ];
-    let pole_tol = radius.abs() * EPS_STANDARD_DECODE_COARSE_GEOMETRY;
+    let pole_tol = singularity_tolerance(radius);
     let is_start_pole = poles.iter().any(|pole| start.distance(*pole) <= pole_tol);
     let is_end_pole = poles.iter().any(|pole| end.distance(*pole) <= pole_tol);
     if is_start_pole && !is_end_pole {
@@ -2097,6 +2112,56 @@ mod incidence_tests {
 
         let center_far = Point3::new(1500.0, 2000.0, 500.1);
         assert!(circle_axis_from_carrier(center_far, 12.0, &plane).is_none());
+    }
+
+    #[test]
+    fn small_cone_does_not_snap_off_apex_vertex_azimuth() {
+        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                0.01,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        ));
+        // Apex is at z = -0.01; start is 5e-4 mm off apex along +x (azimuth 0),
+        // end is at +y (azimuth pi/2).
+        let start = Point3::new(5e-4, 0.0, -0.0095);
+        let end = Point3::new(0.0, 0.01, 0.0);
+        let uv = super::end_parameters(&cone, [start, end]).expect("cone parameters");
+        assert!((uv[0].u - uv[1].u).abs() > 0.5);
+    }
+
+    #[test]
+    fn plane_cone_section_recovers_circle() {
+        let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::new(
+            FinitePoint3::new(Point3::new(0.0, 0.0, 2.0)).expect("origin"),
+            OrthonormalFrame3::IDENTITY,
+        ));
+        let cone = SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        );
+        let section = super::support_section(
+            [&plane, &cone],
+            false,
+            [
+                FinitePoint3::new(Point3::new(3.0, 0.0, 2.0)).expect("start"),
+                FinitePoint3::new(Point3::new(0.0, 3.0, 2.0)).expect("end"),
+            ],
+        );
+        assert!(matches!(
+            section,
+            Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(_))
+        ));
     }
 
     #[test]

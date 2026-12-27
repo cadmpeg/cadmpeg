@@ -411,7 +411,14 @@ pub(crate) fn zero_entity_records_in_range(
             break;
         };
         let end = if tag == [0x21, 0x18] {
-            zero_entity_2118_logical_end(data, position).unwrap_or(nominal_end)
+            if data.get(position.checked_add(12).unwrap_or(data.len())) == Some(&0x10) {
+                let Some(end) = zero_entity_2118_logical_end(data, position) else {
+                    break;
+                };
+                end
+            } else {
+                nominal_end
+            }
         } else if tag == [0x61, 0x42] {
             let Some(end) = zero_entity_face_roster_logical_end(data, position) else {
                 break;
@@ -1533,21 +1540,27 @@ fn zero_entity_model_curve_construction(
     surface: &SurfaceGeometry,
     pcurve: &PcurveGeometry,
 ) -> Option<ProceduralCurveDefinition> {
-    let (
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-        PcurveGeometry::Nurbs { nurbs },
-    ) = (surface, pcurve)
-    else {
+    let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    if !(cone_surface.ratio().get() == 1.0) {
-        return None;
-    }
-    let origin = cone_surface.origin().get();
-    let axis = cone_surface.frame().axis().as_raw();
-    let ref_direction = cone_surface.frame().reference().as_raw();
-    let radius = cone_surface.radius().get();
-    let half_angle = cone_surface.half_angle().get();
+    let (origin, frame, radius, half_angle) = match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) if cone.ratio().get() == 1.0 => {
+            (
+                cone.origin().get(),
+                cone.frame(),
+                cone.radius().get(),
+                cone.half_angle().get(),
+            )
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl))
+            if cyl.ratio().get() == 1.0 =>
+        {
+            (cyl.origin().get(), cyl.frame(), cyl.radius().get(), 0.0)
+        }
+        _ => return None,
+    };
+    let axis = frame.axis().as_raw();
+    let ref_direction = frame.reference().as_raw();
     if nurbs.degree() != 1 || nurbs.periodic() {
         return None;
     }
@@ -2487,5 +2500,49 @@ mod tests {
 
         assert!(zero_entity_record_inventory(&stream).is_empty());
         assert!(zero_entity_surfaces(&stream).is_empty());
+    }
+
+    #[test]
+    fn damaged_long_2118_record_stops_the_walk_instead_of_scanning_payload() {
+        let fixture = zero_entity_support_stream();
+        let plane = &fixture[..0x6a + 12];
+        let mut stream = vec![0u8; 292];
+        stream[..4].copy_from_slice(&[0xa9, 0x03, 0x21, 0x18]);
+        stream[12] = 0x10;
+        stream[132..140].copy_from_slice(&f64::NAN.to_le_bytes());
+        stream[150..154].copy_from_slice(&[0xa9, 0x03, 0x27, 0x6a]);
+        stream.extend(plane);
+
+        assert!(zero_entity_records(&stream).is_empty());
+    }
+
+    #[test]
+    fn sloped_degree_one_pcurve_on_cylinder_builds_helix_construction() {
+        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("cylinder"),
+        ));
+        let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::try_new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                cadmpeg_ir::math::Point2::new(std::f64::consts::FRAC_PI_2, 5.0),
+            ],
+            None,
+            false,
+        )
+        .expect("pcurve");
+        let construction =
+            zero_entity_model_curve_construction(&cylinder, &PcurveGeometry::Nurbs { nurbs });
+        assert!(matches!(
+            construction,
+            Some(ProceduralCurveDefinition::Helix(_))
+        ));
     }
 }

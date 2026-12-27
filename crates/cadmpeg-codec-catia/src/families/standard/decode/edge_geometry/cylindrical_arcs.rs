@@ -210,6 +210,7 @@ pub(in crate::families::standard::decode) fn ranges(
             continue;
         }
         active_ranges.remove(&row);
+        recovered.insert(row, None);
     }
 
     let commit_proposals = |proposals: BTreeMap<usize, Option<RecoveredArc>>,
@@ -1159,33 +1160,45 @@ fn circle_arcs(circle: &CircleCurve, ends: [Point3; 2]) -> Option<([f64; 2], [f6
     conic_arcs(&SolvedCurveGeometry::Circle(*circle), ends)
 }
 
-fn circle_frame_axes(circle: &CircleCurve) -> (Point3, Vector3, Vector3, f64) {
-    let center = circle.center().get();
-    let r = circle.radius().get();
-    let reference = *circle.frame().reference().as_raw();
-    let tangent = circle.frame().axis().as_raw().cross(reference);
-    (center, reference.scale(r), tangent.scale(r), r)
+fn scaled_frame_axes(
+    center: Point3,
+    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    major: f64,
+    minor: f64,
+) -> (Point3, Vector3, Vector3, f64) {
+    let reference = *frame.reference().as_raw();
+    let tangent = frame.axis().as_raw().cross(reference);
+    (center, reference.scale(major), tangent.scale(minor), minor)
 }
 
-fn ellipse_frame_axes(ellipse: &EllipseCurve) -> (Point3, Vector3, Vector3, f64) {
-    let center = ellipse.center().get();
-    let reference = *ellipse.frame().reference().as_raw();
-    let tangent = ellipse.frame().axis().as_raw().cross(reference);
-    let minor = ellipse.minor_radius().get();
-    (
-        center,
-        reference.scale(ellipse.major_radius().get()),
-        tangent.scale(minor),
-        minor,
-    )
+trait ConicCurve {
+    fn frame_axes(&self) -> (Point3, Vector3, Vector3, f64);
 }
 
-fn circle_bounds_gaps(
-    circle: &CircleCurve,
+impl ConicCurve for CircleCurve {
+    fn frame_axes(&self) -> (Point3, Vector3, Vector3, f64) {
+        let r = self.radius().get();
+        scaled_frame_axes(self.center().get(), self.frame(), r, r)
+    }
+}
+
+impl ConicCurve for EllipseCurve {
+    fn frame_axes(&self) -> (Point3, Vector3, Vector3, f64) {
+        scaled_frame_axes(
+            self.center().get(),
+            self.frame(),
+            self.major_radius().get(),
+            self.minor_radius().get(),
+        )
+    }
+}
+
+fn conic_bounds_gaps<C: ConicCurve>(
+    conic: &C,
     ordered: [f64; 2],
     bounds: &[StandardFaceBounds],
 ) -> (f64, f64) {
-    let (center, cosine, sine, _) = circle_frame_axes(circle);
+    let (center, cosine, sine, _) = conic.frame_axes();
     arc_bounds::branch_bounds_gaps(center, cosine, sine, ordered, bounds)
 }
 
@@ -1194,16 +1207,7 @@ pub(super) fn circle_bounds_excess(
     ordered: [f64; 2],
     bounds: &[StandardFaceBounds],
 ) -> f64 {
-    circle_bounds_gaps(circle, ordered, bounds).0
-}
-
-fn ellipse_bounds_gaps(
-    ellipse: &EllipseCurve,
-    ordered: [f64; 2],
-    bounds: &[StandardFaceBounds],
-) -> (f64, f64) {
-    let (center, cosine, sine, _) = ellipse_frame_axes(ellipse);
-    arc_bounds::branch_bounds_gaps(center, cosine, sine, ordered, bounds)
+    conic_bounds_gaps(circle, ordered, bounds).0
 }
 
 pub(super) fn ellipse_bounds_excess(
@@ -1211,7 +1215,7 @@ pub(super) fn ellipse_bounds_excess(
     ordered: [f64; 2],
     bounds: &[StandardFaceBounds],
 ) -> f64 {
-    ellipse_bounds_gaps(ellipse, ordered, bounds).0
+    conic_bounds_gaps(ellipse, ordered, bounds).0
 }
 
 fn merge_proposal(
@@ -1526,7 +1530,7 @@ fn unambiguous_box_circle_range(
     bounds: &[StandardFaceBounds],
 ) -> Option<([f64; 2], Option<f64>)> {
     let arcs = circle_arcs(circle, ends)?;
-    let (center, cosine, sine, radius) = circle_frame_axes(circle);
+    let (center, cosine, sine, radius) = circle.frame_axes();
     unambiguous_box_conic_range(center, cosine, sine, radius, arcs, bounds)
 }
 
@@ -1541,7 +1545,7 @@ fn unambiguous_box_ellipse_range(
     bounds: &[StandardFaceBounds],
 ) -> Option<([f64; 2], Option<f64>)> {
     let arcs = conic_arcs(&SolvedCurveGeometry::Ellipse(*ellipse), ends)?;
-    let (center, cosine, sine, minor) = ellipse_frame_axes(ellipse);
+    let (center, cosine, sine, minor) = ellipse.frame_axes();
     unambiguous_box_conic_range(center, cosine, sine, minor, arcs, bounds)
 }
 

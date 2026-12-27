@@ -80,7 +80,7 @@ struct Occurrence {
     oriented_endpoints: [FinitePoint3; 2],
     model_parameters: Option<[f64; 2]>,
     curve: CurveId,
-    oriented_curve: Option<(CurveId, [f64; 2])>,
+    oriented_curve: Option<(CurveId, Option<[f64; 2]>)>,
     pcurve: Option<OccurrencePcurve>,
 }
 
@@ -326,7 +326,7 @@ pub(super) fn transfer_closed_face_topology(
                             parameter_range,
                             refusal,
                         );
-                        if reversed_range.is_none() {
+                        let range = if reversed_range.is_none() {
                             if construction.is_some() {
                                 return None;
                             }
@@ -334,17 +334,17 @@ pub(super) fn transfer_closed_face_topology(
                                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                                     record: None,
                                 });
-                        }
+                            None
+                        } else {
+                            reversed_range
+                        };
                         admitted!(annotations
                             .derived(&occurrence.curve, "geometry")
                             .map(|_| ())
                             .map_err(cadmpeg_core::CodecError::from));
-                        (
-                            copied_id!(occurrence.curve, CurveId),
-                            reversed_range.unwrap_or(parameter_range),
-                        )
+                        (copied_id!(occurrence.curve, CurveId), range)
                     } else {
-                        (copied_id!(occurrence.curve, CurveId), parameter_range)
+                        (copied_id!(occurrence.curve, CurveId), Some(parameter_range))
                     }
                 } else {
                     let parameter_range = source_range.or_else(|| {
@@ -354,15 +354,18 @@ pub(super) fn transfer_closed_face_topology(
                             .map(|pcurve| pcurve.parameter_range)
                     })?;
                     let curve = &mut ir.geometry.curves[curve_index];
-                    if construction.is_none() {
+                    let range = if construction.is_none() {
                         curve.geometry =
                             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
-                    }
+                        None
+                    } else {
+                        Some(parameter_range)
+                    };
                     admitted!(annotations
                         .derived(&occurrence.curve, "geometry")
                         .map(|_| ())
                         .map_err(cadmpeg_core::CodecError::from));
-                    (copied_id!(occurrence.curve, CurveId), parameter_range)
+                    (copied_id!(occurrence.curve, CurveId), range)
                 };
             occurrence.oriented_curve = Some((oriented_curve, oriented_curve_parameter_range));
         }
@@ -607,7 +610,7 @@ pub(super) fn transfer_closed_face_topology(
                 EdgeId::mint
             ));
             let (oriented_curve, parameter_range) = first_occurrence.oriented_curve.as_ref()?;
-            let param_range = Some(*parameter_range);
+            let param_range = *parameter_range;
             let oriented_vertices = &occurrence_vertex_pairs
                 [*occurrence_by_support.get(&candidate.uses[0].support_record_ordinal)?];
             admitted!(annotate(
@@ -801,7 +804,7 @@ pub(super) fn transfer_closed_face_topology(
                         Some(cadmpeg_ir::topology::CoedgeUseCurve {
                             curve: copied_id!(curve, CurveId),
                             parameter_range: cadmpeg_ir::topology::ParameterInterval::new(
-                                *parameter_range,
+                                (*parameter_range)?,
                             )
                             .ok()?,
                         })

@@ -1088,28 +1088,37 @@ fn emit_standard_extrusion_definition(
     Ok(ProceduralSurfaceDefinition::Extrusion(definition))
 }
 
+fn insert_agreeing<K: Eq + std::hash::Hash, V>(
+    table: &mut HashMap<K, Option<V>>,
+    key: K,
+    value: V,
+    agrees: impl FnOnce(&V, &V) -> bool,
+) {
+    match table.get_mut(&key) {
+        Some(stored) => {
+            if stored
+                .as_ref()
+                .is_some_and(|existing| !agrees(existing, &value))
+            {
+                *stored = None;
+            }
+        }
+        None => {
+            table.insert(key, Some(value));
+        }
+    }
+}
+
 fn standard_freeform_e5_carrier_ids(data: &[u8]) -> HashMap<u32, u32> {
     let mut face_surfaces = HashMap::<u32, Option<u32>>::new();
     for (face, surface) in crate::families::e5::graph::face_surface_references(data) {
-        if let Some(stored) = face_surfaces.get_mut(&face) {
-            if *stored != Some(surface) {
-                *stored = None;
-            }
-        } else {
-            face_surfaces.insert(face, Some(surface));
-        }
+        insert_agreeing(&mut face_surfaces, face, surface, PartialEq::eq);
     }
 
     let mut wrappers = HashMap::<u32, Option<u32>>::new();
     for wrapper in crate::families::e5::records::e5_surface_wrappers(data) {
         let surface = wrapper.underlying_surface();
-        if let Some(stored) = wrappers.get_mut(&wrapper.record_id) {
-            if *stored != Some(surface) {
-                *stored = None;
-            }
-        } else {
-            wrappers.insert(wrapper.record_id, Some(surface));
-        }
+        insert_agreeing(&mut wrappers, wrapper.record_id, surface, PartialEq::eq);
     }
     let record_classes = crate::families::e5::graph::unique_record_classes(data);
     let mut carriers = HashMap::new();
@@ -1147,19 +1156,12 @@ fn associate_standard_freeform_e5_surfaces(
 
     let mut surfaces = HashMap::<u32, Option<(SurfaceGeometry, bool)>>::new();
     for surface in crate::families::e5::records::e5_surfaces(data, file_offset, refusal)? {
-        if let Some(stored) = surfaces.get_mut(&surface.record_id) {
-            if stored
-                .as_ref()
-                .is_some_and(|(geometry, _)| geometry != &surface.geometry)
-            {
-                *stored = None;
-            }
-        } else {
-            surfaces.insert(
-                surface.record_id,
-                Some((surface.geometry, surface.assumed_form)),
-            );
-        }
+        insert_agreeing(
+            &mut surfaces,
+            surface.record_id,
+            (surface.geometry, surface.assumed_form),
+            |existing, incoming| existing.0 == incoming.0,
+        );
     }
     let mut associated = HashMap::new();
     for record in records {
@@ -1249,13 +1251,7 @@ fn associate_standard_freeform_e5_rolling_ball_jets(
     let carrier_ids = standard_freeform_e5_carrier_ids(data);
     let mut jets = HashMap::<u32, Option<&crate::families::e5::records::E5RollingBallJet>>::new();
     for jet in decoded_jets {
-        if let Some(stored) = jets.get_mut(&jet.record_id) {
-            if stored.is_some_and(|existing| existing != jet) {
-                *stored = None;
-            }
-        } else {
-            jets.insert(jet.record_id, Some(jet));
-        }
+        insert_agreeing(&mut jets, jet.record_id, jet, PartialEq::eq);
     }
     let mut associated = HashMap::new();
     for record in records {
@@ -1984,7 +1980,15 @@ fn try_decode_standard_populations<'a>(
             );
         }
         merge_population_losses(&mut merged.report.losses, output.report.losses, &scope)?;
-        merged.given_up.extend(output.given_up);
+        for mut part in output.given_up {
+            part.rename_released(ctx, |id| {
+                remap
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| rescope_standard_id(id, &scope))
+            })?;
+            merged.given_up.push(part);
+        }
     }
 
     for (key, value) in population_coverage {
@@ -2255,10 +2259,22 @@ fn try_decode_standard_population<'a>(
     let mut e5_freeform_tags = HashSet::new();
     let mut assumed_e5_tags = HashSet::new();
     for (tag, (geometry, assumed_form)) in e5_freeform_geometries {
-        freeform_geometries.insert(tag, geometry);
-        e5_freeform_tags.insert(tag);
-        if assumed_form {
-            assumed_e5_tags.insert(tag);
+        match freeform_geometries.get(&tag) {
+            Some(existing) if existing != &geometry => {
+                if !assumed_form {
+                    freeform_geometries.remove(&tag);
+                    e5_freeform_tags.remove(&tag);
+                    assumed_e5_tags.remove(&tag);
+                }
+            }
+            Some(_) => {}
+            None => {
+                freeform_geometries.insert(tag, geometry);
+                e5_freeform_tags.insert(tag);
+                if assumed_form {
+                    assumed_e5_tags.insert(tag);
+                }
+            }
         }
     }
     let mut freeform_procedural_surfaces = std::mem::take(&mut object_evidence.procedural_surfaces);
@@ -2380,13 +2396,13 @@ fn try_decode_standard_population<'a>(
         {
             continue;
         }
-        let decoded = if prefix.kind == AnalyticSurfaceKind::Plane {
+        let (decoded, plane_disagreed) = if prefix.kind == AnalyticSurfaceKind::Plane {
             let approx_plane = planes
                 .get(&prefix.target)
                 .and_then(crate::families::standard::records::decode_plane);
             select_journal_or_trim_plane(approx_plane, journal_planes.get(&prefix.target))
         } else {
-            curved_surfaces[i].clone()
+            (curved_surfaces[i].clone(), false)
         };
         match decoded {
             Some(geom) => {
@@ -2416,7 +2432,7 @@ fn try_decode_standard_population<'a>(
                             format!("surfacic_reps_{:02x}", prefix.kind.marker()))
                     };
                 let exactness = if prefix.kind == AnalyticSurfaceKind::Plane
-                    && inferred_plane_normals.contains(&prefix.target)
+                    && (plane_disagreed || inferred_plane_normals.contains(&prefix.target))
                 {
                     refusal.push_plane_normal_inferred(prefix.target, prefix.pos);
                     Exactness::Derived
@@ -2501,23 +2517,14 @@ fn try_decode_standard_population<'a>(
             } => {
                 let support_id = match support {
                     crate::families::b5::transfer::ResolvedOffsetSupport::Geometry(support) => {
-                        let source_object = admitted!(cgm_source("surface", support_object_id));
-                        if let Some(id) = procedural_supports.get(&support_object_id) {
-                            id.clone()
-                        } else {
-                            let id = admitted!(crate::resource::compose_u32_id(
-                                &cadmpeg_ir::identity_namespace!(
-                                    "catia",
-                                    "standard",
-                                    "procedural-support"
-                                ),
-                                support_object_id, SurfaceId::mint));
-                            admitted!(annotate(&mut annotations, &id, "object_stream_b5_03", None, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
-                            admitted!(admission.charge());
-                            surfaces.push(Surface { source_object: Some(source_object), ..Surface::new(id.clone(), support) });
-                            procedural_supports.insert(support_object_id, id.clone());
-                            id
-                        }
+                        admitted!(standard_extrusion_support_id(
+                            &mut annotations,
+                            &mut surfaces,
+                            &mut procedural_supports,
+                            support_object_id,
+                            support,
+                            &mut admission,
+                        ))
                     }
                     crate::families::b5::transfer::ResolvedOffsetSupport::Extrusion(extrusion) => {
                         let record_bounds = parameter_record_bounds(extrusion.parameter_bounds);
@@ -2862,6 +2869,7 @@ fn try_decode_standard_population<'a>(
             Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Some(Err(error)),
             Err(_) => return None,
         };
+    let owner_binding_exhausted = owner_binding_budget.exhausted();
     let withheld_spline_surfaces =
         disjoint_splines::withhold_disjoint_spline_surfaces(&mut ir, &face_bounds);
     shared.ensure_owners(&scan.data);
@@ -3020,6 +3028,11 @@ topology_failure.map(StandardTopologyFailure::message));
             CatiaLossCode::TopologyBoundaryGraphNotEmitted,
             failure.message(),
         ));
+    }
+    if owner_binding_exhausted {
+        report.losses.push(CatiaLossCode::TopologyFaceBoundaryUnstated.note(format!(
+            "Owner-to-face surface binding reached MAX_BINDING_OPERATIONS ({MAX_BINDING_OPERATIONS}); remaining unknown faces stay unbound."
+        )));
     }
     if crate::families::standard::records::roster_uses_ffff_freeform(brep, &records) {
         report.losses.push(CatiaLossCode::GeometryFreeformCoreMidBytesAssumed.note(
@@ -3522,18 +3535,16 @@ fn standard_object_evidence(
             .into_iter()
             .filter(|pcurve| requested_pcurves.contains(&pcurve.object_id))
         {
-            pcurves
-                .entry(pcurve.object_id)
-                .and_modify(|stored| {
-                    if stored.as_ref().is_some_and(|stored| {
-                        stored.support_id != pcurve.support_id
-                            || stored.sites != pcurve.sites
-                            || stored.range != pcurve.range
-                    }) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(pcurve));
+            insert_agreeing(
+                &mut pcurves,
+                pcurve.object_id,
+                pcurve,
+                |existing, incoming| {
+                    existing.support_id == incoming.support_id
+                        && existing.sites == incoming.sites
+                        && existing.range == incoming.range
+                },
+            );
         }
         for (edge, references) in edge_pcurves {
             let sides = references.map(|reference| -> Result<_, cadmpeg_core::CodecError> {
@@ -3562,14 +3573,7 @@ fn standard_object_evidence(
                 parameter_range: first.parameter_range,
             };
 
-            edge_support_candidates
-                .entry(edge)
-                .and_modify(|stored| {
-                    if stored.as_ref().is_some_and(|stored| stored != &evidence) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(evidence));
+            insert_agreeing(&mut edge_support_candidates, edge, evidence, PartialEq::eq);
         }
         let scope = crate::families::b5::graph::B5GraphScope::TopologyCarriers;
         let Some(graph) =
@@ -4430,19 +4434,22 @@ struct AttachedTopology {
 fn select_journal_or_trim_plane(
     approx_plane: Option<SurfaceGeometry>,
     journal_plane: Option<&cadmpeg_ir::geometry::analytic::PlaneSurface>,
-) -> Option<SurfaceGeometry> {
+) -> (Option<SurfaceGeometry>, bool) {
     let Some(jp) = journal_plane else {
-        return approx_plane;
+        return (approx_plane, false);
     };
     let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(ref approx))) = approx_plane
     else {
-        return Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(*jp)));
+        return (
+            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(*jp))),
+            false,
+        );
     };
     let jp_axis = *jp.frame().axis().as_raw();
     let approx_axis = *approx.frame().axis().as_raw();
     let axis_dot = jp_axis.dot(approx_axis);
     if axis_dot.abs() < PLANE_AXIS_PARALLEL_MIN_COSINE {
-        return approx_plane;
+        return (approx_plane, true);
     }
     let aligned = if axis_dot < 0.0 {
         let u = *jp.frame().reference().as_raw();
@@ -4458,9 +4465,12 @@ fn select_journal_or_trim_plane(
     } else {
         *jp
     };
-    Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        aligned,
-    )))
+    (
+        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            aligned,
+        ))),
+        false,
+    )
 }
 
 fn attach_standard_topology(
@@ -4642,8 +4652,7 @@ fn standard_id<T>(
     key: std::fmt::Arguments<'_>,
     mint: impl FnOnce(String) -> Result<T, cadmpeg_ir::ids::IdentityError>,
 ) -> Result<T, CodecError> {
-    let id = format!("catia:standard:{kind}#{key}");
-    mint(id).map_err(CodecError::malformed)
+    crate::ids::scoped_id("standard", kind, key, mint)
 }
 
 fn standard_face_loops(
@@ -5128,6 +5137,11 @@ fn emit_standard_topology(
     )?;
     for (&row, &arc) in &cylindrical_arc_ranges {
         let Some(arc) = arc else {
+            let edge = &mut ir.geometry.edges[row];
+            if edge.param_range().is_some() {
+                edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), None)
+                    .map_err(CodecError::malformed)?;
+            }
             continue;
         };
         let [start, end] = arc.range;
@@ -5604,13 +5618,7 @@ fn standard_plane_normals_from_face_frames(
         let Some(normal) = face_frame_vectors.get(face).copied().flatten() else {
             continue;
         };
-        if let Some(stored) = candidates.get_mut(&prefix.target) {
-            if stored.is_some_and(|stored| stored != normal) {
-                *stored = None;
-            }
-        } else {
-            candidates.insert(prefix.target, Some(normal));
-        }
+        insert_agreeing(&mut candidates, prefix.target, normal, PartialEq::eq);
     }
     let mut normals = HashMap::new();
     for (target, normal) in candidates {

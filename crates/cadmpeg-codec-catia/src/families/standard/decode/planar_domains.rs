@@ -44,8 +44,12 @@ pub(super) fn repair(
         let Some(surface) = places.surface(ir, &face.surface) else {
             continue;
         };
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface else {
-            continue;
+        let plane = match surface {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => Some(plane),
+            SurfaceGeometry::Solved(
+                SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_),
+            ) => None,
+            _ => continue,
         };
         let mut rows = Vec::new();
         for id in face_loops {
@@ -57,13 +61,16 @@ pub(super) fn repair(
             } else {
                 None
             };
-            let on_plane = |point| crate::boundary_roles::project_source_point(point, plane);
-            let points = ring.filter(|ring| !ring.has_chord).and_then(|ring| {
-                ring.points
-                    .into_iter()
-                    .map(on_plane)
-                    .collect::<Option<Vec<_>>>()
-            });
+            let points = ring
+                .filter(|ring| !ring.has_chord)
+                .and_then(|ring| match plane {
+                    Some(plane) => ring
+                        .points
+                        .into_iter()
+                        .map(|point| crate::boundary_roles::project_source_point(point, plane))
+                        .collect::<Option<Vec<_>>>(),
+                    None => Some(ring.points),
+                });
             rows.push((id.clone(), points.unwrap_or_default()));
         }
         let classified =
@@ -71,24 +78,26 @@ pub(super) fn repair(
         let FaceLoops::Classified { outer, inner } = &classified else {
             continue;
         };
-        let Some(outer_index) = rows.iter().position(|(id, _)| id == outer) else {
-            continue;
-        };
-        let outer_area = signed_area(&rows[outer_index].1, plane);
-        for inner in inner {
-            let Some(inner_index) = rows.iter().position(|(id, _)| id == inner) else {
+        if let Some(plane) = plane {
+            let Some(outer_index) = rows.iter().position(|(id, _)| id == outer) else {
                 continue;
             };
-            let inner_area = signed_area(&rows[inner_index].1, plane);
-            let opposite = outer_area.is_sign_positive() != inner_area.is_sign_positive();
-            uses.insert(
-                constraint,
-                vec![
-                    (places.loops[outer], false),
-                    (places.loops[inner], opposite),
-                ],
-            );
-            constraint += 1;
+            let outer_area = signed_area(&rows[outer_index].1, plane);
+            for inner in inner {
+                let Some(inner_index) = rows.iter().position(|(id, _)| id == inner) else {
+                    continue;
+                };
+                let inner_area = signed_area(&rows[inner_index].1, plane);
+                let opposite = outer_area.is_sign_positive() != inner_area.is_sign_positive();
+                uses.insert(
+                    constraint,
+                    vec![
+                        (places.loops[outer], false),
+                        (places.loops[inner], opposite),
+                    ],
+                );
+                constraint += 1;
+            }
         }
         roles.push((face_index, classified));
     }

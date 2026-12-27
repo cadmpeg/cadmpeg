@@ -2802,7 +2802,7 @@ fn pcurve_endpoints(
         .map(|(start, end)| [start, end]))
 }
 
-pub(super) const POINT_TOLERANCE: f64 = 1e-3;
+pub(in crate::families) const POINT_TOLERANCE: f64 = 1e-3;
 
 // resource-cap: MAX_VERTEX_GAP_MM = N
 const MAX_VERTEX_GAP_MM: f64 = 0.1;

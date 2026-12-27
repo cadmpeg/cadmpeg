@@ -232,45 +232,125 @@ pub(crate) fn groups(payload: &[u8]) -> Option<Vec<Vec<Property<'_>>>> {
 }
 
 // resource-cap: MAX_VALUE_DEPTH = 2
-const MAX_VALUE_DEPTH: usize = 16;
+pub(crate) const MAX_VALUE_DEPTH: usize = 16;
+
+pub(crate) trait DisplayValueCursor<'a> {
+    fn peek(&self) -> Option<u8>;
+    fn advance(&mut self, count: usize) -> Option<()>;
+    fn read_slice(&mut self, skip: usize, len: usize) -> Option<&'a [u8]>;
+    fn read_selector(&mut self) -> Option<u32>;
+    fn read_name(&mut self) -> Option<()>;
+    fn read_framed(&mut self) -> Option<()>;
+    fn read_tag_8f(&mut self) -> Option<()>;
+    fn read_tag_8e_extended(&mut self, _code: u8) -> Option<()> {
+        None
+    }
+    fn charge(&mut self) -> bool {
+        true
+    }
+}
+
+pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
+    cursor: &mut C,
+    depth: usize,
+) -> Option<Option<&'a [u8]>> {
+    let kind = cursor.peek()?;
+    cursor.advance(1)?;
+    match kind {
+        0x81 => {}
+        0x8f => cursor.read_tag_8f()?,
+        0x83..=0x86 => {
+            cursor.read_selector()?;
+        }
+        0x87 => {
+            let step = match cursor.peek()? {
+                0xe6 => 9,
+                0xe7..=0xe9 => 1,
+                _ => return None,
+            };
+            cursor.advance(step)?;
+        }
+        0x8c => cursor.read_name()?,
+        0x8d if depth < MAX_VALUE_DEPTH => {
+            for _ in 0..cursor.read_selector()? {
+                cursor.charge().then_some(())?;
+                walk_display_value(cursor, depth + 1)?;
+            }
+        }
+        0x8e => match cursor.peek()? {
+            0xe5 => {
+                cursor.advance(1)?;
+                cursor.read_framed()?;
+            }
+            code @ 0xe8..=0xef => {
+                return Some(Some(cursor.read_slice(2, usize::from(code - 0xe7))?));
+            }
+            code @ 0xf0..=0xfd => cursor.read_tag_8e_extended(code)?,
+            _ => return None,
+        },
+        0xe5 => cursor.read_framed()?,
+        _ => return None,
+    }
+    Some(None)
+}
+
+struct PayloadCursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> DisplayValueCursor<'a> for PayloadCursor<'a> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    fn advance(&mut self, count: usize) -> Option<()> {
+        let end = self.at.checked_add(count)?;
+        (end <= self.bytes.len()).then(|| self.at = end)
+    }
+
+    fn read_slice(&mut self, skip: usize, len: usize) -> Option<&'a [u8]> {
+        let start = self.at.checked_add(skip)?;
+        let end = start.checked_add(len)?;
+        let slice = self.bytes.get(start..end)?;
+        self.at = end;
+        Some(slice)
+    }
+
+    fn read_selector(&mut self) -> Option<u32> {
+        let (value, next) = entity_identity(self.bytes, self.at)?;
+        self.at = next;
+        u32::try_from(value).ok()
+    }
+
+    fn read_name(&mut self) -> Option<()> {
+        self.at = catalog_entry(self.bytes, self.at)?.1;
+        Some(())
+    }
+
+    fn read_framed(&mut self) -> Option<()> {
+        let length = usize::try_from(View::u32_le_at(self.bytes, self.at)?).ok()?;
+        let end = self.at.checked_add(4)?.checked_add(length)?;
+        (end <= self.bytes.len()).then(|| self.at = end)
+    }
+
+    fn read_tag_8f(&mut self) -> Option<()> {
+        self.read_name()
+    }
+
+    fn read_tag_8e_extended(&mut self, code: u8) -> Option<()> {
+        if self.bytes.get(self.at.checked_add(1)?) != Some(&0x04) {
+            return None;
+        }
+        self.read_slice(2, usize::from(code - 0xe7))?;
+        Some(())
+    }
+}
 
 fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u8]>, usize)> {
-    let framed = |length_at: usize| {
-        let length = usize::try_from(View::u32_le_at(payload, length_at)?).ok()?;
-        length_at.checked_add(4)?.checked_add(length)
-    };
-    let end = match (*payload.get(at)?, payload.get(at + 1).copied()) {
-        (0x81, _) => at + 1,
-        (0x83..=0x86, _) => entity_identity(payload, at + 1)?.1,
-        (0x87, Some(0xe6)) => at + 10,
-        (0x87, Some(0xe7..=0xe9)) => at + 2,
-        (0x8c | 0x8f, _) => catalog_entry(payload, at + 1)?.1,
-        (0x8d, _) if depth < MAX_VALUE_DEPTH => {
-            let (count, mut next) = entity_identity(payload, at + 1)?;
-            for _ in 0..count {
-                (_, next) = property_value(payload, next, depth + 1)?;
-            }
-            next
-        }
-        (0x8e, Some(code @ 0xe8..=0xef)) => {
-            let start = at + 3;
-            let end = start + usize::from(code - 0xe7);
-            return Some((Some(payload.get(start..end)?), end));
-        }
-        (0x8e, Some(code @ 0xf0..=0xfd)) => {
-            if payload.get(at + 2) != Some(&0x04) {
-                return None;
-            }
-            let start = at + 3;
-            let end = start + usize::from(code - 0xe7);
-            payload.get(start..end)?;
-            end
-        }
-        (0x8e, Some(0xe5)) => framed(at + 2)?,
-        (0xe5, _) => framed(at + 1)?,
-        _ => return None,
-    };
-    (end <= payload.len()).then_some((None, end))
+    let mut cursor = PayloadCursor { bytes: payload, at };
+    let inline = walk_display_value(&mut cursor, depth)?;
+    Some((inline, cursor.at))
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Vec<ValueBlock> {

@@ -219,50 +219,16 @@ fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
 }
 
 fn parse_spine(main: &[u8]) -> Option<Spine> {
-    let run = fbb::largest_fbb_run(main)?;
-    let face_count = run.face_count();
-    if face_count == 0 {
-        return None;
-    }
-    let mut position = run.after_faces();
-    if main.get(position..position.checked_add(2)?) != Some(&[0x01, 0x01]) {
-        return None;
-    }
-    position = position.checked_add(2)?;
-    let count = parse_count(main, &mut position)?;
-    let rest = main.get(position..)?;
-    if count == 0 || count > rest.len() / MIN_ROW_BYTES || rest.first() != Some(&0x03) {
-        return None;
-    }
-    let mut rows = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (points, next) = parse_point_row(main, position)?;
-        rows.push(points);
-        position = next;
-    }
-    let mut delimiters = 0usize;
-    while main.get(position..)?.starts_with(&EDGE_DELIMITER) {
-        position = position.checked_add(EDGE_DELIMITER.len())?;
-        delimiters = delimiters.checked_add(1)?;
-    }
-    if delimiters == 0 || main.get(position..position.checked_add(2)?) != Some(&[0x01, 0x06]) {
-        return None;
-    }
-    let (vertices, next) = parse_vertices(main, position)?;
-    if vertices.is_empty() {
-        return None;
-    }
-    if matches!(
-        main.get(next..next.checked_add(2)?),
-        Some(&[0x01, 0x01] | &[0x01, 0x02])
-    ) {
-        return None;
-    }
+    let tables = super::point_run_analytic::parse_tables_with_mode(
+        main,
+        &fbb::largest_fbb_run(main)?,
+        true,
+    )?;
     Some(Spine {
-        face_start: run.face_start(),
-        face_count,
-        rows,
-        vertices,
+        face_start: tables.face_start,
+        face_count: tables.face_count,
+        rows: tables.rows,
+        vertices: tables.vertices,
     })
 }
 
