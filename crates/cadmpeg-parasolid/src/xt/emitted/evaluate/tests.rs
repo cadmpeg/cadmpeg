@@ -324,7 +324,7 @@ fn normal_at(
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let partials = super::nurbs_surface_partials(&ctx, &surface, uv.0, uv.1, None)
+    let partials = super::nurbs_surface_partials(&ctx, &surface, uv.0, uv.1)
         .unwrap()
         .unwrap();
     let (du, dv) = (partials.du.get(), partials.dv.get());

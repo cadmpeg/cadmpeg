@@ -259,7 +259,7 @@ fn nurbs_surface_normal(
         } else {
             (inner, along)
         };
-        let Some(partials) = nurbs_surface_partials(ctx, nurbs, u, v, None)? else {
+        let Some(partials) = nurbs_surface_partials(ctx, nurbs, u, v)? else {
             return Ok(None);
         };
         let (du, dv) = (partials.du.get(), partials.dv.get());
@@ -480,7 +480,7 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
         )>,
         CodecError,
     > {
-        let Some(partials) = nurbs_surface_partials(ctx, nurbs, uv.u, uv.v, None)? else {
+        let Some(partials) = nurbs_surface_partials(ctx, nurbs, uv.u, uv.v)? else {
             return Ok(None);
         };
         let normal = nurbs_surface_normal(
