@@ -260,7 +260,7 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
         offset_parent_witness(&work_plane(source.scope, &source.read.tolerances)?, value)?;
     let mut pick = match offset_recipe_parent_record(source) {
         Some(record) => read::named(PickTarget::Native { within: None }, record),
-        None => selections::picked(PickTarget::Native { within: None }),
+        None => Picked::new(PickTarget::Native { within: None }),
     };
     pick.witness = Some(witness);
     source.mark(
@@ -759,7 +759,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
         };
         let parent = match parent {
             Some(witness) => {
-                let mut pick = selections::picked(PickTarget::Native { within: None });
+                let mut pick = Picked::new(PickTarget::Native { within: None });
                 pick.witness = Some(witness);
                 source.mark(
                     "value.element.value.inputs.1.reference.value.picks.value.0.witness",

@@ -388,6 +388,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
+    write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -1157,6 +1158,20 @@ fn synthetic_dwg_seed() -> Vec<u8> {
     file[CRC_OFF..CRC_OFF + 2].copy_from_slice(&crc.to_le_bytes());
     file[CRC_OFF + 2..CRC_OFF + 18].copy_from_slice(&SENTINEL);
     file.to_vec()
+}
+
+fn synthetic_ifc_seed() -> Vec<u8> {
+    b"ISO-10303-21;\n\
+      HEADER;\n\
+      FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n\
+      FILE_NAME('seed.ifc','2026-01-01T00:00:00',(''),(''),'','','');\n\
+      FILE_SCHEMA(('IFC4'));\n\
+      ENDSEC;\n\
+      DATA;\n\
+      #1=IFCPROJECT('0123456789abcdef012345',$,'Seed',$,$,$,$,$,$);\n\
+      ENDSEC;\n\
+      END-ISO-10303-21;\n"
+        .to_vec()
 }
 
 fn synthetic_zw3d_seed() -> Vec<u8> {

@@ -34,7 +34,7 @@ pub(in crate::decode::analytic) fn chart_paths(
     edge_start_vertices: &BTreeMap<u32, [NonZeroU32; 2]>,
     source_carriers: &SourceUnitCarriers,
 ) -> Result<Vec<ChartPath>, CodecError> {
-    let ignored = topology_ignored_surface_ids(scan);
+    let ignored = topology_ignored_surface_ids(scan, source_carriers);
     let surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     let rows: BTreeMap<u32, &CurveTopologyRow> = rows.iter().map(|row| (row.id, *row)).collect();
     let single = scan.curves.pcurves.iter().map(|pcurve| {
@@ -128,7 +128,6 @@ fn unsolved_vertex_points(
     let mut images = BTreeMap::<u32, Vec<Point3>>::new();
     let mut refused = BTreeSet::new();
     for path in paths {
-        let [first, second] = path.vertices;
         let contradicts_solved_end =
             path.vertices
                 .into_iter()
@@ -138,19 +137,48 @@ fn unsolved_vertex_points(
                         .get(&vertex)
                         .is_some_and(|known| point.distance(Point3::from(*known)) > accuracy)
                 });
-        let shorter_than_accuracy =
-            first != second && path.points[0].distance(path.points[1]) <= accuracy;
-        if contradicts_solved_end || shorter_than_accuracy {
+        if contradicts_solved_end {
             refused.extend(path.vertices);
         }
         for (vertex, point) in path.vertices.into_iter().zip(path.points) {
             images.entry(vertex).or_default().push(point);
         }
     }
-    images
+    let candidates: BTreeMap<_, _> = images
+        .iter()
+        .filter(|(vertex, _)| !refused.contains(vertex))
+        .filter_map(|(vertex, images)| Some((*vertex, agreed_point(images, accuracy)?)))
+        .collect();
+    for path in paths {
+        let [first, second] = path.vertices;
+        if first == second {
+            continue;
+        }
+        let endpoint = |vertex, image| {
+            if let Some(point) = solved.get(&vertex) {
+                let point = Point3::from(*point);
+                let spread = images
+                    .get(&vertex)?
+                    .iter()
+                    .map(|image| point.distance(*image))
+                    .fold(0.0, f64::max);
+                Some((point, spread))
+            } else {
+                Some(candidates.get(&vertex).copied().unwrap_or((image, 0.0)))
+            }
+        };
+        if let (Some((a, gap_a)), Some((b, gap_b))) = (
+            endpoint(first, path.points[0]),
+            endpoint(second, path.points[1]),
+        ) {
+            if a.distance(b) <= gap_a + gap_b {
+                refused.extend(path.vertices);
+            }
+        }
+    }
+    candidates
         .into_iter()
         .filter(|(vertex, _)| !solved.contains_key(vertex) && !refused.contains(vertex))
-        .filter_map(|(vertex, images)| Some((vertex, agreed_point(&images, accuracy)?)))
         .collect()
 }
 
@@ -270,12 +298,21 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_shorter_than_the_accuracy_keeps_its_vertices_open() {
+    fn distinct_images_place_an_edge_shorter_than_the_accuracy() {
         let paths = [
             path([1, 2], 0.0, 0.2),
             path([1, 3], 0.0, 9.0),
             path([2, 4], 0.2, 9.0),
         ];
+        assert_eq!(
+            placed(&paths, &[]),
+            BTreeMap::from([(1, (0.0, 0.0)), (2, (0.2, 0.0))])
+        );
+    }
+
+    #[test]
+    fn overlapping_endpoint_spreads_keep_a_short_edge_open() {
+        let paths = [path([1, 2], 0.0, 0.2), path([1, 2], 0.15, 0.1)];
         assert!(placed(&paths, &[]).is_empty());
     }
 

@@ -9,6 +9,7 @@ use crate::feature::WORK_PLANE_TYPE;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::mirror::{pattern, property, seed, supplied_form, Fixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_test_support::bytes::push_fields;
 
 impl MirrorIndex<'_> {

@@ -109,6 +109,8 @@ pub(super) enum Copies {
         second: bool,
     },
     Circular,
+    /// The instances of a fill pattern, each by the number of its ring and its number in the ring.
+    Filled,
     Steps,
     Offsets,
     Pieces,
@@ -128,6 +130,7 @@ impl Copies {
                     .any(|name| record.parameters.contains_key(*name)),
             },
             "moCirPattern_c" => Self::Circular,
+            "moAPattern_c" => Self::Filled,
             "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
             "moSplit_c" => Self::Pieces,
@@ -142,7 +145,7 @@ impl Copies {
         match self {
             Self::MirrorPattern => &[code::MIRROR_PATTERN, code::MIRROR_PATTERN_2],
             Self::MirrorBody | Self::Bulges => &[code::INDIRECT],
-            Self::Linear { .. } => &[code::LINEAR_PATTERN],
+            Self::Linear { .. } | Self::Filled => &[code::LINEAR_PATTERN],
             Self::Circular => &[code::CIRCULAR_PATTERN, code::CIRCULAR_PATTERN_2],
             Self::Steps | Self::Pieces | Self::Remains => &[code::COPY],
             Self::Offsets => &[code::SHELL],
@@ -161,7 +164,7 @@ impl Copies {
         let index = |value: u32| i32::try_from(value).ok();
         let coordinates = match (self, words) {
             (Self::MirrorPattern | Self::MirrorBody, []) => vec![1],
-            (Self::Linear { second: true }, &[first, second]) => {
+            (Self::Linear { second: true } | Self::Filled, &[first, second]) => {
                 vec![index(first)?, index(second)?]
             }
             (Self::Linear { second: false }, &[first, 0]) | (Self::Steps, &[first]) => {
@@ -687,6 +690,7 @@ mod tests {
             (two, 57, &[2, 0], Some(vec![2, 0])),
             (one, 57, &[2, 0], Some(vec![2])),
             (one, 57, &[2, 1], None),
+            (Copies::Filled, 57, &[3, 16], Some(vec![3, 16])),
             (Copies::Circular, 52, &[3], Some(vec![3])),
             (Copies::Circular, 124, &[3, 0], Some(vec![3])),
             (Copies::Circular, 124, &[0, 2], Some(vec![-2])),
