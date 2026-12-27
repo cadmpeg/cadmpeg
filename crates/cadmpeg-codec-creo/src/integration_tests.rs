@@ -378,7 +378,10 @@ mod recovery;
 
 mod principal_units;
 
-fn unresolved_rotation_losses(losses: &[cadmpeg_ir::report::loss::LossNote], id: u32) -> usize {
+fn unresolved_rotation_losses(
+    losses: &[cadmpeg_ir::report::loss::LossNote],
+    id: u32,
+) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
     losses
         .iter()
         .filter(|loss| {
@@ -390,7 +393,7 @@ fn unresolved_rotation_losses(losses: &[cadmpeg_ir::report::loss::LossNote], id:
             .contains(&loss.code)
                 && loss.message.starts_with(&format!("Cylinder {id} "))
         })
-        .count()
+        .collect()
 }
 
 #[test]
@@ -478,7 +481,8 @@ fn compact_rotation_cylinder_decode_and_validation_share_admission() {
                 }
             } else {
                 for id in [9, 11] {
-                    assert_eq!(unresolved_rotation_losses(&result.report().losses, id), 1);
+                    let losses = unresolved_rotation_losses(&result.report().losses, id);
+                    assert_eq!(losses.len(), 1, "{section} {losses:#?}");
                 }
                 for id in [9, 11] {
                     assert!(!result.ir().geometry.surfaces.iter().any(|surface| {
@@ -684,7 +688,8 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
             }
             if refusal != 0 {
                 for id in [9, 11] {
-                    assert_eq!(unresolved_rotation_losses(&result.report().losses, id), 1);
+                    let losses = unresolved_rotation_losses(&result.report().losses, id);
+                    assert_eq!(losses.len(), 1, "{section} {losses:#?}");
                 }
             }
         }

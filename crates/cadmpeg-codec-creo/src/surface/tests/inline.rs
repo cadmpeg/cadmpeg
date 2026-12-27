@@ -133,3 +133,61 @@ fn positional_cylinder_prefers_column_major_orthonormal_frame_over_row_major_fal
     assert_eq!(frame.frame.ref_direction(), [0.0, 1.0, 0.0]);
     assert!((frame.radius.get() - 1.0).abs() <= 1.0e-12);
 }
+
+/// The carrier of a cylinder body with one identity frame for each radius.
+fn cylinder_from_readings(
+    radii: &[f64],
+    capped: bool,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<crate::surface::InlineSurfaceCarrier> {
+    use crate::surface::{InlineReading, InlineReadings, SurfaceKind};
+    let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let readings = InlineReadings {
+        readings: radii
+            .iter()
+            .map(|radius| InlineReading {
+                frame: scalar::InlineLocalSystemFrame {
+                    values: cadmpeg_ir::units::FiniteVector::new(identity).expect("finite"),
+                    cursor: 12,
+                },
+                suffix: [*radius, 0.0],
+                end: 15,
+            })
+            .collect(),
+        withheld_cone_end: None,
+        capped,
+    };
+    let found = readings
+        .interpret(SurfaceKind::Cylinder, 0, losses, |reading| {
+            let directions =
+                crate::surface::inline_suffix_frame_directions(reading.frame.values.get())?;
+            Some(crate::surface::inline_surface_suffix_carrier(
+                SurfaceKind::Cylinder,
+                reading,
+                directions,
+            ))
+        })
+        .expect("geometric readings");
+    found.layout(0, 15, found.agreed_carrier()).carrier
+}
+
+#[test]
+fn a_reading_outside_the_radius_domain_does_not_contradict_a_carrier() {
+    let mut losses = Vec::new();
+    assert!(cylinder_from_readings(&[2.0, -2.0], false, &mut losses).is_some());
+    assert!(cylinder_from_readings(&[2.0, 3.0], false, &mut losses).is_none());
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn a_capped_search_withholds_its_carrier_with_one_loss() {
+    let mut losses = Vec::new();
+    for _ in 0..2 {
+        assert!(cylinder_from_readings(&[2.0], true, &mut losses).is_none());
+    }
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::InlineFrameReadingsCapped.kind()
+    );
+}

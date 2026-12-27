@@ -2811,7 +2811,7 @@ pub(crate) fn reconcile_plane_envelope_literals(
             .filter(|literal| agrees(literal) == Some(true));
         if let Some(literal) = literal {
             *record = literal;
-        } else if has_frame {
+        } else if has_frame && record.corner_coordinate_equal != [Some(true); 3] {
             losses.push(crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.note(format!(
                 "Plane {} envelope at byte {} agrees with its local system in no scalar reading; the first reading is kept",
                 record.surface_id, record.offset
@@ -4452,7 +4452,16 @@ pub(crate) fn parameter_records_with_losses(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
-    parameter_records_for_rows(ctx, payload, &rows(payload), losses)
+    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let prototypes = named_prototype_records(ctx, payload, &mut refusals)?;
+    parameter_records_for_rows_cached(
+        ctx,
+        &scalar::ScalarCache::from_section(payload),
+        payload,
+        &rows(payload),
+        &prototypes,
+        losses,
+    )
 }
 
 #[cfg(test)]
@@ -4634,51 +4643,51 @@ impl InlineInterpretations {
     }
 }
 
-/// Reads the inline body `local`, which starts at `local_start`. `carrier_of` answers
-/// nothing for a reading that is not geometric, and no carrier for a geometric
-/// reading that fails the family invariants or its envelope.
-fn inline_interpretations(
-    ctx: &DecodeContext<'_>,
-    kind: SurfaceKind,
-    local: &[u8],
-    local_start: usize,
-    cache: &scalar::ScalarCache,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    carrier_of: impl Fn(&InlineReading) -> Option<Option<InlineSurfaceCarrier>>,
-) -> Result<Option<InlineInterpretations>, CodecError> {
-    let found = inline_readings(ctx, kind, local, cache, |end| end == local.len())?;
-    let mut result = InlineInterpretations {
-        withheld_cone_origin: found.withheld_cone_end.is_some(),
-        capped: found.capped,
-        ..InlineInterpretations::default()
-    };
-    let mut geometric = result.withheld_cone_origin;
-    for reading in &found.readings {
-        if kind == SurfaceKind::TorusOrSphere
-            && inline_suffix_frame_directions(reading.frame.values.get()).is_some()
-        {
-            let [major, minor] = reading.suffix;
-            if major.is_finite() && major >= 0.0 && minor.is_finite() && minor > 0.0 {
-                result.type26_minor_radius.observe(
-                    major,
-                    minor,
-                    local_start + reading.frame.cursor,
-                    local_start + reading.end,
-                );
-            } else {
-                result.type26_minor_radius = InlineType26MinorRadius::Withheld;
+impl InlineReadings {
+    /// What the readings establish. The body that they read starts at
+    /// `local_start`. `carrier_of` answers nothing for a reading that is not
+    /// geometric, and no carrier for a geometric reading that fails the family
+    /// invariants or its envelope.
+    fn interpret(
+        self,
+        kind: SurfaceKind,
+        local_start: usize,
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+        carrier_of: impl Fn(&InlineReading) -> Option<Option<InlineSurfaceCarrier>>,
+    ) -> Option<InlineInterpretations> {
+        let mut result = InlineInterpretations {
+            withheld_cone_origin: self.withheld_cone_end.is_some(),
+            capped: self.capped,
+            ..InlineInterpretations::default()
+        };
+        let mut geometric = result.withheld_cone_origin;
+        for reading in &self.readings {
+            if kind == SurfaceKind::TorusOrSphere
+                && inline_suffix_frame_directions(reading.frame.values.get()).is_some()
+            {
+                let [major, minor] = reading.suffix;
+                if major.is_finite() && major >= 0.0 && minor.is_finite() && minor > 0.0 {
+                    result.type26_minor_radius.observe(
+                        major,
+                        minor,
+                        local_start + reading.frame.cursor,
+                        local_start + reading.end,
+                    );
+                } else {
+                    result.type26_minor_radius = InlineType26MinorRadius::Withheld;
+                }
+            }
+            if let Some(carrier) = carrier_of(reading) {
+                geometric = true;
+                result.carriers.extend(carrier);
             }
         }
-        if let Some(carrier) = carrier_of(reading) {
-            geometric = true;
-            result.carriers.extend(carrier);
+        if self.capped {
+            note_inline_readings_capped(losses);
+            result.type26_minor_radius = InlineType26MinorRadius::Withheld;
         }
+        geometric.then_some(result)
     }
-    if found.capped {
-        note_inline_readings_capped(losses);
-        result.type26_minor_radius = InlineType26MinorRadius::Withheld;
-    }
-    Ok(geometric.then_some(result))
 }
 
 fn note_inline_readings_capped(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>) {
@@ -4874,11 +4883,15 @@ fn legacy_inline_surface_body(
                 decode_support_apex_cone_frame(&local[..angle.start], angle.value, cache)
             })
             .map(InlineSurfaceCarrier::Cone);
-        let found =
-            inline_interpretations(ctx, kind, local, local_start, cache, losses, |reading| {
+        let found = inline_readings(ctx, kind, local, cache, |end| end == local.len())?.interpret(
+            kind,
+            local_start,
+            losses,
+            |reading| {
                 let directions = inline_frame_directions(reading.frame.values.get())?;
                 Some(inline_surface_carrier(kind, envelope, reading, directions))
-            })?;
+            },
+        );
         let Some(mut found) = found.or_else(|| apex.map(|_| InlineInterpretations::default()))
         else {
             continue;
@@ -4927,18 +4940,12 @@ fn inline_surface_suffix_body(
         terminal_closes.sort_unstable();
         terminal_closes.dedup();
         for relative_close in terminal_closes {
-            let found = inline_interpretations(
-                ctx,
-                kind,
-                &local[..relative_close],
-                local_start,
-                cache,
-                losses,
-                |reading| {
+            let bounded = &local[..relative_close];
+            let found = inline_readings(ctx, kind, bounded, cache, |end| end == bounded.len())?
+                .interpret(kind, local_start, losses, |reading| {
                     let directions = inline_suffix_frame_directions(reading.frame.values.get())?;
                     Some(inline_surface_suffix_carrier(kind, reading, directions))
-                },
-            )?;
+                });
             let Some(found) = found else {
                 continue;
             };
@@ -5605,30 +5612,6 @@ fn inline_close(first: f64, second: f64) -> bool {
     (first - second).abs() <= EPS_INLINE_WITNESS * inline_scale(first, second)
 }
 
-pub(crate) fn parameter_records_for_rows(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    rows: &[SurfaceRow],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
-    let prototypes = named_prototype_records(ctx, payload, &mut refusals)?;
-    losses.extend(
-        refusals
-            .take_records()
-            .into_iter()
-            .map(|refusal| crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal)),
-    );
-    parameter_records_for_rows_cached(
-        ctx,
-        &scalar::ScalarCache::from_section(payload),
-        payload,
-        rows,
-        &prototypes,
-        losses,
-    )
-}
-
 pub(crate) fn parameter_records_for_rows_cached(
     ctx: &DecodeContext<'_>,
     cache: &scalar::ScalarCache,
@@ -5825,25 +5808,25 @@ pub(crate) fn parameter_records_for_rows_cached(
                             )
                         });
                 let inline_without_carrier = inline.filter(|layout| layout.carrier.is_none());
-                let matrix_refused = conflict
-                    || (matrix_named.is_some() && named_frame.is_none())
-                    || inline_without_carrier.is_some_and(|layout| layout.matrix_frame);
-                let refused = matrix_refused
-                    || refused_rotation_inline
-                    || (named && named_frame.is_none())
+                let revolution_refused = refused_rotation_inline
+                    || (revolution_named.is_some() && named_frame.is_none())
                     || inline_without_carrier.is_some_and(|layout| layout.rotation_frame);
+                let refused = revolution_refused
+                    || conflict
+                    || (named && named_frame.is_none())
+                    || inline_without_carrier.is_some_and(|layout| layout.matrix_frame);
                 // A row has one carrier, so its first unresolved reading is its only loss.
                 if inline_without_carrier.is_some_and(|layout| layout.rotation_cylinder) {
                     losses.push(crate::loss::CreoLossCode::CylinderRotationEnvelopeUnresolved.note(format!(
                         "Cylinder {} at byte {} has a complete signed frame and radius that conflict with its envelope; its compounds remain native",
                         row.id, row.offset
                     )));
-                } else if matrix_refused {
+                } else if revolution_refused {
+                    losses.push(crate::loss::CreoLossCode::RevolutionCarrierUnresolved.note(format!("Cylinder {} at byte {} requires an agreeing complete rotation field, positive radius, and bounded envelope; its source remains native", row.id,row.offset)));
+                } else if refused {
                     losses.push(crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.note(format!(
                         "Cylinder {} at payload byte {} has a rotation frame that conflicts with its bounded envelope or with a second complete reading; its source remains native", row.id, row.offset,
                     )));
-                } else if refused {
-                    losses.push(crate::loss::CreoLossCode::RevolutionCarrierUnresolved.note(format!("Cylinder {} at byte {} requires an agreeing complete rotation field, positive radius, and bounded envelope; its source remains native", row.id,row.offset)));
                 }
                 if refused {
                     record.carrier = SurfaceParameterCarrier::RotationCylinderRefused;
@@ -8112,32 +8095,12 @@ pub(crate) fn plane_local_systems(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneLocalSystem>, CodecError> {
-    plane_local_systems_for_rows(ctx, payload, &rows(payload), losses)
-}
-
-pub(crate) fn plane_local_systems_for_rows(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    rows: &[SurfaceRow],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<PlaneLocalSystem>, CodecError> {
-    let parameters = parameter_records_for_rows(ctx, payload, rows, losses)?;
-    plane_local_systems_for_rows_with_parameters(ctx, payload, rows, &parameters, losses)
-}
-
-pub(crate) fn plane_local_systems_for_rows_with_parameters(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    rows: &[SurfaceRow],
-    parameters: &[SurfaceParameterRecord],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<PlaneLocalSystem>, CodecError> {
     plane_local_systems_for_rows_with_parameters_cached(
         ctx,
         &scalar::ScalarCache::from_section(payload),
         payload,
-        rows,
-        parameters,
+        &rows(payload),
+        &parameter_records_with_losses(ctx, payload, losses)?,
         losses,
     )
 }
