@@ -806,15 +806,8 @@ fn active_lines(managers: &Managers, active: Option<usize>) -> Result<Vec<LineRe
             Parsed::Malformed => Some(Err((Unread::Malformed, relation.text.trim().to_owned()))),
         })
         .collect::<Vec<_>>();
-    let mut assigned = HashMap::<&str, usize>::new();
-    for (line, _) in parsed.iter().flatten() {
-        *assigned.entry(line.name.as_str()).or_default() += 1;
-    }
-    let twice = assigned
-        .iter()
-        .filter(|(_, count)| **count > 1)
-        .map(|(name, _)| (*name).to_owned())
-        .collect::<HashSet<_>>();
+    let lines = parsed.iter().flatten();
+    let twice = cadmpeg_core::decode::repeated_keys(lines.map(|(line, _)| line.name.clone()));
     Ok(parsed
         .into_iter()
         .map(|line| {

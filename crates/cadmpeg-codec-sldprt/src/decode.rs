@@ -1059,26 +1059,27 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
         .iter()
         .flat_map(|history| &history.features);
     let unclassed_by_source = unclassed_features_by_source(features.clone());
-    let source_counts = count_keys(
+    let unique_sources = cadmpeg_core::decode::unique_keys(
         features
             .clone()
             .filter_map(super::records::Feature::source_value),
     );
-    let binding_counts = count_keys(
+    let unique_bindings = cadmpeg_core::decode::unique_keys(
         features
             .clone()
             .filter_map(|feature| feature.source_value().zip(feature.input_class.as_deref())),
     );
-    let named_binding_counts = count_keys(native.feature_input_lanes.iter().flat_map(|lane| {
-        let names = FeatureObjectNames::new(&lane.names);
-        features.clone().filter_map(move |feature| {
-            feature
-                .input_class
-                .as_deref()
-                .zip(names.of(feature))
-                .map(|(class, name)| (lane.id.as_str(), name.id.as_str(), class))
-        })
-    }));
+    let unique_named_bindings =
+        cadmpeg_core::decode::unique_keys(native.feature_input_lanes.iter().flat_map(|lane| {
+            let names = FeatureObjectNames::new(&lane.names);
+            features.clone().filter_map(move |feature| {
+                feature
+                    .input_class
+                    .as_deref()
+                    .zip(names.of(feature))
+                    .map(|(class, name)| (lane.id.as_str(), name.id.as_str(), class))
+            })
+        }));
     native
         .feature_input_lanes
         .iter()
@@ -1097,8 +1098,8 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
         })
         .filter(|(lane, class, name)| {
             let source_bound = name.object_id.and_then(ObjectId::value).is_some_and(|id| {
-                source_counts.get(&id).copied() == Some(1)
-                    && (binding_counts.get(&(id, class.name.as_str())).copied() == Some(1)
+                unique_sources.contains(&id)
+                    && (unique_bindings.contains(&(id, class.name.as_str()))
                         || native_object_class(&class.name)
                             .feature()
                             .is_some_and(|expected| {
@@ -1109,10 +1110,11 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
                                 })
                             }))
             });
-            let name_bound = named_binding_counts
-                .get(&(lane.id.as_str(), name.id.as_str(), class.name.as_str()))
-                .copied()
-                == Some(1);
+            let name_bound = unique_named_bindings.contains(&(
+                lane.id.as_str(),
+                name.id.as_str(),
+                class.name.as_str(),
+            ));
             !(source_bound || name_bound)
         })
         .count()
@@ -1265,7 +1267,7 @@ fn multiply_projected_sketch_relation_records(
             }
         }
     }
-    let projection_counts = count_keys(
+    cadmpeg_core::decode::repeated_keys(
         read.sketch_constraints
             .iter()
             .filter_map(|constraint| constraint.native_ref.as_deref())
@@ -1285,11 +1287,8 @@ fn multiply_projected_sketch_relation_records(
                     .filter_map(|constraint| constraint.native_ref.as_deref()),
             )
             .filter(|native_ref| native_relation_ids.contains(native_ref)),
-    );
-    projection_counts
-        .values()
-        .filter(|count| **count > 1)
-        .count()
+    )
+    .len()
 }
 
 fn conflicting_display_reference(
@@ -4492,13 +4491,8 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
     let mut taken = decoded.take_losses();
     let s = &decoded.stats;
     let mut losses = Vec::new();
-    let faces: std::collections::BTreeMap<_, _> = decoded
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.shell))
-        .collect();
-    let loops: std::collections::BTreeMap<_, _> =
-        decoded.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+    let face_shells = (decoded.faces.iter().map(|face| (&face.id, &face.shell))).collect();
+    let loop_shells = cadmpeg_ir::topology::owners::loops_from_faces(&face_shells, &decoded.loops);
     // An edge on a point, as at the pole of a sphere, bounds one face only.
     let points: HashSet<_> = decoded
         .curves
@@ -4520,10 +4514,7 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
         if point_edges.contains(&coedge.edge) {
             continue;
         }
-        if let Some(shell) = loops
-            .get(&coedge.owner_loop)
-            .and_then(|face| faces.get(face))
-        {
+        if let Some(shell) = loop_shells.get(&coedge.owner_loop) {
             *uses.entry((*shell, &coedge.edge)).or_insert(0usize) += 1;
         }
     }
@@ -4942,22 +4933,16 @@ fn assign_configuration_bodies(
             configuration.bodies = None;
         }
     }
-    let mut source_counts = BTreeMap::<u32, usize>::new();
-    for source_index in configurations
-        .iter()
-        .filter_map(|configuration| configuration.source_index)
-    {
-        if let Some(count) = source_counts.get_mut(&source_index) {
-            *count += 1;
-        } else {
-            source_counts.insert(source_index, 1);
-        }
-    }
+    let sources = cadmpeg_core::decode::unique_index(
+        configurations
+            .iter()
+            .filter_map(|configuration| Some((configuration.source_index?, ()))),
+    );
     for configuration in &mut *configurations {
         let Some(source_index) = configuration.source_index else {
             continue;
         };
-        if source_counts.get(&source_index) == Some(&1) {
+        if sources.get(&source_index) == Some(&Some(())) {
             if let Some(bodies) = partition_map.remove(&source_index) {
                 configuration.bodies =
                     Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
@@ -4981,7 +4966,7 @@ fn assign_configuration_bodies(
                     .ok()
                     .and_then(|index| container::manifest_configuration_name(scan, index))
             })
-            .filter(|_| !source_counts.contains_key(&source_index))
+            .filter(|_| !sources.contains_key(&source_index))
             .map_or_else(|| format!("Config-{source_index}"), str::to_owned);
         let ordinal = match configurations
             .iter()

@@ -376,14 +376,7 @@ pub(crate) fn attach(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
-        let Some(bulk) = scan
-            .entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-        else {
+        let Some(bulk) = scan.paired_bulk(&entry.name) else {
             continue;
         };
         let meta = scan.parsed_metastream(&entry.name)?;

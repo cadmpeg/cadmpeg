@@ -161,7 +161,13 @@ fn parameter_image(
         }
         let mut item_points = Vec::new();
         for (geometry, range) in &item.pcurves {
-            for parameter in sample_parameters(*range) {
+            let parameters = match geometry {
+                PcurveGeometry::Nurbs { nurbs } => {
+                    nurbs_span_parameters(nurbs.knots(), *range, BOUNDARY_WINDING_SAMPLES)
+                }
+                _ => sample_parameters(*range).collect(),
+            };
+            for parameter in parameters {
                 let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                     cadmpeg_ir::eval::decode::pcurve_uv(ctx, geometry, parameter),
                 )?)?
@@ -357,18 +363,11 @@ fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
     }
 }
 
-fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64> {
+fn nurbs_span_parameters(knots: &[f64], range: [f64; 2], default_steps: u32) -> Vec<f64> {
     // resource-cap: MAX_CURVED_SAMPLES = 4
     const MAX_CURVED_SAMPLES: usize = 512;
     const TARGET_CURVED_SAMPLES: usize = 256;
 
-    let Some(knots) = geometry
-        .solved()
-        .and_then(underlying_nurbs)
-        .map(NurbsCurve::knots)
-    else {
-        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
-    };
     let mut breaks = vec![range[0]];
     for &knot in knots {
         if knot > range[0] && knot < range[1] && knot > *breaks.last().unwrap_or(&range[0]) {
@@ -377,18 +376,26 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
     }
     breaks.push(range[1]);
     let Some(span_count) = breaks.len().checked_sub(1) else {
-        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+        return sample_parameters_with(range, default_steps).collect();
     };
     if span_count <= 1 {
-        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+        return sample_parameters_with(range, default_steps).collect();
     }
-    let max_steps_per_span = usize::try_from(CURVED_MODEL_BOUNDARY_SAMPLES).unwrap_or(64);
-    let steps_per_span = if span_count >= MAX_CURVED_SAMPLES {
-        1_u32
-    } else {
-        u32::try_from((TARGET_CURVED_SAMPLES / span_count).clamp(4, max_steps_per_span))
-            .unwrap_or(4)
-    };
+    if span_count >= MAX_CURVED_SAMPLES {
+        let last = span_count;
+        return (0..=MAX_CURVED_SAMPLES)
+            .map(|step| {
+                let idx = step
+                    .checked_mul(last)
+                    .map_or(last, |product| product / MAX_CURVED_SAMPLES);
+                breaks[idx]
+            })
+            .collect();
+    }
+    let max_steps_per_span = usize::try_from(default_steps).unwrap_or(64);
+    let steps_per_span =
+        u32::try_from((TARGET_CURVED_SAMPLES / span_count).clamp(1, max_steps_per_span))
+            .unwrap_or(1);
     let steps_per_span_usize = usize::try_from(steps_per_span).unwrap_or(4);
     let capacity = span_count
         .checked_mul(steps_per_span_usize)
@@ -409,6 +416,17 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
         }
     }
     parameters
+}
+
+fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64> {
+    let Some(knots) = geometry
+        .solved()
+        .and_then(underlying_nurbs)
+        .map(NurbsCurve::knots)
+    else {
+        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+    };
+    nurbs_span_parameters(knots, range, CURVED_MODEL_BOUNDARY_SAMPLES)
 }
 
 fn model_curve_points(
@@ -901,12 +919,12 @@ fn invert_model_points_on_solved(
                     return Err(limit.into());
                 }
                 let domain_spans = [
-                    stated[0]
-                        .map(|[a, b]| (b - a).abs())
-                        .or(Some(affine.u_bounds[1] - affine.u_bounds[0])),
-                    stated[1]
-                        .map(|[a, b]| (b - a).abs())
-                        .or(Some(affine.v_bounds[1] - affine.v_bounds[0])),
+                    Some(affine.u_bounds[1] - affine.u_bounds[0])
+                        .filter(|span| *span > 0.0)
+                        .or_else(|| stated[0].map(|[a, b]| (b - a).abs())),
+                    Some(affine.v_bounds[1] - affine.v_bounds[0])
+                        .filter(|span| *span > 0.0)
+                        .or_else(|| stated[1].map(|[a, b]| (b - a).abs())),
                 ];
                 let mut uvs = Vec::with_capacity(points.len());
                 for &point in points {
@@ -934,24 +952,20 @@ fn invert_model_points_on_solved(
                 )));
             }
             let domain_spans = [
-                stated[0]
-                    .or_else(|| {
-                        cadmpeg_ir::eval::nurbs_domain_knots(
-                            nurbs.u_degree(),
-                            nurbs.u_knots(),
-                            nurbs.u_count(),
-                        )
-                    })
-                    .map(|[a, b]| (b - a).abs()),
-                stated[1]
-                    .or_else(|| {
-                        cadmpeg_ir::eval::nurbs_domain_knots(
-                            nurbs.v_degree(),
-                            nurbs.v_knots(),
-                            nurbs.v_count(),
-                        )
-                    })
-                    .map(|[a, b]| (b - a).abs()),
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    nurbs.u_degree(),
+                    nurbs.u_knots(),
+                    nurbs.u_count(),
+                )
+                .or(stated[0])
+                .map(|[a, b]| (b - a).abs()),
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    nurbs.v_degree(),
+                    nurbs.v_knots(),
+                    nurbs.v_count(),
+                )
+                .or(stated[1])
+                .map(|[a, b]| (b - a).abs()),
             ];
             let mut uvs = Vec::with_capacity(points.len());
             let mut partials = Vec::with_capacity(points.len());
