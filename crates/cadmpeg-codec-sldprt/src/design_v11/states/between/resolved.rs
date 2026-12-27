@@ -39,7 +39,7 @@ struct Records<'a> {
     edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
     beside: HashMap<&'a EdgeId, Vec<&'a FaceId>>,
     around: HashMap<&'a VertexId, HashSet<&'a FaceId>>,
-    records: TopologyRecords<'a>,
+    topology: TopologyRecords<'a>,
 }
 
 impl<'a> Records<'a> {
@@ -61,12 +61,12 @@ impl<'a> Records<'a> {
                 named.push(&identity.target);
             }
         }
-        let records = TopologyRecords::new(&state.records);
+        let topology = TopologyRecords::new(&state.records);
         let mut edges = HashMap::<_, Vec<_>>::new();
         let mut beside = HashMap::<_, Vec<_>>::new();
         let mut around = HashMap::<_, HashSet<_>>::new();
         for coedge in &state.records.coedges {
-            let Some(face) = records
+            let Some(face) = topology
                 .loops(coedge.owner_loop.as_str())
                 .map(|owner| &owner.face)
             else {
@@ -74,7 +74,7 @@ impl<'a> Records<'a> {
             };
             edges.entry(face).or_default().push(&coedge.edge);
             beside.entry(&coedge.edge).or_default().push(face);
-            for vertex in records
+            for vertex in topology
                 .edges(coedge.edge.as_str())
                 .into_iter()
                 .flat_map(Edge::vertices)
@@ -87,7 +87,7 @@ impl<'a> Records<'a> {
             edges,
             beside,
             around,
-            records,
+            topology,
         }
     }
 
@@ -132,7 +132,7 @@ impl<'a> Records<'a> {
     }
 
     fn ends(&self, edge: &EdgeId) -> Option<&'a EdgeEnds> {
-        self.records.edges(edge.as_str())?.ends.as_ref()
+        self.topology.edges(edge.as_str())?.ends.as_ref()
     }
 
     fn ends_at(&self, edge: &EdgeId, first: &[&FaceId], second: &[&FaceId]) -> bool {
@@ -152,8 +152,8 @@ impl<'a> Records<'a> {
             return Ok(None);
         };
         let normal = |id: &FaceId| {
-            let face = self.records.faces(id.as_str())?;
-            let surface = self.records.surfaces(face.surface.as_str())?;
+            let face = self.topology.faces(id.as_str())?;
+            let surface = self.topology.surfaces(face.surface.as_str())?;
             match Carrier::of(surface.geometry.solved()?)? {
                 Carrier::Plane { normal, .. } => Some(normal),
                 Carrier::Cylinder { .. } => None,
@@ -198,12 +198,12 @@ impl<'a> Records<'a> {
     }
 
     fn vertex_point(&self, vertex: &VertexId) -> Option<FinitePoint3> {
-        let vertex = self.records.vertices(vertex.as_str())?;
-        Some(self.records.points(vertex.point.as_str())?.position())
+        let vertex = self.topology.vertices(vertex.as_str())?;
+        Some(self.topology.points(vertex.point.as_str())?.position())
     }
 
     fn edge_witness(&self, edge_id: &EdgeId) -> Result<Option<Witness>, ResourceLimit> {
-        let Some(edge) = self.records.edges(edge_id.as_str()) else {
+        let Some(edge) = self.topology.edges(edge_id.as_str()) else {
             return Ok(None);
         };
         let endpoints = edge.ends.as_ref().and_then(|ends| {
@@ -212,7 +212,9 @@ impl<'a> Records<'a> {
                 self.vertex_point(&ends.end)?,
             ])
         });
-        let curve = edge.curve().and_then(|id| self.records.curves(id.as_str()));
+        let curve = edge
+            .curve()
+            .and_then(|id| self.topology.curves(id.as_str()));
         let mut witness = Witness::of_edge(edge, curve, endpoints)?;
         witness.curves = curve
             .and_then(|curve| curve.geometry.solved())
@@ -632,7 +634,7 @@ impl<'a> Resolve<'a> {
 
     fn diagnose_edge_witness(&self, edge_id: &EdgeId) -> &'static str {
         let records = self.records();
-        let Some(edge) = records.records.edges(edge_id.as_str()) else {
+        let Some(edge) = records.topology.edges(edge_id.as_str()) else {
             return "the resolved edge is not in the stored input state";
         };
         let curve_id = match &edge.carrier {
@@ -641,7 +643,7 @@ impl<'a> Resolve<'a> {
                 return "the resolved edge carries no curve";
             }
         };
-        let Some(curve) = records.records.curves(curve_id.as_str()) else {
+        let Some(curve) = records.topology.curves(curve_id.as_str()) else {
             return "the resolved edge's carrier curve is not in the stored input state";
         };
         if curve.geometry.solved().is_none() {

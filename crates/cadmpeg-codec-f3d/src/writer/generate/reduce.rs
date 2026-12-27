@@ -1143,7 +1143,7 @@ impl<'a> Reduction<'a> {
                 linear,
                 &[
                     edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-                    fit.map(|fit| fit.get()),
+                    fit.map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                 ],
             );
             let start =

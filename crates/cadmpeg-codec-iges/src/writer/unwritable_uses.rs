@@ -92,7 +92,7 @@ fn face_uses<'ir>(index: &TopologyIndex<'ir>, face: &'ir Face) -> Vec<(&'ir Coed
         .loops
         .stated()
         .filter_map(|id| index.records.loops(id.as_str()))
-        .flat_map(|item| item.coedges())
+        .flat_map(cadmpeg_ir::topology::Loop::coedges)
         .filter_map(|id| index.records.coedges(id.as_str()))
         .collect::<Vec<_>>();
     let mut counts = BTreeMap::new();

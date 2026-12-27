@@ -96,7 +96,7 @@ fn traversed_uses(
         if use_.parameter_range.is_none() {
             let range = records
                 .pcurves(use_.pcurve.as_str())
-                .and_then(|pcurve| pcurve.parameter_range())
+                .and_then(cadmpeg_ir::geometry::pcurve::Pcurve::parameter_range)
                 .and_then(|range| {
                     let [start, end] = range.get();
                     DirectedParameterRange::new(match coedge.sense {

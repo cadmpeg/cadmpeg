@@ -240,7 +240,7 @@ pub(in crate::xt::encode) fn chart(
     let (Some(ends), Some(tolerance)) = (
         index.edge_ends.get(construction),
         (index.records.procedural_curves(construction.as_str()))
-            .and_then(|procedural| procedural.cache_fit_tolerance()),
+            .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance),
     ) else {
         return Ok(None);
     };
