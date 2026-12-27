@@ -126,7 +126,7 @@ impl Suppression {
                     .and_modify(|held| held.suppressed = Some(own))
                     .or_insert(FeatureStateOverride {
                         suppressed: Some(own),
-                        definition: None,
+                        ..FeatureStateOverride::new()
                     });
             }
         }

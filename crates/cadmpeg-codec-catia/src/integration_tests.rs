@@ -248,7 +248,7 @@ fn e5_pipeline_uses_the_coherent_record_stream_over_the_nested_spine() {
 fn e5_unclosed_result_transfers_the_nested_fbb_spine() {
     let bytes = with_e5_preamble(fbb_only_quad_catpart());
     let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
+        crate::families::scan::FamilyScan::read(ctx, bytes.clone())
     })
     .expect("scan the container");
     assert_eq!(scan.variant, Variant::E5Stream);
@@ -399,6 +399,7 @@ fn container_only_raw_payload_refuses_retained_bytes_before_copy() {
     let bytes = standard_catpart();
     let retained_len = crate::test_support::scan_service(bytes.clone())
         .brep
+        .as_ref()
         .expect("standard B-rep")
         .len();
     let mut cap = u64::try_from(retained_len - 1).expect("small fixture");
@@ -450,6 +451,7 @@ fn full_route_raw_payload_refuses_retained_bytes_before_copy() {
     let bytes = standard_catpart();
     let retained_len = crate::test_support::scan_service(bytes.clone())
         .brep
+        .as_ref()
         .expect("standard B-rep")
         .len();
     let mut options = DecodeOptions::default();

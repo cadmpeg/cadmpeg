@@ -142,7 +142,7 @@ impl CodecBackend for CatiaCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let scan = container::scan_bytes(ctx, root.window())?;
+        let scan = crate::families::scan::FamilyScan::read(ctx, root.window())?;
         summary::summarize(ctx, &scan)
     }
 

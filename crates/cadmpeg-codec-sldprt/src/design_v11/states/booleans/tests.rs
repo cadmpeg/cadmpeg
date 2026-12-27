@@ -45,11 +45,6 @@ fn revolve(name: &str) -> Feature {
 
 fn state(of: &str, base: StateBase, removed: Vec<RecordRef>) -> Evaluation {
     Evaluation {
-        id: evaluation(of),
-        scope: super::super::super::root_definition(),
-        configuration: None,
-        of: Evaluated::State(after(of)),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base,
             delta: StateDelta {
@@ -57,7 +52,12 @@ fn state(of: &str, base: StateBase, removed: Vec<RecordRef>) -> Evaluation {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation(of),
+            super::super::super::root_definition(),
+            Evaluated::State(after(of)),
+            EvaluationStatus::Current,
+        )
     }
 }
 

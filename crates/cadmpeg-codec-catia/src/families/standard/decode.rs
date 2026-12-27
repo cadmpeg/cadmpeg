@@ -84,7 +84,7 @@ use crate::assemble::{
     link_payload_carriers, ordered_range, preserve_raw_payload, rational_pcurve_arc, try_topology,
     unwrap_angle, TypedCounts,
 };
-use crate::container::{self, ContainerScan};
+use crate::container;
 use crate::coverage::{self};
 use crate::face_family::FaceFamilies;
 use crate::families::b5::transfer::{parameter_record_bounds, ResolvedOffsetSupport};
@@ -93,6 +93,7 @@ use crate::families::freeform::weighted_edges::FileEdgeTables;
 use crate::families::freeform::{
     append_consolidated_revolutions, append_freeform_surface_pools, ConsolidatedRevolutionBinding,
 };
+use crate::families::scan::FamilyScan;
 use crate::families::standard::fbb;
 use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
@@ -1441,7 +1442,7 @@ struct StandardPopulationSelection {
 
 fn standard_population_selections(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
+    scan: &FamilyScan<'_>,
 ) -> Result<
     Option<(
         StandardPopulationSelection,
@@ -1543,7 +1544,7 @@ impl<'a> StandardSharedConsolidated<'a> {
     fn object_streams(
         &self,
         ctx: &DecodeContext<'_>,
-        scan: &'a ContainerScan,
+        scan: &'a FamilyScan,
     ) -> Result<&ObjectStreams<'a>, CodecError> {
         if let Some(streams) = self.object_streams.get() {
             return Ok(streams);
@@ -1588,7 +1589,7 @@ impl<'a> StandardSharedConsolidated<'a> {
 
 fn freeform_tag_surfaces(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     records: &[StandardSurfaceRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<HashMap<u32, SurfaceGeometry>, CodecError> {
@@ -1627,7 +1628,7 @@ fn freeform_tag_surfaces(
 
 pub(in crate::families) fn try_decode_standard(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, cadmpeg_core::CodecError> {
     if scan.brep.is_none() {
@@ -1949,7 +1950,7 @@ fn merge_standard_population_annotations(
 
 fn try_decode_standard_populations<'a>(
     ctx: &DecodeContext<'_>,
-    scan: &'a ContainerScan,
+    scan: &'a FamilyScan,
     (first, rest): (&StandardPopulationSelection, &[StandardPopulationSelection]),
     refusal: &mut crate::nurbs::LaneRefusals,
     e5_jets: &[crate::families::e5::records::E5RollingBallJet],
@@ -2165,7 +2166,7 @@ fn try_decode_standard_populations<'a>(
 
 fn try_decode_standard_population<'a>(
     ctx: &DecodeContext<'_>,
-    scan: &'a ContainerScan,
+    scan: &'a FamilyScan,
     selection: Option<&StandardPopulationSelection>,
     refusal: &mut crate::nurbs::LaneRefusals,
     e5_jets: &[crate::families::e5::records::E5RollingBallJet],
@@ -2403,6 +2404,7 @@ fn try_decode_standard_population<'a>(
         &mut unknowns,
         &mut annotations,
         scan,
+        scan.variant,
         admitted!(UnknownId::mint(("catia:payload:unknown#brep-stream").to_owned()).map_err(cadmpeg_core::CodecError::malformed)),
     ) {
         Ok(index) => index,

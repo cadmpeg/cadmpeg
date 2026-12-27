@@ -26,7 +26,8 @@ use crate::admission::FamilyEntityAdmission;
 use crate::assemble::{
     annotate, give_up_faces, link_payload_carriers, preserve_raw_payload, try_topology,
 };
-use crate::container::{self, ContainerScan};
+use crate::container;
+use crate::families::scan::FamilyScan;
 use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
 
@@ -769,7 +770,7 @@ fn zero_entity_coverage(
 
 pub(in crate::families) fn try_decode_zero_entity(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, cadmpeg_core::CodecError> {
     (|| -> Option<Result<FamilyOutput, cadmpeg_core::CodecError>> {
@@ -808,6 +809,7 @@ pub(in crate::families) fn try_decode_zero_entity(
         &mut unknowns,
         &mut annotations,
         scan,
+        scan.variant,
         admitted!(cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#zero-entity".to_owned()).map_err(cadmpeg_core::CodecError::malformed)),
     ) {
         Ok(index) => index,
