@@ -12,11 +12,11 @@ use super::{
     entity_type, inherited_attribute, last_reference, listed_pcurves, record_values,
     source_numeric_id, RecordExt, ValueExt,
 };
+use cadmpeg_check::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;

@@ -136,7 +136,8 @@ fn face_loops(ir: &CadIr) -> Vec<(String, LoopBoundaryRole)> {
 fn decoded(bytes: Vec<u8>) -> CadIr {
     let result = decode(bytes);
     assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok());
     result.ir().clone()
 }
@@ -487,7 +488,8 @@ fn degenerate_pole_uv_boundary_resolves_winding_and_non_degenerate_open_uv_stays
             "reversed={reversed} losses={:#?}",
             result.report().losses
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+        let validation =
+            cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 

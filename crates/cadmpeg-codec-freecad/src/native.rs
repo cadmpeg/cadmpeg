@@ -21,7 +21,7 @@ use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
@@ -2046,37 +2046,26 @@ pub(crate) struct PropertyRecord {
     pub(crate) xml: RetainedXml,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DuplicateProperty;
-
-pub(crate) fn unique_property<P>(
-    properties: impl IntoIterator<Item = P>,
-    predicate: impl Fn(&PropertyRecord) -> bool,
-) -> Result<Option<P>, DuplicateProperty>
-where
-    P: std::ops::Deref<Target = PropertyRecord>,
-{
-    let mut matches = properties
-        .into_iter()
-        .filter(|property| predicate(property));
-    let property = matches.next();
-    if matches.next().is_some() {
-        return Err(DuplicateProperty);
+pub(crate) fn properties_by_owner<'a>(
+    properties: impl IntoIterator<Item = &'a PropertyRecord>,
+) -> HashMap<&'a str, Vec<&'a PropertyRecord>> {
+    let mut owned = HashMap::<_, Vec<_>>::new();
+    for property in properties {
+        owned
+            .entry(property.owner.as_str())
+            .or_default()
+            .push(property);
     }
-    Ok(property)
+    owned
 }
 
-pub(crate) fn sole_named_property<'a>(
-    owner: &str,
+/// The property `name` whose stored value has a reading.
+pub(crate) fn stored_property<'a>(
     properties: &[&'a PropertyRecord],
     name: &str,
-) -> Result<Option<&'a PropertyRecord>, CodecError> {
-    match unique_property(properties.iter().copied(), |property| property.name == name) {
-        Ok(property) => Ok(property),
-        Err(_) => Err(CodecError::malformed(format_args!(
-            "{owner} property {name} occurs more than once"
-        ))),
-    }
+) -> Option<&'a PropertyRecord> {
+    property(properties, name)
+        .filter(|property| matches!(property.body, PropertyBody::Persisted { .. }))
 }
 
 pub(crate) fn malformed(message: impl Into<String>) -> CodecError {
@@ -2105,7 +2094,7 @@ pub(crate) struct Binding<'a> {
 }
 
 impl PropertyRecord {
-    fn payload_error(&self) -> Option<&str> {
+    pub(crate) fn unreadable(&self) -> Option<&str> {
         match &self.body {
             PropertyBody::Unreadable(detail) => Some(detail),
             _ => None,
@@ -2249,7 +2238,7 @@ impl Serialize for PropertyRecord {
             family: self.family,
             status: self.status,
             transient: self.is_transient(),
-            payload_error: self.payload_error(),
+            payload_error: self.unreadable(),
             dynamic: self.dynamic(),
             order: self.order,
             values: self.values(),

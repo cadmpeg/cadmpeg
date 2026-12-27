@@ -132,7 +132,11 @@ impl CodecBackend for CatiaCodec {
         let prefix = prefix.window();
 
         if container::looks_like_catia(prefix) {
-            Ok(Confidence::High)
+            if container::is_standalone_cgr_prefix(prefix) {
+                Ok(Confidence::Low)
+            } else {
+                Ok(Confidence::High)
+            }
         } else {
             Ok(Confidence::No)
         }
