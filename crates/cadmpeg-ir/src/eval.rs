@@ -7344,8 +7344,7 @@ fn cacheless_circular_variable_blend_first_order(
     circular_arc_first_order(
         section.center,
         center_tangent,
-        &section.first,
-        &section.second,
+        [section.first, section.second].map(|track| (track.point(), track.tangent())),
         section.radius,
         section.radius_derivative,
         u,
@@ -7364,8 +7363,7 @@ fn cacheless_constant_rolling_ball_first_order(
     circular_arc_first_order(
         section.center,
         section.center_tangent,
-        &section.first,
-        &section.second,
+        [section.first, section.second].map(|track| (track.point(), track.tangent())),
         section.radius,
         Ok(0.0),
         u,
@@ -7381,25 +7379,21 @@ fn cacheless_constant_rolling_ball_first_order(
 fn circular_arc_first_order(
     center: Point3,
     center_tangent: Result<Vector3, EvaluationFailure<()>>,
-    first: &ContactTrack,
-    second: &ContactTrack,
+    contacts: [(Point3, Result<Vector3, EvaluationFailure<()>>); 2],
     radius: f64,
     radius_derivative: Result<f64, EvaluationFailure<()>>,
     u: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let delta_derivative = |track: &ContactTrack| {
-        let center_tangent = center_tangent?;
-        admit_derivative(vector_sum(&[
-            (1.0, track.tangent()?),
-            (-1.0, center_tangent),
-        ]))
-    };
-    let radius_direction = |track: &ContactTrack| {
-        let delta = admit_derivative(point_displacement(track.point(), center))?;
-        unit_vector_with_derivative(delta, delta_derivative(track))
-            .ok_or(EvaluationFailure::NoValue)
-    };
+    let radius_direction =
+        |(contact, tangent): (Point3, Result<Vector3, EvaluationFailure<()>>)| {
+            let delta = admit_derivative(point_displacement(contact, center))?;
+            let delta_derivative = center_tangent.and_then(|center_tangent| {
+                admit_derivative(vector_sum(&[(1.0, tangent?), (-1.0, center_tangent)]))
+            });
+            unit_vector_with_derivative(delta, delta_derivative).ok_or(EvaluationFailure::NoValue)
+        };
+    let [first, second] = contacts;
     let (first_radius, first_radius_v) = radius_direction(first).map_err(unreached)?;
     let (second_radius, second_radius_v) = radius_direction(second).map_err(unreached)?;
     let first_unit = UnitVector3::new(first_radius).ok_or(EvaluationFailure::NoValue)?;

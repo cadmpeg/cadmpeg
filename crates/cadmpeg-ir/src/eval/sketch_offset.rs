@@ -94,21 +94,12 @@ impl EndFrames {
         }))
     }
 
-    /// Whether the ends meet and the curve runs smoothly through them.
-    fn has_smooth_seam(&self, linear_tolerance: f64) -> bool {
-        let [first, last] = &self.0;
-        let gap = (first.point.u - last.point.u).portable_hypot(first.point.v - last.point.v);
-        gap <= linear_tolerance.max(EPS_OFFSET_DISTANCE * coordinate_scale(first.point, last.point))
-            && first.tangent.dot(last.tangent) > 0.0
-            && first.tangent.cross(last.tangent).norm() <= EPS_PARALLEL_TANGENTS
-    }
-
     /// The signed distance at which `result` is an offset of this curve,
     /// positive on the left.
     ///
-    /// The ends must have parallel tangents and one common normal displacement
-    /// larger than the tolerance. `result` can run the other way and can have
-    /// another degree and other knots. The answer states the frames at the
+    /// Both ends must have tangents of one direction and one common normal
+    /// displacement larger than the tolerance. `result` can run the other way
+    /// as a whole and can have another degree and other knots. The answer states the frames at the
     /// ends; it does not compare the curves between them.
     ///
     /// Quantized poles turn the tangent of a short leg. When no direction of
@@ -126,11 +117,6 @@ impl EndFrames {
             .any(|bound| !bound.is_finite() || *bound < 0.0)
         {
             return None;
-        }
-        // Both directions fit two closed curves with a smooth seam and give one
-        // distance.
-        if self.has_smooth_seam(linear_tolerance) && result.has_smooth_seam(linear_tolerance) {
-            return self.frame_offset(result, linear_tolerance, EPS_PARALLEL_TANGENTS);
         }
         let reversed = result.reversed();
         [EPS_PARALLEL_TANGENTS, widest_tangent_sine]
@@ -156,7 +142,8 @@ impl EndFrames {
             let tangent = source.tangent;
             let parallel = EPS_PARALLEL_TANGENTS
                 .max((linear_tolerance / source.span.min(result.span)).min(widest_tangent_sine));
-            if tangent.cross(result.tangent).norm() > parallel {
+            if tangent.dot(result.tangent) <= 0.0 || tangent.cross(result.tangent).norm() > parallel
+            {
                 return None;
             }
             let displacement = |x, y| {

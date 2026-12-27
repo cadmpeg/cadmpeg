@@ -30,8 +30,6 @@ fn admit_base_endpoint(value: Option<f64>) -> Result<Option<FiniteReal>, Procedu
         .transpose()
 }
 
-const EPS_OFFSET_PLANE_NORMAL: f64 = 1.0e-10;
-
 /// Admitted surface offset curve parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -445,7 +443,7 @@ impl OffsetCurveConstruction {
     ) -> Result<Self, ProceduralGeometryError> {
         let side = side.admit().filter(|side| match side {
             OffsetSide::PlaneNormal { normal } => {
-                (normal.norm() - 1.0).abs() <= EPS_OFFSET_PLANE_NORMAL
+                crate::units::UnitVector3::new(normal.get()).is_some()
             }
             OffsetSide::Direction { direction, .. } => direction.norm() > 0.0,
         });

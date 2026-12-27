@@ -10,8 +10,9 @@ use std::collections::HashMap;
 
 use super::admission;
 use super::admit_point;
-use super::canal::section_turn;
-use super::edge_range::closure;
+use super::canal::{curve_follow, distance_hessian, section_rates, section_turn, surface_follow};
+use super::circular_arc_first_order;
+use super::edge_range::{closes_within_rounding, closure};
 use super::foot::{surface_foot, FootAxis, FootSearch, SecondOrderJet};
 use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
@@ -21,6 +22,7 @@ use super::surface_first_order;
 use super::surface_jet;
 use super::swept::{SweepMotion, SweptSurface};
 use super::EvaluationFailure;
+use super::SurfaceFirstOrder;
 use super::UNREACHED_POINT;
 use crate::geometry::analytic::Nappe;
 use crate::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
@@ -41,6 +43,19 @@ const SECTION_RESIDUAL: f64 = 1.0e-10;
 const SECTION_PLANE_RESIDUAL: f64 = 1.0e-7;
 const SECTION_MIN_DETERMINANT: f64 = 1.0e-12;
 const INTERSECTION_MIN_DETERMINANT: f64 = 1.0e-9;
+/// Longest distance from an intersection point to its foot on a surface. A
+/// longer one is past the border of the surface.
+const INTERSECTION_FOOT_DISTANCE: f64 = 1.0e-5;
+/// Widest gap between two surfaces that touch.
+const CONTACT_GAP: f64 = 1.0e-6;
+/// Least relative curvature, per length unit, of two surfaces that do not
+/// coincide around a contact.
+const CONTACT_LEAST_CURVATURE: f64 = 1.0e-9;
+/// Largest ratio of the relative curvatures of surfaces that touch along a line.
+const CONTACT_LINE_RATIO: f64 = 1.0e-3;
+/// Nodes that a closed chart repeats past each end. The effect of a node on
+/// the spline is less than half at each next node.
+const SEAM_NODES: usize = 32;
 const NURBS_ITERATIONS: usize = 32;
 const SPINE_SEARCH_STEPS: usize = 128;
 const SPINE_BISECTIONS: usize = 48;
@@ -109,6 +124,42 @@ fn memoized_section(
     }
 }
 
+struct SpineBlend<'ir, 'payload> {
+    supports: [SectionSupport<'ir>; 2],
+    seeds: SpineSeeds<'payload>,
+    radius: f64,
+}
+
+impl<'ir, 'payload> SpineBlend<'ir, 'payload> {
+    fn of(
+        admission: admission::EvaluationAdmission<'_, '_>,
+        index: &crate::index::ModelIndex<'ir>,
+        payload: &'payload BlendSurfacePayload,
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let no_value = EvaluationFailure::NoValue;
+        let spine = payload.spine().as_ref().ok_or(no_value)?;
+        let [first, second] = payload.supports();
+        let first = support_geometry(admission, index, &first.as_ref().ok_or(no_value)?.surface)?;
+        let second = support_geometry(admission, index, &second.as_ref().ok_or(no_value)?.surface)?;
+        Ok(Self {
+            supports: [first, second],
+            seeds: SpineSeeds::from_spine(admission, index, spine)?,
+            radius: constant_radius(payload).ok_or(no_value)?,
+        })
+    }
+}
+
+fn constant_radius(payload: &BlendSurfacePayload) -> Option<f64> {
+    match payload.radius() {
+        BlendRadiusLaw::Constant { signed_radius } => Some(signed_radius.get().abs()),
+        _ => None,
+    }
+}
+
+fn has_circular_section(payload: &BlendSurfacePayload, u: f64, v: f64) -> bool {
+    *payload.cross_section() == BlendCrossSection::Circular && u.is_finite() && v.is_finite()
+}
+
 pub(super) fn spine_rolling_ball_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -117,21 +168,14 @@ pub(super) fn spine_rolling_ball_point(
     v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     let no_value = EvaluationFailure::NoValue;
-    let BlendRadiusLaw::Constant { signed_radius } = payload.radius() else {
-        return Err(no_value);
-    };
-    if *payload.cross_section() != BlendCrossSection::Circular || !u.is_finite() || !v.is_finite() {
-        return Err(no_value);
-    }
-    let radius = signed_radius.get().abs();
+    let radius = constant_radius(payload)
+        .filter(|_| has_circular_section(payload, u, v))
+        .ok_or(no_value)?;
     let section = memoized_section(payload, u, || {
-        let spine = payload.spine().as_ref().ok_or(no_value)?;
-        let [first, second] = payload.supports();
-        let first = support_geometry(admission, index, &first.as_ref().ok_or(no_value)?.surface)?;
-        let second = support_geometry(admission, index, &second.as_ref().ok_or(no_value)?.surface)?;
-        let (seed, tangent) =
-            SpineSeeds::from_spine(admission, index, spine)?.seed_at(admission, index, u)?;
-        supported_section(admission, [first, second], seed, tangent, radius)
+        let blend = SpineBlend::of(admission, index, payload)?;
+        let (seed, tangent) = blend.seeds.seed_at(admission, index, u)?;
+        let solved = supported_section(admission, blend.supports, seed, tangent, radius)?;
+        Ok(solved.map(|(section, _)| section))
     })?
     .ok_or(no_value)?;
     let point = minor_circular_arc_point(
@@ -143,6 +187,78 @@ pub(super) fn spine_rolling_ball_point(
     )
     .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
     admit_point(point)
+}
+
+/// The point of [`spine_rolling_ball_point`] and its partials along the spine
+/// and across the section.
+pub(super) fn spine_rolling_ball_first_order(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'_>,
+    payload: &BlendSurfacePayload,
+    u: f64,
+    v: f64,
+) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
+    let no_value = EvaluationFailure::NoValue;
+    if !has_circular_section(payload, u, v) {
+        return Err(no_value);
+    }
+    let blend = SpineBlend::of(admission, index, payload)?;
+    let (seed, seed_rate) = blend.seeds.seed_at(admission, index, u)?;
+    let (section, supports) =
+        supported_section(admission, blend.supports, seed, seed_rate, blend.radius)?
+            .ok_or(no_value)?;
+    let rates = supported_section_rates(&supports, &section, seed, seed_rate)?;
+    let missing = Err(EvaluationFailure::NoValue);
+    let (center_rate, contact_rates) = rates
+        .map_or((missing, [missing; 2]), |(center, contacts)| {
+            (Ok(center), contacts.map(Ok))
+        });
+    let SurfaceFirstOrder { point, first } = circular_arc_first_order(
+        section.center,
+        center_rate,
+        [0, 1].map(|side| (section.contacts[side], contact_rates[side])),
+        blend.radius,
+        Ok(0.0),
+        v,
+    )?;
+    Ok(SurfaceFirstOrder {
+        point,
+        first: first.map(|[across, along]| [along, across]),
+    })
+}
+
+type SectionRates = (Vector3, [Vector3; 2]);
+
+/// The derivatives of the centre and of both contacts of `section` where its
+/// spine point `seed` moves at `seed_rate`.
+fn supported_section_rates(
+    supports: &[Support<'_, '_, '_>; 2],
+    section: &RollingBallSection,
+    seed: Point3,
+    seed_rate: Vector3,
+) -> Result<Option<SectionRates>, EvaluationFailure<Point3>> {
+    let Some((pair, distances)) = NormalPair::from_contacts(section.center, section.contacts)
+    else {
+        return Ok(None);
+    };
+    let Some(axis) = pair.tangent() else {
+        return Ok(None);
+    };
+    let follow = |side: usize| supports[side].follow(section.contacts[side], section.center);
+    let (Some(first), Some(second)) = (follow(0)?, follow(1)?) else {
+        return Ok(None);
+    };
+    let normals = pair.normals();
+    let hessians = [
+        distance_hessian(first, normals[0], 1.0 / distances[0]),
+        distance_hessian(second, normals[1], 1.0 / distances[1]),
+    ];
+    let offset = difference(section.center, seed);
+    let rates = section_rates(&pair, &hessians, offset, axis, seed_rate);
+    Ok(rates.map(|rates| {
+        let contact = |side: usize| rates.centre - rates.normals[side].scale(distances[side]);
+        (rates.centre, [contact(0), contact(1)])
+    }))
 }
 
 /// The `[u, v]` box that covers `points` on a constant circular blend.
@@ -160,19 +276,18 @@ pub fn spine_rolling_ball_domain(
     points: &[Point3],
     whole_spine: bool,
 ) -> Result<Option<[[f64; 2]; 2]>, EvaluationFailure<Point3>> {
-    let no_value = EvaluationFailure::NoValue;
-    let BlendRadiusLaw::Constant { signed_radius } = payload.radius() else {
+    if constant_radius(payload).is_none() {
         return Ok(None);
-    };
-    let radius = signed_radius.get().abs();
-    let spine = payload.spine().as_ref().ok_or(no_value)?;
-    let [first, second] = payload.supports();
-    let first = support_geometry(admission, index, &first.as_ref().ok_or(no_value)?.surface)?;
-    let second = support_geometry(admission, index, &second.as_ref().ok_or(no_value)?.surface)?;
+    }
+    let SpineBlend {
+        supports,
+        seeds,
+        radius,
+    } = SpineBlend::of(admission, index, payload)?;
+    let spine = payload.spine().as_ref().ok_or(EvaluationFailure::NoValue)?;
     let Some((domain, periodic, closed)) = spine_domain(admission, index, spine)? else {
         return Ok(None);
     };
-    let seeds = SpineSeeds::from_spine(admission, index, spine)?;
     let mut spine_parameters = Vec::with_capacity(points.len());
     let mut section_parameters = Vec::with_capacity(points.len());
     for point in points {
@@ -180,7 +295,7 @@ pub fn spine_rolling_ball_domain(
             return Ok(None);
         };
         let (seed, tangent) = seeds.seed_at(admission, index, u)?;
-        let Some(section) = supported_section(admission, [first, second], seed, tangent, radius)?
+        let Some((section, _)) = supported_section(admission, supports, seed, tangent, radius)?
         else {
             return Ok(None);
         };
@@ -314,15 +429,8 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 return Ok(None);
             };
             if distance != 0.0 {
-                let tangent = super::curve_tangent_solved(self.admission, curve, parameter)
-                    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                    .get();
-                let acceleration =
-                    super::curve_second_derivative_solved(self.admission, curve, parameter)
-                        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                        .get();
-                let transverse = tangent - super::scale_vector(direction, tangent.dot(direction));
-                let scale = 1.0 - distance * acceleration.dot(normal) / transverse.dot(transverse);
+                let rail = swept_rail(self.admission, curve, direction, parameter)?;
+                let scale = rail.scale_at(distance, normal);
                 if !scale.is_finite() || scale <= SECTION_RESIDUAL {
                     return Ok(None);
                 }
@@ -386,6 +494,122 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         };
         Ok(normal.map(|normal| (foot, normal)))
     }
+
+    /// The first and second partials of the support at `contact`, the foot that
+    /// [`Self::closest_foot`] gave last. A sweep has only the part of the
+    /// second partial along its normal. An edge has none.
+    fn bends(&self, contact: Point3) -> Result<Option<Bends>, EvaluationFailure<Point3>> {
+        if let Some((curve, direction, distance)) = self.sweep {
+            let [parameter, _] = self.parameters.ok_or(EvaluationFailure::NoValue)?;
+            let rail = swept_rail(self.admission, curve, direction, parameter)?;
+            return Ok(unit(rail.tangent.cross(direction)).map(|normal| {
+                let scale = rail.scale_at(distance, normal);
+                let none = Vector3::new(0.0, 0.0, 0.0);
+                Bends {
+                    first: [rail.tangent.scale(scale), direction],
+                    second: [normal.scale(scale * rail.bend.dot(normal)), none, none],
+                }
+            }));
+        }
+        let Some((geometry, solved)) = self
+            .geometry
+            .and_then(|geometry| Some((geometry, geometry.solved()?)))
+        else {
+            return Ok(None);
+        };
+        let parameters = self.parameters.or_else(|| {
+            super::analytic_surface_parameters_solved(solved, contact).map(|at| [at.u, at.v])
+        });
+        let Some([u, v]) = parameters else {
+            return Ok(None);
+        };
+        let jet = surface_jet(self.admission, geometry, u, v)?;
+        let (Some(first), Some(second)) = (present(jet.first)?, present(jet.second)?) else {
+            return Ok(None);
+        };
+        Ok(Some(Bends {
+            first: FiniteVector3::raw_array(first),
+            second: FiniteVector3::raw_array(second),
+        }))
+    }
+
+    /// The derivative of the foot `contact` of `center` along `center`.
+    fn follow(
+        &self,
+        contact: Point3,
+        center: Point3,
+    ) -> Result<Option<[Vector3; 3]>, EvaluationFailure<Point3>> {
+        let reach = difference(contact, center);
+        if let Some(edge) = self.edge {
+            return Ok(edge_bend(edge, contact)
+                .and_then(|[tangent, bend]| curve_follow(reach, tangent, bend)));
+        }
+        Ok(self
+            .bends(contact)?
+            .and_then(|Bends { first, second }| surface_follow(reach, first, second)))
+    }
+}
+
+struct Bends {
+    first: [Vector3; 2],
+    second: [Vector3; 3],
+}
+
+impl Bends {
+    /// The second fundamental form for `normal` on two tangent vectors `axes`,
+    /// as its values on the pairs `[00, 01, 11]`.
+    fn form(&self, normal: Vector3, axes: [Vector3; 2]) -> Option<[f64; 3]> {
+        let [su, sv] = self.first;
+        let [e, f, g] = [su.dot(su), su.dot(sv), sv.dot(sv)];
+        let determinant = e * g - f * f;
+        if !determinant.is_finite() || determinant <= 0.0 {
+            return None;
+        }
+        let [first, second] = axes.map(|axis| {
+            let (along_u, along_v) = (axis.dot(su), axis.dot(sv));
+            [
+                (g * along_u - f * along_v) / determinant,
+                (e * along_v - f * along_u) / determinant,
+            ]
+        });
+        let [uu, uv, vv] = self.second.map(|second| second.dot(normal));
+        let on = |a: [f64; 2], b: [f64; 2]| {
+            a[0] * b[0] * uu + (a[0] * b[1] + a[1] * b[0]) * uv + a[1] * b[1] * vv
+        };
+        Some([on(first, first), on(first, second), on(second, second)])
+    }
+}
+
+struct SweptRail {
+    /// Curve tangent across the sweep direction.
+    tangent: Vector3,
+    bend: Vector3,
+}
+
+impl SweptRail {
+    /// The length ratio of the rail at `distance` along `normal` to this rail.
+    fn scale_at(&self, distance: f64, normal: Vector3) -> f64 {
+        1.0 - distance * self.bend.dot(normal) / self.tangent.dot(self.tangent)
+    }
+}
+
+fn swept_rail(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    curve: &SolvedCurveGeometry,
+    direction: Vector3,
+    parameter: f64,
+) -> Result<SweptRail, EvaluationFailure<Point3>> {
+    let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
+    let tangent = super::curve_tangent_solved(admission, curve, parameter)
+        .map_err(unreached)?
+        .get();
+    let bend = super::curve_second_derivative_solved(admission, curve, parameter)
+        .map_err(unreached)?
+        .get();
+    Ok(SweptRail {
+        tangent: tangent - super::scale_vector(direction, tangent.dot(direction)),
+        bend,
+    })
 }
 
 /// The point at `u` on the exact intersection of two solved surfaces, seeded by a
@@ -393,8 +617,8 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
 ///
 /// # Errors
 ///
-/// Returns `NoValue` for another surface, and where the surfaces meet
-/// tangentially.
+/// Returns `NoValue` for another surface, and where the point is past the
+/// border of a surface.
 pub fn exact_intersection_point<'surface>(
     admission: admission::EvaluationAdmission<'_, '_>,
     supports: [impl Into<SectionSupport<'surface>>; 2],
@@ -510,7 +734,11 @@ pub fn exact_blend_cap_point<'surface>(
             .iter()
             .all(|value| value.abs() <= SECTION_RESIDUAL)
         {
-            return admit_point(point);
+            return if reaches(point, other_foot) {
+                admit_point(point)
+            } else {
+                Err(no_value)
+            };
         }
         let changes = residuals.map(|residual| -residual);
         let step = normals
@@ -578,8 +806,8 @@ fn closest_on_blend(
 }
 
 /// The point and unit tangent on the intersection of two solved surfaces
-/// nearest `seed`, or `None` when the intersection does not converge or is
-/// tangential.
+/// nearest `seed`, or `None` when the intersection does not converge, is past
+/// the border of a surface, or is a contact without one direction.
 ///
 /// On a cone, the intersection is that on the nappe nearest to `beside`, so that
 /// a seed past the apex does not lead to the other nappe.
@@ -610,6 +838,7 @@ fn intersection_point_with_tangent(
     seed: Point3,
 ) -> Result<Option<(Point3, Option<Vector3>)>, EvaluationFailure<Point3>> {
     let mut point = seed;
+    let mut last_gap = f64::INFINITY;
     for _ in 0..SECTION_ITERATIONS {
         let [first_support, second_support] = &mut supports;
         let (Some((first, first_normal)), Some((second, second_normal))) = (
@@ -619,21 +848,34 @@ fn intersection_point_with_tangent(
             return Ok(None);
         };
         let normals = NormalPair::new([first_normal, second_normal]);
-        let tangent = normals.tangent();
+        let Some(tangent) = normals
+            .tangent()
+            .filter(|_| normals.cross().norm() >= INTERSECTION_MIN_DETERMINANT)
+        else {
+            let gap = first.distance(second);
+            point = offset(first, &[(0.5, difference(second, first))]);
+            if gap <= CONTACT_GAP {
+                let tangent = contact_tangent(&supports, [first, second], first_normal)?;
+                return Ok(Some((point, tangent)));
+            }
+            if gap > 0.5 * last_gap {
+                return Ok(None);
+            }
+            last_gap = gap;
+            continue;
+        };
         let residuals = [
             difference(point, first).dot(first_normal),
             difference(point, second).dot(second_normal),
-            tangent.map_or(0.0, |tangent| difference(point, seed).dot(tangent)),
+            difference(point, seed).dot(tangent),
         ];
         if residuals
             .iter()
             .all(|value| value.abs() <= SECTION_RESIDUAL)
         {
-            return Ok(Some((point, tangent)));
+            let on_both = reaches(point, first) && reaches(point, second);
+            return Ok(on_both.then_some((point, Some(tangent))));
         }
-        let Some(tangent) = tangent else {
-            return Ok(None);
-        };
         let changes = residuals.map(|residual| -residual);
         let Some(step) = normals.step(tangent, changes, INTERSECTION_MIN_DETERMINANT) else {
             return Ok(None);
@@ -641,6 +883,46 @@ fn intersection_point_with_tangent(
         point = offset(point, &step);
     }
     Ok(None)
+}
+
+fn reaches(point: Point3, foot: Point3) -> bool {
+    point.distance(foot) <= INTERSECTION_FOOT_DISTANCE
+}
+
+/// The direction in which two surfaces that touch at `feet` stay in contact:
+/// the one without relative curvature. `None` where the surfaces touch at one
+/// point, cross, or coincide.
+fn contact_tangent(
+    supports: &[Support<'_, '_, '_>; 2],
+    feet: [Point3; 2],
+    normal: Vector3,
+) -> Result<Option<Vector3>, EvaluationFailure<Point3>> {
+    let (Some(first), Some(second)) = (supports[0].bends(feet[0])?, supports[1].bends(feet[1])?)
+    else {
+        return Ok(None);
+    };
+    let Some(along) = unit(first.first[0]) else {
+        return Ok(None);
+    };
+    let axes = [along, normal.cross(along)];
+    let (Some(first), Some(second)) = (first.form(normal, axes), second.form(normal, axes)) else {
+        return Ok(None);
+    };
+    let [aa, ab, bb] = [0, 1, 2].map(|term| first[term] - second[term]);
+    let (mean, half) = (0.5 * (aa + bb), 0.5 * (aa - bb));
+    let spread = half.portable_hypot(ab);
+    let (largest, least) = (mean.abs() + spread, (mean.abs() - spread).abs());
+    if !(largest > CONTACT_LEAST_CURVATURE && least <= CONTACT_LINE_RATIO * largest) {
+        return Ok(None);
+    }
+    let bent = 0.5 * ab.portable_atan2(half);
+    let straight = if mean > 0.0 {
+        bent + std::f64::consts::FRAC_PI_2
+    } else {
+        bent
+    };
+    let (sine, cosine) = straight.portable_sin_cos();
+    Ok(Some(axes[0].scale(cosine) + axes[1].scale(sine)))
 }
 
 type SpineDomain = ([f64; 2], bool, bool);
@@ -671,15 +953,13 @@ fn spine_domain(
     })
 }
 
-const CLOSED_SPINE_GAP: f64 = 1e-9;
-
 fn spine_closes(
     admission: admission::EvaluationAdmission<'_, '_>,
     spine: &SolvedCurveGeometry,
     domain: [f64; 2],
 ) -> Result<bool, EvaluationFailure<Point3>> {
     let closure = closure(admission, spine, domain)?;
-    Ok(closure.is_some_and(|(_, gap)| gap <= CLOSED_SPINE_GAP))
+    Ok(closure.is_some_and(|(start, gap)| closes_within_rounding(start.get(), gap)))
 }
 
 fn spine_parameter(
@@ -1044,13 +1324,30 @@ fn closest_on_edge(edge: &SolvedCurveGeometry, point: Point3) -> Option<Point3> 
     }
 }
 
-fn supported_section(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    supports: [SectionSupport<'_>; 2],
+type SupportedSection<'surface, 'ctx, 'arena> =
+    (RollingBallSection, [Support<'surface, 'ctx, 'arena>; 2]);
+
+fn edge_bend(edge: &SolvedCurveGeometry, contact: Point3) -> Option<[Vector3; 2]> {
+    match edge {
+        SolvedCurveGeometry::Line(line) => {
+            Some([*line.direction().as_raw(), Vector3::new(0.0, 0.0, 0.0)])
+        }
+        SolvedCurveGeometry::Circle(circle) => {
+            let radial = difference(contact, circle.center().get());
+            let tangent = circle.frame().axis().as_raw().cross(radial);
+            Some([tangent, radial.scale(-1.0)])
+        }
+        _ => None,
+    }
+}
+
+fn supported_section<'surface, 'ctx, 'arena>(
+    admission: admission::EvaluationAdmission<'ctx, 'arena>,
+    supports: [SectionSupport<'surface>; 2],
     seed: Point3,
     tangent: Vector3,
     radius: f64,
-) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
+) -> Result<Option<SupportedSection<'surface, 'ctx, 'arena>>, EvaluationFailure<Point3>> {
     let mut supports = supports.map(|support| Support::from_section(admission, support));
     for support in &mut supports {
         if support.nappe_at(seed).is_some() {
@@ -1063,7 +1360,9 @@ fn supported_section(
         tangent,
         radius,
     )?;
-    Ok(section.filter(|section| hold_contacts(&supports, section)))
+    Ok(section
+        .filter(|section| hold_contacts(&supports, section))
+        .map(|section| (section, supports)))
 }
 
 /// The closest point on a NURBS surface and its parameters, from `start` or
@@ -1164,7 +1463,8 @@ impl<'a> SpineSeeds<'a> {
 }
 
 /// The natural cubic spline through the nodes of a degree-one chart. Its
-/// continuous curvature keeps a solved section smooth across the nodes.
+/// continuous curvature keeps a solved section smooth across the nodes. The
+/// nodes of a closed chart repeat past its ends, so that its seam is smooth too.
 pub struct SmoothChart {
     parameters: Vec<f64>,
     axes: [(Vec<f64>, Vec<f64>); 3],
@@ -1180,7 +1480,10 @@ impl SmoothChart {
         }
         let (_, rest) = chart.knots().as_slice().split_first()?;
         let (_, parameters) = rest.split_last()?;
-        Self::new(parameters, &chart.pole_rows().raw_points())
+        let points = chart.pole_rows().raw_points();
+        wrapped_nodes(parameters, &points)
+            .and_then(|(parameters, points)| Self::new(&parameters, &points))
+            .or_else(|| Self::new(parameters, &points))
     }
 
     fn new(parameters: &[f64], points: &[Point3]) -> Option<Self> {
@@ -1212,6 +1515,24 @@ impl SmoothChart {
             .map(|(values, curvatures)| spline_value(&self.parameters, values, curvatures, u));
         (Point3::new(x, y, z), Vector3::new(dx, dy, dz))
     }
+}
+
+/// The nodes of a closed chart with [`SEAM_NODES`] more past each end.
+fn wrapped_nodes(parameters: &[f64], points: &[Point3]) -> Option<(Vec<f64>, Vec<Point3>)> {
+    let (start, end) = (*points.first()?, *points.last()?);
+    let spans = parameters.len().checked_sub(1).filter(|spans| *spans > 1)?;
+    if points.len() != parameters.len() || !closes_within_rounding(start, start.distance(end)) {
+        return None;
+    }
+    let period = parameters[spans] - parameters[0];
+    let turned = |node: usize, turns: f64| (parameters[node] + turns * period, points[node]);
+    let turns = |nodes: usize| f64_from_index(nodes.div_ceil(spans)).unwrap_or(f64::NAN);
+    let before = (1..=SEAM_NODES)
+        .rev()
+        .map(|back| turned((spans - back % spans) % spans, -turns(back)));
+    let after = (1..=SEAM_NODES).map(|ahead| turned((ahead - 1) % spans + 1, turns(ahead)));
+    let nodes = parameters.iter().copied().zip(points.iter().copied());
+    Some(before.chain(nodes).chain(after).unzip())
 }
 
 fn natural_spline_curvatures(parameters: &[f64], values: &[f64]) -> Vec<f64> {
