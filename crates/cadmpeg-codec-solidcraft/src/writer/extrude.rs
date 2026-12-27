@@ -576,7 +576,7 @@ mod tests {
         lowered.lineage.sketches.insert(sketch.id.clone(), entities);
         let frame = super::super::sketch::sketch_plane_frame(match &sketch.plane {
             cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(p) => p,
-            _ => panic!("placed"),
+            cadmpeg_ir::design::ops::sketch::SketchPlane::Block => panic!("placed"),
         })
         .unwrap();
         lowered
@@ -586,7 +586,7 @@ mod tests {
         (ir, lowered)
     }
 
-    fn base_doc(extent: Value) -> Value {
+    fn base_doc(extent: &Value) -> Value {
         json!({
             "format": "solidcraft/87",
             "name": "Ext",
@@ -614,7 +614,7 @@ mod tests {
 
     #[test]
     fn amount_and_through_all_writes_both_sides() {
-        let (ir, lowered) = extrude_ir(&base_doc(json!({
+        let (ir, lowered) = extrude_ir(&base_doc(&json!({
             "distance2": "5 mm",
             "through_all": true,
             "direction": "positive"
@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn live_start_plane_reports_baked_link_loss() {
-        let (ir, lowered) = extrude_ir(&base_doc(json!({
+        let (ir, lowered) = extrude_ir(&base_doc(&json!({
             "distance": "10 mm",
             "direction": "positive"
         })));
@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn two_sided_extrude_rejects_zero_or_negative_amounts() {
-        let (ir, lowered) = extrude_ir(&base_doc(json!({
+        let (ir, lowered) = extrude_ir(&base_doc(&json!({
             "distance": "5 mm",
             "direction": "positive"
         })));
@@ -706,7 +706,7 @@ mod tests {
 
     #[test]
     fn reversed_symmetric_extrude_writes_symmetric() {
-        let (ir, lowered) = extrude_ir(&base_doc(json!({
+        let (ir, lowered) = extrude_ir(&base_doc(&json!({
             "distance": "10 mm",
             "direction": "symmetric",
             "convention": "total_distance"

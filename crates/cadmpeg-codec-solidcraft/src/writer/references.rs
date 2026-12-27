@@ -828,7 +828,7 @@ mod tests {
         ir.geometry.vertices.push(Vertex::new(v1.clone(), p1));
         ir.geometry.curves.push(Curve::new(
             c0.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line.clone())),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
         ));
         ir.geometry.edges.push(Edge {
             ends: Some(EdgeEnds::new(v0, v1)),
@@ -851,7 +851,7 @@ mod tests {
                 }),
                 ..Witness::default()
             }),
-            resolved: Some(vec![EntityRef::Edge(e0)].try_into().unwrap()),
+            resolved: Some(vec![EntityRef::Edge(e0)]),
             resolution: None,
         };
         let lineage = Lineage::default();
