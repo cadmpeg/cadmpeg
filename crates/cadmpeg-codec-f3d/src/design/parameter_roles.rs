@@ -83,11 +83,12 @@ impl<'a> ParameterRoles<'a> {
     }
 
     fn owner(&self, parameter: &DesignParameter) -> Option<(&'a str, &'a DesignParameterOwner)> {
-        let stream = native_stream(&parameter.id)?;
-        let (&(stream, _), &owner) = self
-            .owners
-            .get_key_value(&(stream, parameter.owner_record_index()?))?;
-        Some((stream, owner))
+        let key = (
+            native_stream(&parameter.id)?,
+            parameter.owner_record_index()?,
+        );
+        let owner = *self.owners.get(&key)?;
+        Some((native_stream(owner.id())?, owner))
     }
 
     /// Role that the records state, or `None` when no scope and no timeline
