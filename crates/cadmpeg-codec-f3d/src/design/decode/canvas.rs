@@ -4,10 +4,11 @@
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::scopes::shared_frames::marked_reference;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::metastream::next_indexed_record_offset_with_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -122,15 +123,7 @@ fn parse_canvas_layout(
 ) -> Option<DesignCanvasImage> {
     let offsets = layout.offsets();
     let scope_at = usize::try_from(scope.byte_offset()).ok()?;
-    let geometry_reference_at = if bytes.get(scope_at + 11..scope_at + 21)? == [0; 10] {
-        scope_at + 21
-    } else if bytes.get(scope_at + 11..scope_at + 20)? == [0; 9]
-        && marked_reference(bytes, scope_at + 20)? == 0
-    {
-        scope_at + 25
-    } else {
-        return None;
-    };
+    let geometry_reference_at = empty_prologue_end(bytes, scope_at)?;
     let geometry_record_index = marked_reference(bytes, geometry_reference_at)?;
     let geometry_at = next_indexed_record_offset_with_index(bytes, 0, geometry_record_index)?;
     let (geometry_class_tag, after_geometry_tag) =

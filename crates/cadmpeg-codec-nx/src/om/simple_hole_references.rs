@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tagged reference pairs after the two simple-hole scalar witnesses.
 
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
 
@@ -32,18 +33,20 @@ impl ReferencePair {
         admitted_prefix: [u8; 8],
     ) -> Option<Self> {
         let relative = coordinate_offset.checked_sub(record.payload_offset())?;
-        let mut at = relative.checked_add(8)?;
-        let wrapped = if PayloadIndexToken::read(record.payload().get(at..)?).is_some() {
-            false
-        } else {
-            (record.payload().get(at..at.checked_add(8)?)? == admitted_prefix).then_some(())?;
-            at += 8;
-            true
+        let mut r = Reader {
+            bytes: record.payload(),
+            at: relative.checked_add(8)?,
         };
-        let first = PayloadIndexToken::read(record.payload().get(at..)?)?;
-        let second =
-            PayloadIndexToken::read(record.payload().get(at.checked_add(first.raw().len())?..)?)?;
-        let offset = record.payload_offset().checked_add(at)?;
+        let (wrapped, first) = if let Some(first) = r.payload() {
+            (false, first)
+        } else {
+            r.fixed(&admitted_prefix)?;
+            (true, r.payload()?)
+        };
+        let offset = record
+            .payload_offset()
+            .checked_add(r.at - first.raw().len())?;
+        let second = r.payload()?;
         offset
             .checked_add(first.raw().len())?
             .checked_add(second.raw().len())?;
