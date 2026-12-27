@@ -1064,13 +1064,12 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
             continue;
         };
         for super::selections::VariableFilletControl(name, references) in controls {
-            match sole(
-                references
-                    .iter()
-                    .flat_map(|reference| reference.iter())
-                    .filter(|component| component.instance == Some(0x8083)),
-            ) {
-                Some(vertex) => {
+            let mut vertices = references
+                .iter()
+                .flat_map(|reference| reference.iter())
+                .filter(|component| component.instance == Some(0x8083));
+            match (vertices.next(), vertices.next()) {
+                (Some(vertex), None) => {
                     if control_names.contains(&name) {
                         return None;
                     }

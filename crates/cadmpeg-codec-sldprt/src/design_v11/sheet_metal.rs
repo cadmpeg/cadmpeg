@@ -36,7 +36,6 @@ use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 use crate::sole::unanimous;
-use crate::stored::NATIVE_TO_IR;
 
 pub(super) fn position(features: &[Feature], record: &str) -> Option<usize> {
     features.iter().position(|feature| {

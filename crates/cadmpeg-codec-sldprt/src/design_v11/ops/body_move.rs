@@ -6,10 +6,10 @@ use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionInpu
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::body::{TransformMode, TransformStep, Transformation};
 use cadmpeg_ir::design::selection::{PickTarget, Picked, PrincipalEntity};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::picks;
 use super::sizes::LENGTH;

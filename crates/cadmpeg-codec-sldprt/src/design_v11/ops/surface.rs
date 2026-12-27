@@ -33,6 +33,7 @@ use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 const CONTACT_AT_EDGE: u32 = 0x10;
 
@@ -587,7 +588,7 @@ fn worded_helix(reader: &Reader<'_>) -> Option<crate::resolved_features::helix::
         axis: normal.scale(if words.along_normal { 1.0 } else { -1.0 }),
         first,
         radius,
-        pitch: cadmpeg_ir::scalar::NonZeroLength::new(words.pitch_m.abs() * picks::NATIVE_TO_IR)?,
+        pitch: cadmpeg_ir::scalar::NonZeroLength::new(words.pitch_m.abs() * NATIVE_TO_IR)?,
         start_angle,
         // The sense about the advance.
         clockwise: words.clockwise == words.along_normal,

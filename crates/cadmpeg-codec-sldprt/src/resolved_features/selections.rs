@@ -31,7 +31,6 @@ use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
     FeatureInputSurfaceSelection, SketchInputKind,
 };
-use crate::sole::sole;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::CodecError;
 use std::{

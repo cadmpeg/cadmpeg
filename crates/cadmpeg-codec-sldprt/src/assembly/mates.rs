@@ -25,8 +25,7 @@ use crate::layout::mate_name_tail as name_tail;
 use crate::layout::mate_operand_head as operand_head;
 use crate::layout::mate_parameter_value as parameter_value;
 use crate::sole::sole;
-
-use super::METRES_TO_MILLIMETRES;
+use crate::stored::NATIVE_TO_IR;
 
 pub(super) mod sides;
 
@@ -270,7 +269,7 @@ pub(super) fn read_list(
         match class.as_deref() {
             Some(DISTANCE_CLASS) => {
                 distance = parameter(bytes, head.name_end, end)
-                    .and_then(|metres| FiniteReal::new(metres * METRES_TO_MILLIMETRES));
+                    .and_then(|metres| FiniteReal::new(metres * NATIVE_TO_IR));
                 if distance.is_none() {
                     mates.unread.push(format!("{label}: distance"));
                 }

@@ -26,9 +26,9 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use super::METRES_TO_MILLIMETRES;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
@@ -193,7 +193,7 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
         return None;
     }
     let unit = |v: [f64; 3]| UnitVector3::normalized(Vector3::new(v[0], v[1], v[2]));
-    let [x, y, z] = point.map(|value| value * METRES_TO_MILLIMETRES);
+    let [x, y, z] = point.map(|value| value * NATIVE_TO_IR);
     Some(PlaneValue {
         origin: FinitePoint3::new(Point3::new(x, y, z))?,
         normal: unit(normal)?,

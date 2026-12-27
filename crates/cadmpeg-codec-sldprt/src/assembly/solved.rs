@@ -9,8 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use crate::framed_string::{string_at, MARKER as STRING_MARKER};
+use crate::stored::NATIVE_TO_IR;
 
-use super::{instance_name, placement, Model, Walk, METRES_TO_MILLIMETRES};
+use super::{instance_name, placement, Model, Walk};
 
 pub(super) const DISPLAY_SECTION: &str = "Contents/DisplayLists";
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
@@ -111,7 +112,7 @@ fn record_placement(view: &mut View<'_>) -> Option<Transform> {
         _ => return None,
     }
     for row in &mut rows {
-        *row.get_mut(3)? = view.f64_le()? * METRES_TO_MILLIMETRES;
+        *row.get_mut(3)? = view.f64_le()? * NATIVE_TO_IR;
     }
     let scale = view.f64_le()?;
     if scale.to_bits() != 1.0_f64.to_bits() {

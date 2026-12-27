@@ -36,10 +36,10 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::carchive::reader::V;
 use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 use super::mates::sides::MateSide;
 use super::mates::{MateAlignment, MateRecord};
-use super::METRES_TO_MILLIMETRES;
 
 const EPS_DIRECTION_LENGTH: f64 = 1e-12;
 const EPS_FRAME_TRANSLATION: f64 = 1e-6;
@@ -156,7 +156,7 @@ impl Tree {
             }
             _ => return None,
         };
-        let [tx, ty, tz] = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
+        let [tx, ty, tz] = [tx, ty, tz].map(|value| value * NATIVE_TO_IR);
         let stated = Transform::affine([
             [r00, r10, r20, tx],
             [r01, r11, r21, ty],
@@ -292,7 +292,7 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
         instance,
         name,
         kind,
-        origin: origin.map(|point| point.map(|value| value * METRES_TO_MILLIMETRES)),
+        origin: origin.map(|point| point.map(|value| value * NATIVE_TO_IR)),
         axis,
         lost,
     }
