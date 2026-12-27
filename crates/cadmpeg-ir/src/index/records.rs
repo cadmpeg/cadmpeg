@@ -59,6 +59,13 @@ impl<'a> TopologyRecords<'a> {
         (self.children).get_or_init(|| self.geometry.child_lists())
     }
 
+    /// The surface of the face that `coedge` bounds.
+    #[must_use]
+    pub fn coedge_surface(&self, coedge: &Coedge) -> Option<&'a Surface> {
+        let face = &self.loops(coedge.owner_loop.as_str())?.face;
+        self.surfaces(self.faces(face.as_str())?.surface.as_str())
+    }
+
     /// The points of the vertices of the edges around `face`, each as often as
     /// an edge use names it. `None` where a record is missing.
     #[must_use]

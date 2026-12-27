@@ -13,7 +13,9 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
-use cadmpeg_ir::design::selection::{BoundaryUse, OrderedSelection, PickTarget, SketchRegion};
+use cadmpeg_ir::design::selection::{
+    BoundaryUse, OrderedSelection, PickTarget, Picked, SketchRegion,
+};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::design_v11::selections;
@@ -28,7 +30,7 @@ pub(super) fn profile(scope: &DesignParameterScope) -> Option<OrderedSelection> 
         .regions
         .iter()
         .map(|region| {
-            selections::picked(PickTarget::SketchRegion {
+            Picked::new(PickTarget::SketchRegion {
                 sketch: sketch.clone(),
                 region: boundary(&sketch, region, &mut curves),
             })

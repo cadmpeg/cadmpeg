@@ -1011,6 +1011,35 @@ anchor = "`ratio = r_minor/r_major`"
 
 # --- Not tabulated ---------------------------------------------------------
 
+[[record]]
+name = "tcoedge_extension"
+kind = "slot"
+section = "5.2"
+anchor = "The final LONG is a native extension field."
+note = "Fields after the tolerant-coedge parameter interval. Save formats 218 to 224 end after the selected fields; save format 225 and later adds the final LONG."
+parsed_by = "crates/cadmpeg-asm/src/brep/geometry.rs"
+
+[[record.field]]
+name = "target"
+type = "token_stream"
+source = "spec"
+anchor = "store a nullable reference in that chunk and a LONG selector in the next chunk"
+note = "One nullable ENTITY_REF at the stream's reference width."
+
+[[record.field]]
+name = "selected_fields"
+type = "token_stream"
+source = "spec"
+anchor = "Selector zero stores no curve payload"
+note = "LONG selector zero has no curve payload. Selector one stores a sense Boolean, one balanced intcurve subtype, then FALSE FALSE or TRUE DOUBLE TRUE DOUBLE."
+
+[[record.field]]
+name = "final_field"
+type = "token_stream"
+source = "spec"
+anchor = "end the extension fields with one nonnegative final LONG"
+note = "Save format 225 and later: one nonnegative LONG at the stream's integer width, followed by record end. Zero is the default."
+
 [[not_applicable]]
 area = "Procedural intcurves and spline surfaces (§6.3-§6.6)"
 reason = "Variable-length token graphs with recursive subtypes, revision gates, and conditional members. The spec states slot order in prose but no widths, offsets, or totals, so no arithmetic can close."

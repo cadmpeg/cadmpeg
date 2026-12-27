@@ -21,9 +21,10 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, PcurveId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Face, Loop, PcurveUse};
+use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Face, PcurveUse};
 use cadmpeg_ir::units::{binding_allowance, FinitePoint3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::point_uses::span_samples;
@@ -41,10 +42,6 @@ fn holding(pieces: &[[f64; 2]], [from, to]: [f64; 2]) -> Option<usize> {
         let slack = PARAMETER_ROUNDING * start.abs().max(end.abs()).max(1.0);
         start - slack <= low && high <= end + slack
     })
-}
-
-fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> FastMap<&'a str, &'a T> {
-    records.iter().map(|record| (id(record), record)).collect()
 }
 
 /// The parameters of the pieces in one direction.
@@ -239,12 +236,12 @@ fn edge_pieces<'a>(geometry: &'a Topology, broken: &Broken<'a>) -> Vec<(usize, &
     if broken.curves.is_empty() {
         return Vec::new();
     }
-    let constructions = by_id(&geometry.procedural_curves, |curve| curve.id.as_str());
+    let records = TopologyRecords::new(geometry);
     let is_stated = |curve: &Curve| {
         let CurveGeometry::Procedural { construction, .. } = &curve.geometry else {
             return false;
         };
-        let construction = constructions.get(construction.as_str()).copied();
+        let construction = records.procedural_curves(construction.as_str());
         construction
             .map(ProceduralCurve::definition)
             .is_some_and(|definition| {
@@ -293,19 +290,13 @@ struct Boundaries<'a, 'c> {
     ir: &'a CadIr,
     broken: &'c Broken<'a>,
     constructions: FastMap<&'a str, &'a ProceduralSurface>,
-    loops: FastMap<&'a str, &'a Loop>,
-    coedges: FastMap<&'a str, &'a Coedge>,
-    edges: FastMap<&'a str, &'a Edge>,
-    curves: FastMap<&'a str, &'a Curve>,
-    pcurves: FastMap<&'a str, &'a Pcurve>,
-    points: FastMap<&'a str, Point3>,
+    records: TopologyRecords<'a>,
 }
 
 impl<'a, 'c> Boundaries<'a, 'c> {
     fn new(ctx: &'c DecodeContext<'c>, ir: &'a CadIr, broken: &'c Broken<'a>) -> Self {
         let geometry = &ir.geometry;
-        let constructions = by_id(&geometry.procedural_surfaces, |surface| surface.id.as_str());
-        let points = by_id(&geometry.points, |point| point.id.as_str());
+        let records = TopologyRecords::new(geometry);
         Self {
             ctx,
             ir,
@@ -315,21 +306,11 @@ impl<'a, 'c> Boundaries<'a, 'c> {
                     let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry else {
                         return None;
                     };
-                    let construction = constructions.get(construction.as_str()).copied()?;
+                    let construction = records.procedural_surfaces(construction.as_str())?;
                     Some((surface.id.as_str(), construction))
                 })
                 .collect(),
-            loops: by_id(&geometry.loops, |loop_| loop_.id.as_str()),
-            coedges: by_id(&geometry.coedges, |coedge| coedge.id.as_str()),
-            edges: by_id(&geometry.edges, |edge| edge.id.as_str()),
-            curves: by_id(&geometry.curves, |curve| curve.id.as_str()),
-            pcurves: by_id(&geometry.pcurves, |pcurve| pcurve.id.as_str()),
-            points: (geometry.vertices.iter())
-                .filter_map(|vertex| {
-                    let point = points.get(vertex.point.as_str())?;
-                    Some((vertex.id.as_str(), point.position().get()))
-                })
-                .collect(),
+            records,
         }
     }
 
@@ -387,12 +368,12 @@ impl<'a, 'c> Boundaries<'a, 'c> {
         };
         let loops = face.loops.boundary().into_iter().flatten();
         let loops = loops
-            .filter_map(|id| self.loops.get(id.as_str()).copied())
+            .filter_map(|id| self.records.loops(id.as_str()))
             .collect::<Vec<_>>();
         let coedges = loops
             .iter()
             .flat_map(|loop_| loop_.coedges())
-            .filter_map(|id| self.coedges.get(id.as_str()).copied())
+            .filter_map(|id| self.records.coedges(id.as_str()))
             .collect::<Vec<_>>();
         let vertex_uses = loops.iter().flat_map(|loop_| loop_.vertex_pcurves());
         if let Some([us, vs]) = self.parameter_box(&coedges, vertex_uses)? {
@@ -403,7 +384,7 @@ impl<'a, 'c> Boundaries<'a, 'c> {
         }
         let edges = coedges
             .iter()
-            .filter_map(|coedge| self.edges.get(coedge.edge.as_str()).copied())
+            .filter_map(|coedge| self.records.edges(coedge.edge.as_str()))
             .collect::<Vec<_>>();
         let points = self.boundary_points(&edges)?;
         if points.is_empty() {
@@ -438,7 +419,7 @@ impl<'a, 'c> Boundaries<'a, 'c> {
         let mut found = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
         let uses = coedges.iter().flat_map(|coedge| &coedge.pcurves);
         for use_ in uses.chain(vertex_uses) {
-            let pcurve = self.pcurves.get(use_.pcurve.as_str());
+            let pcurve = self.records.pcurves(use_.pcurve.as_str());
             let range = pcurve.and_then(|pcurve| pcurve.range_of(use_));
             let Some((pcurve, [from, to])) = pcurve.zip(range) else {
                 return Ok(None);
@@ -467,8 +448,12 @@ impl<'a, 'c> Boundaries<'a, 'c> {
         let mut points = Vec::new();
         for edge in edges {
             let vertices = edge.vertices();
-            points.extend(vertices.filter_map(|id| self.points.get(id.as_str()).copied()));
-            let curve = edge.curve().and_then(|id| self.curves.get(id.as_str()));
+            points.extend(vertices.filter_map(|id| {
+                let vertex = self.records.vertices(id.as_str())?;
+                let point = self.records.points(vertex.point.as_str())?;
+                Some(point.position().get())
+            }));
+            let curve = edge.curve().and_then(|id| self.records.curves(id.as_str()));
             let Some((curve, range)) = curve.zip(edge.param_range()) else {
                 continue;
             };
