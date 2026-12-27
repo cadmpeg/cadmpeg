@@ -75,8 +75,22 @@ fn moved(scope: &DesignParameterScope, from: usize, by: i64) -> DesignParameterS
     scope
 }
 
+fn carrier_of(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<DesignSilhouetteDirection> {
+    let records = indexed_record_offsets_for_test(bytes);
+    with_decode_context(|ctx| {
+        silhouette_split::decode(ctx, bytes, &records, scope, types, &mut Vec::new())
+    })
+    .unwrap()
+    .expect("a silhouette split")
+    .carrier
+}
+
 #[test]
-fn a_silhouette_carrier_reads_a_typed_selector_and_refuses_a_repeated_one() {
+fn a_silhouette_carrier_reads_a_typed_selector() {
     let (bytes, native) = save(include_bytes!(
         "../../../../../../../corpus/f3d/silhouette_split_solid.f3d"
     ));
@@ -84,15 +98,7 @@ fn a_silhouette_carrier_reads_a_typed_selector_and_refuses_a_repeated_one() {
     let types = stream_types_by_entity(&native.design_types, DESIGN);
     let mut members = scope.reference_members().values().copied();
     let (carrier, selector) = (members.next().unwrap(), members.next().unwrap());
-    let read = |bytes: &[u8], scope: &DesignParameterScope| -> Option<DesignSilhouetteDirection> {
-        let records = indexed_record_offsets_for_test(bytes);
-        with_decode_context(|ctx| {
-            silhouette_split::decode(ctx, bytes, &records, scope, &types, &mut Vec::new())
-        })
-        .unwrap()
-        .expect("a silhouette split")
-        .carrier
-    };
+    let read = |bytes: &[u8], scope: &DesignParameterScope| carrier_of(bytes, scope, &types);
     let stored = read(&bytes, &scope).expect("the stored carrier");
     assert!(stored.selection.is_some());
 
@@ -118,11 +124,22 @@ fn a_silhouette_carrier_reads_a_typed_selector_and_refuses_a_repeated_one() {
     let carrier_read = read(&typed, &moved(&scope, input, grown)).expect("a typed input");
     assert_eq!(carrier_read.direction, stored.direction);
     assert_eq!(carrier_read.selection, stored.selection);
+}
 
+#[test]
+fn a_silhouette_carrier_takes_no_selection_from_a_repeated_selector() {
+    let (bytes, native) = save(include_bytes!(
+        "../../../../../../../corpus/f3d/silhouette_split_solid.f3d"
+    ));
+    let scope = scope_of_kind(&native, "SilhouetteSplit");
+    let types = stream_types_by_entity(&native.design_types, DESIGN);
+    let stored = carrier_of(&bytes, &scope, &types).expect("the stored carrier");
+    let selector = *scope.reference_members().values().nth(1).unwrap();
+    let records = indexed_record_offsets_for_test(&bytes);
     let (start, end) = records.frames(selector).next().unwrap();
     let mut repeated = bytes.clone();
     repeated.extend_from_slice(&bytes[start..end + 11]);
-    let carrier_read = read(&repeated, &scope).expect("the carrier");
+    let carrier_read = carrier_of(&repeated, &scope, &types).expect("the carrier");
     assert_eq!(carrier_read.direction, stored.direction);
     assert_eq!(carrier_read.selection, None);
 }
@@ -162,8 +179,22 @@ fn a_paste_from_the_identity_placement_keeps_its_whole_transfer() {
     );
     assert_eq!(transfer.target_transform, stored.target_transform);
     assert_eq!(transfer.target_owner, stored.target_owner);
+}
 
-    let relation = stored.relation_record_index;
+#[test]
+fn a_paste_whose_relation_is_stored_twice_is_refused() {
+    let (bytes, native) = save(include_bytes!(
+        "../../../../../../../corpus/f3d/occurrence_moved_second_instance.f3d"
+    ));
+    let scope = scope_of_kind(&native, "CopyPaste");
+    let types = stream_types_by_entity(&native.design_types, DESIGN);
+    let read = |bytes: &[u8], scope: &DesignParameterScope| {
+        let records = indexed_record_offsets_for_test(bytes);
+        occurrence_transfer::exact_occurrence_transfer(bytes, &records, scope, &types)
+    };
+    let relation = read(&bytes, &scope)
+        .expect("the stored transfer")
+        .relation_record_index;
     let records = indexed_record_offsets_for_test(&bytes);
     let (start, end) = records.frames(relation).next().unwrap();
     let copy = bytes[start..end + 11].to_vec();
