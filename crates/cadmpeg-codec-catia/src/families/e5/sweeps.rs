@@ -23,12 +23,11 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use super::conics::{plane_conic, E5Arc};
-use super::graph::{parse_pcurve_payload, E5Pcurve};
-use super::records::{
-    e5_planes, e5_records, expand_nurbs_axis, read_nurbs_axis, turn_axis, E5Procedure, E5Surface,
-};
+use super::expand_knots;
+use super::graph::{parse_pcurve_payload, E5Pcurve, E5PcurveKind};
+use super::records::{e5_planes, e5_records, read_nurbs_axis, turn_axis, E5Procedure, E5Surface};
 use crate::families::freeform::rolling_ball_patch::fit_profile;
-use crate::nurbs::LaneRefusals;
+use crate::nurbs::{exact_isocurve, LaneRefusals};
 use crate::wire::bytes::{f64_le, f64_point, f64_vector, read_f64_array};
 
 const FACE_CLASS: u8 = 0x00;
@@ -485,11 +484,12 @@ impl Profiles<'_> {
     }
 
     fn plane_profile(&self, pcurve: &E5Pcurve, refusal: &mut LaneRefusals) -> Option<Profile> {
-        let surface = self.planes.get(&pcurve.surface_record_id())?;
+        let surface = self.planes.get(&pcurve.surface)?;
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
             return None;
         };
-        if let E5Pcurve::Circle { arcs, .. } | E5Pcurve::Ellipse { arcs, .. } = pcurve {
+        if let E5PcurveKind::Circle { arcs, .. } | E5PcurveKind::Ellipse { arcs, .. } = &pcurve.kind
+        {
             if *arcs != [1; 2] {
                 return None;
             }
@@ -519,7 +519,7 @@ impl Profiles<'_> {
         pcurve: &E5Pcurve,
         refusal: &mut LaneRefusals,
     ) -> Option<Profile> {
-        let mut carrier = pcurve.surface_record_id();
+        let mut carrier = pcurve.surface;
         if let Some(&(0xd4, payload)) = self.records.get(&carrier) {
             let (target, tail) = single_reference(payload)?;
             if !tail.is_empty()
@@ -547,6 +547,12 @@ impl Profiles<'_> {
         if !lo.is_finite() || !hi.is_finite() || lo >= hi {
             return None;
         }
+        if let Some(curve) = isoline(ctx, pcurve, surface) {
+            return Some(Profile {
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                scale: FiniteReal::ONE,
+            });
+        }
         let lift = |parameter| {
             super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter)
                 .map(|point| point.map(<[f64; 3]>::from))
@@ -561,7 +567,7 @@ impl Profiles<'_> {
         refusal.push_directrix_curve_fitted(
             "sweep profile",
             "surface record",
-            u64::from(pcurve.surface_record_id()),
+            u64::from(pcurve.surface),
             error,
             "surface",
         );
@@ -570,6 +576,30 @@ impl Profiles<'_> {
             scale: FiniteReal::ONE,
         })
     }
+}
+
+/// The exact curve of a straight pcurve along one parameter of a spline
+/// surface.
+fn isoline(ctx: &DecodeContext<'_>, pcurve: &E5Pcurve, surface: &E5Surface) -> Option<NurbsCurve> {
+    let straight = match &pcurve.kind {
+        E5PcurveKind::Line { .. } => true,
+        E5PcurveKind::Nurbs {
+            degree: 1,
+            control_points,
+            weights: None,
+            ..
+        } => control_points.len() == 2,
+        _ => false,
+    };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)) = &surface.geometry else {
+        return None;
+    };
+    let range = pcurve.native_range();
+    let end = |parameter| {
+        let uv = super::decode::e5_pcurve_native_uv(ctx, pcurve, parameter).ok()??;
+        Some(surface.neutral_uv(uv.get()).into())
+    };
+    straight.then(|| exact_isocurve(spline, [end(range[0])?, end(range[1])?], range))?
 }
 
 /// Read a class-`0x78` curve: knots, then the position, first-derivative, and
@@ -646,11 +676,11 @@ fn nurbs_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve>
         return None;
     }
     let axis = read_nurbs_axis(&mut view)?;
-    let (knots, count) = expand_nurbs_axis(
+    let (knots, count) = expand_knots(
         axis.degree,
         &axis.knots,
         &axis.multiplicities,
-        payload.len(),
+        |total, _| total <= payload.len(),
     )?;
     let rational = match view.u16_le()? {
         0 => false,

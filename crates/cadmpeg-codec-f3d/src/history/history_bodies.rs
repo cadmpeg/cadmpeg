@@ -11,10 +11,10 @@ use cadmpeg_asm::history::{
 };
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_core::decode::{u64_from_index, work_units, DecodeContext, ResourceLimit, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::body_reach::{
     has_solved_geometry, is_self_contained, BodyIndex, UsedRecord,
 };
@@ -500,13 +500,8 @@ fn body_record_closure_from_lease(
     let mut incoming_containers: FastMap<i64, Vec<i64>> = FastMap::default();
     let mut incoming_attribs: FastMap<i64, Vec<i64>> = FastMap::default();
     for (&slot, &rev) in versions {
-        let key = archive.key_at_slot(rev, slot)?;
+        let key = archive.closed_key_at_slot(rev, slot, |to| versions.contains_key(&to))?;
         let meta = archive.meta(key)?;
-        for &target in archive.nonneg_refs(key) {
-            if !versions.contains_key(&target.get()) {
-                return None;
-            }
-        }
         match head_of(key) {
             "lump" | "region" => {
                 if let Some(owner) = ref_at(key, 5) {
@@ -597,16 +592,15 @@ fn decode_kind_table(
     slot: i64,
 ) -> Result<Result<Option<Box<Topology>>, Unbuilt>, CodecError> {
     ctx.scratch(input_bytes, |scratch| {
-        let brep = match cadmpeg_asm::brep::inspect_with_table(
+        let Some(brep) = readable(cadmpeg_asm::brep::inspect_with_table(
             scratch,
             table,
             (Some(header), subtypes),
             "f3d:history",
             cadmpeg_f3d_native::ids::ID_FORMAT,
-        ) {
-            Ok(brep) => brep,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => return Ok(None),
+        ))?
+        else {
+            return Ok(None);
         };
         let Some(body) = brep
             .bodies
@@ -731,24 +725,9 @@ fn extract(
     if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Extract::NotClosed);
     }
-    let mut topology = geometry.subset(|id| reached.contains(id));
-    for surface in &mut topology.surfaces {
-        surface.source_object = None;
-        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
-            if let Some(cache) = cache.take() {
-                surface.geometry = SurfaceGeometry::Solved(cache);
-            }
-        }
-    }
-    for curve in &mut topology.curves {
-        curve.source_object = None;
-        if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
-            if let Some(cache) = cache.take() {
-                curve.geometry = CurveGeometry::Solved(cache);
-            }
-        }
-    }
-    Ok(Extract::Nest(Box::new(topology)))
+    Ok(Extract::Nest(Box::new(
+        geometry.solved_subset(|id| reached.contains(id)),
+    )))
 }
 
 #[cfg(test)]

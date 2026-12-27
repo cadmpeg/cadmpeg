@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
-use super::super::expr::{parts_copies, pitch_total, rounded_turn, turn_degrees};
+use super::super::expr::{parts_copies, pitch_total, turn_degrees};
 use super::{
     configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
     welded, Construct, EntityIndices, SketchEntityMap,
 };
+use crate::history::{rounded_turn, COUNT_EXTENT};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -234,8 +235,7 @@ fn layout(
                 }
                 if span {
                     let extent = parameter.unwrap_or_else(|| format!("{step} mm"));
-                    kind[format!("row{suffix}")] =
-                        json!({"distance":"count_extent","extent":extent});
+                    kind[format!("row{suffix}")] = json!({"distance":COUNT_EXTENT,"extent":extent});
                     step = if n == 1 { 0.0 } else { step / f64::from(n - 1) };
                 } else if let Some(name) = parameter {
                     expressions[format!("spacing{suffix}")] = json!(name);

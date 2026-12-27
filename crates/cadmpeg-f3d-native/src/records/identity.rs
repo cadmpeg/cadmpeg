@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record primitives every design-record family states: entity identity, located values, counted runs and the shared affine transform.
 
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Deserializer, Serialize};
 pub(super) const IDENTITY_MATRIX: [[f64; 4]; 4] = [
@@ -100,6 +101,20 @@ impl<T, O> Located<T, O> {
             (Some(value), Some(offset)) => Ok(Some(Self { value, offset })),
             _ => Err(format!("{field} and {field}_offset must occur together")),
         }
+    }
+}
+
+impl<T> Located<T> {
+    /// Read one value of `view` with `read`, and keep its offset.
+    pub fn read<'a>(
+        view: &mut View<'a>,
+        read: impl FnOnce(&mut View<'a>) -> Option<T>,
+    ) -> Option<Self> {
+        let offset = u64_from_index(view.position());
+        Some(Self {
+            offset,
+            value: read(view)?,
+        })
     }
 }
 

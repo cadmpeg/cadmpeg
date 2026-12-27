@@ -2,6 +2,7 @@
 //! Resolve edge-selection operands to stable edge identities.
 
 use cadmpeg_core::matching::{self, Matching};
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::{
     feature::{scope::DesignParameterScope, work_geometry::DesignEdgeTreatmentVertexOperand},
@@ -573,18 +574,12 @@ fn treatment_group_with_corners(
     if states.next().is_some() {
         return GroupEdges::Unread;
     }
+    let edges = KeyedRows::new(&topology.edge_vertices);
     let mut endpoints = HashSet::new();
     for edge_slot in slots.iter().copied() {
-        let mut matches = topology
-            .edge_vertices
-            .iter()
-            .filter(|edge| edge.edge == edge_slot);
-        let Some(edge) = matches.next() else {
+        let Some(edge) = edges.sole(edge_slot) else {
             return GroupEdges::Unread;
         };
-        if matches.next().is_some() {
-            return GroupEdges::Unread;
-        }
         endpoints.insert(edge.start_vertex);
         endpoints.insert(edge.end_vertex);
     }

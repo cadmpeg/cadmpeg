@@ -401,12 +401,83 @@ impl SmallSeen {
     }
 }
 
+pub(super) fn first_owned_marker_balanced(toks: &[Token]) -> Option<usize> {
+    let mut first = None;
+    let mut depth = 0usize;
+    let mut outer = usize::from(matches!(toks.first(), Some(Token::SubtypeOpen)));
+    for (pos, token) in toks.iter().enumerate().skip(outer) {
+        match token {
+            Token::SubtypeOpen => depth += 1,
+            Token::SubtypeClose => match depth.checked_sub(1) {
+                Some(next) => depth = next,
+                None => outer = outer.checked_sub(1)?,
+            },
+            _ => {
+                if first.is_none() && depth == 0 && marker_at(toks, pos).is_some() {
+                    first = Some(pos);
+                }
+            }
+        }
+    }
+    first
+}
+
+pub(super) struct SmallMarkers {
+    inline: [usize; 4],
+    inline_len: usize,
+    overflow: Vec<usize>,
+}
+
+impl SmallMarkers {
+    const fn new() -> Self {
+        Self {
+            inline: [0; 4],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        if self.overflow.is_empty() {
+            self.inline_len
+        } else {
+            self.overflow.len()
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, pos: usize) {
+        if !self.overflow.is_empty() {
+            self.overflow.push(pos);
+        } else if self.inline_len < self.inline.len() {
+            self.inline[self.inline_len] = pos;
+            self.inline_len += 1;
+        } else {
+            self.overflow = Vec::with_capacity(self.inline.len() + 4);
+            self.overflow.extend_from_slice(&self.inline);
+            self.overflow.push(pos);
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[usize] {
+        if self.overflow.is_empty() {
+            &self.inline[..self.inline_len]
+        } else {
+            &self.overflow
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct OwnedDef<'a> {
     pub(super) start: usize,
     pub(super) end: Option<usize>,
     pub(super) name: &'a str,
     pub(super) has_direct_marker: bool,
+    marker_start: usize,
+    marker_len: usize,
 }
 
 impl OwnedDef<'_> {
@@ -415,6 +486,8 @@ impl OwnedDef<'_> {
         end: None,
         name: "",
         has_direct_marker: false,
+        marker_start: 0,
+        marker_len: 0,
     };
 }
 
@@ -422,6 +495,8 @@ pub(super) struct OwnedDefs<'a> {
     inline: [OwnedDef<'a>; 8],
     inline_len: usize,
     overflow: Vec<OwnedDef<'a>>,
+    def_markers: SmallMarkers,
+    bare_markers: SmallMarkers,
 }
 
 impl<'a> OwnedDefs<'a> {
@@ -430,20 +505,26 @@ impl<'a> OwnedDefs<'a> {
             inline: [OwnedDef::EMPTY; 8],
             inline_len: 0,
             overflow: Vec::new(),
+            def_markers: SmallMarkers::new(),
+            bare_markers: SmallMarkers::new(),
         };
         let mut depth = 0usize;
         let mut current_def: Option<usize> = None;
+        let mut in_leading_open = matches!(toks.first(), Some(Token::SubtypeOpen));
         for (pos, token) in toks.iter().enumerate() {
             match token {
                 Token::SubtypeOpen => {
                     if depth == 0 {
                         if let Some(Token::Ident(name) | Token::SubIdent(name)) = toks.get(pos + 1)
                         {
+                            let marker_start = defs.def_markers.len();
                             let idx = defs.push(OwnedDef {
                                 start: pos,
                                 end: None,
                                 name: name.as_str(),
                                 has_direct_marker: false,
+                                marker_start,
+                                marker_len: 0,
                             });
                             current_def = Some(idx);
                         } else {
@@ -455,20 +536,42 @@ impl<'a> OwnedDefs<'a> {
                 Token::SubtypeClose => {
                     depth = depth.checked_sub(1)?;
                     if depth == 0 {
+                        in_leading_open = false;
                         if let Some(idx) = current_def.take() {
                             defs.get_mut(idx).end = Some(pos);
                         }
                     }
                 }
-                Token::Ident(name) if depth == 1 && (name == "nubs" || name == "nurbs") => {
-                    if let Some(idx) = current_def {
-                        defs.get_mut(idx).has_direct_marker = true;
+                Token::Ident(name) if name == "nubs" || name == "nurbs" => {
+                    if depth == 1 {
+                        if let Some(idx) = current_def {
+                            let rel = pos - defs.get_mut(idx).start;
+                            defs.def_markers.push(rel);
+                            let def = defs.get_mut(idx);
+                            def.has_direct_marker = true;
+                            def.marker_len += 1;
+                        }
+                        if in_leading_open {
+                            defs.bare_markers.push(pos);
+                        }
+                    } else if depth == 0 && !in_leading_open {
+                        defs.bare_markers.push(pos);
                     }
                 }
                 _ => {}
             }
         }
         Some(defs)
+    }
+
+    #[inline]
+    pub(super) fn def_markers(&self, def: &OwnedDef<'_>) -> &[usize] {
+        &self.def_markers.as_slice()[def.marker_start..def.marker_start + def.marker_len]
+    }
+
+    #[inline]
+    pub(super) fn bare_markers(&self) -> &[usize] {
+        self.bare_markers.as_slice()
     }
 
     fn push(&mut self, item: OwnedDef<'a>) -> usize {
@@ -622,10 +725,6 @@ pub fn owned_construction_subtype(toks: &[Token]) -> Option<String> {
 ///
 /// A malformed token stream is refused, not worked around: `owned_subtype_defs`
 /// answers `None` rather than passing over the scope that stated it.
-pub(super) fn cache_scope(toks: &[Token]) -> Option<&[Token]> {
-    located_cache_scope(toks).map(|(_, scope)| scope)
-}
-
 pub(super) fn located_cache_scope(toks: &[Token]) -> Option<(usize, &[Token])> {
     cache_scope_from_owned(toks, &OwnedDefs::collect(toks)?)
 }
@@ -634,6 +733,13 @@ pub(super) fn cache_scope_from_owned<'t>(
     toks: &'t [Token],
     owned: &OwnedDefs<'_>,
 ) -> Option<(usize, &'t [Token])> {
+    cache_scope_with_markers_from_owned(toks, owned).map(|(start, scope, _)| (start, scope))
+}
+
+pub(super) fn cache_scope_with_markers_from_owned<'t, 'o>(
+    toks: &'t [Token],
+    owned: &'o OwnedDefs<'_>,
+) -> Option<(usize, &'t [Token], &'o [usize])> {
     let mut constructions = 0usize;
     let mut cache_bearing = None;
     for def in owned.as_slice() {
@@ -648,12 +754,16 @@ pub(super) fn cache_scope_from_owned<'t>(
             if cache_bearing.is_some() {
                 return None;
             }
-            cache_bearing = Some((def.start, toks.get(def.start..=end)?));
+            cache_bearing = Some((
+                def.start,
+                toks.get(def.start..=end)?,
+                owned.def_markers(def),
+            ));
         }
     }
     match (cache_bearing, constructions) {
         (Some(scope), _) => Some(scope),
-        (None, 0) => Some((0, toks)),
+        (None, 0) => Some((0, toks, owned.bare_markers())),
         (None, _) => None,
     }
 }
@@ -754,6 +864,65 @@ impl<'a> SubtypeScope<'a> {
     /// a state this type cannot hold.
     pub fn owned_marker_positions(&self) -> Vec<usize> {
         walk_owned_markers(self.tokens).0
+    }
+
+    /// Zero-allocation lookup of the first `nubs`/`nurbs` marker directly owned
+    /// by this balanced scope.
+    pub fn first_owned_marker(&self) -> Option<usize> {
+        self.find_owned_marker(Some)
+    }
+
+    /// Zero-allocation forward search over `nubs`/`nurbs` markers directly
+    /// owned by this balanced scope.
+    pub(super) fn find_owned_marker<T>(&self, mut f: impl FnMut(usize) -> Option<T>) -> Option<T> {
+        let mut depth = 0usize;
+        let mut outer = usize::from(matches!(self.tokens.first(), Some(Token::SubtypeOpen)));
+        for (pos, token) in self.tokens.iter().enumerate().skip(outer) {
+            match token {
+                Token::SubtypeOpen => depth += 1,
+                Token::SubtypeClose => match depth.checked_sub(1) {
+                    Some(next) => depth = next,
+                    None => outer = outer.checked_sub(1)?,
+                },
+                _ => {
+                    if depth == 0 && marker_at(self.tokens, pos).is_some() {
+                        if let Some(found) = f(pos) {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Stack-buffered reverse search over `nubs`/`nurbs` markers directly owned
+    /// by this balanced scope.
+    pub(super) fn for_each_owned_marker_rev<T>(
+        &self,
+        mut f: impl FnMut(usize) -> Option<T>,
+    ) -> Option<T> {
+        let mut markers = SmallMarkers::new();
+        let mut depth = 0usize;
+        let mut outer = usize::from(matches!(self.tokens.first(), Some(Token::SubtypeOpen)));
+        for (pos, token) in self.tokens.iter().enumerate().skip(outer) {
+            match token {
+                Token::SubtypeOpen => depth += 1,
+                Token::SubtypeClose => match depth.checked_sub(1) {
+                    Some(next) => depth = next,
+                    None => match outer.checked_sub(1) {
+                        Some(next) => outer = next,
+                        None => break,
+                    },
+                },
+                _ => {
+                    if depth == 0 && marker_at(self.tokens, pos).is_some() {
+                        markers.push(pos);
+                    }
+                }
+            }
+        }
+        markers.as_slice().iter().copied().rev().find_map(&mut f)
     }
 }
 
