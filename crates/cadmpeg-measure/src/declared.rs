@@ -151,18 +151,20 @@ pub(crate) fn findings_from_rows(
                     }
                 }
                 Finding {
-                    rule: cadmpeg_ir::rule_name!("measure/declared.declared-not-compared"),
-                    check: Check::DeclaredMeasure,
-                    severity: Severity::Warning,
-                    message: format!(
-                        "declared {} {} is not compared ({}): {}",
-                        quantity_description(measure),
-                        declared_text(&measure.quantity),
-                        unmeasured.code,
-                        unmeasured.message
-                    ),
                     entity: Some(measure.id.to_string()),
                     related,
+                    ..Finding::new(
+                        Check::DeclaredMeasure,
+                        cadmpeg_ir::rule_name!("measure/declared.declared-not-compared"),
+                        Severity::Warning,
+                        format!(
+                            "declared {} {} is not compared ({}): {}",
+                            quantity_description(measure),
+                            declared_text(&measure.quantity),
+                            unmeasured.code,
+                            unmeasured.message
+                        ),
+                    )
                 }
             }
         };

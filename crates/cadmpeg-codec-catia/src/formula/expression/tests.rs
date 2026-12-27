@@ -17,11 +17,10 @@ const REAL: ValueKind = ValueKind::Quantity(Quantity::REAL);
 
 fn references() -> Vec<ParameterRef> {
     (1..=6)
-        .map(|index| ParameterRef {
-            target: RefTarget::Parameter(
+        .map(|index| {
+            ParameterRef::new(RefTarget::Parameter(
                 ParameterId::mint(format!("synthetic:test:id#{index}")).expect("identity grammar"),
-            ),
-            through: None,
+            ))
         })
         .collect()
 }

@@ -109,17 +109,12 @@ fn shared_by_two_placements() -> (CadIr, SurfaceId) {
         .regions
         .push(Region::new(region.clone(), body.clone(), vec![shell]));
     ir.geometry.bodies.push(Body {
-        id: body,
-        kind: BodyKind::Sheet,
         transform: Transform::affine([
             [1.0, 0.0, 0.0, 40.0],
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ]),
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(body, BodyKind::Sheet)
     });
     ir.finalize();
     (ir, surface)
@@ -190,11 +185,10 @@ fn a_surface_no_face_uses_is_reported_as_stored() {
 fn offset_side() -> (CadIr, SurfaceId, SurfaceId) {
     let (mut ir, cylinder) = seam_cut_side(Sense::Forward);
     let offset = SurfaceId::mint("test:model:surface#offset").expect("identity");
-    ir.geometry.surfaces.push(Surface {
-        id: offset.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        offset.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
     let definition = ParallelOffsetSurfaceConstruction::try_new(cylinder.clone(), 1.0, Some(false))
         .expect("finite distance");
     ir.geometry

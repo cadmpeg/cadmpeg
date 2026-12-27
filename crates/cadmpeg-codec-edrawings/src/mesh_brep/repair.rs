@@ -8,8 +8,9 @@
 //! fans the triangle from its opposite corner, which keeps the winding.
 
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
+use cadmpeg_ir::math::array::{add, dot, norm, scale, sub};
 
-use super::geom::{cell_of, corner, dot, norm, sub, to_usize, Cell, Slot, SpatialGrid, V3};
+use super::geom::{cell_of, corner, to_usize, Cell, Slot, SpatialGrid, V3};
 use super::{adjacency, weld};
 use super::{
     MeshBrepError, MAX_REPAIR_PROBES, MAX_REPAIR_ROUNDS, REPAIR_PROBES_PER_TRIANGLE,
@@ -28,11 +29,7 @@ pub(super) struct Repaired {
 }
 
 fn lerp(a: V3, b: V3, t: f64) -> V3 {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
+    add(a, scale(sub(b, a), t))
 }
 
 #[cfg(test)]

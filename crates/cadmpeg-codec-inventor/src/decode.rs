@@ -1832,8 +1832,14 @@ fn decode_container<'a>(
                 }
                 if !material_catalog.ambiguous_textures.is_empty() {
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
-                        "The Protein catalog contains {} GUID(s) that name different textures; their texture joins were refused.",
+                        "The Protein catalog contains {} GUID(s) that name different textures; the first texture of each was used.",
                         material_catalog.ambiguous_textures.len()
+                    )));
+                }
+                if !material_catalog.unresolved_textures.is_empty() {
+                    losses.push(InventorLossCode::MaterialTextureUnresolved.note(format!(
+                        "{} Protein texture connection(s) name no readable texture asset and were omitted.",
+                        material_catalog.unresolved_textures.len()
                     )));
                 }
                 if !material_catalog.invalid_transparencies.is_empty() {
@@ -4049,7 +4055,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
             InventorLossCode::KernelRecordNameUnresolved
         }
         AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
-        AsmLoss::UnmappedSupportChart { .. } => {
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
         }
     };

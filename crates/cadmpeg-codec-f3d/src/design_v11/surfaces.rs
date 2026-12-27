@@ -65,17 +65,15 @@ pub(super) fn stitch(
         source.unstated("the gap tolerance");
     }
     FeatureOperation::Knit(Box::new(Knit {
-        elements,
         tolerance,
         simplify: Some(Dimension::Literal(true)),
-        healing: None,
-        federation: None,
-        output: SheetOutput {
-            solid: Some(Solidify::IfClosed),
-            boolean: None,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Knit::new(
+            elements,
+            SheetOutput {
+                solid: Some(Solidify::IfClosed),
+                ..SheetOutput::new()
+            },
+        )
     }))
 }
 
@@ -131,9 +129,8 @@ pub(super) fn unstitch(
         ),
     }
     FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
-        faces: source.members(group, "the separated faces"),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..UnsewFaces::new(source.members(group, "the separated faces"))
     }))
 }
 
@@ -210,12 +207,10 @@ pub(super) fn extend(
         source.unstated("the method");
     }
     FeatureOperation::Extend(Box::new(Extend {
-        edges,
         limit,
         method,
-        output: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extend::new(edges)
     }))
 }
 
@@ -308,12 +303,9 @@ pub(super) fn untrim(
         }
     }
     FeatureOperation::Extend(Box::new(Extend {
-        edges,
         limit: Some(ExtendLimit::Natural),
-        method: None,
-        output: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extend::new(edges)
     }))
 }
 
@@ -404,26 +396,23 @@ pub(super) fn ruled(
         },
     };
     FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
-        section: ImplicitSection::Line {
-            mode,
-            lengths: [length, None],
-        },
-        spine: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        solution: None,
         corner: Some(match stored.corner {
             DesignRuledSurfaceCorner::Rounded => CornerTransition::Round,
             DesignRuledSurfaceCorner::Mitered => CornerTransition::Mitre,
         }),
-        output: SolidOutput {
-            body: Some(BodyForm::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ImplicitSweep::new(
+            ImplicitSection::Line {
+                mode,
+                lengths: [length, None],
+            },
+            SpineLimits::new(),
+            SolidOutput {
+                body: Some(BodyForm::Sheet),
+                boolean: Some(Boolean::NewBody),
+                ..SolidOutput::new()
+            },
+        )
     }))
 }
 
@@ -512,16 +501,12 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     if kept.is_none() {
         source.unstated("the removed pieces");
     }
-    FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
-            targets: Some(targets),
-            tools,
-            method: None,
-            kept,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+        targets: Some(targets),
+        tools,
+        method: None,
+        kept,
+    })))
 }
 
 fn removed(source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
@@ -586,16 +571,12 @@ pub(super) fn silhouette(
     if resolved.is_none() {
         source.unstated("the vector of the direction");
     }
-    FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
-            targets: Some(targets),
-            tools: SplitTool::Silhouette(Box::new(Construction::new(vec![selector], resolved))),
-            method: None,
-            kept,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+        targets: Some(targets),
+        tools: SplitTool::Silhouette(Box::new(Construction::new(vec![selector], resolved))),
+        method: None,
+        kept,
+    })))
 }
 
 fn can_be_body(pick: &Picked) -> bool {
@@ -669,11 +650,7 @@ pub(super) fn reverse_normal(
             source_settings: NativeOptions::new(),
         };
     }
-    FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
-        bodies,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::ReverseBodies(Box::new(ReverseBodies::new(bodies)))
 }
 
 pub(super) fn copied_bodies(
@@ -694,12 +671,9 @@ pub(super) fn copied_bodies(
 }
 
 pub(super) fn extract(picks: Vec<Picked>, source: &mut Source<'_>) -> FeatureOperation {
-    FeatureOperation::Extract(Box::new(Extract {
-        source: source.selection(picks, "the copied bodies"),
-        reversed: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Extract(Box::new(Extract::new(
+        source.selection(picks, "the copied bodies"),
+    )))
 }
 
 #[cfg(test)]

@@ -1568,10 +1568,11 @@ fn query_projects_export_identity_and_losses_from_a_generated_report() {
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(20.0, 30.0, 40.0))
             .unwrap(),
         Some(SourceObjectAssociation {
-            format: cadmpeg_ir::codec_id!("step"),
-            object_id: cadmpeg_core::nonblank_literal!("orphan"),
             geometry_role: Some(SourceGeometryRole::Support),
-            instance_path: Vec::new(),
+            ..SourceObjectAssociation::new(
+                cadmpeg_ir::codec_id!("step"),
+                cadmpeg_core::nonblank_literal!("orphan"),
+            )
         }),
     ));
     let input = write(

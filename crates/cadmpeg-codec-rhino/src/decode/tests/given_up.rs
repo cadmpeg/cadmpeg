@@ -57,18 +57,13 @@ fn a_brep_draft_the_document_refuses_is_given_up() {
     );
     let scan = scan_with_objects(&[object]);
     let result = decode_against(&scan, |context, key| {
-        context.ir_mut().geometry.bodies.push(Body {
-            id: cadmpeg_ir::ids::BodyId::compose(
+        context.ir_mut().geometry.bodies.push(Body::new(
+            cadmpeg_ir::ids::BodyId::compose(
                 &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
                 key,
             ),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+            BodyKind::Sheet,
+        ));
     });
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_object_given_up(&scan, &result, "Brep draft rejected before commit");

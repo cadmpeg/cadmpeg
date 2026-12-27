@@ -39,8 +39,7 @@ mod signature;
 mod strings;
 
 use self::expansion::{
-    anchor_values, expand_items, null_circular_anchor_references, AnchorResolver,
-    ExpansionOmissions, ReferenceResolver,
+    anchor_values, expand_items, null_circular_anchor_references, AnchorResolver, ReferenceResolver,
 };
 use self::parameters::{ParameterValues, RecordParameters};
 pub(crate) use self::records::Records;
@@ -388,6 +387,7 @@ pub(crate) struct AnchorEntry {
     pub(crate) name: String,
     pub(crate) value: Value,
     tags: Vec<AnchorTag>,
+    span: Range<usize>,
 }
 
 impl AnchorEntry {
@@ -412,6 +412,14 @@ pub(crate) enum ReferenceName {
     Value(u64),
 }
 
+impl ReferenceName {
+    fn id(self) -> u64 {
+        match self {
+            Self::Entity(id) | Self::Value(id) => id,
+        }
+    }
+}
+
 impl std::fmt::Display for ReferenceName {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -425,6 +433,7 @@ impl std::fmt::Display for ReferenceName {
 pub(crate) struct ReferenceEntry {
     pub(crate) name: ReferenceName,
     pub(crate) uri: String,
+    span: Range<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -640,6 +649,8 @@ pub(crate) enum ParseError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParseDiagnosticKind {
     RecordOmitted,
+    /// A repeated ANCHOR or REFERENCE entry is left out.
+    SectionEntryOmitted,
     PreambleOmitted,
     /// Draft exchange records use the Part 21 instance grammar.
     DraftExchangeGrammar,
@@ -1051,97 +1062,13 @@ impl Parser<'_, '_, '_> {
             }
             Err(ValidationError::Resource(error)) => return Err(ParseError::Resource(error)),
         };
-        let mut anchors = Vec::new();
-        let mut anchor_spans = Vec::new();
         if let Some(level) = implementation_level.edition3_sections_forbidden_by() {
             if self.peek_name("ANCHOR") || self.peek_name("REFERENCE") {
                 self.diagnostic(self.current_offset(), ParseDiagnosticKind::ImplementationLevelUnverified, format_args!("{level} forbids ANCHOR and REFERENCE sections; readable sections parsed with the 4;3 section grammar"));
             }
         }
-        if self.peek_name("ANCHOR") {
-            self.lexer.set_allow_print_controls(false);
-            self.next_kind()?;
-            self.punct(&TokenKind::Semicolon)?;
-            while !self.peek_name("ENDSEC") {
-                let start = self.current_offset();
-                let TokenKind::Resource(name) = self.next_kind()? else {
-                    return self.err("expected anchor name");
-                };
-                if !valid_anchor_name(&name) {
-                    return self.err("anchor name must contain a non-digit character");
-                }
-                self.punct(&TokenKind::Equals)?;
-                let value = self.value()?;
-                if !is_anchor_item(&value) {
-                    return self.err("invalid anchor item");
-                }
-                let mut tags = Vec::new();
-                while self.peek(&TokenKind::LBrace) {
-                    self.next_kind()?;
-                    let TokenKind::TagName(name) = self.next_kind()? else {
-                        return self.err("expected anchor tag name");
-                    };
-                    self.punct(&TokenKind::Colon)?;
-                    let value = self.value()?;
-                    if !is_anchor_item(&value) {
-                        return self.err("invalid anchor tag item");
-                    }
-                    self.punct(&TokenKind::RBrace)?;
-
-                    tags.push(AnchorTag { name, value });
-                }
-                tags.shrink_to_fit();
-
-                self.punct(&TokenKind::Semicolon)?;
-                anchors.push(AnchorEntry { name, value, tags });
-                anchor_spans.push(start..self.previous_end());
-            }
-            self.next_kind()?;
-            self.lexer.set_allow_print_controls(true);
-            self.punct(&TokenKind::Semicolon)?;
-        }
-        let mut reference_entries = Vec::new();
-
-        let mut external_reference_ids = BTreeSet::new();
-        let mut external_value_reference_ids = BTreeSet::new();
-        if self.peek_name("REFERENCE") {
-            self.lexer.set_allow_print_controls(false);
-            self.next_kind()?;
-            self.punct(&TokenKind::Semicolon)?;
-            while !self.peek_name("ENDSEC") {
-                let (name, same_kind, other_kind, id) = match self.next_kind()? {
-                    TokenKind::Instance(id) => (
-                        ReferenceName::Entity(id),
-                        &mut external_reference_ids,
-                        &external_value_reference_ids,
-                        id,
-                    ),
-                    TokenKind::ValueInstance(id) => (
-                        ReferenceName::Value(id),
-                        &mut external_value_reference_ids,
-                        &external_reference_ids,
-                        id,
-                    ),
-                    _ => return self.err("expected reference name"),
-                };
-                if same_kind.contains(&id) {
-                    return self.err("duplicate reference name");
-                }
-                same_kind.insert(id);
-                if other_kind.contains(&id) {
-                    return self.err("duplicate external occurrence integer");
-                }
-                self.punct(&TokenKind::Equals)?;
-                let TokenKind::Resource(uri) = self.next_kind()? else {
-                    return self.err("expected reference URI");
-                };
-                self.punct(&TokenKind::Semicolon)?;
-                reference_entries.push(ReferenceEntry { name, uri });
-            }
-            self.next_kind()?;
-            self.lexer.set_allow_print_controls(true);
-            self.punct(&TokenKind::Semicolon)?;
-        }
+        let mut anchors = self.anchor_section(&mut omitted_spans)?;
+        let mut reference_entries = self.reference_section(&mut omitted_spans)?;
         let mut data: Vec<DataSection> = Vec::new();
         let mut data_records = DataRecords::default();
 
@@ -1236,7 +1163,13 @@ impl Parser<'_, '_, '_> {
         let mut signatures = Vec::new();
         if let Some(level) = implementation_level.edition3_sections_forbidden_by() {
             if self.peek_name("SIGNATURE") {
-                return self.err(&format!("{level} forbids SIGNATURE sections"));
+                self.diagnostic(
+                    self.current_offset(),
+                    ParseDiagnosticKind::ImplementationLevelUnverified,
+                    format_args!(
+                        "{level} forbids SIGNATURE sections; the section is read as in 4;3"
+                    ),
+                );
             }
         }
         while self.peek_name("SIGNATURE") {
@@ -1262,41 +1195,32 @@ impl Parser<'_, '_, '_> {
             return self.err("tokens after exchange terminator");
         }
         let mut records = data_records.finish(self.budget)?;
-        if records
-            .keys()
-            .any(|id| external_reference_ids.contains(&id))
-        {
-            return self.err("external reference instance collides with a DATA instance");
-        }
-        if records
-            .keys()
-            .any(|id| external_value_reference_ids.contains(&id))
-        {
-            return self.err("external value instance collides with a DATA instance");
+        self.omit_colliding_references(&mut reference_entries, &records);
+        let mut external_reference_ids = BTreeSet::new();
+        let mut external_value_reference_ids = BTreeSet::new();
+        for reference in &reference_entries {
+            match reference.name {
+                ReferenceName::Entity(id) => external_reference_ids.insert(id),
+                ReferenceName::Value(id) => external_value_reference_ids.insert(id),
+            };
         }
         let Some(payload_limit) = expansion::payload_limit(self.lexer.input().len()) else {
             return self.err("input length overflows the expansion payload allowance");
         };
-        let mut omissions = ExpansionOmissions::default();
-        if !anchors.is_empty() {
+        if !anchors.is_empty() || !self.given_up_anchors.is_empty() {
             null_circular_anchor_references(&mut anchors);
             let values = anchor_values(&anchors, self.budget)?;
-            if values.len() != anchors.len() {
-                return self.err("duplicate anchor name");
-            }
             let bounded = expand_items(
-                &mut AnchorResolver::new(&values, payload_limit, self.budget),
+                &mut AnchorResolver::new(
+                    &values,
+                    &self.given_up_anchors,
+                    payload_limit,
+                    self.budget,
+                ),
                 &mut anchors,
                 &mut records,
             )?;
-            self.omit_bounded_expansions(
-                bounded,
-                &mut anchors,
-                &mut anchor_spans,
-                &mut records,
-                &mut omitted_spans,
-                &mut omissions,
-            );
+            self.omit_bounded_expansions(bounded, &mut anchors, &mut records, &mut omitted_spans);
         }
         let class3_restriction =
             implementation_level
@@ -1318,27 +1242,27 @@ impl Parser<'_, '_, '_> {
                             })
                         })
                 });
+        if let Some(restriction) = class3_restriction {
+            self.diagnostic(
+                header.first().map_or(0, |record| record.offset),
+                ParseDiagnosticKind::ImplementationLevelUnverified,
+                format_args!("{restriction}; they are read as in 4;3"),
+            );
+        }
         if !reference_entries.is_empty() {
             let values = anchor_values(&anchors, self.budget)?;
             let bounded = expand_items(
                 &mut ReferenceResolver::new(
                     &reference_entries,
                     &values,
-                    &omissions.anchors,
+                    &self.given_up_anchors,
                     payload_limit,
                     self.budget,
                 ),
                 &mut anchors,
                 &mut records,
             )?;
-            self.omit_bounded_expansions(
-                bounded,
-                &mut anchors,
-                &mut anchor_spans,
-                &mut records,
-                &mut omitted_spans,
-                &mut omissions,
-            );
+            self.omit_bounded_expansions(bounded, &mut anchors, &mut records, &mut omitted_spans);
         }
         if !draft {
             for (id, record) in records.iter_mut() {
@@ -1379,89 +1303,20 @@ impl Parser<'_, '_, '_> {
             }
         }
 
-        let mut refs = Vec::new();
-        let mut value_refs = Vec::new();
-        let mut dependent = BTreeMap::new();
-        for anchor in &anchors {
-            let mut bounded_reference = None;
-            for value in anchor.values() {
-                refs.clear();
-                value_refs.clear();
-                references(value, &mut refs, &mut value_refs, self.budget)?;
-                bounded_reference = refs
-                    .iter()
-                    .copied()
-                    .find(|id| omissions.records.contains(id));
-                if bounded_reference.is_some() {
-                    break;
-                }
-            }
-            if let Some(part) = bounded_reference.and_then(|id| self.given_up_names.get(&id)) {
-                dependent.insert(anchor.name.clone(), *part);
-                continue;
-            }
-            refs.clear();
-            value_refs.clear();
-            references(&anchor.value, &mut refs, &mut value_refs, self.budget)?;
-            if refs
-                .iter()
-                .any(|id| !records.contains_key(*id) && !external_reference_ids.contains(id))
-            {
-                return self.err("unresolved instance reference in anchor binding");
-            }
-            if value_refs
-                .iter()
-                .any(|id| !external_value_reference_ids.contains(id))
-            {
-                return self.err("unresolved value instance reference in anchor binding");
-            }
-            for tag in &anchor.tags {
-                refs.clear();
-                value_refs.clear();
-                references(&tag.value, &mut refs, &mut value_refs, self.budget)?;
-                if refs
-                    .iter()
-                    .any(|id| !records.contains_key(*id) && !external_reference_ids.contains(id))
-                {
-                    return self.err("unresolved instance reference in anchor tag");
-                }
-                if value_refs
-                    .iter()
-                    .any(|id| !external_value_reference_ids.contains(id))
-                {
-                    return self.err("unresolved value instance reference in anchor tag");
-                }
-            }
-        }
-        self.drop_anchors(
-            dependent,
-            &mut anchors,
-            &mut anchor_spans,
-            &mut omitted_spans,
-            &mut omissions,
-        );
+        self.omit_resource_values(&mut records);
         self.omit_unresolved_records(
             &mut records,
             &external_reference_ids,
             &external_value_reference_ids,
             &mut omitted_spans,
         )?;
-        if let Some(message) = class3_restriction {
-            return self.err(message);
-        }
-        let has_resource_value = records.values().any(|record| {
-            record.partials.iter().any(|partial| {
-                partial.parameters.iter().enumerate().any(|(index, value)| {
-                    let name_slot = index == 0
-                        && (record.partials.len() == 1 || partial.name == "REPRESENTATION_ITEM")
-                        && named_carrier_arities(&partial.name).contains(&partial.parameters.len());
-                    !name_slot && contains_resource_value(value)
-                })
-            })
-        });
-        if has_resource_value {
-            return self.err("resource values are only valid in edition-3 anchor items");
-        }
+        self.omit_unresolved_anchors(
+            &mut anchors,
+            &records,
+            &external_reference_ids,
+            &external_value_reference_ids,
+            &mut omitted_spans,
+        )?;
         if let Some((offset, count)) = self.omitted_entity_names {
             self.diagnostics.push(ParseDiagnostic {
                 offset,
@@ -1497,6 +1352,62 @@ impl Parser<'_, '_, '_> {
             },
             self.diagnostics,
         ))
+    }
+
+    fn anchor_entry(&mut self) -> Result<AnchorEntry, ParseError> {
+        let start = self.current_offset();
+        let TokenKind::Resource(name) = self.next_kind()? else {
+            return self.err("expected anchor name");
+        };
+        if !valid_anchor_name(&name) {
+            return self.err("anchor name must contain a non-digit character");
+        }
+        self.punct(&TokenKind::Equals)?;
+        let value = self.value()?;
+        if !is_anchor_item(&value) {
+            return self.err("invalid anchor item");
+        }
+        let mut tags = Vec::new();
+        while self.peek(&TokenKind::LBrace) {
+            self.next_kind()?;
+            let TokenKind::TagName(name) = self.next_kind()? else {
+                return self.err("expected anchor tag name");
+            };
+            self.punct(&TokenKind::Colon)?;
+            let value = self.value()?;
+            if !is_anchor_item(&value) {
+                return self.err("invalid anchor tag item");
+            }
+            self.punct(&TokenKind::RBrace)?;
+            tags.push(AnchorTag { name, value });
+        }
+        tags.shrink_to_fit();
+        self.punct(&TokenKind::Semicolon)?;
+        Ok(AnchorEntry {
+            name,
+            value,
+            tags,
+            span: start..self.previous_end(),
+        })
+    }
+
+    fn reference_entry(&mut self) -> Result<ReferenceEntry, ParseError> {
+        let start = self.current_offset();
+        let name = match self.next_kind()? {
+            TokenKind::Instance(id) => ReferenceName::Entity(id),
+            TokenKind::ValueInstance(id) => ReferenceName::Value(id),
+            _ => return self.err("expected reference name"),
+        };
+        self.punct(&TokenKind::Equals)?;
+        let TokenKind::Resource(uri) = self.next_kind()? else {
+            return self.err("expected reference URI");
+        };
+        self.punct(&TokenKind::Semicolon)?;
+        Ok(ReferenceEntry {
+            name,
+            uri,
+            span: start..self.previous_end(),
+        })
     }
 
     fn record(&mut self) -> Result<(u64, RawRecord), ParseError> {
@@ -2611,22 +2522,6 @@ fn is_anchor_item(value: &Value) -> bool {
     }
 }
 
-fn references(
-    value: &Value,
-    entity_out: &mut Vec<u64>,
-    value_out: &mut Vec<u64>,
-    budget: &DecodeContext<'_>,
-) -> Result<(), ParseError> {
-    recovery::visit_references(value, budget, &mut |id, value_instance| {
-        if value_instance {
-            value_out.push(id);
-        } else {
-            entity_out.push(id);
-        }
-        Ok(())
-    })
-}
-
 fn contains_class3_occurrence(value: &Value) -> bool {
     match value {
         Value::ExternalReference(_) | Value::ConstantEntity(_) | Value::ExpressValueConstant(_) => {
@@ -2636,6 +2531,18 @@ fn contains_class3_occurrence(value: &Value) -> bool {
         Value::Typed(_, value) => contains_class3_occurrence(value),
         _ => false,
     }
+}
+
+/// Whether a record holds a resource value outside the slot of its name.
+fn holds_resource_value(record: &RawRecord) -> bool {
+    record.partials.iter().any(|partial| {
+        partial.parameters.iter().enumerate().any(|(index, value)| {
+            let name_slot = index == 0
+                && (record.partials.len() == 1 || partial.name == "REPRESENTATION_ITEM")
+                && named_carrier_arities(&partial.name).contains(&partial.parameters.len());
+            !name_slot && contains_resource_value(value)
+        })
+    })
 }
 
 fn contains_resource_value(value: &Value) -> bool {

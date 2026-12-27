@@ -14,12 +14,11 @@ fn metadata_document() -> CadIr {
         ("sldprt:test:attribute#10:2", "earlier"),
         ("sldprt:test:attribute#10:3", "source_linear_unit_code"),
     ] {
-        ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::mint(id).unwrap(),
-            target: AttributeTarget::Document.into(),
-            name: name.to_owned(),
-            values: Vec::new(),
-        });
+        ir.model.attributes.push(SourceAttribute::new(
+            AttributeId::mint(id).unwrap(),
+            AttributeTarget::Document.into(),
+            name.to_owned(),
+        ));
     }
     ir
 }

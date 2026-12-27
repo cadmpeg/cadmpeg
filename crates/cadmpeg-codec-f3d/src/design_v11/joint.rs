@@ -118,10 +118,9 @@ impl<'a> NamedPlace<'a> {
     }
 
     fn enter(&mut self, child: &'a Occurrence) {
-        self.path.0.push(PathStep {
-            occurrence: StepRef::Occurrence(child.id.clone()),
-            configuration: None,
-        });
+        self.path
+            .0
+            .push(PathStep::new(StepRef::Occurrence(child.id.clone())));
         self.definition = &child.prototype;
         self.placement = self.placement.and_then(|held| match child.transform {
             Some(transform) => held.compose(transform).ok(),
@@ -426,11 +425,11 @@ impl<'a> Places<'a> {
             None => self.path(start, owner)?,
         };
         let walked = listed.unwrap_or(1);
-        path.0
-            .extend(chain[walked..].iter().map(|occurrence| PathStep {
-                occurrence: StepRef::Occurrence(occurrence.id.clone()),
-                configuration: None,
-            }));
+        path.0.extend(
+            chain[walked..]
+                .iter()
+                .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence.id.clone()))),
+        );
         Some(path)
     }
 }
@@ -979,10 +978,8 @@ impl<'a> Site<'_, 'a> {
     fn context(&self, occurrence: &OccurrenceId, below: &[String]) -> Option<PickContext> {
         let mut path = self.inputs.places.path(occurrence, self.owner)?;
         for key in below {
-            path.0.push(PathStep {
-                occurrence: StepRef::Native(native_name([key.as_str()])?),
-                configuration: None,
-            });
+            path.0
+                .push(PathStep::new(StepRef::Native(native_name([key.as_str()])?)));
         }
         self.through(Some(path))
     }
@@ -990,10 +987,7 @@ impl<'a> Site<'_, 'a> {
     fn through(&self, path: Option<OccurrencePath>) -> Option<PickContext> {
         if let Some(owner) = self.context_owner {
             Some(PickContext::InContext {
-                assembly: DefinitionRef {
-                    definition: self.owner.clone(),
-                    configuration: None,
-                },
+                assembly: DefinitionRef::new(self.owner.clone()),
                 own: self
                     .inputs
                     .places
@@ -1135,14 +1129,13 @@ impl<'a> Site<'_, 'a> {
                 .ok_or("its connector names no pick")
         };
         let mut design = Joint {
-            connectors: [connector(0)?, connector(1)?],
-            kind,
             alignment: joint.sense.map(|sense| match sense {
                 DesignJointFrameSense::Aligned => Alignment::Aligned,
                 DesignJointFrameSense::Opposed => Alignment::Opposed,
             }),
             native_options,
             source_settings,
+            ..Joint::new([connector(0)?, connector(1)?], kind)
         };
         if let JointForm::Motion(stated) = &joint.form {
             let opposed = self.inputs.opposed(&design) == Some(true);
@@ -1185,11 +1178,10 @@ impl<'a> Site<'_, 'a> {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(picks)?),
-            native: None,
-        })
+        Ok(Selection::new(
+            Anchor::Current,
+            Picks::Named(Members::new(picks)?),
+        ))
     }
 
     fn connector(&self, connector: &Connector) -> Option<JointConnector> {
@@ -1223,10 +1215,7 @@ impl<'a> Site<'_, 'a> {
                 let home = datum.map_or(root, |(_, home)| home);
                 let context = match self.inputs.places.placement(home, self.owner) {
                     Ok(path) => self.through(path),
-                    Err(()) => Some(PickContext::Definition(DefinitionRef {
-                        definition: home.clone(),
-                        configuration: None,
-                    })),
+                    Err(()) => Some(PickContext::Definition(DefinitionRef::new(home.clone()))),
                 };
                 (pick(target, context, native), Vec::new(), true)
             }
@@ -1372,7 +1361,7 @@ impl<'a> Site<'_, 'a> {
         Ok(RigidGroup {
             members,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..RigidGroup::new()
         })
     }
 }
@@ -1392,6 +1381,7 @@ fn offset(stated: &ScopeMotion, opposed: bool) -> JointOffset {
         z: length(FrameAxis::Z, z),
         angle: Angle::new(in_first_frame(FrameAxis::Z, stated.angle.get(), opposed))
             .map(Dimension::Literal),
+        ..JointOffset::new()
     }
 }
 

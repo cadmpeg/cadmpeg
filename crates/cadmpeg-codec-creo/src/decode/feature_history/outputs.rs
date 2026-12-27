@@ -10,7 +10,7 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::exactly_one;
+use crate::uniqueness::{all_equal, exactly_one};
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -603,15 +603,13 @@ pub(in super::super) fn feature_reference_name<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
 ) -> Option<&'a [u8]> {
-    let mut records = scan
-        .features
-        .reference_names
-        .iter()
-        .filter(|record| record.feature_id == feature_id);
-    let record = records.next()?;
-    records
-        .all(|candidate| candidate.name_bytes.as_slice() == record.name_bytes.as_slice())
-        .then_some(record.name_bytes.as_slice())
+    all_equal(
+        scan.features
+            .reference_names
+            .iter()
+            .filter(|record| record.feature_id == feature_id)
+            .map(|record| record.name_bytes.as_slice()),
+    )
 }
 
 pub(in super::super) fn has_rejected_state(scan: &ContainerScan, feature_id: u32) -> bool {

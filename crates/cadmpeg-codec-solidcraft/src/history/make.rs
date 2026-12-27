@@ -170,9 +170,8 @@ pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selectio
 
 pub(super) fn unread<O: MemberOrder>(source: String) -> Option<Selection<O>> {
     Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
         native: Some(vec![source].try_into().ok()?),
+        ..Selection::new(Anchor::Input, Picks::Unread)
     })
 }
 
@@ -204,6 +203,7 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
                 targets: Some(body_targets(record, bodies)),
             }),
         ),
+        ..SolidOutput::new()
     }
 }
 

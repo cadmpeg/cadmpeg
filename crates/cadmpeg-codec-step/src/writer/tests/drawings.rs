@@ -11,15 +11,17 @@ use cadmpeg_ir::drawings::{
     ViewDerivation,
 };
 use cadmpeg_ir::examples::unit_cube;
-use cadmpeg_ir::geometry::analytic::SphereSurface;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::analytic::{HyperbolaCurve, SphereSurface};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{Placement, PmiDefinition, Presentation};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::FaceLoops;
+use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops, ParameterInterval};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
@@ -653,4 +655,93 @@ fn notes_on_a_drawing_read_back_in_the_frame_of_the_sheet() {
             &[rotation],
         );
     }
+}
+
+fn edit_views(ir: &mut CadIr, edit: impl Fn(&mut View)) {
+    for drawing in &mut ir.model.drawings {
+        if let DrawingDefinition::View(view) = &mut drawing.definition {
+            edit(view);
+        }
+    }
+}
+
+#[test]
+fn a_view_of_another_state_has_no_camera() {
+    let mut ir = document();
+    let body = ir.geometry.bodies[0].id.clone();
+    let shows = cadmpeg_core::json!([{
+        "entity": {"kind": "body", "body": body.as_str()},
+        "state": {"of": {"kind": "tool", "value": "test:model:feature#tool"}},
+    }]);
+    edit_views(&mut ir, |view| {
+        view.shows = json::from_value(shows.clone()).expect("shows");
+    });
+    let (text, report) = write_loose(&ir);
+    assert!(is_charged(&report, "has no items of its own"));
+    assert!(!text.contains("CAMERA_MODEL"), "{text}");
+}
+
+#[test]
+fn the_planes_of_a_detail_are_measured_from_its_own_origin() {
+    let mut ir = document();
+    let detail = drawing(
+        "Loose",
+        &cadmpeg_core::json!({"kind": "view", "shows": [], "scale": 1.0,
+            "direction": [0.0, 0.0, 1.0], "x_direction": [1.0, 0.0, 0.0],
+            "origin": {"x": 5.0, "y": 5.0, "z": 100.0},
+            "derivation": {"kind": "detail", "of": id("Top"), "center": [0.0, 0.0], "radius": 2.0},
+            "edge_classes": {}, "curves": []}),
+    );
+    let mut drawings = ir.model.drawings.iter_mut();
+    let id = detail.id.clone();
+    *drawings.find(|row| row.id == id).expect("a view") = detail;
+    let (text, _) = write_loose(&ir);
+    let mut volumes = text.lines().filter(|line| line.contains("= VIEW_VOLUME("));
+    assert!(
+        volumes.any(|line| line.contains(",0.,-86.,.T.,-104.,.F.,")),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_view_of_an_assembly_measures_what_its_nested_overrides_leave() {
+    let shows = cadmpeg_core::json!([{"entity": {"kind": "product",
+        "product": "test:model:product-definition#000"}}]);
+    let mut ir = assembly(2, &shows);
+    let (text, _) = write_loose(&ir);
+    assert!(text.contains("CARTESIAN_POINT('',(25.,5.,5.))"), "{text}");
+    let suppressed = json::from_value(cadmpeg_core::json!({
+        "path": [{"occurrence": {"kind": "occurrence", "value": "test:model:occurrence#001-1"}}],
+        "suppressed": true,
+    }))
+    .expect("nested override");
+    let mut occurrences = ir.model.occurrences.iter_mut();
+    let second = occurrences.find(|row| row.id.as_str() == "test:model:occurrence#000-1");
+    second.expect("occurrence").overrides.push(suppressed);
+    let (text, _) = write_loose(&ir);
+    assert!(text.contains("CARTESIAN_POINT('',(15.,5.,5.))"), "{text}");
+}
+
+#[test]
+fn a_body_with_a_hyperbolic_edge_has_a_camera() {
+    let mut ir = document();
+    let edge = &mut ir.geometry.edges[0];
+    let curve = edge.curve().expect("a curve").clone();
+    let range = ParameterInterval::new([0.0, 1.0]).expect("range");
+    edge.carrier = EdgeCarrier::Bounded(curve.clone(), range);
+    let mut curves = ir.geometry.curves.iter_mut();
+    let curve = curves.find(|row| row.id == curve).expect("the curve");
+    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+        HyperbolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+        )
+        .expect("hyperbola"),
+    ));
+    let (text, report) = write_loose(&ir);
+    assert!(!is_charged(&report, "the extent of what it shows"));
+    assert_eq!(text.matches("CAMERA_IMAGE_3D_WITH_SCALE()").count(), 2);
 }

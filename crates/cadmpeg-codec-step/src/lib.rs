@@ -34,12 +34,14 @@ mod options;
 mod parse;
 mod pmi_words;
 mod reader;
+mod stpx;
 mod target;
 mod writer;
 
 #[doc(hidden)]
 pub mod fuzz;
 
+pub use archive::{ArchiveRootChoice, ArchiveRootKind, ArchiveRootSource, ArchiveRoots};
 pub use codec::StepCodec;
 pub use dialect::StepSchema;
 pub use options::{RegionShells, ShellRoles, StepWriteOptions};

@@ -11,6 +11,7 @@ use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::geometry_error::GeometryError;
 use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
+use crate::test_support::test_archive::curve_payload;
 use crate::test_support::test_dump::{anonymous_chunk, anonymous_chunk_excluding};
 use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
@@ -50,8 +51,17 @@ fn decode_with_warnings(
     warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
     with_test_context(|ctx| {
-        let (surface, mut decoded_warnings) =
-            super::decode(ctx, data, class, range, scale, archive, depth)?;
+        let (surface, mut decoded_warnings) = super::decode(
+            data,
+            class,
+            range,
+            scale,
+            archive,
+            depth,
+            &|reader, depth| {
+                crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+            },
+        )?;
         warnings.append(&mut decoded_warnings);
         Ok(surface)
     })
@@ -100,7 +110,11 @@ fn read_revolution(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedSurface, GeometryError> {
-    with_test_context(|ctx| super::read_revolution(ctx, data, reader, scale, archive, depth))
+    with_test_context(|ctx| {
+        super::read_revolution(reader, scale, depth, &|reader, depth| {
+            crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+        })
+    })
 }
 
 fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
@@ -108,28 +122,6 @@ fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
     for knot in knots {
         push_f64(bytes, *knot);
     }
-}
-
-fn curve_2d_payload(rational: bool) -> Vec<u8> {
-    let mut bytes = vec![0x10];
-    push_i32(&mut bytes, 2);
-    push_i32(&mut bytes, i32::from(rational));
-    push_i32(&mut bytes, 3);
-    push_i32(&mut bytes, 6);
-    push_i32(&mut bytes, 0);
-    push_i32(&mut bytes, 0);
-    bytes.extend([0; 48]);
-    let knots = [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0];
-    push_knots(&mut bytes, &knots);
-    push_i32(&mut bytes, 6);
-    for index in 0..6 {
-        push_f64(&mut bytes, f64::from(index));
-        push_f64(&mut bytes, 2.0 * f64::from(index));
-        if rational {
-            push_f64(&mut bytes, if index == 0 { 2.0 } else { 1.0 });
-        }
-    }
-    bytes
 }
 
 pub(crate) fn surface_payload(
@@ -469,7 +461,11 @@ fn reconstructs_spec_examples_and_one_sided_vectors() {
 
 #[test]
 fn c2_nurbs_reads_two_dimensions_without_scaling_uv() {
-    let bytes = curve_2d_payload(true);
+    let lanes: Vec<f64> = (0..6)
+        .map(f64::from)
+        .flat_map(|index| [index, 2.0 * index, if index == 0.0 { 2.0 } else { 1.0 }])
+        .collect();
+    let bytes = curve_payload(2, true, 3, &[0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0], &lanes);
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
     let curve = read_nurbs_curve_2d(&mut reader).expect("required invariant");
     assert_eq!(reader.remaining(), 0);
@@ -780,7 +776,16 @@ fn a_sum_construction_lies_on_its_solved_surface() {
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("payload range");
     let scale = crate::test_support::millimeter_scale(25.4);
     let decoded = with_test_context(|ctx| {
-        super::read_sum(ctx, &bytes, &mut reader, scale, ArchiveVersion::V5, 0)
+        super::read_sum(&mut reader, scale, 0, &|reader, depth| {
+            crate::curves::decode_embedded_curve(
+                ctx,
+                &bytes,
+                reader,
+                scale,
+                ArchiveVersion::V5,
+                depth,
+            )
+        })
     })
     .expect("sum surface");
     let super::DecodedSurface::Procedural {

@@ -24,8 +24,9 @@ use crate::chunks::{
     ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
-    parse_class_wrapper, parse_class_wrapper_with_userdata, AttributeUserdataDescriptor,
-    ClassDescriptor, ClassUserdata, UserdataDescriptor,
+    parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records,
+    AttributeUserdataDescriptor, ClassDescriptor, ClassUserdata, UserdataDescriptor,
+    UserdataSource,
 };
 use crate::container::{give_up_table_record, NativeInstall, Scan};
 use crate::loss::RhinoLossCode;
@@ -175,6 +176,8 @@ struct MaterialRecord {
     transparency: FiniteReal,
     #[serde(flatten, serialize_with = "serialize_material_textures")]
     textures: Vec<TextureRecord>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    channels: Vec<MaterialChannelRecord>,
     shareable: bool,
     disable_lighting: bool,
     #[serde(flatten)]
@@ -183,6 +186,12 @@ struct MaterialRecord {
     diffuse_texture_alpha_transparency: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     physically_based: Option<PhysicallyBasedMaterialRecord>,
+}
+
+#[derive(Debug, Serialize)]
+struct MaterialChannelRecord {
+    source_uuid: String,
+    channel: i32,
 }
 
 #[derive(Debug)]
@@ -1265,11 +1274,14 @@ fn first_user_string_records(
     source_offset: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<UserStringRecord>, Vec<UserStringRecord>), CodecError> {
-    let geometry_range = class_userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|value| value.class_uuid == USER_STRING_LIST && value.item_uuid == USER_STRING_LIST)
-        .map(|value| value.payload_range.clone());
+    let geometry_range = userdata_records(
+        class_userdata,
+        USER_STRING_LIST,
+        USER_STRING_LIST,
+        UserdataSource::Any,
+    )
+    .next()
+    .map(|value| value.payload_range.clone());
     let geometry = read_user_string_records(
         ctx,
         data,
@@ -1279,11 +1291,14 @@ fn first_user_string_records(
         "object user-string userdata",
         losses,
     )?;
-    let attributes_range = attribute_userdata
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|value| value.class_uuid == USER_STRING_LIST && value.item_uuid == USER_STRING_LIST)
-        .map(|value| value.payload_range.clone());
+    let attributes_range = userdata_records(
+        attribute_userdata,
+        USER_STRING_LIST,
+        USER_STRING_LIST,
+        UserdataSource::Any,
+    )
+    .next()
+    .map(|value| value.payload_range.clone());
     let mut attributes = read_user_string_records(
         ctx,
         data,
@@ -1730,15 +1745,12 @@ fn classify_rdk_material_payload(
 fn rdk_material_records(
     userdata: &[UserdataDescriptor],
 ) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
-    userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|value| {
-            value.class_uuid == RDK_CLASS
-                && value.item_uuid == RDK_USERDATA
-                && (value.application_uuid.is_none()
-                    || value.application_uuid == Some(RDK_APPLICATION))
-        })
+    userdata_records(
+        userdata,
+        RDK_CLASS,
+        RDK_USERDATA,
+        UserdataSource::StatedOrNone(RDK_APPLICATION),
+    )
 }
 
 fn legacy_rdk_material_instance_id(
@@ -2459,6 +2471,7 @@ fn parse_v2_v3_material(
         shine,
         transparency,
         textures,
+        channels: Vec::new(),
         shareable: false,
         disable_lighting: false,
         fresnel: MaterialFresnelSlot(None),
@@ -2573,6 +2586,7 @@ fn parse_material(
     if !modern && minor >= 1 {
         crate::settings::utf16_deferred(&mut reader)?;
     }
+    let mut channels = Vec::new();
     if minor >= 2 || modern {
         let count = reader.i32()?;
         let bytes = crate::chunks::checked_count_bytes(
@@ -2582,7 +2596,12 @@ fn parse_material(
             1 << 16,
             reader.position(),
         )?;
-        reader.skip(bytes)?;
+        for _ in 0..bytes / 20 {
+            channels.push(MaterialChannelRecord {
+                source_uuid: uuid(&mut reader)?.to_string(),
+                channel: reader.i32()?,
+            });
+        }
     }
     let shareable = if minor >= 3 || modern {
         reader.bool_with_writer_version(writer_version)?
@@ -2646,6 +2665,7 @@ fn parse_material(
         shine,
         transparency,
         textures,
+        channels,
         shareable,
         disable_lighting,
         fresnel: MaterialFresnelSlot(fresnel),
@@ -4074,15 +4094,13 @@ fn parse_texture_mapping(
     } else {
         let (value, userdata) =
             parse_class_wrapper_with_userdata(data, object.range(), archive, warnings)?;
-        let cache_requires_opaque =
-            userdata
-                .iter()
-                .filter_map(UserdataDescriptor::known)
-                .any(|value| {
-                    value.class_uuid == MAPPING_CRC_CACHE
-                        && value.item_uuid == MAPPING_CRC_CACHE
-                        && parse_mapping_crc_cache(data, value.payload_range.clone()).is_err()
-                });
+        let cache_requires_opaque = userdata_records(
+            &userdata,
+            MAPPING_CRC_CACHE,
+            MAPPING_CRC_CACHE,
+            UserdataSource::Any,
+        )
+        .any(|value| parse_mapping_crc_cache(data, value.payload_range.clone()).is_err());
         (Some(format!("{}", value.class_uuid)), cache_requires_opaque)
     };
     reader.skip(object.next_offset() - reader.position())?;
@@ -4430,11 +4448,39 @@ fn unbound_presentation_text(record: &Record, binding: UnitBinding, kind: &str) 
     )
 }
 
-pub(crate) fn layer_record_key(layer: &settings::LayerRecord, unique_id: bool) -> String {
-    match layer.id.filter(|_| unique_id) {
-        Some(id) => format!("{id}"),
-        None => format!("index-{}-offset-{}", layer.index, layer.source.range.start),
+/// A stored name, where it is not blank.
+pub(crate) fn named(name: &str) -> Option<String> {
+    (!name.trim().is_empty()).then(|| name.to_owned())
+}
+
+pub(crate) struct LayerKey {
+    /// The UUID of the layer, where no other layer has it.
+    pub(crate) uuid: Option<Uuid>,
+    pub(crate) key: String,
+}
+
+impl LayerKey {
+    pub(crate) fn record_id(&self) -> String {
+        format!("rhino:presentation:layer#{}", self.key)
     }
+}
+
+pub(crate) fn layer_keys(layers: &[settings::LayerRecord]) -> Vec<LayerKey> {
+    let mut counts = HashMap::<Uuid, usize>::new();
+    for id in layers.iter().filter_map(|layer| layer.id) {
+        *counts.entry(id).or_default() += 1;
+    }
+    layers
+        .iter()
+        .map(|layer| {
+            let uuid = layer.id.filter(|id| counts[id] == 1);
+            let key = uuid.map_or_else(
+                || format!("index-{}-offset-{}", layer.index, layer.source.range.start),
+                |id| id.to_string(),
+            );
+            LayerKey { uuid, key }
+        })
+        .collect()
 }
 
 pub(crate) fn install(
@@ -4510,15 +4556,14 @@ pub(crate) fn install(
                             record.range.start
                         ));
                     }
-                    let physically_based = if let Some(value) = userdata
-                        .iter()
-                        .filter_map(UserdataDescriptor::known)
-                        .find(|value| {
-                            value.class_uuid == PHYSICALLY_BASED_MATERIAL_USERDATA
-                                && value.item_uuid == PHYSICALLY_BASED_MATERIAL_USERDATA
-                                && (value.application_uuid.is_none()
-                                    || value.application_uuid == Some(OPENNURBS6_APPLICATION))
-                        }) {
+                    let physically_based = if let Some(value) = userdata_records(
+                        &userdata,
+                        PHYSICALLY_BASED_MATERIAL_USERDATA,
+                        PHYSICALLY_BASED_MATERIAL_USERDATA,
+                        UserdataSource::StatedOrNone(OPENNURBS6_APPLICATION),
+                    )
+                    .next()
+                    {
                         let mut warnings = Diagnostics::new();
                         match parse_physically_based_material(
                             scan.data,
@@ -4748,14 +4793,13 @@ pub(crate) fn install(
                         &mut failure,
                         class_data_with_userdata(scan.data, record, scan.archive, V5_DIMSTYLE),
                     )? {
-                        let extra =
-                            userdata
-                                .iter()
-                                .filter_map(UserdataDescriptor::known)
-                                .find(|value| {
-                                    value.class_uuid == DIMSTYLE_EXTRA
-                                        && value.item_uuid == DIMSTYLE_EXTRA
-                                });
+                        let extra = userdata_records(
+                            &userdata,
+                            DIMSTYLE_EXTRA,
+                            DIMSTYLE_EXTRA,
+                            UserdataSource::Any,
+                        )
+                        .next();
                         let extra = match extra {
                             Some(value) => {
                                 let mut warnings = Diagnostics::new();
@@ -5075,18 +5119,12 @@ pub(crate) fn install(
             });
         }
     }
-    let mut layer_id_counts = HashMap::<Uuid, usize>::new();
-
-    for layer in &scan.metadata.layers {
-        if let Some(id) = layer.id {
-            if let Some(count) = layer_id_counts.get_mut(&id) {
-                *count += 1;
-            } else {
-                layer_id_counts.insert(id, 1);
-            }
-        }
-    }
-    for layer in &scan.metadata.layers {
+    for (layer, key) in scan
+        .metadata
+        .layers
+        .iter()
+        .zip(layer_keys(&scan.metadata.layers))
+    {
         let rendering = match rendering_attributes(layer.rendering.as_ref()) {
             Ok(rendering) => rendering,
             Err(error) => {
@@ -5105,15 +5143,7 @@ pub(crate) fn install(
         per_viewport_settings.extend_from_slice(&layer.per_viewport_settings);
 
         layers.push(LayerPresentationRecord {
-            id: format!(
-                "rhino:presentation:layer#{}",
-                layer_record_key(
-                    layer,
-                    layer
-                        .id
-                        .is_some_and(|id| layer_id_counts.get(&id).copied() == Some(1)),
-                )
-            ),
+            id: key.record_id(),
             source_offset: cadmpeg_core::decode::u64_from_index(layer.source.range.start),
             archive_index: layer.index,
             source_uuid: layer.id.map(|id| format!("{id}")),

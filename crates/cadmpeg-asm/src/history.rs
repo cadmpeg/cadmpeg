@@ -224,6 +224,15 @@ impl EntityChange {
             Self::Insert { new } | Self::Update { new, .. } => Some(new),
         }
     }
+
+    /// The entity slot that the change is about.
+    pub fn slot(self) -> i64 {
+        match self {
+            Self::Insert { new: slot }
+            | Self::Update { new: slot, .. }
+            | Self::Delete { old: slot } => slot,
+        }
+    }
 }
 
 fn is_history_boundary_record(record: &StateRecordView<'_>) -> bool {
@@ -768,12 +777,40 @@ pub struct RecordArchiveFrames {
     pub archived: HashMap<i64, Record>,
 }
 
-fn propagated_error(failure: StreamFailure) -> Option<CodecError> {
-    match failure {
-        StreamFailure::Resource(error) => Some(error.into()),
-        StreamFailure::Operation(error) => Some(error.into_codec_error()),
-        _ => None,
+/// The records of `bytes[span]`, or `None` when the span does not frame.
+fn frame_span(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    span: std::ops::Range<usize>,
+    width: RefWidth,
+) -> Result<Option<Vec<Record>>, CodecError> {
+    match crate::sab::frame(ctx, bytes, span.start, span.end, width, None) {
+        Ok(records) => Ok(Some(records)),
+        Err(StreamFailure::Resource(error)) => Err(error.into()),
+        Err(StreamFailure::Operation(error)) => Err(error.into_codec_error()),
+        Err(_) => Ok(None),
     }
+}
+
+/// The archived record of `bytes[span]`, or `None` when the span does not
+/// frame to one record of `name`.
+fn frame_archived(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    span: std::ops::Range<usize>,
+    width: RefWidth,
+    name: &str,
+) -> Result<Option<Record>, CodecError> {
+    let record = frame_span(ctx, bytes, span, width)?
+        .filter(|records| records.len() == 1)
+        .and_then(|mut records| records.pop());
+    Ok(record.filter(|record| record.name == name))
+}
+
+/// The span of the solved records of a stream.
+fn active_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+    let start = crate::asm_header::record_stream_start(bytes)?;
+    Some(start..crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len()))
 }
 
 /// Frame the active records and every archived record of a history stream.
@@ -815,18 +852,17 @@ pub fn decode_record_archive_with_frames(
     active: Option<FramedSpan>,
     mut preframed: Option<&mut PreframedRecords>,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
-    let Some(start) = crate::asm_header::record_stream_start(bytes) else {
+    let Some(solved) = active_span(bytes) else {
         return Ok(None);
     };
-    let active_limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
-    let reused = active
-        .filter(|span| span.start == start && span.limit == active_limit && span.width == width);
-    let mut framed = match reused {
-        Some(span) => span.records,
-        None => match crate::sab::frame(ctx, bytes, start, active_limit, width, None) {
-            Ok(records) => records,
-            Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
-        },
+    let framed = match active {
+        Some(span) if (span.start..span.limit) == solved && span.width == width => {
+            Some(span.records)
+        }
+        _ => frame_span(ctx, bytes, solved, width)?,
+    };
+    let Some(mut framed) = framed else {
+        return Ok(None);
     };
 
     let insert_only = insert_only_active_record_count(states);
@@ -873,20 +909,10 @@ pub fn decode_record_archive_with_frames(
             pre.index = 0;
             pre
         } else {
-            let mut archived = match crate::sab::frame(ctx, bytes, offset, limit, width, None) {
-                Ok(records) => records,
-                Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
-            };
-            if archived.len() != 1 {
-                return Ok(None);
+            match frame_archived(ctx, bytes, offset..limit, width, record.name)? {
+                Some(record) => record,
+                None => return Ok(None),
             }
-            let Some(archived) = archived.pop() else {
-                return Ok(None);
-            };
-            if archived.name != record.name {
-                return Ok(None);
-            }
-            archived
         };
         if archived_frames.insert(revision_id, archived).is_some() {
             return Ok(None);
@@ -939,18 +965,15 @@ pub fn dense_record_archive_with_prefix(
     (active_count, archived_count): (Option<usize>, usize),
     prefetched_prefix: Option<Vec<Record>>,
 ) -> Result<Option<Vec<Record>>, CodecError> {
-    let mut records = match prefetched_prefix {
-        Some(records) => records,
-        None => {
-            let Some(start) = crate::asm_header::record_stream_start(bytes) else {
-                return Ok(None);
-            };
-            let limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
-            match crate::sab::frame(ctx, bytes, start, limit, width, None) {
-                Ok(records) => records,
-                Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
-            }
-        }
+    let prefix = match prefetched_prefix {
+        Some(records) => Some(records),
+        None => match active_span(bytes) {
+            Some(span) => frame_span(ctx, bytes, span, width)?,
+            None => None,
+        },
+    };
+    let Some(mut records) = prefix else {
+        return Ok(None);
     };
     let Some(active) = active_count else {
         return Ok(None);
@@ -965,9 +988,7 @@ pub fn dense_record_archive_with_prefix(
             let rows = match span {
                 StateRecords::Empty => continue,
                 StateRecords::Unframed { start, limit, .. } => {
-                    if let Err(failure) = crate::sab::frame(ctx, bytes, start, limit, width, None) {
-                        return propagated_error(failure).map_or(Ok(None), Err);
-                    }
+                    frame_span(ctx, bytes, start..limit, width)?;
                     return Ok(None);
                 }
                 StateRecords::Framed(rows) => rows,
@@ -980,21 +1001,11 @@ pub fn dense_record_archive_with_prefix(
                     ctx.admit_entities(1, &mut 0, "admit SAB native record")?;
                     records.push(row);
                 } else {
-                    let framed = match crate::sab::frame(
-                        ctx,
-                        bytes,
-                        row.offset,
-                        row.offset + row.len,
-                        width,
-                        None,
-                    ) {
-                        Ok(records) => records,
-                        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
-                    };
-                    if framed.len() != 1 || framed[0].name != row.name {
+                    let span = row.offset..row.offset + row.len;
+                    let Some(framed) = frame_archived(ctx, bytes, span, width, &row.name)? else {
                         return Ok(None);
-                    }
-                    records.extend(framed);
+                    };
+                    records.push(framed);
                 }
             }
         }
@@ -1005,83 +1016,93 @@ pub fn dense_record_archive_with_prefix(
     Ok(resolve_revisions(states, active, records))
 }
 
+/// Give every revision its slot: each active record its own, and each revision
+/// that a change supersedes the live slot of the change. `None` when an entry
+/// names no slot or `place` refuses it.
+fn place_revisions<'c>(
+    active: usize,
+    changes: impl IntoIterator<Item = &'c EntityChange>,
+    mut place: impl FnMut(i64, SlotId) -> Option<()>,
+) -> Option<()> {
+    for index in 0..i64::try_from(active).ok()? {
+        place(index, SlotId::new(index)?)?;
+    }
+    for change in changes {
+        if let Some(old) = change.old_ref() {
+            place(old, SlotId::new(change.slot())?)?;
+        }
+    }
+    Some(())
+}
+
+/// The slot of each of the `revisions` of an archive whose revision identifiers
+/// are positions. `None` when a revision repeats or lies outside.
+fn dense_revision_slots<'c, T>(
+    active: usize,
+    revisions: &[T],
+    changes: impl IntoIterator<Item = &'c EntityChange>,
+) -> Option<Vec<Option<SlotId>>> {
+    let mut slots = vec![None; revisions.len()];
+    place_revisions(active, changes, |revision, slot| {
+        let cell = slots.get_mut(usize::try_from(revision).ok()?)?;
+        cell.replace(slot).is_none().then_some(())
+    })?;
+    Some(slots)
+}
+
+/// Move a record from revision identifiers to entity slots: its index, and
+/// each non-negative reference. `None` when one of them names no placed revision.
+fn move_to_slot(
+    record: &mut Record,
+    revision: i64,
+    slot_of: impl Fn(i64) -> Option<SlotId>,
+) -> Option<()> {
+    record.index = slot_of(revision)?.index()?;
+    if !record.tokens.has_ref() {
+        return Some(());
+    }
+    let mut moved = false;
+    for token in &*record.tokens {
+        if let Token::Ref(reference @ 0..) = *token {
+            moved |= slot_of(reference)?.get() != reference;
+        }
+    }
+    if moved {
+        record.tokens.with_mut(|tokens| {
+            for token in tokens {
+                if let Token::Ref(reference @ 0..) = token {
+                    *reference = slot_of(*reference).map_or(*reference, SlotId::get);
+                }
+            }
+        });
+    }
+    Some(())
+}
+
 fn resolve_revisions(
     states: &[DeltaStateView<'_>],
     active: usize,
     mut records: Vec<Record>,
 ) -> Option<Vec<Record>> {
-    let mut slots = vec![None; records.len()];
-    for (index, slot) in slots.iter_mut().take(active).enumerate() {
-        *slot = Some(i64::try_from(index).ok()?);
-    }
-    for change in states.iter().flat_map(|state| &state.changes) {
-        let Some(old) = change.old_ref() else {
-            continue;
-        };
-        let slot = slots.get_mut(usize::try_from(old).ok()?)?;
-        if slot.replace(change.new_ref().unwrap_or(old)).is_some() {
-            return None;
-        }
-    }
-    let parallel = records.len() >= 4_096 && cadmpeg_core::parallelism() > 1;
-    let remap_record = |slot: &Option<i64>, record: &mut Record| -> bool {
-        let Some(index) = slot.and_then(|s| usize::try_from(s).ok()) else {
-            return false;
-        };
-        record.index = index;
-        if !record.tokens.has_ref() {
-            return true;
-        }
-        let mut any_changed = false;
-        for token in &*record.tokens {
-            if let Token::Ref(reference) = token {
-                if *reference >= 0 {
-                    let Some(mapped) = usize::try_from(*reference)
-                        .ok()
-                        .and_then(|i| slots.get(i))
-                        .and_then(|s| *s)
-                    else {
-                        return false;
-                    };
-                    if mapped != *reference {
-                        any_changed = true;
-                    }
-                }
-            }
-        }
-        if any_changed {
-            record.tokens.with_mut(|tokens| {
-                for token in tokens {
-                    if let Token::Ref(reference) = token {
-                        if *reference >= 0 {
-                            if let Some(Some(mapped)) =
-                                usize::try_from(*reference).ok().and_then(|i| slots.get(i))
-                            {
-                                *reference = *mapped;
-                            }
-                        }
-                    }
-                }
-            });
-        }
-        true
+    let changes = states.iter().flat_map(|state| &state.changes);
+    let slots = dense_revision_slots(active, &records, changes)?;
+    let slot_of = |revision: i64| *slots.get(usize::try_from(revision).ok()?)?;
+    let resolve_from = |first: usize, records: &mut [Record]| {
+        records.iter_mut().enumerate().all(|(index, record)| {
+            i64::try_from(first + index)
+                .ok()
+                .and_then(|revision| move_to_slot(record, revision, slot_of))
+                .is_some()
+        })
     };
+    let parallel = records.len() >= 4_096 && cadmpeg_core::parallelism() > 1;
     let ok = if parallel {
         let workers = cadmpeg_core::parallelism().min(12);
         let chunk_len = records.len().div_ceil(workers);
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
-            for (slot_chunk, rec_chunk) in
-                slots.chunks(chunk_len).zip(records.chunks_mut(chunk_len))
-            {
-                handles.push(scope.spawn(move || {
-                    for (slot, record) in slot_chunk.iter().zip(rec_chunk) {
-                        if !remap_record(slot, record) {
-                            return false;
-                        }
-                    }
-                    true
-                }));
+            for (index, chunk) in records.chunks_mut(chunk_len).enumerate() {
+                handles.push(scope.spawn(move || resolve_from(index * chunk_len, chunk)));
             }
             let mut all_ok = true;
             for handle in handles {
@@ -1092,10 +1113,7 @@ fn resolve_revisions(
             all_ok
         })
     } else {
-        slots
-            .iter()
-            .zip(&mut records)
-            .all(|(slot, record)| remap_record(slot, record))
+        resolve_from(0, &mut records)
     };
     ok.then_some(records)
 }
@@ -1109,22 +1127,14 @@ pub fn historical_record_archive(
     states: &[DeltaStateView<'_>],
     frames: RecordArchiveFrames,
 ) -> Option<HashMap<i64, Record>> {
-    let active_count = i64::try_from(frames.active.len()).ok()?;
     let total = frames.active.len() + frames.archived.len();
-    let mut revision_entities =
+    let mut slots =
         crate::fast_hash::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
-    for entity_ref in 0..active_count {
-        revision_entities.insert(entity_ref, entity_ref);
-    }
-    for change in states.iter().flat_map(|state| &state.changes) {
-        let Some(old_ref) = change.old_ref() else {
-            continue;
-        };
-        let entity_ref = change.new_ref().unwrap_or(old_ref);
-        if revision_entities.insert(old_ref, entity_ref).is_some() {
-            return None;
-        }
-    }
+    place_revisions(
+        frames.active.len(),
+        states.iter().flat_map(|state| &state.changes),
+        |revision, slot| slots.insert(revision, slot).is_none().then_some(()),
+    )?;
     let mut records = HashMap::with_capacity(total);
     for (revision, record) in frames.active.into_iter().enumerate() {
         records.insert(i64::try_from(revision).ok()?, record);
@@ -1134,39 +1144,11 @@ pub fn historical_record_archive(
             return None;
         }
     }
-    if records.len() != revision_entities.len() {
+    if records.len() != slots.len() {
         return None;
     }
-    for (&revision_ref, record) in &mut records {
-        let &entity_ref = revision_entities.get(&revision_ref)?;
-        record.index = usize::try_from(entity_ref).ok()?;
-        if !record.tokens.has_ref() {
-            continue;
-        }
-        let mut any_changed = false;
-        for token in &*record.tokens {
-            if let Token::Ref(reference) = token {
-                if *reference >= 0 {
-                    let &mapped = revision_entities.get(reference)?;
-                    if mapped != *reference {
-                        any_changed = true;
-                    }
-                }
-            }
-        }
-        if any_changed {
-            record.tokens.with_mut(|tokens| {
-                for token in tokens {
-                    if let Token::Ref(reference) = token {
-                        if *reference >= 0 {
-                            if let Some(&mapped) = revision_entities.get(reference) {
-                                *reference = mapped;
-                            }
-                        }
-                    }
-                }
-            });
-        }
+    for (&revision, record) in &mut records {
+        move_to_slot(record, revision, |revision| slots.get(&revision).copied())?;
     }
     Some(records)
 }

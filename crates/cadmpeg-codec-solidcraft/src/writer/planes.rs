@@ -462,20 +462,20 @@ mod tests {
                     subject: Subject::Whole,
                     relation: Relation::Coincident,
                 }),
-                reversed: None,
-                value: None,
+                ..ConstructionInput::new()
             }],
             after: vec![],
             solution: None,
             mode: Some(SourceMode {
-                codec: cadmpeg_ir::codec_id!("test"),
-                method: NativeNameValue::Integers(vec![1]),
-                native_options: BTreeMap::new(),
                 source_settings: [(
                     cadmpeg_ir::codec_name!("test:display"),
                     NativeOption::Bool(Dimension::Literal(true)),
                 )]
                 .into(),
+                ..SourceMode::new(
+                    cadmpeg_ir::codec_id!("test"),
+                    NativeNameValue::Integers(vec![1]),
+                )
             }),
             resolved: Some(PlaneValue {
                 origin: design::frame(UnitVector3::Z_AXIS).origin,
@@ -543,20 +543,18 @@ mod tests {
             x_axis: UnitVector3::X_AXIS,
         };
         let pick = Picked {
-            context: Some(PickContext::Definition(DefinitionRef {
-                definition: ir.design.scopes[0].definition.clone(),
-                configuration: None,
-            })),
+            context: Some(PickContext::Definition(DefinitionRef::new(
+                ir.design.scopes[0].definition.clone(),
+            ))),
             ..Picked::new(PickTarget::Principal {
                 entity: PrincipalEntity::XyPlane,
                 container: None,
             })
         };
-        let selection = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-            native: None,
-        };
+        let selection = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick]).unwrap()),
+        );
         let plane = Construction::new(vec![ConstructionInput::coincident(selection)], Some(value));
         assert_eq!(
             mirror_plane_ref(&ir, &plane, &lineage, "Mirror").unwrap()["type"],
@@ -574,10 +572,9 @@ mod tests {
         let ir = design::cube();
         let offset_plane = |height: f64, resolved: bool| {
             let pick = Picked {
-                context: Some(PickContext::Definition(DefinitionRef {
-                    definition: ir.design.scopes[0].definition.clone(),
-                    configuration: None,
-                })),
+                context: Some(PickContext::Definition(DefinitionRef::new(
+                    ir.design.scopes[0].definition.clone(),
+                ))),
                 ..Picked::new(PickTarget::Principal {
                     entity: PrincipalEntity::XyPlane,
                     container: None,
@@ -592,10 +589,10 @@ mod tests {
                     subject: Subject::Whole,
                     relation: Relation::Offset,
                 }),
-                reversed: None,
                 value: Some(ScalarDimension::Length(Dimension::Literal(
                     Length::new(7.0).unwrap(),
                 ))),
+                ..ConstructionInput::new()
             };
             let value = PlaneValue {
                 origin: FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap(),
