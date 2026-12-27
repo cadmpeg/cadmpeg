@@ -26,7 +26,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
-use cadmpeg_ir::topology::FaceBoundary;
+use cadmpeg_ir::topology::{FaceBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
@@ -1552,7 +1552,7 @@ fn approximate_trimmed_surface_owner(
                     candidate.surface.solved()?,
                     candidate.local_point(*point)?,
                     None,
-                    false,
+                    SurfaceMeasureMode::ResidualOnly,
                 ) {
                     Ok(Some(measure)) => measure.residual,
                     Ok(None) => return None,
@@ -1658,10 +1658,10 @@ pub(crate) fn assign_face_key_owners(
     )
 }
 
-fn assign_keyed_owners<K: Eq + std::hash::Hash>(
+fn assign_keyed_owners<'a, K: Eq + std::hash::Hash>(
     ir: &mut CadIr,
-    face_keys: impl Iterator<Item = (&FaceId, K)>,
-    bindings: impl Iterator<Item = (&str, K)>,
+    face_keys: impl Iterator<Item = (&'a FaceId, K)>,
+    bindings: impl Iterator<Item = (&'a str, K)>,
     stored: &HashSet<BodyId>,
     unique_per_key: bool,
 ) -> Vec<cadmpeg_ir::tessellation::TessellationId> {

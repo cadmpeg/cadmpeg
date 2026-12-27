@@ -1785,7 +1785,13 @@ fn project_dimension(
         mut targets,
         first_side,
         unresolved: _,
-    }) = target_walk(ctx, entity, feature_index, topology, false)?
+    }) = target_walk(
+        ctx,
+        entity,
+        feature_index,
+        topology,
+        TargetWalkMode::Standard,
+    )?
     else {
         return Ok(None);
     };
@@ -2799,8 +2805,27 @@ fn feature_measurement(
     feature_index: &FeatureIndex<'_>,
     kind: FeatureMeasurementKind,
 ) -> Result<Walk<Option<PositiveReal>>, CodecError> {
+    measure_feature_with(ctx, id, feature_index, |feature| kind.measure(feature))
+}
+
+#[cfg(test)]
+fn measurement_for_feature(
+    ctx: &DecodeContext<'_>,
+    id: &str,
+    feature_index: &FeatureIndex<'_>,
+    direct_measurement: impl Copy + Fn(&Entity) -> Option<PositiveReal>,
+) -> Result<Walk<Option<PositiveReal>>, CodecError> {
+    measure_feature_with(ctx, id, feature_index, direct_measurement)
+}
+
+fn measure_feature_with(
+    ctx: &DecodeContext<'_>,
+    id: &str,
+    feature_index: &FeatureIndex<'_>,
+    direct_measurement: impl Copy + Fn(&Entity) -> Option<PositiveReal>,
+) -> Result<Walk<Option<PositiveReal>>, CodecError> {
     let mut walk = MeasureWalk::default();
-    let measured = measure_feature(ctx, id, feature_index, &mut walk, 0, kind)?;
+    let measured = measure_feature(ctx, id, feature_index, &mut walk, 0, direct_measurement)?;
     if measured == Walk::Capped {
         return Ok(feature_index.capped());
     }
@@ -2820,7 +2845,7 @@ fn measure_feature<'a>(
     feature_index: &FeatureIndex<'a>,
     walk: &mut MeasureWalk<'a>,
     depth: usize,
-    kind: FeatureMeasurementKind,
+    direct_measurement: impl Copy + Fn(&Entity) -> Option<PositiveReal>,
 ) -> Result<Walk<Option<PositiveReal>>, CodecError> {
     if !feature_index.work.charge() {
         return Ok(Walk::Capped);
@@ -2831,22 +2856,32 @@ fn measure_feature<'a>(
     if walk.path.contains(id) {
         return Ok(Walk::Done(None));
     }
+    let Some(child_depth) = swift_child_depth(depth) else {
+        return Ok(Walk::Capped);
+    };
     if let Some(known) = walk.known.get(&(id, depth)) {
         return Ok(Walk::Done(*known));
     }
-    let Some(child_depth) = walk.depths.enter(id, depth) else {
+    let _depth = ctx.enter_nested("measure SWIFT feature geometry")?;
+    if let Some(measurement) = direct_measurement(feature) {
+        return Ok(Walk::Done(Some(measurement)));
+    }
+    let Some(_) = walk.depths.enter(id, depth) else {
         return if walk.depths.truncated() {
             Ok(Walk::Capped)
         } else {
             Ok(Walk::Done(None))
         };
     };
-    let _depth = ctx.enter_nested("measure SWIFT feature geometry")?;
-    if let Some(measurement) = kind.measure(feature) {
-        return Ok(Walk::Done(Some(measurement)));
-    }
     walk.path.insert(id);
-    let measured = measure_children(ctx, feature, feature_index, walk, child_depth, kind);
+    let measured = measure_children(
+        ctx,
+        feature,
+        feature_index,
+        walk,
+        child_depth,
+        direct_measurement,
+    );
     walk.path.remove(id);
     let measured = measured?;
     if let Walk::Done(value) = measured {
@@ -2863,12 +2898,18 @@ fn measure_children<'a>(
     feature_index: &FeatureIndex<'a>,
     walk: &mut MeasureWalk<'a>,
     child_depth: usize,
-    kind: FeatureMeasurementKind,
+    direct_measurement: impl Copy + Fn(&Entity) -> Option<PositiveReal>,
 ) -> Result<Walk<Option<PositiveReal>>, CodecError> {
     let mut values = Vec::new();
     for child in child_feature_ids(feature) {
-        let Walk::Done(value) =
-            measure_feature(ctx, child, feature_index, walk, child_depth, kind)?
+        let Walk::Done(value) = measure_feature(
+            ctx,
+            child,
+            feature_index,
+            walk,
+            child_depth,
+            direct_measurement,
+        )?
         else {
             return Ok(Walk::Capped);
         };

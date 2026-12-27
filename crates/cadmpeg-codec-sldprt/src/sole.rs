@@ -29,7 +29,7 @@ pub(crate) fn only_pair<K: Copy + PartialEq, V: Copy>(
     only_pairs_with(items, |index| &items[index + 1..], fits)
 }
 
-fn only_pairs_with<'a, K: Copy + PartialEq, A: Copy, B: Copy>(
+fn only_pairs_with<'a, K: Copy + PartialEq, A: Copy, B: Copy + 'a>(
     first: &'a [(K, A)],
     candidates: impl Fn(usize) -> &'a [(K, B)],
     fits: impl Fn(A, B) -> bool,

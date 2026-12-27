@@ -2,9 +2,7 @@
 //! The owner fit's shortcuts state what the general measure states.
 
 use super::test_nurbs_surface;
-use crate::tessellation::{
-    identity_point, polygon_boundary_within, surface_measure, surface_residual,
-};
+use crate::tessellation::{identity_point, polygon_boundary_within};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,

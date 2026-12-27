@@ -108,7 +108,7 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
         ],
     );
     // Replace face loop with 2 edges: 270° arc (0..3*PI/2) and closing chord.
-    let major_loop_id = ir
+    let major_loop_id = match ir
         .geometry
         .faces
         .iter()
@@ -117,9 +117,11 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
         .loops
         .boundary()
         .unwrap()
-        .next()
-        .unwrap()
-        .clone();
+    {
+        cadmpeg_ir::topology::FaceBoundary::Unspecified([loop_id, ..])
+        | cadmpeg_ir::topology::FaceBoundary::Classified { outer: loop_id, .. } => loop_id.clone(),
+        _ => panic!("expected loop"),
+    };
     let major_coedges: Vec<_> = ir
         .geometry
         .loops
@@ -127,8 +129,7 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
         .find(|l| l.id == major_loop_id)
         .unwrap()
         .coedges()
-        .cloned()
-        .collect();
+        .to_vec();
     let loop_mut = ir
         .geometry
         .loops
@@ -205,7 +206,7 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
             Point3::new(0.0, -2.0, 0.0),
         ],
     );
-    let minor_loop_id = ir
+    let minor_loop_id = match ir
         .geometry
         .faces
         .iter()
@@ -214,9 +215,11 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
         .loops
         .boundary()
         .unwrap()
-        .next()
-        .unwrap()
-        .clone();
+    {
+        cadmpeg_ir::topology::FaceBoundary::Unspecified([loop_id, ..])
+        | cadmpeg_ir::topology::FaceBoundary::Classified { outer: loop_id, .. } => loop_id.clone(),
+        _ => panic!("expected loop"),
+    };
     let minor_coedges: Vec<_> = ir
         .geometry
         .loops
@@ -224,8 +227,7 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
         .find(|l| l.id == minor_loop_id)
         .unwrap()
         .coedges()
-        .cloned()
-        .collect();
+        .to_vec();
     let minor_loop_mut = ir
         .geometry
         .loops
