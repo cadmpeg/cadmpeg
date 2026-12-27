@@ -26,7 +26,7 @@ fn standard_free_vertex_owner_limit_refuses_before_shell_creation() {
     ));
     let mut annotations = AnnotationBuilder::new();
     crate::test_support::with_entity_limit(0, |ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
             attach_free_vertices(&mut ir, &mut annotations, &mut admission)
         else {
@@ -52,7 +52,7 @@ fn standard_unbound_vertices_receive_one_free_vertex_owner() {
     ));
     let mut annotations = AnnotationBuilder::new();
     crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         attach_free_vertices(&mut ir, &mut annotations, &mut admission)
     })
     .expect("attach free vertices");
@@ -164,7 +164,7 @@ fn standard_face_on_a_plane_with_no_loop_is_stated_partial_and_charged() {
     ));
     let bindings = [(surface_id, true, 0)];
     crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         crate::families::standard::decode::attach_standard_faces(
             ctx,
             &mut ir,
@@ -201,7 +201,7 @@ fn face_partition_splits_components_into_separate_regions_and_shells() {
     let mut base_ir = CadIr::empty();
     let mut base_annotations = AnnotationBuilder::new();
     crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         crate::families::standard::decode::attach_standard_faces(
             ctx,
             &mut base_ir,
@@ -227,7 +227,7 @@ fn face_partition_splits_components_into_separate_regions_and_shells() {
     base_ir.geometry.faces.push(second);
     let components = [vec![0], vec![1]];
     let result = crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         crate::families::standard::decode::partition_standard_face_components(
             &mut base_ir,
             &mut base_annotations,

@@ -146,9 +146,8 @@ impl Layouts {
         };
         if let Some(index) = self.page(viewport) {
             self.pages[index].items.push(Placed {
-                drawing: stated.drawing.id.clone(),
                 position: stated.position,
-                rotation: None,
+                ..Placed::new(stated.drawing.id.clone())
             });
         }
     }

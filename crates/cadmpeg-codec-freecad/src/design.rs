@@ -3557,9 +3557,11 @@ fn sketch_geometry(
                         if major > 0.0 && minor > 0.0 =>
                     {
                         let stored = cadmpeg_ir::design::ops::sketch::EllipseAxes {
-                            angle,
-                            radii: [major, minor],
                             range: bounds,
+                            ..cadmpeg_ir::design::ops::sketch::EllipseAxes::new(
+                                angle,
+                                [major, minor],
+                            )
                         };
                         let axes = stored.major_first();
                         SketchCurve::Ellipse {

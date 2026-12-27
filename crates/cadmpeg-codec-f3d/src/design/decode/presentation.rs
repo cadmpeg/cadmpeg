@@ -382,19 +382,19 @@ pub(super) fn browser_node_suffixes(
     meta: &crate::metastream::MetaStream,
     primary_frames: &[DesignPrimaryFrame<'_>],
 ) -> Result<HashMap<String, Option<u64>>, CodecError> {
-    let mut frames = HashMap::<String, usize>::new();
+    let mut frames = HashMap::<String, Option<()>>::new();
     for (_, frame) in registered_frames(meta, primary_frames, BROWSER_NODE_TYPE_GUID) {
         let guid = frame.and_then(|frame| browser_node_guid(&bytes[frame.start..frame.end]));
         let Some((guid, _)) = guid else {
             return Ok(HashMap::new());
         };
-        *frames.entry(guid.to_ascii_lowercase()).or_default() += 1;
+        cadmpeg_core::decode::insert_unique(&mut frames, guid.to_ascii_lowercase(), ());
     }
     Ok(browser_nodes(bytes, meta, primary_frames, &mut Vec::new())?
         .into_iter()
         .map(|node| {
             let guid = node.guid.to_ascii_lowercase();
-            let suffix = (frames.get(&guid) == Some(&1)).then_some(node.entity_suffix);
+            let suffix = (frames.get(&guid) == Some(&Some(()))).then_some(node.entity_suffix);
             (guid, suffix)
         })
         .collect())

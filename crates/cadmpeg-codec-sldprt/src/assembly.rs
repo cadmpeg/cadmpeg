@@ -662,11 +662,7 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
             .iter()
             .map(|feature| Member::Feature(feature.id.clone()))
             .collect(),
-        folders: vec![Folder {
-            name: None,
-            first: 0,
-            last,
-        }],
+        folders: vec![Folder::new(0, last)],
         rollback: None,
         placement: None,
     };

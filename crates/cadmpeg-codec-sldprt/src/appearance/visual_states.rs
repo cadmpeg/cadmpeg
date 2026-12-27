@@ -378,15 +378,12 @@ struct FeatureFaces {
 }
 
 fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<FeatureFaces> {
-    let candidates: Vec<_> = inputs
+    let candidates = inputs
         .histories
         .iter()
         .flat_map(|history| &history.features)
-        .filter(|feature| feature.source_value() == Some(source))
-        .collect();
-    let [feature] = candidates.as_slice() else {
-        return None;
-    };
+        .filter(|feature| feature.source_value() == Some(source));
+    let feature = sole(candidates)?;
     let nodes = inputs
         .read
         .nodes

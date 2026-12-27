@@ -80,6 +80,7 @@ pub struct RevisionMeta {
     estimated_string_bytes: u32,
     chunk_count: u32,
     flags: u16,
+    header_len: u16,
     attr_layout: u8,
     attr_next: Option<SlotId>,
     attr_owner: Option<SlotId>,
@@ -159,6 +160,13 @@ impl RevisionMeta {
     #[must_use]
     pub const fn flags(&self) -> u16 {
         self.flags
+    }
+
+    /// Byte length of the record header up to the first payload byte when
+    /// precomputed during framing, else `0`.
+    #[must_use]
+    pub const fn header_len(&self) -> u16 {
+        self.header_len
     }
 
     /// Whether every bit of `flag` is set.
@@ -874,7 +882,13 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
 
     /// Close the record's streaming state and return its metadata, with the
     /// slot and references still raw revision identifiers.
-    fn finish(mut self, name: &str, byte_start: usize, byte_end: usize) -> Option<RevisionMeta> {
+    fn finish(
+        mut self,
+        name: &str,
+        byte_start: usize,
+        byte_end: usize,
+        header_len: u16,
+    ) -> Option<RevisionMeta> {
         if matches!(self.binder, BinderRefState::Ref) {
             if let Some(tables) = self.tables.as_deref_mut() {
                 tables.binder_refs.push(None);
@@ -962,6 +976,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             estimated_string_bytes: u32::try_from(string_bytes).ok()?,
             chunk_count: u32::try_from(self.chunk_index).ok()?,
             flags,
+            header_len,
             attr_layout: AttributeBase::to_bits(layout),
             attr_next,
             attr_owner,
@@ -1195,7 +1210,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             let RecordScan::Record { end } = scanner.scan(pos, &mut sink)? else {
                 break;
             };
-            let meta = sink.finish(scanner.name(), pos, end);
+            let meta = sink.finish(scanner.name(), pos, end, scanner.header_len());
             self.charge(index + 1, &mut admitted)?;
             if !each(&mut self.tables, scanner.name(), pos, end, meta) {
                 self.tables.rollback(mark);
@@ -1396,7 +1411,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 break;
             };
             if index_it {
-                match sink.finish(scanner.name(), pos, end) {
+                match sink.finish(scanner.name(), pos, end, scanner.header_len()) {
                     Some(meta) => metas.push(meta),
                     None => return Ok(None),
                 }

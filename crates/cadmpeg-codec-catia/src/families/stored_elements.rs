@@ -15,7 +15,8 @@ use super::b5::graph::{one_face_on_each_plane, AXIS_SYSTEM_CARRIERS};
 use super::chart_curve::{lane_values, ChartCurve};
 use super::e5;
 use super::named_carrier::{CarrierClass, NamedCarrier};
-use crate::container::{logical_record_streams, ContainerScan};
+use crate::container::logical_record_streams;
+use crate::families::scan::FamilyScan;
 use crate::naming_report::NamingReport;
 use crate::wire::bytes::{
     allocation_reference, compact_int, f64_le, f64_point, AllocationReferenceEncoding as Encoding,
@@ -38,7 +39,7 @@ pub(crate) enum StoredElement {
 
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
+    scan: &FamilyScan<'_>,
     reports: &[NamingReport],
 ) -> Result<BTreeMap<u32, Vec<StoredElement>>, CodecError> {
     let tagged = reports

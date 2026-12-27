@@ -17,11 +17,13 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::Annotations;
 use cadmpeg_lower::record_edits::{edited_records, EditedRecords};
 
+use crate::parasolid::XT_PRODUCT_LABEL;
+use crate::stored::IR_TO_NATIVE;
+
 pub(super) fn patch_partition(
     ir: &CadIr,
     annotations: &Annotations,
     source: Option<(&crate::writer::RetainedImage<'_>, &CadIr)>,
-    scale: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(String, Vec<u8>)>, CodecError> {
     if !crate::writer::requires_native_partition(ir) {
@@ -75,14 +77,10 @@ pub(super) fn patch_partition(
         let stated = display.stated(&face.id).and_then(|look| look.color);
         stated != face.color
     }) {
-        return Err(CodecError::NotImplemented(
-            "SLDPRT native partition patch cannot write changed face colours".into(),
-        ));
+        return Ok(None);
     }
     if !same_pcurves(ir, native) {
-        return Err(CodecError::NotImplemented(
-            "SLDPRT native partition patch cannot write changed pcurve geometry or metadata".into(),
-        ));
+        return Ok(None);
     }
     let Some(edits) = carrier_edits(&ir.geometry, &stored.geometry) else {
         return Ok(None);
@@ -106,30 +104,24 @@ pub(super) fn patch_partition(
         .map(|node| (node.pos(), node.end()))
         .collect::<HashMap<_, _>>();
     let mut payload = block.payload.clone();
-    if patch_points(
-        &edits.points,
-        annotations,
-        &point_values,
-        &mut payload,
-        scale,
-    )?
-    .is_none()
-        || patch_surfaces(
-            &edits.surfaces,
-            annotations,
-            &record_ends,
-            &mut payload,
-            scale,
-        )?
-        .is_none()
-        || patch_curves(
-            &edits.curves,
-            annotations,
-            &record_ends,
-            &mut payload,
-            scale,
-        )?
-        .is_none()
+    let points = |payload: &mut [u8], offset, old: &Point, new: &Point| {
+        let patched = point_values.get(&offset).is_some_and(|&values| {
+            let [old, new] = [old, new].map(|point| point.position().get());
+            crate::brep::patch::patch_point_values(payload, values, old, new)
+        });
+        Ok(patched.then_some(()))
+    };
+    let surfaces = |payload: &mut [u8], offset, old: &Surface, new: &Surface| {
+        let change = (&old.geometry, &new.geometry);
+        patch_surface(payload, offset, change, &record_ends)
+    };
+    let curves = |payload: &mut [u8], offset, old: &Curve, new: &Curve| {
+        let change = (&old.geometry, &new.geometry);
+        patch_curve(payload, offset, change, &record_ends)
+    };
+    if patch_records(&edits.points, annotations, &mut payload, points)?.is_none()
+        || patch_records(&edits.surfaces, annotations, &mut payload, surfaces)?.is_none()
+        || patch_records(&edits.curves, annotations, &mut payload, curves)?.is_none()
     {
         return Ok(None);
     }
@@ -375,91 +367,63 @@ fn same_curve_record(edited: &CurveGeometry, stored: &CurveGeometry) -> bool {
     }
 }
 
-fn patch_points(
-    edits: &[(&PointId, &Point, &Point)],
+/// Patches the record of each edit at its stored offset, or gives nothing
+/// where a record cannot hold its edit.
+fn patch_records<T>(
+    edits: &[(impl std::fmt::Display, &T, &T)],
     annotations: &Annotations,
-    point_values: &HashMap<usize, usize>,
     payload: &mut [u8],
-    scale: f64,
+    mut patch: impl FnMut(&mut [u8], usize, &T, &T) -> Result<Option<()>, CodecError>,
 ) -> Result<Option<()>, CodecError> {
     for (id, old, new) in edits {
         let offset = raw_annotation_offset(annotations, id)?;
-        let Some(&values) = point_values.get(&offset) else {
-            return Ok(None);
-        };
-        if !crate::brep::patch::patch_point_values(
-            payload,
-            values,
-            old.position().get(),
-            new.position().get(),
-            scale,
-        ) {
+        if patch(payload, offset, old, new)?.is_none() {
             return Ok(None);
         }
     }
     Ok(Some(()))
 }
 
-fn patch_surfaces(
-    edits: &[(&SurfaceId, &Surface, &Surface)],
-    annotations: &Annotations,
-    record_ends: &HashMap<usize, usize>,
+fn patch_surface(
     payload: &mut [u8],
-    scale: f64,
+    offset: usize,
+    (old, new): (&SurfaceGeometry, &SurfaceGeometry),
+    record_ends: &HashMap<usize, usize>,
 ) -> Result<Option<()>, CodecError> {
-    for (id, old, new) in edits {
-        let offset = raw_annotation_offset(annotations, id)?;
-        let patched = match (&old.geometry, &new.geometry) {
-            (
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(old)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
-            ) => crate::brep::patch::patch_nurbs_surface(payload, offset, old, new, scale)?,
-            (_, geometry @ SurfaceGeometry::Solved(solved)) => {
-                let (_, values) = cadmpeg_parasolid::xt::encode::surface_values(
-                    geometry,
-                    cadmpeg_parasolid::xt::encode::surface_reference(solved),
-                    scale,
-                    crate::parasolid::XT_PRODUCT_LABEL,
-                )?;
-                patch_record_values(payload, record_ends, offset, &values)
-            }
-            (_, SurfaceGeometry::Procedural { .. }) => None,
-        };
-        if patched.is_none() {
-            return Ok(None);
+    match (old, new) {
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(old)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
+        ) => crate::brep::patch::patch_nurbs_surface(payload, offset, old, new),
+        (_, geometry @ SurfaceGeometry::Solved(solved)) => {
+            let (_, values) = cadmpeg_parasolid::xt::encode::surface_values(
+                geometry,
+                cadmpeg_parasolid::xt::encode::surface_reference(solved),
+                IR_TO_NATIVE,
+                XT_PRODUCT_LABEL,
+            )?;
+            Ok(patch_record_values(payload, record_ends, offset, &values))
         }
+        (_, SurfaceGeometry::Procedural { .. }) => Ok(None),
     }
-    Ok(Some(()))
 }
 
-fn patch_curves(
-    edits: &[(&CurveId, &Curve, &Curve)],
-    annotations: &Annotations,
-    record_ends: &HashMap<usize, usize>,
+fn patch_curve(
     payload: &mut [u8],
-    scale: f64,
+    offset: usize,
+    (old, new): (&CurveGeometry, &CurveGeometry),
+    record_ends: &HashMap<usize, usize>,
 ) -> Result<Option<()>, CodecError> {
-    for (id, old, new) in edits {
-        let offset = raw_annotation_offset(annotations, id)?;
-        let patched = match (&old.geometry, &new.geometry) {
-            (
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(old)),
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new)),
-            ) => crate::brep::patch::patch_nurbs_curve(payload, offset, old, new, scale)?,
-            (_, geometry) => {
-                let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
-                    geometry,
-                    scale,
-                    crate::parasolid::XT_PRODUCT_LABEL,
-                )?;
-                patch_record_values(payload, record_ends, offset, &values)
-            }
-        };
-        if patched.is_none() {
-            return Ok(None);
-        }
+    if let (
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(old)),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new)),
+    ) = (old, new)
+    {
+        return crate::brep::patch::patch_nurbs_curve(payload, offset, old, new);
     }
-    Ok(Some(()))
+    let (_, values) =
+        cadmpeg_parasolid::xt::encode::curve_values(new, IR_TO_NATIVE, XT_PRODUCT_LABEL)?;
+    Ok(patch_record_values(payload, record_ends, offset, &values))
 }
 
 fn patch_record_values(

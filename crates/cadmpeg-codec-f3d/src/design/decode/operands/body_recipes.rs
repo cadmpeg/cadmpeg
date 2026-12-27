@@ -215,17 +215,9 @@ pub(crate) fn decode_body_recipe_operands(
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut owner_counts = HashMap::<String, u32>::new();
-    for operand in &out {
-        if let Some(count) = owner_counts.get_mut(&operand.id) {
-            if let Some(next) = count.checked_add(1) {
-                *count = next;
-            }
-        } else {
-            owner_counts.insert(operand.id.clone(), 1_u32);
-        }
-    }
-    out.retain(|operand| owner_counts.get(&operand.id) == Some(&1));
+    let unique_ids =
+        cadmpeg_core::decode::unique_keys(out.iter().map(|operand| operand.id.clone()));
+    out.retain(|operand| unique_ids.contains(&operand.id));
     Ok(out)
 }
 

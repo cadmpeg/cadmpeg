@@ -139,10 +139,8 @@ pub(crate) fn custom_property_attributes(
                 values.push(AttributeValue::String(text.clone()));
             }
             attributes.push(SourceAttribute {
-                id,
-                target: AttributeTarget::Document.into(),
-                name,
                 values: values.into_iter().map(Some).collect(),
+                ..SourceAttribute::new(id, AttributeTarget::Document.into(), name)
             });
         }
     }
