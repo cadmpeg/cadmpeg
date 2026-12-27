@@ -14,10 +14,10 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use cadmpeg_core::decode::ResourceLimits;
-use cadmpeg_ir::design::edit::DesignDependencies;
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::edit::DesignDependencies;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;

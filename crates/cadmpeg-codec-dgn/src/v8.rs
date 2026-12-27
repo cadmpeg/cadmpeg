@@ -212,7 +212,7 @@ fn inflate_dgn_stream(
     let Some(member) = view.child(start, view.end()) else {
         return Ok(Err("stream slice out of bounds".to_owned()));
     };
-    match inflate_zlib_exact_owned(ctx, member, ExpandSpec::Unknown).map_err(CodecError::from) {
+    match inflate_zlib_exact_owned(ctx, member, ExpandSpec::Unknown) {
         Ok(buf) => {
             if u64_from_index(buf.len()) > MAX_DECOMPRESSED_HEADER_BYTES {
                 return Ok(Err(format!(
