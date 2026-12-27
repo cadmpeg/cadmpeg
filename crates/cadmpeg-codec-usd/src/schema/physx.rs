@@ -164,7 +164,7 @@ impl Attribute {
     }
 
     /// Whether `name` is the name of the attribute for `instance`.
-    fn is_named(&self, instance: Option<&str>, name: &str) -> bool {
+    pub(crate) fn is_named(&self, instance: Option<&str>, name: &str) -> bool {
         match (instance, self.name.split_once("{}")) {
             (Some(instance), Some((before, after))) => {
                 name.strip_prefix(before)
