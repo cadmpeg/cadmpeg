@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "cadmpeg-codec-brep"
-description = "Inspect and decode standalone Open CASCADE BRep (.brep, .brp) files."
+description = "Inspect, decode, and write standalone Open CASCADE BRep (.brep, .brp) files."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
