@@ -391,10 +391,11 @@ fn joined_loss_notes_limit_the_listed_names() {
     use std::fmt::Write;
     let mut source = String::from("#usda 1.0\n");
     for i in 0..100 {
-        let _ = writeln!(
+        writeln!(
             source,
             "def Xform \"P{i:03}\" {{\n    double3 xformOp:translate.timeSamples = {{ 0: ({i}, 0, 0) }}\n    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}}"
-        );
+        )
+        .unwrap();
     }
     let result = decode(&source);
     let loss = result
