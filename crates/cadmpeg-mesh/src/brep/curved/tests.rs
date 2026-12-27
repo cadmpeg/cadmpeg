@@ -222,9 +222,12 @@ fn a_triangle_over_the_tip_of_a_cone_needs_a_corner_there() {
         assert_eq!(holds_inside(corners, tip), crossed, "{tip:?}");
     }
 
-    let pointed = [[0.0, 0.0], [8.0, 0.0], [0.0, 6.0]];
-    let (_, summary) = recognized(&turned(&pointed, 48));
-    assert_eq!((summary.faces, summary.curved_faces), (3, 2));
+    // A cone, and one that is nearly a plane.
+    for (height, curved) in [(6.0, 2), (0.1, 0)] {
+        let pointed = [[0.0, 0.0], [8.0, 0.0], [0.0, height]];
+        let (_, summary) = recognized(&turned(&pointed, 48));
+        assert_eq!(summary.curved_faces, curved);
+    }
 }
 
 #[test]

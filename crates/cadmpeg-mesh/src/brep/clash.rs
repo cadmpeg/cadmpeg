@@ -22,8 +22,10 @@ const ARC_STEP: f64 = 0.1;
 /// Greatest distance from an arc to the line between two of its samples.
 const ARC_SAG_MM: f64 = 0.1 * FIT_TOLERANCE_MM;
 
-/// The samples of each cubic of a spline.
-const CUBIC_STEPS: u32 = 8;
+/// The samples of each cubic of a spline, and of a spline of few cubics, which
+/// can cross the next edge near their corner.
+const CUBIC_STEPS: [u32; 2] = [8, 32];
+const FEW_CUBICS: usize = 3;
 
 /// The distance from a common corner within which two edges can be close.
 const CORNER_MM: f64 = 20.0 * FIT_TOLERANCE_MM;
@@ -65,6 +67,7 @@ fn points(curve: &EdgeCurve, from: V3, to: V3) -> Vec<V3> {
                 (Some(low), Some(high)) => high - low,
                 _ => 0.0,
             };
+            let steps = CUBIC_STEPS[usize::from(pieces <= FEW_CUBICS)];
             let mut start = from;
             for piece in 0..pieces {
                 let (one, two) = (poles[1 + 2 * piece], poles[2 + 2 * piece]);
@@ -75,8 +78,8 @@ fn points(curve: &EdgeCurve, from: V3, to: V3) -> Vec<V3> {
                     let share = here / (here + next);
                     add(scale(two, 1.0 - share), scale(poles[3 + 2 * piece], share))
                 };
-                points.extend((1..CUBIC_STEPS).map(|step| {
-                    let t = f64::from(step) / f64::from(CUBIC_STEPS);
+                points.extend((1..steps).map(|step| {
+                    let t = f64::from(step) / f64::from(steps);
                     cubic([start, one, two, end], t)
                 }));
                 points.push(end);
@@ -113,11 +116,11 @@ fn beside(point: V3, line: &[V3]) -> bool {
 /// Whether two edges with a common corner run along each other: they come
 /// together away from their corners, or have no room between them.
 fn grazes(one: &[V3], other: &[V3], both_corners: bool) -> bool {
-    if one.len() == 2 && other.len() == 2 {
-        return false;
-    }
     if both_corners && one.iter().all(|&p| beside(p, other)) {
         return true;
+    }
+    if one.len() == 2 && other.len() == 2 {
+        return false;
     }
     let returns = |curve: &[V3], line: &[V3]| {
         curve.iter().any(|&p| {

@@ -359,6 +359,9 @@ impl<'a> Curved<'a> {
         {
             return false;
         }
+        if matches!(shape, Shape::Cone { half_angle, .. } if *half_angle > FLATTEST_CONE) {
+            return false;
+        }
         let (least, inner) = match shape {
             Shape::Plane { .. } => (0, false),
             Shape::Cylinder { .. } | Shape::Cone { .. } => (8, false),
@@ -923,6 +926,9 @@ impl<'a> Curved<'a> {
 }
 
 const NEAREST_AXES: usize = 8;
+/// The greatest half angle of a cone, 2 degrees from a plane. Noise in a plane
+/// gives flatter ones.
+const FLATTEST_CONE: f64 = 88.0 * std::f64::consts::PI / 180.0;
 /// The least cosine of the angle between the direction of a sphere cap and its
 /// points. A cap within it needs no seam.
 const CAP_COSINE: f64 = 0.2;
