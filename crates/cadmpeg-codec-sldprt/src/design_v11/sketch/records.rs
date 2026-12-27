@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId, SpatialSketchId};
 
 use crate::design_read::nodes::Node;
 use crate::design_read::parameters::Parameter;
-use crate::design_read::relations::SketchConstraint;
+use crate::design_read::relations::{RowRelation, SketchConstraint};
 use crate::design_read::sketches::{Sketch, SketchEntity, SketchText};
 use crate::design_read::spatial_sketches::{
     SpatialSketch, SpatialSketchConstraint, SpatialSketchEntity,
@@ -90,6 +90,11 @@ impl<'a> Records<'a> {
             planar,
             spatial,
         }
+    }
+
+    /// The row of a relation table that the relation `id` states.
+    pub(super) fn row(&self, id: &SketchConstraintId) -> Option<&'a RowRelation> {
+        self.read.row_relations.rows.get(id)
     }
 
     pub(super) fn node(&self, id: &FeatureId) -> Option<&'a Node> {

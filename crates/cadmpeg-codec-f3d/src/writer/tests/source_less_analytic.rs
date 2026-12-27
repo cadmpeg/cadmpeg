@@ -1038,7 +1038,7 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
         Some([0.25, 1.75])
     );
     assert!(round_trip.ir().geometry.edges[0].curve().is_some());
-    assert!(!cadmpeg_ir::validate::validate_neutral(round_trip.ir())
+    assert!(!cadmpeg_check::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model")
         .findings
         .iter()

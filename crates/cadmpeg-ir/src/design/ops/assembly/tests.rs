@@ -39,18 +39,8 @@ fn settings() -> NativeOptions {
 
 fn places() -> [Place; 2] {
     [
+        Place::new(occurrence(2)),
         Place {
-            occurrence: occurrence(2),
-            placement: None,
-            scale: None,
-            base: None,
-            constraints: Vec::new(),
-            packaged: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        },
-        Place {
-            occurrence: occurrence(5),
             placement: Some(frame_construction(NameKind::Face)),
             scale: Some(ScaleFactors::PerAxis {
                 factors: [2.0, -1.0, 0.5]
@@ -58,10 +48,7 @@ fn places() -> [Place; 2] {
                 frame: None,
             }),
             base: Some(PlacementBase::Parent),
-            constraints: Vec::new(),
-            packaged: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Place::new(occurrence(5))
         },
     ]
 }
@@ -92,10 +79,7 @@ fn a_place_states_the_scale_composed_with_its_placement() {
 fn occurrence_path(keys: &[u32]) -> OccurrencePath {
     OccurrencePath(
         keys.iter()
-            .map(|&key| PathStep {
-                occurrence: StepRef::Occurrence(occurrence(key)),
-                configuration: None,
-            })
+            .map(|&key| PathStep::new(StepRef::Occurrence(occurrence(key))))
             .collect(),
     )
 }
@@ -110,12 +94,9 @@ fn rigid_groups() -> Vec<RigidGroup> {
             ]),
             native_options: options(),
             source_settings: settings(),
+            ..RigidGroup::new()
         },
-        RigidGroup {
-            members: BTreeSet::new(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        },
+        RigidGroup::new(),
     ]
 }
 

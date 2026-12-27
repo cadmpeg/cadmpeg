@@ -111,7 +111,8 @@ impl PrimitiveTriangleStrip {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PrimitiveTriangleStripScan {
     pub(crate) strips: Vec<PrimitiveTriangleStrip>,
-    pub(crate) conflicting_representation_count: usize,
+    /// The offsets of the records whose complete position representations disagree.
+    pub(crate) conflicting: Vec<usize>,
 }
 
 #[derive(Debug)]
@@ -218,7 +219,7 @@ pub(crate) fn triangle_strips(data: &[u8]) -> PrimitiveTriangleStripScan {
     const RECORD: &[u8] = b"value(prim_tristripsetwithatt)\0";
     const ACCUM: &[u8] = b"\xe0\x01p_accum_set_size\0";
     let mut strips = Vec::new();
-    let mut conflicting_representation_count = 0usize;
+    let mut conflicting = Vec::new();
     for offset in cadmpeg_core::bytes::find_iter(data, RECORD) {
         let end = cadmpeg_core::bytes::find_from(data, b"\xe0\x00value(", offset + RECORD.len())
             .unwrap_or(data.len());
@@ -266,7 +267,7 @@ pub(crate) fn triangle_strips(data: &[u8]) -> PrimitiveTriangleStripScan {
             Ok(geometry) => geometry,
             Err(TriangleStripGeometryError::Missing) => continue,
             Err(TriangleStripGeometryError::Conflicting) => {
-                conflicting_representation_count += 1;
+                conflicting.push(offset);
                 continue;
             }
         };
@@ -278,7 +279,7 @@ pub(crate) fn triangle_strips(data: &[u8]) -> PrimitiveTriangleStripScan {
     }
     PrimitiveTriangleStripScan {
         strips,
-        conflicting_representation_count,
+        conflicting,
     }
 }
 
@@ -408,7 +409,7 @@ mod tests {
         bytes.extend(named("mv_p_NxNyNzxyz", &tuple, 18));
 
         let scan = triangle_strips(&bytes);
-        assert_eq!(scan.conflicting_representation_count, 0);
+        assert!(scan.conflicting.is_empty());
         let strips = scan.strips;
         assert_eq!(strips.len(), 1);
         assert_eq!(
@@ -512,7 +513,7 @@ mod tests {
         ));
         let scan = triangle_strips(&bytes);
         assert!(scan.strips.is_empty());
-        assert_eq!(scan.conflicting_representation_count, 1);
+        assert_eq!(scan.conflicting, [0]);
     }
 
     #[test]

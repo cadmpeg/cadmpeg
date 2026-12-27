@@ -30,46 +30,42 @@ impl<O: Copy + From<u8> + std::ops::Add<Output = O>> StateSlotLane<O> {
 }
 
 impl StateSlotLane {
-    pub(super) fn read(bytes: &[u8], at: usize, end: usize, base: usize) -> Option<Self> {
+    fn scan(
+        bytes: &[u8],
+        at: usize,
+        end: usize,
+        base: usize,
+        mut emit: impl FnMut(Option<StateIndexToken>),
+    ) -> Option<usize> {
         let prefix_end = at.checked_add(3)?;
         if bytes.get(at..prefix_end) != Some(&[0x02, 0x01, 0x11]) {
             return None;
         }
-        let mut slots = Vec::new();
         let mut cursor = prefix_end;
         while cursor < end {
             let marker_end = cursor.checked_add(2)?;
             if bytes.get(cursor..marker_end) == Some(&[0x02, 0x11]) {
-                let (Some(_), Some(offset), Ok(slots)) = (
-                    base.checked_add(marker_end),
-                    base.checked_add(at),
-                    StateSlots::new(slots),
-                ) else {
-                    return None;
-                };
-                return Some(Self { offset, slots });
+                base.checked_add(marker_end)?;
+                return Some(marker_end);
             }
             let slot = OperationStateIndex::read_at(bytes, cursor, base)?;
-            let next = cursor.checked_add(slot.raw().len())?;
-            cursor = next;
-            slots.push(slot.token());
+            cursor = cursor.checked_add(slot.raw().len())?;
+            emit(slot.token());
         }
         None
     }
 
+    pub(super) fn read(bytes: &[u8], at: usize, end: usize, base: usize) -> Option<Self> {
+        let mut slots = Vec::new();
+        Self::scan(bytes, at, end, base, |slot| slots.push(slot))?;
+        Some(Self {
+            offset: base.checked_add(at)?,
+            slots: StateSlots::new(slots).ok()?,
+        })
+    }
+
     pub(super) fn end_at(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
-        if bytes.get(at..at.checked_add(3)?) != Some(&[0x02, 0x01, 0x11]) {
-            return None;
-        }
-        let mut cursor = at + 3;
-        while cursor < end {
-            if bytes.get(cursor..cursor.checked_add(2)?) == Some(&[0x02, 0x11]) {
-                return cursor.checked_add(2);
-            }
-            let slot = OperationStateIndex::read_at(bytes, cursor, 0)?;
-            cursor = cursor.checked_add(slot.raw().len())?;
-        }
-        None
+        Self::scan(bytes, at, end, 0, |_| {})
     }
 }
 

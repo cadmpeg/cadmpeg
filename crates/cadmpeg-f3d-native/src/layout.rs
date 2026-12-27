@@ -1068,6 +1068,18 @@ pub(crate) mod local_component_occurrence_leading_flag_body {
     pub(crate) const OCCURRENCE_GUID: usize = 76;
 }
 
+/// Byte offsets for the `canvas_scope_tail_98` record.
+///
+/// Spec §3.1. Record length 98 B.
+///
+/// ```text
+/// Offsets are relative to the end of the LP-UTF16 Canvas kind.
+/// ```
+pub(crate) mod canvas_scope_tail_98 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 98;
+}
+
 /// Byte offsets for the `canvas_geometry_legacy_prefix` record.
 ///
 /// Spec §3.1. Record length 214 B.
@@ -1374,20 +1386,6 @@ pub(crate) mod sheet_metal_scope_flange_side {
 ///
 /// Spec §Assembly operands. Record length 257 B.
 pub(crate) mod assembly_rigid_as_built_scope {
-    /// Offset of `zero_run_8` (`bytes[8]`). Spec §Assembly operands.
-    pub(crate) const ZERO_RUN_8: usize = 11;
-    /// Offset of `leading_block_presence` (`u8`). Spec §Assembly operands.
-    pub(crate) const LEADING_BLOCK_PRESENCE: usize = 19;
-    /// Stated value of `leading_block_presence` (`u8`). Spec §Assembly operands.
-    pub(crate) const LEADING_BLOCK_PRESENCE_VALUE: u8 = 0;
-    /// Offset of `property_block_presence` (`u8`). Spec §Assembly operands.
-    pub(crate) const PROPERTY_BLOCK_PRESENCE: usize = 20;
-    /// Stated value of `property_block_presence` (`u8`). Spec §Assembly operands.
-    pub(crate) const PROPERTY_BLOCK_PRESENCE_VALUE: u8 = 0;
-    /// Offset of `zero_separator` (`u8`). Spec §Assembly operands.
-    pub(crate) const ZERO_SEPARATOR: usize = 21;
-    /// Stated value of `zero_separator` (`u8`). Spec §Assembly operands.
-    pub(crate) const ZERO_SEPARATOR_VALUE: u8 = 0;
     /// Offset of `pathless_locator_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const PATHLESS_LOCATOR_REFERENCE: usize = 22;
     /// Offset of `locator_count` (`u32`, little-endian). Spec §Assembly operands.
@@ -1622,24 +1620,6 @@ pub(crate) mod ordinary_rigid_group_null_tail_77 {
 /// The alternate ordinary prologue through its first two member references. Offsets are relative to the primary indexed header.
 /// ```
 pub(crate) mod assembly_alternate_rigid_group_prefix {
-    /// Offset of `zero_run_8` (`bytes[8]`). Spec §Assembly operands.
-    pub(crate) const ZERO_RUN_8: usize = 11;
-    /// Offset of `leading_block_presence` (`u8`). Spec §Assembly operands.
-    pub(crate) const LEADING_BLOCK_PRESENCE: usize = 19;
-    /// Stated value of `leading_block_presence` (`u8`). Spec §Assembly operands.
-    pub(crate) const LEADING_BLOCK_PRESENCE_VALUE: u8 = 0;
-    /// Offset of `property_block_presence` (`u8`). Spec §Assembly operands.
-    pub(crate) const PROPERTY_BLOCK_PRESENCE: usize = 20;
-    /// Stated value of `property_block_presence` (`u8`). Spec §Assembly operands.
-    pub(crate) const PROPERTY_BLOCK_PRESENCE_VALUE: u8 = 1;
-    /// Offset of `property_count` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const PROPERTY_COUNT: usize = 21;
-    /// Stated value of `property_count` (`u32`). Spec §Assembly operands.
-    pub(crate) const PROPERTY_COUNT_VALUE: u32 = 0x0000_0000;
-    /// Offset of `zero_separator` (`u8`). Spec §Assembly operands.
-    pub(crate) const ZERO_SEPARATOR: usize = 25;
-    /// Stated value of `zero_separator` (`u8`). Spec §Assembly operands.
-    pub(crate) const ZERO_SEPARATOR_VALUE: u8 = 0;
     /// Offset of `pathless_locator_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const PATHLESS_LOCATOR_REFERENCE: usize = 26;
 }

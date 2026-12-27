@@ -54,7 +54,6 @@ fn surface() -> SurfaceId {
 
 fn side(fields: &Fields) -> RollingBallSide {
     RollingBallSide {
-        support_kind: VariableBlendSupportKind::Surface,
         surface: Some(RollingBallSupportSurface {
             surface: surface(),
             parameter_ranges: fields.side_surface_range,
@@ -63,14 +62,14 @@ fn side(fields: &Fields) -> RollingBallSide {
             curve: curve(),
             parameter_range: fields.side_curve_range,
         }),
-        pcurve: None,
-        location: Point3::new(
-            fields.side_location[0],
-            fields.side_location[1],
-            fields.side_location[2],
-        ),
-        secondary_pcurve: None,
-        extension: None,
+        ..RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            Point3::new(
+                fields.side_location[0],
+                fields.side_location[1],
+                fields.side_location[2],
+            ),
+        )
     }
 }
 

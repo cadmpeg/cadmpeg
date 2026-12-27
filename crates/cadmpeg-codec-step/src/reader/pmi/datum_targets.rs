@@ -231,7 +231,7 @@ pub(super) fn state_coordinates(
     let contexts = all
         .values()
         .any(states_coordinates)
-        .then(|| cadmpeg_ir::validate::PmiContexts::new(ir));
+        .then(|| cadmpeg_check::validate::PmiContexts::new(ir));
     for (id, parameters) in all {
         let Some(index) = annotations.get(id) else {
             continue;

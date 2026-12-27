@@ -1,10 +1,10 @@
 use super::{MeshOperationFraming, MeshOperationRecords, ScopeCursor, SourceRecord};
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
 use crate::layout::mesh_separate_scope_tail as tail;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::records::feature::mesh_operation::{
     DesignMeshOperation, DesignMeshSettings,

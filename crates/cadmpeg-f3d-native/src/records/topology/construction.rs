@@ -566,9 +566,6 @@ pub struct DesignConstructionOperandGroupFrameDraft<T = f64, I = u32> {
 impl TryFrom<DesignConstructionOperandGroupFrameDraft> for DesignConstructionOperandGroupFrame {
     type Error = String;
     fn try_from(draft: DesignConstructionOperandGroupFrameDraft) -> Result<Self, Self::Error> {
-        if draft.trailing_records.len() > 1 {
-            return Err("construction frame permits at most one trailing record".into());
-        }
         let opaque_index =
             NonZeroU32::new(draft.opaque_index).ok_or("opaque_index must be nonzero")?;
         let opaque_scalar = cadmpeg_ir::scalar::NonNegativeReal::new(draft.opaque_scalar)

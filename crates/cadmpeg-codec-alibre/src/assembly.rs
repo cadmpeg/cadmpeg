@@ -15,12 +15,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::frame::{axis, direction, plane, point};
 use crate::history::{missing_references, read_parameter, Parameter};
 use crate::part21::{Instance, Part21, Value};
 use crate::references::{self, Reference};
-use crate::units::{display_units, DisplayUnits};
-
-pub(crate) const MM_PER_UNIT: f64 = 10.0;
+use crate::units::{display_units, DisplayUnits, CM_TO_MM};
 
 pub(crate) const DEFAULT_UNITS: &str = "cm";
 const DATUM_DEPTH: usize = 6;
@@ -316,27 +315,13 @@ impl Assembly {
     }
 }
 
-fn vector(part: &Part21, id: u32, entity: &str) -> Option<[f64; 3]> {
-    let values = part
-        .of(id, entity)?
-        .arg(1)?
-        .as_list()?
-        .iter()
-        .map(Value::as_real)
-        .collect::<Option<Vec<f64>>>()?;
-    match values.as_slice() {
-        [x, y, z] => Some([*x, *y, *z]),
-        _ => None,
-    }
-}
-
 fn placement(part: &Part21, id: u32) -> Option<Placement> {
     let operator = part.of(id, "CARTESIAN_TRANSFORMATION_OPERATOR_3D")?;
-    let axis = |index: usize| vector(part, operator.arg(index)?.as_ref()?, "DIRECTION");
-    let origin = vector(part, operator.arg(5)?.as_ref()?, "CARTESIAN_POINT")?;
+    let axis = |index: usize| direction(part, operator.arg(index)?.as_ref()?);
+    let origin = point(part, operator.arg(5)?.as_ref()?)?;
     let scale = operator.arg(6)?.as_real()?;
     let placement = Placement {
-        origin: origin.map(|value| value * MM_PER_UNIT),
+        origin,
         axes: [axis(3)?, axis(4)?, axis(7)?],
         scale,
     };
@@ -530,7 +515,7 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
                 .and_then(|parameter| parameter.arg(11))
                 .and_then(Value::as_real)
                 .filter(|value| value.is_finite())
-                .map(|value| value * MM_PER_UNIT)
+                .map(|value| value * CM_TO_MM)
                 .ok_or_else(|| unread("a DOUBLEPARAMETER at attribute 9"))?,
         ),
         MateKind::Angle => Some(
@@ -612,7 +597,7 @@ fn deviations(
         let direction = record
             .arg(1)
             .and_then(Value::as_ref)
-            .and_then(|id| vector(part, id, "DIRECTION"))?;
+            .and_then(|id| direction::<3>(part, id))?;
         let length = record.arg(2).and_then(Value::as_real)?;
         let unit_x = [1.0, 0.0, 0.0]
             .iter()
@@ -699,35 +684,30 @@ pub(crate) fn datums(part: &Part21) -> Datums {
 
 fn datum(part: &Part21, id: u32) -> Option<Datum> {
     let record = part.get(id)?;
-    let point = |id: u32| {
-        vector(part, id, "CARTESIAN_POINT").map(|point| point.map(|value| value * MM_PER_UNIT))
-    };
-    let direction = |id: u32| vector(part, id, "DIRECTION");
     match record.name.as_str() {
         "DESIGNPRIMARYAXIS" => {
-            let axis = part.of(record.arg(2)?.as_ref()?, "AXIS1_PLACEMENT")?;
+            let (origin, direction) = axis(part, record.arg(2)?.as_ref()?)?;
             Some(Datum {
                 kind: DatumKind::Axis,
-                origin: point(axis.arg(1)?.as_ref()?)?,
-                direction: direction(axis.arg(2)?.as_ref()?)?,
+                origin,
+                direction,
                 reference: None,
                 name: None,
             })
         }
         "DESIGNPRIMARYPLANE" => {
-            let plane = part.of(record.arg(2)?.as_ref()?, "PLANE")?;
-            let frame = part.of(plane.arg(1)?.as_ref()?, "AXIS2_PLACEMENT_3D")?;
+            let (origin, direction, reference) = plane(part, record.arg(2)?.as_ref()?)?;
             Some(Datum {
                 kind: DatumKind::Plane,
-                origin: point(frame.arg(1)?.as_ref()?)?,
-                direction: direction(frame.arg(2)?.as_ref()?)?,
-                reference: frame.arg(3).and_then(Value::as_ref).and_then(direction),
+                origin,
+                direction,
+                reference,
                 name: None,
             })
         }
         "DESIGNPRIMARYPOINT" => Some(Datum {
             kind: DatumKind::Point,
-            origin: point(record.arg(2)?.as_ref()?)?,
+            origin: point(part, record.arg(2)?.as_ref()?)?,
             direction: [0.0; 3],
             reference: None,
             name: None,

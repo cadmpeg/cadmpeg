@@ -421,11 +421,9 @@ fn an_unresolved_operand_carries_the_most_exact_name_that_its_record_has() {
     let kind = cadmpeg_core::nonblank_literal!("Line");
     let native = |index, record| {
         let operand = StoredOperand {
-            kind: &kind,
-            field: None,
-            role: None,
             index,
             record,
+            ..StoredOperand::new(&kind)
         };
         let operand = operand.unresolved::<Planar>(cadmpeg_core::codec_id!("test"), &Anchor::Input);
         let Operand::Model(selection) = operand else {
@@ -447,4 +445,17 @@ fn an_unresolved_operand_carries_the_most_exact_name_that_its_record_has() {
         NativeNameValue::Integers(vec![4])
     );
     assert_eq!(native(None, None), text("Line"));
+}
+
+#[test]
+fn angle_between_rejects_non_line_operands() {
+    let mut sketch = Sketch::default()
+        .with("circle", Some(EntityClass::Circle), &[])
+        .with("line", Some(EntityClass::Line), &[]);
+    let [circle, line] = ["circle", "line"].map(entity);
+    let stated = StatedRelation::<Planar>::Angle([(&circle, None), (&line, None)]);
+    let value = ScalarDimension::Angle(Dimension::Literal(
+        crate::scalar::Angle::new(std::f64::consts::FRAC_PI_4).expect("angle"),
+    ));
+    assert_eq!(stated.typed(&mut sketch, Some(&value), false), None);
 }

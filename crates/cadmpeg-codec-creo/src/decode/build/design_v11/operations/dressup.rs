@@ -15,12 +15,27 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets, Thickness, WallSide};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Selection};
+use cadmpeg_ir::scalar::PositiveLength;
 
-use crate::decode::operation::{self, Faces, HoleForm, HolePlacement, Round, ThickenSide};
+use crate::decode::operation::{self, Edges, Faces, HoleForm, HolePlacement, Round, ThickenSide};
 
 use super::super::options;
 use super::{selections, swept, Projected, Stated};
+
+fn edge_dressup<O: MemberOrder>(
+    edges: &Edges,
+    length: Option<PositiveLength>,
+    holder: &FeatureId,
+    stated: &Stated<'_>,
+    build: impl FnOnce(Selection<O>, Option<Dimension<PositiveLength>>) -> FeatureOperation,
+) -> Projected {
+    let edges = selections::edges(edges, holder, stated).unwrap_or_else(selections::unread);
+    Projected {
+        partial: length.is_none(),
+        operation: build(edges, length.map(Dimension::Literal)),
+    }
+}
 
 pub(super) fn round(
     value: &Round,
@@ -28,17 +43,12 @@ pub(super) fn round(
     stated: &Stated<'_>,
     native_options: NativeOptions,
 ) -> Projected {
-    let size = value
-        .radius
-        .map(|radius| FilletSize::Radius(Dimension::Literal(radius)));
-    Projected {
-        partial: size.is_none(),
-        operation: FeatureOperation::Fillet(Box::new(Fillet {
+    edge_dressup(&value.edges, value.radius, holder, stated, |edges, size| {
+        FeatureOperation::Fillet(Box::new(Fillet {
             sets: vec![FilletSet::Edges {
-                edges: selections::edges(&value.edges, holder, stated)
-                    .unwrap_or_else(selections::unread),
+                edges,
                 section: FilletSection {
-                    size,
+                    size: size.map(FilletSize::Radius),
                     ..FilletSection::new()
                 },
                 spine: None,
@@ -46,8 +56,8 @@ pub(super) fn round(
             }],
             native_options,
             ..Fillet::new(BlendControls::default())
-        })),
-    }
+        }))
+    })
 }
 
 pub(super) fn chamfer(
@@ -56,23 +66,22 @@ pub(super) fn chamfer(
     stated: &Stated<'_>,
     native_options: NativeOptions,
 ) -> Projected {
-    let size = value
-        .distance
-        .map(|distance| ChamferSize::Distance(Dimension::Literal(distance)));
-    Projected {
-        partial: size.is_none(),
-        operation: FeatureOperation::Chamfer(Box::new(Chamfer {
-            sets: vec![ChamferSet {
-                size,
-                ..ChamferSet::new(
-                    selections::edges(&value.edges, holder, stated)
-                        .unwrap_or_else(selections::unread),
-                )
-            }],
-            native_options,
-            ..Chamfer::new(BlendControls::default())
-        })),
-    }
+    edge_dressup(
+        &value.edges,
+        value.distance,
+        holder,
+        stated,
+        |edges, size| {
+            FeatureOperation::Chamfer(Box::new(Chamfer {
+                sets: vec![ChamferSet {
+                    size: size.map(ChamferSize::Distance),
+                    ..ChamferSet::new(edges)
+                }],
+                native_options,
+                ..Chamfer::new(BlendControls::default())
+            }))
+        },
+    )
 }
 
 fn head(form: HoleForm) -> Option<HoleHead> {

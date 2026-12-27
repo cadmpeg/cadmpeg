@@ -396,6 +396,31 @@ mod projection {
     }
 
     #[test]
+    fn a_row_names_a_curve_record_without_a_marker() {
+        let mut fixture = fixture();
+        let line = fixture
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id().as_str().ends_with(":l0"))
+            .expect("the first line");
+        let marker = line.native_ref.take().expect("its marker");
+        let markers = &mut fixture.lane.sketch_entities;
+        let at = markers.iter().position(|record| record.id() == marker);
+        let marker = markers.remove(at.expect("the marker of the line"));
+        line.list_record = Some(crate::design_read::sketches::ListRecord {
+            lane: "7".into(),
+            offset: usize::try_from(marker.offset()).expect("offset"),
+        });
+        let line = line.id().clone();
+        let mut constraints = Vec::new();
+        project(&fixture, &mut constraints);
+        assert_eq!(
+            by_row(&constraints, fixture.rows[0]).definition.kind(),
+            &SketchConstraintDefinitionInput::Horizontal { entity: line }
+        );
+    }
+
+    #[test]
     fn an_entity_of_another_sketch_leaves_the_row_native() {
         let mut fixture = fixture();
         let other = mint::<SketchId>("sldprt:model:sketch#test:2");
@@ -435,6 +460,20 @@ mod projection {
             SketchConstraintDefinitionInput::Horizontal { .. }
         ));
     }
+}
+
+#[test]
+fn the_class_of_a_handle_tag_gives_the_array_ahead_of_the_votes() {
+    let operand = |tag| RowOperand { tag, slot: 0 };
+    let tag = HandleTag::Class(LINE_TAG);
+    let votes = HashMap::from([(tag.clone(), ArrayKind::Arc)]);
+    let class = |name: &str| HashMap::from([(LINE_TAG & !REFERENCE_BIT, name.to_owned())]);
+    let kind = |classes: Option<&HashMap<u16, String>>| {
+        operand_kind(&operand(tag.clone()), &votes, classes)
+    };
+    assert_eq!(kind(None), Some(ArrayKind::Arc));
+    assert_eq!(kind(Some(&class(LINE_HANDLE))), Some(ArrayKind::Line));
+    assert_eq!(kind(Some(&class("sgTextHandle"))), None);
 }
 
 #[test]

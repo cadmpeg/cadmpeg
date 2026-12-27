@@ -227,3 +227,13 @@ fn a_slot_is_open_inside_only_when_regions_border_every_side() {
         assert_eq!(found, open, "{sides:?}");
     }
 }
+
+#[test]
+fn a_region_borders_a_face_whichever_way_their_shared_edge_is_stored() {
+    let beside = |range, reversed| {
+        let face = region(vec![edge("side", range, reversed)]);
+        borders(&[region(vec![edge("side", [0.0, 1.0], false)])], &face)
+    };
+    assert!(beside([0.0, 1.0], true) && beside([1.0, 0.0], false));
+    assert!(!beside([0.0, 1.0], false) && !beside([1.0, 0.0], true));
+}

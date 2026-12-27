@@ -197,6 +197,23 @@ fn resolved_dependencies_are_references_matched_without_case() {
 }
 
 #[test]
+fn a_name_in_quoted_text_is_no_reference() {
+    let target = assignment(1, "A", "2", real(2.0));
+    let relation = depends(
+        assignment(2, "sum", "strlen(\"A\")+A", real(3.0)),
+        &[&target],
+    );
+    let projected = project_last(&[&target, &relation]);
+    assert_eq!(
+        source_tokens(&projected),
+        [
+            ExpressionToken::Text("strlen(\"A\")+".to_owned()),
+            ExpressionToken::Reference(reference(&target)),
+        ]
+    );
+}
+
+#[test]
 fn a_relation_that_is_one_reference_is_neutral_where_the_kinds_agree() {
     let target = assignment(1, "span", "2", length(2.0));
     let copy = depends(assignment(2, "copy", "SPAN", length(2.0)), &[&target]);

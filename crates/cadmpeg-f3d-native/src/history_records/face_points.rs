@@ -38,10 +38,6 @@ impl<'a> FaceBoundaries<'a> {
             .map(|relation| relation.member_refs.as_slice()))
     }
 
-    pub fn coedge(&self, coedge: i64) -> Result<Option<&'a AsmHistoricalCoedge>, Several> {
-        self.coedges.at_most_one(coedge)
-    }
-
     pub fn stated_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
         self.face_loops
             .members(face)

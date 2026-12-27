@@ -117,3 +117,77 @@ fn corner_parameters_are_independent_of_selection_direction() {
         assert_eq!(native_options, expected);
     }
 }
+
+/// §15.7: a selection that names two edges gives the two walls of the corner.
+#[test]
+fn a_close_corner_between_two_edges_is_a_corner_seam() {
+    use crate::test_support::{edges_proxy, EdgeSpec};
+    use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm, SheetMetalKind};
+
+    let proxy = edges_proxy(&[
+        EdgeSpec::default(),
+        EdgeSpec {
+            direction: [0.0, 1.0, 0.0],
+            ..EdgeSpec::default()
+        },
+    ]);
+    let native = |name: &str| {
+        CornerRelief::Native(cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap())
+    };
+    for (closure, treatment, relief) in [
+        (103.0, 105.0, CornerRelief::Absent),
+        (104.0, 105.0, CornerRelief::Absent),
+        (104.0, 107.0, CornerRelief::Round { diameter: None }),
+        (104.0, 222.0, CornerRelief::Square { width: None }),
+        (104.0, 220.0, native("solidedge:corner_relief:220")),
+    ] {
+        let result = crate::test_support::decode(kind_document(
+            "JMCloseCornerAssocFunction",
+            &Operand::Proxy(&proxy, 68),
+            &[
+                (124, Slot::Double(closure)),
+                (152, Slot::Double(treatment)),
+                (180, Slot::Double(0.007)),
+                (244, Slot::Dim(0.0008)),
+                (272, Slot::Double(0.35)),
+            ],
+            &[],
+        ));
+        let feature = &result.ir().design.features[0];
+        let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
+            panic!("expected a sheet-metal operation");
+        };
+        let SheetMetalKind::CornerSeam {
+            corners,
+            seam,
+            relief: stated,
+            ..
+        } = &sheet.kind
+        else {
+            panic!("expected a corner seam");
+        };
+        let [[first, second]] = corners.as_slice() else {
+            panic!("expected one corner");
+        };
+        assert_ne!(first, second);
+        assert_eq!(stated.as_ref(), Some(&relief));
+        if closure > 103.5 {
+            let CornerSeamForm::Overlap {
+                gap: Some(Dimension::Literal(gap)),
+                over: None,
+            } = seam
+            else {
+                panic!("expected an overlap with a gap");
+            };
+            assert!((gap.get() - 0.8).abs() <= EPS_VALUE);
+        } else {
+            assert!(matches!(seam, CornerSeamForm::Native(_)));
+        }
+        assert_eq!(sheet.native_options.len(), 5);
+        assert!(feature.unstated.is_none());
+        let charged =
+            |code| cadmpeg_test_support::losses::charged_local(&result.report().losses, code).len();
+        assert_eq!(charged("sheet-metal.corner-unstated"), 1);
+        assert_eq!(charged("feature.kind-unknown"), 0);
+    }
+}
