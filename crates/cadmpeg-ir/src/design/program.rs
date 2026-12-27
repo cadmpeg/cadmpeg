@@ -54,6 +54,8 @@ pub struct ParameterProgram {
     pub body: ProgramBody,
 }
 
+arena_record!(ParameterProgram, DesignProgram, id);
+
 /// When a program with no owner runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

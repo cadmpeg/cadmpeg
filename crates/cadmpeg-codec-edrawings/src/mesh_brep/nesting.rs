@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::disjoint_set::{root, union_to_least};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;

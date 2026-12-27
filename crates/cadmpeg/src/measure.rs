@@ -33,10 +33,10 @@ pub(crate) use args::{HistoryArgs, SelectionArgs};
 use crate::application::artifact_store::ReportDestination;
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
-use crate::commands::report_failure;
-use crate::commands::reporting::listing::FullReport;
-use crate::commands::reporting::{command_report_json, print_decode_report, write_json_report};
 use crate::loader;
+use crate::reporting::listing::FullReport;
+use crate::reporting::report_failure;
+use crate::reporting::{command_report_json, print_decode_report, write_json_report};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
@@ -106,14 +106,14 @@ pub(crate) fn measure(
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
     let result = (|| {
-        crate::commands::admit_report_destination(
+        crate::reporting::admit_report_destination(
             command.report,
-            Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+            Some(crate::reporting::REPORT_ON_STDOUT_ADVICE),
         )?;
         if let Some(report) = command.report.and_then(ReportDestination::file) {
             report
                 .check(command.path)
-                .map_err(|error| crate::commands::report_destination_refused(&error))?;
+                .map_err(|error| crate::reporting::report_destination_refused(&error))?;
         }
         if command.output == Output::Tsv && command.selection.levels() > 1 {
             return Err(
@@ -304,3 +304,5 @@ fn run(
     })()
     .map_err(|error: ApplicationError| error.with_load(loaded))
 }
+
+impl crate::reporting::ReportBody for MeasurePayload<'_> {}

@@ -1678,7 +1678,6 @@ fn annotations_take_the_length_unit_of_the_stream() {
     s.v_text()
         .close()
         .slot()
-        .close()
         .open("layer-1")
         .open("sub0")
         .close()

@@ -1132,16 +1132,17 @@ fn place_member_boundary_poses_cached(
 }
 
 struct MemberPoseIndex {
-    records: std::collections::HashMap<String, u64, cadmpeg_ir::index::FastBuildHasher>,
+    records: std::collections::HashMap<String, u64, cadmpeg_ir::identity_hash::FastBuildHasher>,
     index: std::collections::HashMap<
         cadmpeg_ir::ids::OccurrenceId,
         usize,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
     tree: InstanceTree,
-    children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+    children:
+        std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher>,
     by_native_ref:
-        std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+        std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher>,
     own_placed: Vec<OwnPlaced>,
     posed: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 }
@@ -1156,7 +1157,7 @@ impl MemberPoseIndex {
         use std::collections::HashMap;
         let mut records = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
             .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
-            .collect::<Result<HashMap<_, _, cadmpeg_ir::index::FastBuildHasher>, _>>()?;
+            .collect::<Result<HashMap<_, _, cadmpeg_ir::identity_hash::FastBuildHasher>, _>>()?;
         for reference in cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace) {
             let reference = reference?;
             if let Some(source) = &reference.placement_source {
@@ -1165,10 +1166,13 @@ impl MemberPoseIndex {
         }
         let mut index = HashMap::with_capacity_and_hasher(
             ir.model.occurrences.len(),
-            cadmpeg_ir::index::FastBuildHasher::default(),
+            cadmpeg_ir::identity_hash::FastBuildHasher::default(),
         );
-        let mut by_native_ref: HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
-            HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        let mut by_native_ref: HashMap<
+            String,
+            Vec<usize>,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
+        > = HashMap::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
         for (position, occurrence) in ir.model.occurrences.iter().enumerate() {
             index.insert(occurrence.id.clone(), position);
             if let Some(native_ref) = &occurrence.native_ref {
@@ -1183,8 +1187,8 @@ impl MemberPoseIndex {
             &ir.model.occurrences,
             instance_scopes,
         );
-        let mut children: HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
-            HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        let mut children: HashMap<usize, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher> =
+            HashMap::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
         for position in 0..ir.model.occurrences.len() {
             if let Some(parent) = tree.parent(position) {
                 children.entry(parent).or_default().push(position);
