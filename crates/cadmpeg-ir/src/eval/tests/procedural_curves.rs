@@ -625,7 +625,7 @@ fn projection_differential_matches_finite_differences_on_cylinder_nurbs_transfor
     );
     check(
         "cylinder",
-        SolvedSurfaceGeometry::Cylinder(cyl.clone()),
+        SolvedSurfaceGeometry::Cylinder(cyl),
         line,
         0.5,
         1.0e-4,
@@ -661,10 +661,10 @@ fn projection_differential_matches_finite_differences_on_cylinder_nurbs_transfor
     let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     let mut rows = Vec::new();
     for i in 0..4 {
-        let x = -1.0 + 2.0 * (i as f64) / 3.0;
+        let x = -1.0 + 2.0 * f64::from(i) / 3.0;
         let mut row = Vec::new();
         for j in 0..4 {
-            let y = -1.0 + 2.0 * (j as f64) / 3.0;
+            let y = -1.0 + 2.0 * f64::from(j) / 3.0;
             let z = 0.4 * (x * x - y * y) + 0.1 * x * y;
             row.push(Point3::new(x, y, z));
         }
@@ -702,7 +702,7 @@ fn projection_differential_matches_finite_differences_on_cylinder_nurbs_transfor
     ])
     .unwrap();
     let placed_rigid = crate::geometry::PlacedSurface::try_new(
-        Box::new(SolvedSurfaceGeometry::Cylinder(cyl.clone())),
+        Box::new(SolvedSurfaceGeometry::Cylinder(cyl)),
         rigid,
     )
     .unwrap();
