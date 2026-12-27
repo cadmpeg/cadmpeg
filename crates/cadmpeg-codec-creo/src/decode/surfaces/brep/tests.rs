@@ -18,7 +18,7 @@ use super::{
     legacy_body_ownership_is_unambiguous, native_parameter_loop_polygon,
     ordered_native_parameter_face_loops, split_neutral_component_shells, transfer_native_brep,
     BrepFaceCandidateIndexes, BrepTransferDiagnostics, FaceAdmissionDetail, FaceAdmissionRejection,
-    NativeBrepCurveEvidence, NativeCurveEvidence, NativePcurveCandidates, NativeSurfaceNamespaces,
+    NativeBrepInputs, NativeCurveEvidence, NativePcurveCandidates, NativeSurfaceNamespaces,
     NeutralShellSpec,
 };
 
@@ -818,12 +818,12 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
             &mut Vec::new(),
-            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
@@ -892,12 +892,12 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
             &mut Vec::new(),
-            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
@@ -1516,12 +1516,12 @@ fn assert_sampled_curve_transfer_withdraws_losses(
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
             &mut losses,
-            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })

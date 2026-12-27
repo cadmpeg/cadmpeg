@@ -12,7 +12,7 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::super::{
-    transfer_native_brep, BrepTransferDiagnostics, NativeBrepCurveEvidence, NativeCurveEvidence,
+    transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs, NativeCurveEvidence,
 };
 use crate::container::ContainerScan;
 use crate::curve::{CurveTopologyRow, PcurveEndpoints};
@@ -195,12 +195,12 @@ impl PlanarFace {
                 &self.scan,
                 &mut self.ir,
                 &mut AnnotationBuilder::new(),
-                NativeBrepCurveEvidence {
+                NativeBrepInputs {
+                    carriers: &carrier_state,
                     derived_intersections: &BTreeSet::new(),
                     nurbs_endpoints: &BTreeSet::new(),
                 },
                 &mut losses,
-                &carrier_state,
                 &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
             )
         })

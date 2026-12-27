@@ -81,7 +81,8 @@ const EPS_FULL_TURN_AGREE: f64 = 1.0e-10;
 const FACE_REJECTION_SAMPLE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy)]
-pub(in crate::decode) struct NativeBrepCurveEvidence<'a> {
+pub(in crate::decode) struct NativeBrepInputs<'a> {
+    pub(in crate::decode) carriers: &'a crate::decode::analytic::carriers::PlacedCarrierState<'a>,
     pub(in crate::decode) derived_intersections: &'a BTreeSet<CurveId>,
     pub(in crate::decode) nurbs_endpoints: &'a BTreeSet<CurveId>,
 }
@@ -3748,18 +3749,17 @@ fn planar_endpoint_chord(
     )))
 }
 
-#[expect(clippy::too_many_arguments)]
 pub(in super::super) fn transfer_native_brep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    curve_evidence: NativeBrepCurveEvidence<'_>,
+    inputs: NativeBrepInputs<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    carrier_state: &crate::decode::analytic::carriers::PlacedCarrierState<'_>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<NativeBrepTransferSummary, cadmpeg_core::CodecError> {
-    let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
+    let carriers = inputs.carriers.carriers(ctx, scan, ir, source_carriers)?;
+    let curve_evidence = &inputs;
     let BrepSourceIndexes {
         planes,
         half_edges,

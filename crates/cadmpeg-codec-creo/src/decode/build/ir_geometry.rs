@@ -24,8 +24,8 @@ use super::super::feature_history::revolution::{
     transfer_resolved_revolution_vertex_orbit_curves,
 };
 use super::super::surfaces::brep::{
-    transfer_cap_pair_cylinders, transfer_native_brep, BrepTransferDiagnostics,
-    NativeBrepCurveEvidence, NativeBrepTransferSummary,
+    transfer_cap_pair_cylinders, transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs,
+    NativeBrepTransferSummary,
 };
 use super::super::surfaces::cylinders::{
     report_point_outline_cylinders, report_unresolved_round_carriers,
@@ -323,12 +323,12 @@ pub(super) fn transfer_and_record_scanned_geometry(
         scan,
         ir,
         annotations,
-        NativeBrepCurveEvidence {
+        NativeBrepInputs {
+            carriers: &carrier_state,
             derived_intersections: &derived_intersection_curves,
             nurbs_endpoints: &nurbs_boundary_curves.endpoint_witnesses,
         },
         transfer_losses,
-        &carrier_state,
         source_carriers,
     )?;
     diagnostics.record_coverage(coverage);
