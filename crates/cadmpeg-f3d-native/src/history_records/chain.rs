@@ -335,7 +335,6 @@ impl<'a> HeldTopologies<'a> {
 
 pub struct SlidingTopologies<'h> {
     history: &'h AsmHistory,
-    order: Vec<usize>,
     validity: Vec<bool>,
     prev: Option<(usize, AsmHistoricalTopology)>,
     curr: Option<(usize, AsmHistoricalTopology)>,
@@ -415,12 +414,10 @@ fn replay_slice(
 
 impl<'h> SlidingTopologies<'h> {
     pub fn new(history: &'h AsmHistory) -> Option<Self> {
-        let order = history.states_oldest_first()?;
         let newest_first = history.bound_chain_newest_first()?;
         let validity = history.transition_validity(newest_first).to_vec();
         Some(Self {
             history,
-            order,
             validity,
             prev: None,
             curr: None,
@@ -460,18 +457,20 @@ impl<'h> SlidingTopologies<'h> {
         let hit = self.prev.as_ref().is_some_and(|(p, _)| *p == before_pos)
             && self.curr.as_ref().is_some_and(|(p, _)| *p == after_pos);
         if !hit {
-            let (mut pos, mut topo) = match self.curr.take() {
+            let (pos, mut topo) = match self.curr.take() {
                 Some((curr_pos, curr_topo)) if curr_pos <= before_pos => (curr_pos + 1, curr_topo),
                 _ => {
                     self.prev = None;
                     (0, AsmHistoricalTopology::default())
                 }
             };
-            let slice = self.order.get(pos..=before_pos)?;
-            let slice_newest_first = slice.iter().copied().rev().collect::<Vec<_>>();
+            let newest_first = self.history.bound_chain_newest_first()?;
+            let start = newest_first.len().checked_sub(before_pos + 1)?;
+            let end = newest_first.len().checked_sub(pos)?;
+            let slice = newest_first.get(start..end)?;
             replay_slice(
                 &self.history.states,
-                &slice_newest_first,
+                slice,
                 Some(&self.validity),
                 &mut topo,
                 false,
