@@ -403,6 +403,54 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
     }
 }
 
+/// A symmetric extrude goes to both sides of its start. Where its profile plane has no place, the
+/// span of the offset gives the direction. Another extrude has a side of its own.
+#[test]
+fn a_symmetric_extrude_without_a_placed_profile_goes_along_its_start_offset() {
+    let start = |end: Termination, span: Option<[f64; 3]>| {
+        boss_with_read(
+            &[("D1", "10"), ("D19", "5")],
+            None,
+            |objects, record, read| {
+                read.sketches[0].placement = SketchPlacement::Unresolved {};
+                let spec = EndSpec {
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span,
+                    }),
+                    ..end_spec(Some(end), None, None)
+                };
+                objects.end_specs.insert(record.to_owned(), spec);
+            },
+        )
+    };
+    let side = "the side of the profile plane where an extrude starts";
+    let span = Some([-0.005, 0.0, 0.0]);
+    let symmetric = start(Termination::Symmetric, span);
+    let Some(ExtrudeDirection::Along { direction, .. }) = &symmetric.extrude.direction else {
+        panic!("a direction")
+    };
+    let resolved = direction.resolved.unwrap();
+    assert_eq!(*resolved.as_raw(), Vector3::new(-1.0, 0.0, 0.0));
+    let distance = Dimension::Parameter(symmetric.dimensions["D19"].clone());
+    assert_eq!(
+        symmetric.extrude.origin,
+        Some(ExtrudeOrigin::Offset(distance))
+    );
+    assert!(!symmetric.unread(side));
+    for other in [
+        start(Termination::Blind { depth_m: None }, span),
+        start(Termination::Symmetric, None),
+    ] {
+        assert!(!matches!(
+            other.extrude.direction,
+            Some(ExtrudeDirection::Along { .. })
+        ));
+        assert!(other.unread(side));
+    }
+}
+
 #[test]
 fn an_offset_start_along_a_named_direction_takes_the_side_of_the_normal() {
     let start = |span: [f64; 3], named: Option<[f64; 3]>| {

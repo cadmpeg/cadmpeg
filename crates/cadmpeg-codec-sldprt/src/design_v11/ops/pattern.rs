@@ -697,7 +697,15 @@ impl Reader<'_> {
                         plane.resolved = resolved;
                         plane
                     }
-                    None => self.placed("the plane of a mirror", resolved),
+                    None => {
+                        let references = self.context.read.mirror_plane_references(self.record);
+                        let inputs = datum::inline_plane(self, references.unwrap_or_default());
+                        if inputs.is_empty() {
+                            self.placed("the plane of a mirror", resolved)
+                        } else {
+                            Construction::new(inputs, resolved)
+                        }
+                    }
                 }
             }
         };
