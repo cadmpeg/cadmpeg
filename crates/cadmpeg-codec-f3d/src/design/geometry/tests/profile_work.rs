@@ -8,7 +8,17 @@ use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
 const EPS_DENSIFICATION_REGION: f64 = 1.0e-6;
+/// A tolerance that no curved piece meets within the chord limit.
+const EPS_BELOW_CHORD_LIMIT: f64 = 1.0e-30;
 const EPS_SHARED_ARRANGEMENT: f64 = 1.0e-6;
+
+/// The knots of three poles of degree one and of degree two.
+const LINEAR: [f64; 5] = [0.0, 0.0, 0.5, 1.0, 1.0];
+const QUADRATIC: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+
+fn features_of(work: &ProfileGeometryWork, note: ProfileNotes) -> NamedRecords {
+    work.counted_features.borrow()[note.ordinals().next().unwrap()].clone()
+}
 
 fn assert_one_densification_loss(work: &ProfileGeometryWork) {
     let losses = work.losses();
@@ -22,23 +32,20 @@ fn assert_one_densification_loss(work: &ProfileGeometryWork) {
     assert_eq!(work.count(ProfileNotes::DENSIFICATION_SKIPPED), 1);
 }
 
-fn spline_triangle_sketch(
-    weights: Option<Vec<f64>>,
-    with_circle: bool,
-) -> (Sketch, Vec<SketchEntity>) {
+fn spline_triangle_sketch(knots: Vec<f64>, with_circle: bool) -> (Sketch, Vec<SketchEntity>) {
     let sketch_id = SketchId::mint("synthetic:test:id#densification").unwrap();
     let spline_id = SketchEntityId::mint("synthetic:test:id#densification-spline").unwrap();
     let closing_id = SketchEntityId::mint("synthetic:test:id#densification-closing").unwrap();
     let circle_id = SketchEntityId::mint("synthetic:test:id#densification-circle").unwrap();
     let spline = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 0.5, 1.0, 1.0],
+        u32::try_from(knots.len()).unwrap() - 4,
+        knots,
         vec![
             Point2::new(0.0, 0.0),
             Point2::new(4.0, 0.0),
             Point2::new(4.0, 4.0),
         ],
-        weights,
+        None,
         false,
     )
     .unwrap();
@@ -93,14 +100,14 @@ fn spline_triangle_sketch(
 }
 
 #[test]
-fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions() {
-    let (sketch, entities) = spline_triangle_sketch(Some(vec![1.0, 1.0e-9, 1.0]), true);
+fn region_containing_points_skips_a_curved_nurbs_past_max_subdivisions() {
+    let (sketch, entities) = spline_triangle_sketch(QUADRATIC.to_vec(), true);
     let work = super::local_profile_work();
     let region = super::region_containing_points(
         &sketch,
         &entities,
         &[Point3::new(1.0, 0.5, 0.0)],
-        EPS_DENSIFICATION_REGION,
+        EPS_BELOW_CHORD_LIMIT,
         &work,
     );
     assert_eq!(region, None);
@@ -394,22 +401,18 @@ fn entity_lookups_follow_the_entities_of_each_call() {
 }
 
 fn shared_region_selections(
-    nurbs_weights: Option<Vec<f64>>,
-    rational: bool,
+    knots: &[f64],
+    with_circle: bool,
     point: Point3,
+    tolerance: f64,
 ) -> (Vec<Option<SketchProfileRegion>>, Vec<LossNote>, usize) {
-    let (sketch, entities) = spline_triangle_sketch(nurbs_weights, rational);
+    let (sketch, entities) = spline_triangle_sketch(knots.to_vec(), with_circle);
     let work = super::local_profile_work();
     let regions = work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
         (0..2)
             .map(|_| {
-                let region = super::region_containing_points(
-                    &sketch,
-                    &entities,
-                    &[point],
-                    EPS_DENSIFICATION_REGION,
-                    &work,
-                );
+                let region =
+                    super::region_containing_points(&sketch, &entities, &[point], tolerance, &work);
                 work.finish_selection();
                 region
             })
@@ -424,17 +427,22 @@ fn shared_region_selections(
 
 #[test]
 fn shared_profile_layouts_answer_and_flag_each_selection_as_its_own_layout() {
-    let (regions, losses, count) =
-        shared_region_selections(None, false, Point3::new(3.0, 1.0, 0.0));
+    let (regions, losses, count) = shared_region_selections(
+        &LINEAR,
+        false,
+        Point3::new(3.0, 1.0, 0.0),
+        EPS_DENSIFICATION_REGION,
+    );
     assert_eq!(count, 0);
     let region = Some(SketchProfileRegion::loops(0, Vec::new()).unwrap());
     assert_eq!(regions, vec![region.clone(), region]);
     assert!(losses.is_empty());
 
     let (regions, losses, count) = shared_region_selections(
-        Some(vec![1.0, 1.0e-9, 1.0]),
+        &QUADRATIC,
         true,
         Point3::new(1.0, 0.5, 0.0),
+        EPS_BELOW_CHORD_LIMIT,
     );
     assert_eq!(regions, vec![None, None]);
     assert_eq!(count, 2);
@@ -547,7 +555,7 @@ fn an_open_selection_counts_its_own_flags_and_leaves_none_to_the_next_one() {
         F3dLossCode::FeatureProfilePiecePartitionAssumed.kind()
     );
     assert_eq!(
-        work.counted_features.borrow()[10],
+        features_of(&work, ProfileNotes::PIECE_PARTITION),
         ["Feature a"].into_iter().collect()
     );
 
@@ -594,7 +602,7 @@ fn a_selection_count_names_its_features_across_forks() {
     });
     assert_eq!(work.count(ProfileNotes::CUT_REGIONS), 2);
     assert_eq!(
-        work.counted_features.borrow()[7],
+        features_of(&work, ProfileNotes::CUT_REGIONS),
         ["first", "forked"].into_iter().collect()
     );
     let losses = work.losses();

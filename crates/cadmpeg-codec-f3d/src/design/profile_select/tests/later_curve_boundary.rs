@@ -162,12 +162,12 @@ fn resolve_lines(
             selected
         });
         assert_eq!(inferred, selected.is_some());
-        assert_eq!(work.assumptions(), usize::from(selected.is_some()));
-        let losses = work
+        let losses: Vec<_> = work
             .losses()
             .into_iter()
             .map(|loss| loss.code.to_string())
             .collect();
+        assert_eq!(work.assumptions(), losses.len());
         (selected, losses)
     })
 }
