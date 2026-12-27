@@ -92,8 +92,6 @@ fn folder_zero_block(r: &mut Reader<'_>) -> Res<()> {
 /// below [`NAMED_STRING_VERSION`].
 const FOLDER_FLAG: u16 = 1;
 
-/// The i32 `-1` that the tail of a handle block after a vertex reference can start with.
-
 /// The twelve bytes after the inputs of a feature that the lane's
 /// configuration suppresses: a u32 `0`, the suppression flag `1`, a u16 `0`
 /// and a u32 `0` (`sldprt.md` §2.3).
@@ -480,9 +478,9 @@ fn bend_block_headed(reader: &Reader<'_>, at: usize) -> bool {
 /// The end of the flange's feature-object block in the later form of a bend: the block's trailer lies within the
 /// window and its head lies 215 or 287 bytes before the trailer's end; the flange's feature-object block follows (zero
 /// bytes, a fixed run and the block tail) and ends [`BLOCK_END`] bytes after its +55 string.
-fn bend_flange_block_end(reader: &Reader<'_>, from: usize) -> Res<Option<usize>> {
+fn bend_flange_block_end(reader: &Reader<'_>, from: usize) -> Option<usize> {
     let Some(trailer_end) = bend_trailer_end(reader, from) else {
-        return Ok(None);
+        return None;
     };
     let headed = BEND_BLOCK_LENGTHS.iter().any(|&len| {
         trailer_end
@@ -491,12 +489,12 @@ fn bend_flange_block_end(reader: &Reader<'_>, from: usize) -> Res<Option<usize>>
     });
     let lead_zeros = flange_lead::BODY - flange_lead::ZEROS;
     if !headed || !reader.zeros(trailer_end + flange_lead::ZEROS, lead_zeros) {
-        return Ok(None);
+        return None;
     }
-    let Some(string_end) = tailat(reader, trailer_end + flange_lead::LEN)? else {
-        return Ok(None);
+    let Some(string_end) = tailat(reader, trailer_end + flange_lead::LEN) else {
+        return None;
     };
-    Ok(Some(string_end + BLOCK_END))
+    Some(string_end + BLOCK_END)
 }
 
 fn bend_displays_start(reader: &Reader<'_>, block_end: usize) -> Res<usize> {
@@ -509,7 +507,7 @@ fn bend_displays_start(reader: &Reader<'_>, block_end: usize) -> Res<usize> {
 }
 
 fn bend_displays_at(reader: &Reader<'_>, from: usize) -> Res<Option<(usize, usize)>> {
-    let Some(block_end) = bend_flange_block_end(reader, from)? else {
+    let Some(block_end) = bend_flange_block_end(reader, from) else {
         return Ok(None);
     };
     Ok(Some((block_end, bend_displays_start(reader, block_end)?)))
@@ -1072,18 +1070,22 @@ const LONG_HEAD_ZEROS: std::ops::RangeInclusive<usize> = 17..=32;
 /// The length of the zero run at the reader's position when it is one of [`LONG_HEAD_ZEROS`], the
 /// block's fixed bytes follow it and the tail's string and marks follow them, and no other length in
 /// the range does.
-fn long_head_zeros(reader: &Reader<'_>, class: &str) -> Res<Option<usize>> {
+fn long_head_zeros(reader: &Reader<'_>, class: &str) -> Option<usize> {
     let mut found = None;
     let mut count = 0_usize;
     for zeros_ in LONG_HEAD_ZEROS {
         if reader.zeros(reader.p, zeros_)
-            && tailat(reader, reader.p + zeros_ + fixed(class))?.is_some()
+            && tailat(reader, reader.p + zeros_ + fixed(class)).is_some()
         {
             found = Some(zeros_);
             count += 1;
         }
     }
-    Ok(if count == 1 { found } else { None })
+    if count == 1 {
+        found
+    } else {
+        None
+    }
 }
 
 fn profile_instance_head_zeros(
@@ -1097,11 +1099,11 @@ fn profile_instance_head_zeros(
         && kids.len() == 1
         && kids[0].obj_class() == Some("moSketchBlockInst_c")
         && reader.zeros(reader.p, profile_instance::LEN)
-        && tailat(reader, reader.p + profile_instance::LEN + fixed(class))?.is_some()
+        && tailat(reader, reader.p + profile_instance::LEN + fixed(class)).is_some()
     {
         for zeros_ in LONG_HEAD_ZEROS {
             if reader.zeros(reader.p, zeros_)
-                && tailat(reader, reader.p + zeros_ + fixed(class))?.is_some()
+                && tailat(reader, reader.p + zeros_ + fixed(class)).is_some()
             {
                 return Err(bad("ambiguous profile instance block prefix"));
             }
@@ -1369,10 +1371,10 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
 
 /// `tailat`: the end of the block's +55 string when the block tail's
 /// marks follow it.
-pub(crate) fn tailat(r: &Reader<'_>, s: usize) -> Res<Option<usize>> {
-    Ok(r.cstring_end(s).filter(|&e| {
+pub(crate) fn tailat(r: &Reader<'_>, s: usize) -> Option<usize> {
+    r.cstring_end(s).filter(|&e| {
         r.b.get(e..).is_some_and(opens_with_tail_marker) && r.eq(e + 54, &[0x02, 0x00])
-    }))
+    })
 }
 
 /// Whether `bytes` opens with a block tail marker: a byte `0` or `1`, then
@@ -1386,9 +1388,9 @@ const FEATURE_MESSAGE_REACH: usize = 32;
 
 /// The tail string of a feature block that opens with a group identifier
 /// (u32 `100000` + *k*), zero bytes and 35 or 37 fixed bytes.
-fn grouped_block_tail(r: &Reader<'_>, class: &str) -> Res<Option<usize>> {
+fn grouped_block_tail(r: &Reader<'_>, class: &str) -> Option<usize> {
     if contour_group_at(r, r.p).is_none() {
-        return Ok(None);
+        return None;
     }
     let at = r.p + 4;
     for z in 0..FEATURE_MESSAGE_REACH {
@@ -1396,12 +1398,12 @@ fn grouped_block_tail(r: &Reader<'_>, class: &str) -> Res<Option<usize>> {
             break;
         }
         for len in [fixed(class), BLOCK_FIXED] {
-            if tailat(r, at + z + len)?.is_some() {
-                return Ok(Some(at + z + len));
+            if tailat(r, at + z + len).is_some() {
+                return Some(at + z + len);
             }
         }
     }
-    Ok(None)
+    None
 }
 
 const HOLE_CHILD_WORD_MAX: u32 = 2;
@@ -1437,7 +1439,7 @@ fn feature_message(r: &Reader<'_>) -> Res<Option<(usize, usize)>> {
         let Some(end) = r.cstring_end(at) else {
             continue;
         };
-        if tailat(r, end + FEATURE_MESSAGE_TAIL)?.is_some() {
+        if tailat(r, end + FEATURE_MESSAGE_TAIL).is_some() {
             return Ok(Some((at, end)));
         }
     }
@@ -1501,7 +1503,7 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         }
         if cursor != 0
             && reader.zeros(reader.p, 12)
-            && tailat(reader, reader.p + 12 + fixed(class))?.is_some()
+            && tailat(reader, reader.p + 12 + fixed(class)).is_some()
             && !objat(reader, reader.p)
         {
             break;
@@ -1588,11 +1590,10 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             kids.push(reader.ptr(None)?);
         }
         if let Some(z) = BLOCK_TAIL_ZEROS.into_iter().find(|&z| {
-            reader.zeros(reader.p, z)
-                && tailat(reader, reader.p + z + fixed(class)).is_ok_and(|t| t.is_some())
+            reader.zeros(reader.p, z) && tailat(reader, reader.p + z + fixed(class)).is_some()
         }) {
             reader.skip(z + fixed(class));
-            if let Some(kind) = tailat(reader, reader.p)? {
+            if let Some(kind) = tailat(reader, reader.p) {
                 reader.p = kind + BLOCK_TAIL_RECORD;
             }
         }
@@ -1658,18 +1659,17 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         reader.p = end;
         return Ok(V::from(kids));
     }
-    let hole_flag = hole_flag_without_input_word(reader, class, count)?;
+    let hole_flag = hole_flag_without_input_word(reader, class, count);
     let mut word = reader.pu16(reader.p)?;
     let head_lead = (count != 0 && hole_flag.is_none())
         .then(|| short_head::lead(reader, fixed(class)))
-        .transpose()?
         .flatten();
     let short_head = head_lead == Some(0);
     if short_head
         || (count != 0
             && reader.eq(reader.p, &[1, 0, 0, 0])
             && (reader.zeros(reader.p + 4, 12) || word_lead_at(reader, reader.p + 4))
-            && tailat(reader, reader.p + 16 + fixed(class))?.is_some())
+            && tailat(reader, reader.p + 16 + fixed(class)).is_some())
     {
         // u32 `1` before the block's zero bytes; four zero bytes in the short head.
         reader.skip(4);
@@ -1688,7 +1688,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
         if found.is_none()
             && reader.zeros(reader.p, zeros_)
-            && tailat(reader, reader.p + zeros_ + fixed(class))?.is_some()
+            && tailat(reader, reader.p + zeros_ + fixed(class)).is_some()
         {
             found = Some(zeros_);
             break;
@@ -1696,14 +1696,14 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     }
     if found.is_none()
         && word_lead_at(reader, reader.p)
-        && tailat(reader, reader.p + WORD_LEAD + fixed(class))?.is_some()
+        && tailat(reader, reader.p + WORD_LEAD + fixed(class)).is_some()
     {
         found = Some(WORD_LEAD);
     }
     let count_head = found.is_none()
         && reader.zeros(reader.p, 8)
         && (1..16).contains(&reader.pu32(reader.p + 8)?)
-        && tailat(reader, reader.p + 12 + fixed(class))?.is_some();
+        && tailat(reader, reader.p + 12 + fixed(class)).is_some();
     let zeros_ = match found {
         Some(zeros_) => zeros_,
         None => {
@@ -1711,7 +1711,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 || (class == "moSketchBlockInst_c" && count != 0 && {
                     let mut found_ = None;
                     for q in reader.p..reader.p + 2000 {
-                        if reader.zeros(q, 12) && tailat(reader, q + 47)?.is_some() {
+                        if reader.zeros(q, 12) && tailat(reader, q + 47).is_some() {
                             found_ = Some(q);
                             break;
                         }
@@ -1726,7 +1726,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             {
                 12
             } else if reader.eq(reader.p, &SUPPRESSED_HEAD)
-                && tailat(reader, reader.p + 12 + 35)?.is_some()
+                && tailat(reader, reader.p + 12 + 35).is_some()
             {
                 if EXTRUDE.contains(&class) {
                     10
@@ -1734,15 +1734,14 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                     12
                 }
             } else if let Some(z) = (0..FEATURE_MESSAGE_REACH).find(|&z| {
-                reader.zeros(reader.p, z)
-                    && tailat(reader, reader.p + z + fixed(class)).is_ok_and(|t| t.is_some())
+                reader.zeros(reader.p, z) && tailat(reader, reader.p + z + fixed(class)).is_some()
             }) {
                 z
             } else if let Some(short) = profile_instance_head_zeros(reader, class, count, &kids)? {
                 short
-            } else if let Some(long) = long_head_zeros(reader, class)? {
+            } else if let Some(long) = long_head_zeros(reader, class) {
                 long
-            } else if let Some(end) = grouped_block_tail(reader, class)? {
+            } else if let Some(end) = grouped_block_tail(reader, class) {
                 reader.p = end - fixed(class);
                 0
             } else if let Some((at, end)) = feature_message(reader)? {
@@ -1751,7 +1750,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 0
             } else if let Some(at) = (reader.p..reader.p + BLOCK_TAIL_REACH).find(|&q| {
                 q >= reader.p + fixed(class)
-                    && tailat(reader, q).is_ok_and(|t| t.is_some())
+                    && tailat(reader, q).is_some()
                     && !(reader.p..q).any(|o| objat(reader, o))
             }) {
                 reader.p = at - fixed(class);
@@ -1763,7 +1762,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     };
     reader.skip(zeros_);
     reader.skip(fixed(class));
-    let Some(kind) = tailat(reader, reader.p)? else {
+    let Some(kind) = tailat(reader, reader.p) else {
         return Err(bad(format!("{class}: block +55 string and tail")));
     };
     let flag = hole_flag.or_else(|| {
@@ -1858,21 +1857,17 @@ const HOLE_INPUTS_END_TO_STRING: usize = block_head::LEN - block_head::SUPPRESSE
 /// reader: the flag, `0` (built) or `1` (suppressed), opens the eight bytes,
 /// the other six bytes are zero, and the fixed bytes and the +55 string
 /// follow.
-fn hole_flag_without_input_word(
-    reader: &Reader<'_>,
-    class: &str,
-    count: u16,
-) -> Res<Option<usize>> {
+fn hole_flag_without_input_word(reader: &Reader<'_>, class: &str, count: u16) -> Option<usize> {
     if class != "moHoleWzd_c" || count == 0 || ver_or(reader, u32::MAX) >= HOLE_INPUT_WORD_VERSION {
-        return Ok(None);
+        return None;
     }
     let at = reader.p;
     let zeros_at = block_head::ZERO_14 - block_head::SUPPRESSED;
     let zeros = HOLE_INPUTS_END_TO_STRING - fixed(class) - zeros_at;
     if !reader.pu16(at).is_ok_and(|flag| flag <= 1) || !reader.zeros(at + zeros_at, zeros) {
-        return Ok(None);
+        return None;
     }
-    Ok(tailat(reader, at + HOLE_INPUTS_END_TO_STRING)?.map(|_| at))
+    tailat(reader, at + HOLE_INPUTS_END_TO_STRING).map(|_| at)
 }
 
 /// The block tail length of a cosmetic thread whose tail, ending at `kind` with `end` bytes, is
@@ -2416,14 +2411,14 @@ const BOX: [u8; 32] = {
 };
 
 /// `oldgeo`: reads the face-plane form whose i32 -12345 pair a box follows within 100
-/// bytes, or nothing and `false`.
-pub(crate) fn oldgeo(reader: &mut Reader<'_>) -> Res<bool> {
+/// bytes, or nothing.
+pub(crate) fn oldgeo(reader: &mut Reader<'_>) {
     let at = reader.p + 12;
     let Some(stop) = reader.find(&M12345[..8], at, at + 40) else {
-        return Ok(false);
+        return;
     };
     let Some(found) = reader.find(&BOX, stop, stop + 100) else {
-        return Ok(false);
+        return;
     };
     let start = stop + 8;
     let between = if found > start {
@@ -2435,17 +2430,16 @@ pub(crate) fn oldgeo(reader: &mut Reader<'_>) -> Res<bool> {
         .iter()
         .fold(0_usize, |count, &byte| count + usize::from(byte == 0));
     if between.len() >= 12 && zeros < between.len() - 12 {
-        return Ok(false);
+        return;
     }
     let Some(pos) = frame_end(reader, found + 32 + 48) else {
-        return Ok(false);
+        return;
     };
     let zeros_ = reader.zero_run(pos, 64);
     if !objat(reader, pos + zeros_) && !reader.eq(pos + zeros_, &[0, 0]) {
-        return Ok(false);
+        return;
     }
     reader.p = pos + zeros_;
-    Ok(true)
 }
 
 pub(crate) fn geo_end_found(r: &Reader<'_>, start: usize, end: usize) -> bool {
@@ -2505,7 +2499,7 @@ pub(crate) fn nonefolder(r: &mut Reader<'_>, c: &str) -> Res<V> {
         r.skip(z0);
         frame(r, "detail folder view")?;
         let mut z = r.zero_run(r.p, 200);
-        if z >= BLOCK_ZERO_RUN && tailat(r, r.p + z + BLOCK_FIXED)?.is_some() {
+        if z >= BLOCK_ZERO_RUN && tailat(r, r.p + z + BLOCK_FIXED).is_some() {
             // The holding block's zero run, fixed bytes and tail string follow the zero bytes.
             z -= BLOCK_ZERO_RUN;
         } else if !objat(r, r.p + z) {
@@ -3910,9 +3904,13 @@ pub(crate) fn zrun_to(r: &Reader<'_>, q: usize, cls: &str) -> Res<usize> {
     Ok(if isclass(r, q + z, &[cls])? { z } else { 0 })
 }
 
-fn zrun_object(r: &Reader<'_>, q: usize) -> Res<usize> {
+fn zrun_object(r: &Reader<'_>, q: usize) -> usize {
     let z = r.zero_run(q, 4096);
-    Ok(if objat(r, q + z) { z } else { 0 })
+    if objat(r, q + z) {
+        z
+    } else {
+        0
+    }
 }
 
 fn is76_bytes(t: &[u8]) -> bool {
@@ -4284,9 +4282,9 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             reader.skip(74);
         } else if reader.zeros(reader.p, 2)
             && !reader.zeros(reader.p + 2, 4)
-            && zrun_object(reader, reader.p + 6)? >= 40
+            && zrun_object(reader, reader.p + 6) >= 40
         {
-            let run = zrun_object(reader, reader.p + 6)?;
+            let run = zrun_object(reader, reader.p + 6);
             reader.skip(6 + run);
         } else if let Some(lead) = [0, 2].into_iter().find(|&z| {
             reader.zeros(reader.p, z)
@@ -4388,7 +4386,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             reader.expect_zeros(2, "up-to-face GUID u16 0")?;
             reader.cstring()?;
         }
-        let run = zrun_object(reader, reader.p)?;
+        let run = zrun_object(reader, reader.p);
         if !isclass(reader, reader.p + run, &["moEndSpec_c"])? {
             return Err(bad(format!(
                 "up-to-face GUID end specification at +{}",
@@ -6897,9 +6895,9 @@ pub(crate) fn motion_feature(r: &mut Reader<'_>) -> Res<V> {
             parts.push(V::from(r.ptr(None)?));
             continue;
         }
-        let Some(q) = (r.p..end.min(r.len())).find(|&q| {
-            objat(r, q) || (q >= BLOCK_FIXED && tailat(r, q).is_ok_and(|t| t.is_some()))
-        }) else {
+        let Some(q) = (r.p..end.min(r.len()))
+            .find(|&q| objat(r, q) || (q >= BLOCK_FIXED && tailat(r, q).is_some()))
+        else {
             return Err(bad(format!("{class}: no end at +{}", r.p)));
         };
         if objat(r, q) {
@@ -7057,7 +7055,7 @@ fn framed_members(
     loop {
         let mut frame = bend_frame(r, reach)?;
         if let Some(owner) = owner.as_deref() {
-            if let Some(tail) = owner_block_tail(r, owner, reach)? {
+            if let Some(tail) = owner_block_tail(r, owner, reach) {
                 frame = Some(frame.map_or(tail, |frame| frame.min(tail)));
             }
         }
@@ -7077,7 +7075,7 @@ fn framed_members(
                 // The last member class closes the block; zero bytes before
                 // the owner's block tail belong to it.
                 if let Some(owner) = owner.as_deref() {
-                    if let Some(tail) = owner_block_tail(r, owner, reach)? {
+                    if let Some(tail) = owner_block_tail(r, owner, reach) {
                         if r.zeros(r.p, tail - r.p) {
                             r.p = tail;
                         }
@@ -7792,7 +7790,7 @@ pub(crate) fn framed_tail_from(
         }
         let mut frame = bend_frame(reader, frame_reach)?;
         if let Some(owner) = owner.as_deref() {
-            if let Some(tail) = owner_block_tail(reader, owner, frame_reach)? {
+            if let Some(tail) = owner_block_tail(reader, owner, frame_reach) {
                 frame = Some(frame.map_or(tail, |frame| frame.min(tail)));
             }
         }
@@ -8019,25 +8017,25 @@ pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Re
 /// The first position within `reach` where the block tail of an `owner`
 /// feature stands: zero bytes (or u32 `1` and twelve or four zero bytes) before its
 /// tail record.
-fn owner_block_tail(r: &Reader<'_>, owner: &str, reach: usize) -> Res<Option<usize>> {
+fn owner_block_tail(r: &Reader<'_>, owner: &str, reach: usize) -> Option<usize> {
     for q in r.p..(r.p + reach).min(r.len()) {
         for z in BLOCK_TAIL_ZEROS {
-            if r.zeros(q, z) && tailat(r, q + z + fixed(owner))?.is_some() {
-                return Ok(Some(q));
+            if r.zeros(q, z) && tailat(r, q + z + fixed(owner)).is_some() {
+                return Some(q);
             }
         }
         if r.eq(q, &[1, 0, 0, 0])
             && (r.zeros(q + 4, 12) || word_lead_at(r, q + 4))
-            && tailat(r, q + 16 + fixed(owner))?.is_some()
+            && tailat(r, q + 16 + fixed(owner)).is_some()
         {
-            return Ok(Some(q));
+            return Some(q);
         }
-        if r.eq(q, &[1, 0, 0, 0]) && r.zeros(q + 4, 4) && tailat(r, q + 8 + fixed(owner))?.is_some()
+        if r.eq(q, &[1, 0, 0, 0]) && r.zeros(q + 4, 4) && tailat(r, q + 8 + fixed(owner)).is_some()
         {
-            return Ok(Some(q));
+            return Some(q);
         }
     }
-    Ok(None)
+    None
 }
 
 /// The offset of a compressed body's zlib header from its first byte.
@@ -8484,11 +8482,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
     }
     if handled && combine_end(r) {
         // The tools hold the handle blocks; the closing word follows them.
-        return Ok(V::map([
-            ("n", n),
-            ("word", V::from(word)),
-            ("tools", V::from(nt)),
-        ]));
+        return Ok(V::map([("n", n), ("word", word), ("tools", V::from(nt))]));
     }
     combine_tool_head(r)?;
     if r.zeros(r.p, COMBINE_BARE_ZEROS) {
@@ -8516,11 +8510,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
     if !combine_end(r) {
         return Err(bad("combine end"));
     }
-    Ok(V::map([
-        ("n", n),
-        ("word", V::from(word)),
-        ("tools", V::from(nt)),
-    ]))
+    Ok(V::map([("n", n), ("word", word), ("tools", V::from(nt))]))
 }
 
 const COMBINE_HANDLE_REACH: usize = 80;

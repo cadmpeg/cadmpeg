@@ -2,7 +2,8 @@
 
 use super::{
     bad, bbox_bodies, body_selector_len, contour_group_at, inplace_pmark_at, isclass, list, objat,
-    ptrs, short_or_long_ref, zrun_object, zrun_to, Reader, Res, BODY_SELECTOR_IDS, SPLIT_ITEMS, V,
+    object_after_zeros, ptrs, short_or_long_ref, zrun_object, zrun_to, Reader, Res,
+    BODY_SELECTOR_IDS, SPLIT_ITEMS, V,
 };
 use crate::framed_string::MARKER as STRING_MARKER;
 
@@ -69,12 +70,10 @@ fn more_reference_end(r: &Reader<'_>) -> Option<usize> {
 
 /// Whether the short form of a bounding box ends at `at`: the next object,
 /// or a `CString` and up to six zero bytes before it.
-fn bbox_short_end(r: &Reader<'_>, at: usize) -> Res<bool> {
-    if objat(r, at) {
-        return Ok(true);
-    }
-    Ok(r.cstring_end(at)
-        .is_some_and(|end| (0..=BBOX_SHORT_ZEROS).any(|z| r.zeros(end, z) && objat(r, end + z))))
+fn bbox_short_end(r: &Reader<'_>, at: usize) -> bool {
+    objat(r, at)
+        || r.cstring_end(at)
+            .is_some_and(|end| object_after_zeros(r, end, BBOX_SHORT_ZEROS).is_some())
 }
 
 const BBOX2_HEAD: u32 = 3;
@@ -144,7 +143,7 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
             ("id", V::from(bid)),
             ("more", V::Bool(true)),
         ]));
-    } else if r.eq(r.p, &BBOX_MORE_WORDS) && bbox_short_end(r, r.p + BBOX_MORE_WORDS.len())? {
+    } else if r.eq(r.p, &BBOX_MORE_WORDS) && bbox_short_end(r, r.p + BBOX_MORE_WORDS.len()) {
         r.skip(BBOX_MORE_WORDS.len());
         let name = if r.eq(r.p, &STRING_MARKER) {
             V::Str(r.cstring()?)
@@ -253,7 +252,7 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         if l == 8
             && vals.iter().all(|&x| x <= 1)
             && (zrun_to(r, r.p + 8, "suObList")? >= 40
-                || (r.zeros(r.p + 8, 6) && zrun_object(r, r.p + 18)? >= 40))
+                || (r.zeros(r.p + 8, 6) && zrun_object(r, r.p + 18) >= 40))
         {
             r.skip(8);
             tail_last = vals.last().copied();

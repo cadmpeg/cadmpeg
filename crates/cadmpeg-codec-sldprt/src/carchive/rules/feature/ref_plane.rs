@@ -407,7 +407,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
         if geo_end_found(r, r.p, r.p + 700) {
             geo_frame(r, 700)?;
         } else {
-            oldgeo(r)?;
+            oldgeo(r);
         }
     }
     Ok(V::map([

@@ -2123,6 +2123,7 @@ mod tests {
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
                 "feature.bounding-box-body-list-native",
+                "feature.bend-table-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.scale-bodies-unread",
                 "feature.scale-bodies-assumed",

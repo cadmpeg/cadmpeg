@@ -43,8 +43,6 @@ pub(crate) fn stating<T>(
     scalars
 }
 
-/// The start of a counted UTF-16 string.
-
 pub(crate) fn named_scalars(
     payload: &[u8],
     parent: &str,

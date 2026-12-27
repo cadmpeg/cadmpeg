@@ -27,7 +27,7 @@ fn block_tail() -> Vec<u8> {
 fn a_block_tail_stands_behind_a_long_string() {
     let string = long_string(b'k');
     let bytes = [string.clone(), block_tail()].concat();
-    let end = read_with(&bytes, None, |reader| tailat(reader, 0).expect("in bounds"));
+    let end = read_with(&bytes, None, |reader| tailat(reader, 0));
     assert_eq!(end, Some(string.len()));
 }
 

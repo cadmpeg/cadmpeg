@@ -195,8 +195,6 @@ fn compact_mirror_plane(reader: &mut Reader<'_>) -> Res<V> {
 
 const BLOCK_DEFINITION_ZEROS: [usize; 2] = [6, 8];
 
-/// The marker that starts an MFC `CString`.
-
 const SETTINGS_BLOCK: usize = 76;
 
 const SETTINGS_BLOCK_LEAD: usize = 2;
@@ -7609,16 +7607,16 @@ const OWNER_BLOCK_FIXED: usize = 35;
 
 /// Whether an owner feature's block head stands at `at`: u32 `1` and four zero bytes, or zero
 /// bytes, and then the block's fixed bytes and its tail record.
-fn owner_head_at(r: &Reader<'_>, at: usize) -> Res<bool> {
+fn owner_head_at(r: &Reader<'_>, at: usize) -> bool {
     if r.eq(at, &[1, 0, 0, 0]) && r.zeros(at + 4, 4) {
-        return Ok(true);
+        return true;
     }
     for z in OWNER_HEAD_ZEROS {
-        if r.zeros(at, z) && super::feature::tailat(r, at + z + OWNER_BLOCK_FIXED)?.is_some() {
-            return Ok(true);
+        if r.zeros(at, z) && super::feature::tailat(r, at + z + OWNER_BLOCK_FIXED).is_some() {
+            return true;
         }
     }
-    Ok(false)
+    false
 }
 
 const COMP_PROFILE_ID_LEAD: usize = 12;
@@ -7840,7 +7838,7 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
         && r.zeros(r.p + COMP_PROFILE_ID_TAIL, COMP_PROFILE_ID_LEAD)
         && (super::feature::word_lead_at(r, r.p + COMP_PROFILE_ID_TAIL + COMP_PROFILE_ID_LEAD)
             || super::feature::objat(r, r.p + COMP_PROFILE_ID_TAIL + COMP_PROFILE_ID_LEAD)
-            || owner_head_at(r, r.p + COMP_PROFILE_ID_TAIL + COMP_PROFILE_ID_LEAD)?)
+            || owner_head_at(r, r.p + COMP_PROFILE_ID_TAIL + COMP_PROFILE_ID_LEAD))
     {
         // Twelve zero bytes, i32 `-1`, an identifier, a u32, u32 `0`, a u32 and twelve zero bytes
         // before the owner's block tail or the next object.
