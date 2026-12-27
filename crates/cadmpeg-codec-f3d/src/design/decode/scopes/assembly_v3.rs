@@ -28,11 +28,12 @@ use cadmpeg_f3d_native::records::feature::assembly::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::{
-    assemble_short_closing_previous_history_offset, assemble_short_closing_slot, sole,
+    assemble_short_closing_previous_history_offset, assemble_short_closing_slot,
     OptionalTailReference,
 };
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(crate) const TYPE_GUID: &str = "8DFDD543-F823-43AA-BDAF-C638E023F0A0";
 const ASSEMBLE_NAME_UNITS: usize = 8;
@@ -825,9 +826,7 @@ fn alignment_layout_with_layout(
         at = at.checked_add(stride)?.checked_add(layout.frame_zeros)?;
         if frame.transform_offset == start.checked_add(u64_from_index(at))? {
             at = at.checked_add(1)?;
-            if frame.transform
-                != cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
-            {
+            if frame.transform != SketchPlacementMatrix::IDENTITY {
                 return None;
             }
         } else if frame.transform_offset == start.checked_add(u64_from_index(at + 1))? {

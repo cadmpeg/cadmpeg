@@ -11,7 +11,7 @@ use crate::layout::edge_flange_reference_side_wide as wide_side;
 use crate::layout::edge_flange_two_offset_wrapper as wrapper_layout;
 use crate::layout::edge_flange_v7_prefix as v7_prefix;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::records::feature::scope::{

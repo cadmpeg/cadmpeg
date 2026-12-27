@@ -7,7 +7,7 @@ use crate::layout::edge_flange_reference_groups_wide as groups;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::hem_common_controls as controls;
 use crate::layout::hem_operation_tail as tail;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -17,6 +17,7 @@ use cadmpeg_f3d_native::records::feature::sheet_metal::{
     DesignHemForm, DesignHemFrame, DesignHemOperation, DesignHemParameterOwners,
     SheetMetalHemBendPosition,
 };
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_ir::scalar::PositiveReal;
 

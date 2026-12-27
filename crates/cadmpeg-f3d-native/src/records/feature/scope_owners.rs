@@ -40,7 +40,7 @@ impl DesignParameterScope {
         I: IntoIterator<Item = &'a DesignParameterOwner>,
     {
         self.owners_among(owners)
-            .filter(|owner| self.names_owner(owner))
+            .filter(move |owner| self.names_owner(owner))
     }
 
     /// The owners of this scope in local order, when their ordinals count from

@@ -2,7 +2,7 @@ use super::parameter_scope::ParameterScopeSources;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::sheet_metal_rule_record::{self, RuleValues};
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;

@@ -67,5 +67,5 @@ fn a_set_list_that_no_layout_reads_is_one_loss() {
 
 #[test]
 fn a_scope_with_a_fixed_distance_states_no_unread_list() {
-    assert_eq!(losses(1, true), []);
+    assert!(losses(1, true).is_empty());
 }
