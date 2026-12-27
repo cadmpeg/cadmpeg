@@ -2087,6 +2087,8 @@ fn merge_virtual_component_bodies(
             Ok(mut brep) => {
                 brep.qualify_ids(ctx, &section.site_key())?;
                 bind_opaque_geometry(&mut brep, &section.native_id());
+                // The PMI of this document cannot name a sequence number of another one.
+                brep.sequences = crate::brep::site::Sequences::default();
                 merge_brep(decoded, brep)?;
             }
             Err(limit @ CodecError::ResourceLimit(_)) => return Err(limit),
@@ -2103,8 +2105,9 @@ fn copy_body_ids(bodies: &[cadmpeg_ir::topology::Body]) -> Vec<cadmpeg_ir::ids::
 fn merge_brep(target: &mut Brep, source: Brep) -> Result<(), CodecError> {
     macro_rules! append {
         ($($list:ident)*) => {{
-            let Brep { annotations, stats, $($list),* } = source;
+            let Brep { annotations, stats, sequences, $($list),* } = source;
             target.annotations.append(annotations).map_err(CodecError::from)?;
+            target.sequences.merge(sequences);
             $(target.$list.extend($list);)*
             stats
         }};
@@ -2125,8 +2128,7 @@ fn merge_brep(target: &mut Brep, source: Brep) -> Result<(), CodecError> {
         bodies regions shells faces loops coedges edges vertices points surfaces
         procedural_surfaces curves procedural_curves pcurves tessellations attributes unknowns
         face_colors face_atoms native_face_identities face_keys native_body_identities
-        body_linear_precisions face_bridge_sequences edge_use_sequences vertex_use_sequences
-        body_modifiers losses given_up
+        body_linear_precisions body_modifiers losses given_up
     );
     let (mut capped, grouped, from) = add!(
         stats,
@@ -2618,9 +2620,7 @@ impl Topology {
                     edges: &brep.edges,
                     vertices: &brep.vertices,
                 },
-                &std::mem::take(&mut brep.face_bridge_sequences),
-                &std::mem::take(&mut brep.edge_use_sequences),
-                &std::mem::take(&mut brep.vertex_use_sequences),
+                &std::mem::take(&mut brep.sequences),
             ),
             face_identities,
             body_modifiers: std::mem::take(&mut brep.body_modifiers)

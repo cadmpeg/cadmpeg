@@ -1784,6 +1784,10 @@ to the emitted primary face, edge, or vertex with the corresponding identity.
 The sequence index is checked before any emitted-arena suffix index. A
 sequence with no emitted or unique primary target is unresolved and blocks
 arena fallback; a sequence shared by different primary targets is unresolved.
+Sequence and attribute numbers count within one stream. A sequence that the
+active partition lacks selects a record of another stream of the document whose
+bodies are merged, and it is unresolved when two such streams state it for
+different targets. A sequence of a virtual component document never applies.
 Only a suffix absent from the sequence index may use a unique body, edge, or
 vertex identity suffix. Supporting geometry and boundary identities do not
 bind directly. A missing, non-decimal, duplicate, or non-primary identity

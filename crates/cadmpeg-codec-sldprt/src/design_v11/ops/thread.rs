@@ -20,6 +20,7 @@ use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
 use crate::resolved_features::helix::{axial_sweep, pole_lines};
+use crate::sole::unanimous;
 use crate::stored::NATIVE_TO_IR;
 
 const DIAMETER: &str = "D6";
@@ -114,7 +115,7 @@ fn solid_hand(reader: &Reader<'_>, walked: &WalkedThread) -> Option<Hand> {
         ),
         Vector3::new(along[0], along[1], along[2]),
     );
-    Hand::unanimous(
+    unanimous(
         reader
             .context
             .nurbs_of(source)
@@ -125,7 +126,7 @@ fn solid_hand(reader: &Reader<'_>, walked: &WalkedThread) -> Option<Hand> {
 fn surface_hand(surface: &NurbsSurface, axis: (Point3, Vector3)) -> Option<Hand> {
     let hand = |along_v| {
         let lines = pole_lines(surface, along_v)?;
-        Hand::unanimous(lines.iter().filter_map(|line| helix_hand(line, axis)))
+        unanimous(lines.iter().filter_map(|line| helix_hand(line, axis)))
     };
     match (hand(true), hand(false)) {
         (Some(hand), None) | (None, Some(hand)) => Some(hand),

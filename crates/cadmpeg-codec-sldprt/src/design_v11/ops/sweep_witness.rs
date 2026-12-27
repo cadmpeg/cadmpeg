@@ -17,9 +17,10 @@ use super::Reader;
 use crate::records;
 use crate::resolved_features::helix::{axial_sweep, pole_lines};
 
-/// In millimetres and in radians.
-const EPS_LINE_PAIR: f64 = 1.0e-4;
-const MIN_LINE_CHANGE: f64 = 1.0e-2;
+const EPS_PAIR_LENGTH_MM: f64 = 1.0e-4;
+const EPS_PAIR_ANGLE_RAD: f64 = 1.0e-4;
+const MIN_APART_LENGTH_MM: f64 = 1.0e-2;
+const MIN_APART_ANGLE_RAD: f64 = 1.0e-2;
 const MIN_LINE_RATIO: f64 = 1.0e-2;
 const EPS_LEAD_SHARE: f64 = 1.0e-2;
 const MIN_LINE_TURN: f64 = 0.1;
@@ -102,7 +103,10 @@ fn pair([first, second]: [&[Point3]; 2], (origin, axis): (Point3, UnitVector3)) 
             axis.perpendicular_part(to_vec),
         );
         let (near, far) = (from.norm(), to.norm());
-        if !near.is_finite() || !far.is_finite() || near <= EPS_LINE_PAIR || far <= EPS_LINE_PAIR {
+        if ![near, far]
+            .iter()
+            .all(|radius| radius.is_finite() && *radius > EPS_PAIR_LENGTH_MM)
+        {
             return None;
         }
         let angle = axis.as_raw().dot(from.cross(to)).atan2(from.dot(to));
@@ -110,19 +114,20 @@ fn pair([first, second]: [&[Point3]; 2], (origin, axis): (Point3, UnitVector3)) 
     };
     let mut relations = first.iter().zip(second).map(relation);
     let [at_near, at_far, at_angle, at_height] = relations.next()??;
-    let mut change = 0.0_f64;
+    let (mut moved, mut turned) = (0.0_f64, 0.0_f64);
     for next in relations {
         let [near, far, angle, height] = next?;
-        let turned = (angle - at_angle).abs();
-        change = change
+        let turn = (angle - at_angle).abs();
+        turned = turned.max(turn.min(std::f64::consts::TAU - turn));
+        moved = moved
             .max((far * at_near - at_far * near).abs() / at_near.max(at_far))
-            .max(turned.min(std::f64::consts::TAU - turned))
             .max((height - at_height).abs());
     }
-    if change >= MIN_LINE_CHANGE {
+    if moved >= MIN_APART_LENGTH_MM || turned >= MIN_APART_ANGLE_RAD {
         return Some(Pair::Apart);
     }
-    (change <= EPS_LINE_PAIR).then_some(Pair::Together {
+    let kept = moved <= EPS_PAIR_LENGTH_MM && turned <= EPS_PAIR_ANGLE_RAD;
+    kept.then_some(Pair::Together {
         telling: (at_far / at_near - 1.0).abs() >= MIN_LINE_RATIO,
     })
 }

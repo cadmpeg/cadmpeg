@@ -30,7 +30,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationInstance, SketchInputEntity,
     SketchInputKind,
 };
-use crate::sole::{only_match, only_pair, sole, unanimous};
+use crate::sole::{only_match, only_pair, same_ends, sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -2356,9 +2356,9 @@ pub(super) fn profile_loci_by_marker(
                 };
                 let candidate_start = quantize(candidate_start.get(), QUANTUM);
                 let candidate_end = quantize(candidate_end.get(), QUANTUM);
-                if (candidate_start == start && candidate_end == end)
-                    || (candidate_start == end && candidate_end == start)
-                {
+                if same_ends([candidate_start, candidate_end], [start, end], |a, b| {
+                    a == b
+                }) {
                     if candidate.is_some() {
                         complete = false;
                         break;

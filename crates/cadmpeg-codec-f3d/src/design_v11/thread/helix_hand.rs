@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hand of a modeled Thread, read from the final helical faces.
 
+use cadmpeg_core::agreement::unanimous;
 use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::ProceduralSurface;
@@ -66,7 +67,7 @@ pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstructio
             && path.radius >= minor - pitch
             && path.radius <= major + pitch
     });
-    Hand::unanimous(matching.map(|path| path.hand))
+    unanimous(matching.map(|path| path.hand))
 }
 
 #[cfg(test)]

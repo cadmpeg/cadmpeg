@@ -206,16 +206,6 @@ pub enum Hand {
     Left,
 }
 
-impl Hand {
-    /// The hand that every one of `hands` states: the hand of a helix or a
-    /// thread that several of its curves or faces give.
-    pub fn unanimous(hands: impl IntoIterator<Item = Self>) -> Option<Self> {
-        let mut hands = hands.into_iter();
-        let first = hands.next()?;
-        hands.all(|hand| hand == first).then_some(first)
-    }
-}
-
 /// A profile: a selection, each pick one of its sources.
 pub type ProfileRef = OrderedSelection;
 

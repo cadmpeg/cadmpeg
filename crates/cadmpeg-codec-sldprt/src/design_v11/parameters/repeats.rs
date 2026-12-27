@@ -222,6 +222,10 @@ fn detached<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature
     })
 }
 
+/// The one sketch that states the same dimensions as `record`. The classes do not have to agree:
+/// an alias of a 3D sketch has the class of a planar one, and its numbers are still those of its
+/// base. `history::bind::repeats_sketch_record` compares them because it decides more, that the
+/// alias has the contours of its base.
 fn one_equal<'a>(
     record: &Feature,
     earlier: &[&'a Feature],

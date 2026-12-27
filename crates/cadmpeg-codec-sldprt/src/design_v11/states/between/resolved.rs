@@ -158,8 +158,7 @@ impl<'a> Records<'a> {
                 let &[one, other] = faces.as_slice() else {
                     return false;
                 };
-                first.contains(&one) && second.contains(&other)
-                    || first.contains(&other) && second.contains(&one)
+                same_ends([first, second], [&one, &other], <[&FaceId]>::contains)
             })
         };
         first

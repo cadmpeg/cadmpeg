@@ -51,7 +51,7 @@ use crate::records::{
     FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity, SketchInputKind,
     SketchRelationKind,
 };
-use crate::sole::{only_pair, sole, unanimous, unanimous_by};
+use crate::sole::{only_pair, same_ends, sole, unanimous, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
@@ -347,8 +347,7 @@ fn spatial_relation_point_line_entities(
                     SpatialSketchGeometryDefinition::Line { .. }
                 )
                 && matches!(entity.endpoint_refs.as_slice(), [first, second]
-                    if (first == start_id.as_str() && second == end_id.as_str())
-                        || (first == end_id.as_str() && second == start_id.as_str()))
+                    if same_ends([first, second], [&start_id, &end_id], |held, id| held == id.as_str()))
         })
         .map(SpatialSketchEntity::id);
     let (line_id, line) = if let Some(line_id) = existing_line_id {

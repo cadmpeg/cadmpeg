@@ -193,6 +193,18 @@ fn pattern_fixture(children: &[(&str, &str)]) -> Entity {
     pattern
 }
 
+fn sequences(
+    faces: &[(u32, u32)],
+    edges: &[(u32, u32)],
+    vertices: &[(u32, u32)],
+) -> crate::brep::site::Sequences {
+    let mut sequences = crate::brep::site::Sequences::default();
+    sequences.active.faces = faces.to_vec();
+    sequences.active.edges = edges.to_vec();
+    sequences.active.vertices = vertices.to_vec();
+    sequences
+}
+
 fn face_topology(suffixes: &[u64]) -> TopologyIdentityIndex {
     let mut topology = TopologyIdentityIndex::default();
     for suffix in suffixes {
@@ -430,9 +442,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(222, 22)],
-        &[(333, 33)],
-        &[(444, 44)],
+        &sequences(&[(222, 22)], &[(333, 33)], &[(444, 44)]),
     );
 
     assert_eq!(
@@ -484,9 +494,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(222, 22)],
-        &[],
-        &[],
+        &sequences(&[(222, 22)], &[], &[]),
     );
     assert_eq!(
         active_with_alternate.resolve("schema-g:222").cloned(),
@@ -508,9 +516,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[],
-        &[],
-        &[],
+        &sequences(&[], &[], &[]),
     );
     assert_eq!(
         index.resolve("schema-g:11").cloned(),
@@ -526,9 +532,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[],
-        &[(11, 33)],
-        &[],
+        &sequences(&[], &[(11, 33)], &[]),
     );
     assert_eq!(
         sequence_wins.resolve("schema-h:11").cloned(),
@@ -544,9 +548,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(11, 999)],
-        &[],
-        &[],
+        &sequences(&[(11, 999)], &[], &[]),
     );
     assert!(unresolved.resolve("schema-i:11").cloned().is_none());
 
@@ -563,9 +565,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(77, 22), (77, 23)],
-        &[],
-        &[],
+        &sequences(&[(77, 22), (77, 23)], &[], &[]),
     );
     assert!(conflicting.resolve("schema-j:77").cloned().is_none());
 
@@ -576,9 +576,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(88, 22)],
-        &[(88, 33)],
-        &[],
+        &sequences(&[(88, 22)], &[(88, 33)], &[]),
     );
     assert!(conflicting_families
         .resolve("schema-k:88")
@@ -588,7 +586,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
 
 #[test]
 fn position_compound_hole_targets_only_applied_cylinders() {
-    let compound = compound_hole_fixture(
+    let compound = compound_hole_fixture(&sequences(
         &[
             ("cylinder-a", "GdtCylinder"),
             ("cylinder-b", "GdtCylinder"),
@@ -604,7 +602,7 @@ fn position_compound_hole_targets_only_applied_cylinders() {
             "schema:103",
             "schema:104",
         ],
-    );
+    ));
     let features = vec![
         ("hole".into(), compound),
         (
@@ -629,11 +627,11 @@ fn position_compound_hole_targets_only_applied_cylinders() {
 
 #[test]
 fn position_compound_hole_keeps_distinct_identifiers_from_one_cylinder() {
-    let compound = compound_hole_fixture(
+    let compound = compound_hole_fixture(&sequences(
         &[("cylinder", "GdtCylinder"), ("cylinder", "GdtCylinder")],
         &[],
         &["schema:700", "schema:701", "schema:700"],
-    );
+    ));
     let mut cylinder = entity("GdtCylinder");
     cylinder.related.push(cad_reference_collection(&[
         "schema:700",
@@ -718,11 +716,11 @@ fn position_compound_hole_scales_with_identifier_work_and_keeps_target_order() {
 
 #[test]
 fn position_compound_hole_keeps_cylinder_targets_with_ambiguous_ownership() {
-    let compound = compound_hole_fixture(
+    let compound = compound_hole_fixture(&sequences(
         &[("cylinder", "GdtCylinder"), ("plane", "GdtPlane")],
         &[],
         &["schema:501"],
-    );
+    ));
     let features = vec![
         ("hole".into(), compound),
         ("cylinder".into(), cad_feature("GdtCylinder", "schema:501")),
@@ -927,11 +925,11 @@ fn position_compound_hole_uses_child_ids_and_preserves_unknown_aggregate_ids() {
 
 #[test]
 fn non_position_annotations_keep_generic_compound_hole_targets() {
-    let compound = compound_hole_fixture(
+    let compound = compound_hole_fixture(&sequences(
         &[("cylinder", "GdtCylinder"), ("floor", "GdtPlane")],
         &[("support", "GdtPlane")],
         &["schema:601", "schema:602", "schema:603"],
-    );
+    ));
     let features = vec![
         ("hole".into(), compound),
         ("cylinder".into(), cad_feature("GdtCylinder", "schema:601")),

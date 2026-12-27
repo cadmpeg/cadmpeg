@@ -1200,8 +1200,16 @@ fn a_rib_with_no_body_before_it_makes_the_body() {
             &[("moExtrusion_c", "Boss", 5), ("moRib_c", "Rib1", 9)],
         );
         let native = crate::test_support::native::sldprt_native(&ir);
-        let (timeline, _, _) = super::typed_timeline(&ir, &native);
-        let Operation::Rib(rib) = &timeline_feature(&timeline, "Rib1").definition.operation else {
+        let (timeline, _, typed) = super::typed_timeline(&ir, &native);
+        let feature = timeline_feature(&timeline, "Rib1");
+        let marks = typed.inferred.iter().filter(|(id, _)| *id == feature.id);
+        let assumed: &[&str] = if joins {
+            &[]
+        } else {
+            &["definition.operation.value.boolean"]
+        };
+        assert_eq!(marks.map(|(_, field)| *field).collect::<Vec<_>>(), assumed);
+        let Operation::Rib(rib) = &feature.definition.operation else {
             panic!("expected rib")
         };
         match &rib.boolean {

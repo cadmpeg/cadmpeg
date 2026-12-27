@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one value that a set of candidates gives.
 
+pub(crate) use cadmpeg_core::agreement::{unanimous, unanimous_by};
+
 pub(crate) fn sole<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
     let mut items = items.into_iter();
     let first = items.next()?;
@@ -10,19 +12,6 @@ pub(crate) fn sole<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
 /// The one item of `items` that `holds` accepts.
 pub(crate) fn sole_in<T>(items: &[T], holds: impl Fn(&T) -> bool) -> Option<&T> {
     sole(items.iter().filter(|item| holds(item)))
-}
-
-pub(crate) fn unanimous<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Option<T> {
-    unanimous_by(items, T::eq)
-}
-
-pub(crate) fn unanimous_by<T>(
-    items: impl IntoIterator<Item = T>,
-    same: impl Fn(&T, &T) -> bool,
-) -> Option<T> {
-    let mut items = items.into_iter();
-    let first = items.next()?;
-    items.all(|item| same(&item, &first)).then_some(first)
 }
 
 pub(crate) fn only_match<K: Copy + PartialEq, A: Copy, B: Copy>(
