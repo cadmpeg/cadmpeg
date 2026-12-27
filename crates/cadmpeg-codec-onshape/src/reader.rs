@@ -176,7 +176,10 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    if !model.ir.native.is_empty() {
+    if !model.ir.native.is_empty()
+        || model.ir.design != cadmpeg_ir::Design::default()
+        || model.ir.process != cadmpeg_ir::Process::default()
+    {
         return;
     }
     let mut counts: std::collections::HashMap<String, usize> = rows

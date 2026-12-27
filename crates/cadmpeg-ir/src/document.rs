@@ -2889,8 +2889,8 @@ struct CadIrReadWire {
 }
 
 impl CadIr {
-    /// Visits every typed identity reference in `geometry`, `model`, `design`
-    /// (including `design.names`), and `process` without serializing to JSON.
+    /// Visits every typed identity reference in `geometry` and `model` without
+    /// serializing to JSON.
     #[doc(hidden)]
     pub fn visit_identity_references(
         &self,
@@ -2903,8 +2903,7 @@ impl CadIr {
                 $(self.$home.$field.visit_identity_references(ctx, visitor)?;)*
             };
         }
-        every_arena_registry!(visit_arenas);
-        self.design.names.visit_identity_references(ctx, visitor)?;
+        arena_registry!(visit_arenas);
         Ok(())
     }
 
