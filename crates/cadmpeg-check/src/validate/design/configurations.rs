@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Configurations and arrangements (§5.1, §5.11), and the tolerance and
-//! decimals of design parameters (§5.12).
+//! Configurations and arrangements (§5.1, §5.11).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,11 +17,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ops::body::TransformStep;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
+use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::queries::design::DesignRecords;
@@ -100,11 +98,15 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
             },
             findings,
         );
-        check_active_arrangements(
+        check_scope_arrangements(
             index,
+            configuration
+                .active_arrangements
+                .iter()
+                .map(cadmpeg_ir::design::ids::ArrangementId::as_str),
+            Some(scope),
             id,
-            scope,
-            &configuration.active_arrangements,
+            &ACTIVE_ARRANGEMENT_RULES,
             findings,
         );
         let untargeted = configuration
@@ -160,9 +162,6 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
         check_arrangement(index, arrangement, findings);
     }
     check_arrangements_in_force(index, findings);
-    for parameter in &design.parameters {
-        check_parameter_tolerance(parameter, findings);
-    }
 }
 
 fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Vec<Finding>) {
@@ -204,7 +203,17 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
         }
         (None, _) => {}
     }
-    check_active_arrangements(index, id, id, &scope.active_arrangements, findings);
+    check_scope_arrangements(
+        index,
+        scope
+            .active_arrangements
+            .iter()
+            .map(cadmpeg_ir::design::ids::ArrangementId::as_str),
+        Some(id),
+        id,
+        &ACTIVE_ARRANGEMENT_RULES,
+        findings,
+    );
     for (occurrence, design) in &scope.occurrences {
         let key = occurrence.as_str();
         if !index.occurrences.contains_key(key) {
@@ -223,7 +232,18 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
         if let Some(configuration) = &design.configuration {
             check_configuration_ref(index, configuration, prototype, id, findings);
         }
-        check_arrangement_refs(index, &design.arrangements, prototype, id, findings);
+        let ids = design.arrangements.iter().filter_map(|a| match a {
+            ArrangementRef::Local(local) => Some(local.as_str()),
+            _ => None,
+        });
+        check_scope_arrangements(
+            index,
+            ids,
+            prototype,
+            id,
+            &OCCURRENCE_ARRANGEMENT_RULES,
+            findings,
+        );
         if !design.parameters.is_empty() && !prototype.is_some_and(|p| index.scopes.contains_key(p))
         {
             super::error(
@@ -300,82 +320,76 @@ pub(in crate::validate) fn check_configuration_ref(
     }
 }
 
-fn check_arrangement_refs(
-    index: &DesignRecords<'_>,
-    arrangements: &[ArrangementRef],
-    prototype: Option<&str>,
-    entity: &str,
-    findings: &mut Vec<Finding>,
-) {
-    let mut kinds: Vec<&ArrangementKind> = Vec::new();
-    for arrangement in arrangements {
-        let ArrangementRef::Local(local) = arrangement else {
-            continue;
-        };
-        match index.arrangements.get(local.as_str()) {
-            Some(record) if Some(record.scope.as_str()) == prototype => {
-                let Some(kind) = record.kind.as_ref() else {
-                    continue;
-                };
-                if kinds.contains(&kind) {
-                    super::error(
-                        findings,
-                        entity,
-                        cadmpeg_ir::rule!(
-                            "design.occurrence-names-two-arrangements-one-kind",
-                            "occurrence names two arrangements of one kind"
-                        ),
-                    );
-                }
-                kinds.push(kind);
-            }
-            _ => super::error(
-                findings,
-                entity,
-                cadmpeg_ir::rule!(
-                    "design.arrangement-reference-names-no-arrangement-prototype",
-                    "arrangement reference {} names no arrangement of the prototype's scope",
-                    local.as_str()
-                ),
-            ),
-        }
-    }
+struct ArrangementRules {
+    duplicate: &'static cadmpeg_ir::report::check::RuleName,
+    duplicate_message: &'static str,
+    missing: &'static cadmpeg_ir::report::check::RuleName,
+    missing_message: &'static str,
 }
 
-fn check_active_arrangements(
+use cadmpeg_ir::report::check::{Finding, RuleName};
+
+const OCC_ARR_DUP: RuleName =
+    cadmpeg_ir::rule_name!("design.occurrence-names-two-arrangements-one-kind");
+const OCC_ARR_MISS: RuleName =
+    cadmpeg_ir::rule_name!("design.arrangement-reference-names-no-arrangement-prototype");
+const ACT_ARR_DUP: RuleName =
+    cadmpeg_ir::rule_name!("design.active-arrangements-name-two-arrangements-one");
+const ACT_ARR_MISS: RuleName =
+    cadmpeg_ir::rule_name!("design.active-arrangement-no-arrangement-scope");
+
+const OCCURRENCE_ARRANGEMENT_RULES: ArrangementRules = ArrangementRules {
+    duplicate: &OCC_ARR_DUP,
+    duplicate_message: "occurrence names two arrangements of one kind",
+    missing: &OCC_ARR_MISS,
+    missing_message: "names no arrangement of the prototype's scope",
+};
+
+const ACTIVE_ARRANGEMENT_RULES: ArrangementRules = ArrangementRules {
+    duplicate: &ACT_ARR_DUP,
+    duplicate_message: "active arrangements name two arrangements of one kind",
+    missing: &ACT_ARR_MISS,
+    missing_message: "is no arrangement of the scope",
+};
+
+fn check_scope_arrangements<'a>(
     index: &DesignRecords<'_>,
+    ids: impl Iterator<Item = &'a str>,
+    scope: Option<&str>,
     entity: &str,
-    scope: &str,
-    active: &BTreeSet<cadmpeg_ir::design::ids::ArrangementId>,
+    rules: &ArrangementRules,
     findings: &mut Vec<Finding>,
 ) {
     let mut kinds: Vec<&ArrangementKind> = Vec::new();
-    for arrangement in active {
-        match index.arrangements.get(arrangement.as_str()) {
-            Some(record) if record.scope.as_str() == scope => {
+    for id in ids {
+        match index.arrangements.get(id) {
+            Some(record) if Some(record.scope.as_str()) == scope => {
                 let Some(kind) = record.kind.as_ref() else {
                     continue;
                 };
                 if kinds.contains(&kind) {
-                    super::error(
+                    crate::validate::record_finding(
                         findings,
-                        entity,
-                        cadmpeg_ir::rule!(
-                            "design.active-arrangements-name-two-arrangements-one",
-                            "active arrangements name two arrangements of one kind"
-                        ),
+                        cadmpeg_ir::report::check::Check::Design,
+                        cadmpeg_ir::report::Severity::Error,
+                        Some(entity),
+                        cadmpeg_ir::report::check::Ruled {
+                            rule: rules.duplicate,
+                            message: format_args!("{}", rules.duplicate_message),
+                        },
                     );
                 }
                 kinds.push(kind);
             }
-            _ => super::error(
+            _ => crate::validate::record_finding(
                 findings,
-                entity,
-                cadmpeg_ir::rule!(
-                    "design.active-arrangement-no-arrangement-scope",
-                    "active arrangement {} is no arrangement of the scope",
-                    arrangement.as_str()
-                ),
+                cadmpeg_ir::report::check::Check::Design,
+                cadmpeg_ir::report::Severity::Error,
+                Some(entity),
+                cadmpeg_ir::report::check::Ruled {
+                    rule: rules.missing,
+                    message: format_args!("arrangement {id} {}", rules.missing_message),
+                },
             ),
         }
     }
@@ -929,57 +943,6 @@ fn check_definition_override(
         | (Some(PartNumber::Text(_) | PartNumber::ConfigurationName) | None, _) => {}
     }
 }
-
-fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
-    let id = parameter.id.as_str();
-    let quantity = match parameter.kind {
-        Some(ValueKind::Quantity(quantity)) => Some(quantity),
-        Some(ValueKind::Integer | ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_))
-        | None => None,
-    };
-    let Some(tolerance) = &parameter.tolerance else {
-        return;
-    };
-    if quantity.is_none() {
-        super::error(
-            findings,
-            id,
-            cadmpeg_ir::rule!(
-                "design.parameter-states-tolerance-kind-no-quantity",
-                "parameter states a tolerance but its kind is no quantity"
-            ),
-        );
-    }
-    if let Tolerance::Fit { fit, mate, .. } = tolerance {
-        fits::check_mate_zone(id, fit, mate.as_ref(), findings);
-        if quantity != Some(Quantity::LENGTH) {
-            super::error(
-                findings,
-                id,
-                cadmpeg_ir::rule!(
-                    "design.parameter-states-fit-kind-no-length",
-                    "parameter states a fit but its kind is no length"
-                ),
-            );
-        }
-    }
-    if let Some(deviations) = tolerance.deviations() {
-        if !deviations.is_ordered() {
-            super::error(
-                findings,
-                id,
-                cadmpeg_ir::rule!(
-                    "design.parameter-lower-deviation-not-below-upper",
-                    "parameter's lower deviation {} is not below its upper deviation {}",
-                    deviations.lower.get(),
-                    deviations.upper.get()
-                ),
-            );
-        }
-    }
-}
-
-mod fits;
 
 #[cfg(test)]
 mod tests;

@@ -961,6 +961,36 @@ pub fn parameter_expression_matches<'a, R>(
     .is_ok()
 }
 
+/// Evaluates a measure-free neutral Boolean expression using `lookup` for
+/// direct parameter references. Returns `None` for source expressions,
+/// expressions holding a measure, or values that do not evaluate to a Boolean.
+#[must_use]
+pub fn boolean_expression_value(
+    expression: &crate::design::expr::Expression,
+    lookup: &mut dyn FnMut(&crate::design::ids::ParameterId) -> Option<Value>,
+) -> Option<bool> {
+    let crate::design::expr::Expression::Neutral(crate::design::expr::Neutral(root)) = expression
+    else {
+        return None;
+    };
+    if !root
+        .picked(|node| matches!(node, Node::Measure(_)).then_some(()))
+        .is_empty()
+    {
+        return None;
+    }
+    match evaluate(root, &mut |reference| match &reference.target {
+        crate::design::dimension::RefTarget::Parameter(target) if reference.through.is_none() => {
+            lookup(target)
+        }
+        crate::design::dimension::RefTarget::Parameter(_)
+        | crate::design::dimension::RefTarget::External { .. } => None,
+    }) {
+        Ok(Value::Boolean(value)) => Some(value),
+        _ => None,
+    }
+}
+
 /// A cache as an expression value of the declared kind, or `None` where the
 /// two do not agree.
 pub fn cache_value(kind: &ValueKind, cache: &ParameterValue) -> Option<Value> {

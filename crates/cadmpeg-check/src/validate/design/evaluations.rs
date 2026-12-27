@@ -341,66 +341,14 @@ pub(super) fn check_evaluations(
             }
             continue;
         };
-        match &content.base {
-            StateBase::Empty => {}
-            StateBase::Current(position) => {
-                let position = PositionKey::of(position);
-                if check_position(index, position, id, findings)
-                    && check_resulting_position(index, position, id, findings)
-                {
-                    if matches!(position, PositionKey::After(MemberKey::Container(_)))
-                        && !index.at_unstated_rollback(position)
-                    {
-                        super::error(
-                            findings,
-                            id,
-                            cadmpeg_ir::rule!("design.state-base-names-stated-rollback-position", "state base names {position}; a stated rollback position is spelled through its member"),
-                        );
-                    }
-                    let stated = index
-                        .scopes
-                        .get(scope)
-                        .is_none_or(|scope| scope.unstated.is_none());
-                    if stated && !current_positions(index, scope).contains(&position) {
-                        super::error(
-                            findings,
-                            id,
-                            cadmpeg_ir::rule!("design.state-base-names-position-no-current", "state base names {position}, which is the position of no current state of the evaluation's scope"),
-                        );
-                    }
-                }
-            }
-            StateBase::Evaluation(base) => match index.evaluations.get(base.as_str()) {
-                None if index.ir.fragment => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "design.fragment-does-not-hold-evaluation-base",
-                        "the fragment does not hold the evaluation's base {}",
-                        base.as_str()
-                    ),
-                ),
-                None => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "design.state-base-no-evaluation-design",
-                        "state base {} is no evaluation of the design",
-                        base.as_str()
-                    ),
-                ),
-                Some(base) if base.content.is_none() => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "design.state-base-evaluation-no-content",
-                        "state base {} is an evaluation with no content",
-                        base.id.as_str()
-                    ),
-                ),
-                Some(_) => {}
-            },
-        }
+        check_design_state_base(
+            index,
+            id,
+            Some(scope),
+            &content.base,
+            &DESIGN_STATE_BASE_RULES,
+            findings,
+        );
         if chains.is_own_ancestor(id) {
             super::error(
                 findings,
@@ -413,6 +361,130 @@ pub(super) fn check_evaluations(
         }
     }
     Ok(())
+}
+
+pub(in crate::validate) struct StateBaseRules {
+    pub(in crate::validate) check: cadmpeg_ir::report::check::Check,
+    pub(in crate::validate) owner: &'static str,
+    pub(in crate::validate) stated_rollback: &'static cadmpeg_ir::report::check::RuleName,
+    pub(in crate::validate) not_current: &'static cadmpeg_ir::report::check::RuleName,
+    pub(in crate::validate) fragment_missing: &'static cadmpeg_ir::report::check::RuleName,
+    pub(in crate::validate) missing_evaluation: &'static cadmpeg_ir::report::check::RuleName,
+    pub(in crate::validate) empty_evaluation: &'static cadmpeg_ir::report::check::RuleName,
+}
+
+const DESIGN_STATE_BASE_ROLLBACK: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("design.state-base-names-stated-rollback-position");
+const DESIGN_STATE_BASE_NOT_CURRENT: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("design.state-base-names-position-no-current");
+const DESIGN_STATE_BASE_FRAGMENT: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("design.fragment-does-not-hold-evaluation-base");
+const DESIGN_STATE_BASE_MISSING: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("design.state-base-no-evaluation-design");
+const DESIGN_STATE_BASE_EMPTY: cadmpeg_ir::report::check::RuleName =
+    cadmpeg_ir::rule_name!("design.state-base-evaluation-no-content");
+
+const DESIGN_STATE_BASE_RULES: StateBaseRules = StateBaseRules {
+    check: cadmpeg_ir::report::check::Check::Design,
+    owner: "evaluation",
+    stated_rollback: &DESIGN_STATE_BASE_ROLLBACK,
+    not_current: &DESIGN_STATE_BASE_NOT_CURRENT,
+    fragment_missing: &DESIGN_STATE_BASE_FRAGMENT,
+    missing_evaluation: &DESIGN_STATE_BASE_MISSING,
+    empty_evaluation: &DESIGN_STATE_BASE_EMPTY,
+};
+
+pub(in crate::validate) fn check_design_state_base(
+    index: &DesignRecords<'_>,
+    id: &str,
+    scope: Option<&str>,
+    base: &StateBase,
+    rules: &StateBaseRules,
+    findings: &mut Vec<Finding>,
+) {
+    let emit = |findings: &mut Vec<Finding>,
+                rule: &'static cadmpeg_ir::report::check::RuleName,
+                message| {
+        crate::validate::record_finding(
+            findings,
+            rules.check,
+            cadmpeg_ir::report::Severity::Error,
+            Some(id),
+            cadmpeg_ir::report::check::Ruled { rule, message },
+        );
+    };
+    match base {
+        StateBase::Empty => {}
+        StateBase::Current(position) => {
+            let position = PositionKey::of(position);
+            let valid = if rules.check == cadmpeg_ir::report::check::Check::Design {
+                check_position(index, position, id, findings)
+                    && check_resulting_position(index, position, id, findings)
+            } else {
+                crate::validate::process::as_process(findings, |findings| {
+                    check_position(index, position, id, findings)
+                        && check_resulting_position(index, position, id, findings)
+                })
+            };
+            if !valid {
+                return;
+            }
+            if matches!(position, PositionKey::After(MemberKey::Container(_)))
+                && !index.at_unstated_rollback(position)
+            {
+                emit(
+                    findings,
+                    rules.stated_rollback,
+                    format_args!(
+                        "state base names {position}; a stated rollback position is spelled through its member"
+                    ),
+                );
+            }
+            let Some(scope) = scope else { return };
+            let stated = index
+                .scopes
+                .get(scope)
+                .is_none_or(|scope| scope.unstated.is_none());
+            if stated && !current_positions(index, scope).contains(&position) {
+                emit(
+                    findings,
+                    rules.not_current,
+                    format_args!(
+                        "state base names {position}, which is the position of no current state of the {}'s scope",
+                        rules.owner
+                    ),
+                );
+            }
+        }
+        StateBase::Evaluation(base) => match index.evaluations.get(base.as_str()) {
+            None if index.ir.fragment => emit(
+                findings,
+                rules.fragment_missing,
+                format_args!(
+                    "the fragment does not hold the {}'s base {}",
+                    rules.owner,
+                    base.as_str()
+                ),
+            ),
+            None => emit(
+                findings,
+                rules.missing_evaluation,
+                format_args!(
+                    "state base {} is no evaluation of the design",
+                    base.as_str()
+                ),
+            ),
+            Some(base) if base.content.is_none() => emit(
+                findings,
+                rules.empty_evaluation,
+                format_args!(
+                    "state base {} is an evaluation with no content",
+                    base.id.as_str()
+                ),
+            ),
+            Some(_) => {}
+        },
+    }
 }
 
 /// `CadIr::is_stateless(f, c)` (§5.4, D34, D35), decided where the document

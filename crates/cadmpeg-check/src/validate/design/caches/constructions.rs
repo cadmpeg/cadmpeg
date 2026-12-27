@@ -413,6 +413,12 @@ impl Reader<'_, '_> {
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
                         Locus::Round(point(cylinder.origin()), unit(*cylinder.frame().axis()))
                     }
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+                        Locus::Round(point(cone.origin()), unit(*cone.frame().axis()))
+                    }
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+                        Locus::Round(point(torus.center()), unit(*torus.frame().axis()))
+                    }
                     _ => return None,
                 };
                 let body = topology.face_body(id.as_str()).map(|body| body.id.as_str());
@@ -504,14 +510,36 @@ impl Reader<'_, '_> {
                 if input.value.is_some() {
                     return None;
                 }
-                let [Locus::Point(first), Locus::Point(second)] = self.references(input)?[..]
-                else {
-                    return None;
-                };
-                let Locus::Point(at) = subject else {
-                    return None;
-                };
-                length((at - (first + second).scale(0.5)).norm())
+                match (&self.references(input)?[..], subject) {
+                    ([Locus::Point(first), Locus::Point(second)], Locus::Point(at)) => {
+                        length((at - (*first + *second).scale(0.5)).norm())
+                    }
+                    (
+                        [Locus::Plane(first, first_normal), Locus::Plane(second, second_normal)],
+                        Locus::Plane(origin, normal),
+                    ) => {
+                        let angular = self.index.ir.tolerances.angular.get();
+                        if skew(*first_normal, *second_normal) > angular {
+                            return None;
+                        }
+                        let same_side = if first_normal.dot(*second_normal) >= 0.0 {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        let first_distance = to_plane(origin, *first, *first_normal);
+                        let second_distance = to_plane(origin, *second, *second_normal);
+                        Some(vec![
+                            (skew(normal, *first_normal), Measure::Angle),
+                            (skew(normal, *second_normal), Measure::Angle),
+                            (
+                                (first_distance + same_side * second_distance).abs() * 0.5,
+                                Measure::Length,
+                            ),
+                        ])
+                    }
+                    _ => None,
+                }
             }
             Relation::Coordinates => self.coordinates(subject, input),
             Relation::Center => {

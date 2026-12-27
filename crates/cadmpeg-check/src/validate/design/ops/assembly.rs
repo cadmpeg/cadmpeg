@@ -126,7 +126,7 @@ pub(super) fn check_place(
         let picks_into = constraint
             .connectors
             .iter()
-            .any(|connector| cadmpeg_ir::string_values::strings_in(connector).contains(occurrence));
+            .any(|connector| connector_picks_occurrence(connector, occurrence));
         if !picks_into {
             error(
                 findings,
@@ -137,6 +137,73 @@ pub(super) fn check_place(
                 ),
             );
         }
+    }
+}
+
+fn path_names_occurrence(
+    path: &cadmpeg_ir::design::selection::OccurrencePath,
+    occurrence: &str,
+) -> bool {
+    path.0.iter().any(|step| {
+        step.occurrence
+            .occurrence_id()
+            .is_some_and(|id| id.as_str() == occurrence)
+    })
+}
+
+fn selection_picks_occurrence<O: cadmpeg_ir::design::selection::MemberOrder>(
+    selection: &cadmpeg_ir::design::selection::Selection<O>,
+    occurrence: &str,
+) -> bool {
+    let check_pick = |pick: &Picked| match &pick.context {
+        Some(PickContext::Occurrence(path)) => path_names_occurrence(path, occurrence),
+        Some(PickContext::InContext { own, target, .. }) => {
+            own.as_ref()
+                .is_some_and(|path| path_names_occurrence(path, occurrence))
+                || target
+                    .as_ref()
+                    .is_some_and(|path| path_names_occurrence(path, occurrence))
+        }
+        Some(PickContext::Definition(_)) | None => false,
+    };
+    match &selection.picks {
+        Picks::Named(members) => members.as_slice().iter().any(check_pick),
+        Picks::Rule { terms, .. } => terms.iter().any(|term| {
+            matches!(
+                term.rule,
+                cadmpeg_ir::design::selection::SelectionRule::Explicit
+            ) && term.seeds.as_slice().iter().any(check_pick)
+        }),
+        Picks::Unread => false,
+    }
+}
+
+fn construction_picks_occurrence(
+    view: cadmpeg_ir::design::construction::ConstructionView<'_>,
+    occurrence: &str,
+) -> bool {
+    use cadmpeg_ir::design::construction::InputReference;
+    view.inputs().iter().any(|input| match &input.reference {
+        Some(InputReference::Picks(selection)) => selection_picks_occurrence(selection, occurrence),
+        Some(InputReference::Built(built)) => {
+            construction_picks_occurrence(built.view(), occurrence)
+        }
+        None => false,
+    })
+}
+
+fn connector_picks_occurrence(
+    connector: &cadmpeg_ir::design::ops::shared::JointConnector,
+    occurrence: &str,
+) -> bool {
+    use cadmpeg_ir::design::ops::shared::JointConnector;
+    match connector {
+        JointConnector::Frame(c) => construction_picks_occurrence(c.view(), occurrence),
+        JointConnector::Plane(c) => construction_picks_occurrence(c.view(), occurrence),
+        JointConnector::Axis(c) => construction_picks_occurrence(c.view(), occurrence),
+        JointConnector::Direction(c) => construction_picks_occurrence(c.view(), occurrence),
+        JointConnector::Point(c) => construction_picks_occurrence(c.view(), occurrence),
+        JointConnector::Entity(selection) => selection_picks_occurrence(selection, occurrence),
     }
 }
 

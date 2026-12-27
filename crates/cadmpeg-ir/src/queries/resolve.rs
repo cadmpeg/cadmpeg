@@ -366,10 +366,44 @@ impl CadIr {
             Some(Dimension::Parameter(parameter)) => (parameter, false),
             Some(Dimension::Negated(parameter)) => (parameter, true),
         };
-        Ok(match self.parameter_cache(parameter, configuration)? {
-            Some(ParameterValue::Boolean(value)) => *value != negated,
-            _ => false,
-        })
+        if let Some(ParameterValue::Boolean(value)) =
+            self.parameter_cache(parameter, configuration)?
+        {
+            return Ok(value != negated);
+        }
+        let expression = match chain
+            .iter()
+            .find_map(|level| level.overrides.parameters.get(parameter))
+        {
+            Some(stated) => stated.expression.as_ref(),
+            None => self
+                .design
+                .parameters
+                .iter()
+                .find(|candidate| &candidate.id == parameter)
+                .and_then(|record| match &record.definition {
+                    crate::design::parameter::ParameterDefinition::Expression(expression) => {
+                        Some(expression)
+                    }
+                    _ => None,
+                }),
+        };
+        let Some(expression) = expression else {
+            return Ok(false);
+        };
+        let resolved =
+            crate::design::expr_eval::boolean_expression_value(expression, &mut |target| {
+                let kind = self
+                    .design
+                    .parameters
+                    .iter()
+                    .find(|candidate| &candidate.id == target)?
+                    .kind
+                    .as_ref()?;
+                let cache = self.parameter_cache(target, configuration).ok()??;
+                crate::design::expr_eval::cache_value(kind, &cache)
+            });
+        Ok(resolved.is_some_and(|value| value != negated))
     }
 
     /// The definition of a feature that applies in a configuration: the
@@ -408,8 +442,8 @@ impl CadIr {
     /// `configuration` (`None` in a scope with no configurations, §5.4): its
     /// `suppressed` resolves to true there, or the operation of the
     /// definition that applies there cannot change a state. A suppression
-    /// bound to a parameter that holds no Boolean cache there does not
-    /// resolve to true.
+    /// bound to a parameter reads its Boolean cache there, or evaluates an
+    /// uncached measure-free neutral Boolean expression.
     ///
     /// # Errors
     ///

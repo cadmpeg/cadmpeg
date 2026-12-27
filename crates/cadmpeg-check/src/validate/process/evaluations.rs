@@ -8,9 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use crate::validate::design::evaluations::{check_position, check_resulting_position};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ids::MachiningFeatureId;
@@ -18,7 +17,7 @@ use cadmpeg_ir::design::state_chain::ArenaChains;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::process::state::{ProcessBase, ProcessState, ProcessStateOf};
-use cadmpeg_ir::queries::design::{MemberKey, PositionKey};
+use cadmpeg_ir::queries::design::MemberKey;
 use cadmpeg_ir::queries::process::{setup_of_state, ProcessRecords};
 use cadmpeg_ir::report::check::Finding;
 
@@ -346,75 +345,36 @@ fn check_base(
             ),
             Some(_) => {}
         },
-        ProcessBase::Design(StateBase::Empty) => {}
-        ProcessBase::Design(StateBase::Evaluation(base)) => {
-            match records.design.evaluations.get(base.as_str()) {
-                None if ir.fragment => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "process.fragment-does-not-hold-process-state",
-                        "the fragment does not hold the process state's base {}",
-                        base.as_str()
-                    ),
-                ),
-                None => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "process.state-base-no-evaluation-design",
-                        "state base {} is no evaluation of the design",
-                        base.as_str()
-                    ),
-                ),
-                Some(base) if base.content.is_none() => super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!(
-                        "process.state-base-evaluation-no-content",
-                        "state base {} is an evaluation with no content",
-                        base.id.as_str()
-                    ),
-                ),
-                Some(_) => {}
-            }
-        }
-        ProcessBase::Design(StateBase::Current(position)) => {
-            let position = PositionKey::of(position);
-            let exists = super::as_process(findings, |findings| {
-                check_position(&records.design, position, id, findings)
-                    && check_resulting_position(&records.design, position, id, findings)
-            });
-            if !exists {
-                return;
-            }
-            if matches!(position, PositionKey::After(MemberKey::Container(_)))
-                && !records.design.at_unstated_rollback(position)
-            {
-                super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!("process.state-base-names-stated-rollback-position", 
-                        "state base names {position}; a stated rollback position is spelled through its member"
-                    ),
-                );
-            }
-            let Some(scope) = scope else { return };
-            let current = records.design.scopes.get(scope).is_some_and(|scope| {
-                scope
-                    .current
-                    .iter()
-                    .any(|current| PositionKey::of(&current.at) == position)
-            });
-            if !current {
-                super::error(
-                    findings,
-                    id,
-                    cadmpeg_ir::rule!("process.state-base-names-position-no-current", 
-                        "state base names {position}, which is the position of no current state of the setup's scope"
-                    ),
-                );
-            }
+        ProcessBase::Design(base) => {
+            use cadmpeg_ir::report::check::RuleName;
+            const ROLLBACK: RuleName =
+                cadmpeg_ir::rule_name!("process.state-base-names-stated-rollback-position");
+            const NOT_CURRENT: RuleName =
+                cadmpeg_ir::rule_name!("process.state-base-names-position-no-current");
+            const FRAGMENT: RuleName =
+                cadmpeg_ir::rule_name!("process.fragment-does-not-hold-process-state");
+            const MISSING: RuleName =
+                cadmpeg_ir::rule_name!("process.state-base-no-evaluation-design");
+            const EMPTY: RuleName =
+                cadmpeg_ir::rule_name!("process.state-base-evaluation-no-content");
+            const PROCESS_STATE_BASE_RULES: crate::validate::design::evaluations::StateBaseRules =
+                crate::validate::design::evaluations::StateBaseRules {
+                    check: cadmpeg_ir::report::check::Check::Process,
+                    owner: "setup",
+                    stated_rollback: &ROLLBACK,
+                    not_current: &NOT_CURRENT,
+                    fragment_missing: &FRAGMENT,
+                    missing_evaluation: &MISSING,
+                    empty_evaluation: &EMPTY,
+                };
+            crate::validate::design::evaluations::check_design_state_base(
+                &records.design,
+                id,
+                scope,
+                base,
+                &PROCESS_STATE_BASE_RULES,
+                findings,
+            );
         }
     }
 }

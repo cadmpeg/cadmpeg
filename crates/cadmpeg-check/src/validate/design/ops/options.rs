@@ -16,45 +16,76 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 
+fn check_profile_or_path<O: cadmpeg_ir::design::selection::MemberOrder>(
+    site: Site<'_, '_>,
+    field: &str,
+    selection: &cadmpeg_ir::design::selection::Selection<O>,
+    noun: &str,
+    empty_rule: &cadmpeg_ir::report::check::RuleName,
+    refused_rule: &cadmpeg_ir::report::check::RuleName,
+    allowed: impl Fn(Class) -> bool,
+    findings: &mut Vec<Finding>,
+) {
+    if picks::is_empty(selection) {
+        crate::validate::record_finding(
+            findings,
+            cadmpeg_ir::report::check::Check::Design,
+            cadmpeg_ir::report::Severity::Error,
+            Some(site.entity),
+            cadmpeg_ir::report::check::Ruled {
+                rule: empty_rule,
+                message: format_args!(
+                    "{field} holds no pick; a {noun} holds at least one or is Unread"
+                ),
+            },
+        );
+    }
+    if let Some(class) = picks::refused(selection, allowed) {
+        crate::validate::record_finding(
+            findings,
+            cadmpeg_ir::report::check::Check::Design,
+            cadmpeg_ir::report::Severity::Error,
+            Some(site.entity),
+            cadmpeg_ir::report::check::Ruled {
+                rule: refused_rule,
+                message: format_args!("{field} picks {class}, which no {noun} is made of"),
+            },
+        );
+    }
+}
+
 pub(super) fn check_profile(
     site: Site<'_, '_>,
     field: &str,
     profile: &ProfileRef,
     findings: &mut Vec<Finding>,
 ) {
-    if picks::is_empty(profile) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.holds-no-pick-profile-holds-least",
-                "{field} holds no pick; a profile holds at least one or is Unread"
-            ),
-        );
-    }
-    let allowed = |class: Class| {
-        matches!(
-            class,
-            Class::Sketch
-                | Class::SketchRegion
-                | Class::SketchEntity
-                | Class::SpatialSketchEntity
-                | Class::FeatureResult
-                | Class::Name(
-                    NameKind::Face | NameKind::Edge | NameKind::Curve | NameKind::Surface
-                )
-        )
-    };
-    if let Some(class) = picks::refused(profile, allowed) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.picks-no-profile-made",
-                "{field} picks {class}, which no profile is made of"
-            ),
-        );
-    }
+    const EMPTY: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("design.holds-no-pick-profile-holds-least");
+    const REFUSED: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("design.picks-no-profile-made");
+    check_profile_or_path(
+        site,
+        field,
+        profile,
+        "profile",
+        &EMPTY,
+        &REFUSED,
+        |class| {
+            matches!(
+                class,
+                Class::Sketch
+                    | Class::SketchRegion
+                    | Class::SketchEntity
+                    | Class::SpatialSketchEntity
+                    | Class::FeatureResult
+                    | Class::Name(
+                        NameKind::Face | NameKind::Edge | NameKind::Curve | NameKind::Surface
+                    )
+            )
+        },
+        findings,
+    );
 }
 
 pub(super) fn check_path(
@@ -63,36 +94,29 @@ pub(super) fn check_path(
     path: &PathRef,
     findings: &mut Vec<Finding>,
 ) {
-    if picks::is_empty(path) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.holds-no-pick-path-holds-least",
-                "{field} holds no pick; a path holds at least one or is Unread"
-            ),
-        );
-    }
-    let allowed = |class: Class| {
-        matches!(
-            class,
-            Class::Sketch
-                | Class::SketchEntity
-                | Class::SpatialSketchEntity
-                | Class::FeatureResult
-                | Class::Name(NameKind::Edge | NameKind::Curve)
-        )
-    };
-    if let Some(class) = picks::refused(path, allowed) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.picks-no-path-made",
-                "{field} picks {class}, which no path is made of"
-            ),
-        );
-    }
+    const EMPTY: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("design.holds-no-pick-path-holds-least");
+    const REFUSED: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("design.picks-no-path-made");
+    check_profile_or_path(
+        site,
+        field,
+        path,
+        "path",
+        &EMPTY,
+        &REFUSED,
+        |class| {
+            matches!(
+                class,
+                Class::Sketch
+                    | Class::SketchEntity
+                    | Class::SpatialSketchEntity
+                    | Class::FeatureResult
+                    | Class::Name(NameKind::Edge | NameKind::Curve)
+            )
+        },
+        findings,
+    );
 }
 
 #[derive(Clone, Copy)]

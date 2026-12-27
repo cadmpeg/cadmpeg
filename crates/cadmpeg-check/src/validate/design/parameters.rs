@@ -2,13 +2,10 @@
 //! A design parameter's value in a configuration (§5.11, §5.12, §5.13), and
 //! the references its expression reads.
 
-use super::expressions::measures;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, ParameterCaches, ParameterOverride, Stated,
 };
-use cadmpeg_ir::design::dimension::RefTarget;
-use cadmpeg_ir::design::expr::{Expression, Neutral};
-use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, Value};
+use cadmpeg_ir::design::expr_eval::{boolean_expression_value, cache_value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::queries::design::DesignRecords;
@@ -35,23 +32,10 @@ pub(super) fn boolean_in<'a>(
             | ParameterDefinition::Unset => return None,
         },
     };
-    let Expression::Neutral(Neutral(root)) = expression else {
-        return None;
-    };
-    if !measures(root).is_empty() {
-        return None;
-    }
-    let value = evaluate(root, &mut |reference| match &reference.target {
-        RefTarget::Parameter(target) if reference.through.is_none() => {
-            let kind = index.parameters.get(target.as_str())?.kind.as_ref()?;
-            cache_value(kind, cache_in(index, chain, target)?)
-        }
-        RefTarget::Parameter(_) | RefTarget::External { .. } => None,
-    });
-    match value {
-        Ok(Value::Boolean(value)) => Some(value),
-        _ => None,
-    }
+    boolean_expression_value(expression, &mut |target| {
+        let kind = index.parameters.get(target.as_str())?.kind.as_ref()?;
+        cache_value(kind, cache_in(index, chain, target)?)
+    })
 }
 
 pub(super) fn cache_in<'a>(

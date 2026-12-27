@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use serde::Serialize;
 use serde_json::Value as Json;
 
 use super::walk::{BoundDimension, Collect};
@@ -107,79 +106,42 @@ pub(super) fn sketch_constraint_bindings<'a>(
         .collect())
 }
 
+/// Resolves a `Dimension<T>` from its literal value or through `lookup` for a
+/// bound parameter.
+pub(super) fn resolve_dimension<'a, T: Bound + Clone>(
+    dimension: &Dimension<T>,
+    lookup: impl FnOnce(&cadmpeg_ir::design::ids::ParameterId) -> Option<&'a ParameterValue>,
+) -> Option<T> {
+    let (parameter, negated) = match dimension {
+        Dimension::Literal(value) => return Some(value.clone()),
+        Dimension::Parameter(parameter) => (parameter, false),
+        Dimension::Negated(parameter) => (parameter, true),
+    };
+    from_cache(lookup(parameter)?, negated)
+}
+
 fn other_bindings(index: &DesignRecords<'_>) -> Vec<String> {
     let ir = index.ir;
     let mut found = Vec::new();
-    let mut scratch = Vec::new();
     for annotation in &ir.model.pmi {
-        found.extend(
-            wire_if_bound(&mut scratch, annotation)
-                .map(|wire| bound_parameters(&wire))
-                .into_iter()
-                .flatten(),
-        );
+        if let cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension) = &annotation.definition {
+            if let Some(Dimension::Parameter(id) | Dimension::Negated(id)) = &dimension.nominal {
+                found.push(id.as_str().to_owned());
+            }
+        }
     }
     if !ir.process.is_empty() {
-        if let Some(process) = wire_if_bound(&mut scratch, &ir.process) {
-            found.extend(design_targets(&process));
-        }
-    }
-    found
-}
-
-fn wire_if_bound<T: Serialize>(scratch: &mut Vec<u8>, record: &T) -> Option<Json> {
-    scratch.clear();
-    cadmpeg_ir::hash::finite_json::write_json_value_bytes(scratch, record).ok()?;
-    let text = std::str::from_utf8(scratch).ok()?;
-    if !text.contains("\"parameter\"") && !text.contains("\"negated\"") {
-        return None;
-    }
-    cadmpeg_ir::native::replay::value(text).ok()
-}
-
-fn bound_parameters(wire: &Json) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut pending = vec![(wire, false)];
-    while let Some((node, in_target)) = pending.pop() {
-        match node {
-            Json::Array(items) => pending.extend(items.iter().map(|item| (item, false))),
-            Json::Object(object) => {
-                let binding = object.len() == 2
-                    && matches!(
-                        object.get("kind").and_then(Json::as_str),
-                        Some("parameter" | "negated")
-                    );
-                if let (true, false, Some(Json::String(id))) =
-                    (binding, in_target, object.get("value"))
-                {
-                    found.push(id.clone());
-                    continue;
-                }
-                pending.extend(object.iter().map(|(key, item)| (item, key == "target")));
-            }
-            Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
-        }
-    }
-    found
-}
-
-fn design_targets(wire: &Json) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut pending = vec![wire];
-    while let Some(node) = pending.pop() {
-        match node {
-            Json::Array(items) => pending.extend(items),
-            Json::Object(object) => {
-                if let Some(Json::Object(target)) = object.get("target") {
-                    if target.get("kind").and_then(Json::as_str) == Some("parameter") {
-                        if let Some(Json::String(id)) = target.get("value") {
-                            found.push(id.clone());
-                        }
+        let process = cadmpeg_ir::queries::process::ProcessRecords::new(ir);
+        for walked in crate::validate::process::walk::walk_records(&process) {
+            for (_, reference) in walked.found.references {
+                if let cadmpeg_ir::design::dimension::ParamRef::Design(reference) = reference {
+                    if let cadmpeg_ir::design::dimension::RefTarget::Parameter(id) =
+                        reference.target
+                    {
+                        found.push(id.as_str().to_owned());
                     }
                 }
-                pending.extend(object.values());
             }
-            Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
         }
     }
     found
@@ -208,7 +170,7 @@ fn admits<T: Bound>(value: &ParameterValue, negated: bool) -> bool {
 /// The value of a dimension of type `T` that binds a parameter whose cache is
 /// `value`, with the opposite sign or the complement where `negated` (§5.14).
 /// `None` where `T` does not admit it.
-pub(super) fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Option<T> {
+fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Option<T> {
     let wire = match (value, negated) {
         (ParameterValue::Number(number), false) => Json::from(number.get()),
         (ParameterValue::Number(number), true) => Json::from(-number.get()),

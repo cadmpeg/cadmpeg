@@ -289,8 +289,16 @@ fn a_midway_plane_lies_between_its_reference_planes() {
     let mid = 0.5 * (z_low + z_high);
     let picks: Vec<Picked> = z_faces
         .into_iter()
-        .map(|(_, face_id)| {
-            let mut pick = Picked::new(PickTarget::Native { within: None });
+        .enumerate()
+        .map(|(idx, (_, face_id))| {
+            let within = if idx == 0 {
+                cadmpeg_ir::test_support::design::feature("extrude")
+            } else {
+                cadmpeg_ir::test_support::design::feature("fillet")
+            };
+            let mut pick = Picked::new(PickTarget::Native {
+                within: Some(within),
+            });
             pick.resolved = Some(vec![EntityRef::Face(face_id)]);
             pick
         })

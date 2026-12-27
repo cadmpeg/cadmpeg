@@ -37,6 +37,7 @@ mod presentation;
 pub(crate) mod process;
 mod products;
 mod referential_integrity;
+mod tolerances;
 mod topology;
 
 use annotations_native::{check_annotations, check_native_links};
@@ -72,6 +73,28 @@ fn message_names(message: &str, id: &str) -> bool {
                 .all(|next| ")]},;:.'\"`".contains(next))
                 || after.starts_with("'s "))
     })
+}
+
+fn check_native_ref(
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
+    check: Check,
+    rule: &cadmpeg_ir::report::check::RuleName,
+    owner: &str,
+    target: &cadmpeg_ir::ids::Identity,
+    findings: &mut Vec<Finding>,
+) {
+    if !ids.native_record_owns(target.as_str()) {
+        record_finding(
+            findings,
+            check,
+            Severity::Error,
+            Some(owner),
+            Ruled {
+                rule,
+                message: format_args!("native_ref `{target}` does not resolve"),
+            },
+        );
+    }
 }
 
 fn record_finding(
