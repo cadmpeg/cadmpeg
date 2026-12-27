@@ -96,7 +96,8 @@ pub(crate) struct B5Graph {
     pub(in crate::families) surfaces: BTreeMap<u32, B5Surface>,
     /// Resolved class-`2e`/`38` surface alias targets, keyed by alias identity.
     pub(in crate::families) surface_aliases: BTreeMap<u32, u32>,
-    /// Class-`3d` copies, keyed by their result surface id.
+    /// Class-`3d` copies, keyed by their result surface id. An id whose surface
+    /// comes from another record has no entry.
     pub(in crate::families) surface_copies: BTreeMap<u32, SurfaceCopy>,
     /// `b5 03 30` offset constructions, keyed by their result surface id.
     pub(in crate::families) offset_surfaces: BTreeMap<u32, B5OffsetSurface>,
@@ -154,7 +155,7 @@ impl B5Graph {
             &self.supported_surfaces,
             &self.surface_copies,
             object_id,
-            self.canonical_surface_id(object_id),
+            |id| self.canonical_surface_id(id),
         )
     }
 
@@ -303,22 +304,32 @@ fn pcurve_parameter(
     }
 }
 
+/// A copy has the width of the surface that it copies. Aliases and copies that
+/// lead back to an earlier surface state no width.
 fn rolling_ball_width(
     surfaces: &BTreeMap<u32, B5Surface>,
     supported: &BTreeMap<u32, B5SupportedSurface>,
     copies: &BTreeMap<u32, SurfaceCopy>,
-    object_id: u32,
-    canonical: Option<u32>,
+    mut object_id: u32,
+    mut canonical_id: impl FnMut(u32) -> Option<u32>,
 ) -> Option<PositiveLength> {
-    let Some(B5Surface::RollingBall { definition, .. }) = surfaces.get(&object_id) else {
-        return None;
+    let mut visited = HashSet::new();
+    let (definition, canonical) = loop {
+        if !visited.insert(object_id) {
+            return None;
+        }
+        let B5Surface::RollingBall { definition, .. } = surfaces.get(&object_id)? else {
+            return None;
+        };
+        let canonical = canonical_id(object_id);
+        match canonical.and_then(|id| copies.get(&id)) {
+            Some(&SurfaceCopy {
+                base: CopiedBase::Surface(base),
+                ..
+            }) => object_id = base,
+            _ => break (definition, canonical),
+        }
     };
-    if let Some(&CopiedBase::Surface(base)) = canonical
-        .and_then(|id| copies.get(&id))
-        .map(|copy| &copy.base)
-    {
-        return rolling_ball_width(surfaces, supported, copies, base, Some(base));
-    }
     let entry = supported
         .get(&object_id)
         .or_else(|| supported.get(&canonical?));
@@ -1125,7 +1136,8 @@ fn parse_from_records_with_class21(
         }
     }
     let passes = WorkBudget::new(MAX_SURFACE_RESOLUTION_PASSES);
-    let copies = surface_copy::surface_copies(records, |id| by_id.get(&id).copied());
+    let mut copies = surface_copy::surface_copies(records, |id| by_id.get(&id).copied());
+    let mut placed_copies = HashSet::new();
     let mut placed_profiles = BTreeMap::new();
 
     let directrix_pcurves = extrusion_surfaces
@@ -1179,12 +1191,16 @@ fn parse_from_records_with_class21(
                     }
                 };
                 if let Some(surface) = surface {
-                    changed |= merge_surface_candidate(
+                    let stored = merge_surface_candidate(
                         &mut surfaces,
                         &mut conflicting_surfaces,
                         object_id,
                         surface,
                     ) == SurfaceMerge::Stored;
+                    if stored {
+                        placed_copies.insert(object_id);
+                    }
+                    changed |= stored;
                 }
             }
             for record in records {
@@ -1274,6 +1290,12 @@ fn parse_from_records_with_class21(
     if passes.exhausted() {
         refusal.push_surface_resolution_bounded(MAX_SURFACE_RESOLUTION_PASSES);
     }
+    copies.retain(|object_id, _| {
+        placed_copies.contains(object_id)
+            || surfaces
+                .get(object_id)
+                .is_none_or(unresolved_surface_candidate)
+    });
     offset_surfaces.retain(|object_id, offset| {
         surfaces.get(object_id) == surfaces.get(&offset.carrier_surface)
     });
@@ -1412,10 +1434,10 @@ fn parse_from_records_with_class21(
     let rolling_ball_widths = surfaces
         .keys()
         .filter_map(|&surface| {
-            let canonical =
-                canonical_surface_id_cached(&surface_aliases, surface, &mut canonical_aliases);
             let width =
-                rolling_ball_width(&surfaces, &supported_surfaces, &copies, surface, canonical)?;
+                rolling_ball_width(&surfaces, &supported_surfaces, &copies, surface, |id| {
+                    canonical_surface_id_cached(&surface_aliases, id, &mut canonical_aliases)
+                })?;
             Some((surface, width))
         })
         .collect::<BTreeMap<_, _>>();

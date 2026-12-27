@@ -321,3 +321,53 @@ fn an_offset_lies_on_the_side_that_the_sign_of_its_distance_states() {
         [3]
     );
 }
+
+#[test]
+fn a_copy_that_leads_back_to_a_rolling_ball_leaves_the_ball_its_own_width() {
+    use crate::test_support::test_b5::append_b5_record;
+
+    let ball = |object_id: u32| {
+        let mut record = crate::test_support::test_a5a8::a8_freeform_curve_stream();
+        record[7..11].copy_from_slice(&object_id.to_le_bytes());
+        // Both stations get the radius of the first one.
+        for at in 0..record.len() - 7 {
+            if record[at..at + 8] == 2.0_f64.to_le_bytes() {
+                record[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+            }
+        }
+        record
+    };
+    for copies in [&[(1, 1)][..], &[(1, 2), (2, 1)]] {
+        let mut bytes = Vec::new();
+        for &(object_id, _) in copies {
+            bytes.extend(ball(object_id));
+        }
+        for &(object_id, base) in copies {
+            let copy = copy_record(object_id, base, 1.0, [0.0, 0.0, 1.0]);
+            append_b5_record(&mut bytes, 0x3d, object_id, &copy.payload);
+        }
+        let frames =
+            crate::families::object_frames::object_stream_frames(&bytes).collect::<Vec<_>>();
+        let graph = crate::test_support::with_service_context(|ctx| {
+            super::super::targeted_geometry_graph_from_frames(
+                ctx,
+                &bytes,
+                &frames,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        })
+        .expect("parse the frames")
+        .expect("carrier graph");
+        for &(object_id, _) in copies {
+            assert!(matches!(
+                graph.surfaces.get(&object_id),
+                Some(B5Surface::RollingBall { .. })
+            ));
+            assert_eq!(
+                graph.rolling_ball_width(object_id).map(|width| width.get()),
+                Some(1.0)
+            );
+            assert!(!graph.is_copied_surface(object_id));
+        }
+    }
+}
