@@ -1038,7 +1038,6 @@ fn derive_e5_vertices(
 ) -> Result<Result<Vec<Point3>, E5Unplaced>, cadmpeg_core::CodecError> {
     let tolerances = E5VertexTolerances::of(topology);
     let mut assigned = HashMap::<u32, Point3>::new();
-    let mut pending = Vec::new();
     let mut refused = HashSet::new();
     let mut face_ends = Vec::new();
     for face in topology.faces.iter().filter(|face| face.has_carrier()) {
@@ -1107,9 +1106,59 @@ fn derive_e5_vertices(
     if !refused.is_empty() {
         return Ok(Err(E5Unplaced::Faces(refused)));
     }
-    for (_, ends) in face_ends {
-        pending.extend(ends.pending);
+    // The image of a named bound places a vertex before the native end of a
+    // pcurve does: the edge can stop inside the native range.
+    let (stated, native): (Vec<_>, Vec<_>) = face_ends
+        .into_iter()
+        .flat_map(|(_, ends)| ends.pending)
+        .partition(|end| end.stated);
+    for pending in [stated, native] {
+        place_pending_ends(pending, &mut assigned, &tolerances, &mut refused);
     }
+    if !refused.is_empty() {
+        return Ok(Err(E5Unplaced::Faces(refused)));
+    }
+    let unplaced: HashSet<u32> = topology
+        .vertex_refs
+        .iter()
+        .copied()
+        .filter(|vertex| !assigned.contains_key(vertex))
+        .collect();
+    if !unplaced.is_empty() {
+        return Ok(Err(E5Unplaced::Vertices(unplaced)));
+    }
+    let mut unsettled = HashSet::new();
+    for face in topology.faces.iter().filter(|face| face.has_carrier()) {
+        let vertices = topology.face_vertices(face);
+        if !vertices.is_disjoint(&unsettled) {
+            continue;
+        }
+        let known = (&assigned, &tolerances);
+        let mut stated = crate::nurbs::LaneRefusals::new();
+        if !e5_face_meets_vertices(ctx, topology, carriers, face, known, &mut stated)? {
+            refusal.extend(stated.take_notes());
+            refused.insert(face.record_id);
+            unsettled.extend(vertices);
+        }
+    }
+    if !refused.is_empty() {
+        return Ok(Err(E5Unplaced::Faces(refused)));
+    }
+    Ok(Ok(topology
+        .vertex_refs
+        .iter()
+        .filter_map(|vertex| assigned.get(vertex).copied())
+        .collect()))
+}
+
+/// Place the free vertex of each end whose other vertex is placed. When none is
+/// left, the first stated end with two free vertices places both.
+fn place_pending_ends(
+    mut pending: Vec<LiftedEnd>,
+    assigned: &mut HashMap<u32, Point3>,
+    tolerances: &E5VertexTolerances,
+    refused: &mut HashSet<u32>,
+) {
     let mut progressed = true;
     while progressed {
         progressed = false;
@@ -1150,8 +1199,8 @@ fn derive_e5_vertices(
             };
             let points = oriented_lift_endpoints(end.points, reversed);
             if fits_derived_endpoints(
-                &assigned,
-                &tolerances,
+                assigned,
+                tolerances,
                 (end.start, points[0]),
                 (end.end, points[1]),
             ) {
@@ -1170,8 +1219,8 @@ fn derive_e5_vertices(
             if let Some(free) = free {
                 let end = pending.swap_remove(free);
                 if fits_derived_endpoints(
-                    &assigned,
-                    &tolerances,
+                    assigned,
+                    tolerances,
                     (end.start, end.points[0]),
                     (end.end, end.points[1]),
                 ) {
@@ -1184,40 +1233,6 @@ fn derive_e5_vertices(
             }
         }
     }
-    if !refused.is_empty() {
-        return Ok(Err(E5Unplaced::Faces(refused)));
-    }
-    let unplaced: HashSet<u32> = topology
-        .vertex_refs
-        .iter()
-        .copied()
-        .filter(|vertex| !assigned.contains_key(vertex))
-        .collect();
-    if !unplaced.is_empty() {
-        return Ok(Err(E5Unplaced::Vertices(unplaced)));
-    }
-    let mut unsettled = HashSet::new();
-    for face in topology.faces.iter().filter(|face| face.has_carrier()) {
-        let vertices = topology.face_vertices(face);
-        if !vertices.is_disjoint(&unsettled) {
-            continue;
-        }
-        let known = (&assigned, &tolerances);
-        let mut stated = crate::nurbs::LaneRefusals::new();
-        if !e5_face_meets_vertices(ctx, topology, carriers, face, known, &mut stated)? {
-            refusal.extend(stated.take_notes());
-            refused.insert(face.record_id);
-            unsettled.extend(vertices);
-        }
-    }
-    if !refused.is_empty() {
-        return Ok(Err(E5Unplaced::Faces(refused)));
-    }
-    Ok(Ok(topology
-        .vertex_refs
-        .iter()
-        .filter_map(|vertex| assigned.get(vertex).copied())
-        .collect()))
 }
 
 fn oriented_lift_endpoints(points: [Point3; 2], reversed: bool) -> [Point3; 2] {
