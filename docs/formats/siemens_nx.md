@@ -42,7 +42,9 @@ The HEADER directory is `HEADER, entry_count:u32 LE`, followed by exactly
 `FOOTER, entry_count:u32 LE`, followed by exactly `entry_count` directory
 entries and one terminal four-byte fingerprint ending at the file boundary.
 An entry is `name_len:u32 LE, ASCII path[name_len], payload[16]`; the path
-begins `/Root` and has length 6 through 128. A file payload is
+begins `/Root` and has length 6 through 128. Its bytes are `01` through `7e`: a stream
+of an embedded OLE document keeps its name, which can begin with a control character,
+as in `01 "CompObj"` and `05 "SummaryInformation"`. A file payload is
 `file_offset:u64 LE, size:u64 LE`, with nonzero size and a range ending no
 later than the FOOTER offset. Other payloads remain exact opaque bytes. Entry
 framing is contiguous; invalid framing rejects the complete containing
@@ -76,10 +78,9 @@ no component suppression or controlling-expression relation.
 An absent declaration, duplicate declaration, multiple defaults, type mismatch,
 or unequal name does not form the relation.
 
-No field with an assigned role states the suppression of a feature operation.
-That a feature produces a current body, or that a feature which produces one
-depends on it, does not state that the feature is not suppressed. A feature has
-no suppression state in the decoded history.
+The state byte of a feature operation states whether the feature is suppressed
+(§7.1). That a feature produces a current body, or that a feature which produces
+one depends on it, does not state it.
 
 NX expressions and their evaluated parameters belong to the part's current
 parameter graph. Arrangements do not select parameter-value maps or parameter
@@ -1144,9 +1145,8 @@ The object state-counter map is the contiguous suffix
 Modern row kinds are `01` and `02`. The map retains every row and its exact
 trailing bytes. A section without the field-declared group table may carry
 message records directly before this map. The state block does not assign
-feature suppression from a status code, group endpoint, common-frame byte, or
-empty collection without both serialized operation-to-state-object and
-state-object-to-value relations.
+feature suppression: a status code, a group endpoint or an empty collection does
+not state it.
 
 An audit-trail record area in an `audit_trail` or `assembly` OM section follows
 the record-area product header and its `41 00` marker. A complete audit row is
@@ -1499,11 +1499,42 @@ byte is the Boolean `m_modifiesParasolidData`. For either Boolean field, `00` is
 false, `01` is true, and another value retains the state lane without a typed
 Boolean value. The sixth and seventh state bytes are the exact two-byte
 `m_splitTrackingData` representation. The eighth state byte is the unsigned
-`m_groupCount`. The first three state bytes are retained as an untyped
-operation-state prefix. They do not identify a Boolean suppression value or
-an operation-state object. A suppression assignment requires the independent
-operation-to-state-object and state-object-to-typed-value relations defined in
-OM-10; neither relation follows from the common-frame bytes.
+`m_groupCount`. The first state byte is the state of the operation. The second
+and third state bytes have no assigned meaning.
+
+The state byte is the first byte of `state[8]` in every operation payload. A
+payload holds one state frame:
+
+```text
+00 00  object  feature_number  tagged_value  (01 | tagged_value)  u8[2]
+compact_index[3]  (01 | 03)  (01 | 02)  state[8]  ordinal[2]
+```
+
+`object` is `ff`, a payload reference or a feature reference. `feature_number` is
+a compact index. `tagged_value` has the forms of the operation-state tagged
+integers, and `ordinal` those of a canonical feature reference. The sixth and the
+eighth state byte, the second and the third state byte and `u8[2]` are at most
+`0f`, and the seventh state byte is `00`. The common frame above is the end of this
+frame in its two exact layouts.
+
+| State byte | Operation |
+| ---: | --- |
+| `01` | active |
+| `02` | suppressed, itself or with a feature that it depends on |
+| `03` | suppressed by an expression |
+| `05` | not suppressed; its construction failed or gives a warning |
+| `06` | the value of each `DELETE` operation |
+
+The high digit `1` says that the operation follows the current feature, and the low
+digit is its state: `11` is active and `12` is suppressed.
+
+A feature takes `suppressed` from the low digit: false for `1` and `5`, true for `2` and
+`3`. The decoder does not read which expression suppresses a feature. Another value, or
+a payload without exactly one state frame, does not state whether the feature is
+suppressed and charges `feature.suppression-unresolved`. The decoder does not state that
+a feature failed or that it follows the current feature, and charges
+`feature.state-omitted` for them. Operations that belong to one feature, such as the
+sketch inside an extrude, each have a state byte of their own.
 When the nullable object index is non-null and exactly one offset-only store
 contains that ordinal in its indexed block range, the common frame retains the
 corresponding native data-block identity. Otherwise it retains the exact

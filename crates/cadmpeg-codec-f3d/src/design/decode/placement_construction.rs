@@ -8,11 +8,15 @@ use crate::loss::named_records::NamedRecords;
 use crate::metastream::primary_record_frames;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::placement_construction::{
     DesignPlacementConstruction, PlacementConstructionWire,
 };
 use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(crate) mod coils;
 pub(crate) mod cylinders;
@@ -24,9 +28,75 @@ pub(crate) mod work_planes;
 pub(in crate::design::decode) const TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
 const BASE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
+/// Whether `scope` references the record of `placement`, in the same stream.
+pub(crate) fn references(
+    scope: &DesignParameterScope,
+    placement: &DesignPlacementConstruction,
+) -> bool {
+    native_stream(&scope.id).is_some_and(|stream| native_stream(&placement.id) == Some(stream))
+        && scope
+            .reference_members()
+            .values()
+            .any(|index| u64::from(*index) == placement.record_index)
+}
+
+/// The only placement that `scope` references.
+pub(crate) fn sole_referenced<'a>(
+    scope: &DesignParameterScope,
+    placements: &'a [DesignPlacementConstruction],
+) -> Option<&'a DesignPlacementConstruction> {
+    sole(
+        placements
+            .iter()
+            .filter(|placement| references(scope, placement)),
+    )
+}
+
+/// The only placement with record index `record` in the stream of `scope`.
+pub(crate) fn sole_record<'a>(
+    scope: &DesignParameterScope,
+    record: u32,
+    placements: &'a [DesignPlacementConstruction],
+) -> Option<&'a DesignPlacementConstruction> {
+    let stream = native_stream(&scope.id)?;
+    sole(placements.iter().filter(|placement| {
+        placement.record_index == u64::from(record) && native_stream(&placement.id) == Some(stream)
+    }))
+}
+
+pub(crate) fn has_inferred_axis(placement: &DesignPlacementConstruction) -> bool {
+    placement.fields.inferred_x_axis.value != 0 || placement.fields.inferred_z_axis.value != 0
+}
+
+/// The stored right-handed frame of `placement`, and whether it is taken in
+/// spite of flags that the decoder does not resolve.
+pub(crate) fn support_frame(
+    placement: &DesignPlacementConstruction,
+) -> Option<(Located<SketchPlacementMatrix>, bool)> {
+    let checked = checked_solved_frame(placement);
+    let frame = checked.or_else(|| stored_frame(placement))?;
+    frame
+        .value
+        .is_right_handed()
+        .then_some((frame, checked.is_none() || has_inferred_axis(placement)))
+}
+
+fn stored_frame(placement: &DesignPlacementConstruction) -> Option<Located<SketchPlacementMatrix>> {
+    let fields = &placement.fields;
+    fields.matrix.or_else(|| {
+        fields
+            .identity
+            .filter(|identity| identity.value)
+            .map(|identity| Located {
+                value: SketchPlacementMatrix::IDENTITY,
+                offset: identity.offset,
+            })
+    })
+}
+
 pub(crate) fn checked_solved_frame(
     placement: &DesignPlacementConstruction,
-) -> Option<Located<cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix>> {
+) -> Option<Located<SketchPlacementMatrix>> {
     if placement.fields.z_flip.value != 0
         || placement
             .fields
@@ -46,19 +116,9 @@ pub(crate) fn checked_solved_frame(
     {
         return None;
     }
-    let (matrix, offset) = match (&placement.fields.matrix, &placement.fields.identity) {
-        (Some(matrix), _) => (matrix.value, matrix.offset),
-        (None, Some(identity)) if identity.value => (
-            cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-            identity.offset,
-        ),
-        _ => return None,
-    };
-    crate::design::datum::Frame::from(matrix).origin()?;
-    Some(Located {
-        value: matrix,
-        offset,
-    })
+    let frame = stored_frame(placement)?;
+    crate::design::datum::Frame::from(frame.value).origin()?;
+    Some(frame)
 }
 
 pub(crate) struct DecodedPlacements {

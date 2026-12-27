@@ -422,7 +422,27 @@ once with a distinct identity scope, and attached to its referencing
 duplicating bodies. Host filesystem paths are never read. Missing, unsafe,
 non-Part-21, or standalone unresolved external references keep the assembly
 structure (`Storage::External`) and report `step/container.reference-unresolved`
-naming the unresolved resource. The codec does not discover a same-stem XML
+naming the unresolved resource. For AP242 Domain Model XML semantic PMI
+(ISO/TS 10303-4442, separate from Part 21 AP242 edition 4), the reader also
+decodes `DiameterSize` (nominal and plus/minus or range limits scaled to
+millimetres, with optional dimension modifiers), `Datum` / `DatumFeature`
+(retaining datum letter identifications), `DatumSystem` / `DatumReferenceFrame`
+(preserving exact primary/secondary/tertiary datum precedence order and datum
+modifiers, both referenced and inline), and `PositionTolerance` (zone magnitude
+scaled to millimetres, cylindrical/spherical zone form, datum-system reference,
+and tolerance modifiers). Cross-file PMI targets expressed through
+`ShapeElement`, `DatumFeature`, `ExternalElementReference`, or
+`ExternalGeometricModel` resolve against already-opened linked Part 21 archive
+members by Part 21 entity label (`#id`), `ANCHOR` name, or unique face name
+into the member's rescoped `FaceId` or `SurfaceId` (or `ProductDefinitionId`
+for part-level references). Unresolved, missing, unsafe, or ambiguous
+cross-file targets remain `PmiTarget::External` or `PmiTarget::Unresolved` and
+report `step/container.reference-unresolved` without guessing a face;
+unrecognized tolerance or size subtypes report
+`step/decode.opaque-record-preserved`, malformed or negative magnitudes report
+`step/pmi.tolerance-magnitude-unread`, unresolved datum systems report
+`step/pmi.datum-system-unresolved`, and unresolved unit references report
+`step/pmi.length-unit-unresolved`. The codec does not discover a same-stem XML
 file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
 `Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
 composes separate documents outside a package must provide the explicit

@@ -3,6 +3,7 @@
 //! limit an Extrude, and what each names.
 
 use super::entity_selections::parse_work_point_sketch_point_frame;
+use super::limit_places::LimitPlaces;
 use super::recipe_operands::{parse_recipe_operand, RecipeOperandTerminator};
 use super::work_constructions::{recipe_envelope_end, resolve_sketch_point_selection};
 use crate::container::ContainerScan;
@@ -160,6 +161,56 @@ pub(crate) fn read(
         }
     }
     Ok(picks)
+}
+
+/// The names of the vertex recipe that the member of each group of `limits`
+/// holds, by group.
+pub(crate) fn limit_vertices(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    limits: &HashMap<String, LimitPlaces>,
+    inputs: DatumInputRecords<'_>,
+) -> Result<HashMap<String, Vec<DesignRecipeReference>>, CodecError> {
+    let mut vertices = HashMap::new();
+    for group in inputs.groups {
+        let (Some(stream), [member], true) = (
+            native_stream(&group.id),
+            group.members(),
+            limits.contains_key(&group.id),
+        ) else {
+            continue;
+        };
+        let headers = inputs
+            .headers
+            .iter()
+            .filter(|header| {
+                header.record_index == member.value && native_stream(&header.id) == Some(stream)
+            })
+            .map(|header| ((stream, header.record_index), header))
+            .collect::<HashMap<_, _>>();
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+        else {
+            continue;
+        };
+        let records = scan.design_record_offsets(&entry.name)?;
+        let reader = Reader {
+            ctx,
+            bytes: scan.entry_bytes(&entry.name)?,
+            records: &records,
+            stream,
+            types: stream_types_by_entity(inputs.types, &entry.name),
+            headers: &headers,
+            recipes: inputs.recipes,
+            sketch_points: inputs.sketch_points,
+        };
+        if !reader.registered(member.value, RECIPE_GUID) {
+            continue;
+        }
+        if let Some(recipe) = reader.vertex_recipe(member.value) {
+            vertices.insert(group.id.clone(), recipe.references);
+        }
+    }
+    Ok(vertices)
 }
 
 /// The members of the start and termination groups of `scope` that select in the

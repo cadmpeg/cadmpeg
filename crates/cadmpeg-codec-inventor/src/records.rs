@@ -163,6 +163,23 @@ pub(crate) struct RseRecordFrame<'a> {
 }
 
 impl<'a> RseRecordFrame<'a> {
+    #[cfg(test)]
+    pub(crate) fn empty(type_id: [u8; 16], ordinal: u32) -> Self {
+        let payload = View::over_retained(&[]);
+        Self {
+            ordinal,
+            selector: 0,
+            type_index: 0,
+            selector_assumed: false,
+            type_id,
+            payload_offset: 0,
+            payload,
+            stored_payload: None,
+            trailing_length_written: false,
+            trailer: payload,
+        }
+    }
+
     pub(crate) fn stored(&self) -> View<'a> {
         self.stored_payload.unwrap_or(self.payload)
     }

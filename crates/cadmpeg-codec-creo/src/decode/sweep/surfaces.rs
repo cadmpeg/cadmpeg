@@ -1111,7 +1111,7 @@ pub(in crate::decode) fn admit_angular_constraints(
     source_carriers: &SourceUnitCarriers,
     mut losses: Option<&mut Vec<cadmpeg_ir::report::loss::LossNote>>,
 ) -> Result<bool, CodecError> {
-    let unresolved = unresolved_plane_chart_ids(scan);
+    let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
     if !admit_angular_chart_pair(
         ctx,
         record,
@@ -1576,7 +1576,7 @@ pub(in crate::decode) fn sampled_hole_circle_range(
         } else {
             false
         };
-        let unresolved = unresolved_plane_chart_ids(scan);
+        let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
         if !bounded_owner
             || record.faces.iter().any(|face| unresolved.contains(face))
             || sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none()

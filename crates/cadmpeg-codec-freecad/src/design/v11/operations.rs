@@ -250,10 +250,10 @@ impl Context<'_> {
     }
 }
 
-pub(super) fn project(
-    feature: &ReadFeature,
+pub(super) fn project<'a>(
+    feature: &'a ReadFeature,
     ordered: bool,
-    context: &Context<'_>,
+    context: &'a Context<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Option<(FeatureOperation, bool)> {
     let stating = &Stating {
@@ -328,9 +328,9 @@ pub(super) fn project(
     Some(stated)
 }
 
-pub(super) fn unfold(
-    feature: &ReadFeature,
-    context: &Context<'_>,
+pub(super) fn unfold<'a>(
+    feature: &'a ReadFeature,
+    context: &'a Context<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Option<FeatureOperation> {
     let ReadOperation::BendWall(read) = &feature.operation else {

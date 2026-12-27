@@ -1474,7 +1474,7 @@ fn try_entry(
     let Some(raw) = data.get(name_start..name_end) else {
         return Ok(None);
     };
-    if !raw.starts_with(b"/Root") || !raw.iter().all(|&b| (0x20..0x7f).contains(&b)) {
+    if !raw.starts_with(b"/Root") || !raw.iter().all(|&b| (0x01..0x7f).contains(&b)) {
         return Ok(None);
     }
     let payload = name_end;

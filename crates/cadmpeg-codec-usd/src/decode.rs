@@ -54,8 +54,13 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         given_up.append(&mut layers.given_up);
     }
     let mut source_fidelity = SourceFidelity::for_root(root);
-    let losses = GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity)?;
-    body.losses.extend(losses);
+    GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,
