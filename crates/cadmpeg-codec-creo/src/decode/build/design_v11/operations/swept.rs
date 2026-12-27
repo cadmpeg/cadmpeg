@@ -50,6 +50,7 @@ pub(super) fn amount(value: NonZeroLength) -> Option<Dimension<Length>> {
 
 fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
     Some(match value {
+        ExtrudeExtent::ThroughAll => Span::one_side(Limit::ThroughAll),
         ExtrudeExtent::OneSided(length) => Span::one_side(Limit::Amount(amount(length)?)),
         ExtrudeExtent::TwoSided { first, second } => Span::between(
             Limit::Amount(amount(second)?),

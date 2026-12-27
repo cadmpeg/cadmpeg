@@ -775,7 +775,7 @@ pub(crate) struct DeferredScopeProjection {
     pub(crate) losses: Vec<LossNote>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
     pub(crate) pairs: stored_consumed::PairBodies,
-    pub(in crate::design_v11) unbound: BTreeMap<FeatureId, output_states::Unbound>,
+    pub(in crate::design_v11) unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
     pub(crate) inferred: BTreeSet<FeatureId>,
 }
 
