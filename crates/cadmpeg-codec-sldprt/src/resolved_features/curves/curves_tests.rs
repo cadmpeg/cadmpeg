@@ -372,21 +372,21 @@ fn arc_of(geometry: &SketchGeometry) -> (Point2, f64, f64) {
 }
 
 #[test]
-fn a_tangent_away_from_the_chord_gives_the_major_arc() {
+fn a_tangent_selects_the_circle_and_not_the_major_sweep() {
     let start = Point2::new(1.0, 0.0);
     for (end, tangent, from) in [
+        (Point2::new(0.0, 1.0), [0.0, -1.0], 0.0),
         (
-            Point2::new(0.0, 1.0),
-            [0.0, -1.0],
-            std::f64::consts::FRAC_PI_2,
+            Point2::new(0.0, -1.0),
+            [0.0, 1.0],
+            -std::f64::consts::FRAC_PI_2,
         ),
-        (Point2::new(0.0, -1.0), [0.0, 1.0], 0.0),
     ] {
         let geometry = super::tangent_bounded_curve(start, end, tangent, EPS_ARC_CONNECT).unwrap();
         let (_, first, last) = arc_of(&geometry);
         let sweep = last - first;
-        assert!((sweep - 1.5 * std::f64::consts::PI).abs() < EPS_ANGLE_E9);
-        assert!((first - from).rem_euclid(std::f64::consts::TAU) < EPS_ANGLE_E9);
+        assert!((sweep - std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE_E9);
+        assert!((first - from).abs() < EPS_ANGLE_E9);
     }
 }
 

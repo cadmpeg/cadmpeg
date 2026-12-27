@@ -103,11 +103,13 @@ fn window(
     by_source: &HashMap<u32, Option<&Feature>>,
 ) -> Option<(usize, usize)> {
     let (start, after) = lane_objects::from_object(lane, source)?;
-    let end = after.iter().find(|(_, id)| {
-        by_source.get(id).copied().flatten().is_none_or(|feature| {
+    let end = after.iter().find(|(_, id)| match by_source.get(id) {
+        Some(Some(feature)) => {
             feature.input_class.as_deref() != Some(BEND_CLASS)
                 && !is_profile_feature_object(feature)
-        })
+        }
+        Some(None) => true,
+        None => false,
     });
     Some((
         start,
@@ -239,7 +241,7 @@ mod tests {
     use crate::test_support::records::input_name;
 
     #[test]
-    fn an_object_without_a_feature_ends_the_window_of_a_conversion() {
+    fn an_object_without_a_feature_stays_in_the_window_of_a_conversion() {
         let history = history(vec![
             classed_feature("convert", 1, Some(CONVERT_CLASS)),
             classed_feature("bend", 2, Some(BEND_CLASS)),
@@ -258,7 +260,7 @@ mod tests {
         };
         assert_eq!(
             window(&lane, 1, &history.features_by_source()),
-            Some((10, 30))
+            Some((10, 40))
         );
     }
 }

@@ -8,7 +8,7 @@ use super::datums::{offset_frame, place_chains};
 use super::endpoints::{
     arc_from, compact_legacy_code_one_line_endpoint_indices, compact_legacy_curve_endpoint_indices,
     distinct_one_based_u16_endpoint_pair, distinct_u16_endpoints, marker_profile_curve_role,
-    minor_arc_geometry, one_based_u16_endpoint_pair, same_relative_radius,
+    minor_arc, minor_arc_geometry, one_based_u16_endpoint_pair, same_relative_radius,
     unique_arc_center_marker, wide_indexed_curve_endpoint_indices,
 };
 use super::grid::{native_cell, QUANTUM};
@@ -411,10 +411,7 @@ pub(super) fn tangent_bounded_curve(
     }
     let scale = (chord[0] * chord[0] + chord[1] * chord[1]) / denominator;
     let center = Point2::new(start.u + normal[0] * scale, start.v + normal[1] * scale);
-    arc_from(start, end, center, tolerance, same_dimension_length, |_| {
-        cross > 0.0
-    })
-    .map(|(geometry, _)| geometry)
+    minor_arc(start, end, center, tolerance, same_dimension_length).map(|(geometry, _)| geometry)
 }
 
 pub(super) fn slot_curve_and_center_indices(
