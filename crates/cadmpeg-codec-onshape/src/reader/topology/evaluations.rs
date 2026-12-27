@@ -365,7 +365,7 @@ fn resolve_feature_picks(
                 PatternSeeds::Faces(faces) => {
                     resolve_selection(faces, Some(EntityKind::Face), names)?;
                 }
-                _ => {}
+                PatternSeeds::Features { .. } => {}
             }
             if let PatternLayout::Mirror(mirror) = &mut pattern.layout {
                 for input in &mut mirror.plane.inputs {
