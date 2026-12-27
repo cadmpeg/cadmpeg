@@ -1838,7 +1838,7 @@ pub(crate) mod tests {
         .chunk(ArchiveVersion::V5, 0, true, "formula", [-1, 17])
     }
 
-    pub(crate) fn legacy_payload(kind: i32, points: &[[f64; 2]], family: &[f64]) -> Vec<u8> {
+    fn legacy_payload(kind: i32, points: &[[f64; 2]], family: &[f64]) -> Vec<u8> {
         let mut outer = legacy_annotation_payload(kind, points);
         for value in family {
             outer.extend(value.to_le_bytes());

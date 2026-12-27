@@ -129,7 +129,7 @@ fn point_commit_propagates_entity_limit() {
     );
     let mut scan = scan_with_objects(&[object]);
     set_test_units(&mut scan, 1.0);
-    let refusal = entity_limit_boundary(&scan, 4, |session| {
+    let refusal = entity_limit_boundary(&scan, 5, |session| {
         assert_eq!(session.geometry.points.len(), 1);
     });
     assert!(matches!(

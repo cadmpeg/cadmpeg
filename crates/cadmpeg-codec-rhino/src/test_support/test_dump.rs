@@ -808,7 +808,7 @@ impl LegacyAnnotation<'_> {
         bytes.extend(0_i32.to_le_bytes());
         bytes.extend(&self.plane);
         super::push_counted_points(&mut bytes, self.points);
-        push_lp_utf16(&mut bytes, self.text);
+        bytes.extend(utf16_bytes(self.text));
         bytes.extend(self.user_positioned.to_le_bytes());
         bytes.extend(self.style_index.to_le_bytes());
         bytes.extend(1.5_f64.to_le_bytes());
@@ -827,7 +827,7 @@ impl LegacyAnnotation<'_> {
         let mut bytes = self.fields();
         bytes.extend(justification.to_le_bytes());
         bytes.push(u8::from(scaled));
-        push_lp_utf16(&mut bytes, formula);
+        bytes.extend(utf16_bytes(formula));
         bytes.extend(end.into_iter().flat_map(i32::to_le_bytes));
         anonymous_chunk(archive, 3, &bytes)
     }

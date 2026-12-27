@@ -36,7 +36,7 @@ fn a_procedural_surface_object_links_its_construction() {
 
 #[test]
 fn an_unreadable_procedural_surface_is_given_up_without_a_carrier() {
-    let (start, result) = decode(&[0]);
+    let (start, result) = decode(&[0x10]);
     assert!(result.ir().geometry.surfaces.is_empty());
     assert!(!result.report().geometry_transferred());
     crate::container::tests::assert_part_given_up(

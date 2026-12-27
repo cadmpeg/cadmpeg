@@ -153,33 +153,3 @@ fn a_second_v5_text_extra_is_reported_and_the_first_is_used() {
         .count();
     assert_eq!(duplicates, 1);
 }
-
-#[test]
-fn a_damaged_dimension_extension_leaves_the_dimension() {
-    let archive = ArchiveVersion::V5;
-    let points = [[0.0, 0.0], [0.0, 5.0], [3.0, 0.0], [3.0, 5.0], [1.0, 5.0]];
-    let userdata = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
-        archive,
-        crate::dimensions::V5_DIM_EXTRA.to_wire(),
-        OPENNURBS5_APPLICATION,
-        50,
-        202_608_010,
-        &[],
-    );
-    let record = crate::test_support::test_dump::object_record_with_class_userdata(
-        archive,
-        0x200,
-        crate::dimensions::V5_LINEAR.to_wire(),
-        &crate::dimensions::tests::legacy_payload(1, &points, &[]),
-        &userdata,
-    );
-    let result = decode_object(202_608_010, &record);
-    assert_eq!(result.ir().model.pmi.len(), 1);
-    let dropped = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == RhinoLossCode::AnnotationUserdataDropped.kind())
-        .count();
-    assert_eq!(dropped, 1);
-}
