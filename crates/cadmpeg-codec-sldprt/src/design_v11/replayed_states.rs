@@ -34,7 +34,7 @@ pub(crate) enum WrittenState {
     Reframe,
 }
 
-pub(crate) fn decode_written_state(
+pub(super) fn decode_written_state(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
     qualifier: Option<&str>,

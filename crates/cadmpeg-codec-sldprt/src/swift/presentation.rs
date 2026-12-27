@@ -15,7 +15,7 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::brep::PersistentFaceIdentity;
-use crate::carchive::declaration::{declarations, Declaration};
+use crate::declaration::{declarations, Declaration};
 use crate::loss::SldprtLossCode;
 
 use super::{short_class, suppressed, tolerance_kind, Entity};

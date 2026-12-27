@@ -29,7 +29,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::carchive::declaration::schema_one_declarations;
+use crate::declaration::schema_one_declarations;
 use crate::design_read::relations::{
     SketchConstraint, SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
     SketchSameCoordinate,

@@ -14,7 +14,7 @@ use cadmpeg_ir::ids::{IdentityKey, OccurrenceId};
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
-use crate::carchive::declaration::declarations;
+use crate::declaration::declarations;
 use crate::framed_string::{string_at, MARKER as STRING_MARKER};
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;

@@ -64,7 +64,6 @@ use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
-use crate::carchive::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
@@ -76,6 +75,7 @@ use crate::design_read::sketches::{
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
+use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;

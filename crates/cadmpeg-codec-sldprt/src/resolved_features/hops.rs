@@ -563,5 +563,28 @@ fn entries(marker: usize) -> Option<usize> {
     marker.checked_sub(header::MARKER)?.checked_add(header::LEN)
 }
 
+impl crate::carchive::reader::WalkedFaceHop {
+    pub(crate) fn list(&self) -> Option<Vec<u32>> {
+        match &self.wraps {
+            None => face_id_list(&self.class, self.fid, self.ts, &self.own),
+            Some((inner, words)) => {
+                wrapper_list(&self.class, self.fid, self.ts, words, &inner.list()?)
+            }
+        }
+    }
+
+    pub(crate) fn unlisted(&self) -> bool {
+        let listed = match &self.wraps {
+            None => own_words(&self.class).is_some(),
+            Some(_) => listed_class(&self.class),
+        };
+        !listed
+            || self
+                .wraps
+                .as_ref()
+                .is_some_and(|(inner, _)| inner.unlisted())
+    }
+}
+
 #[cfg(test)]
 mod tests;

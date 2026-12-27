@@ -6,8 +6,8 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::units::UnitSymbol;
 
-use crate::carchive::declaration::declaration_at;
 use crate::container::{is_configuration, ContainerScan, Section};
+use crate::declaration::declaration_at;
 use crate::layout::{
     units_length_unit_block as block, units_length_unit_compound_four_word as four_word,
     units_length_unit_compound_three_word as three_word,

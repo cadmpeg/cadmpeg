@@ -5,17 +5,15 @@
 use crate::classification::FeatureClass;
 use crate::design_read::nodes::{Node, Plane, PlaneReference, Profile, Role};
 use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
+use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::history::project::{
-    neutral_feature_id,
-    pattern::{pattern_form, NativePatternClass},
-    referenced_sources,
-    sketch::sketch_block_placement,
-    source_lookup_key, unique_source_bindings,
+    neutral_feature_id, referenced_sources, source_lookup_key, unique_source_bindings,
 };
 use crate::records::classify;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::component_paths::{adjacent_extrusion_profiles, sketch_block_hosts};
 use crate::resolved_features::datums::{Datums, OffsetReference, Plane as DatumPlane};
+use crate::resolved_features::reference_geometry::sketch_block_placement;
 use crate::resolved_features::terminations::sweep_reference_paths;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;

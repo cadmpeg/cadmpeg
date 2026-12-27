@@ -120,7 +120,7 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
     lane.names[0].object_id = ObjectId::from_value(28);
     lane.native_payload = payload.clone().into();
     let placement = |lane: &FeatureInputLane| {
-        crate::history::project::sketch::sketch_block_placement(
+        crate::resolved_features::reference_geometry::sketch_block_placement(
             &history.features[0],
             &history,
             std::slice::from_ref(lane),
@@ -129,20 +129,24 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
     assert!(placement(&lane).is_some());
     let mut ambiguous = lane.clone();
     ambiguous.names.push(ambiguous.names[0].clone());
-    assert!(crate::history::project::sketch::sketch_block_placement(
-        &history.features[0],
-        &history,
-        &[lane.clone(), ambiguous],
-    )
-    .is_none());
+    assert!(
+        crate::resolved_features::reference_geometry::sketch_block_placement(
+            &history.features[0],
+            &history,
+            &[lane.clone(), ambiguous],
+        )
+        .is_none()
+    );
     let mut conflicting = lane.clone();
     conflicting.native_payload[body + 72..body + 80].copy_from_slice(&0.0_f64.to_le_bytes());
-    assert!(crate::history::project::sketch::sketch_block_placement(
-        &history.features[0],
-        &history,
-        &[lane.clone(), conflicting],
-    )
-    .is_none());
+    assert!(
+        crate::resolved_features::reference_geometry::sketch_block_placement(
+            &history.features[0],
+            &history,
+            &[lane.clone(), conflicting],
+        )
+        .is_none()
+    );
     lane.native_payload[body + 184..body + 192].copy_from_slice(&1_u64.to_le_bytes());
     assert!(placement(&lane).is_none());
     lane.native_payload[body + 184..body + 192].copy_from_slice(&0_u64.to_le_bytes());

@@ -2192,9 +2192,8 @@ const POINT_HANDLE_SENTINEL: [u8; 4] = [0xff; 4];
 /// zero words are followed by i32 `-1` is the handle run of the point
 /// reference and gives no position.
 fn stored_vertex_point(payload: &[u8], child: usize, end: usize) -> Option<[f64; 3]> {
-    use super::extrusion_start::{
-        handle_run_len, handle_run_point, object_pointer_at, vertex_block,
-    };
+    use super::extrusion_start::object_pointer_at;
+    use crate::carchive::start_blocks::{handle_run_len, handle_run_point, vertex_block};
     use crate::layout::extrusion_vertex_point_tail as tail;
     let end = end.min(payload.len());
     let bounded = payload.get(..end)?;

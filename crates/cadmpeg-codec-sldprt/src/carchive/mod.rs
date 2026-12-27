@@ -23,12 +23,11 @@ use cadmpeg_core::decode::{DecodeContext, View};
 #[cfg(test)]
 mod tests;
 
-pub(crate) mod declaration;
 mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
-pub(crate) mod word;
+pub(crate) mod start_blocks;
 
 use layered_map::LayeredMap;
 

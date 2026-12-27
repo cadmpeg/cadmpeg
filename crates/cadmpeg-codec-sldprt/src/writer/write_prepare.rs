@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 /// A generated object or parameter name: 1 to 128 UTF-16 code units behind
 /// a u8 count.
-pub(crate) const GENERATED_NAME: cadmpeg_lower::capacity::TextCapacity =
+pub(super) const GENERATED_NAME: cadmpeg_lower::capacity::TextCapacity =
     cadmpeg_lower::capacity::TextCapacity::new(
         "generated object name",
         cadmpeg_lower::capacity::TextUnit::Utf16CodeUnit,
@@ -43,7 +43,7 @@ fn first_marker_offsets_by_id<'a>(
     by_id
 }
 
-pub(crate) fn patch_spatial_sketch(
+pub(super) fn patch_spatial_sketch(
     read: &DesignRead,
     id: &SpatialSketchId,
     native: &mut crate::native::SldprtNative,

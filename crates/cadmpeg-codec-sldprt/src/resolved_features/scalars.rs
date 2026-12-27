@@ -8,7 +8,7 @@ use super::{
     is_class_token, scalar_header_end, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER,
     SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
-use crate::carchive::declaration::schema_one_declarations;
+use crate::declaration::schema_one_declarations;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
     FeatureInputOperandKind, FeatureInputScalar,

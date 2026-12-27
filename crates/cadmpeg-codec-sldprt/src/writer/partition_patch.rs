@@ -17,7 +17,7 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::Annotations;
 use cadmpeg_lower::record_edits::{edited_records, EditedRecords};
 
-pub(crate) fn patch_partition(
+pub(super) fn patch_partition(
     ir: &CadIr,
     annotations: &Annotations,
     source: Option<(&crate::writer::RetainedImage<'_>, &CadIr)>,

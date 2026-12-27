@@ -16,7 +16,7 @@ use crate::design_read::DesignRead;
 
 const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
 
-pub(crate) fn patch_line_profile(
+pub(super) fn patch_line_profile(
     read: &DesignRead,
     id: &SketchId,
     native: &mut crate::native::SldprtNative,

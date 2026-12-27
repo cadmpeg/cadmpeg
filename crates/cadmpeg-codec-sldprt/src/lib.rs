@@ -98,6 +98,7 @@ mod classification;
 mod codec_digests;
 mod configuration;
 mod container;
+mod declaration;
 mod decode;
 mod design_read;
 mod design_v11;
@@ -127,6 +128,7 @@ mod sole;
 mod swift;
 mod tessellation;
 mod validate;
+mod word;
 mod writer;
 mod writer_transform;
 

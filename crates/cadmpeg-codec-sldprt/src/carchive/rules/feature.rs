@@ -1197,7 +1197,6 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
-use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
     ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
@@ -1209,6 +1208,7 @@ use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
 use super::refs::{pmark_guid_refs_at, refblock};
 use super::{contact, ctx, sketch};
+use crate::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
