@@ -287,90 +287,78 @@ fn an_unstated_distance_keeps_its_decoded_quantity() {
 #[test]
 fn origin_coincident_on_tilted_offset_plane_keeps_typed_relation() {
     let d = std::f64::consts::FRAC_1_SQRT_2;
-    let bytes = crate::test_support::projection::rewritten(
-        &crate::test_support::projection::base_fixture(),
-        |name, bytes| {
-            if name.ends_with("bodydetails/0.json") {
-                let value = json!({
-                    "microversionId": {"theId": "synthetic-microversion"},
-                    "bodies": [{
-                        "id": "b", "type": "SOLID",
-                        "faces": [{
-                            "id": "tilted", "orientation": true,
-                            "surface": {"type": "PLANE", "origin": [0.01 * d, 0.01 * d, 0.0], "normal": [d, d, 0.0]},
-                            "loops": []
-                        }],
-                        "edges": [], "vertices": []
-                    }]
-                });
-                *bytes = cadmpeg_core::serde_erase::json::to_vec(&value).unwrap();
-            } else if name.ends_with("features.json") {
-                let mut response: serde_json::Value =
-                    cadmpeg_core::serde_erase::json::from_slice(bytes).unwrap();
-                response["features"][0]["parameters"][0]["queries"] =
-                    json!([{"deterministicIds": ["tilted"]}]);
-                response["features"][0]["plane"] = json!({
-                    "origin": {"x": 0.01 * d, "y": 0.01 * d, "z": 0.0},
-                    "normal": {"x": d, "y": d, "z": 0.0},
-                    "x": {"x": d, "y": -d, "z": 0.0}
-                });
-                response["features"][0]["constraints"] = json!([
-                    {"constraintType": "COINCIDENT", "entityId": "on-origin", "parameters": [
-                        {"parameterId": "localFirst", "value": "outline.side0.start"},
-                        {"parameterId": "externalSecond", "queries": [{"deterministicIds": ["IB"]}]}
-                    ]}
-                ]);
-                *bytes = cadmpeg_core::serde_erase::json::to_vec(&response).unwrap();
-            }
-        },
-    );
+    let base = super::projection::face_sketch_bundle([d, d, 0.0], true);
+    let bytes = crate::test_support::projection::rewritten(&base, |name, bytes| {
+        if name.ends_with("bodydetails/2.json") {
+            let mut value: serde_json::Value =
+                cadmpeg_core::serde_erase::json::from_slice(bytes).unwrap();
+            value["bodies"][0]["faces"][0]["surface"]["origin"] = json!([0.01 * d, 0.01 * d, 0.0]);
+            *bytes = cadmpeg_core::serde_erase::json::to_vec(&value).unwrap();
+        } else if name.ends_with("features.json") {
+            let mut response: serde_json::Value =
+                cadmpeg_core::serde_erase::json::from_slice(bytes).unwrap();
+            response["features"][2]["plane"] = json!({
+                "origin": {"x": 0.01 * d + 1e-10 * d, "y": 0.01 * d - 1e-10 * d, "z": 0.0},
+                "normal": {"x": d, "y": d, "z": 0.0},
+                "x": {"x": d, "y": -d, "z": 0.0}
+            });
+            response["features"][2]["constraints"] = json!([
+                {"constraintType": "COINCIDENT", "entityId": "on-origin", "parameters": [
+                    {"parameterId": "localFirst", "value": "line0.start"},
+                    {"parameterId": "externalSecond", "queries": [{"deterministicIds": ["IB"]}]}
+                ]}
+            ]);
+            *bytes = cadmpeg_core::serde_erase::json::to_vec(&response).unwrap();
+        }
+    });
     let result = crate::test_support::review::decode(&bytes);
-    let row = constraint(&result, "on-origin");
+    let wire = crate::test_support::review::wire(&result);
+    let target = id("constraint", "side-sketch/on-origin");
+    let row = wire["design"]["sketch_constraints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == target)
+        .unwrap_or_else(|| panic!("{}", wire["design"]["sketch_constraints"]));
     assert_eq!(row["relation"]["kind"], "coincident", "{row}");
     crate::test_support::review::validate(result);
 }
 
 #[test]
 fn horizontal_to_model_origin_on_offset_face_does_not_target_sketch_origin() {
-    let bytes = crate::test_support::projection::rewritten(
-        &crate::test_support::projection::base_fixture(),
-        |name, bytes| {
-            if name.ends_with("bodydetails/0.json") {
-                let value = json!({
-                    "microversionId": {"theId": "synthetic-microversion"},
-                    "bodies": [{
-                        "id": "b", "type": "SOLID",
-                        "faces": [{
-                            "id": "offset-face", "orientation": true,
-                            "surface": {"type": "PLANE", "origin": [0.01, 0.02, 0.005], "normal": [0.0, 0.0, 1.0]},
-                            "loops": []
-                        }],
-                        "edges": [], "vertices": []
-                    }]
-                });
-                *bytes = cadmpeg_core::serde_erase::json::to_vec(&value).unwrap();
-            } else if name.ends_with("features.json") {
-                let mut response: serde_json::Value =
-                    cadmpeg_core::serde_erase::json::from_slice(bytes).unwrap();
-                response["features"][0]["parameters"][0]["queries"] =
-                    json!([{"deterministicIds": ["offset-face"]}]);
-                response["features"][0]["plane"] = json!({
-                    "origin": {"x": 0.01, "y": 0.02, "z": 0.005},
-                    "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
-                    "x": {"x": 1.0, "y": 0.0, "z": 0.0}
-                });
-                response["features"][0]["constraints"] = json!([
-                    {"constraintType": "HORIZONTAL", "entityId": "horiz-origin", "parameters": [
-                        {"parameterId": "localFirst", "value": "outline.side0.start"},
-                        {"parameterId": "externalSecond", "queries": [{"queryString": "qOrigin(EntityType.VERTEX)"}]}
-                    ]}
-                ]);
-                *bytes = cadmpeg_core::serde_erase::json::to_vec(&response).unwrap();
-            }
-        },
-    );
+    let base = super::projection::face_sketch_bundle([0.0, 0.0, 1.0], true);
+    let bytes = crate::test_support::projection::rewritten(&base, |name, bytes| {
+        if name.ends_with("bodydetails/2.json") {
+            let mut value: serde_json::Value =
+                cadmpeg_core::serde_erase::json::from_slice(bytes).unwrap();
+            value["bodies"][0]["faces"][0]["surface"]["origin"] = json!([0.01, 0.02, 0.005]);
+            *bytes = cadmpeg_core::serde_erase::json::to_vec(&value).unwrap();
+        } else if name.ends_with("features.json") {
+            let mut response: serde_json::Value =
+                cadmpeg_core::serde_erase::json::from_slice(bytes).unwrap();
+            response["features"][2]["plane"] = json!({
+                "origin": {"x": 0.01, "y": 0.02, "z": 0.005},
+                "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                "x": {"x": 1.0, "y": 0.0, "z": 0.0}
+            });
+            response["features"][2]["constraints"] = json!([
+                {"constraintType": "HORIZONTAL", "entityId": "horiz-origin", "parameters": [
+                    {"parameterId": "localFirst", "value": "line0.start"},
+                    {"parameterId": "externalSecond", "queries": [{"queryString": "qOrigin(EntityType.VERTEX)"}]}
+                ]}
+            ]);
+            *bytes = cadmpeg_core::serde_erase::json::to_vec(&response).unwrap();
+        }
+    });
     let result = crate::test_support::review::decode(&bytes);
-    let row = constraint(&result, "horiz-origin");
+    let wire = crate::test_support::review::wire(&result);
+    let target = id("constraint", "side-sketch/horiz-origin");
+    let row = wire["design"]["sketch_constraints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == target)
+        .unwrap_or_else(|| panic!("{}", wire["design"]["sketch_constraints"]));
     assert_ne!(
         row["relation"]["value"]["b"],
         json!({"kind": "frame", "value": "origin"}),
