@@ -4,6 +4,7 @@ resolver = "2"
 members = [
   "crates/cadmpeg",
   "crates/cadmpeg-asm",
+  "crates/cadmpeg-check",
   "crates/cadmpeg-core",
   "crates/cadmpeg-layout-tables",
   "crates/cadmpeg-derive",
@@ -75,6 +76,7 @@ rust-version = "1.89"
 
 [workspace.dependencies]
 cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.18" }
+cadmpeg-check = { path = "crates/cadmpeg-check", version = "=0.7.18" }
 cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.18" }
 cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.18" }
 cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.18" }

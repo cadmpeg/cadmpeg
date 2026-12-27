@@ -934,7 +934,7 @@ fn decodes_sheets_viewports_annotations_resources_and_loss_codes() {
         );
     }
 
-    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validation runs");
+    let report = cadmpeg_check::validate::validate_neutral(ir).expect("validation runs");
     assert!(
         report
             .findings

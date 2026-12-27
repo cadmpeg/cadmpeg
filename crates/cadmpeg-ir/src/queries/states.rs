@@ -48,25 +48,25 @@ macro_rules! topology_arenas {
 macro_rules! declare_arenas {
     ($($field:ident: $arena:ident,)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub(crate) enum Arena {
+        pub enum Arena {
             $($arena,)*
         }
 
         impl Arena {
-            pub(crate) const fn label(self) -> &'static str {
+            pub const fn label(self) -> &'static str {
                 match self {
                     $(Self::$arena => stringify!($field),)*
                 }
             }
 
-            pub(crate) fn of_record(record: &RecordRef) -> (Self, &str) {
+            pub fn of_record(record: &RecordRef) -> (Self, &str) {
                 match record {
                     $(RecordRef::$arena(id) => (Self::$arena, id.as_str()),)*
                 }
             }
         }
 
-        pub(crate) fn records(topology: &Topology) -> Vec<(Arena, &str, usize)> {
+        pub fn records(topology: &Topology) -> Vec<(Arena, &str, usize)> {
             let mut records = Vec::new();
             $(for (at, record) in topology.$field.iter().enumerate() {
                 records.push((Arena::$arena, EntitySchema::identity(record), at));
@@ -91,7 +91,7 @@ macro_rules! declare_arenas {
         }
 
         impl Located<'_> {
-            pub(crate) fn copy_into(self, into: &mut Topology) {
+            pub fn copy_into(self, into: &mut Topology) {
                 match self.arena {
                     $(Arena::$arena => into
                         .$field
@@ -117,7 +117,7 @@ macro_rules! declare_arenas {
 topology_arenas!(declare_arenas);
 
 impl Arena {
-    pub(crate) fn of_entity(entity: &EntityRef) -> (Self, &str) {
+    pub fn of_entity(entity: &EntityRef) -> (Self, &str) {
         match entity {
             EntityRef::Body(id) => (Self::Body, id.as_str()),
             EntityRef::Face(id) => (Self::Face, id.as_str()),
@@ -129,7 +129,7 @@ impl Arena {
         }
     }
 
-    pub(crate) const fn name_kind(self) -> Option<NameKind> {
+    pub const fn name_kind(self) -> Option<NameKind> {
         match self {
             Self::Body => Some(NameKind::Body),
             Self::Face => Some(NameKind::Face),
@@ -149,23 +149,23 @@ impl fmt::Display for Arena {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Located<'a> {
-    pub(crate) arena: Arena,
+pub struct Located<'a> {
+    pub arena: Arena,
     topology: &'a Topology,
     index: usize,
     slot: u32,
 }
 
-pub(crate) struct ExtentSlots<'a> {
-    pub(crate) slots: Vec<u32>,
-    pub(crate) names: BTreeMap<&'a EntityRef, &'a NameEntry>,
+pub struct ExtentSlots<'a> {
+    pub slots: Vec<u32>,
+    pub names: BTreeMap<&'a EntityRef, &'a NameEntry>,
 }
 
 type SlotNames<'a> = HashMap<u32, Vec<(&'a EntityRef, &'a NameEntry)>>;
 
-pub(crate) struct Resolver<'a, 'g, 'c> {
+pub struct Resolver<'a, 'g, 'c> {
     index: &'c DesignRecords<'a>,
-    pub(crate) graph: &'g RefGraph<'g>,
+    pub graph: &'g RefGraph<'g>,
     geom_first: u32,
     geom_len: usize,
     geom_slot_by_id: Vec<Option<u32>>,
@@ -175,7 +175,7 @@ pub(crate) struct Resolver<'a, 'g, 'c> {
 }
 
 impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
-    pub(crate) fn new(index: &'c DesignRecords<'a>, graph: &'g RefGraph<'g>) -> Self {
+    pub fn new(index: &'c DesignRecords<'a>, graph: &'g RefGraph<'g>) -> Self {
         let ir = index.ir;
         let geom = &ir.geometry;
         let geom_first = graph.first_slot(geom).unwrap_or(0);
@@ -334,7 +334,7 @@ fn build_derived_children_csr(
 }
 
 impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
-    pub(crate) fn bottom(&self, checks: bool, bottom: Bottom<'_>) -> Option<State<'g>> {
+    pub fn bottom(&self, checks: bool, bottom: Bottom<'_>) -> Option<State<'g>> {
         let Bottom::Current(scope, position) = bottom else {
             return Some(State::empty(self.graph));
         };
@@ -358,7 +358,7 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
         ))
     }
 
-    pub(crate) fn geometry_extent<'b>(
+    pub fn geometry_extent<'b>(
         &self,
         bodies: impl IntoIterator<Item = &'b BodyId>,
         include_names: bool,
@@ -419,7 +419,7 @@ pub(crate) fn leaves_state(
     !held && (topology.contains(target) || !IdentitySet::contains(ids, target))
 }
 
-pub(crate) fn arenas(topology: &Topology) -> HashMap<&str, Arena, FastBuildHasher> {
+pub fn arenas(topology: &Topology) -> HashMap<&str, Arena, FastBuildHasher> {
     let mut arenas = HashMap::default();
     for (arena, id, _) in records(topology) {
         arenas.entry(id).or_insert(arena);
@@ -427,12 +427,12 @@ pub(crate) fn arenas(topology: &Topology) -> HashMap<&str, Arena, FastBuildHashe
     arenas
 }
 
-pub(crate) fn delta_records<'a>(
+pub fn delta_records<'a>(
     deltas: impl Iterator<Item = &'a crate::design::evaluation::StateDelta>,
 ) -> impl Iterator<Item = &'a Topology> {
     deltas.map(|delta| &delta.records)
 }
 
-pub(crate) mod state;
+pub mod state;
 pub(crate) mod visit;
-pub(crate) mod walk;
+pub mod walk;

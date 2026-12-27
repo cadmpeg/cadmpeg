@@ -17,9 +17,9 @@ use crate::test_support::test_dump::{
     set_test_units, table, POINT_CLASS, REV_SURFACE_CLASS,
 };
 use crate::RhinoCodec;
+use cadmpeg_check::draft::ModelCheckpoint;
 use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::ModelCheckpoint;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, Curve, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::UnknownId;
@@ -885,8 +885,8 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
                 .len(),
             1
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert_eq!(validation.error_count(), 0);
     });
 }
@@ -959,7 +959,8 @@ fn rejected_expansion_leaves_no_staged_entities_or_native_links() {
                 context.commit().expect("commit after rollback"),
                 false,
             );
-            let report = cadmpeg_ir::validate_neutral(committed.ir()).expect("validate neutral");
+            let report = cadmpeg_check::validate::validate_neutral(committed.ir())
+                .expect("validate neutral");
             assert_eq!(report.error_count(), 0, "{report:?}");
         });
     }

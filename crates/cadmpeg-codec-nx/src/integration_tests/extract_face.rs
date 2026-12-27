@@ -42,7 +42,8 @@ fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles
     ));
     assert_eq!(extract.reversed, None);
     let (mut ir, _report, fidelity) = result.into_parts();
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+    let validation =
+        cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(native_findings(ctx, &ir).is_empty());

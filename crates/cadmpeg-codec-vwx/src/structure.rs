@@ -2996,6 +2996,7 @@ fn scale_texture_rgb(r: i64, g: i64, b: i64, wide_count: &mut u64) -> Option<[f6
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_check::validate::validate_neutral;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
@@ -3003,7 +3004,6 @@ mod tests {
     use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey};
     use cadmpeg_ir::presentation::PresentationItem;
     use cadmpeg_ir::products::ProductDefinitionKind;
-    use cadmpeg_ir::validate::validate_neutral;
     use cadmpeg_ir::CadIr;
 
     use super::{

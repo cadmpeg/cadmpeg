@@ -10,7 +10,7 @@ const EPS_HOLE_POSITION_MM: f64 = 1.0e-8;
 
 fn decoded(bytes: &'static [u8]) -> serde_json::Value {
     let result = super::corpus_decode(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(result.ir())
 }
