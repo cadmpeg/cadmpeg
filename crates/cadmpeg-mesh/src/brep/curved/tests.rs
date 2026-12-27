@@ -8,6 +8,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::{BodyKind, Sense};
 
+use super::holds_inside;
 use crate::brep::tests::assert_valid;
 use crate::brep::{add_mesh_body, MeshBrepOptions, MeshBrepSummary, MeshInput};
 
@@ -201,6 +202,24 @@ fn a_cone_a_sphere_and_a_rounded_rim_are_recognized() {
         })
         .count();
     assert_eq!(rims, 2);
+}
+
+#[test]
+fn a_triangle_over_the_tip_of_a_cone_needs_a_corner_there() {
+    let corners = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
+    for (tip, crossed) in [
+        ([0.0, 0.0, 0.001], true),
+        ([0.0, -1.001, 0.0], true),
+        ([0.0, 0.0, 0.1], false),
+        ([0.0, -1.1, 0.0], false),
+        ([0.0, 1.0, 0.001], false),
+    ] {
+        assert_eq!(holds_inside(corners, tip), crossed, "{tip:?}");
+    }
+
+    let pointed = [[0.0, 0.0], [8.0, 0.0], [0.0, 6.0]];
+    let (_, summary) = recognized(&turned(&pointed, 48));
+    assert_eq!((summary.faces, summary.curved_faces), (3, 2));
 }
 
 #[test]

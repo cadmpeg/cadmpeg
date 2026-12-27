@@ -10,7 +10,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::math::array::{cross, dot, norm, scale, sub};
+use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale, segment_distance, sub};
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
@@ -57,6 +57,9 @@ const SAME_AXIS_MM: f64 = 1.0e-3;
 
 /// Farthest vertex from an exact shape as a multiple of the noise.
 const EXACT_NOISE: f64 = 2.0;
+
+/// A triangle this near to the tip of a cone needs a corner there.
+const TIP_CLEARANCE_MM: f64 = 2.0 * FIT_TOLERANCE_MM;
 
 /// The passes over all facets: the fewest facets of a patch, and whether it
 /// must be exact.
@@ -123,6 +126,31 @@ pub(super) struct Curved<'a> {
     /// The count of large patches around each facet that were no surface.
     misses: Vec<Cell<u8>>,
     noise: f64,
+}
+
+/// Whether `point` is on the triangle of `corners`, and not at a corner.
+fn holds_inside(corners: [V3; 3], point: V3) -> bool {
+    if corners
+        .iter()
+        .any(|&corner| distance(corner, point) <= TIP_CLEARANCE_MM)
+    {
+        return false;
+    }
+    let [a, b, c] = corners;
+    let sides = [(a, b), (b, c), (c, a)];
+    if sides
+        .iter()
+        .any(|&(from, to)| segment_distance(point, from, to) <= TIP_CLEARANCE_MM)
+    {
+        return true;
+    }
+    let Some(normal) = unit(cross(sub(b, a), sub(c, a))) else {
+        return false;
+    };
+    dot(sub(point, a), normal).abs() <= TIP_CLEARANCE_MM
+        && sides
+            .iter()
+            .all(|&(from, to)| dot(cross(sub(to, from), sub(point, from)), normal) > 0.0)
 }
 
 impl<'a> Curved<'a> {
@@ -252,6 +280,28 @@ impl<'a> Curved<'a> {
                             })
                     })
             })
+            && !self.crosses_tip(shape, facet)
+    }
+
+    /// Whether `facet` holds the tip of a cone at a place without a corner. A
+    /// face on a cone has no direction at the tip, so its boundary must stop
+    /// there or stay away from it.
+    fn crosses_tip(&self, shape: &Shape, facet: usize) -> bool {
+        let Shape::Cone { apex, .. } = *shape else {
+            return false;
+        };
+        self.facets[facet]
+            .triangles
+            .iter()
+            .filter_map(|&t| self.mesh.tris.get(usize::try_from(t).ok()?))
+            .filter_map(|triangle| {
+                let [a, b, c] = triangle.map(|v| {
+                    let place = usize::try_from(v).ok()?;
+                    self.mesh.pos.get(place).copied()
+                });
+                Some([a?, b?, c?])
+            })
+            .any(|corners| holds_inside(corners, apex))
     }
 
     /// Whether neighbours of `members` turn against each other as much as
