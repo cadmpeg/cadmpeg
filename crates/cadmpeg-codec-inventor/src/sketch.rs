@@ -5098,7 +5098,7 @@ pub(crate) mod tests {
     #[test]
     fn a_mirrored_block_placement_reverses_a_placed_arc() {
         let inventory = half_disc_inventory();
-        let entities = record_index(&inventory.entities);
+        let entities = super::record_index(&inventory.entities);
         let arc = &inventory.entities[4];
         let mirror = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]].map(|row| row.map(real));
         let placement = block_placement(&mirror).expect("rigid placement");

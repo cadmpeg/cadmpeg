@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_asm::{nurbs::toks::SubtypeTable, sab::Record};
 use cadmpeg_core::{
-    decode::{unique_entries, unique_index, DecodeContext, View},
+    decode::{unique_entries, DecodeContext, View},
     CodecError,
 };
 

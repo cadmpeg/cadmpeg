@@ -548,7 +548,7 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
             &node(&plate),
             inventory,
             &source_index(inventory),
-            &property_index(inventory),
+            &crate::record_identity::record_index(&inventory.properties),
             &generator_index(inventory),
         )
         .expect("producers")

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical attachment edges selected through exact stored revisions.
 
-use cadmpeg_core::{
-    decode::{unique_index, DecodeContext},
-    CodecError,
-};
+use cadmpeg_core::{decode::DecodeContext, CodecError};
 
 use super::operands;
 use crate::feature::node::Node;

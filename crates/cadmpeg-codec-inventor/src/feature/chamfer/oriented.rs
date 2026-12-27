@@ -2,10 +2,7 @@
 //! Distance-angle and two-distance chamfers whose edges and support face join
 //! stored revisions of one input body state.
 
-use cadmpeg_core::{
-    decode::{unique_index, DecodeContext},
-    CodecError,
-};
+use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength};
 
 use super::Operands;

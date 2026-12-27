@@ -100,7 +100,7 @@ impl ProfileIndex<'_> {
     }
 
     fn wire(&self, token: &str, ordinal: u32) -> Option<(&PmDcKernelEntityLink, &ProfileWire)> {
-        let link = *self.kernel_links.get(&(token, ordinal))?;
+        let link = (*self.kernel_links.get(&(token, ordinal))?)?;
         let body = self
             .bodies
             .get(&(token, link.body.record_ordinal()?))?
@@ -441,7 +441,7 @@ impl ProfileIndex<'_> {
         let mut curves = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for &ordinal in links {
-            let link = *self.kernel_links.get(&(token, ordinal))?;
+            let link = (*self.kernel_links.get(&(token, ordinal))?)?;
             let body = self
                 .bodies
                 .get(&(token, link.body.record_ordinal()?))?

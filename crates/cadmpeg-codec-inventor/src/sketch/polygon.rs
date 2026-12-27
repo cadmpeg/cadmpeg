@@ -215,7 +215,7 @@ fn regular_sides(
         return None;
     }
     let mut lines = Vec::new();
-    for entity in entities.values() {
+    for entity in entities.values().flatten() {
         if entity.identity.segment_token.as_str() != token || entity.sketch.index() != sketch {
             continue;
         }
