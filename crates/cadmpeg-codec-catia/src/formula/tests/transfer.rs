@@ -64,7 +64,7 @@ fn decode_transfers_a_complete_typed_input_when_the_formula_output_is_unresolved
             counter.as_str()
         );
     }
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .findings
         .is_empty());
@@ -216,7 +216,7 @@ fn decode_transfers_a_closed_length_formula_and_its_input() {
         decoded.source_fidelity().annotations.exactness()[output.id.as_str()].fields()["kind"],
         cadmpeg_ir::Exactness::Derived
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .findings
         .is_empty());
@@ -289,7 +289,7 @@ fn decode_transfers_unset_non_numeric_formula_inputs_without_deriving_the_output
         assert!(inputs(output).is_empty());
         assert_eq!(withheld_formulas(&decoded), Some(1));
         assert_eq!(unread_values(&decoded), Some(1));
-        assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -371,7 +371,7 @@ fn decode_transfers_ordered_multi_input_formula_dependencies() {
             cadmpeg_ir::scalar::FiniteReal::new(15.0).unwrap()
         ))
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .findings
         .is_empty());
@@ -601,7 +601,7 @@ fn a_formula_chain_transfers_each_formula_that_evaluates() {
         }
         assert_eq!(withheld_formulas(&decoded), withheld, "{case}");
         assert!(
-            cadmpeg_ir::validate::validate_neutral(decoded.ir())
+            cadmpeg_check::validate::validate_neutral(decoded.ir())
                 .expect("validate the neutral model")
                 .findings
                 .is_empty(),
@@ -727,7 +727,7 @@ fn a_formula_of_measured_geometry_transfers_its_text_unchecked() {
     );
     assert_eq!(withheld_formulas(&decoded), None);
     assert_eq!(unchecked_formulas(&decoded), Some(1));
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

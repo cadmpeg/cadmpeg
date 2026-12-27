@@ -65,7 +65,6 @@ use crate::brep::line_pcurves::{line_of, same_values, EVALUATION_ROUNDING};
 use crate::brep::records::BodyNativeKey;
 use crate::brep::topology::intcurve_recovery::{
     edge_endpoints_and_tolerance, edge_raw_range, recover_cacheless_intcurve_with, EdgeUseContext,
-    RecoveredCurve,
 };
 use crate::brep::{
     count_kind, ApproximatedProceduralCurveEdge, AsmBrep, Carriers, ProceduralCurveSource, Stats,
@@ -893,23 +892,13 @@ fn compute_curve_unit_inner<'s>(
                 &surface_lookup,
                 &uses,
             )? {
-                Some(RecoveredCurve::Exact(curve)) => {
+                Some(recovered) => {
+                    recovered.count_in(&mut stats);
+                    approximated_residual = recovered.max_residual;
                     carriers.curve_geo.insert(
                         cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(recovered.curve)),
                     );
-                    stats.nurbs_curves += 1;
-                }
-                Some(RecoveredCurve::Approximated {
-                    curve,
-                    max_residual,
-                }) => {
-                    approximated_residual = Some(max_residual);
-                    carriers.curve_geo.insert(
-                        cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    );
-                    stats.nurbs_curves += 1;
                 }
                 None => {
                     sticky_undecoded = true;
@@ -960,23 +949,13 @@ fn compute_curve_unit_inner<'s>(
                 &surface_lookup,
                 &uses,
             )? {
-                Some(RecoveredCurve::Exact(curve)) => {
+                Some(recovered) => {
+                    recovered.count_in(&mut stats);
+                    approximated_residual = recovered.max_residual;
                     carriers.curve_geo.insert(
                         cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(recovered.curve)),
                     );
-                    stats.nurbs_curves += 1;
-                }
-                Some(RecoveredCurve::Approximated {
-                    curve,
-                    max_residual,
-                }) => {
-                    approximated_residual = Some(max_residual);
-                    carriers.curve_geo.insert(
-                        cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    );
-                    stats.nurbs_curves += 1;
                 }
                 None => {
                     sticky_undecoded = true;

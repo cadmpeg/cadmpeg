@@ -79,9 +79,7 @@ fn neutral_parameters_recompute_and_patch_only_the_edited_record() {
         );
     }
     let depth = parameter(decoded.ir(), "Depth").id.clone();
-    decoded
-        .ir_mut()
-        .edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut decoded.ir_mut(), &Strictness::default())
         .unwrap()
         .set_parameter_expression(&depth, neutral("20[mm]", &[]))
         .unwrap();
