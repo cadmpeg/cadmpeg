@@ -384,7 +384,8 @@ that measures its sheet along neither sheet axis, and an annotation of an
 instance definition?
 
 **Known.** `along` names a sheet axis or a model direction. An annotation that
-is a member of an instance definition is retained.
+is a member of an instance definition is retained and charges
+`reference.annotation-not-placed`; the expansion holds the other members.
 
 **Need.** A home for each, or a reason for its absence.
 

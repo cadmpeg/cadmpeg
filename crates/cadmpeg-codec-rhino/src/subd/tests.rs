@@ -74,33 +74,16 @@ impl Default for Fixture {
 }
 
 fn anonymous(body: &[u8]) -> Vec<u8> {
-    let mut bytes = ANONYMOUS.to_le_bytes().to_vec();
-    bytes.extend_from_slice(
-        &i64::try_from(body.len() + 4)
-            .expect("anonymous length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(body);
-    bytes.extend_from_slice(&crc32fast::hash(body).to_le_bytes());
-    bytes
+    crate::test_support::test_dump::crc_chunk(ArchiveVersion::V5, ANONYMOUS, body)
 }
 
 fn anonymous_mixed(body: &[u8], children: &[Range<usize>]) -> Vec<u8> {
-    let direct = crate::chunks::direct_checksum_ranges(&(0..body.len()), children)
-        .expect("valid SubD fixture children");
-    let mut hasher = crc32fast::Hasher::new();
-    for range in &direct {
-        hasher.update(&body[range]);
-    }
-    let mut bytes = ANONYMOUS.to_le_bytes().to_vec();
-    bytes.extend_from_slice(
-        &i64::try_from(body.len() + 4)
-            .expect("anonymous length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(body);
-    bytes.extend_from_slice(&hasher.finalize().to_le_bytes());
-    bytes
+    crate::test_support::test_dump::crc_chunk_excluding(
+        ArchiveVersion::V5,
+        ANONYMOUS,
+        body,
+        children,
+    )
 }
 
 fn rotate_symmetry(symmetry_type: u8, include_legacy_plane: bool) -> Vec<u8> {
