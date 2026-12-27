@@ -114,29 +114,28 @@ fn disjoint_cylinder_regions_sample_solved_curves_across_the_seam() {
             .vector_from(Point3::from(start))
             .unit()
             .expect("direction");
-        Curve {
-            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        Curve::new(
+            CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 LineCurve::try_new(Point3::from(start), direction).expect("line"),
             )),
-            parameter_range: None,
-            source_object: None,
-        }
+        )
     };
     let arc =
         |id: u32, center: [f64; 3], axis: [f64; 3], reference: [f64; 3], range: [f64; 2]| Curve {
-            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                CircleCurve::try_new(
-                    Point3::from(center),
-                    Vector3::from(axis),
-                    Vector3::from(reference),
-                    2.0,
-                )
-                .expect("circle"),
-            )),
             parameter_range: IncreasingParameterInterval::new(range),
-            source_object: None,
+            ..Curve::new(
+                CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    CircleCurve::try_new(
+                        Point3::from(center),
+                        Vector3::from(axis),
+                        Vector3::from(reference),
+                        2.0,
+                    )
+                    .expect("circle"),
+                )),
+            )
         };
     let pi = std::f64::consts::PI;
     let curves = vec![
@@ -389,31 +388,30 @@ fn periodic_cylinder_regions_compare_unwrapped_u_bounds_modulo_one_turn() {
     let tau = std::f64::consts::TAU;
     let point = |angle: f64, z: f64| [2.0 * angle.cos(), 2.0 * angle.sin(), z];
     let arc = |id: u32, z: f64, range: [f64; 2]| Curve {
-        id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("circle"),
-        )),
         parameter_range: IncreasingParameterInterval::new(range),
-        source_object: None,
+        ..Curve::new(
+            CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    2.0,
+                )
+                .expect("circle"),
+            )),
+        )
     };
     let line = |id: u32, start: [f64; 3], end: [f64; 3]| {
         let direction = Vector3::new(end[0] - start[0], end[1] - start[1], end[2] - start[2])
             .unit()
             .expect("direction");
-        Curve {
-            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        Curve::new(
+            CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 LineCurve::try_new(Point3::from(start), direction).expect("line"),
             )),
-            parameter_range: None,
-            source_object: None,
-        }
+        )
     };
     let seam_start = 6.2_f64;
     let seam_end = 0.1_f64 + tau;

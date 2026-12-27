@@ -684,11 +684,7 @@ mod tests {
                 None,
             ),
         });
-        ir.geometry.coedges[index].pcurves = vec![PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }];
+        ir.geometry.coedges[index].pcurves = vec![PcurveUse::new(id)];
         let sense = ir.geometry.coedges[index].sense;
         let traversed = |ir: &CadIr| {
             ir.geometry.coedges[index].pcurves[0]
@@ -926,11 +922,10 @@ mod tests {
     ) -> CadIr {
         let mut ir = CadIr::empty();
         let surface_id = SurfaceId::mint("catia:test:surface#0").expect("surface");
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(surface),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(surface),
+        ));
         let face = FaceId::mint("catia:test:face#0").expect("face");
         let vertex = |ordinal: usize| {
             VertexId::mint(format!("catia:test:vertex#{ordinal}")).expect("vertex")
@@ -947,11 +942,7 @@ mod tests {
                     FinitePoint3::new(points[*from]).expect("finite"),
                     None,
                 ));
-                ir.geometry.vertices.push(Vertex {
-                    id: vertex(*from),
-                    point,
-                    tolerance: None,
-                });
+                ir.geometry.vertices.push(Vertex::new(vertex(*from), point));
                 let delta = Vector3::new(
                     points[*to].x - points[*from].x,
                     points[*to].y - points[*from].y,
@@ -972,30 +963,26 @@ mod tests {
                     ),
                 };
                 let curve = CurveId::mint(format!("catia:test:curve#{ordinal}")).expect("curve");
-                ir.geometry.curves.push(Curve {
-                    id: curve.clone(),
-                    parameter_range: None,
-                    geometry: CurveGeometry::Solved(geometry),
-                    source_object: None,
-                });
+                ir.geometry
+                    .curves
+                    .push(Curve::new(curve.clone(), CurveGeometry::Solved(geometry)));
                 let edge = EdgeId::mint(format!("catia:test:edge#{ordinal}")).expect("edge");
                 ir.geometry.edges.push(Edge {
-                    id: edge.clone(),
                     ends: Some(EdgeEnds::new(vertex(*from), vertex(*to))),
-                    carrier: EdgeCarrier::new(Some(curve), Some([0.0, end])).expect("range"),
-                    tolerance: None,
+                    ..Edge::new(
+                        edge.clone(),
+                        EdgeCarrier::new(Some(curve), Some([0.0, end])).expect("range"),
+                    )
                 });
                 let coedge =
                     CoedgeId::mint(format!("catia:test:coedge#{ordinal}")).expect("coedge");
-                ir.geometry.coedges.push(Coedge {
-                    id: coedge.clone(),
-                    owner_loop: loop_id.clone(),
+                ir.geometry.coedges.push(Coedge::new(
+                    coedge.clone(),
+                    loop_id.clone(),
                     edge,
-                    radial_next: coedge.clone(),
-                    sense: Sense::Forward,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                    coedge.clone(),
+                    Sense::Forward,
+                ));
                 coedges.push(coedge);
             }
             ir.geometry.loops.push(Loop {
@@ -1005,16 +992,13 @@ mod tests {
             });
             loop_ids.push(loop_id);
         }
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint("catia:test:shell#0").expect("shell"),
-            surface: surface_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(loop_ids),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint("catia:test:shell#0").expect("shell"),
+            surface_id,
+            Sense::Forward,
+            FaceLoops::unspecified(loop_ids),
+        ));
         let group = (0..u32::try_from(triangles.len()).expect("triangle count")).collect();
         let mesh =
             TessellationMesh::from_list_lanes(points.to_vec(), triangles, None).expect("mesh");

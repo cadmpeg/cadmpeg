@@ -31,8 +31,7 @@ use super::names::native;
 use super::swept::Context;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::conversions::{BendRadius, Conversion, Stated};
-
-const MM_PER_M: f64 = 1000.0;
+use crate::stored::NATIVE_TO_IR;
 
 #[derive(Default)]
 pub(super) struct Converted {
@@ -122,13 +121,13 @@ fn build(
         picks: Picks::Named(Members::new(vec![fixed]).map_err(|_| "the fixed face has no pick")?),
         native: None,
     };
-    let thickness = PositiveLength::new(stated.thickness * MM_PER_M)
+    let thickness = PositiveLength::new(stated.thickness * NATIVE_TO_IR)
         .ok_or("the thickness is not a positive length")?;
     let bound = context.entries.owned(feature, "D1").cloned();
     let radius = match &bound {
         Some(id) => Dimension::Parameter(id.clone()),
         None => Dimension::Literal(
-            NonNegativeLength::new(stated.radius * MM_PER_M)
+            NonNegativeLength::new(stated.radius * NATIVE_TO_IR)
                 .ok_or("the default radius is not a length")?,
         ),
     };

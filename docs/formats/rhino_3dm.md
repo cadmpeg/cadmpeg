@@ -2515,6 +2515,12 @@ A boundary of type `-1` gives a loop without a role in CADIR. A permutation of
 another length than its trims pairs none of them; CADIR reports it and keeps
 each trim on its own edge.
 
+A face that does not read is given up alone, with a loss. Its mated trims keep
+their places in the shell permutation, and an edge curve that one of them stores
+still serves its mate. A face with a seam or mated trim that has no model-space
+edge curve after the pairing is given up too: without the curve, the two ends of
+the trim have no positions.
+
 `TCODE_LEGACY_SHL` (`0x00010003`) contains one
 `TCODE_LEGACY_SHLSTUFF` (`0x00010103`):
 
@@ -3093,8 +3099,9 @@ The outer CRC covers the uncompressed bytes. The anonymous method-1 chunk has
 its own chunk CRC after the compressed stream. The chunk declaration provides
 the compressed-input boundary; the zlib stream consumes its entire chunk body.
 Inflated output has exactly the declared size. Unknown methods, wrong method-1
-chunk type, zlib failure, truncation, trailing compressed bytes, and outer CRC
-failure make the buffer invalid.
+chunk type, zlib failure, truncation, and trailing compressed bytes make the
+buffer invalid. A wrong outer CRC or a wrong chunk CRC keeps the bytes and has a
+`container.integrity-failure` loss.
 
 ## 11. Class UUID registry
 
@@ -3917,6 +3924,9 @@ fills missing trim and loop boxes from the C2 curves after topology loading;
 they do not replace the ordered topology or the C3-derived vertex positions.
 The render and analysis mesh sides are optional caches. A malformed or wrong-
 class present mesh is discarded while the Brep topology remains transferable.
+A face without a loop, or with a loop that has no trim on an edge, is dropped
+alone with a loss. The other faces stay. A face of a V1 shell that does not
+read is also dropped alone.
 The outer flag is a legacy solid hint: the source reader sets its runtime
 `m_is_solid` cache to outward-solid only when the flag is 1 and the completed
 Brep passes `IsSolid()`. CADIR does not promote that conditional cache to a
@@ -4531,7 +4541,8 @@ kind and counts how often it was read:
 The bounds, saved limit points, render mesh, content serials, and topology and
 geometry hashes are caches that the control cage determines, and have no loss.
 
-Each level is anonymous version 1.1:
+Each level is anonymous version 1.0 or later. The render-mesh byte exists from
+minor 1 on. Its value has no use, and no payload belongs to it:
 
 ```
 u16 level index
@@ -4562,9 +4573,20 @@ edge pointers, face pointers, and a V5/V6 zero end marker. Tags are 0 unset,
 
 Edge records contain tag, face count, two sector coefficients, start
 sharpness, two vertex pointers, face pointers, the pre-V7 zero marker, and in
-V8 an optional eight-byte end sharpness addition. V5 through V7 map scalar
-sharpness to both endpoints; V8 stores `[start,end]`. Edge tags are 0
-unset, 1 smooth, 2 crease, and 4 smooth-X.
+V8 an optional eight-byte end sharpness addition. V8 stores `[start,end]`. The
+class does not use the scalar sharpness of V5 through V7, so an edge of those
+archives has no sharpness, and a stored value other than zero has a loss. Edge
+tags are 0 unset, 1 smooth, 2 crease, and 4 smooth-X.
+
+The sector coefficient at an edge end is 0 on a crease edge and at a smooth
+vertex. At another end of a smooth edge it is `1/2 + cos(a / n) / 3`, held to
+the interval from 1/6 to 5/6. `n` is the number of faces in the sector, which
+the crease edges at the vertex bound. `a` is a full turn at a dart and a half
+turn at a crease. At a corner, `a` is the angle between the two crease edges,
+rounded to a multiple of 5 degrees from 5 to 180 degrees. Where one crease edge
+is the bound on both sides of the sector, `a` is a half turn. Writers before
+openNURBS 7.17 store a wrong coefficient on a smooth edge that ends at a corner.
+The decoder leaves the coefficients of such an edge out and reports them.
 
 Face records contain level-zero ancestor ID, obsolete parent ID, directed edge
 count and edge pointers, then pre-V7 zero marker or V7+ additions including
@@ -5368,7 +5390,8 @@ if double_vertex_count != 0:
 ```
 
 The double-vertex count equals mesh vertex count and every value is finite.
-Vertex and face indices are in range.
+Vertex and face indices are in range. A mapping, ngon, or double-vertex chunk
+that breaks these rules is dropped alone with a loss, and the mesh stays.
 
 Archive versions 4 and 5 do not have the inline minor-6 n-gon chunk. Their
 legacy n-gon grouping, when present, is the section 7.2.4 class-userdata item.
@@ -5609,6 +5632,7 @@ archive >= 80:
   u8 end_sharpness_size
   if 255: no end sharpness; end = start
   if 8: f64 sharpness_end
+archive < 80: the class does not use sharpness_start
 archive >= 70: component additions
 ```
 
@@ -7082,7 +7106,9 @@ long `TCODE_VIEW_RECORD` children. The list records are CRC-bearing; their CRC
 covers the count and any direct suffix bytes and excludes each complete child
 chunk. Each child has its own CRC and bounded body. The readers require
 the defined child typecode for every counted child; an unexpected typecode or
-short framing fails that list read.
+short framing fails that list read. A framed construction plane that does not
+parse is dropped alone, and so is a view child. A repeated child of one view
+replaces the preceding one. Each case has a loss.
 
 The direct-body long children `TCODE_VIEW_VIEWPORT`, `TCODE_VIEW_CPLANE`,
 `TCODE_VIEW_TARGET`, `TCODE_VIEW_POSITION`, `TCODE_VIEW_NAME`,

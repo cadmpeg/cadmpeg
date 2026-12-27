@@ -8,7 +8,6 @@ use cadmpeg_ir::design::ops::shared::Span;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendSet, ConnectBetween, FlangeHeight, SheetMetal, SheetMetalKind, StampForm, StampOutline,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 
 use super::{drawn, limit, shapes};
@@ -22,12 +21,9 @@ pub(super) fn state(
 ) -> Result<FeatureOperation, CodecError> {
     let mut kind = kind.clone();
     fill(&mut kind, operands, reach)?;
-    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
         kind,
-        allowance: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    ))))
 }
 
 fn fill(

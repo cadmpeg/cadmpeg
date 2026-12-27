@@ -154,10 +154,11 @@ pub(super) fn append_consolidated_revolutions(
         )?;
         admission.charge()?;
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: directrix.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(payload)),
             source_object: Some(cgm_source("profile-circle", profile.record_id)?),
+            ..Curve::new(
+                directrix.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(payload)),
+            )
         });
         let surface = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "consolidated", "surface-revolution-surface"),
@@ -227,11 +228,7 @@ pub(super) fn append_consolidated_revolutions(
         admission.charge()?;
         ir.geometry
             .add_constructed_surface(
-                Surface {
-                    id: surface,
-                    geometry: torus_geometry.clone().unwrap_or(unknown),
-                    source_object: None,
-                },
+                Surface::new(surface, torus_geometry.clone().unwrap_or(unknown)),
                 ProceduralSurface::new(
                     procedural_id,
                     ProceduralSurfaceDefinition::Revolution(RevolutionSurfaceConstruction::legacy(
@@ -955,9 +952,8 @@ pub(super) fn try_decode_freeform_surfaces(
                 admitted!(admission.charge());
                 owned_carriers.insert(surface.pos, ir.geometry.surfaces.len());
                 ir.geometry.surfaces.push(Surface {
-                    id,
-                    geometry: surface.geometry,
                     source_object: Some(surface.source_object),
+                    ..Surface::new(id, surface.geometry)
                 });
             }
         }
@@ -1105,13 +1101,14 @@ pub(super) fn try_decode_freeform_surfaces(
                 ));
                 admitted!(admission.charge());
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
                     source_object: Some(admitted!(cgm_source_key(
                         "b2-nurbs-curve-frame",
                         format_args!("{:010}", curve.pos)
                     ))),
+                    ..Curve::new(
+                        id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
+                    )
                 });
                 standalone_wires.push((id, curve.spline.range, curve.pos));
             }
@@ -1131,13 +1128,14 @@ pub(super) fn try_decode_freeform_surfaces(
                 ));
                 admitted!(admission.charge());
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
                     source_object: Some(admitted!(cgm_source_key(
                         "a5-nurbs-curve-frame",
                         format_args!("{:010}", curve.pos)
                     ))),
+                    ..Curve::new(
+                        id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
+                    )
                 });
                 standalone_wires.push((id, curve.spline.range, curve.pos));
             }
@@ -1166,19 +1164,20 @@ pub(super) fn try_decode_freeform_surfaces(
                 ));
                 admitted!(admission.charge());
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            circle.center,
-                            circle.frame,
-                            circle.radius,
-                        ),
-                    )),
                     source_object: Some(admitted!(cgm_source_key(
                         "b2-spatial-circle-frame",
                         format_args!("{:010}", circle.pos)
                     ))),
+                    ..Curve::new(
+                        id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                            cadmpeg_ir::geometry::analytic::CircleCurve::new(
+                                circle.center,
+                                circle.frame,
+                                circle.radius,
+                            ),
+                        )),
+                    )
                 });
                 standalone_wires.push((id, Some(parameter_range), circle.pos));
             }
@@ -1721,12 +1720,7 @@ fn attach_standalone_wires(
         )?;
         let Some([start, end]) = ends else {
             admission.charge()?;
-            ir.geometry.edges.push(Edge {
-                id: edge_id,
-                carrier,
-                ends: None,
-                tolerance: None,
-            });
+            ir.geometry.edges.push(Edge::new(edge_id, carrier));
             continue;
         };
         let point_ids = [
@@ -1770,27 +1764,17 @@ fn attach_standalone_wires(
         admission.charge()?;
         admission.charge()?;
         ir.geometry.vertices.extend([
-            Vertex {
-                id: end_vertex_id,
-                point: end_vertex_point_id,
-                tolerance: None,
-            },
-            Vertex {
-                id: start_vertex_id,
-                point: start_vertex_point_id,
-                tolerance: None,
-            },
+            Vertex::new(end_vertex_id, end_vertex_point_id),
+            Vertex::new(start_vertex_id, start_vertex_point_id),
         ]);
         let [start_edge_vertex_id, end_edge_vertex_id] = edge_vertex_ids;
         admission.charge()?;
         ir.geometry.edges.push(Edge {
-            id: edge_id,
-            carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start_edge_vertex_id,
                 end_edge_vertex_id,
             )),
-            tolerance: None,
+            ..Edge::new(edge_id, carrier)
         });
     }
     for _ in 0..3 {
@@ -2026,12 +2010,14 @@ fn consolidated_line_profiles(
         profiles.push(ConsolidatedLineProfile {
             curve: Curve {
                 parameter_range: Some(line.range),
-                id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(payload)),
                 source_object: Some(cgm_source_key(
                     "b2-03-0e-frame",
                     format_args!("{:010}", line.pos),
                 )?),
+                ..Curve::new(
+                    id,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(payload)),
+                )
             },
             range: line.range.endpoints(),
             pos: line.pos,
@@ -2231,12 +2217,10 @@ fn append_a5_rolling_ball_pools(
                 Exactness::Derived,
             )?;
             admission.charge()?;
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
+            ir.geometry.curves.push(Curve::new(
                 id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            });
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            ));
         }
         let definition = jet.definition().ok_or_else(|| {
             cadmpeg_core::CodecError::malformed("invalid CATIA rolling-ball stations")
@@ -2261,14 +2245,13 @@ fn append_a5_rolling_ball_pools(
             Exactness::Unknown,
         )?;
         admission.charge()?;
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: procedural_id.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
 
         annotate(
             annotations,
@@ -2517,11 +2500,9 @@ fn attach_closed_two_edge_face(
         Exactness::Derived,
     )?;
     admission.charge()?;
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(surface_id.clone(), geometry));
     for ((id, curve), edge) in curve_ids
         .into_iter()
         .zip(boundary_curves)
@@ -2536,12 +2517,10 @@ fn attach_closed_two_edge_face(
             Exactness::Derived,
         )?;
         admission.charge()?;
-        ir.geometry.curves.push(Curve {
+        ir.geometry.curves.push(Curve::new(
             id,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            source_object: None,
-        });
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        ));
     }
     for key in [
         cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
@@ -2579,11 +2558,10 @@ fn attach_closed_two_edge_face(
             .points
             .push(Point::new(point_ids[index].clone(), position, None));
         admission.charge()?;
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_ids[index].clone(),
-            point: point_ids[index].clone(),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            vertex_ids[index].clone(),
+            point_ids[index].clone(),
+        ));
     }
     for (index, carrier) in [first_carrier, second_carrier].into_iter().enumerate() {
         let end_vertices = if index == 0 || same_order {
@@ -2607,13 +2585,11 @@ fn attach_closed_two_edge_face(
         }
         admission.charge()?;
         ir.geometry.edges.push(Edge {
-            id: edge_ids[index].clone(),
-            carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 end_vertices[0].clone(),
                 end_vertices[1].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(edge_ids[index].clone(), carrier)
         });
         admission.charge()?;
         ir.geometry.pcurves.push(Pcurve {
@@ -2630,17 +2606,18 @@ fn attach_closed_two_edge_face(
         .map_err(cadmpeg_core::CodecError::malformed)?;
         admission.charge()?;
         ir.geometry.coedges.push(Coedge {
-            id: coedge_ids[index].clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_ids[index].clone(),
-            radial_next: coedge_ids[index].clone(),
-            sense: if against {
-                Sense::Reversed
-            } else {
-                Sense::Forward
-            },
             pcurves: vec![pcurve_use],
-            use_curve: None,
+            ..Coedge::new(
+                coedge_ids[index].clone(),
+                loop_id.clone(),
+                edge_ids[index].clone(),
+                coedge_ids[index].clone(),
+                if against {
+                    Sense::Reversed
+                } else {
+                    Sense::Forward
+                },
+            )
         });
     }
     admission.charge()?;
@@ -2650,20 +2627,17 @@ fn attach_closed_two_edge_face(
         boundary: LoopBoundary::Ring(ring),
     });
     admission.charge()?;
-    ir.geometry.faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: surface_id,
-        sense: if face_is_forward {
+    ir.geometry.faces.push(Face::new(
+        face_id.clone(),
+        shell_id.clone(),
+        surface_id,
+        if face_is_forward {
             Sense::Forward
         } else {
             Sense::Reversed
         },
-        loops: FaceLoops::classified(loop_id, Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        FaceLoops::classified(loop_id, Vec::new()),
+    ));
     admission.charge()?;
     ir.geometry
         .shells
@@ -2675,15 +2649,7 @@ fn attach_closed_two_edge_face(
         vec![shell_id],
     ));
     admission.charge()?;
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body_id, BodyKind::Sheet));
     refusal.push_two_edge_binding_inferred(owner_pos, desired_forward.is_some());
     if fitted_surface {
         refusal.push_sheet_surface_fitted(1, 0, 0, 0);
@@ -2742,11 +2708,11 @@ pub(super) fn append_freeform_surface_pools(
         )?;
         admission.charge()?;
         ir.geometry.surfaces.push(Surface {
-            id,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                surface.geometry.clone(),
-            )),
             source_object: Some(source_object),
+            ..Surface::new(
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.geometry.clone())),
+            )
         });
     }
 
@@ -2772,11 +2738,10 @@ pub(super) fn append_freeform_surface_pools(
             Exactness::Unknown,
         )?;
         admission.charge()?;
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
 
         let procedural_id = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "offset", "construction"),
@@ -2866,12 +2831,10 @@ pub(super) fn append_freeform_surface_pools(
             Exactness::Derived,
         )?;
         admission.charge()?;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
+        ir.geometry.curves.push(Curve::new(
             id,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-            source_object: None,
-        });
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+        ));
     }
 
     append_a5_rolling_ball_pools(ir, annotations, data, records, refusal, admission)?;
@@ -3188,10 +3151,8 @@ fn append_resolved_consolidated_surface_curves(
         let Some(run) = complete_runs.get(&resolved.block.pcurves[0].pos) else {
             continue;
         };
-        let mut sides: [IntcurveSupportSide; 2] = std::array::from_fn(|_| IntcurveSupportSide {
-            surface: None,
-            pcurve: None,
-        });
+        let mut sides: [IntcurveSupportSide; 2] =
+            std::array::from_fn(|_| IntcurveSupportSide::new());
         let mut standard_endpoint_loci = None;
         for (side, binding) in resolved.supports.iter().enumerate() {
             let pcurve = &resolved.block.pcurves[side];
@@ -3230,6 +3191,7 @@ fn append_resolved_consolidated_surface_curves(
                 sides[side] = IntcurveSupportSide {
                     surface: Some(surface_id.clone()),
                     pcurve: Some(geometry.into()),
+                    ..IntcurveSupportSide::new()
                 };
                 continue;
             }
@@ -3277,13 +3239,12 @@ fn append_resolved_consolidated_surface_curves(
                         )?;
                         admission.charge()?;
                         let surface_owner_id = id.clone();
-                        ir.geometry.surfaces.push(Surface {
-                            id: surface_owner_id,
-                            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        ir.geometry.surfaces.push(Surface::new(
+                            surface_owner_id,
+                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                                 record: None,
                             }),
-                            source_object: None,
-                        });
+                        ));
                         let procedural_id = crate::resource::compose_index_id(
                             &cadmpeg_ir::identity_namespace!(
                                 "catia",
@@ -3325,6 +3286,7 @@ fn append_resolved_consolidated_surface_curves(
                 sides[side] = IntcurveSupportSide {
                     surface: Some(surface),
                     pcurve: Some(geometry.into()),
+                    ..IntcurveSupportSide::new()
                 };
                 continue;
             }
@@ -3428,9 +3390,8 @@ fn append_resolved_consolidated_surface_curves(
                 admission.charge()?;
                 let surface_owner_id = id.clone();
                 ir.geometry.surfaces.push(Surface {
-                    id: surface_owner_id,
-                    geometry: carrier,
                     source_object,
+                    ..Surface::new(surface_owner_id, carrier)
                 });
                 let stored_id = id.clone();
                 surface_ids.insert(key, stored_id);
@@ -3443,6 +3404,7 @@ fn append_resolved_consolidated_surface_curves(
             sides[side] = IntcurveSupportSide {
                 surface: Some(surface),
                 pcurve: Some(geometry.into()),
+                ..IntcurveSupportSide::new()
             };
         }
         if resolved.endpoint_loci.is_none() {
@@ -3494,6 +3456,7 @@ fn append_resolved_consolidated_surface_curves(
                         sides[partner] = IntcurveSupportSide {
                             surface: Some(freeform_surface_ids[carrier].clone()),
                             pcurve: Some(partner_pcurve.into()),
+                            ..IntcurveSupportSide::new()
                         };
                         partner_support_blocks.insert(resolved.block.pcurves[0].pos);
                         Some((resolved_side, carrier))
@@ -3830,6 +3793,7 @@ fn append_resolved_consolidated_surface_curves(
                     let copy_side = |side: usize| IntcurveSupportSide {
                         surface: Some(binding.standard_surfaces[side].clone()),
                         pcurve: Some(binding.edge_pcurves[side].clone().into()),
+                        ..IntcurveSupportSide::new()
                     };
                     sides = [copy_side(0), copy_side(1)];
                 }
@@ -3937,12 +3901,10 @@ fn append_resolved_consolidated_surface_curves(
             )?;
             admission.charge()?;
             let curve_owner_id = curve_id.clone();
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: curve_owner_id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-                source_object: None,
-            });
+            ir.geometry.curves.push(Curve::new(
+                curve_owner_id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            ));
             let procedural_id = crate::resource::compose_index_id(
                 &cadmpeg_ir::identity_namespace!("catia", "consolidated", "construction"),
                 ir.geometry.procedural_curves.len(),
@@ -4433,12 +4395,14 @@ fn append_a8_rolling_ball_pools(
         )?;
         admission.charge()?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
-                construction: procedural_id.clone(),
-                cache: None,
-            },
             source_object: Some(cgm_source("surface", jet.object_id)?),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Procedural {
+                    construction: procedural_id.clone(),
+                    cache: None,
+                },
+            )
         });
 
         annotate(
@@ -4581,10 +4545,9 @@ mod tests {
     fn freeform_wire_entity_limit_refuses_before_endpoint_append() {
         let mut ir = CadIr::empty();
         let curve_id = CurveId::mint("catia:test:curve#wire").expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -4594,8 +4557,7 @@ mod tests {
                 )
                 .expect("valid linear wire curve"),
             )),
-            source_object: None,
-        });
+        ));
         crate::test_support::with_entity_limit(0, |ctx| {
             let mut admission = super::FamilyEntityAdmission::new(ctx);
             let error = attach_standalone_wires(
@@ -4824,37 +4786,32 @@ mod tests {
                     .expect("a finite position is a point"),
                 None,
             ));
-            ir.geometry.vertices.push(Vertex {
-                id: VertexId::mint(format!("catia:test:vertex#vertex%23{index}"))
+            ir.geometry.vertices.push(Vertex::new(
+                VertexId::mint(format!("catia:test:vertex#vertex%23{index}"))
                     .expect("identity grammar"),
-                point: PointId::mint(format!("catia:test:point#point%23{index}"))
+                PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                tolerance: None,
-            });
+            ));
         }
         let curve_id =
             CurveId::mint("catia:test:curve#standard-curve".to_string()).expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("catia:test:edge#standard-edge".to_string())
-                .expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([0.0, 1.0]),
-            )
-            .expect("valid edge carrier"),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("catia:test:vertex#vertex%231".to_string())
                     .expect("identity grammar"),
                 VertexId::mint("catia:test:vertex#vertex%230".to_string())
                     .expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("catia:test:edge#standard-edge".to_string())
+                    .expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 1.0]))
+                    .expect("valid edge carrier"),
+            )
         });
         let support_ids = [
             SurfaceId::mint("catia:test:surface#support%230".to_string())
@@ -4862,16 +4819,13 @@ mod tests {
             SurfaceId::mint("catia:test:surface#support%231".to_string())
                 .expect("identity grammar"),
         ];
-        ir.geometry.surfaces.push(Surface {
-            id: support_ids[0].clone(),
-            geometry: cylinder,
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: support_ids[1].clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(support_ids[0].clone(), cylinder));
+        ir.geometry.surfaces.push(Surface::new(
+            support_ids[1].clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
         for (side, support_id) in support_ids.iter().enumerate() {
             let face_id =
                 FaceId::mint(format!("catia:test:face#face%23{side}")).expect("identity grammar");
@@ -4879,17 +4833,13 @@ mod tests {
                 LoopId::mint(format!("catia:test:loop#loop%23{side}")).expect("identity grammar");
             let coedge_id = CoedgeId::mint(format!("catia:test:coedge#coedge%23{side}"))
                 .expect("identity grammar");
-            ir.geometry.faces.push(Face {
-                id: face_id.clone(),
-                shell: ShellId::mint("catia:test:shell#shell".to_string())
-                    .expect("identity grammar"),
-                surface: support_id.clone(),
-                sense: Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.faces.push(Face::new(
+                face_id.clone(),
+                ShellId::mint("catia:test:shell#shell".to_string()).expect("identity grammar"),
+                support_id.clone(),
+                Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
+            ));
             ir.geometry.loops.push(Loop {
                 id: loop_id.clone(),
                 face: face_id,
@@ -4898,21 +4848,19 @@ mod tests {
                         .expect("valid loop ring"),
                 ),
             });
-            ir.geometry.coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id,
-                edge: EdgeId::mint("catia:test:edge#standard-edge".to_string())
+            ir.geometry.coedges.push(Coedge::new(
+                coedge_id.clone(),
+                loop_id,
+                EdgeId::mint("catia:test:edge#standard-edge".to_string())
                     .expect("identity grammar"),
-                radial_next: CoedgeId::mint(format!("catia:test:coedge#coedge%23{}", 1 - side))
+                CoedgeId::mint(format!("catia:test:coedge#coedge%23{}", 1 - side))
                     .expect("identity grammar"),
-                sense: if side == 0 {
+                if side == 0 {
                     Sense::Forward
                 } else {
                     Sense::Reversed
                 },
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            ));
         }
         let _attached = ir.geometry.add_procedural_curve(
             &curve_id,
@@ -4925,7 +4873,7 @@ mod tests {
                     context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         }),
                         [0.0, 1.0],
                     )
@@ -5002,12 +4950,14 @@ mod tests {
         let surface_id = SurfaceId::mint("catia:test:surface#standard-carrier".to_string())
             .expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: Some(
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
             ),
+            ..Surface::new(
+                surface_id.clone(),
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
+            )
         });
 
         let counts = with_admission(|admission| {
@@ -5061,12 +5011,14 @@ mod tests {
             ),
         ] {
             ir.geometry.surfaces.push(Surface {
-                id: SurfaceId::mint(format!("catia:test:surface#{id}")).expect("identity grammar"),
-                geometry,
                 source_object: Some(
                     crate::assemble::cgm_source("carrier", 0x1234)
                         .expect("build the CGM source object"),
                 ),
+                ..Surface::new(
+                    SurfaceId::mint(format!("catia:test:surface#{id}")).expect("identity grammar"),
+                    geometry,
+                )
             });
         }
 
@@ -5096,33 +5048,31 @@ mod tests {
                     .expect("a finite position is a point"),
                 None,
             ));
-            ir.geometry.vertices.push(Vertex {
-                id: VertexId::mint(format!("catia:test:vertex#vertex%23{index}"))
+            ir.geometry.vertices.push(Vertex::new(
+                VertexId::mint(format!("catia:test:vertex#vertex%23{index}"))
                     .expect("identity grammar"),
-                point: PointId::mint(format!("catia:test:point#point%23{index}"))
+                PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                tolerance: None,
-            });
+            ));
         }
         let curve_id = CurveId::mint("catia:test:curve#standard-sphere-curve".to_string())
             .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("catia:test:edge#standard-sphere-edge".to_string())
-                .expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id.clone())),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("catia:test:vertex#vertex%230".to_string())
                     .expect("identity grammar"),
                 VertexId::mint("catia:test:vertex#vertex%231".to_string())
                     .expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("catia:test:edge#standard-sphere-edge".to_string())
+                    .expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id.clone())),
+            )
         });
         let support_ids = [
             SurfaceId::mint("catia:test:surface#standard-sphere%230".to_string())
@@ -5131,11 +5081,10 @@ mod tests {
                 .expect("identity grammar"),
         ];
         for support_id in &support_ids {
-            ir.geometry.surfaces.push(Surface {
-                id: support_id.clone(),
-                geometry: crate::families::b2::records::b2_sphere_geometry(&sphere),
-                source_object: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(
+                support_id.clone(),
+                crate::families::b2::records::b2_sphere_geometry(&sphere),
+            ));
         }
         let _attached = ir.geometry.add_procedural_curve(
             &curve_id,
@@ -5148,7 +5097,7 @@ mod tests {
                     context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         }),
                         [0.0, 1.0],
                     )

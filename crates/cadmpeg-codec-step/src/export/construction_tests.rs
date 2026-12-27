@@ -39,15 +39,13 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
         };
         let directrix = CurveId::mint("test:model:curve#directrix").unwrap();
         let direction = plane.frame().binormal().into();
-        ir.geometry.curves.push(Curve {
-            id: directrix.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 LineCurve::try_new(plane.origin().get(), *plane.frame().reference().as_raw())
                     .unwrap(),
             )),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let owner = ir.geometry.surfaces[0].id.clone();
         ir.geometry
             .add_procedural_surface(
@@ -121,9 +119,9 @@ fn source_extrusion_cube(
     }
     let stored = directrix_of(origin, along, sweep);
     let directrix = CurveId::mint("test:model:curve#directrix").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 stored.degree,
                 stored.knots,
@@ -133,9 +131,7 @@ fn source_extrusion_cube(
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let form = RevisionSurfaceForm {
         revision: PositiveI64::new(1).unwrap(),
         support_bounds: [None; 4],
@@ -230,9 +226,8 @@ fn add_face_pcurves(
         });
         let coedge = ir.geometry.coedges.iter_mut().find(|c| c.id == coedge);
         coedge.unwrap().pcurves.push(PcurveUse {
-            pcurve: id,
             isoparametric: Some(true),
-            parameter_range: None,
+            ..PcurveUse::new(id)
         });
     }
 }
