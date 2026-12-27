@@ -334,10 +334,7 @@ fn type_version(source: &Source<'_>) -> Option<u32> {
     let entry = cadmpeg_core::text::percent_decoded(stream)?;
     let record = u64::from(scope.record_index);
     let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
-            && row.entities.values().any(|entity| *entity == record)
+        row.is_type(EXTRUDE_TYPE_GUID) && row.entities.values().any(|entity| *entity == record)
     })?;
     Some(row.version)
 }
@@ -1451,10 +1448,10 @@ pub(super) fn resolve_symmetric_measures(
 
     use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_ir::design::container::Container;
-    use cadmpeg_ir::design::edit::SymmetricStartPolicy;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::Span;
     use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::edit::SymmetricStartPolicy;
     use cadmpeg_ir::index::FastBuildHasher;
     use cadmpeg_ir::Exactness;
 

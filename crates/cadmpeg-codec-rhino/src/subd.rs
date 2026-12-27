@@ -17,8 +17,8 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::chunks::{
-    chunk_at, finish_anonymous_chunk, warn_unread_bytes, ArchiveVersion, BoundedReader,
-    FramingError,
+    chunk_at, finish_anonymous_chunk, warn_checksum, warn_direct_checksum, warn_unread_bytes,
+    ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::ClassUserdata;
 use crate::settings::MillimeterScale;
@@ -414,6 +414,7 @@ pub(crate) fn decode_mesh_proxy(
     scale: MillimeterScale,
     id: cadmpeg_ir::ids::SubdId,
     fingerprint: MeshProxyFingerprint,
+    warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
     let outer = chunk_at(
         data,
@@ -448,9 +449,16 @@ pub(crate) fn decode_mesh_proxy(
     reader.skip(embedded_end - reader.position())?;
     let face_count = reader.i32()?;
     let vertex_count = reader.i32()?;
-    let face_sha1 = read_proxy_sha1(&mut reader, archive)?;
-    let vertex_sha1 = read_proxy_sha1(&mut reader, archive)?;
+    let (face_sha1, face_sha1_range) = read_proxy_sha1(&mut reader, archive, warnings)?;
+    let (vertex_sha1, vertex_sha1_range) = read_proxy_sha1(&mut reader, archive, warnings)?;
     reader.skip_remaining()?;
+    let mut excluded = Vec::with_capacity(3);
+    if embedded_end - embedded_start > 1 {
+        excluded.push((embedded_start + 1)..embedded_end);
+    }
+    excluded.push(face_sha1_range);
+    excluded.push(vertex_sha1_range);
+    warn_direct_checksum(data, &outer, &excluded, "SubD mesh proxy", warnings)?;
 
     let transform_is_identity = identity_userdata_transform(data, &extra.transform_range)?;
     let counts_match = usize::try_from(face_count).ok() == Some(fingerprint.face_count)
@@ -487,7 +495,8 @@ fn embedded_subd_end(
 fn read_proxy_sha1(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<[u8; 20], SubdError> {
+    warnings: &mut Diagnostics,
+) -> Result<([u8; 20], Range<usize>), SubdError> {
     let (chunk, mut reader, _) = versioned_chunk(
         parent,
         archive,
@@ -495,10 +504,16 @@ fn read_proxy_sha1(
         "SubD mesh proxy SHA-1",
         0,
     )?;
+    warn_checksum(
+        parent.backing_bytes(),
+        &chunk,
+        "SubD mesh proxy SHA-1",
+        warnings,
+    )?;
     let mut digest = [0_u8; 20];
     digest.copy_from_slice(reader.take(20)?);
     parent.skip(chunk.next_offset() - parent.position())?;
-    Ok(digest)
+    Ok((digest, chunk.range()))
 }
 
 fn identity_userdata_transform(data: &[u8], range: &Range<usize>) -> Result<bool, SubdError> {

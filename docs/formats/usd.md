@@ -268,6 +268,8 @@ Prim metadata keys with defined meaning:
 | `displayName` | string | the name an application displays for the prim |
 | `assetInfo`, `customData` | dictionary | application data |
 
+The name of a record is the `displayName` of its prim, and the prim name where the prim has none. This holds for occurrences, definitions, bodies, materials, joints, and physics scenes. A definition that a reference or another arc places takes its name from the prim that the arc targets. The writer makes each prim name an identifier that no sibling has, and it writes `displayName` where the prim name is not the name of the record.
+
 A prim is a model when its `kind` is `assembly`, `group`, `component`, or a kind derived from one of them, and its parent is the pseudo-root or a prim whose `kind` is `group` or `assembly`. A `component` holds no model below it. A prim with `kind` but with a parent that is not a `group` or `assembly` is not a model.
 
 A reference with an asset path and no prim path targets the `defaultPrim` of the referenced layer. A reference with a prim path and no asset path targets a prim of the same layer stack. A layer offset maps time: `time_in_target = (time - offset) / scale`.
@@ -894,6 +896,8 @@ For `rightHanded`, the front side of a face is the side from which its vertices 
 
 A face-varying primvar has one value per entry of `faceVertexIndices`. A uniform primvar has one value per face.
 
+A `Mesh` has no attribute for the chordal deflection, the feature edges, or the strip partition of a tessellation. The writer reports each (`usd/export.mesh-property-not-written`).
+
 ### 12.1 Geometry subsets
 
 A `GeomSubset` child prim of a Mesh names a subset of the mesh's elements.
@@ -1021,7 +1025,7 @@ The `RiTrimCurve` reference that the schema links to defines the inside of the t
 
 In loops that obey both rules, a loop at an even nesting depth runs counterclockwise in `(u, v)` and a loop at an odd depth runs clockwise.
 
-This codec reads the region inside the trim loops by the odd winding rule as the surface, and writes each outer loop counterclockwise and each inner loop clockwise. The region that a `NurbsPatch` keeps, and the region of loops that disobey the curve orientation rule, are open item USD-01.
+This codec reads the region inside the trim loops by the odd winding rule as the surface, and writes each outer loop counterclockwise and each inner loop clockwise. The region that a `NurbsPatch` keeps, and the region of loops that disobey the curve orientation rule, are open item USD-01. It writes trim curves only when they stay in the knot domain of the patch and each loop closes. A face with other trims is written as a `Mesh`.
 
 ## 15. Shading
 
@@ -1030,6 +1034,8 @@ This codec reads the region inside the trim loops by the odd winding rule as the
 A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. On a `Mesh` prim exported from a tessellation whose triangle group names a B-rep face and has no binding of its own, the triangles of that group join the `materialBind` subset of the material bound to that face; no `GeomSubset` property states the face identity. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
 
 This codec reads the binding for the `preview` purpose: the `material:binding:preview` of a prim or of its ancestors takes priority over each `material:binding`. A preview binding above an instance applies to that instance only, and the prototype keeps its own bindings.
+
+The writer states the binding of a definition on the prim that holds the content of the definition: the prototype of a shared definition, else the prim of its one occurrence. The binding of the occurrence replaces the binding of the definition on that prim. A binding that no prim states, such as the binding of an edge, is reported with its identifier.
 
 The binding relationship's `bindMaterialAs` metadata is `weakerThanDescendants` (the default) or `strongerThanDescendants`.
 
@@ -1118,9 +1124,9 @@ An image texture drives a surface shader input through a connection to a texture
 
 `UsdUVTexture` reads the image in `asset inputs:file` at the coordinates of `float2 inputs:st`. `token inputs:wrapS` and `token inputs:wrapT` give the wrap mode along `u` and `v`: `repeat`, `mirror`, `clamp`, `black`, or `useMetadata` (the mode the image file states, and `repeat` when it states none). The output `float3 outputs:rgb` is the color, and the outputs `float outputs:r`, `outputs:g`, `outputs:b`, and `outputs:a` are one channel each. Each output is `scale · texel + bias`, component by component, with `float4 inputs:scale` (unauthored value `(1, 1, 1, 1)`) and `float4 inputs:bias` (unauthored value `(0, 0, 0, 0)`). A tangent-space normal map has `inputs:scale = (2, 2, 2, 1)` and `inputs:bias = (-1, -1, -1, 0)`. `token inputs:sourceColorSpace` is `raw`, `sRGB`, or `auto`; a texture of a non-color input is `raw`.
 
-`UsdPrimvarReader_float2` outputs `float2 outputs:result`, the value of the primvar that `string inputs:varname` names. `UsdTransform2d` maps `float2 inputs:in` to `float2 outputs:result = translation + R(rotation) · (scale ⊙ in)`, with `float2 inputs:scale` (unauthored value `(1, 1)`), `float inputs:rotation` in degrees counterclockwise (unauthored value `0`), and `float2 inputs:translation` (unauthored value `(0, 0)`). Its input can be the output of another transform node. The image is then read at the coordinates that the nodes give one after the other, starting at the primvar reader.
+`UsdPrimvarReader_float2` outputs `float2 outputs:result`, the value of the primvar that `string inputs:varname` names. `UsdTransform2d` maps `float2 inputs:in` to `float2 outputs:result = translation + R(rotation) · (scale ⊙ in)`, with `float2 inputs:scale` (unauthored value `(1, 1)`), `float inputs:rotation` in degrees counterclockwise (unauthored value `0`), and `float2 inputs:translation` (unauthored value `(0, 0)`). The `MaterialX` nodes `ND_UsdPrimvarReader_vector2` and `ND_UsdTransform2d` are the same two nodes. The input of a transform node can be the output of another one. The image is then read at the coordinates that the nodes give one after the other, starting at the primvar reader.
 
-A `MaterialX` image node `ND_image_<type>` reads `asset inputs:file` at `float2 inputs:texcoord`, with the address modes `string inputs:uaddressmode` and `inputs:vaddressmode` (`constant`, `clamp`, `periodic`, or `mirror`). `ND_tiledimage_<type>` reads at `texcoord ⊙ uvtiling − uvoffset`, with `float2 inputs:uvtiling` (unauthored value `(1, 1)`) and `float2 inputs:uvoffset` (unauthored value `(0, 0)`), and repeats the image. `ND_geompropvalue_vector2` outputs the primvar that `string inputs:geomprop` names, and `ND_texcoord_vector2` the texture-coordinate set `int inputs:index` (`0` is `st`). `ND_extract_<type>` outputs channel `int inputs:index` of `inputs:in`, `0` to `3` for red to alpha. `ND_multiply_vector2` and `ND_add_vector2` output the component-wise product and the sum of `float2 inputs:in1` and `float2 inputs:in2`, and `ND_rotate2d_vector2` outputs `R(−amount) · in`, with `float inputs:amount` in degrees (unauthored value `0`): the node of the `MaterialX` library turns `inputs:in` clockwise by a positive amount. `ND_normalmap_vector2` and `ND_normalmap_float` map a tangent-space normal map image `inputs:in` to a normal.
+A `MaterialX` image node `ND_image_<type>` reads `asset inputs:file` at `float2 inputs:texcoord`, with the address modes `string inputs:uaddressmode` and `inputs:vaddressmode` (`constant`, `clamp`, `periodic`, or `mirror`). `ND_tiledimage_<type>` reads at `texcoord ⊙ uvtiling − uvoffset`, with `float2 inputs:uvtiling` (unauthored value `(1, 1)`) and `float2 inputs:uvoffset` (unauthored value `(0, 0)`), and repeats the image. `ND_geompropvalue_vector2` outputs the primvar that `string inputs:geomprop` names, and `ND_texcoord_vector2` the texture-coordinate set `int inputs:index` (`0` is `st`). `ND_extract_<type>` outputs channel `int inputs:index` of `inputs:in`, `0` to `3` for red to alpha. `ND_multiply_vector2` and `ND_add_vector2` output the component-wise product and the sum of `float2 inputs:in1` and `float2 inputs:in2`, and `ND_rotate2d_vector2` outputs `R(−amount) · in`, with `float inputs:amount` in degrees (unauthored value `0`): the node of the `MaterialX` library turns `inputs:in` clockwise by a positive amount. `ND_place2d_vector2` maps `float2 inputs:texcoord` with `float2 inputs:pivot` (unauthored value `(0, 0)`), `float2 inputs:scale` (`(1, 1)`), `float inputs:rotate` in degrees (`0`), and `float2 inputs:offset` (`(0, 0)`). It outputs `R(−rotate) · ((texcoord − pivot) ⊘ scale) − offset + pivot`, where `⊘` divides component by component, or, with `int inputs:operationorder = 1` (unauthored value `0`), `(R(−rotate) · (texcoord − pivot − offset)) ⊘ scale + pivot`. `ND_normalmap_vector2` and `ND_normalmap_float` map a tangent-space normal map image `inputs:in` to a normal.
 
 | Surface input | `UsdPreviewSurface` | `OpenPBR` | Standard Surface | `OmniPBR` |
 | --- | --- | --- | --- | --- |
@@ -1134,6 +1140,8 @@ A `MaterialX` image node `ND_image_<type>` reads `asset inputs:file` at `float2 
 | coat | `clearcoat` | `coat_weight` | `coat` | |
 | coat roughness | `clearcoatRoughness` | `coat_roughness` | `coat_roughness` | |
 | specular color | `specularColor` | `specular_color` | `specular_color` | |
+
+A texture record states for each image axis that the image repeats or that its edge does. The decoder reads `repeat` and `periodic` as the first and `clamp` as the second. It reads `mirror` and `useMetadata` as repeat, and `black` and `constant` as clamp, and names the input and the mode in `usd/appearance.texture-value-approximated`. The same code names an `inputs:scale` or an `inputs:bias` that changes a component that the surface input reads, except the pair of a tangent-space normal map on a normal input. The record keeps the image without the scale and the bias.
 
 An `OmniPBR` material reads every texture at the coordinate set `st`, transformed as `UsdTransform2d` transforms it, with `float2 inputs:texture_scale` (unauthored value `(1, 1)`), `float inputs:texture_rotate` in degrees (unauthored value `0`), and `float2 inputs:texture_translate` (unauthored value `(0, 0)`).
 
@@ -1173,7 +1181,7 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 
 `physics:diagonalInertia` and `physics:principalAxes` are both authored or both not authored. A stated mass takes precedence over a density, and a density over the density of the collider material.
 
-`PhysicsCollisionAPI` makes a gprim a collider, with `physics:collisionEnabled` (bool, unauthored value `true`). `PhysicsMeshCollisionAPI` on a `Mesh` collider gives the contact shape in `uniform token physics:approximation`:
+`PhysicsCollisionAPI` makes a gprim a collider, with `physics:collisionEnabled` (bool, unauthored value `true`). `PhysicsMeshCollisionAPI` on a `Mesh` collider gives the contact shape in `uniform token physics:approximation`, which has no effect on a prim without the schema:
 
 | Token | Shape |
 | --- | --- |
@@ -1184,11 +1192,13 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 | `boundingSphere` | the bounding sphere |
 | `meshSimplification` | a mesh with fewer faces |
 
+The writer puts the collider of a body on each `Mesh` and `NurbsPatch` prim of the body, and the approximation on its `Mesh` prims only. An approximation of a body that has a patch or more than one mesh covers only a part of the body on each prim, and is reported. The physical records of a definition are on each prim that places the definition, and those of the root definition are on the root prim. The physical records of a body or a definition with no prim are reported (`usd/export.physics-not-written`). A body with no geometry prim is reported (`usd/export.body-not-written`).
+
 A `Capsule`, `Sphere`, or `Cube` prim with `PhysicsCollisionAPI` and `uniform token purpose = "guide"` is a primitive collider: contact geometry with nothing to render. The prim has no children and no external arcs, and it states only its shape, its transform, its collision schemas, and its physics material binding; another such prim is geometry. A primitive collider is not a fallback of a `BrepArray` in its group. Its shape is in the coordinates of the definition of its parent prim: a capsule is the segment of length `height` along `axis` through the prim origin, swept by `radius`; a sphere has `radius`; a cube has edge length `size` along each axis. The prim transform is a rotation, a translation, and a scale. The scale of a capsule or a sphere is uniform; a cube can have a different scale on each axis. A prim whose transform does not meet these rules is read as geometry. The writer writes each primitive collider of an occurrence or a definition as a child prim of the occurrence's or the definition's prim, with a `matrix4d xformOp:transform` and, for a box, `double size = 1` and a `double3 xformOp:scale` of its edge lengths. `physics:collisionEnabled` and the physics material binding are as on other colliders. A primitive collider of a body, or of an occurrence of a shared definition, has no prim to hold it and is reported.
 
 ### 16.4 Joints
 
-A joint prim relates two bodies through `rel physics:body0` and `rel physics:body1`. A relationship with no target is the world. Each target of `physics:body0` and `physics:body1` is the path of a prim of the stage. Each side has a joint frame in the local frame of its body: `point3f physics:localPos0`, `quatf physics:localRot0` (`(real, i, j, k)`), and the same with `1`. The joint constrains the two frames.
+A joint prim relates two bodies through `rel physics:body0` and `rel physics:body1`. A relationship with no target is the world. Each relationship has at most one target, the path of a prim of the stage. A target that the arcs of its layer do not map to the stage (§8) is not the world. Each side has a joint frame in the local frame of its body: `point3f physics:localPos0`, `quatf physics:localRot0` (`(real, i, j, k)`), and the same with `1`. The joint constrains the two frames.
 
 | Type | Constraint |
 | --- | --- |
@@ -1293,7 +1303,7 @@ Units are in layer units (§16.1). The joint type names the degree of freedom as
 | `newton:limitStiffness` | force / length | torque / degree |
 | `newton:mimicCoef0` | length | degree |
 
-`newton:mimicCoef1` has no unit: the follower joint position is `newton:mimicCoef0` + `newton:mimicCoef1` · the position of the joint that `newton:mimicJoint` targets. `newton:mimicJoint` targets a joint. `mjc:solref` and `mjc:solimp` are lists of MuJoCo constraint solver parameters with no unit. `MjcEqualityJointAPI` takes its leader joint and its coefficients from the `NewtonMimicAPI` properties of the same prim.
+`newton:mimicCoef1` has the unit of the follower position over the unit of the leader position, each a length or a degree: the follower joint position is `newton:mimicCoef0` + `newton:mimicCoef1` · the position of the joint that `newton:mimicJoint` targets. `newton:mimicJoint` targets a joint. `mjc:solref` and `mjc:solimp` are lists of MuJoCo constraint solver parameters with no unit. `MjcEqualityJointAPI` takes its leader joint and its coefficients from the `NewtonMimicAPI` properties of the same prim.
 
 ## 17. BrepArray
 
@@ -1343,6 +1353,8 @@ These API schemas add the geometry:
 A count array partitions the next level into consecutive runs. The regions of B-rep `i` are the `brep:regionCount[i]` regions that follow the regions of the B-reps before it. In the same way, `region:shellCount` gives the shells of each region, `shell:faceuseCount` the faceuses and `shell:wireEdgeCount` the wire edges of each shell, `face:loopCount` the loops of each face, and `loop:edgeuseCount` the edgeuses of each loop.
 
 The first shell of a region is its outer shell; the other shells bound cavities. The first loop of a face is its outer loop. `faceuse:faceIndex`, `edgeuse:edgeIndex`, `edgeuse:nextRadialEUIndex`, `loop:vertexIndex`, and the vertex indices of edges are positions in their arrays over all B-reps of the prim.
+
+A face of the model can hold more than one loop and not state which is the outer one. The writer then takes a loop that goes around a period of the surface, else the one loop that no other loop holds in the parameter plane of the surface, and writes it first. When neither exists and the surface has no period, the body has no `BrepArray` prim (`usd/export.brep-not-written`). On a surface with a period the loops keep the order of the model.
 
 The geometry of face `i` is surface `k` of `BrepSurfaceNurbAPI`, where `k` is the number of faces before `i` with the same `face:surfaceType`. The curve of an edge, the curve of a wire edge, and the position of a vertex use the same rule with `edge:curveType` and `brep:edge3dNurb`, `wireEdge:curveType` and `brep:wireEdge3dNurb`, and `vertex:pointType` and `brep:vertexPoint`. The position of point shell `k`, the `k`-th shell with `shell:pointType = BrepPointAPI`, is `brep:shellPoint:point:position[k]`. A shell with faceuses or wire edges has no point; its `shell:pointType` is `none`.
 
@@ -1443,6 +1455,8 @@ The decoder gives up a record (CADIR §3.3) in these cases. Each give-up is one 
 | The bodies of a `BrepArray` prim | A type token names a geometry API other than those of §17, a face bounds two solid regions, or a surface vertex count passes the platform bound. | `record.undecoded` |
 | The body of one B-rep of a `BrepArray` prim | The IR refuses the B-rep, and its NURBS geometry breaks §17.3: a weight that is not positive, or a knot vector that decreases. | `record.unreadable` |
 | The body of one B-rep of a `BrepArray` prim | The IR refuses the B-rep, and its NURBS geometry keeps §17.3. | `record.undecoded` |
+| The rest of a text layer | The text breaks the grammar of §2 to §7 after the end of a prim. The decoder keeps every prim that ends before the error and the prims that hold them. The rest starts after the last prim that it keeps. An error before the end of the first prim refuses the layer. | `record.unreadable` |
+| A joint | A body relationship has more than one target, or a target that does not map to the stage. | `record.unreadable` |
 | A joint | A body relationship names a path that is no prim of the stage, and the composition opened every layer and resolved every arc and variant, and left out no ancestor of the path. | `record.unreadable` |
 | A joint | A joint frame is not a finite rigid transform, a body relationship names a prim that is not a transferred occurrence, or both body relationships are empty. | `record.undecoded` |
 
@@ -1454,7 +1468,7 @@ These codes report recovery from input that breaks the format, and carry strict 
 |---|---|
 | `usd/container.directory-recovered` | The central directory of a package does not read. The decoder reads the members from their local headers. |
 | `usd/composition.target-missing` | A reference or payload names a prim that its layer stack does not hold (§8.2), where every sublayer of the stack opened and no ancestor specification of the target holds a variant set or an arc; or an asset path names a layer with no `defaultPrim` and the arc states no prim path (§8.4). |
-| `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), or a layer metric breaks §10.1 or §16.1. |
+| `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), a layer metric breaks §10.1 or §16.1, or a physics value is not finite or is negative where §16 states a magnitude. |
 | `usd/xform.malformed` | `!resetXformStack!` is not the first entry, an entry is not a transform op, an op type is outside the table of §11.4, or an op value does not have the shape of its op type. |
 | `usd/mesh.face-rejected` | A face breaks §12: a negative vertex count, indices that end early, an index past `points`, or a face below three vertices. |
 | `usd/curves.rejected` | A curve breaks §13: a vertex count that breaks the condition of its cubic type and wrap, or that passes the end of `points`; a missing or out-of-range order; knots that end early or decrease; or a range outside its knot domain. |

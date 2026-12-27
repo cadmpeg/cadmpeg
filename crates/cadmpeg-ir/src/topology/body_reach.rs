@@ -9,7 +9,10 @@ use cadmpeg_core::CodecError;
 use super::ShellMember;
 use crate::document::Topology;
 use crate::geometry::pcurve::{Pcurve, PcurveMetadata};
-use crate::geometry::{CompositeCurveSegments, CurveGeometry, SolvedCurveGeometry};
+use crate::geometry::{
+    CompositeCurveSegments, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    Surface,
+};
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
     SubdId, SurfaceId, VertexId,
@@ -112,6 +115,12 @@ impl<'a> BodyIndex<'a> {
     #[must_use]
     pub const fn new(geometry: &'a Topology) -> Self {
         Self(TopologyRecords::new(geometry))
+    }
+
+    /// The records of the topology.
+    #[must_use]
+    pub const fn records(&self) -> &TopologyRecords<'a> {
+        &self.0
     }
 
     /// Visits each record that `record` names below it. A record that names
@@ -282,6 +291,27 @@ pub fn is_self_contained(
     read!(bodies, regions, shells, faces, loops, coedges, edges, vertices, points, pcurves);
     count!(surfaces, curves, subds);
     Ok(inside && held == reached.len())
+}
+
+/// Whether each surface and each curve of `reached` has a solved form, its own
+/// or the cache of its construction, that is not unknown.
+#[must_use]
+pub fn has_solved_geometry(geometry: &Topology, reached: &ReachedIds<'_>) -> bool {
+    let surface = |surface: &Surface| {
+        !matches!(
+            surface.geometry.solved(),
+            None | Some(SolvedSurfaceGeometry::Unknown { .. })
+        )
+    };
+    let curve = |curve: &Curve| {
+        !matches!(
+            curve.geometry.solved(),
+            None | Some(SolvedCurveGeometry::Unknown { .. })
+        )
+    };
+    let holds = |id: &str| reached.contains(id);
+    (geometry.surfaces.iter().filter(|at| holds(at.identity()))).all(surface)
+        && (geometry.curves.iter().filter(|at| holds(at.identity()))).all(curve)
 }
 
 pub(crate) fn select_where(geometry: &Topology, keep: impl Fn(&str) -> bool) -> Topology {
