@@ -561,3 +561,99 @@ fn validation_property_claims_shape_aspect_chain() {
     }
     assert_valid(result.ir());
 }
+
+#[test]
+fn underscore_geometric_validation_property_decodes_and_claims_records() {
+    let part = part(&[CUBE]);
+    let validation = validation_property(
+        &part,
+        1000,
+        part.shape,
+        &[
+            Item::Volume("volume measure", 1000.0),
+            Item::Area("surface area measure", 600.0),
+            Item::Point("centre point", [5.0, 5.0, 5.0]),
+        ],
+    )
+    .replace(
+        "'geometric validation property'",
+        "'geometric_validation_property'",
+    );
+    let source = format!("{}{validation}", part.records);
+    let result = decode_inline(&source);
+    let mut actual = quantities(&of_property(result.ir(), 1000));
+    actual.sort_by_key(|quantity| format!("{quantity:?}"));
+    let mut expected = vec![
+        DeclaredQuantity::Volume {
+            value: scalar(1000.0),
+        },
+        DeclaredQuantity::SolidArea {
+            value: scalar(600.0),
+        },
+        DeclaredQuantity::SolidCentroid {
+            value: point(5.0, 5.0, 5.0),
+        },
+    ];
+    expected.sort_by_key(|quantity| format!("{quantity:?}"));
+    assert_eq!(actual, expected);
+    assert!(unsupported_items(&result).is_empty());
+    assert!(
+        !retains_record_number(result.ir(), 1000),
+        "underscore-named validation property #1000 should be typed"
+    );
+    assert_valid(result.ir());
+}
+
+#[test]
+fn underscore_geometric_validation_property_accepts_shape_aspect_and_mixed_case() {
+    let part = part(&[CUBE]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 1000.0)]).replace(
+            "'geometric validation property'",
+            "'Geometric_Validation_Property'",
+        );
+    let source = format!(
+        "{}#900=SHAPE_ASPECT('','solid data',#{},.F.);\n\
+         #901=PROPERTY_DEFINITION('','shape for solid data',#900);\n\
+         #902=SHAPE_REPRESENTATION('',(#{}),#{});\n\
+         #903=SHAPE_DEFINITION_REPRESENTATION(#901,#902);\n\
+         {validation}",
+        part.records, part.shape, part.items[0], part.context
+    );
+    let result = decode_inline(&source);
+    let [measure] = of_property(result.ir(), 1000).try_into().unwrap();
+    assert_eq!(
+        measure.quantity,
+        DeclaredQuantity::Volume {
+            value: scalar(1000.0)
+        }
+    );
+    assert!(matches!(measure.target, DeclaredTarget::Bodies { .. }));
+    for id in [900, 901, 903, 1000] {
+        assert!(
+            !retains_record_number(result.ir(), id),
+            "resolved validation record #{id} should be typed"
+        );
+    }
+    assert_valid(result.ir());
+}
+
+#[test]
+fn unrelated_underscore_property_name_is_not_decoded_as_validation_property() {
+    let part = part(&[CUBE]);
+    let validation = validation_property(
+        &part,
+        1000,
+        part.shape,
+        &[Item::Volume("volume measure", 1000.0)],
+    )
+    .replace(
+        "'geometric validation property'",
+        "'geometric__validation_property'",
+    );
+    let source = format!("{}{validation}", part.records);
+    let result = decode_inline(&source);
+    assert!(of_property(result.ir(), 1000).is_empty());
+    assert!(retains_record_number(result.ir(), 1000));
+    assert_valid(result.ir());
+}
