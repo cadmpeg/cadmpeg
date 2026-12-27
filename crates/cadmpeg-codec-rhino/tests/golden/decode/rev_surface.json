@@ -282,6 +282,7 @@
           {
             "id": "rhino:object:record#000000",
             "links": [
+              "rhino:object:procedural-surface#record-000000-offset-177",
               "rhino:object:surface#record-000000-offset-177"
             ]
           }
