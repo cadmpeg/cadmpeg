@@ -5703,7 +5703,7 @@ impl Builder<'_> {
             "stated apart from the name were not represented in STEP",
             titled,
         ));
-        let non_step = |source: Option<&cadmpeg_ir::provenance::SourceObjectAssociation>| {
+        let non_step = |source: Option<&cadmpeg_ir::SourceObjectAssociation>| {
             source.is_some_and(|source| source.format != cadmpeg_ir::codec_id!("step"))
         };
         let source_object_count = self
