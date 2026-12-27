@@ -595,11 +595,6 @@ fn with_middles(values: &[f64]) -> Vec<f64> {
     all
 }
 
-fn knot_domain(degree: u32, knots: &[f64], poles: usize) -> Option<[f64; 2]> {
-    cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(degree, knots, poles)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-}
-
 fn curve_lane(curve: &SolvedCurveGeometry) -> Option<Lane> {
     match curve {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some(Lane::Turn),
