@@ -12,8 +12,8 @@ use super::BrepSharedContext;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::ModelDraft;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::ShellId;
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::{Coedge, Edge, Face, FaceBoundary, Loop, Sense};
 use std::collections::{BTreeMap, HashMap};
 

@@ -64,6 +64,8 @@ pub struct Evaluation {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Evaluation, DesignEvaluation, id);
+
 /// A stored state: its base with a delta applied.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

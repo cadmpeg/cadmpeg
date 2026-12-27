@@ -922,7 +922,7 @@ fn parse_trim_chain_with_length_encoding(
 }
 
 pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
-    type FastBuildHasher = cadmpeg_ir::index::FastBuildHasher;
+    type FastBuildHasher = cadmpeg_ir::identity_hash::FastBuildHasher;
     let mut edge_directions = HashMap::<(u32, u32), u8, _>::with_capacity_and_hasher(
         triangles
             .len()
