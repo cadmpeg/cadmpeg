@@ -84,14 +84,7 @@ impl<'a> NativeSurfaceNamespaces<'a> {
             .planes
             .datum_boundary_planes
             .iter()
-            .filter(|plane| {
-                plane.admitted(
-                    &scan.planes.datum_boundary_planes,
-                    &scan.surfaces.rows,
-                    &scan.surfaces.nonvisible_rows,
-                    &scan.planes.datum_cylinders,
-                )
-            })
+            .filter(|plane| plane.admitted)
             .map(|plane| (plane.row.id, plane))
             .collect();
         Self {

@@ -67,7 +67,9 @@ fn preserves_distinct_held_coordinates_within_plane_tolerance() {
             named.extend(ieee8(coordinate));
         }
         let expected = corners.map(|corner| corner.map(Some));
-        let positional = planes(&positional).pop().expect("positional datum plane");
+        let positional = planes(&positional, &mut Vec::new())
+            .pop()
+            .expect("positional datum plane");
         let named = named_plane(&named).expect("named datum plane");
         for plane in [positional, named] {
             assert_eq!(
@@ -110,5 +112,46 @@ fn datum_outline_constructor_requires_one_plane() {
             [Some(0.0), Some(1.0), Some(2.0)],
             [Some(0.0), Some(3.0), None]
         ]
+    );
+}
+
+#[test]
+fn unreadable_datum_plane_row_reports_loss() {
+    let mut datum = b"srf_array\0\xf8\x01".to_vec();
+    datum.extend([4, 0x22, 1, 1, 1, 0]);
+    datum.extend([0x0f; 4]);
+    for value in [2.0_f64, 0.0, 3.0, 5.0, 0.0, -3.0] {
+        if value == 0.0 {
+            datum.push(0x0f);
+        } else {
+            datum.extend(ieee8(value));
+        }
+    }
+    let result = crate::test_support::decode_section("ActDatums", datum);
+    let code = crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.kind();
+    assert!(
+        result.report().losses.iter().any(|loss| loss.code == code),
+        "expected PlaneEnvelopeUnresolved loss, got {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn positional_datum_plane_decodes_in_lane_cached_scalar() {
+    let mut positional = b"srf_array\0\xf8\x01".to_vec();
+    positional.extend([4, 0x22, 1, 1, 1, 0]);
+    positional.extend([0x0f; 4]);
+    positional.extend(ieee8(2.0));
+    positional.push(0x0f);
+    positional.extend(ieee8(3.0));
+    positional.extend([0x18, 0x00]);
+    positional.push(0x0f);
+    positional.extend(ieee8(-3.0));
+    let plane = planes(&positional, &mut Vec::new())
+        .pop()
+        .expect("positional datum plane with 0x18 in-lane scalar");
+    assert_eq!(
+        plane.plane(),
+        DatumPlane::new(Axis::X, 2.0).expect("valid datum fixture")
     );
 }

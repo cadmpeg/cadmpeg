@@ -119,7 +119,10 @@ pub(crate) struct DatumCylinder {
     pub(crate) offset_in_payload: usize,
 }
 
-pub(crate) fn planes(payload: &[u8]) -> Vec<DatumPlaneRecord> {
+pub(crate) fn planes(
+    payload: &[u8],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Vec<DatumPlaneRecord> {
     let rows = crate::surface::counted_row_bounds(payload);
     let cache = scalar::ScalarCache::from_section(payload);
     let mut planes = Vec::new();
@@ -134,6 +137,13 @@ pub(crate) fn planes(payload: &[u8]) -> Vec<DatumPlaneRecord> {
             .map_or(*frame_end, |(next, _)| (*frame_end).min(next.offset));
         if let Some(plane) = positional_plane(payload, row, row_end, &cache) {
             planes.push(plane);
+        } else {
+            losses.push(
+                crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.note(format!(
+                    "ActDatums datum plane {} at byte {} could not be read from its outline",
+                    row.id, row.offset
+                )),
+            );
         }
     }
     planes
@@ -415,7 +425,7 @@ fn decode_outline_slot(
     data: &[u8],
     offset: usize,
     cache: &scalar::ScalarCache,
-    filled: usize,
+    last_slot: bool,
 ) -> Option<(Option<f64>, usize)> {
     let head = *data.get(offset)?;
     match head {
@@ -426,7 +436,7 @@ fn decode_outline_slot(
             );
             let (value, next) = scalar::decode_in_lane(data, offset, cache)
                 .or_else(|| next_is_slot.then_some((0.0, offset + 1)))
-                .or_else(|| (filled == 5).then_some((0.0, offset + 1)))?;
+                .or_else(|| last_slot.then_some((0.0, offset + 1)))?;
             Some((Some(value), next))
         }
         0x0f | 0xe6 => Some((Some(0.0), offset + 1)),
@@ -464,8 +474,9 @@ fn named_outline_slots<'a>(
     let mut cursor = crate::psb::Cursor::at(data, offset);
     while slots.len() < 6 {
         let start = cursor.pos();
-        let filled = slots.len();
-        let value = cursor.take_with(|data, pos| decode_outline_slot(data, pos, cache, filled))?;
+        let last_slot = slots.len() == 5;
+        let value =
+            cursor.take_with(|data, pos| decode_outline_slot(data, pos, cache, last_slot))?;
         slots.push(DatumSlot {
             value,
             token: &data[start..cursor.pos()],
@@ -480,24 +491,6 @@ struct DatumSlot<'a> {
     token: &'a [u8],
 }
 
-fn decode_datum_slot(
-    data: &[u8],
-    offset: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<(Option<f64>, usize)> {
-    let head = *data.get(offset)?;
-    match head {
-        0x18 | 0x0f | 0xe6 => Some((Some(0.0), offset + 1)),
-        0x45 | 0x5c => {
-            let next = offset + 7;
-            data.get(offset..next)?;
-            Some((None, next))
-        }
-        _ => scalar::decode_datum_outline_coordinate(data, offset, cache)
-            .map(|(value, next)| (Some(value), next)),
-    }
-}
-
 fn datum_slots<'a>(
     data: &'a [u8],
     offset: usize,
@@ -509,7 +502,8 @@ fn datum_slots<'a>(
     let mut cursor = offset;
     while slots.len() < count {
         let start = cursor;
-        let (value, next) = decode_datum_slot(data, cursor, cache)?;
+        let last_slot = slots.len() + 1 == count;
+        let (value, next) = decode_outline_slot(data, cursor, cache, last_slot)?;
         if next > end {
             return None;
         }

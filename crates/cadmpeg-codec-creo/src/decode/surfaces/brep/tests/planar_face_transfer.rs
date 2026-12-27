@@ -187,6 +187,8 @@ impl PlanarFace {
         Vec<cadmpeg_ir::report::loss::LossNote>,
     ) {
         let mut losses = Vec::new();
+        let carrier_state = crate::decode::analytic::carriers::PlacedCarrierState::new(&self.scan)
+            .expect("carrier state");
         let counts = crate::decode::with_service_context(|ctx| {
             transfer_native_brep(
                 ctx,
@@ -198,6 +200,7 @@ impl PlanarFace {
                     nurbs_endpoints: &BTreeSet::new(),
                 },
                 &mut losses,
+                &carrier_state,
                 &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
             )
         })

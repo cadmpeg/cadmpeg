@@ -479,3 +479,75 @@ fn counted_angular_frame_reads_pi_half_with_ec_and_ee_scalars() {
     bad_ee[15] = 0x00;
     assert!(crate::curve::two_chart_sample_count(&bad_ee, 2, 2, &cache).is_none());
 }
+
+#[test]
+fn prototype_pcurve_endpoints_rejects_null_and_truncated_curve_id() {
+    let tail = b"\xe0\x02crv_pnt_arr\0\xf9\x02\x04\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f";
+    for bad_id in [&[0xe1_u8][..], &[0x80_u8][..]] {
+        let mut payload = b"crv_array\0\xe0\x01crv_id\0".to_vec();
+        payload.extend_from_slice(bad_id);
+        payload.extend_from_slice(tail);
+        let mut losses = Vec::new();
+        assert!(
+            crate::curve::prototype_pcurve_endpoints(&payload, &mut losses).is_empty(),
+            "bad id {bad_id:02x?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn expression_helix_reads_external_dimension_symbol() {
+    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
+        \xe0\x0aexpression\0\xf8\x03r=d0\0theta=720*t\0z=5*t\0";
+    let mut records = expression_records(payload);
+    let mut external = crate::curve::ExternalRelationSymbols::default();
+    external.observe(
+        "d0".to_owned(),
+        Some(crate::curve::CurveExpressionValue::Length(
+            cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap(),
+        )),
+    );
+    crate::decode::with_service_context(|ctx| {
+        crate::curve::reevaluate_expression_records(ctx, &mut records, None, None, &external)
+    })
+    .expect("reevaluate");
+    assert_eq!(
+        expression_helix(&records[0]).map(|helix| helix.radius.get()),
+        Some(10.0)
+    );
+}
+
+#[test]
+fn unframed_boundary_anchored_curve_row_reports_loss() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        21, 0, 4, 1, 0xf6, 0xff, 1, 2, 21, 21, 0, 0, 0xe3, 0xe1, 0xe3,
+    ]);
+    payload.extend_from_slice(&[22, 0, 4, 1, 0xf6, 0xff, 0xe3, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[
+        23, 0, 4, 1, 0xf6, 0xff, 1, 2, 23, 23, 0, 0, 0xe3, 0xe1, 0xe3,
+    ]);
+    let bytes = crate::test_support::build_prt("test", &[("VisibGeom", payload)]);
+    let scan = crate::container::scan_bytes_ok(bytes);
+    assert!(
+        !scan.framing.local_work_cap_losses.is_empty(),
+        "expected a loss for the unframed boundary-anchored curve segment"
+    );
+}
+
+#[test]
+fn unreadable_cross_section_curve_row_reports_or_keeps_valid_rows() {
+    let mut payload = b"Sld_Xsections\0crv_array\0\xf2\xf8\x03\
+        \xe0\x01crv_id\0\x01\xe0\x01type\0\x02\
+        topol_ref_data\0"
+        .to_vec();
+    payload.extend_from_slice(&[2, 0, 4, 1, 0xf6, 0, 5, 0, 6, 7, 0, 0xe3, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xe3, 0xe1, 0xe3]);
+    let bytes = crate::test_support::build_prt("test", &[("Xsections", payload)]);
+    let scan = crate::container::scan_bytes_ok(bytes);
+    assert!(
+        !scan.curves.cross_section_rows.is_empty()
+            || !scan.framing.local_work_cap_losses.is_empty(),
+        "expected valid cross-section curve row to be kept or a loss reported"
+    );
+}

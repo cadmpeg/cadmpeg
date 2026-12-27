@@ -386,7 +386,10 @@ fn formats_relation_reals_with_creo_rtos_conventions() {
             parse_relation_expression::<CurveExpressionValue>(
                 expression,
                 &values,
-                RelationEvaluationContext::default()
+                RelationEvaluationContext {
+                    model_type: Some("part"),
+                    ..RelationEvaluationContext::default()
+                },
             ),
             Some(CurveExpressionValue::String(expected.to_owned())),
             "{expression}"
@@ -429,7 +432,10 @@ fn formats_relation_reals_with_creo_rtos_conventions() {
             parse_relation_expression::<CurveExpressionValue>(
                 expression,
                 &values,
-                RelationEvaluationContext::default()
+                RelationEvaluationContext {
+                    model_type: Some("part"),
+                    ..RelationEvaluationContext::default()
+                },
             ),
             None,
             "{expression}"

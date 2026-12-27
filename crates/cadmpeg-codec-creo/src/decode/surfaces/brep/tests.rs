@@ -810,6 +810,8 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         ir.geometry.curves.extend([curve.clone(), curve]);
     }
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let counts = crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
@@ -821,6 +823,7 @@ fn native_brep_rejects_ambiguous_model_carriers() {
                 nurbs_endpoints: &BTreeSet::new(),
             },
             &mut Vec::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
@@ -881,6 +884,8 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
     ));
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let counts = crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
@@ -892,6 +897,7 @@ fn native_brep_rejects_ambiguous_model_carriers() {
                 nurbs_endpoints: &BTreeSet::new(),
             },
             &mut Vec::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
@@ -1502,6 +1508,8 @@ fn assert_sampled_curve_transfer_withdraws_losses(
     let mut losses = [10, 11]
         .map(|face| crate::decode::analytic::pcurves::sampled_path_loss(7, face))
         .to_vec();
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
@@ -1513,6 +1521,7 @@ fn assert_sampled_curve_transfer_withdraws_losses(
                 nurbs_endpoints: &BTreeSet::new(),
             },
             &mut losses,
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })

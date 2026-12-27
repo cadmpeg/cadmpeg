@@ -105,8 +105,74 @@ fn complete_legacy_directory_admits_more_than_4096_entries() {
         bytes.extend_from_slice(b"#BasicData\nabc");
     }
     {
-        let sections =
-            super::super::legacy_sections(&bytes, super::super::legacy_directory_rows(&bytes, 0));
+        let sections = super::super::legacy_sections(
+            &bytes,
+            super::super::legacy_directory_rows(&bytes, 0),
+            &mut Vec::new(),
+        );
         assert_eq!(sections.len(), count);
     };
+}
+
+#[test]
+fn toc_directory_row_with_bad_header_reports_loss() {
+    let mut data = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n".to_vec();
+    let toc_header = b"#UGC_TOC 2 2 1 32\n";
+    let body_start = data.len() + toc_header.len() + 64;
+    let valid_section = b"#BasicData\nabc";
+    let bad_section = b"#WrongName\ndef";
+    let valid_row = format!(
+        "{:<31}\n",
+        format!("BasicData 0 {:x} 0", valid_section.len())
+    );
+    let bad_row = format!(
+        "{:<31}\n",
+        format!(
+            "Missing {:x} {:x} 0",
+            valid_section.len(),
+            bad_section.len()
+        )
+    );
+    data.extend_from_slice(toc_header);
+    data.extend_from_slice(valid_row.as_bytes());
+    data.extend_from_slice(bad_row.as_bytes());
+    assert_eq!(data.len(), body_start);
+    data.extend_from_slice(valid_section);
+    data.extend_from_slice(bad_section);
+    let scan = super::super::scan_bytes_ok(data);
+    assert!(
+        scan.framing
+            .local_work_cap_losses
+            .iter()
+            .any(|loss| loss.message.contains("Missing")),
+        "expected loss for unverified TOC row, got {:?}",
+        scan.framing.local_work_cap_losses
+    );
+}
+
+#[test]
+fn legacy_directory_row_with_bad_header_reports_loss() {
+    let mut bytes =
+        b"#Pro/ENGINEER  TM  Version H-01-21\n@Toc 52 0\n0 52 ->\n@entry 53 10\n1 53 [2]\n"
+            .to_vec();
+    let row_len = "2 53 BasicData 00000000 0000000e 0 983####\n".len();
+    let first_offset = bytes.len() + 2 * row_len;
+    let second_offset = first_offset + 14;
+    bytes.extend_from_slice(
+        format!("2 53 BasicData {first_offset:08x} 0000000e 0 983####\n").as_bytes(),
+    );
+    bytes.extend_from_slice(
+        format!("2 53 MissingXX {second_offset:08x} 0000000e 0 983####\n").as_bytes(),
+    );
+    bytes.extend_from_slice(b"#BasicData\nabc");
+    bytes.extend_from_slice(b"#WrongName\ndef");
+    let scan = super::super::scan_bytes_ok(bytes);
+    assert!(
+        scan.framing
+            .local_work_cap_losses
+            .iter()
+            .any(|loss| loss.message.contains("MissingXX")),
+        "expected loss for unverified legacy row, got {:?}",
+        scan.framing.local_work_cap_losses
+    );
 }
