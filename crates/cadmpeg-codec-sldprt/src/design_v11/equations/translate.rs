@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! An equation's expression as a neutral tree (§5.13): numbers with or
-//! without a unit, quoted names, `+ - * /`, unary minus, and parentheses.
-//! Any other construct has no tree here.
+//! An equation's expression as a neutral tree (§5.13). A trigonometric call
+//! has no tree here: the angular mode that gives its unit is not read.
 //!
-//! The `SolidWorks` dialect is unit-blind. A bare number, or a global
-//! variable, that is an operand of `+` or `-` beside a quantity, or that is
-//! the whole expression of a quantity parameter, has that quantity: a length
-//! in the definition's length unit, an angle in degrees. A global variable so
-//! used becomes `$i * 1[u]`. Every other bare number is dimensionless.
+//! The `SolidWorks` dialect is unit-blind. A bare number, `pi`, or a global
+//! variable, that is an operand of `+`, `-` or a comparison beside a
+//! quantity, a branch of `iif` beside a quantity, or the whole expression of
+//! a quantity parameter, has that quantity: a length in the definition's
+//! length unit, an angle in degrees. A global variable and `pi` so used
+//! become `$i * 1[u]`. Every other bare number is dimensionless.
 //! A non-blind operand's quantity follows from its own operands alone.
 //!
 //! The manager rounds a count's result to the nearest whole number, ties
@@ -16,7 +16,10 @@
 
 use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{ExpressionToken, Function, MulOp, Node, UnaryOp};
+use cadmpeg_ir::design::expr::{
+    BinaryOp, Constant, ExpressionToken, Function, MulOp, Node, UnaryOp,
+};
+use cadmpeg_ir::design::expr_eval::power_quantity;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
@@ -107,9 +110,15 @@ impl Typing<'_> {
 
     fn is_blind(&self, tree: &Tree<'_, usize>) -> bool {
         match tree {
-            Tree::Word(word) => matches!(number(word), Some((_, None))),
+            Tree::Word(word) => is_pi(word) || matches!(number(word), Some((_, None))),
             Tree::Name(index) => self.is_global(*index),
             Tree::Negate(operand) => self.is_blind(operand),
+            Tree::Call(equation::Function::Abs, arguments) => {
+                arguments.iter().all(|argument| self.is_blind(argument))
+            }
+            Tree::Call(equation::Function::Iif, arguments) => {
+                arguments.iter().skip(1).all(|value| self.is_blind(value))
+            }
             Tree::Sum(first, rest) => {
                 self.is_blind(first) && rest.iter().all(|(_, operand)| self.is_blind(operand))
             }
@@ -124,6 +133,110 @@ impl Typing<'_> {
             Quantity::ANGLE => Some(Blind::Unit(UnitSymbol::Deg)),
             _ => None,
         }
+    }
+
+    /// The blind number `node` with the quantity `place`.
+    fn placed(
+        &self,
+        node: Node<ParameterRef>,
+        place: Quantity,
+    ) -> Option<(Node<ParameterRef>, Quantity)> {
+        Some(match self.blind(place)? {
+            Blind::Unit(unit) => (
+                Node::mul(node, MulOp::Multiply, Node::literal(1.0, unit.into())?),
+                place,
+            ),
+            Blind::Dimensionless => (node, Quantity::REAL),
+        })
+    }
+
+    /// `operands` with the one quantity that they share, which is `place`
+    /// where all of them are blind.
+    fn alike<'t, 'e: 't>(
+        &self,
+        operands: impl IntoIterator<Item = &'t Tree<'e, usize>>,
+        place: Quantity,
+    ) -> Option<(Vec<Node<ParameterRef>>, Quantity)> {
+        let typed = operands
+            .into_iter()
+            .map(|operand| {
+                if self.is_blind(operand) {
+                    Some(Err(operand))
+                } else {
+                    self.node(operand, Quantity::REAL).map(Ok)
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let shared = typed
+            .iter()
+            .flatten()
+            .next()
+            .map_or(place, |(_, quantity)| *quantity);
+        let nodes = typed.into_iter().map(|operand| {
+            let (node, quantity) = match operand {
+                Ok(typed) => typed,
+                Err(blind) => self.node(blind, shared)?,
+            };
+            (quantity == shared).then_some(node)
+        });
+        Some((nodes.collect::<Option<_>>()?, shared))
+    }
+
+    fn condition(&self, tree: &Tree<'_, usize>) -> Option<Node<ParameterRef>> {
+        let Tree::Comparison(operands, operator) = tree else {
+            return None;
+        };
+        let op = match *operator {
+            "=" => BinaryOp::Equal,
+            "<>" => BinaryOp::NotEqual,
+            "<" => BinaryOp::Less,
+            "<=" => BinaryOp::LessEqual,
+            ">" => BinaryOp::Greater,
+            ">=" => BinaryOp::GreaterEqual,
+            _ => return None,
+        };
+        let (operands, _) = self.alike(operands.iter(), Quantity::REAL)?;
+        let [left, right] = <[_; 2]>::try_from(operands).ok()?;
+        Some(binary(op, left, right))
+    }
+
+    fn call(
+        &self,
+        function: equation::Function,
+        arguments: &[Tree<'_, usize>],
+        place: Quantity,
+    ) -> Option<(Node<ParameterRef>, Quantity)> {
+        use equation::Function as Native;
+        if let (Native::Iif, [condition, values @ ..]) = (function, arguments) {
+            let condition = self.condition(condition)?;
+            let (values, quantity) = self.alike(values, place)?;
+            let [value, otherwise] = <[_; 2]>::try_from(values).ok()?;
+            return Some((Node::branch(condition, value, otherwise), quantity));
+        }
+        let [argument] = arguments else {
+            return None;
+        };
+        let inner = if function == Native::Abs {
+            place
+        } else {
+            Quantity::REAL
+        };
+        let (argument, quantity) = self.node(argument, inner)?;
+        let real = (quantity == Quantity::REAL).then_some(Quantity::REAL);
+        let (function, quantity) = match function {
+            Native::Abs => (Function::Abs, quantity),
+            Native::Exp => (Function::Exp, real?),
+            Native::Log => (Function::Ln, real?),
+            Native::Int => (Function::Trunc, real?),
+            Native::Sgn => (Function::Sign, Quantity::REAL),
+            Native::Sqr => {
+                let half = Node::<ParameterRef>::literal(0.5, Unit::default())?;
+                (Function::Sqrt, power_quantity(quantity, &half)?)
+            }
+            _ => return None,
+        };
+        let args = vec![argument];
+        Some((Node::Call { function, args }, quantity))
     }
 
     fn tree(&self, tree: &Tree<'_, usize>) -> Option<Node<ParameterRef>> {
@@ -151,6 +264,7 @@ impl Typing<'_> {
         place: Quantity,
     ) -> Option<(Node<ParameterRef>, Quantity)> {
         match tree {
+            Tree::Word(word) if is_pi(word) => self.placed(Node::Constant(Constant::Pi), place),
             Tree::Word(word) => match number(word)? {
                 (value, Some(unit)) => {
                     let (_, quantity) = unit.canonical();
@@ -170,13 +284,7 @@ impl Typing<'_> {
                     parameter.id.clone(),
                 )));
                 if self.is_global(*index) {
-                    return Some(match self.blind(place)? {
-                        Blind::Unit(unit) => (
-                            Node::mul(reference, MulOp::Multiply, Node::literal(1.0, unit.into())?),
-                            place,
-                        ),
-                        Blind::Dimensionless => (reference, Quantity::REAL),
-                    });
+                    return self.placed(reference, place);
                 }
                 Some((reference, kind_quantity(parameter.kind.as_ref()?)?))
             }
@@ -193,30 +301,11 @@ impl Typing<'_> {
             Tree::Sum(first, rest) => {
                 let operands =
                     std::iter::once(&**first).chain(rest.iter().map(|(_, operand)| operand));
-                let typed = operands
-                    .map(|operand| {
-                        if self.is_blind(operand) {
-                            Some(Err(operand))
-                        } else {
-                            self.node(operand, Quantity::REAL).map(Ok)
-                        }
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                let shared = typed
-                    .iter()
-                    .flatten()
-                    .next()
-                    .map_or(place, |(_, quantity)| *quantity);
-                let mut nodes = typed.into_iter().map(|operand| {
-                    let (node, quantity) = match operand {
-                        Ok(typed) => typed,
-                        Err(blind) => self.node(blind, shared)?,
-                    };
-                    (quantity == shared).then_some(node)
-                });
-                let mut sum = nodes.next()??;
+                let (nodes, shared) = self.alike(operands, place)?;
+                let mut nodes = nodes.into_iter();
+                let mut sum = nodes.next()?;
                 for ((operator, _), right) in rest.iter().zip(nodes) {
-                    sum = Node::add(sum, *operator, right?);
+                    sum = Node::add(sum, *operator, right);
                 }
                 Some((sum, shared))
             }
@@ -233,8 +322,30 @@ impl Typing<'_> {
                 }
                 Some((product, quantity))
             }
-            Tree::Display(_) | Tree::Power(_) | Tree::Comparison(..) | Tree::Call(..) => None,
+            Tree::Power(operands) => {
+                let (base, quantity) = self.node(&operands[0], Quantity::REAL)?;
+                let (exponent, dimensionless) = self.node(&operands[1], Quantity::REAL)?;
+                if dimensionless != Quantity::REAL {
+                    return None;
+                }
+                let quantity = power_quantity(quantity, &exponent)?;
+                Some((binary(BinaryOp::Power, base, exponent), quantity))
+            }
+            Tree::Call(function, arguments) => self.call(*function, arguments, place),
+            Tree::Display(_) | Tree::Comparison(..) => None,
         }
+    }
+}
+
+fn is_pi(word: &str) -> bool {
+    word.eq_ignore_ascii_case("pi")
+}
+
+fn binary(op: BinaryOp, left: Node<ParameterRef>, right: Node<ParameterRef>) -> Node<ParameterRef> {
+    Node::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
     }
 }
 

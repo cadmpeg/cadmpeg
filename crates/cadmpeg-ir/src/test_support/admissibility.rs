@@ -7,11 +7,11 @@ use crate::topology::{Point, Shell, Vertex};
 use crate::units::FinitePoint3;
 use crate::CadIr;
 
-pub(crate) fn accepted_empty() -> CadIr {
+pub fn accepted_empty() -> CadIr {
     CadIr::empty()
 }
 
-pub(crate) fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityError> {
+pub fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityError> {
     let mut ir = CadIr::empty();
     ir.geometry.vertices.push(Vertex {
         id: VertexId::mint(format!("{prefix}:vertex#0"))?,
@@ -21,7 +21,7 @@ pub(crate) fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityErro
     Ok(ir)
 }
 
-pub(crate) fn rejected_missing_region(prefix: &str) -> Result<CadIr, IdentityError> {
+pub fn rejected_missing_region(prefix: &str) -> Result<CadIr, IdentityError> {
     let mut ir = CadIr::empty();
     let point = PointId::mint(format!("{prefix}:point#0"))?;
     let vertex = VertexId::mint(format!("{prefix}:vertex#0"))?;

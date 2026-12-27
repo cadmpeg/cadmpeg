@@ -406,7 +406,10 @@ with the `End-of-ACIS-data` identifier. The save-format word is `3200`, and the
 header product string names `IronCAD`. Lengths are centimetres (`asm.md` §4). For a
 `helix_int_cur` record that stores the zero vector as its axis, the decoder
 states the axis of [`asm-open-items.md`](asm-open-items.md) GC-49 and reports
-`ironcad/geometry.helix-axis-assumed` with the count.
+`ironcad/geometry.helix-axis-assumed` with the count. For an edge without a
+stored curve on a closed intersection, where nothing states which way round it
+runs, the decoder takes the shorter way and reports
+`ironcad/geometry.intersection-way-assumed` with the count.
 
 ### 3.3 Legacy ACIS SAT records
 

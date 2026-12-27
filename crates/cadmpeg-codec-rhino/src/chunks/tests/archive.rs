@@ -96,7 +96,7 @@ fn complete_point_and_bounded_line_archive_decodes_semantics_and_links() {
         .iter()
         .any(|link| link.as_str() == result.ir().geometry.curves[0].id.as_str()));
     assert!(result.report().geometry_transferred());
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -431,7 +431,7 @@ fn invalid_extrusion_profile_is_given_up_and_later_point_recovers() {
         .iter()
         .any(|loss| loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()));
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -471,7 +471,7 @@ fn semantic_invalid_brep_keeps_only_free_c3_surface_and_later_point() {
         "{:?}",
         result.report()
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -544,7 +544,7 @@ fn archive_failure_recovery_matrix_preserves_exact_unknown_records() {
             .losses
             .iter()
             .any(|loss| loss.severity >= Severity::Warning));
-        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -572,7 +572,7 @@ fn nested_brep_crc_warns_without_blocking_object_or_later_point() {
             && loss.message.contains("Brep anonymous CRC mismatch")
             && loss.provenance.is_none()
     }));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

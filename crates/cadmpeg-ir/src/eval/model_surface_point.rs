@@ -3,7 +3,7 @@
 //! construction that defines it, or from its solved geometry.
 
 use super::admission::{EvaluationAdmission, EvaluationRefusal};
-use super::spine_rolling_ball::spine_rolling_ball_point;
+use super::spine_rolling_ball::{spine_rolling_ball_first_order, spine_rolling_ball_point};
 use super::{
     admit_lanes, admit_point, cacheless_constant_rolling_ball_first_order,
     cacheless_constant_rolling_ball_point, cacheless_law_sweep_first_order,
@@ -423,6 +423,10 @@ fn construction_mapping(
                 return match geometry.solved() {
                     None | Some(SolvedSurfaceGeometry::Unknown { .. }) if point_alone => {
                         at(spine_rolling_ball_point(admission, index, payload, u, v))
+                    }
+                    None | Some(SolvedSurfaceGeometry::Unknown { .. }) => {
+                        spine_rolling_ball_first_order(admission, index, payload, u, v)
+                            .map(|surface| SurfaceMapping::direct(surface.without_second()))
                     }
                     _ => solved_mapping(admission, geometry, uv, order.order),
                 };

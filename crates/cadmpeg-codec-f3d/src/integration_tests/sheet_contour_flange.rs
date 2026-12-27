@@ -116,7 +116,7 @@ fn end(ir: &Value, limit: &Value) -> f64 {
 
 fn stated(bytes: &'static [u8]) -> (Arc<cadmpeg_ir::codec::DecodeResult>, Value, Value) {
     let result = super::corpus_decode(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());
     let sheet = operation(feature(&ir, "ContourFlange1"), "sheet_metal").clone();
