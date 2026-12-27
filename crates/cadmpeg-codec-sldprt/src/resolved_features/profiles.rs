@@ -885,6 +885,20 @@ impl ExactProfiles {
         projections.get(index.ok()?)
     }
 
+    /// The sketch object that the profile feature `name` of the lane `lane` has in the earlier
+    /// stream `config`.
+    pub(crate) fn shared_sketch(
+        &self,
+        lane: &str,
+        config: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSketch> {
+        let shared = self.slice(lane, |walk| &walk.shared_sketches);
+        let (_, index) = sole::sole_in(shared, |(feature, _)| feature == name)?;
+        let sketches = self.slice(config, |walk| &walk.sketches);
+        sole::sole_in(sketches, |sketch| sketch.index == Some(*index))
+    }
+
     /// The sketches of the lane, where the walk reached its end.
     pub(crate) fn walked_sketches(
         &self,
@@ -987,6 +1001,119 @@ struct UnreadRecords<'a> {
     lists: &'a SketchRecordLists,
     markers: &'a SortedOffsets,
     classes: Option<&'a HashMap<u16, String>>,
+}
+
+/// The sketch object of a profile feature that the `Config-N` stream of its lane holds.
+struct SharedObject<'a> {
+    lane: &'a FeatureInputLane,
+    sketch: &'a crate::carchive::reader::WalkedSketch,
+    lists: SketchRecordLists,
+    classes: Option<&'a HashMap<u16, String>>,
+}
+
+/// What the records of a shared sketch object give.
+#[derive(Default)]
+struct SharedEntities {
+    entities: Vec<SketchEntity>,
+    outside_profile: HashSet<SketchEntityId>,
+    /// The records that give no entity.
+    unread: Vec<usize>,
+}
+
+impl<'a> SharedObject<'a> {
+    fn of(
+        context: super::lane_cache::CachedLaneContext<'_, 'a>,
+        lanes: &'a [FeatureInputLane],
+        lane: &FeatureInputLane,
+        feature: &crate::records::Feature,
+    ) -> Option<Self> {
+        let exact = context.exact?;
+        let mut configs = lanes.iter().filter(|other| {
+            is_supplemental_config_lane(other) && other.configuration == lane.configuration
+        });
+        let (config, None) = (configs.next()?, configs.next()) else {
+            return None;
+        };
+        let sketch = exact.shared_sketch(&lane.id, &config.id, &feature.name)?;
+        Some(Self {
+            lane: config,
+            sketch,
+            lists: SketchRecordLists::new(&config.native_payload),
+            classes: exact.known_tags(&config.id),
+        })
+    }
+
+    fn entities(
+        &self,
+        sketch: &SketchId,
+        ordinal: u32,
+        project: &impl Fn([f64; 2]) -> Option<Point2>,
+    ) -> SharedEntities {
+        let payload = &self.lane.native_payload;
+        let lane = self.lane.key();
+        let mut read = SharedEntities::default();
+        for &(offset, _) in &self.sketch.records {
+            if super::sketch_lists::external_record(payload, offset) {
+                continue;
+            }
+            let listed = listed_entity(
+                payload,
+                &self.lists,
+                offset,
+                &|_| true,
+                project,
+                ChordTest::Required,
+                self.classes,
+            );
+            let Some(Ok(listed)) = listed else {
+                read.unread.push(offset);
+                continue;
+            };
+            let Ok(id) = SketchEntityId::mint(format!(
+                "sldprt:model:sketch-entity#markers:{lane}:{ordinal}:record:{offset}"
+            )) else {
+                continue;
+            };
+            let construction = marker_is_construction(
+                payload,
+                &self.lists,
+                offset,
+                &listed.geometry,
+                listed.construction,
+            );
+            let mut entity = SketchEntity::new(id, sketch.clone(), listed.geometry)
+                .with_read_construction(construction);
+            entity.helper = helper_record(payload, &self.lists, offset, self.classes);
+            entity.list_record = Some(ListRecord {
+                lane: lane.to_owned(),
+                offset,
+            });
+            if listed.outside_profile {
+                read.outside_profile.insert(entity.id().clone());
+            }
+            read.entities.push(entity);
+        }
+        read
+    }
+
+    /// The loss of the curve records that give no entity.
+    fn unread(
+        &self,
+        read: &SharedEntities,
+        project: &impl Fn([f64; 2]) -> Option<Point2>,
+        owner: &str,
+    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        let records = UnreadRecords {
+            payload: &self.lane.native_payload,
+            lists: &self.lists,
+            markers: &SortedOffsets::new([]),
+            classes: self.classes,
+        };
+        let curves = read.unread.iter().copied();
+        let curves = curves
+            .filter(|&offset| super::sketch_lists::curve_record(&self.lane.native_payload, offset));
+        unread_curve_records_loss(&records, curves, project, owner)
+    }
 }
 
 fn unread_curve_records_loss(
@@ -2678,6 +2805,25 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             &|position: [f64; 2]| transform?.place(native_cell(position)),
                             texts,
                         );
+                        let mut sketch = sketch;
+                        if let Some(shared) =
+                            SharedObject::of(cached_context, lanes, lane, native_feature)
+                        {
+                            let place =
+                                |position: [f64; 2]| transform?.place(native_cell(position));
+                            let read = shared.entities(&sketch_id, native_feature.ordinal, &place);
+                            let owner =
+                                format!("Sketch {sketch_id} (feature {})", native_feature.name);
+                            losses.extend(shared.unread(&read, &place, &owner));
+                            let closed = marker_sketch_profiles(
+                                &read.entities,
+                                |_| true,
+                                &read.outside_profile,
+                            );
+                            sketch.profiles = SketchProfiles::try_from(closed).unwrap_or_default();
+                            sketch_entities.extend(read.entities);
+                            held_geometry.outside_profile.extend(read.outside_profile);
+                        }
                         sketches.push(sketch);
                         plane_bindings.record(&sketch_id, binding);
                     }

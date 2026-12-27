@@ -3122,6 +3122,7 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
     }
     r.expect_zeros(10, "")?;
     let sk = r.ptr(Some(&["sgSketch"]))?;
+    r.note_shared_sketch(n.get("name"), &sk);
     if cls == "moSketchBlockDef_c" {
         sketch::planeframe(r, false)?;
         if r.zeros(r.p + 20, 8) && objat(r, r.p + 28) && !r.zeros(r.p, 16) {

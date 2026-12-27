@@ -44,6 +44,7 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
+use super::assembly::is_supplemental_config_lane;
 use super::markers::sketch_marker_prefix_at;
 use super::measure;
 use super::sketch_lists::{external_pointer, point_array_record};
@@ -716,8 +717,26 @@ impl<'a> RecordEntities<'a> {
     fn entity(&self, record: usize) -> Option<&'a SketchEntity> {
         match self.marker(record) {
             Some(marker) => self.by_marker.get(marker.id()).copied(),
-            None => self.by_list_record.get(&record).copied(),
+            None => None,
         }
+        .or_else(|| self.by_list_record.get(&record).copied())
+    }
+
+    /// The sketch that shares the object `sketch`, where no marker of a feature stands for its
+    /// records.
+    fn shared(&self, sketch: &SketchTable) -> Option<&'a SketchId> {
+        let mut counts = BTreeMap::<&SketchId, usize>::new();
+        for record in sketch
+            .points
+            .iter()
+            .chain(&sketch.lines)
+            .chain(&sketch.arcs)
+        {
+            if let Some(entity) = self.by_list_record.get(record) {
+                *counts.entry(&entity.sketch).or_default() += 1;
+            }
+        }
+        most_named(&counts)
     }
 }
 
@@ -1140,6 +1159,10 @@ pub(super) fn project_relation_tables_with_cache(
                 let own = own.filter(|_| !bound.is_some_and(is_profile_stream_sketch));
                 own.and_then(most_named).or(bound)
             });
+            let shared = is_supplemental_config_lane(lane)
+                .then(|| records.shared(sketch))
+                .flatten();
+            let block_sketch = shared.or(block_sketch);
             let records_of = [&sketch.points, &sketch.lines, &sketch.arcs];
             let block_sketch = block_sketch.filter(|bound| {
                 let mut stated = records_of.into_iter().flatten();
@@ -1273,26 +1296,20 @@ pub(super) fn project_relation_tables_with_cache(
                     id: row_identity.clone(),
                     feature: block_feature.map(str::to_owned),
                 };
-                let feature = match owners.into_iter().collect::<Vec<_>>()[..] {
-                    [feature] => feature,
-                    [] => match block_feature {
-                        Some(feature) => feature,
-                        None => {
-                            unowned.push(block_owner);
-                            continue;
-                        }
-                    },
-                    _ => {
-                        unowned.push(block_owner);
-                        continue;
-                    }
+                let owner = match owners.into_iter().collect::<Vec<_>>()[..] {
+                    [feature] => Some(feature),
+                    [] => block_feature,
+                    _ => None,
                 };
-                let bound = sketches_by_feature.get(feature).copied();
-                let lane_sketch = lane_sketches
-                    .get(feature)
-                    .filter(|_| !bound.is_some_and(is_profile_stream_sketch))
-                    .and_then(most_named);
-                let Some(sketch_id) = lane_sketch.or(bound) else {
+                let owned = owner.and_then(|feature| {
+                    let bound = sketches_by_feature.get(feature).copied();
+                    let lane_sketch = lane_sketches
+                        .get(feature)
+                        .filter(|_| !bound.is_some_and(is_profile_stream_sketch))
+                        .and_then(most_named);
+                    lane_sketch.or(bound)
+                });
+                let Some(sketch_id) = shared.or(owned) else {
                     unowned.push(block_owner);
                     continue;
                 };

@@ -1905,6 +1905,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     let (big_n, big_k) = sketch_head(reader)?;
     let mut walked = WalkedSketch {
         origin: reader.stands_in("moOriginProfileFeature_c"),
+        at: reader.object_start(),
         ..WalkedSketch::default()
     };
     for counted in 0..big_n {

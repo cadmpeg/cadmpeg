@@ -787,6 +787,10 @@ pub(crate) enum WalkedRecordKind {
 pub(crate) struct WalkedSketch {
     /// Whether the object is that of the origin feature, which is no sketch of the design.
     pub(crate) origin: bool,
+
+    /// Where the object starts, and its index in the object map.
+    pub(crate) at: usize,
+    pub(crate) index: Option<u32>,
     /// Where each record starts.
     pub(crate) records: Vec<(usize, WalkedRecordKind)>,
     /// The relations outside the groups.
@@ -1346,6 +1350,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     pub(crate) projections: Vec<WalkedProjection>,
     pub(crate) sketches: Vec<WalkedSketch>,
+    /// The profile features whose sketch object an earlier stream holds, by name, each with the
+    /// index of that object in the object map.
+    pub(crate) shared_sketches: Vec<(String, u32)>,
     /// The curves of sketches that components name, by where each component starts.
     sketch_curves: HashMap<usize, WalkedEntity>,
     pub(crate) fillet_lists: Vec<WalkedList>,
@@ -1560,6 +1567,7 @@ pub(crate) struct Snapshot {
     entity_reads: usize,
     projections: usize,
     sketches: usize,
+    shared_sketches: usize,
     fillet_lists: usize,
     edge_radii: usize,
     starts: usize,
@@ -1672,6 +1680,7 @@ impl<'b> Reader<'b> {
             entity_reads: Vec::new(),
             projections: Vec::new(),
             sketches: Vec::new(),
+            shared_sketches: Vec::new(),
             sketch_curves: HashMap::new(),
             fillet_lists: Vec::new(),
             edge_radii: Vec::new(),
@@ -1826,6 +1835,7 @@ impl<'b> Reader<'b> {
             entity_reads: self.entity_reads.len(),
             projections: self.projections.len(),
             sketches: self.sketches.len(),
+            shared_sketches: self.shared_sketches.len(),
             fillet_lists: self.fillet_lists.len(),
             edge_radii: self.edge_radii.len(),
             starts: self.starts.len(),
@@ -1927,6 +1937,7 @@ impl<'b> Reader<'b> {
         self.entity_reads.truncate(snapshot.entity_reads);
         self.projections.truncate(snapshot.projections);
         self.sketches.truncate(snapshot.sketches);
+        self.shared_sketches.truncate(snapshot.shared_sketches);
         self.fillet_lists.truncate(snapshot.fillet_lists);
         self.edge_radii.truncate(snapshot.edge_radii);
         self.starts.truncate(snapshot.starts);
@@ -3045,6 +3056,21 @@ impl<'b> Reader<'b> {
             applied: applied(parameter),
             operands,
         })
+    }
+
+    /// Keep that the profile feature `name` has the sketch object that `sketch` points to, where an
+    /// earlier stream holds that object.
+    pub(crate) fn note_shared_sketch(&mut self, name: &V, sketch: &Ptr) {
+        if let (V::Str(name), Ptr::Ref { index, .. }) = (name, sketch) {
+            if !self.positions.contains_key(index) {
+                self.shared_sketches.push((name.clone(), *index));
+            }
+        }
+    }
+
+    /// Where the object being read starts.
+    pub(crate) fn object_start(&self) -> usize {
+        self.open.last().map_or(self.p, |(_, at)| *at)
     }
 
     /// The name of the parameter of class `class` that the object read from `start` on holds.
