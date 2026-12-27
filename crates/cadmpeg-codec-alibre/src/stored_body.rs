@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};

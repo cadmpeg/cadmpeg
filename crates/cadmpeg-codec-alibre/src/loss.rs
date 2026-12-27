@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
-            AlibreLossCode::ALL.iter().map(|code| code.code()),
+            AlibreLossCode::ALL.iter().map(|code| code.spec().0),
             u8::is_ascii_lowercase,
         );
     }

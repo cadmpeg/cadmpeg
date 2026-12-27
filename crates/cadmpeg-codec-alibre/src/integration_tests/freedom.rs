@@ -21,7 +21,6 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickContext, Picks, StepRef};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::array::cross;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::CadIr;
 
 use super::assembly::{

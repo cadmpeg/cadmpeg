@@ -232,8 +232,9 @@ fn emits_workspace_unreadable_when_expansion_exceeds_per_expand_allowance() {
 fn a_workspace_that_expands_past_its_declared_size_and_the_allowance_is_charged() {
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry, DEFLATE};
 
-    // One stored DEFLATE block (RFC 1951 §3.2.4) of 4096 zero bytes.
-    let plain = [0_u8; 4096];
+    // One stored DEFLATE block (RFC 1951 §3.2.4) of one 4096-byte page.
+    let plain = sqlite_db(&[], &[], false);
+    assert_eq!(plain.len(), 4096);
     let mut stored = vec![0x01, 0x00, 0x10, 0xff, 0xef];
     stored.extend_from_slice(&plain);
     let mut workspace = RawEntry::compressed("workspace", DEFLATE, &stored, &plain);
