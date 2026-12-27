@@ -25,7 +25,6 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId};
-use cadmpeg_ir::topology::Sense;
 use std::ops::ControlFlow;
 
 use intcurve_recovery::EdgeUseContext;

@@ -24,6 +24,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::admission::{
     PassthroughTriggerMask, PassthroughUnknownTracker, SlotAdmissionError, SlotAdmissionTracker,
+    TrackedUnknownEntry,
 };
 use super::graph::{
     into_sorted_vec, sort_dedup, LiveSlotGraph, Subphase0Delta, R_PCURVE_ENCOUNTERED,
@@ -5816,8 +5817,8 @@ pub fn decode_whole_unit_scoped(
 
 fn mark_vertex_restate_deps(
     graph: &LiveSlotGraph,
-    dirty_points: &FastSet<i64>,
-    dirty_vertices: &FastSet<i64>,
+    dirty_points: &[i64],
+    dirty_vertices: &[i64],
     coedge_units: &SlotPagedMap<Arc<CoedgeUnitResult>>,
     dirty_post_edges: &mut FastSet<i64>,
     dirty_restate_pcurves: &mut FastSet<i64>,

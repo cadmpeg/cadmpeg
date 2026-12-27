@@ -1622,12 +1622,13 @@ impl LiveSlotGraph {
             }
         }
         sites.sort_unstable();
-        if sites.is_empty() {
-            self.pcurve_use_sites.remove(pc_slot);
-        } else {
+        let present = !sites.is_empty();
+        if present {
             self.pcurve_use_sites.insert(pc_slot, Arc::from(sites));
+        } else {
+            self.pcurve_use_sites.remove(pc_slot);
         }
-        self.set_reach_bit(pc_slot, R_PCURVE_ENCOUNTERED, !sites.is_empty());
+        self.set_reach_bit(pc_slot, R_PCURVE_ENCOUNTERED, present);
     }
 
     fn rebuild_edge_face_uses(&mut self, edge_slot: i64) {

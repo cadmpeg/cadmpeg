@@ -19,11 +19,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{
     CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
+    LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
 
@@ -157,7 +156,7 @@ fn run_with_local_trace<T>(
 fn read_entity_color_and_name(
     ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
-    record: &Record,
+    record: &crate::sab::Record,
 ) -> Result<(Option<Color>, Option<String>, u64), CodecError> {
     let color = attribute_chain_color_carrier(record, |idx| graph.record(idx))
         .map(|(_, decoded)| decoded.color);

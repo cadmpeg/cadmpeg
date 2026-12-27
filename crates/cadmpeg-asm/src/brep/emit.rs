@@ -3330,7 +3330,7 @@ pub(super) fn emit_carrier_curve_dense(
                             out,
                             i,
                             format,
-                            ":deformable_support",
+                            |i, side| brep_key!(i, ":deformable_support", side),
                             context.surfaces,
                         );
                         let pcurves = context.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
@@ -3598,7 +3598,7 @@ fn emit_intcurve_context(
     surfaces: [crate::nurbs::proc_curve::SupportSlot; 2],
     pcurves: [Option<PcurveNurbs>; 2],
     parameter_range: [f64; 2],
-    discontinuities: Vec<f64>,
+    discontinuities: [Vec<f64>; 3],
 ) -> Result<cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext, CarrierCurveError> {
     let support_ids = emit_curve_support_slots(out, i, format, surfaces);
     let pcurves = pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
@@ -3736,12 +3736,11 @@ fn emit_curve_support_slots_with(
     out: &mut AsmBrep,
     i: i64,
     format: IdFormat,
-    role: &'static str,
+    key: impl Fn(i64, usize) -> cadmpeg_ir::ids::IdentityKey,
     slots: [crate::nurbs::proc_curve::SupportSlot; 2],
 ) -> [Option<SurfaceId>; 2] {
     let [first, second] = slots;
-    let mut emit_support =
-        |side, slot| emit_support_slot(out, format, brep_key!(i, role, side), slot);
+    let mut emit_support = |side, slot| emit_support_slot(out, format, key(i, side), slot);
     [emit_support(0, first), emit_support(1, second)]
 }
 
@@ -3751,7 +3750,7 @@ fn emit_curve_support_slots(
     format: IdFormat,
     slots: [crate::nurbs::proc_curve::SupportSlot; 2],
 ) -> [Option<SurfaceId>; 2] {
-    emit_curve_support_slots_with(out, i, format, ":support", slots)
+    emit_curve_support_slots_with(out, i, format, curve_support_key, slots)
 }
 
 fn emit_curve_support_surface(
