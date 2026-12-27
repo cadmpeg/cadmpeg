@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Swept protrusions (`docs/formats/solidedge.md` §5.3): a
 //! `JMMultiSweepProtrusionFunction` feature names the trace curves and the
-//! section profile, stated as a sweep of the section along the first trace
-//! curve. Each further trace curve is a guide of the sweep. A trace curve is a
-//! sketch profile, or edges of an earlier intersection curve.
+//! section profiles, stated as a sweep of one section along the first trace
+//! curve, or as a loft of several sections with that curve as its spine. Each
+//! further trace curve is a guide. A trace curve is a sketch profile, or edges
+//! of an earlier intersection curve.
 //!
-//! A feature whose traces or first section do not read stays unresolved and
+//! A feature whose traces or sections do not read stays unresolved and
 //! adds `feature.extent-unread`.
 
 use crate::extents::{output, FeatureSlots};
@@ -19,8 +20,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::Law;
-use cadmpeg_ir::design::ops::swept::ScalingLaw;
-use cadmpeg_ir::design::ops::swept::{SpineLimits, Sweep, SweepControls, SweepGuide, SweepSection};
+use cadmpeg_ir::design::ops::swept::{
+    Guide, Loft, LoftShape, ScalingLaw, Section, SectionForm, Spine, SpineLimits, Sweep,
+    SweepControls, SweepGuide, SweepSection,
+};
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -161,24 +164,17 @@ fn sweep(
     let path = trace(cluster, types, listed, ir, object.id, *path, "path")?;
     let mut incomplete = !path.stated;
     let mut dropped = path.losses;
-    let (section, further) = lists
+    let mut sections = lists
         .sections
-        .split_first()
-        .ok_or_else(|| "the sweep stores no section profile".to_owned())?;
-    let section = profiles_selection(ir, cluster, types, owner, &[*section], false, "section")?;
+        .iter()
+        .map(|id| profiles_selection(ir, cluster, types, owner, &[*id], false, "section"))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut guide_curves = Vec::new();
     for guide in guides {
         let guide = trace(cluster, types, listed, ir, object.id, *guide, "guide")?;
         incomplete |= !guide.stated;
         dropped.extend(guide.losses);
-        guide_curves.push(SweepGuide::new(guide.selection));
-    }
-    if !further.is_empty() {
-        incomplete = true;
-        dropped.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-            "the sweep states its first section; {} further section profile(s) stay sketches",
-            further.len()
-        )));
+        guide_curves.push(guide.selection);
     }
     let scaling = match scale(cluster, types, object, lists.end) {
         Ok(value) => value,
@@ -191,19 +187,39 @@ fn sweep(
             None
         }
     };
-    let operation = FeatureOperation::Sweep(Box::new(Sweep {
-        guides: guide_curves,
-        ..Sweep::new(
-            SweepSection::Profile(section),
-            path.selection,
-            SweepControls {
-                scaling,
-                ..SweepControls::new()
-            },
-            SpineLimits::new(),
-            output(cut),
-        )
-    }));
+    let controls = SweepControls {
+        scaling,
+        ..SweepControls::new()
+    };
+    let last = sections
+        .pop()
+        .ok_or_else(|| "the sweep stores no section profile".to_owned())?;
+    let operation = if sections.is_empty() {
+        FeatureOperation::Sweep(Box::new(Sweep {
+            guides: guide_curves.into_iter().map(SweepGuide::new).collect(),
+            ..Sweep::new(
+                SweepSection::Profile(last),
+                path.selection,
+                controls,
+                SpineLimits::new(),
+                output(cut),
+            )
+        }))
+    } else {
+        sections.push(last);
+        FeatureOperation::Loft(Box::new(Loft {
+            sections: sections
+                .into_iter()
+                .map(|section| Section::new(SectionForm::Profile(section)))
+                .collect(),
+            spine: Some(Spine::Path {
+                path: path.selection,
+                controls: Box::new(controls),
+            }),
+            guides: guide_curves.into_iter().map(Guide::new).collect(),
+            ..Loft::new(LoftShape::new(), output(cut))
+        }))
+    };
     Ok((operation, incomplete, dropped))
 }
 

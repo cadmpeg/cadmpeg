@@ -687,7 +687,7 @@
             "namespace": "creo"
           }
         },
-        "message": "3 component occurrence(s) reference 2 external model file(s); the referenced files are not opened",
+        "message": "Component occurrences reference external model files, which are not opened: BRACKET.prt, SUBASM.asm",
         "severity": "info"
       },
       {
