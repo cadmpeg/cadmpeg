@@ -23,15 +23,16 @@ pub fn joined_knots(
         }
     }
     let mut left_out = Vec::new();
-    let last = runs.len().saturating_sub(1);
-    let degree = usize::try_from(degree).unwrap_or(usize::MAX);
-    if !periodic && degree > 0 && last > 0 {
-        let full = degree.saturating_add(1);
+    let count = runs.len();
+    if let (false, Ok(degree @ 1..), 2..) = (periodic, usize::try_from(degree), count) {
         let mut before = 0;
         for (index, (_, multiplicity)) in runs.iter_mut().enumerate() {
             let stated = *multiplicity;
-            if let Some(spare) = stated.checked_sub(full) {
-                let inner = index > 0 && index < last;
+            if let Some(spare) = stated
+                .checked_sub(degree)
+                .and_then(|over| over.checked_sub(1))
+            {
+                let inner = index > 0 && index + 1 < count;
                 let joined = inner && same_pole(before - 1, before + spare);
                 let dropped = spare + usize::from(joined);
                 left_out.extend(before..before + dropped);

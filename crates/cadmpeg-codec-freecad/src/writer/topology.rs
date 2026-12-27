@@ -502,10 +502,11 @@ fn joined_axis(
     same_pole: impl Fn(usize, usize) -> bool,
 ) -> Option<(Vec<f64>, Vec<usize>)> {
     let (values, multiplicities, left_out) = joined_knots(knots, degree, false, same_pole);
-    let ends = [0, values.len().saturating_sub(1)];
+    let count = values.len();
     let mut joined = Vec::with_capacity(knots.len());
     for (index, (value, multiplicity)) in values.into_iter().zip(multiplicities).enumerate() {
-        if !ends.contains(&index) && u32::try_from(multiplicity).is_ok_and(|held| held > degree) {
+        let inner = index > 0 && index + 1 < count;
+        if inner && u32::try_from(multiplicity).is_ok_and(|held| held > degree) {
             return None;
         }
         joined.extend(std::iter::repeat_n(value, multiplicity));
