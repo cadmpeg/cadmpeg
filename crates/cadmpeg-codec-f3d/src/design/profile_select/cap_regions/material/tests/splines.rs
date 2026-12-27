@@ -127,3 +127,10 @@ fn a_region_too_narrow_for_its_chords_is_not_without_work() {
     assert_eq!(ruled_out_inside_spline(20.0), Some(1));
     assert_eq!(ruled_out_inside_spline(1.0), None);
 }
+
+/// The points beside the middle of the spline lie outside the region, so the
+/// inner point of its polyline alone is read.
+#[test]
+fn a_region_with_a_spline_is_read_at_the_inner_point_of_its_polyline() {
+    assert_eq!(ruled_out_inside_spline(5.0), Some(1));
+}
