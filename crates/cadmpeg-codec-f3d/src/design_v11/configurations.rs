@@ -33,12 +33,12 @@ use cadmpeg_ir::design::configuration::{
     DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     PartNumber,
 };
-use cadmpeg_ir::design::edit::Formulas;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::program::ParameterProgram;
 use cadmpeg_ir::design::units::Unit;
+use cadmpeg_ir::edit::Formulas;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::ProductDefinition;
@@ -115,11 +115,13 @@ pub(crate) fn rows(
                         })
                     })
             })
-            .count();
-        if unbound_rules != 0 {
-            losses.push(F3dLossCode::ConfigurationRuleUnbound.note(format!(
-                "{unbound_rules} nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target."
-            )));
+            .map(|rule| rule.id())
+            .collect::<Vec<_>>();
+        if !unbound_rules.is_empty() {
+            losses.push(F3dLossCode::ConfigurationRuleUnbound.note_records(
+                &unbound_rules.iter().map(String::as_str).collect(),
+                "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
+            ));
         }
         all.extend(rows);
     }

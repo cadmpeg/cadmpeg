@@ -3,7 +3,7 @@
 
 use super::generator::{chart_paths, shared_generator, CylinderPatch};
 use crate::container::ContainerScan;
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
     document::CadIr,
@@ -64,7 +64,7 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(geometry)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "ActDatums",
                 offset: plane.row.offset,
                 tag: "active_boundary_plane_chart",
@@ -120,7 +120,7 @@ fn boundary_frame(
     {
         return None;
     }
-    crate::decode::uniqueness::exactly_one(
+    crate::uniqueness::exactly_one(
         scan.planes
             .datum_cylinders
             .iter()
@@ -292,7 +292,7 @@ pub(in crate::decode) fn generator_carrier(
     row: &crate::curve::CurveTopologyRow,
     points: [[f64; 3]; 2],
 ) -> Option<Result<cadmpeg_ir::geometry::CurveGeometry, &'static str>> {
-    let record = crate::decode::uniqueness::exactly_one(
+    let record = crate::uniqueness::exactly_one(
         scan.curves
             .parameters
             .iter()
@@ -329,47 +329,20 @@ pub(in crate::decode) fn native_solid_contains_feature(
     if feature_id == 0 {
         return false;
     }
+    let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
     crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
         .into_iter()
         .filter(|row| row.feature_id == feature_id)
         .any(|row| {
-            let Some(face) =
-                crate::decode::uniqueness::exactly_one(ir.geometry.faces.iter().filter(|face| {
-                    crate::identity::matches_numbered_identity(
-                        face.id.as_str(),
-                        "creo:visibgeom:face#",
-                        row.id,
-                    )
-                }))
-            else {
+            let Some(face) = crate::decode::source_carriers::visible_face(ir, row.id) else {
                 return false;
             };
-            let Some(shell) = crate::decode::uniqueness::exactly_one(
-                ir.geometry
-                    .shells
-                    .iter()
-                    .filter(|shell| shell.id == face.shell),
-            ) else {
-                return false;
-            };
-            let Some(region) = crate::decode::uniqueness::exactly_one(
-                ir.geometry
-                    .regions
-                    .iter()
-                    .filter(|region| region.id == shell.region),
-            ) else {
-                return false;
-            };
-            let Some(body) = crate::decode::uniqueness::exactly_one(
-                ir.geometry
-                    .bodies
-                    .iter()
-                    .filter(|body| body.id == region.body),
-            ) else {
-                return false;
-            };
-            body.kind == cadmpeg_ir::topology::BodyKind::Solid
-                && body.id.as_str().starts_with("creo:visibgeom:body#")
-                && region.stated_shells().any(|listed| listed == &shell.id)
+            owners.of_face(face).is_some_and(|id| {
+                let mut bodies = ir.geometry.bodies.iter();
+                id.as_str().starts_with("creo:visibgeom:body#")
+                    && bodies.any(|body| {
+                        &body.id == id && body.kind == cadmpeg_ir::topology::BodyKind::Solid
+                    })
+            })
         })
 }

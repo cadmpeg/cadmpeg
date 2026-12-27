@@ -10,7 +10,7 @@
 //! record vectors into domain sub-structs. JT graph admission rejects
 //! inconsistent owners before attachment.
 
-use crate::jt::ArithmeticWorkBound;
+use cadmpeg_jt::packets::ArithmeticWorkBound;
 
 use super::parasolid::deltas_instance::{ParasolidDeltasInstance, ParasolidDeltasSchema};
 use super::parasolid::deltas_metadata::ParasolidDeltasMetadata;
@@ -71,16 +71,16 @@ use super::display_jt::{
     DisplayJtPartitionNode, DisplayJtPolygonMesh, DisplayJtRangeLodNode, DisplayJtShapeLodBinding,
     DisplayJtStringPropertyAtom, DisplayJtTextureCoordinateInputs, DisplayJtTopologyArrays,
     DisplayJtTopologyPacketSequence, DisplayJtTriStripLodHeader, DisplayJtTriStripShapeNode,
-    DisplayJtVertexColors, DisplayJtVertexCoordinateArrayHeader, DisplayJtVertexCoordinates,
-    DisplayJtVertexFlagInputs, DisplayJtVertexFlags, DisplayJtVertexNormals,
-    DisplayJtVertexTextureCoordinates,
+    DisplayJtUnreadReasons, DisplayJtVertexColors, DisplayJtVertexCoordinateArrayHeader,
+    DisplayJtVertexCoordinates, DisplayJtVertexFlagInputs, DisplayJtVertexFlags,
+    DisplayJtVertexNormals, DisplayJtVertexTextureCoordinates,
 };
 use super::features::construction_records::{
     data_block_object_frames, feature_block_construction_payloads,
     feature_block_construction_references, feature_block_constructions, feature_block_dimensions,
     feature_block_payload_named_records, feature_block_payload_names,
     feature_block_payload_point_groups, feature_block_payload_points,
-    feature_block_payload_scalars, feature_extrude_32_constructions,
+    feature_block_payload_scalars, feature_empty_delete_stubs, feature_extrude_32_constructions,
     feature_extrude_construction_profiles, feature_extrude_payload_32_branches,
     feature_extrude_payload_headers, feature_extrude_profile_references,
     feature_operation_body_11_continuations, feature_operation_body_members,
@@ -305,6 +305,7 @@ pub(in crate::native) struct DisplayJtRecords {
     pub(super) range_lod_nodes: Vec<DisplayJtRangeLodNode>,
     pub(super) tri_strip_shape_nodes: Vec<DisplayJtTriStripShapeNode>,
     pub(super) arithmetic_lane_work_bounded: bool,
+    pub(super) unread_documents: DisplayJtUnreadReasons,
 }
 
 pub(in crate::native) struct ParasolidRecords {
@@ -455,6 +456,7 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_scalar_pairs: Vec<FeaturePayloadScalarPair>,
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
+    pub(super) feature_empty_delete_stubs: BTreeSet<String>,
     pub(super) feature_skin_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_swp104_leading_branches: Vec<FeatureSwp104LeadingBranch>,
     pub(super) feature_swp104_parameter_classes: BTreeMap<String, String>,
@@ -983,10 +985,17 @@ impl NativeModel {
         let feature_input_block_identity_groups =
             feature_input_block_identity_groups(&feature_input_blocks);
         let display_jt_indices = display_jt_indices(ctx, container)?;
-        let display_jt_documents = display_jt_documents(ctx, container, &display_jt_indices)?;
+        let mut display_jt_unread = DisplayJtUnreadReasons::default();
+        let display_jt_documents =
+            display_jt_documents(ctx, container, &display_jt_indices, &mut display_jt_unread)?;
         let mut jt_inflations = super::display_jt::DisplayJtInflations::default();
-        let display_jt_segments =
-            display_jt_segments(&mut jt_inflations, ctx, container, &display_jt_documents)?;
+        let display_jt_segments = display_jt_segments(
+            &mut jt_inflations,
+            ctx,
+            container,
+            &display_jt_documents,
+            &mut display_jt_unread,
+        )?;
         let display_jt_shape_lod_elements =
             display_jt_shape_lod_elements(ctx, container, &display_jt_segments)?;
         let display_jt_tri_strip_lod_headers =
@@ -1269,6 +1278,7 @@ impl NativeModel {
             container,
             &feature_surface_construction_payloads,
         )?;
+        let feature_empty_delete_stubs = feature_empty_delete_stubs(container)?;
         let feature_skin_parameter_classes = feature_skin_parameter_classes(container)?;
         let feature_swp104_leading_branches = feature_swp104_leading_branches(container)?;
         let feature_swp104_parameter_classes = feature_swp104_parameter_classes(container)?;
@@ -1550,6 +1560,7 @@ impl NativeModel {
                 range_lod_nodes: display_jt_range_lod_nodes,
                 tri_strip_shape_nodes: display_jt_tri_strip_shape_nodes,
                 arithmetic_lane_work_bounded: jt_work_bound.reached(),
+                unread_documents: display_jt_unread,
             },
             main_lines,
             parasolid: ParasolidRecords {
@@ -1688,6 +1699,7 @@ impl NativeModel {
                 feature_surface_construction_scalar_pairs,
                 feature_surface_construction_strings,
                 feature_surface_construction_branches,
+                feature_empty_delete_stubs,
                 feature_skin_parameter_classes,
                 feature_swp104_leading_branches,
                 feature_swp104_parameter_classes,

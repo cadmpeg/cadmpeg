@@ -82,21 +82,55 @@ fn a_node_is_created_by_the_change_whose_map_lists_it() {
 #[test]
 fn a_membership_names_its_group_and_entity_at_its_creation() {
     let history = read(&current(), &stream(&LATER, &EARLIER, &[])).unwrap();
-    assert_eq!(history.member_since(30, 10, 20), history.created(10));
-    assert_eq!(history.member_since(31, 11, 20), history.created(11));
-    assert_eq!(history.member_since(31, 10, 20), None);
-    assert_eq!(history.member_since(31, 11, 21), None);
-    assert_eq!(history.member_since(20, 11, 21), None);
+    assert_eq!(history.member_since(10, 20), history.created(10));
+    assert_eq!(history.member_since(11, 20), history.created(11));
+    assert_eq!(history.member_since(11, 21), history.created(11));
+    assert_eq!(history.member_since(10, 21), None);
+    assert_eq!(history.member_since(20, 10), None);
 }
 
+/// The group 11 takes the face 20 at the later change through a node that held
+/// the membership in the group 10 before it.
 #[test]
-fn a_rewritten_membership_does_not_hold_since_its_creation() {
-    let older = [TestNode::member(30, 10, 20)];
-    let mut partition = current();
-    partition[4] = TestNode::member(30, 11, 20);
-    let history = read(&partition, &stream(&LATER, &EARLIER, &older)).unwrap();
-    assert_eq!(history.member_since(30, 11, 20), None);
-    assert_eq!(history.member_since(30, 10, 20), history.created(20));
+fn a_rewritten_node_states_its_new_membership_since_the_rewrite() {
+    let older = [TestNode::member(31, 10, 20)];
+    let later = [(11, GROUP), (21, FACE), (32, MEMBER_OF_GROUP)];
+    let earlier = [(10, GROUP), (20, FACE), (31, MEMBER_OF_GROUP)];
+    let mut partition = current().to_vec();
+    partition.remove(4);
+    let history = read(&partition, &stream(&later, &earlier, &older)).unwrap();
+    assert_eq!(history.member_since(11, 20), history.created(11));
+    assert_eq!(history.member_since(10, 20), None);
+}
+
+/// The later change replaces the node of the group 10 and the face 20 with
+/// another node of the same pair.
+#[test]
+fn a_membership_holds_since_the_first_of_its_successive_nodes() {
+    let mut partition = current().to_vec();
+    partition[4] = TestNode::member(40, 10, 20);
+    let deltas = DeltasStream::embedded(D)
+        .delta(
+            &[TestNode::member(30, 10, 20)],
+            &[
+                (11, GROUP),
+                (21, FACE),
+                (31, MEMBER_OF_GROUP),
+                (32, MEMBER_OF_GROUP),
+                (40, MEMBER_OF_GROUP),
+            ],
+            &[],
+        )
+        .marks(&[C])
+        .delta(&[], &[], &[])
+        .marks(&[B])
+        .delta(&[], &EARLIER, &[])
+        .marks(&[A])
+        .terminator()
+        .finish();
+    let history = read(&partition, &deltas).unwrap();
+    assert_eq!(history.member_since(10, 20), history.created(10));
+    assert_eq!(history.created(40), history.created(11));
 }
 
 #[test]

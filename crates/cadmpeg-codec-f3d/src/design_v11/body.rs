@@ -701,10 +701,7 @@ pub(super) fn project(
     let mut absent_limits = BTreeMap::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
-        by_id
-            .entry(scope.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(scope));
+        cadmpeg_core::decode::insert_unique(&mut by_id, scope.id.as_str(), scope);
     }
     for feature in features {
         if !matches!(
@@ -1034,13 +1031,15 @@ fn operation(
             stored.prefix.as_ref(),
             source,
         )),
-        DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
+        DesignScopePayload::SurfaceStitch(stored) => {
+            Some(surfaces::stitch(stored.as_ref(), source))
+        }
         DesignScopePayload::UnStitch(stored) => Some(surfaces::unstitch(stored.as_ref(), source)),
         DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
         DesignScopePayload::SurfaceUntrim(stored) => {
             Some(surfaces::untrim(stored.as_ref(), source))
         }
-        DesignScopePayload::SurfaceRuled(stored) => Some(surfaces::ruled(stored, source)),
+        DesignScopePayload::SurfaceRuled(Some(stored)) => Some(surfaces::ruled(stored, source)),
         DesignScopePayload::SurfaceTrim => Some(surfaces::trim(source)),
         DesignScopePayload::SilhouetteSplit(Some(stored)) => {
             Some(surfaces::silhouette(stored, source))
@@ -1126,7 +1125,7 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
 }
 
 pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
-    let propagation = Some(if chain {
+    let propagation = if chain {
         Propagation::Connected {
             continuity: Some(Continuity::G1),
             angle: None,
@@ -1134,7 +1133,16 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
         }
     } else {
         Propagation::Off
-    });
+    };
+    propagated(selection, propagation)
+}
+
+/// `selection` with `propagation` on each of its terms.
+pub(super) fn propagated<O: MemberOrder>(
+    selection: Selection<O>,
+    propagation: Propagation,
+) -> Selection<O> {
+    let propagation = Some(propagation);
     let picks = match selection.picks {
         Picks::Named(seeds) if !seeds.as_slice().is_empty() => Picks::Rule {
             terms: vec![RuleTerm {

@@ -16,6 +16,8 @@ mod container;
 mod decode;
 mod dialect;
 mod loss;
+mod mfc;
+mod thumbnail;
 mod vff;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};

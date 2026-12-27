@@ -6,7 +6,7 @@ use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
 use super::text::{quoted, Integers, Reals};
-use super::{records, Placement, Writer, AHEAD_FACES};
+use super::{records, Patch, Placement, Writer, AHEAD_FACES};
 use crate::brep::convert::{evaluate, nurbs_only, surface_domain};
 use crate::brep::solid::{
     Curves, Packed, EDGE_CURVE_API, SURFACE_API, TRIM_CURVE_API, VERTEX_POINT_API,
@@ -170,11 +170,19 @@ impl<'ir> Prepared<'ir> {
         } else if !job.faces.is_empty() {
             let mut meshed = Vec::new();
             for &(face, nurbs, whole) in &job.faces {
-                match nurbs {
-                    Some(surface) if whole || !exact => {
-                        result.prims.push(Geometry::Patch(face, surface));
-                    }
-                    _ => meshed.push(&face.id),
+                let patch = match nurbs {
+                    Some(surface) if whole => Some((surface, None)),
+                    Some(surface) if !exact => super::trims::trim_loops(index, face, surface)
+                        .map(|loops| (surface, Some(loops))),
+                    _ => None,
+                };
+                match patch {
+                    Some((surface, trims)) => result.prims.push(Geometry::Patch(Patch {
+                        face,
+                        surface,
+                        trims,
+                    })),
+                    None => meshed.push(&face.id),
                 }
             }
             if !meshed.is_empty() {
@@ -238,6 +246,13 @@ impl<'ir> Prepared<'ir> {
             self.breps.push(format!(
                 "{name}: {} faces and {} edges have no carrier record",
                 exported.unwritten.faces, exported.unwritten.edges
+            ));
+            return None;
+        }
+        if exported.unwritten.outer_loops > 0 {
+            self.breps.push(format!(
+                "{name}: {} faces do not tell which of their loops is the outer one",
+                exported.unwritten.outer_loops
             ));
             return None;
         }
@@ -311,9 +326,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
                         .is_some_and(cadmpeg_ir::topology::FaceBoundary::is_empty)
                         || super::whole_domain_of(self.index, face, nurbs)
                 });
-                let patch = nurbs
-                    .filter(|_| whole || super::trims::trim_loops_of(self.index, face).is_some());
-                (face, patch, whole)
+                (face, nurbs, whole)
             })
             .collect();
         let display = self
@@ -662,7 +675,7 @@ impl Writer<'_, '_> {
             self.prim_head(
                 "def GeomSubset",
                 &name,
-                &["prepend apiSchemas = [\"MaterialBindingAPI\"]".to_owned()],
+                &[super::MATERIAL_BINDING_API.to_owned()],
             );
             self.out.open();
             self.out.line("uniform token elementType = \"face\"");

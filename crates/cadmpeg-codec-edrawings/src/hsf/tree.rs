@@ -259,6 +259,7 @@ impl DecodedFont {
         let style = TextStyle {
             height: self.height_mm.and_then(PositiveLength::new),
             font_family: self.family.clone(),
+            ..TextStyle::new()
         };
         (!style.is_empty()).then_some(style)
     }

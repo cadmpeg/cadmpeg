@@ -55,7 +55,7 @@ PREFLIGHT_TOOL = re.compile(r'scripts/(?:preflight(?:_\w+)?|test_preflight\w*)\.
 STATIC_ONLY = {
     'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'LEGAL.md', 'LICENSE',
     'LICENSE-docs', 'README.md', 'SECURITY.md', '.gitignore',
-    'docs/codec-facade.toml', 'docs/evaluations.toml',
+    'docs/codec-facade.toml', 'docs/evaluations.toml', 'docs/module-layers.toml',
     'corpus/README.md', 'corpus/manifest.example.toml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/dependabot.yml',
 }
@@ -224,6 +224,8 @@ def manifest_format_crates(root: Path, names: set[str]) -> dict[str, frozenset[s
         visiting.add(feature)
         crates: set[str] = set()
         for entry in features[feature]:
+            if entry.startswith('_'):
+                continue  # What the descriptor code needs, not a format.
             if entry.startswith('dep:'):
                 crate = entry.removeprefix('dep:')
                 if crate not in names or not crate.startswith('cadmpeg-codec-'):

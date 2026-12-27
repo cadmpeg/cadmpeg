@@ -144,14 +144,11 @@ pub(crate) fn read_offset_face(ctx: &mut HistoryContext<'_>, step: &StepNode) ->
 
     let mut outcome = StepOutcome::new(FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            faces,
             distance: Some(distance_dim),
+            ..OffsetSet::new(faces)
         }],
-        result: OffsetResult::Move {},
-        join: None,
-        face_meeting: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Offset::new(OffsetResult::Move {})
     })));
     for note in extra_losses {
         outcome = outcome.with_loss(note);
@@ -238,15 +235,13 @@ pub(crate) fn read_fillet(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
             edges,
             section: FilletSection {
                 size: Some(FilletSize::Radius(positive_radius)),
-                profile: None,
-                weight: None,
+                ..FilletSection::new()
             },
             spine: None,
             hold: [None, None],
         }],
-        controls: BlendControls::default(),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Fillet::new(BlendControls::default())
     })));
     if has_non_edge_targets {
         outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
@@ -389,15 +384,12 @@ pub(crate) fn read_chamfer(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
 
     let mut outcome = StepOutcome::new(FeatureOperation::Chamfer(Box::new(Chamfer {
         sets: vec![ChamferSet {
-            edges,
             size: Some(size),
             reference,
-            flip: None,
-            measure: None,
+            ..ChamferSet::new(edges)
         }],
-        controls: BlendControls::default(),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Chamfer::new(BlendControls::default())
     })));
     for note in extra_losses {
         outcome = outcome.with_loss(note);
@@ -471,17 +463,11 @@ pub(crate) fn read_shell(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
             .build_set_selection(ctx.names, &face_ids, TargetKind::Face);
 
     let mut outcome = StepOutcome::new(FeatureOperation::Shell(Box::new(ShellFeature {
-        bodies: None,
-        removed,
         thickness: Some(Thickness::OneSide {
             value: Some(value),
             side,
         }),
-        faces: Vec::new(),
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..ShellFeature::new(removed)
     })));
     for note in extra_losses {
         outcome = outcome.with_loss(note);
@@ -552,7 +538,7 @@ pub(crate) fn read_cg_plane_face_offset(
         }),
         reference: Some(InputReference::Picks(sel)),
         value: Some(ScalarDimension::Length(offset_dim)),
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let mut source_settings = NativeOptions::new();
     if let Some(size_m) = ctx.param_literal(step, 2).and_then(TypedValue::as_length_m) {
@@ -565,10 +551,11 @@ pub(crate) fn read_cg_plane_face_offset(
         }
     }
     let mut outcome = StepOutcome::new(FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(Construction::new(vec![input], resolved_plane)),
-        link: None,
-        native_options: NativeOptions::new(),
         source_settings,
+        ..Datum::new(DatumElement::Plane(Construction::new(
+            vec![input],
+            resolved_plane,
+        )))
     })));
     for note in extra_losses {
         outcome = outcome.with_loss(note);
@@ -630,8 +617,7 @@ pub(crate) fn read_cg_plane_mid_plane(
             relation: Relation::Midway,
         }),
         reference: Some(InputReference::Picks(sel)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let mut source_settings = NativeOptions::new();
     if let Some(size_m) = ctx.param_literal(step, 2).and_then(TypedValue::as_length_m) {
@@ -643,12 +629,7 @@ pub(crate) fn read_cg_plane_mid_plane(
             );
         }
     }
-    let mut outcome = StepOutcome::new(FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(Construction::new(vec![input], None)),
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings,
-    })))
+    let mut outcome = StepOutcome::new(FeatureOperation::Datum(Box::new(Datum { source_settings, ..Datum::new(DatumElement::Plane(Construction::new(vec![input], None))) })))
     .with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
         "CreateCGPlaneWithMidPlane step `{}` parameter layout and reference-plane ordering are not established",
         step.id

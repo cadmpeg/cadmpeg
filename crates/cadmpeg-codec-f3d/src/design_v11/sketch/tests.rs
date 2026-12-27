@@ -37,7 +37,7 @@ use super::super::states::{Tail, Tails};
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches::{
-    NativeOperandField, OffsetParameter, Sketch, SketchAxis, SketchCircularPattern,
+    CircularStep, NativeOperandField, OffsetParameter, Sketch, SketchAxis, SketchCircularPattern,
     SketchCircularPatternInstance, SketchConstraint, SketchConstraintDefinition, SketchEntity,
     SketchGeometry, SketchNativeOperand, SketchOffsetPair, SketchPatternDirection,
     SketchPatternDistance, SketchRectangularPattern, Sketches, SpatialSketch,
@@ -298,6 +298,7 @@ fn scope_with<'a>(
         records: Box::leak(Box::new(super::Records::new(
             model,
             Box::leak(Box::new(stated())),
+            &mut Vec::new(),
         ))),
         incidence,
         linear: 1.0e-6,

@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -39,8 +39,8 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
-use super::support::Support;
 use super::trace::{Outlines, MAX_TRACE_STEPS_PER_ITEM};
+use crate::support::Support;
 
 const ORIGIN: Point3 = Point3 {
     x: 0.0,
@@ -254,6 +254,43 @@ fn display_points_select_the_long_arc_of_a_coaxial_circle() {
     assert!(middle.x < 0.0);
 }
 
+/// An edge between two sides of one sphere, through points at `height` over
+/// the plane of the great circle.
+fn seam(height: impl Fn(f64) -> f64) -> CadIr {
+    let arc = (0..=8)
+        .map(|step| {
+            let part = f64::from(step) / 8.0;
+            let (angle, z) = (0.5 * TAU * part, height(part));
+            let reach = (25.0 - z * z).sqrt();
+            Point3::new(reach * angle.cos(), reach * angle.sin(), z)
+        })
+        .collect::<Vec<_>>();
+    let sphere = || {
+        SolvedSurfaceGeometry::Sphere(SphereSurface::try_new(ORIGIN, Z, X, 5.0).expect("sphere"))
+    };
+    edge_between([sphere(), sphere()], &arc, true)
+}
+
+#[test]
+fn the_seam_of_one_sphere_is_a_great_circle() {
+    let mut ir = seam(|_| 0.0);
+    assert!(complete(&mut ir).is_empty());
+    let (curve, [low, high]) = curve(&ir);
+    let SolvedCurveGeometry::Circle(circle) = curve else {
+        panic!("the seam is a circle");
+    };
+    assert_eq!(circle.center().get(), ORIGIN);
+    assert_eq!(circle.radius().get(), 5.0);
+    assert!((high - low - 0.5 * TAU).abs() < 1.0e-9);
+}
+
+#[test]
+fn a_seam_off_the_great_circle_is_no_circle() {
+    let mut ir = seam(|part| 0.1 * (TAU * part).sin());
+    complete(&mut ir);
+    assert!(!matches!(curve(&ir).0, SolvedCurveGeometry::Circle(_)));
+}
+
 #[test]
 fn a_tangent_plane_touches_a_torus_in_a_circle() {
     let arc =
@@ -319,14 +356,7 @@ fn a_foot_is_found_on_the_right_turn_of_a_long_surface() {
         source_object: None,
     });
     let index = ModelIndex::new_model_only(&ir);
-    let support = Support::new(
-        &index,
-        &ir.geometry.surfaces[0],
-        |_| None,
-        |_| None,
-        |_| None,
-    )
-    .expect("support");
+    let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
     crate::test_support::with_service_context(|ctx| {
         for (u, v) in [(0.0, 41.3), (0.4, 133.7), (1.0, 200.2), (0.7, 311.9)] {
             let uv = Point2::new(u, v);
@@ -424,14 +454,7 @@ fn a_foot_on_a_narrow_knot_span_has_the_normal_of_the_surface() {
             source_object: None,
         });
         let index = ModelIndex::new_model_only(&ir);
-        let support = Support::new(
-            &index,
-            &ir.geometry.surfaces[0],
-            |_| None,
-            |_| None,
-            |_| None,
-        )
-        .expect("support");
+        let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
         crate::test_support::with_service_context(|ctx| {
             for point in [0.0, 3.1, 7.7, 10.0].map(grazed) {
                 let foot = support.foot(ctx, point, None).expect("work").expect("foot");
@@ -480,14 +503,7 @@ fn a_foot_on_a_rolling_ball_has_the_partials_of_its_arc() {
     });
     ir.geometry.procedural_surfaces.push(construction);
     let index = ModelIndex::new_model_only(&ir);
-    let support = Support::new(
-        &index,
-        &ir.geometry.surfaces[0],
-        |_| ir.geometry.procedural_surfaces.first(),
-        |_| None,
-        |_| None,
-    )
-    .expect("support");
+    let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
     let (sin, cos) = (0.3 * FRAC_PI_2).sin_cos();
     let radial = Vector3::new(cos, sin, 0.0);
     let point = Point3::new(0.0, 0.0, 4.0).translated(radial, 3.0);
@@ -556,22 +572,8 @@ fn an_offset_over_an_extrusion_has_points() {
             source_object: None,
         });
     }
-    let geometry = &ir.geometry;
     let index = ModelIndex::new_model_only(&ir);
-    let support = Support::new(
-        &index,
-        &geometry.surfaces[1],
-        |surface| {
-            let id = surface.geometry.procedural_construction()?;
-            geometry
-                .procedural_surfaces
-                .iter()
-                .find(|item| item.id == *id)
-        },
-        |id| geometry.surfaces.iter().find(|item| item.id == *id),
-        |_| geometry.curves[0].geometry.solved(),
-    )
-    .expect("support");
+    let support = Support::new(&index, &ir.geometry.surfaces[1]).expect("support");
     crate::test_support::with_service_context(|ctx| {
         let point = support
             .point(ctx, Point2::new(4.0, 3.0))
@@ -1216,6 +1218,31 @@ fn a_coedge_pcurve_without_a_procedure_lifts_beside_an_unresolved_surface() {
 }
 
 #[test]
+fn an_offset_past_the_axis_of_its_cylinder_has_no_foot() {
+    for sweep in swept_cylinders() {
+        let feet = [-4.0, 4.0].map(|distance| {
+            let ends = [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 1.0)];
+            let mut ir = edge_between([cylinder(Z, X, 1.0), cylinder(Z, X, 1.0)], &ends, false);
+            let sweep = sweep(&mut ir);
+            construct(&mut ir, 0, sweep);
+            let distance = FiniteReal::new(distance).expect("distance");
+            let base = ir.geometry.surfaces[0].id.clone();
+            let offset = OffsetSurfaceConstruction::neutral(base, distance);
+            construct(&mut ir, 1, ProceduralSurfaceDefinition::Offset(offset));
+            let index = ModelIndex::new_model_only(&ir);
+            let support = Support::new(&index, &ir.geometry.surfaces[1]).expect("support");
+            crate::test_support::with_service_context(|ctx| {
+                support.foot(ctx, ends[1], None).expect("work")
+            })
+        });
+        let [foot] = feet.into_iter().flatten().collect::<Vec<_>>()[..] else {
+            panic!("only the offset away from the axis is a surface");
+        };
+        assert!((foot.point.x.hypot(foot.point.y) - 7.0).abs() < 1.0e-6);
+    }
+}
+
+#[test]
 fn a_cycle_of_offset_supports_has_no_foot() {
     let surface =
         |ordinal: usize| SurfaceId::mint(format!("catia:test:surface#{ordinal}")).expect("surface");
@@ -1241,20 +1268,7 @@ fn a_cycle_of_offset_supports_has_no_foot() {
         ));
     }
     let index = ModelIndex::new_model_only(&ir);
-    let ordinal = |id: &SurfaceId| {
-        ir.geometry
-            .surfaces
-            .iter()
-            .position(|surface| surface.id == *id)
-    };
-    let support = Support::new(
-        &index,
-        &ir.geometry.surfaces[0],
-        |surface| ir.geometry.procedural_surfaces.get(ordinal(&surface.id)?),
-        |id| ir.geometry.surfaces.get(ordinal(id)?),
-        |_| None,
-    );
-    assert!(support.is_none());
+    assert!(Support::new(&index, &ir.geometry.surfaces[0]).is_none());
 }
 
 #[test]
@@ -1441,4 +1455,123 @@ fn edge_with_more_than_sixteen_surfaces_still_resolves_early_pair_without_cap_no
     assert!(losses.is_empty(), "{losses:?}");
     let (curve, _) = curve(&ir);
     assert!(matches!(curve, SolvedCurveGeometry::Line(_)));
+}
+
+#[test]
+fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
+    // Part 1: skew corner where clamping V gives smaller residual than clamping U.
+    let skew = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(0.6, 0.8, 0.0), Point3::new(0.6, 1.8, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("skew surface");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: SurfaceId::mint("catia:test:surface#skew").expect("surface"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(skew)),
+        source_object: None,
+    });
+    let index = ModelIndex::new_model_only(&ir);
+    let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
+    crate::test_support::with_service_context(|ctx| {
+        let seed = support
+            .foot_at(ctx, Point2::new(0.0, 1.0))
+            .expect("work")
+            .expect("seed");
+        let foot = support
+            .foot(ctx, Point3::new(-0.015, 1.045, 0.0), Some(seed))
+            .expect("work")
+            .expect("foot");
+        assert!(
+            (foot.uv.u - 0.027).abs() < 1.0e-6 && (foot.uv.v - 1.0).abs() < 1.0e-6,
+            "expected (0.027, 1.0), got {:?}",
+            foot.uv
+        );
+    });
+
+    // Part 2: periodic NURBS seam wrapping.
+    let q = FRAC_PI_2;
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let ring = [
+        (1.0, 0.0, 1.0),
+        (1.0, 1.0, w),
+        (0.0, 1.0, 1.0),
+        (-1.0, 1.0, w),
+        (-1.0, 0.0, 1.0),
+        (-1.0, -1.0, w),
+        (0.0, -1.0, 1.0),
+        (1.0, -1.0, w),
+        (1.0, 0.0, 1.0),
+    ];
+    let periodic = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(
+            2,
+            vec![
+                0.0,
+                0.0,
+                0.0,
+                q,
+                q,
+                2.0 * q,
+                2.0 * q,
+                3.0 * q,
+                3.0 * q,
+                TAU,
+                TAU,
+                TAU,
+            ],
+            true,
+        ),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            ring.iter()
+                .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+                .collect(),
+            Some(ring.iter().map(|&(_, _, wt)| vec![wt, wt]).collect()),
+        ),
+        false,
+    )
+    .expect("periodic cylinder");
+    let mut periodic_ir = CadIr::empty();
+    periodic_ir.geometry.surfaces.push(Surface {
+        id: SurfaceId::mint("catia:test:surface#periodic").expect("surface"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(periodic)),
+        source_object: None,
+    });
+    let periodic_index = ModelIndex::new_model_only(&periodic_ir);
+    let periodic_support =
+        Support::new(&periodic_index, &periodic_ir.geometry.surfaces[0]).expect("periodic support");
+    crate::test_support::with_service_context(|ctx| {
+        let seed = periodic_support
+            .foot_at(ctx, Point2::new(0.02, 0.5))
+            .expect("work")
+            .expect("seed");
+        let target = periodic_support
+            .point(ctx, Point2::new(TAU - 0.02, 0.5))
+            .expect("work")
+            .expect("target");
+        let foot = periodic_support
+            .foot(ctx, target, Some(seed))
+            .expect("work")
+            .expect("foot");
+        assert!(
+            foot.point.distance(target) < 1.0e-6,
+            "foot={:?} target={target:?} uv={:?}",
+            foot.point,
+            foot.uv
+        );
+        assert!(
+            foot.uv.u > std::f64::consts::PI,
+            "expected wrapped u near TAU - 0.02, got {}",
+            foot.uv.u
+        );
+    });
 }

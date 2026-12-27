@@ -16,7 +16,7 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::{
     blends::BlendCrossSection,
@@ -33,6 +33,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::topology::{BodyKind, Point, Vertex};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::GivenUpPart;
@@ -80,6 +81,7 @@ use crate::xt::carrier::support_uv::{
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
     SerializedSupportUv, SupportUvCompletionScope, SupportUvLaneWork,
 };
+use crate::xt::carrier::swept::scale_is_section_radius;
 use crate::xt::emitted::carrier::run_charts_through_vertices;
 use crate::xt::emitted::project::BoundedChart;
 use crate::xt::give_up::{give_up_record, give_up_unread, PartStream, PendingParts};
@@ -104,7 +106,9 @@ use crate::xt::project::{
     TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
-use crate::xt::topology::{spun_construction, CompositeCurve, Graph, Node, OffsetSurface};
+use crate::xt::topology::{
+    spun_construction, CompositeCurve, Graph, Node, OffsetSurface, SweptSurface,
+};
 use crate::xt::transfer::coedge_curve::{attach_coedge_curves, stream_coedge_curves};
 use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
@@ -374,7 +378,8 @@ pub(crate) fn spun_frame_assumption(
     )
 }
 
-fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
+/// The kind that a BODY `body_type` byte states (`parasolid.md` §5.3).
+pub fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
     match body_type {
         1 => Some(BodyKind::Solid),
         2 => Some(BodyKind::Wire),
@@ -406,7 +411,7 @@ fn apply_stored_body_kinds(
     streams: &[XtStream<'_>],
     host: &XtHost<'_>,
 ) -> Result<(), CodecError> {
-    let mut stored: HashMap<BodyId, BodyKind, cadmpeg_ir::index::FastBuildHasher> =
+    let mut stored: HashMap<BodyId, BodyKind, cadmpeg_ir::identity_hash::FastBuildHasher> =
         HashMap::default();
     for (si, stream) in streams.iter().enumerate() {
         if stream.kind == XtKind::Preview {
@@ -448,7 +453,7 @@ fn classify_shell_roles(
     {
         return Ok(());
     }
-    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::index::FastBuildHasher> = ir
+    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .bodies
         .iter()
@@ -1057,7 +1062,7 @@ fn decode_stream(
         &mut carriers.bindings(),
         SupportPass::Defer,
     );
-    emit_swept_and_spun_surfaces(state, pass, &mut carriers, &mut procedural_admission)?;
+    emit_swept_and_spun_surfaces(ctx, state, pass, &mut carriers, &mut procedural_admission)?;
     let shaded_meshes = emit_meshes(state, pass, &mut carriers)?;
     if !pending_offsets.is_empty() {
         resolve_stream_offsets(
@@ -1583,8 +1588,19 @@ fn emit_blend_surfaces(
         pending_blend_spines,
         ..
     } = carriers;
+    let edge_canals: BTreeSet<u32> = view
+        .blend_surfaces
+        .iter()
+        .filter(|blend| blend.state.is_edge_canal())
+        .map(|blend| blend.xmt)
+        .collect();
     for (bi, blend) in view.blend_surfaces.iter().copied().enumerate() {
-        if blend.subtype != b'R' {
+        let rolls_on_edge = blend
+            .state
+            .support_xmts()
+            .iter()
+            .any(|support| edge_canals.contains(support));
+        if blend.subtype == b'E' && !rolls_on_edge {
             native_facts.push(XtLoss::CarrierBlendSubtypeAssumed {
                 stream: si,
                 offset: blend.pos,
@@ -2653,19 +2669,22 @@ fn restate_charts(
     stated: Vec<(StreamPointChart, std::sync::Arc<[f64]>)>,
 ) -> Vec<CurveId> {
     let geometry = &mut ir.geometry;
-    let curves: HashMap<CurveId, usize, cadmpeg_ir::index::FastBuildHasher> = geometry
+    let curves: HashMap<CurveId, usize, cadmpeg_ir::identity_hash::FastBuildHasher> = geometry
         .curves
         .iter()
         .enumerate()
         .map(|(index, curve)| (curve.id.clone(), index))
         .collect();
-    let constructions: HashMap<ProceduralCurveId, usize, cadmpeg_ir::index::FastBuildHasher> =
-        geometry
-            .procedural_curves
-            .iter()
-            .enumerate()
-            .map(|(index, procedural)| (procedural.id.clone(), index))
-            .collect();
+    let constructions: HashMap<
+        ProceduralCurveId,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    > = geometry
+        .procedural_curves
+        .iter()
+        .enumerate()
+        .map(|(index, procedural)| (procedural.id.clone(), index))
+        .collect();
     let mut pending: HashMap<&ProceduralCurveId, &mut ChartSamples> = carriers
         .pending_ext11_support_uv
         .iter_mut()
@@ -2767,6 +2786,37 @@ fn bind_blend_spines(state: &mut DecodeState, carriers: &mut StreamCarriers) {
     }
 }
 
+/// The swept surfaces whose stated scale is the least curvature radius of their
+/// section.
+fn section_radius_scales(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    swept_surfaces: &[SweptSurface],
+    curves_by_xmt: &BTreeMap<u32, CurveId>,
+) -> Result<BTreeSet<u32>, CodecError> {
+    let mut scales = BTreeMap::<&CurveId, Vec<(u32, f64)>>::new();
+    for swept in swept_surfaces {
+        if let Some((section, scale)) = curves_by_xmt.get(&swept.section).zip(swept.scale) {
+            scales.entry(section).or_default().push((swept.xmt, scale));
+        }
+    }
+    let mut out = BTreeSet::new();
+    if scales.is_empty() {
+        return Ok(out);
+    }
+    for curve in &ir.geometry.curves {
+        let (Some(scales), Some(section)) = (scales.get(&curve.id), curve.geometry.solved()) else {
+            continue;
+        };
+        for &(xmt, scale) in scales {
+            if scale_is_section_radius(EvaluationAdmission::Decode(ctx), section, scale)? {
+                out.insert(xmt);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// States `range` as the bounds of the curve `profile`: on that curve, or
 /// where `copy` names one, on a copy of it, which other carriers do not see.
 fn bound_spun_profile(
@@ -2804,6 +2854,7 @@ fn bound_spun_profile(
 }
 
 fn emit_swept_and_spun_surfaces(
+    ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
@@ -2827,6 +2878,8 @@ fn emit_swept_and_spun_surfaces(
         curves_by_xmt,
         ..
     } = carriers;
+    let section_radius_scales =
+        section_radius_scales(ctx, ir, &view.swept_surfaces, curves_by_xmt)?;
     for (wi, swept) in view.swept_surfaces.iter().enumerate() {
         if surfaces_by_xmt.contains_key(&swept.xmt) {
             continue;
@@ -2911,7 +2964,7 @@ fn emit_swept_and_spun_surfaces(
                 None,
             ),
         )?;
-        if swept.scale_stated {
+        if swept.scale.is_some() && !section_radius_scales.contains(&swept.xmt) {
             native_facts.push(XtLoss::CarrierSweptScaleAssumed {
                 stream: si,
                 offset: swept.pos,
@@ -3875,7 +3928,7 @@ fn finish_decode(
         };
         finalize_point_topology(&mut ir, &mut annotations, &projection_host)?;
     }
-    let referenced_pcurves: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
+    let referenced_pcurves: HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .coedges
         .iter()
@@ -3896,7 +3949,7 @@ fn finish_decode(
     if !record_provenance {
         annotations.provenance.clear();
     }
-    let stated_faces: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
+    let stated_faces: HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .faces
         .iter()
@@ -4141,7 +4194,7 @@ fn attach_intersection_supports(
     if pending.is_empty() {
         return;
     }
-    let mut positions: HashMap<String, usize, cadmpeg_ir::index::FastBuildHasher> =
+    let mut positions: HashMap<String, usize, cadmpeg_ir::identity_hash::FastBuildHasher> =
         HashMap::default();
     for (position, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
         positions
@@ -4193,14 +4246,18 @@ fn bound_chart_trims(
     if view.trimmed_curves.is_empty() {
         return Ok(bounded);
     }
-    let mut positions: HashMap<CurveId, usize, cadmpeg_ir::index::FastBuildHasher> = ir
+    let mut positions: HashMap<CurveId, usize, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .curves
         .iter()
         .enumerate()
         .map(|(index, curve)| (curve.id.clone(), index))
         .collect();
-    let constructions: HashMap<&ProceduralCurveId, usize, cadmpeg_ir::index::FastBuildHasher> = ir
+    let constructions: HashMap<
+        &ProceduralCurveId,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    > = ir
         .geometry
         .procedural_curves
         .iter()
@@ -4208,12 +4265,9 @@ fn bound_chart_trims(
         .map(|(index, procedural)| (&procedural.id, index))
         .collect();
     let mut bounded_curves = Vec::new();
-    let mut stated = BTreeMap::<u32, usize>::new();
+    let stated = cadmpeg_core::decode::unique_keys(view.trimmed_curves.iter().map(|trim| trim.xmt));
     for trim in &view.trimmed_curves {
-        *stated.entry(trim.xmt).or_default() += 1;
-    }
-    for trim in &view.trimmed_curves {
-        if stated.get(&trim.xmt) != Some(&1) {
+        if !stated.contains(&trim.xmt) {
             continue;
         }
         let Some(basis_id) = curves.get(&trim.state.basis()) else {
@@ -4353,7 +4407,7 @@ fn bind_trims_and_surface_curves(
     let curve_indices: std::collections::HashMap<
         CurveId,
         usize,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     > = if view.trimmed_curves.is_empty() {
         std::collections::HashMap::default()
     } else {
@@ -4367,7 +4421,7 @@ fn bind_trims_and_surface_curves(
     let surface_indices: std::collections::HashMap<
         SurfaceId,
         usize,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     > = if view.surface_curves.is_empty() {
         std::collections::HashMap::default()
     } else {
@@ -4382,7 +4436,7 @@ fn bind_trims_and_surface_curves(
     let pcurve_indices: std::collections::HashMap<
         PcurveId,
         usize,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     > = if bindings.pcurves.is_empty() {
         std::collections::HashMap::default()
     } else {

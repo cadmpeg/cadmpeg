@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::document_parameter::{annotation_frame, located, OWNER, SKETCH_ENTITY, STREAM};
+use crate::design::test_support::typed_dimension_frame::owner;
 use crate::design::test_support::{name_scope_references, parameter_record};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::parameters::{
-    DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
-};
+use cadmpeg_f3d_native::records::parameters::DesignParameterCompanion;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 
@@ -19,25 +18,6 @@ const MEMBER: u32 = 600;
 const LINEAR_FRAME_TYPE: &str = "8C780195-72C0-4a56-A911-E43AB14357F2";
 const FRAME_BASE_TYPE: &str = "0C3F3829-F0DB-4379-9479-CFEF71087971";
 const OTHER_TYPE: &str = "11111111-2222-4333-8444-555555555555";
-
-fn owner(record_index: u32, byte_offset: u64) -> DesignParameterOwner {
-    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, byte_offset),
-        byte_offset,
-        frame_length: 104,
-        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
-        record_index,
-        scope_record_index: SCOPE,
-        local_ordinal: 0,
-        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
-        evaluated_value_offset: byte_offset + 40,
-        parameter_record_index: record_index + 1,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: record_index + 2,
-    })
-    .unwrap()
-}
 
 fn companion(owner: u32, byte_offset: u64) -> DesignParameterCompanion {
     DesignParameterCompanion::unbound(
@@ -200,7 +180,10 @@ fn decode_measuring(
                 parameter(OWNER + 10, 0),
                 parameter(OWNER, owner_offset + 10),
             ],
-            owners: &[owner(OWNER + 10, 0), owner(OWNER, owner_offset)],
+            owners: &[
+                owner(OWNER + 10, 0, OWNER + 11, OWNER + 12),
+                owner(OWNER, owner_offset, OWNER + 1, OWNER + 2),
+            ],
             companions: &[
                 companion(OWNER + 10, 0),
                 companion(OWNER, owner_offset + 20),
@@ -223,6 +206,46 @@ fn decode_measuring(
             .collect()
     });
     (offsets, frame_offset)
+}
+
+fn unread(frame_type: &str, count: u32, read: &[u64]) -> Vec<u64> {
+    const START: usize = 32;
+    let mut bytes = vec![0; START];
+    annotation_frame(&mut bytes);
+    bytes[START + 4..START + 7].copy_from_slice(b"256");
+    bytes[START + 20..START + 24].copy_from_slice(&count.to_le_bytes());
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(frame_type, FRAME_BASE_TYPE, 3, "Fusion", &[FRAME])],
+        &[(FRAME, u64::try_from(START).unwrap())],
+    );
+    let archive = super::registered_null_locus::archive_with_metastream(&bytes, Some(&meta));
+    let scope = cadmpeg_f3d_native::ids::native_scope(STREAM);
+    let read = read.iter().map(|at| (scope.as_str(), *at)).collect();
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        super::super::unread_dimension_frames(scan, &read)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(stream, offsets)| {
+                assert_eq!(stream, scope);
+                offsets
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn a_registered_dimension_frame_that_no_record_reads_is_reported() {
+    assert_eq!(unread(LINEAR_FRAME_TYPE, 1, &[]), [32]);
+    assert_eq!(unread(LINEAR_FRAME_TYPE, 1, &[31]), [32]);
+    assert!(unread(LINEAR_FRAME_TYPE, 1, &[32]).is_empty());
+}
+
+#[test]
+fn a_record_of_another_type_or_without_a_frame_head_is_not_reported() {
+    assert!(unread(OTHER_TYPE, 1, &[]).is_empty());
+    for count in [0, 65] {
+        assert!(unread(LINEAR_FRAME_TYPE, count, &[]).is_empty());
+    }
 }
 
 #[test]

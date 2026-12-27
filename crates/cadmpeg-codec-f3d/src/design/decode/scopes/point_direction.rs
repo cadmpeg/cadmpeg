@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::parameter_scope::payload_prologue;
+use super::shared_frames::zeros_in;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::design::assembly::RigidGroupLocatorLayout;
+use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::operands::entity_selections::sole_identity_selection;
 use crate::layout::{
     assembly_locator_prefix_three as prefix_three, assembly_locator_prefix_two as prefix_two,
     assembly_wide_operand_path_locator as wide_locator,
@@ -19,7 +22,9 @@ use cadmpeg_f3d_native::records::feature::direction_frame::{
     DesignDirectionFrame, DesignDirectionLocator,
 };
 use cadmpeg_f3d_native::records::feature::hole::DesignHoleTangentPoint;
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignWorkPlaneInputSelection,
+};
 use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -31,6 +36,47 @@ use std::ops::Range;
 pub(in crate::design::decode) enum PointDirectionBoundary {
     Indexed(usize),
     Registered(usize),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PointDirectionMember {
+    /// u32.
+    BoundingBoxIndex,
+    /// Three f64.
+    Position,
+    /// Three f64.
+    Direction,
+    /// Two f64.
+    Parameters,
+    /// u32.
+    ReferenceType,
+    /// u8.
+    TangentPrefix,
+    /// Three f64.
+    Tangent,
+}
+
+/// The members of a point-direction record after its prologue in stored order.
+/// The counted inputs follow them.
+pub(super) fn point_direction_members(
+    version: PointDirectionVersion,
+) -> impl Iterator<Item = PointDirectionMember> {
+    use PointDirectionMember as Member;
+    [
+        Member::BoundingBoxIndex,
+        Member::Position,
+        Member::Direction,
+        Member::Parameters,
+        Member::ReferenceType,
+        Member::TangentPrefix,
+        Member::Tangent,
+    ]
+    .into_iter()
+    .filter(move |member| match member {
+        Member::TangentPrefix => version.tangent_prefix,
+        Member::Tangent => version.tangent,
+        _ => true,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +108,22 @@ impl PointDirectionCarrier<'_> {
                 value: u32::try_from(target).ok()?,
                 offset: input.offset.checked_add(1)?,
             })
+        })
+    }
+
+    /// [`Self::frame`] with the locators in `records` of the stream that `types` registers.
+    pub(super) fn stream_frame(
+        &self,
+        bytes: &[u8],
+        version: u32,
+        records: &IndexedRecordOffsets,
+        types: &StreamTypes<'_>,
+    ) -> DesignDirectionFrame {
+        self.frame(bytes, version, |record| {
+            Some((
+                sole_start(bytes, records, record)?,
+                types.get(u64::from(record))?,
+            ))
         })
     }
 
@@ -174,6 +236,27 @@ impl FrameTail {
     }
 }
 
+/// The start of the one frame of `record`. The paired header that closes a
+/// frame has another class tag than its primary header, so a second header with
+/// the same tag starts a second frame.
+fn sole_start(bytes: &[u8], records: &IndexedRecordOffsets, record: u32) -> Option<usize> {
+    let tag = |at: usize| bytes.get(at.checked_add(4)?..at.checked_add(7)?);
+    match records.offsets(record) {
+        [start] => Some(*start),
+        [start, paired] if tag(*start) != tag(*paired) => Some(*start),
+        _ => None,
+    }
+}
+
+/// The entity that the one frame of `selector` selects.
+pub(super) fn selector_identity(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    selector: u32,
+) -> Option<DesignWorkPlaneInputSelection> {
+    sole_identity_selection(bytes, selector, sole_start(bytes, records, selector)?)
+}
+
 struct LocatorFrame {
     pose: Option<SketchPlacementMatrix>,
     /// The locator is not a wide version-5 locator, or it stores a pose without
@@ -191,11 +274,7 @@ fn locator_at(
     let end = next_indexed_record_offset(bytes, start.checked_add(1)?)?;
     let record = bytes.get(start..end)?;
     let layout = RigidGroupLocatorLayout::admit_assemble(Some(registered), record.len())?;
-    let zero = |from: usize, to: usize| {
-        record
-            .get(from..to)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
+    let zero = |from, to| zeros_in(record, from..to);
     let prefix = if layout.wide {
         zero(wide_locator::ZERO_RUN_28, wide_locator::PREFIX_WORD)
             && matches!(
@@ -371,36 +450,75 @@ fn point_direction_prefix_at(
         return None;
     }
     let mut cursor = payload_prologue(body, payload_at, paired_at)?;
-    let bounding_box_index = View::u32_le_at(body, cursor)?;
-    cursor = cursor.checked_add(4)?;
-    let position_at = cursor;
-    cursor = cursor.checked_add(24)?;
-    let direction_at = cursor;
-    cursor = cursor.checked_add(24)?;
-    body.get(direction_at..cursor)?;
-    let point_parameters_at = cursor;
-    cursor = cursor.checked_add(16)?;
-    let reference_type_at = cursor;
-    let reference_type = View::u32_le_at(body, cursor);
-    cursor = cursor.checked_add(4)?;
     let mut carrier = PointDirectionCarrier {
-        bounding_box_index,
-        position: finite_reals_at(body, position_at),
-        position_at,
-        direction: finite_reals_at(body, direction_at),
-        direction_at,
-        point_parameters: finite_reals_at(body, point_parameters_at),
-        point_parameters_at,
+        bounding_box_index: 0,
+        position: None,
+        position_at: cursor,
+        direction: None,
+        direction_at: cursor,
+        point_parameters: None,
+        point_parameters_at: cursor,
         tail_length: 0,
-        reference_type,
-        reference_type_at,
+        reference_type: None,
+        reference_type_at: cursor,
         tangent_point_data: None,
         input_count: None,
         inputs: Vec::new(),
         inputs_complete: false,
         frame_references: None,
     };
-    if matches!(boundary, PointDirectionBoundary::Indexed(_))
+    let exact = matches!(boundary, PointDirectionBoundary::Indexed(_));
+    let mut tangent_prefix = None;
+    let mut readable = true;
+    for member in point_direction_members(version) {
+        let at = cursor;
+        cursor = at.checked_add(match member {
+            PointDirectionMember::BoundingBoxIndex => {
+                carrier.bounding_box_index = View::u32_le_at(body, at)?;
+                4
+            }
+            PointDirectionMember::Position => {
+                (carrier.position, carrier.position_at) = (finite_reals_at(body, at), at);
+                24
+            }
+            PointDirectionMember::Direction => {
+                body.get(at..at.checked_add(24)?)?;
+                (carrier.direction, carrier.direction_at) = (finite_reals_at(body, at), at);
+                24
+            }
+            PointDirectionMember::Parameters => {
+                (carrier.point_parameters, carrier.point_parameters_at) =
+                    (finite_reals_at(body, at), at);
+                16
+            }
+            PointDirectionMember::ReferenceType => {
+                (carrier.reference_type, carrier.reference_type_at) =
+                    (View::u32_le_at(body, at), at);
+                readable = carrier.reference_type.is_some();
+                4
+            }
+            PointDirectionMember::TangentPrefix => {
+                tangent_prefix = body.get(at).copied();
+                1
+            }
+            PointDirectionMember::Tangent => {
+                readable &= at.checked_add(24).is_some_and(|end| end <= body.len());
+                carrier.tangent_point_data =
+                    finite_reals_at(body, at).filter(|_| readable).map(|value| {
+                        DesignHoleTangentPoint {
+                            prefix: tangent_prefix,
+                            data: Located {
+                                value,
+                                offset: u64_from_index(at),
+                            },
+                        }
+                    });
+                readable &= !exact || carrier.tangent_point_data.is_some();
+                24
+            }
+        })?;
+    }
+    if exact
         && (carrier.direction.is_none()
             || carrier.position.is_none()
             || carrier.point_parameters.is_none()
@@ -408,34 +526,6 @@ fn point_direction_prefix_at(
     {
         return None;
     }
-    let tail = (|| {
-        reference_type?;
-        if version.tangent {
-            let prefix = if version.tangent_prefix {
-                let prefix = *body.get(cursor)?;
-                cursor = cursor.checked_add(1)?;
-                Some(prefix)
-            } else {
-                None
-            };
-            let tangent_point_data_at = cursor;
-            cursor = cursor.checked_add(24)?;
-            body.get(tangent_point_data_at..cursor)?;
-            carrier.tangent_point_data =
-                finite_reals_at(body, tangent_point_data_at).map(|value| DesignHoleTangentPoint {
-                    prefix,
-                    data: Located {
-                        value,
-                        offset: u64_from_index(tangent_point_data_at),
-                    },
-                });
-            if matches!(boundary, PointDirectionBoundary::Indexed(_))
-                && carrier.tangent_point_data.is_none()
-            {
-                return None;
-            }
-        }
-        Some(cursor)
-    })();
+    let tail = readable.then_some(cursor);
     Some((carrier, tail))
 }

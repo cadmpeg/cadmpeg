@@ -4255,12 +4255,12 @@ value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 anchor = "Mirror auxiliary payloads follow the versioned content header and stamps."
 
 [[record]]
-name = "pm_dc_mirror_instance_map_single_tail_v19"
+name = "pm_dc_mirror_instance_map_single_tail"
 kind = "byte"
 section = "13"
 anchor = "the single-entry Mirror instance map has type"
 size = 56
-note = "Offsets start after the segment-major-19 content header."
+note = "Offsets start after the state content header, which has no stamps. Segment major version 19 stores a qualified reference in `source`; version 25 stores a source index."
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/mirror/instance_map.rs"
 
 [[record.field]]

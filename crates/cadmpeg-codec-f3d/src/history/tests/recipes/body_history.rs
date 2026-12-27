@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::direct_body_fixture;
-use crate::history::binding_histories::BindingHistories;
 use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
@@ -163,7 +162,7 @@ fn body_recipe_history_resolves_the_complete_input_body_boundary() {
         &mut operands,
         &[],
         std::slice::from_ref(&scope),
-        BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
     );
 
     assert_eq!(
@@ -194,21 +193,23 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&topology).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&topology).faces(1),
         Some(vec![10, 11])
     );
 
     let mut incomplete = topology.clone();
     incomplete.shell_faces[0].member_refs.clear();
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&incomplete).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&incomplete)
+            .faces(1),
         None
     );
 
     let mut ambiguous = topology;
     ambiguous.shell_faces.push(relation(4, vec![10]));
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&ambiguous).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&ambiguous)
+            .faces(1),
         None
     );
 }
@@ -293,7 +294,7 @@ fn charged_sole_body_case(
         &mut operands,
         &[],
         std::slice::from_ref(&scope),
-        BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
     );
     (
         operands[0].resolved_body_slot,
@@ -439,7 +440,7 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
             &mut operands,
             std::slice::from_ref(&recipe),
             &scopes,
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
         );
         operands.map(|operand| operand.resolved_body_slot)
     };
@@ -579,7 +580,7 @@ fn identity_slots(
         &mut operands,
         std::slice::from_ref(&recipe),
         &scopes,
-        BindingHistories::Shared(&histories),
+        &histories,
     );
     (
         operands.map(|operand| operand.resolved_body_slot),
@@ -807,7 +808,7 @@ fn charged_case(
         &mut operands,
         std::slice::from_ref(&recipe),
         std::slice::from_ref(&scope),
-        BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
     );
     (
         operands[0].resolved_body_slot,
@@ -968,7 +969,7 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
             &mut operands,
             std::slice::from_ref(&recipe),
             std::slice::from_ref(&scope),
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
         );
         assert_eq!(operands[0].references()[0].preceding_body_slots, [1, 4]);
         assert_eq!(operands[0].resolved_body_state_id, Some(1));

@@ -21,13 +21,15 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
 use super::super::read::Read;
 use super::super::typed::named;
-use super::sizes::ANGLE;
+use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
+use crate::carchive::reader::{PlaneRelation, PointPlace};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
@@ -72,7 +74,7 @@ impl Losses {
             (
                 SldprtLossCode::DesignDatumSupportAssumed,
                 "offset planes take as their support the face that their object names; the \
-                 solid holds no face of that identity to confirm it",
+                 solid holds no face of that identity to confirm it, or a later feature moved it",
                 &self.support_assumed,
             ),
         ]
@@ -111,6 +113,19 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
             .is_some_and(|(owner, feature)| owner < feature)
         {
             bind_face_owner(&mut element, owner);
+        }
+    }
+    if let (DatumElement::Plane(plane), false) =
+        (&mut element, read.datums.offsets.contains_key(&record.id))
+    {
+        let inputs = placing(&mut reader);
+        if !inputs.is_empty() {
+            plane.inputs = inputs;
+        }
+    }
+    if let DatumElement::Points(points) = &mut element {
+        if let ([point], Some(input)) = (points.as_mut_slice(), point_input(&mut reader)) {
+            point.inputs = vec![input];
         }
     }
     let angled = reader.holds("D1", &ANGLE);
@@ -177,6 +192,115 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
     })))
 }
 
+/// The references that place the reference plane of `reader`, with their
+/// relations, where the archive walk read them and each names an entity.
+fn placing(reader: &mut Reader<'_>) -> Vec<ConstructionInput> {
+    let walked = reader.context.read.plane_references(reader.record);
+    let walked = walked.unwrap_or_default().iter();
+    let named = walked.map(|reference| {
+        let entity = reader.vertex_entity(reference.entity.as_ref()?, None)?;
+        Some((reference.relation?, entity))
+    });
+    let Some(named) = named.collect::<Option<Vec<_>>>() else {
+        return Vec::new();
+    };
+    let mut inputs = Vec::new();
+    let mut midway = Vec::new();
+    for (relation, entity) in named {
+        let (relation, value) = match relation {
+            PlaneRelation::Midway => {
+                midway.push(Some(entity));
+                continue;
+            }
+            PlaneRelation::Coincident => (Relation::Coincident, None),
+            PlaneRelation::Parallel => (Relation::Parallel, None),
+            PlaneRelation::Perpendicular => (Relation::Perpendicular, None),
+            PlaneRelation::Tangent => (Relation::Tangent, None),
+            PlaneRelation::Angle(angle) => {
+                let Some(angle) = plane_angle(reader, angle) else {
+                    return Vec::new();
+                };
+                (Relation::Angle, Some(ScalarDimension::Angle(angle)))
+            }
+        };
+        inputs.push(placed_by(reader, relation, vec![Some(entity)], value));
+    }
+    if !midway.is_empty() {
+        inputs.push(placed_by(reader, Relation::Midway, midway, None));
+    }
+    inputs.into_iter().flatten().collect()
+}
+
+/// The reference that places the reference point of `reader`, where it names an
+/// entity.
+fn point_input(reader: &mut Reader<'_>) -> Option<ConstructionInput> {
+    let point = reader.context.read.point_reference(reader.record)?;
+    let named = point.entity.as_ref()?;
+    if point.place == PointPlace::EdgeCenter && !named.is_edge() {
+        return None;
+    }
+    let entity = reader.entity(named)?;
+    let (relation, value) = match point.place {
+        PointPlace::EdgeCenter => (Relation::Center, None),
+        PointPlace::AlongCurve(distance) => {
+            let distance = curve_distance(reader, distance)?;
+            let distance = ScalarDimension::Length(distance);
+            (Relation::AtParameter, Some(distance))
+        }
+    };
+    placed_by(reader, relation, vec![Some(entity)], value)
+}
+
+/// The `stored` distance of a point along a curve, in metres, by its dimension
+/// `D1` where that holds it.
+fn curve_distance(reader: &mut Reader<'_>, stored: f64) -> Option<Dimension<Length>> {
+    let distance = Length::new(stored * 1000.0)?;
+    let shown = reader.value("D1", &LENGTH, Length::new);
+    let shown = shown.and_then(|shown| shown.0);
+    if shown.is_some_and(|shown| (shown.get() - distance.get()).abs() <= EPS_POINT_DISTANCE) {
+        return reader.bind("D1", &LENGTH, Some(distance));
+    }
+    Some(Dimension::Literal(distance))
+}
+
+/// How far the stored distance of a point can lie from that of its dimension, in
+/// millimetres.
+const EPS_POINT_DISTANCE: f64 = 1.0e-6;
+
+/// The input of a datum that lies in `relation` to the `entities`.
+fn placed_by(
+    reader: &mut Reader<'_>,
+    relation: Relation,
+    entities: Vec<Option<Picked>>,
+    value: Option<ScalarDimension>,
+) -> Option<ConstructionInput> {
+    let picks = super::picks::named(entities.into_iter())?;
+    Some(ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation,
+        }),
+        reference: Some(InputReference::Picks(reader.selection(picks))),
+        value,
+        reversed: None,
+    })
+}
+
+/// The `stored` angle of a plane, by its dimension `D1` where that holds it.
+fn plane_angle(reader: &mut Reader<'_>, stored: f64) -> Option<Dimension<Angle>> {
+    let angle = Angle::new(stored)?;
+    let shown = reader.value("D1", &ANGLE, Angle::new);
+    let shown = shown.and_then(|shown| shown.0);
+    if shown.is_some_and(|shown| (shown.get() - stored).abs() <= EPS_PLANE_ANGLE) {
+        return reader.bind("D1", &ANGLE, Some(angle));
+    }
+    Some(Dimension::Literal(angle))
+}
+
+/// How far the stored angle of a plane can lie from that of its dimension, in
+/// radians.
+const EPS_PLANE_ANGLE: f64 = 1.0e-6;
+
 fn bind_face_owner(element: &mut DatumElement, owner: &FeatureId) {
     let DatumElement::Plane(plane) = element else {
         return;
@@ -240,9 +364,48 @@ fn support(
                 Some((plane.origin().get(), *plane.frame().axis()))
             }
             _ => None,
-        });
+        })
+        .collect::<Vec<_>>();
     let placed = placed.map(|placed| (placed.origin.get(), placed.normal));
-    support_of(faces, placed, distance)
+    support_moved(&faces, placed, distance, || moved_later(reader))
+}
+
+/// The support of a plane, where `moved` tells whether a later feature moved the faces of the
+/// solid. The solid then holds a planar face at another place than that of the plane.
+fn support_moved(
+    faces: &[Option<(Point3, UnitVector3)>],
+    placed: Option<(Point3, UnitVector3)>,
+    distance: f64,
+    moved: impl FnOnce() -> bool,
+) -> Support {
+    let support = support_of(faces.iter().copied(), placed, distance);
+    let movable = placed.is_some() && faces.iter().any(Option::is_some);
+    if support == Support::Contradicted && movable && moved() {
+        return Support::Absent;
+    }
+    support
+}
+
+fn moved_later(reader: &Reader<'_>) -> bool {
+    let context = reader.context;
+    let run = context.features.iter();
+    let run = run.filter(|(_, feature)| !context.idle.contains(*feature));
+    let classes = run.filter_map(|(record, feature)| {
+        let record = context.read.record_of_id(record)?;
+        Some((record.input_class.as_deref()?, *context.order.get(feature)?))
+    });
+    let place = context.order.get(&reader.feature.id);
+    place.is_some_and(|place| moves_after(classes, place))
+}
+
+/// Whether one of `features`, each with its place in the order, scales or moves whole bodies after
+/// `place`.
+fn moves_after<'a, P: PartialOrd>(
+    mut features: impl Iterator<Item = (&'a str, P)>,
+    place: &P,
+) -> bool {
+    const MOVERS: [&str; 2] = ["moScale_c", "moMoveCopyBody_c"];
+    features.any(|(class, at)| MOVERS.contains(&class) && at > *place)
 }
 
 fn support_of(
@@ -528,7 +691,10 @@ fn unit(direction: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(FiniteVector3::new(direction)?)
 }
 
-fn frame_value((origin, x, y, z): AxesFrame, tolerances: &Tolerances) -> Option<FrameValue> {
+pub(super) fn frame_value(
+    (origin, x, y, z): AxesFrame,
+    tolerances: &Tolerances,
+) -> Option<FrameValue> {
     let frame = FrameValue {
         origin: FinitePoint3::new(origin)?,
         x_axis: UnitVector3::new(x)?,
@@ -562,10 +728,40 @@ pub(super) fn resolved<K: ConstructionKind>(value: K::Value) -> Construction<K> 
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::units::UnitVector3;
 
-    use super::{support_of, Support};
+    use super::{moves_after, support_moved, support_of, Support};
+
+    #[test]
+    fn a_moved_solid_leaves_a_planar_support_elsewhere() {
+        let up = UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+        let at = |z| Some((Point3::new(0.0, 0.0, z), up));
+        for (faces, placed, moved, expected) in [
+            (&[at(5.0)][..], at(20.0), true, Support::Absent),
+            (&[at(5.0)], at(20.0), false, Support::Contradicted),
+            (&[at(10.0)], at(20.0), true, Support::Confirmed),
+            // The plane has no known place.
+            (&[at(5.0)], None, true, Support::Contradicted),
+            // A curved face carries no plane.
+            (&[None], at(20.0), true, Support::Contradicted),
+            (&[None, at(5.0)], at(20.0), true, Support::Absent),
+        ] {
+            assert_eq!(support_moved(faces, placed, 10.0, || moved), expected);
+        }
+    }
+
+    #[test]
+    fn a_later_scale_or_body_move_moves_the_faces_of_the_solid() {
+        for (class, at, moves) in [
+            ("moScale_c", 4, true),
+            ("moMoveCopyBody_c", 4, true),
+            ("moScale_c", 2, false),
+            ("moDraft_c", 4, false),
+        ] {
+            assert_eq!(moves_after([(class, at)].into_iter(), &3), moves);
+        }
+    }
 
     #[test]
     fn the_solid_confirms_a_support_only_in_a_parallel_plane_at_the_distance() {

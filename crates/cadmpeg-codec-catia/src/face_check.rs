@@ -15,11 +15,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{NonNegativeReal, PositiveLength};
 
 use crate::display_mesh::TopologyIndex;
+use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::Carriers;
 use crate::face_family::FaceFamilies;
 use crate::loss::CatiaLossCode;
-use crate::mesh_owner::{group_vertices, points_on_carrier};
 use crate::surface_distance::vertex_rounding;
+use crate::surfacic_mesh::group_vertices;
 
 const LOOP_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 

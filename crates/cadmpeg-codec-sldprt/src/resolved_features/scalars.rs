@@ -26,6 +26,9 @@ use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
 use crate::sole::unanimous;
 
+/// The start of a counted UTF-16 string.
+const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
+
 pub(crate) fn named_scalars(
     payload: &[u8],
     parent: &str,
@@ -42,6 +45,13 @@ pub(crate) fn named_scalars(
         let Some(value_offset) = scalar_value_offset(payload, name_offset, padded) else {
             continue;
         };
+        // The value of a string parameter is a string, which no dimension holds.
+        if payload
+            .get(value_offset..)
+            .is_some_and(|value| value.starts_with(STRING_MARKER))
+        {
+            continue;
+        }
         let count = count_cell(payload, value_offset).filter(|&cell| {
             !(dimension_class_token(payload, name)
                 .is_some_and(|token| short_classes.contains(&token))
@@ -539,19 +549,14 @@ impl<'a> FeatureObjectNames<'a> {
                             });
                     })
                     .or_insert(Some(name));
-                by_source
-                    .entry(source)
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(name));
-                by_both
-                    .entry((source, name.value.as_str()))
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(name));
+                cadmpeg_core::decode::insert_unique(&mut by_source, source, name);
+                cadmpeg_core::decode::insert_unique(
+                    &mut by_both,
+                    (source, name.value.as_str()),
+                    name,
+                );
             }
-            by_value
-                .entry(name.value.as_str())
-                .and_modify(|value| *value = None)
-                .or_insert(Some(name));
+            cadmpeg_core::decode::insert_unique(&mut by_value, name.value.as_str(), name);
         }
         let last_repeat = repeats
             .into_iter()

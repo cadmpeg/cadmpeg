@@ -471,14 +471,14 @@ pub(crate) mod pm_dc_mirror_options_tail {
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
-/// Byte offsets for the `pm_dc_mirror_instance_map_single_tail_v19` record.
+/// Byte offsets for the `pm_dc_mirror_instance_map_single_tail` record.
 ///
 /// Spec §13. Record length 56 B.
 ///
 /// ```text
-/// Offsets start after the segment-major-19 content header.
+/// Offsets start after the state content header, which has no stamps. Segment major version 19 stores a qualified reference in `source`; version 25 stores a source index.
 /// ```
-pub(crate) mod pm_dc_mirror_instance_map_single_tail_v19 {
+pub(crate) mod pm_dc_mirror_instance_map_single_tail {
     /// Record length in bytes. Spec §13.
     pub(crate) const LEN: usize = 56;
     /// Stated value of `state` (`i32`). Spec §13.

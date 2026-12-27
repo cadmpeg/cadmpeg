@@ -26,10 +26,10 @@ mod views;
 mod integration_tests;
 
 pub use catalog::{
-    AmbiguousDetection, DetectionOutcome, ForcedInput, InputCatalog, InputDescriptor,
-    ResolveSourceError, ResolvedSource, Selection,
+    AmbiguousDetection, DetectionOutcome, InputCatalog, InputDescriptor, ResolveSourceError,
+    ResolvedSource, Selection,
 };
-pub use descriptors::{forced_input, input_names, NativeDescriptor};
+pub use descriptors::{forced_input, input_names, ForcedInput, NativeDescriptor};
 pub use disposition::{
     Disposition, LadderLevel, ReadDisposition, UnknownDisposition, WriteDisposition,
 };

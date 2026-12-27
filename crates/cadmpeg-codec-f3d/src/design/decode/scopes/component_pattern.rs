@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The seeds and the copies that the prologue of a component pattern lists.
 
+use super::shared_frames::zeros_in;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
@@ -114,11 +115,7 @@ fn listing(bytes: &[u8], scope: &DesignParameterScope, types: &StreamTypes<'_>) 
 }
 
 fn steps_start(prologue: &[u8]) -> Option<usize> {
-    let zero = |from: usize, to: usize| {
-        prologue
-            .get(from..to)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
+    let zero = |from, to| zeros_in(prologue, from..to);
     if !zero(header_layout::LEN, flagged_layout::EXTENSION_FLAG) {
         return None;
     }
@@ -163,10 +160,9 @@ fn joined(
         .iter()
         .filter(|occurrence| native_stream(&occurrence.id) == Some(stream))
     {
-        carriers
-            .entry(occurrence.record_index)
-            .and_modify(|key| *key = None)
-            .or_insert_with(|| Some(occurrence.occurrence_guid.identity_key()));
+        cadmpeg_core::decode::insert_unique_with(&mut carriers, occurrence.record_index, || {
+            Some(occurrence.occurrence_guid.identity_key())
+        });
     }
     let mut placed = HashMap::<IdentityKey, u32>::new();
     let mut unlisted_steps = Vec::new();
@@ -236,8 +232,7 @@ fn joined(
 fn step_carrier(bytes: &[u8], records: &IndexedRecordOffsets, step: u32) -> Option<u32> {
     let mut carriers = records.offsets(step).iter().filter_map(|start| {
         let frame = bytes.get(*start..)?;
-        let zeros = frame.get(header_layout::LEN..step_layout::REFERENCE_MARKER)?;
-        if zeros.iter().any(|byte| *byte != 0) {
+        if !zeros_in(frame, header_layout::LEN..step_layout::REFERENCE_MARKER) {
             return None;
         }
         local_target(

@@ -73,7 +73,7 @@ pub(super) fn write_and_read_back(file: &[u8]) -> Result<Checked, &'static str> 
         .namespace_any("iges")
         .ok_or("native namespace")?;
     let (synthesis, native, appearances) = crate::test_support::with_desktop_context(|ctx| {
-        let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&source, ctx)
+        let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&source, ctx)
             .map_err(|_| "edge recovery")?;
         let (synthesis, native) = crate::writer::target::synthesis_and_dispositions(
             ctx,

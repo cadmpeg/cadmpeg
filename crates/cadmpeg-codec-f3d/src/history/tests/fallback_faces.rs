@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{bounded_face_operand, box_topology, recipe_operand_reference};
@@ -132,7 +131,7 @@ fn bind(kind: DesignFeatureKind, lanes: &[&[i64]]) -> (Vec<i64>, Vec<LossNote>) 
             &[scope(kind)],
             &[],
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
             &HashMap::new(),
         )
     })
@@ -179,7 +178,7 @@ fn a_face_recipe_fallback_is_kept() {
             &[scope(DesignFeatureKind::Extrude)],
             &[],
             &[],
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
             &HashMap::new(),
         )
     })
@@ -280,7 +279,7 @@ fn bind_start_encoding(
             &[scope(DesignFeatureKind::Extrude)],
             std::slice::from_ref(&group),
             std::slice::from_ref(&recipe),
-            BindingHistories::Shared(std::slice::from_ref(&history)),
+            std::slice::from_ref(&history),
             &HashMap::new(),
         )
     })

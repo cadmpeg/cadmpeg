@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design segment metadata and the ordered feature timeline.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::index::IdentityHasher;
+use cadmpeg_ir::identity_hash::IdentityHasher;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::index::FastBuildHasher>;
+type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 #[derive(Clone, Debug)]
 pub(crate) enum StreamTypes<'a> {
-    Owned(HashMap<u64, (&'a str, u32), cadmpeg_ir::index::FastBuildHasher>),
+    Owned(HashMap<u64, (&'a str, u32), cadmpeg_ir::identity_hash::FastBuildHasher>),
     Cached {
         types: &'a [SegmentType],
         by_entity: Arc<CachedStreamTypesMap>,
@@ -174,6 +175,7 @@ use cadmpeg_core::CodecError;
 use crate::container::ContainerScan;
 use crate::design::decode::sampled_fingerprint;
 use crate::design::decode::text::design_record_id;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
@@ -196,11 +198,7 @@ pub(crate) const FEATURE_TIMELINE_TYPE_VERSIONS: [u32; 2] = [2, 3];
 pub(crate) fn is_supported_feature_timeline_type(design_type: &SegmentTypeData) -> bool {
     FEATURE_TIMELINE_TYPE_VERSIONS.contains(&design_type.version)
         && design_type.module == DESIGN_MODULE_FUSION
-        && design_type
-            .base_type_guid
-            .value()
-            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(FEATURE_TIMELINE_BASE_TYPE_GUID))
+        && design_type.has_base(FEATURE_TIMELINE_BASE_TYPE_GUID)
 }
 
 struct MetaStreamEntry<'a> {
@@ -273,8 +271,12 @@ struct BindingSite {
     record: Option<(usize, u32)>,
 }
 
+fn component_name(bulk_name: &str, entity: u64) -> String {
+    format!("component {entity} of {bulk_name}")
+}
+
 fn insert_component_naming_space(
-    state: (&mut ComponentBindings, &mut usize),
+    state: (&mut ComponentBindings, &mut NamedRecords),
     bulk_name: &str,
     site: BindingSite,
     component_record_index: u64,
@@ -310,13 +312,15 @@ fn insert_component_naming_space(
         return Ok(());
     }
     if name.is_some() {
-        *reference_contexts += bindings
+        for _ in bindings
             .iter()
             .filter(|(binding, _)| binding.name.is_none())
-            .count();
+        {
+            reference_contexts.push(&component_name(bulk_name, component_record_index));
+        }
         bindings.retain(|(binding, _)| binding.name.is_some());
     } else if bindings.iter().any(|(binding, _)| binding.name.is_some()) {
-        *reference_contexts += 1;
+        reference_contexts.push(&component_name(bulk_name, component_record_index));
         return Ok(());
     }
     let new_name = name.as_ref().map(|(name, _)| name);
@@ -378,11 +382,7 @@ fn component_name_after_context_uuid(bytes: &[u8], uuid_offset: usize) -> Option
 fn typed_component_context_uuid(bytes: &[u8], after_reference: usize) -> Option<(String, usize)> {
     [after_reference, after_reference.checked_add(1)?]
         .into_iter()
-        .filter(|&at| {
-            bytes
-                .get(after_reference..at)
-                .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
-        })
+        .filter(|&at| zeros_in(bytes, after_reference..at))
         .find_map(|at| Some((lp_utf16_bounded(bytes, at, 36..=36)?.0, at)))
 }
 
@@ -413,9 +413,8 @@ fn linked_component_binding(
     let reference_len = 1 + 8 + COMPONENT_BINDING_LINK_RESERVED_LEN;
     let reference = |at: usize, target: &dyn Fn(u64) -> bool| {
         let entity = View::u64_le_at(bytes, at.checked_add(1)?)?;
-        let reserved = bytes.get(at.checked_add(9)?..at.checked_add(reference_len)?)?;
-        (bytes.get(at) == Some(&1) && target(entity) && reserved.iter().all(|byte| *byte == 0))
-            .then_some(entity)
+        let reserved = at.checked_add(9)?..at.checked_add(reference_len)?;
+        (bytes.get(at) == Some(&1) && target(entity) && zeros_in(bytes, reserved)).then_some(entity)
     };
     if marker > 0 && bytes.get(marker - 1) == Some(&1) {
         return None;
@@ -433,17 +432,13 @@ fn linked_component_binding(
 #[derive(Debug)]
 pub(crate) struct DecodedComponentNamingSpaces {
     pub(crate) spaces: Vec<DesignComponentNamingSpace>,
-    pub(crate) unbound: usize,
-    pub(crate) reference_contexts: usize,
+    pub(crate) unbound: NamedRecords,
+    pub(crate) reference_contexts: NamedRecords,
 }
 
 fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
     design_type.module == COMPONENT_MODULE
-        && design_type
-            .base_type_guid
-            .value()
-            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID))
+        && design_type.has_base(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID)
 }
 
 pub(crate) fn registers_other_component(
@@ -466,7 +461,7 @@ fn registered_components<'a>(
 ) -> impl Iterator<Item = u64> + 'a {
     stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .into_iter()
         .flat_map(move |entry| {
             types
@@ -480,12 +475,18 @@ fn registered_components<'a>(
         .flat_map(|design_type| design_type.entities.values().copied())
 }
 
+// Every untyped, linked, and typed inline-GUID component binding carries a u32
+// length of 36 (`[36, 0, 0, 0]`): either the 36-char UTF-16 context UUID or the
+// 36-byte ASCII inline type GUID.
+static LEN36_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[36, 0, 0, 0]));
+
 pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,
 ) -> Result<DecodedComponentNamingSpaces, CodecError> {
     let mut out = Vec::new();
-    let mut unbound = 0;
-    let mut reference_contexts = 0;
+    let mut unbound = NamedRecords::default();
+    let mut reference_contexts = NamedRecords::default();
     for meta_entry in scan
         .entries
         .iter()
@@ -511,10 +512,7 @@ pub(crate) fn decode_component_naming_spaces(
             .map(|header| (header.offset, header.record_index))
             .collect::<Vec<_>>();
         let mut by_component = ComponentBindings::new();
-        // Every untyped, linked, and typed inline-GUID component binding
-        // carries a u32 length of 36 (`[36, 0, 0, 0]`): either the 36-char
-        // UTF-16 context UUID or the 36-byte ASCII inline type GUID.
-        let len36_offsets: Vec<usize> = memchr::memmem::find_iter(bytes, &[36, 0, 0, 0]).collect();
+        let len36_offsets: Vec<usize> = LEN36_FINDER.find_iter(bytes).collect();
         for reserved_len in COMPONENT_UUID_RESERVED_LENGTHS {
             let prefix_len = 1 + 8 + reserved_len;
             for &uuid_offset in &len36_offsets {
@@ -523,7 +521,7 @@ pub(crate) fn decode_component_naming_spaces(
                 };
                 if bytes[marker] != 1
                     || (marker > 0 && bytes[marker - 1] == 1)
-                    || !bytes[marker + 9..uuid_offset].iter().all(|byte| *byte == 0)
+                    || !zeros_in(bytes, marker + 9..uuid_offset)
                 {
                     continue;
                 }
@@ -563,10 +561,7 @@ pub(crate) fn decode_component_naming_spaces(
                 .iter()
                 .filter(|design_type| {
                     design_type.module == DESIGN_MODULE_FUSION
-                        && design_type
-                            .type_guid
-                            .as_str()
-                            .eq_ignore_ascii_case(COMPONENT_BINDING_LINK_TYPE_GUID)
+                        && design_type.is_type(COMPONENT_BINDING_LINK_TYPE_GUID)
                 })
                 .flat_map(|design_type| design_type.entities.values().copied())
                 .collect(),
@@ -620,18 +615,8 @@ pub(crate) fn decode_component_naming_spaces(
                 continue;
             };
             if !meta.types.iter().any(|design_type| {
-                design_type.module == COMPONENT_MODULE
-                    && design_type
-                        .base_type_guid
-                        .value()
-                        .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-                        .is_some_and(|base| {
-                            base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID)
-                        })
-                    && design_type
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(inline_type_guid)
+                is_component_naming_space_type(design_type)
+                    && design_type.is_type(inline_type_guid)
                     && design_type
                         .entities
                         .values()
@@ -662,10 +647,13 @@ pub(crate) fn decode_component_naming_spaces(
                 component_name_after_context_uuid(bytes, uuid_offset),
             )?;
         }
-        unbound += component_entities
+        let missing = component_entities
             .iter()
             .filter(|entity| !by_component.contains_key(entity))
-            .count();
+            .collect::<std::collections::BTreeSet<_>>();
+        for entity in missing {
+            unbound.push(&component_name(bulk_name, *entity));
+        }
         out.extend(by_component.into_values().flatten().map(|(space, _)| space));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -714,11 +702,10 @@ pub(crate) fn asset_settings_registration(
 pub(crate) fn registered_asset_settings(
     meta: &crate::metastream::MetaStream,
 ) -> AssetSettingsRegistration {
-    let mut rows = meta.types.iter().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID)
-    });
+    let mut rows = meta
+        .types
+        .iter()
+        .filter(|row| row.is_type(ASSET_SETTINGS_TYPE_GUID));
     match (rows.next(), rows.next()) {
         (Some(row), None) => row
             .entities
@@ -952,11 +939,13 @@ fn filter_unambiguous_design_primary_frames<'a>(
     mut frames: Vec<DesignPrimaryFrame<'a>>,
     meta: &crate::metastream::MetaStream,
 ) -> Vec<DesignPrimaryFrame<'a>> {
-    let mut registered = FastMap::<u64, usize>::default();
-    for entity_id in meta.types.iter().flat_map(|row| row.entities.values()) {
-        *registered.entry(*entity_id).or_default() += 1;
-    }
-    frames.retain(|frame| registered.get(&frame.entity_id) == Some(&1));
+    let registered: FastMap<_, _> =
+        cadmpeg_core::decode::unique_entries(meta.types.iter().flat_map(|row| {
+            row.entities
+                .values()
+                .map(move |&entity_id| (entity_id, row))
+        }));
+    frames.retain(|frame| registered.contains_key(&frame.entity_id));
     frames
 }
 
@@ -966,6 +955,24 @@ pub(super) struct TypedPrimaryFrame<'a> {
     pub(super) start: usize,
     pub(super) end: usize,
     pub(super) design_type: &'a SegmentTypeData,
+}
+
+impl TypedPrimaryFrame<'_> {
+    /// Refuse a record whose type row names another module or base type.
+    pub(super) fn require_registration(
+        &self,
+        record_kind: &str,
+        module: &str,
+        base_type_guid: &str,
+    ) -> Result<(), CodecError> {
+        if self.design_type.module == module && self.design_type.has_base(base_type_guid) {
+            return Ok(());
+        }
+        Err(crate::design::text::malformed_design(format_args!(
+            "F3D Design {record_kind} entity {} has incompatible registration metadata",
+            self.entity_id
+        )))
+    }
 }
 
 pub(super) fn typed_primary_frames<'a>(
@@ -997,11 +1004,7 @@ pub(super) fn typed_primary_frames_from<'a>(
 ) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
     let mut typed_entities = FastSet::default();
     for design_type in &meta.types {
-        if !design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-        {
+        if !design_type.is_type(type_guid) {
             continue;
         }
         for &entity_id in design_type.entities.values() {
@@ -1028,12 +1031,7 @@ pub(super) fn typed_primary_frames_from<'a>(
         .filter(|entity| !valid_entities.contains(entity))
         .collect::<FastSet<_>>();
     for primary_frame in primary_frames {
-        if !primary_frame
-            .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-        {
+        if !primary_frame.design_type.is_type(type_guid) {
             continue;
         }
         if !resolved_entities.contains(&primary_frame.entity_id) {
@@ -1341,7 +1339,7 @@ pub(crate) fn classify_origin_entity(
 ) -> OriginClassification {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return OriginClassification::Unknown;
     };
@@ -1430,7 +1428,7 @@ fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return HashMap::new();
     };
@@ -1455,7 +1453,7 @@ pub(crate) fn component_origins(
 ) -> HashMap<String, HashMap<u64, OriginEntity>> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return HashMap::new();
     };
@@ -1532,7 +1530,7 @@ pub(crate) fn is_construction_axis_entity(
 fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
     stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .is_some_and(|entry| {
             with_origin_summary(types, &entry, |summary| {
                 summary.roles.get(&identity) == Some(&role)
@@ -1555,37 +1553,20 @@ pub(super) fn stream_types_by_class_tag<'a>(
 }
 
 pub(crate) fn meta_scope_matches_bulk(scope: &str, bulk_entry_name: &str) -> bool {
-    let Some(prefix) = bulk_entry_name.strip_suffix("BulkStream.dat") else {
-        return false;
-    };
-    let Some(encoded) = scope
-        .strip_prefix("f3d:")
-        .and_then(|scope| scope.strip_suffix("MetaStream.dat"))
-    else {
-        return false;
-    };
-    let mut observed = encoded.bytes().peekable();
-    for character in prefix.chars() {
-        if character == '@' && observed.next_if_eq(&b'@').is_some() {
-            continue;
-        }
-        let mut buffer = [0; 4];
-        let bytes = character.encode_utf8(&mut buffer).as_bytes();
-        if cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            for byte in bytes {
-                if observed.next() != Some(b'%')
-                    || observed.next() != Some(HEX[usize::from(byte >> 4)])
-                    || observed.next() != Some(HEX[usize::from(byte & 0x0f)])
-                {
-                    return false;
-                }
-            }
-        } else if !bytes.iter().all(|byte| observed.next() == Some(*byte)) {
-            return false;
-        }
-    }
-    observed.next().is_none()
+    scope
+        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
+        .is_some_and(|encoded| encoded_meta_matches_bulk(encoded, bulk_entry_name))
+}
+
+/// Whether `encoded`, the percent-encoded entry name of a `MetaStream.dat`,
+/// names the partner of `bulk_entry_name`.
+pub(crate) fn encoded_meta_matches_bulk(encoded: &str, bulk_entry_name: &str) -> bool {
+    encoded
+        .strip_suffix("MetaStream.dat")
+        .zip(bulk_entry_name.strip_suffix("BulkStream.dat"))
+        .is_some_and(|(encoded, prefix)| {
+            cadmpeg_f3d_native::ids::encoded_identity_key_component_matches(encoded, prefix)
+        })
 }
 
 pub(crate) fn local_reference(
@@ -1814,12 +1795,8 @@ pub(crate) fn decode_feature_timelines(
         let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
             continue;
         };
-        let is_timeline_type = |design_type: &SegmentTypeData| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(FEATURE_TIMELINE_TYPE_GUID)
-        };
+        let is_timeline_type =
+            |design_type: &SegmentTypeData| design_type.is_type(FEATURE_TIMELINE_TYPE_GUID);
         if !meta.types.iter().any(is_timeline_type) {
             continue;
         }

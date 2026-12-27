@@ -2,8 +2,8 @@
 //! The neutral per-site material and preparation the projected site starts
 //! from.
 
-type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
+type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -253,6 +253,31 @@ pub fn refine_intersection_charts(
         };
         Some([points.first()?.get(), points.last()?.get()])
     };
+    // The support of the ball `construction` that the chart side `other` is.
+    // The chart then runs along the ball's contact on that support. Where the
+    // support is itself a blend, the two pipes are tangent along that contact,
+    // so their intersection does not place it.
+    let touched_support =
+        |construction: &cadmpeg_ir::ids::ProceduralSurfaceId, other: Side<'_>| -> Option<usize> {
+            rolling_index
+                .blends
+                .get(construction)?
+                .supports()
+                .iter()
+                .position(|support| {
+                    support
+                        .as_ref()
+                        .and_then(|support| rolling_index.surfaces.get(&support.surface))
+                        .is_some_and(|&surface| match other {
+                            Side::Surface(other) => surface == other,
+                            Side::Ball(other) => matches!(
+                                surface,
+                                SurfaceGeometry::Procedural { construction, .. }
+                                    if construction == other
+                            ),
+                        })
+                })
+        };
     let mut charts = Vec::new();
     for (index, curve) in brep.curves.iter().enumerate() {
         let (stored, sides, tolerance) = match &curve.geometry {
@@ -303,20 +328,7 @@ pub fn refine_intersection_charts(
                 }
                 Side::Ball(id) => {
                     key.add([1].into_iter())?;
-                    let touched = match sides[1 - slot] {
-                        Side::Surface(other) => rolling_index
-                            .blends
-                            .get(id)?
-                            .supports()
-                            .iter()
-                            .position(|support| {
-                                support.as_ref().and_then(|support| {
-                                    rolling_index.surfaces.get(&support.surface)
-                                }) == Some(&other)
-                            }),
-                        Side::Ball(_) => None,
-                    };
-                    match touched {
+                    match touched_support(id, sides[1 - slot]) {
                         Some(pos) => {
                             key.add([1, cadmpeg_core::decode::u64_from_index(pos)].into_iter())?;
                         }
@@ -372,20 +384,7 @@ pub fn refine_intersection_charts(
                         Side::Surface(surface) => Support::Analytic(surface),
                         Side::Ball(construction) => {
                             let ball = balls[slot].as_deref()?;
-                            let Side::Surface(other) = chart.2[1 - slot] else {
-                                return Some(Support::Pipe(ball));
-                            };
-                            let touched = rolling_index
-                                .blends
-                                .get(construction)?
-                                .supports()
-                                .iter()
-                                .position(|support| {
-                                    support.as_ref().and_then(|support| {
-                                        rolling_index.surfaces.get(&support.surface)
-                                    }) == Some(&other)
-                                });
-                            match touched {
+                            match touched_support(construction, chart.2[1 - slot]) {
                                 Some(touched) => Support::Track(ball, touched),
                                 None => Support::Pipe(ball),
                             }
@@ -591,36 +590,34 @@ fn keeps_support_pcurves(
     else {
         return Ok(true);
     };
-    let stored_failures =
-        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
-            ctx,
-            index,
-            curve,
-            context,
-            Some(
-                procedural
-                    .cache_fit_tolerance()
-                    .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-            ),
-        )?;
+    let stored_failures = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
+        ctx,
+        index,
+        curve,
+        context,
+        Some(
+            procedural
+                .cache_fit_tolerance()
+                .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+        ),
+    )?;
     let refined_curve = cadmpeg_ir::geometry::Curve {
         id: curve.id.clone(),
         source_object: curve.source_object.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone())),
         parameter_range: curve.parameter_range,
     };
-    let refined_failures =
-        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
-            ctx,
-            index,
-            &refined_curve,
-            context,
-            Some(
-                refined
-                    .chord_error_mm
-                    .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
-            ),
-        )?;
+    let refined_failures = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
+        ctx,
+        index,
+        &refined_curve,
+        context,
+        Some(
+            refined
+                .chord_error_mm
+                .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
+        ),
+    )?;
     Ok(refined_failures
         .iter()
         .all(|side| stored_failures.contains(side)))
@@ -1738,7 +1735,7 @@ fn surface_foot(
         trials: REFINED_FOOT_TRIALS,
         reach: REFINED_CHART_NEAR_MM,
     };
-    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v]| {
+    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v], _| {
         super::super::evaluate::solved_surface_partials(ctx, surface, u.get(), v.get())
             .map(|partials| partials.map(FootJet::from))
     })?;
@@ -3410,7 +3407,7 @@ impl<'a> RollingIndex<'a> {
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
     ) -> Option<(&'a cadmpeg_ir::geometry::SurfaceGeometry, f64)> {
-        use crate::xt::carrier::blend::{walk_offset_lineage, OffsetStep};
+        use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
         use cadmpeg_ir::geometry::SurfaceGeometry;
         let Ok(result) = walk_offset_lineage(
             surface,
@@ -4286,10 +4283,7 @@ pub fn clear_off_contract_support_pcurves_with_solves(
         let mut owners = HashMap::default();
         for curve in &ir.geometry.curves {
             if let Some(construction) = curve.geometry.procedural_construction() {
-                owners
-                    .entry(construction)
-                    .and_modify(|owner| *owner = None)
-                    .or_insert(Some(curve));
+                cadmpeg_core::decode::insert_unique(&mut owners, construction, curve);
             }
         }
         let mut failing = Vec::new();
@@ -4332,7 +4326,7 @@ pub fn clear_off_contract_support_pcurves_with_solves(
                 &misses,
                 |ctx, &(slot, owner, context, tolerance, key)| {
                     let run = || {
-                        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+                        cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
                             ctx, &index, owner, context, tolerance,
                         )
                     };

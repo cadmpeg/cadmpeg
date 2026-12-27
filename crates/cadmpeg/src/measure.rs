@@ -33,10 +33,10 @@ pub(crate) use args::{HistoryArgs, SelectionArgs};
 use crate::application::artifact_store::ReportDestination;
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
-use crate::commands::report_failure;
-use crate::commands::reporting::listing::FullReport;
-use crate::commands::reporting::{command_report_json, print_decode_report, write_json_report};
 use crate::loader;
+use crate::reporting::listing::FullReport;
+use crate::reporting::report_failure;
+use crate::reporting::{command_report_json, print_decode_report, write_json_report};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
@@ -106,14 +106,14 @@ pub(crate) fn measure(
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
     let result = (|| {
-        crate::commands::admit_report_destination(
+        crate::reporting::admit_report_destination(
             command.report,
-            Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+            Some(crate::reporting::REPORT_ON_STDOUT_ADVICE),
         )?;
         if let Some(report) = command.report.and_then(ReportDestination::file) {
             report
                 .check(command.path)
-                .map_err(|error| crate::commands::report_destination_refused(&error))?;
+                .map_err(|error| crate::reporting::report_destination_refused(&error))?;
         }
         if command.output == Output::Tsv && command.selection.levels() > 1 {
             return Err(
@@ -126,7 +126,7 @@ pub(crate) fn measure(
             print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
         }
         if command.history.needs_design() {
-            require_design(&loaded, command.path)?;
+            require_depth(&loaded, command.path, DecodeDepth::Design)?;
         }
         let selected =
             history::select(&mut loaded, command.history, &command.options.policy.limits)?;
@@ -232,42 +232,24 @@ impl Session<'_> {
     }
 }
 
-fn require_geometry(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
-    if loaded.ir.scope().model {
-        return Ok(());
-    }
-    Err(insufficient_depth(
-        loaded,
-        path,
-        DecodeDepth::Geometry,
-        DecodeDepth::Container,
-    ))
-}
-
-pub(crate) fn require_design(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
-    if loaded.ir.scope().design {
-        return Ok(());
-    }
-    Err(insufficient_depth(
-        loaded,
-        path,
-        DecodeDepth::Design,
-        loaded.ir.scope().depth(),
-    ))
-}
-
-fn insufficient_depth(
+/// Refuses a document that does not hold a decode of `needed` depth.
+pub(crate) fn require_depth(
     loaded: &LoadedDocument,
     path: &Path,
     needed: DecodeDepth,
-    recorded: DecodeDepth,
-) -> ApplicationError {
-    ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
-        input: Some(path.display().to_string()),
-        depth: DepthReport { needed, recorded },
-        decode_report: loaded.reported_decode().cloned(),
-    })
-    .with_load(loaded)
+) -> Result<(), ApplicationError> {
+    let recorded = loaded.ir.scope().depth();
+    if recorded >= needed {
+        return Ok(());
+    }
+    Err(
+        ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+            input: Some(path.display().to_string()),
+            depth: DepthReport { needed, recorded },
+            decode_report: loaded.reported_decode().cloned(),
+        })
+        .with_load(loaded),
+    )
 }
 
 fn run(
@@ -322,3 +304,5 @@ fn run(
     })()
     .map_err(|error: ApplicationError| error.with_load(loaded))
 }
+
+impl crate::reporting::ReportBody for MeasurePayload<'_> {}

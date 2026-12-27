@@ -530,7 +530,7 @@ fn shared_profile_set_preserves_rollback_before_first_claimer() {
     assert_eq!(
         rollback,
         &Some(Rollback::Before(Member::Feature(
-            crate::features::feature_id(100)
+            crate::feature_list::feature_id(100)
         )))
     );
 }

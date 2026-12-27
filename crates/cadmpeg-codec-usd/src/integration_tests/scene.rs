@@ -267,11 +267,11 @@ fn a_body_keeps_its_name_in_a_uniquified_prototype() {
         .nth(1)
         .expect("a Prototypes prim");
     let second = prototypes
-        .split("def Xform \"Plate_1\"")
+        .split("def Mesh \"Plate_1\"")
         .nth(1)
         .expect("a Plate_1 prototype prim");
-    let second = second.split("\n        }").next().unwrap_or_default();
-    assert!(second.contains("def Mesh \"Plate\""), "{text}");
+    let head = second.split('{').next().unwrap_or_default();
+    assert!(head.contains("displayName = \"Plate\""), "{text}");
 }
 
 #[test]

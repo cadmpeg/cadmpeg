@@ -40,6 +40,7 @@ use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, T
 use crate::resolved_features::holes::{
     outlined_hole, stated_recesses, thread_major_diameter, ProfileGeometry,
 };
+use crate::resolved_features::sketch_projection::FacePlane;
 use crate::resolved_features::transforms::Frame;
 use crate::sole::sole;
 
@@ -545,16 +546,12 @@ fn on_placement(
     }
 }
 
-fn on_sketch_plane(surface: &cadmpeg_ir::geometry::Surface, frame: Frame) -> bool {
-    if off_plane(surface, frame) {
-        return false;
-    }
-    let (origin, _, _) = frame;
-    let at = [origin.x, origin.y, origin.z];
-    surface
-        .geometry
-        .solved()
-        .is_some_and(|geometry| holds(geometry, at))
+fn on_sketch_plane(surface: &cadmpeg_ir::geometry::Surface, (origin, normal, _): Frame) -> bool {
+    matches!(
+        surface.geometry.solved(),
+        Some(SolvedSurfaceGeometry::Plane(plane))
+            if FacePlane::of(plane).holds(origin.get(), normal.get())
+    )
 }
 
 fn holds(geometry: &SolvedSurfaceGeometry, at: [f64; 3]) -> bool {
@@ -1338,6 +1335,14 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     });
     let face = one
         .and_then(|face| reader.faces(std::slice::from_ref(face)))
+        .or_else(|| {
+            let named = context.read.walked_components(reader.record)?;
+            let mut faces = named.into_iter().filter(|entity| entity.names_face());
+            let face = faces.next()?;
+            let sole = faces.all(|other| other == face);
+            let face = super::picks::named(std::iter::once(reader.entity(face)))?;
+            sole.then(|| reader.selection(face))
+        })
         .unwrap_or_else(|| reader.unread_picks("the face of a thread"));
     FeatureOperation::Thread(Box::new(Thread {
         face,

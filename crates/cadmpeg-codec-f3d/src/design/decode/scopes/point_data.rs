@@ -27,22 +27,47 @@ impl PointDataVersion {
         Self::KNOWN.contains(&version).then_some(version)
     }
 
-    pub(super) fn has_bounding_box_index(self) -> bool {
-        self.0 >= 2
-    }
-
-    pub(super) fn has_pick_point_parameter(self) -> bool {
-        self.0 >= 1
-    }
-
-    pub(super) fn has_tangent(self) -> bool {
-        self.0 >= 3
+    /// The members after the prologue in stored order. The counted inputs follow
+    /// them.
+    pub(super) fn members(self) -> impl Iterator<Item = PointDataMember> {
+        use PointDataMember as Member;
+        [
+            Member::BoundingBoxIndex,
+            Member::Parameters,
+            Member::PickPointParameter,
+            Member::Position,
+            Member::ReferenceType,
+            Member::Tangent,
+        ]
+        .into_iter()
+        .filter(move |member| match member {
+            Member::PickPointParameter => self.0 >= 1,
+            Member::BoundingBoxIndex => self.0 >= 2,
+            Member::Tangent => self.0 >= 3,
+            Member::Parameters | Member::Position | Member::ReferenceType => true,
+        })
     }
 
     /// Whether the bytes after the input run have a settled frame.
     pub(super) fn has_settled_tail(self) -> bool {
         self.0 == 3
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PointDataMember {
+    /// u32.
+    BoundingBoxIndex,
+    /// Two f64.
+    Parameters,
+    /// A reference.
+    PickPointParameter,
+    /// Three f64.
+    Position,
+    /// u32.
+    ReferenceType,
+    /// Three f64.
+    Tangent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,22 +99,31 @@ fn point_data_level(
 ) -> Option<PointDataLevel> {
     let body = bytes.get(..end)?;
     let mut cursor = payload_prologue(bytes, start, end)?;
-    if version.has_bounding_box_index() {
-        cursor = cursor.checked_add(4)?;
+    let (mut parameters_at, mut position_at, mut reference_type_at) = (cursor, cursor, cursor);
+    for member in version.members() {
+        let at = cursor;
+        cursor = match member {
+            PointDataMember::BoundingBoxIndex => at.checked_add(4)?,
+            PointDataMember::Parameters => {
+                parameters_at = at;
+                at.checked_add(16)?
+            }
+            PointDataMember::PickPointParameter => {
+                take_reference(body, &mut cursor)?;
+                cursor
+            }
+            PointDataMember::Position => {
+                position_at = at;
+                at.checked_add(24)?
+            }
+            PointDataMember::ReferenceType => {
+                reference_type_at = at;
+                at.checked_add(4)?
+            }
+            PointDataMember::Tangent => at.checked_add(24)?,
+        };
     }
-    let parameters_at = cursor;
-    cursor = cursor.checked_add(16)?;
-    if version.has_pick_point_parameter() {
-        take_reference(body, &mut cursor)?;
-    }
-    let position_at = cursor;
-    cursor = cursor.checked_add(24)?;
-    let reference_type_at = cursor;
-    let reference_type = View::u32_le_at(body, cursor)?;
-    cursor = cursor.checked_add(4)?;
-    if version.has_tangent() {
-        cursor = cursor.checked_add(24)?;
-    }
+    let reference_type = View::u32_le_at(body, reference_type_at)?;
     let arity = usize::try_from(View::u32_le_at(body, cursor)?).ok()?;
     cursor = cursor.checked_add(4)?;
     if arity == 0 || arity > end.checked_sub(cursor)? {

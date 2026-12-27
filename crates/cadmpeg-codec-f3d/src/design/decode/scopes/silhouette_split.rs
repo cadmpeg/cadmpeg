@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
-use crate::design::decode::operands::entity_selections::sole_identity_selection;
+use super::point_direction::{
+    point_direction_carrier_at, selector_identity, PointDirectionBoundary,
+};
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::{
     silhouette_split_scope_header as header, silhouette_split_selection_prefix as selection,
@@ -144,7 +145,9 @@ fn direction_carrier(
     let [input] = decoded.inputs.as_slice() else {
         return Ok(None);
     };
-    if !decoded.inputs_complete || input.value.local() != Some((u64::from(selector), None)) {
+    if !decoded.inputs_complete
+        || input.value.local().map(|(target, _)| target) != Some(u64::from(selector))
+    {
         return Ok(None);
     }
     let (Some(position), Some(direction), Some(reference_type)) =
@@ -156,15 +159,7 @@ fn direction_carrier(
         position,
         direction,
         reference_type,
-        frame: decoded.frame(bytes, version, |record| {
-            Some((
-                *records.offsets(record).first()?,
-                types.get(u64::from(record))?,
-            ))
-        }),
-        selection: records
-            .offsets(selector)
-            .first()
-            .and_then(|start| sole_identity_selection(bytes, selector, *start)),
+        frame: decoded.stream_frame(bytes, version, records, types),
+        selection: selector_identity(bytes, records, selector),
     }))
 }

@@ -159,7 +159,7 @@ fn rollback_indices(bundle: &Bundle<'_>, prefix: &str) -> Mapping<BTreeSet<usize
     let entries = index
         .as_array()
         .or_else(|| index.get("indices").and_then(Value::as_array))
-        .filter(|rows| rows.len() <= super::ROWS)
+        .filter(|rows| rows.len() <= crate::archive::ROWS)
         .ok_or("the bodydetails index is missing or exceeds the rollback limit")?;
     let mut indices = BTreeSet::new();
     for entry in entries {
@@ -196,10 +196,7 @@ fn sketch_planes<'a>(
         let Some(native) = row.get("featureId").and_then(Value::as_str) else {
             continue;
         };
-        index
-            .entry(native)
-            .and_modify(|row| *row = None)
-            .or_insert(Some(row));
+        cadmpeg_core::decode::insert_unique(&mut index, native, row);
     }
     Ok(index)
 }
@@ -454,7 +451,9 @@ impl<'a> Inputs<'a> {
                         else {
                             continue;
                         };
-                        if super::microversion(response, "microversionId", self.mid).is_err() {
+                        if crate::archive::microversion(response, "microversionId", self.mid)
+                            .is_err()
+                        {
                             continue;
                         }
                         if optional_rows(response, "bodies")
@@ -770,7 +769,7 @@ impl<'a> Inputs<'a> {
             .map_err(|_| {
                 format!("bodydetails for rollback index {ordinal} is missing or unreadable")
             })?;
-        super::microversion(response, "microversionId", self.mid)?;
+        crate::archive::microversion(response, "microversionId", self.mid)?;
         let mut parts = BTreeMap::new();
         for body in rows(response, "bodies")? {
             if body.get("type").and_then(Value::as_str) != Some("SOLID")
@@ -989,7 +988,7 @@ fn load(
         .map_err(|_| {
             format!("bodydetails for rollback index {ordinal} is missing or unreadable")
         })?;
-    super::microversion(response, "microversionId", mid)?;
+    crate::archive::microversion(response, "microversionId", mid)?;
     load_response(response, ordinal, feature, report)
 }
 
@@ -1032,7 +1031,7 @@ fn load_response(
                 return Err("bodydetails repeats an input vertex id".into());
             }
         }
-        if vertices.len() > super::ROWS {
+        if vertices.len() > crate::archive::ROWS {
             return Err("bodydetails exceeds the vertex limit".into());
         }
         for edge in optional_rows(body, "edges")? {
@@ -1053,7 +1052,7 @@ fn load_response(
                 return Err("bodydetails repeats an edge id".into());
             }
         }
-        if faces.len() > super::ROWS || edges.len() > super::ROWS {
+        if faces.len() > crate::archive::ROWS || edges.len() > crate::archive::ROWS {
             return Err("bodydetails exceeds the topology limit".into());
         }
     }

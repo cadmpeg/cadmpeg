@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::container::ContainerScan;
 use crate::feature::definitions::SolverSubtable;
+use crate::surface::revolution::complete_rows;
 
 use super::super::coverage::{
     curve_transfer_coverage, design_constraint_transfer_coverage, surface_transfer_coverage,
@@ -26,10 +27,11 @@ use super::super::surfaces::brep::{
     NativeBrepCurveEvidence, NativeBrepTransferSummary,
 };
 use super::super::surfaces::cylinders::{
-    report_unresolved_round_carriers, transfer_active_datum_cylinders,
-    transfer_circular_sweep_cylinders, transfer_constrained_slot_fillet_cylinders,
-    transfer_cross_section_planes, transfer_hole_cylinders, transfer_positional_cones,
-    transfer_positional_cylinders, transfer_split_outline_cylinders,
+    report_point_outline_cylinders, report_unresolved_round_carriers,
+    transfer_active_datum_cylinders, transfer_circular_sweep_cylinders,
+    transfer_constrained_slot_fillet_cylinders, transfer_cross_section_planes,
+    transfer_hole_cylinders, transfer_positional_cones, transfer_positional_cylinders,
+    transfer_split_outline_cylinders,
 };
 use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
@@ -45,7 +47,6 @@ use super::super::surfaces::transfer_curves::{
     transfer_carrier_intersection_curves, transfer_nurbs_boundary_curves,
 };
 use super::super::surfaces::{transfer_fc05_cap_circles, transfer_part_product};
-use super::super::sweep::circular::transfer_resolved_circular_extrusion_breps;
 use super::super::sweep::extrusion_brep::transfer_resolved_extrusion_breps;
 use super::super::sweep::revolution_brep::transfer_resolved_revolution_breps;
 use super::super::sweep::surfaces::{
@@ -57,9 +58,10 @@ use crate::decode::analytic::carriers::{
 };
 use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
+    NamedSurfaces,
 };
 use crate::decode::sketch_transfer::transfer::transfer_sketches;
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 
 fn append_borrowed_curve_ids<'a>(
     target: &mut BTreeSet<CurveId>,
@@ -146,8 +148,8 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     let _fillet_surface_count =
         transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
-    transfer_fc05_cap_circles(ctx, scan, ir, annotations, source_carriers)?;
-    transfer_cap_pair_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    transfer_fc05_cap_circles(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
+    transfer_cap_pair_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let saved_spline_curve_count =
         transfer_saved_spline_curves(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let sketch_segment_coverage =
@@ -192,14 +194,37 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_losses,
         source_carriers,
     )?;
-    let active_datum_cylinder_count =
-        transfer_active_datum_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    let active_datum_cylinder_count = transfer_active_datum_cylinders(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?;
     let circular_sweep_cylinder_count =
         transfer_circular_sweep_cylinders(ctx, scan, ir, annotations, source_carriers)?;
-    let positional_cylinders =
-        transfer_positional_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    let positional_cylinders = transfer_positional_cylinders(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?;
     let positional_cone_count =
         transfer_positional_cones(ctx, scan, ir, annotations, source_carriers)?;
+    let parameters = &scan.surfaces.parameters;
+    transfer_losses.extend(
+        parameters
+            .iter()
+            .filter(|record| {
+                complete_rows::extent_assumed(record)
+                    && crate::surface::unique_surface_parameter(parameters, record.surface_id)
+                        .is_some()
+            })
+            .map(|record| complete_rows::extent_assumed_note(record.surface_id, record.offset)),
+    );
     let _periodic_twin_surface_count = transfer_periodic_twin_surfaces(
         ctx,
         scan,
@@ -318,14 +343,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_losses,
         source_carriers,
     )?;
-    let feature_circular_extrusion_brep_count = transfer_resolved_circular_extrusion_breps(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        transfer_losses,
-        source_carriers,
-    )?;
     let feature_extrusion_brep_count = transfer_resolved_extrusion_breps(
         ctx,
         scan,
@@ -336,8 +353,9 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     retain_unresolved_surface_carriers(ctx, scan, ir, annotations, source_carriers)?;
     report_non_visible_carriers(ir, transfer_losses);
+    report_point_outline_cylinders(scan, ir, transfer_losses, source_carriers)?;
     let transferred_part_product = transfer_part_product(ctx, scan, ir, annotations)?;
-    report_unresolved_round_carriers(scan, ir, transfer_losses);
+    report_unresolved_round_carriers(scan, source_carriers, transfer_losses)?;
     super::super::assembly::transfer_assembly_members(
         ctx,
         scan,
@@ -723,10 +741,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
             feature_revolution_brep_count,
         );
         coverage.record(
-            crate::coverage::TRANSFERRED_FEATURE_CIRCULAR_EXTRUSION_BREP_COUNT,
-            feature_circular_extrusion_brep_count,
-        );
-        coverage.record(
             crate::coverage::TRANSFERRED_FEATURE_EXTRUSION_BREP_COUNT,
             feature_extrusion_brep_count,
         );
@@ -919,19 +933,13 @@ fn transfer_periodic_twin_surfaces(
         else {
             continue;
         };
-        let partner_id = crate::identity::compose_checked::<cadmpeg_ir::ids::SurfaceId>(
-            &crate::identity::VISIBGEOM_SURFACE,
-            partner,
-        )?;
-        let Some(partner_surface) = ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == partner_id)
+        let Some(geometry) = source_carriers
+            .visible_surface(ir, partner)
+            .and_then(NamedSurfaces::unique)
+            .cloned()
         else {
             continue;
         };
-        let geometry = source_carriers.surface_geometry(partner_surface).clone();
         if !matches!(
             geometry,
             cadmpeg_ir::geometry::SurfaceGeometry::Solved(
@@ -947,22 +955,21 @@ fn transfer_periodic_twin_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             twin,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        source_carriers.admit_row_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             geometry,
-            SurfaceRecord {
+            CarrierRecord {
                 section: "VisibGeom",
                 offset: partner_offset,
                 tag: "periodic_twin_face",
                 object: format_args!("VisibGeom:{twin}"),
             },
-        )?;
+        )? {
+            continue;
+        }
         transfer_losses.push(
             crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.note(format!(
                 "Face {twin} takes its carrier, orientation and body owner from periodic seam partner face {partner}"

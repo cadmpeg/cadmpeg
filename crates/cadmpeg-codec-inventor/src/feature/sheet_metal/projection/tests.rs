@@ -98,14 +98,12 @@ fn nodes(items: &[HistoryItem<'_>]) -> Vec<Node> {
 pub(in crate::feature::sheet_metal) fn label(
     ordinal: u32,
     owner: u32,
-    class: crate::feature::ClassId,
+    class: crate::label::ClassId,
     participants: &[u32],
 ) -> PmDcFeatureLabel {
-    use crate::{
-        feature::{PmDcFeatureLabelPayload, PmDcLinkedHeader},
-        record_identity::{Located, RecordTypeId},
-        test_support::sheet_metal::{list, reference},
-    };
+    use crate::label::{PmDcFeatureLabelPayload, PmDcLinkedHeader};
+    use crate::record_identity::{Located, RecordTypeId};
+    use crate::test_support::sheet_metal::{list, reference};
     Located::new(
         PmDcFeatureLabelPayload {
             save_version_major: 29,
@@ -155,7 +153,8 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     let fixture = Fixture::new();
     let plate = attached(&fixture);
     let mut bend = plate.clone();
-    bend.node.id = crate::feature::history_feature_id(&fixture.bend.identity).expect("bend");
+    bend.node.id =
+        crate::record_identity::history_feature_id(&fixture.bend.identity).expect("bend");
     bend.node.record = fixture.bend.id();
     bend.node.ordinal = 2;
     bend.operation = bend_of(&fixture, &plate);
@@ -381,7 +380,8 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         };
     }
     let mut producer = plate.clone();
-    producer.node.id = crate::feature::history_feature_id(&generator.identity).expect("producer");
+    producer.node.id =
+        crate::record_identity::history_feature_id(&generator.identity).expect("producer");
     producer.node.record = generator.id();
     producer.node.ordinal = 0;
     producer.operation = None;
@@ -545,9 +545,10 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
     };
     assert_eq!(
         producers(&inventory),
-        Some(vec![
-            crate::feature::history_feature_id(&pattern.identity).expect("id")
-        ])
+        Some(vec![crate::record_identity::history_feature_id(
+            &pattern.identity
+        )
+        .expect("id")])
     );
     inventory.edge_inputs.historical_generators.insert(
         ("fixture".to_owned(), 61),

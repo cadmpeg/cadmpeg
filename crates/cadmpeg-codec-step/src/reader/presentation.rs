@@ -114,6 +114,12 @@ pub(super) fn decode(
         .filter(|(_, mesh)| matches!(mesh.of, Meshed::Definition { .. }))
         .map(|(i, mesh)| (mesh.id.clone(), i))
         .collect::<HashMap<_, _>>();
+    let body_meshes = ir
+        .model
+        .tessellations
+        .iter()
+        .filter_map(|mesh| Some((mesh.id.clone(), mesh.of.body()?.clone())))
+        .collect::<HashMap<_, _>>();
     let occurrence_indices_by_id = ir
         .model
         .occurrences
@@ -132,10 +138,7 @@ pub(super) fn decode(
         if let Some(rel_id) = named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
             .and_then(ValueExt::reference)
         {
-            cdsr_by_relationship
-                .entry(rel_id)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(id));
+            cadmpeg_core::decode::insert_unique(&mut cdsr_by_relationship, rel_id, id);
         }
     }
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
@@ -143,6 +146,7 @@ pub(super) fn decode(
     let mut hidden_layer_ids = BTreeSet::new();
     let mut hidden_occurrence_indices = BTreeSet::new();
     let mut deferred_invisibility = BTreeMap::<u64, (bool, BTreeSet<u64>, BTreeSet<u64>)>::new();
+    let mut hidden_body_meshes = Vec::new();
     for (&id, record) in exchange.records() {
         if record.partial("INVISIBILITY").is_none() {
             continue;
@@ -214,6 +218,10 @@ pub(super) fn decode(
                 }
                 continue;
             }
+            if let Some(body) = body_meshes.get(&mesh_id) {
+                hidden_body_meshes.push((id, target, body));
+                continue;
+            }
             let (body_ids, target_supported) =
                 invisible_body_ids(target, exchange, topology, &body_indices, ctx)?;
             let mut hidden = false;
@@ -234,6 +242,20 @@ pub(super) fn decode(
             typed.insert(id);
         } else if !style_targets.is_empty() || !layer_targets.is_empty() {
             deferred_invisibility.insert(id, (supported, style_targets, layer_targets));
+        }
+    }
+    // The mesh of a body has no visibility of its own.
+    for (id, target, body) in hidden_body_meshes {
+        let body = body_indices.get(body.as_str());
+        if body.is_some_and(|index| ir.geometry.bodies[*index].visible == Some(false)) {
+            continue;
+        }
+        losses.push(StepLossCode::DecodeWarning.note(format!(
+            "INVISIBILITY #{id} hides mesh #{target} of a body that it does not hide"
+        )));
+        typed.remove(&id);
+        if let Some((supported, _, _)) = deferred_invisibility.get_mut(&id) {
+            *supported = false;
         }
     }
     for (&layer_id, layer) in exchange.records() {
@@ -2269,7 +2291,7 @@ fn find_color(
     Ok(result)
 }
 
-struct TransparencyDetails<'a>(&'a [(u64, Fraction)]);
+struct TransparencyDetails<'a>(&'a [(u64, f64)]);
 
 impl std::fmt::Display for TransparencyDetails<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2278,7 +2300,7 @@ impl std::fmt::Display for TransparencyDetails<'_> {
             self.0,
             ", ",
             |formatter, (property_id, transparency)| {
-                write!(formatter, "#{property_id}={}", transparency.get())
+                write!(formatter, "#{property_id}={transparency}")
             },
         )
     }
@@ -2317,7 +2339,7 @@ fn surface_transparency(
             )));
         }
     }
-    let mut candidates = Vec::new();
+    let mut stated = Vec::new();
     for property_id in record
         .partials
         .iter()
@@ -2338,25 +2360,39 @@ fn surface_transparency(
             .iter()
             .find(|partial| partial.name == "SURFACE_STYLE_TRANSPARENT")
             .and_then(|partial| partial.parameters.first())
-            .and_then(ValueExt::number)
-            .and_then(Fraction::new)
+            .and_then(ValueExt::typed_number)
+            .filter(|transparency| transparency.is_finite())
         else {
             continue;
         };
-        candidates.push((property_id, transparency));
+        stated.push((property_id, transparency));
     }
-    match candidates.as_slice() {
-        [] => Ok(None),
-        [(_, transparency)] => Ok(Some(*transparency)),
-        _ => {
-            let details = TransparencyDetails(&candidates);
+    let (admitted, outside): (Vec<_>, Vec<_>) = stated
+        .into_iter()
+        .partition(|&(_, transparency)| Fraction::new(transparency).is_some());
+    let (selected, reading) = match (admitted.as_slice(), outside.as_slice()) {
+        ([], []) => return Ok(None),
+        ([(_, transparency)], _) => (*transparency, "the value inside the range is read"),
+        ([], [(_, transparency)]) => (
+            transparency.clamp(0.0, 1.0),
+            "the nearer end of the range is read",
+        ),
+        ([], several) | (several, _) => {
+            let details = TransparencyDetails(several);
             let message = format!(
                 "surface style rendering #{id} has conflicting transparency properties ({details}); transparency omitted"
             );
             losses.push(StepLossCode::SurfaceTransparencyConflict.note(message));
-            Ok(None)
+            return Ok(None);
         }
+    };
+    if !outside.is_empty() {
+        let details = TransparencyDetails(&outside);
+        losses.push(StepLossCode::SurfaceTransparencyOutOfRange.note(format!(
+            "surface style rendering #{id} has a transparency outside 0.0..=1.0 ({details}); {reading}"
+        )));
     }
+    Ok(Fraction::new(selected))
 }
 
 fn surface_side_rank(

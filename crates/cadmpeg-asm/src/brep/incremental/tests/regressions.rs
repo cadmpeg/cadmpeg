@@ -174,21 +174,21 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
         );
 
         assert_asm_brep_eq(
-            &wave_out.steps[0].output.to_asm_brep_for_oracle(),
-            &serial_s0.to_asm_brep_for_oracle(),
+            &wave_out.steps[0].output.to_asm_brep(),
+            &serial_s0.to_asm_brep(),
             &format!("wave({workers}T) step 0 vs serial"),
         );
         assert_asm_brep_eq(
-            &wave_out.steps[1].output.to_asm_brep_for_oracle(),
-            &serial_s1.to_asm_brep_for_oracle(),
+            &wave_out.steps[1].output.to_asm_brep(),
+            &serial_s1.to_asm_brep(),
             &format!("wave({workers}T) step 1 vs serial"),
         );
 
         // Verify O(1) rewind checkpoints restore exact step 0 and wave_base states!
         eng_wave.rewind(&wave_out.steps[0].checkpoint);
         assert_asm_brep_eq(
-            &eng_wave.to_asm_brep_for_oracle(),
-            &serial_s0.to_asm_brep_for_oracle(),
+            &eng_wave.to_asm_brep(),
+            &serial_s0.to_asm_brep(),
             &format!("wave({workers}T) rewind to step 0"),
         );
         eng_wave.rewind(&wave_out.wave_base_checkpoint);
@@ -196,7 +196,7 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
         let ctx_b = default_ctx(&arena_b);
         let expected_base = baseline_unit(&ctx_b, &base, &bytes, None, &table0, "wave").unwrap();
         assert_asm_brep_eq(
-            &eng_wave.to_asm_brep_for_oracle(),
+            &eng_wave.to_asm_brep(),
             &expected_base,
             &format!("wave({workers}T) rewind to wave_base"),
         );
@@ -266,7 +266,7 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
         "t22",
         "T22 simultaneous restate veto + sense flip",
     );
-    let brep_t22 = out_t22.to_asm_brep_for_oracle();
+    let brep_t22 = out_t22.to_asm_brep();
     assert_eq!(brep_t22.bodies[0].kind, BodyKind::Sheet);
     let PcurveGeometry::Nurbs { nurbs } = &brep_t22.pcurves[0].geometry else {
         panic!("expected nurbs pcurve");
@@ -398,7 +398,7 @@ fn t7_sticky_undecoded_carrier_when_face_pool_fails_and_wire_recovers() {
         "t7-sticky",
         "T7 sticky R_UNDECODED_CARRIER across face fail + wire recover",
     );
-    let brep = out.to_asm_brep_for_oracle();
+    let brep = out.to_asm_brep();
     assert!(
         brep.curves.iter().any(|c| c.id.as_str().ends_with("#13")),
         "wire recovery must emit curve #13"
@@ -590,7 +590,7 @@ fn regression_2000_face_shell_single_face_edit_is_o_delta() {
     let ctx_b = default_ctx(&arena_b);
     let baseline = baseline_unit(&ctx_b, &recs, &bytes, None, &table, "big-shell")
         .expect("baseline 2,000-face decode");
-    let inc = step1.to_asm_brep_for_oracle();
+    let inc = step1.to_asm_brep();
     assert_asm_brep_eq(&inc, &baseline, "2,000-face shell single-coedge edit");
 }
 
@@ -622,7 +622,7 @@ fn regression_coedge_reparent_between_bodies_updates_both_body_kinds() {
         "two bodies initial (B0 Solid, B30 Sheet)",
     );
     let b0_init = out0
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .bodies
         .iter()
         .find(|b| b.id.as_str().ends_with("#0"))
@@ -648,7 +648,7 @@ fn regression_coedge_reparent_between_bodies_updates_both_body_kinds() {
         "coedge 10 reparented from Body 0 to Body 30",
     );
     let b0_after = out1
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .bodies
         .iter()
         .find(|b| b.id.as_str().ends_with("#0"))
@@ -687,7 +687,7 @@ fn regression_malformed_analytic_curve_sets_sticky_undecoded_and_unknown() {
         "malformed-analytic",
         "malformed straight curve retains unknown + undecoded edge + stats",
     );
-    let brep = out.to_asm_brep_for_oracle();
+    let brep = out.to_asm_brep();
     assert!(
         brep.unknowns
             .iter()
@@ -934,8 +934,8 @@ fn regression_parallel_wave_multi_worker_scoped_parity_and_full_provenance() {
     // 1T wave == 4T wave bit-for-bit across all 3 steps!
     for i in 0..3 {
         assert_asm_brep_eq(
-            &wave_4t.steps[i].output.to_asm_brep_for_oracle(),
-            &wave_1t.steps[i].output.to_asm_brep_for_oracle(),
+            &wave_4t.steps[i].output.to_asm_brep(),
+            &wave_1t.steps[i].output.to_asm_brep(),
             "1T vs 4T scoped wave step",
         );
     }
@@ -958,7 +958,7 @@ fn regression_parallel_wave_multi_worker_scoped_parity_and_full_provenance() {
     )
     .expect("whole scoped decode");
     assert_asm_brep_eq(
-        &wave_4t.steps[2].output.to_asm_brep_for_oracle(),
+        &wave_4t.steps[2].output.to_asm_brep(),
         whole_scoped.as_brep(),
         "4T scoped wave final vs decode_whole_unit_scoped",
     );
@@ -1149,4 +1149,106 @@ fn shared_loop_and_coedge_stays_incremental_and_matches_baseline() {
         touched_faces5 <= 4,
         "shared coedge release must touch O(1) faces (not 2,000), saw {touched_faces5}"
     );
+}
+
+#[test]
+fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
+    let records = vec![
+        Record {
+            index: 1,
+            name: "body".into(),
+            tokens: vec![Token::Ref(2), Token::Long(42)].into(),
+            offset: 0,
+            len: 1,
+        },
+        Record {
+            index: 2,
+            name: "lump".into(),
+            tokens: vec![Token::Ref(3), Token::Ref(1)].into(),
+            offset: 1,
+            len: 1,
+        },
+        Record {
+            index: 3,
+            name: "shell".into(),
+            tokens: vec![Token::Ref(4), Token::Ref(2)].into(),
+            offset: 2,
+            len: 1,
+        },
+        Record {
+            index: 4,
+            name: "face".into(),
+            tokens: vec![Token::Long(7), Token::Ref(3)].into(),
+            offset: 3,
+            len: 1,
+        },
+        Record {
+            index: 5,
+            name: "string_attrib-name_attrib-gen-attrib".into(),
+            tokens: vec![
+                Token::Ref(1),
+                Token::Str("name".into()),
+                Token::Str("b".into()),
+            ]
+            .into(),
+            offset: 4,
+            len: 1,
+        },
+    ];
+    let table = SubtypeTable::from_records(&records);
+    let arena = DecodeArena::new();
+    let bytes = [0_u8; 16];
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+    let whole = decode_whole_unit_local(
+        &ctx,
+        &records,
+        &bytes,
+        (None, &table),
+        None,
+        "unit_slim",
+        FORMAT,
+    )
+    .unwrap();
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let inc = engine
+        .apply_step(
+            &ctx,
+            &AsmStepInput {
+                changes: upserts(&records),
+                bulletin_duplicates: Vec::new(),
+                bytes: &bytes,
+                header: None,
+                token_table: &table,
+                shared: None,
+                stream: "unit_slim",
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            },
+            1,
+        )
+        .unwrap()
+        .to_asm_brep();
+
+    assert_asm_brep_eq(
+        &inc,
+        whole.as_brep(),
+        "Purpose::Unit slimming: engine vs decode_whole_unit_local",
+    );
+    for g in [whole.as_brep(), &inc] {
+        assert_eq!(g.bodies.len(), 1);
+        assert_eq!(g.body_native_keys.len(), 1);
+        assert!(g.attributes.is_empty());
+        assert!(g.edge_continuities.is_empty());
+        assert!(g.edge_ownerships.is_empty());
+        assert!(g.vertex_ownerships.is_empty());
+        assert!(g.face_sidedness.is_empty());
+        assert!(g.face_native_keys.is_empty());
+        assert!(g.tolerant_coedge_parameters.is_empty());
+        assert!(g.tolerant_edge_tails.is_empty());
+        assert!(g.tolerant_vertex_tails.is_empty());
+        assert!(g.mesh_surface_sentinels.is_empty());
+        assert!(g.wire_topologies.is_empty());
+        assert!(g.transform_hints.is_empty());
+    }
 }

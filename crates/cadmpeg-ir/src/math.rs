@@ -55,6 +55,8 @@ pub(crate) fn serialize_one_zero_f32<T: Copy + Into<f32>, S: serde::Serializer>(
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Point3 {
     /// X coordinate.
     #[serde(serialize_with = "serialize_one_zero")]
@@ -133,6 +135,8 @@ impl Point3 {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Vector3 {
     /// X component.
     #[serde(serialize_with = "serialize_one_zero")]
@@ -266,6 +270,16 @@ fn cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
 fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
     let left = a * c;
     let right = -b * d;
+    if left == 0.0 && (a == 0.0 || c == 0.0) {
+        return if right == 0.0 {
+            (b == 0.0 || d == 0.0).then_some(0.0)
+        } else {
+            (right.abs() >= f64::MIN_POSITIVE && right.is_finite()).then_some(right)
+        };
+    }
+    if right == 0.0 && (b == 0.0 || d == 0.0) {
+        return (left.abs() >= f64::MIN_POSITIVE && left.is_finite()).then_some(left);
+    }
     let sum = 0.0 + left + right;
     let abs_l = left.abs();
     let abs_r = right.abs();
@@ -307,6 +321,8 @@ impl std::ops::Sub for Vector3 {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Point2 {
     /// U parameter.
     #[serde(serialize_with = "serialize_one_zero")]
@@ -669,5 +685,3 @@ mod h15c_tests {
         }
     }
 }
-
-mod identity_rewrite;

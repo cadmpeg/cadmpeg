@@ -327,7 +327,7 @@ pub(crate) fn bind_shell_wall_selections(
 ) -> Vec<ShellWallSelection> {
     let (plan, jobs) = prepare_shell_wall_selections(scopes, groups, scope_histories, histories);
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |all,

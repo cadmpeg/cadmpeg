@@ -74,8 +74,6 @@ use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
-const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
-
 fn along_line(
     input: &mut ConstructionInput,
     selection: &ReadSelection,
@@ -239,6 +237,8 @@ pub(super) struct Context<'a> {
     pub(super) targets: &'a super::sketches::Targets,
     pub(super) texts: &'a super::text_outlines::TextOutlines,
     pub(super) geometry: &'a Topology,
+    pub(super) occurrences: &'a [cadmpeg_ir::products::Occurrence],
+    pub(super) definitions: &'a [cadmpeg_ir::products::ProductDefinition],
 }
 
 impl Context<'_> {
@@ -388,8 +388,27 @@ impl Stating<'_> {
 
     fn placement(&self) -> Option<Transform> {
         match self.context.source.property(self.object, "Placement") {
-            Some(property) => crate::placement::placement_matrix_unreported(property)
-                .map(crate::native::frame::FiniteFrame::transform),
+            Some(property) => match crate::placement::own_placement_matrix(property).ok()? {
+                Some(frame) => Some(frame.transform()),
+                None if self.context.source.property(self.object, "Shape").is_none() => {
+                    Some(Transform::identity())
+                }
+                None => self
+                    .context
+                    .occurrences
+                    .iter()
+                    .find(|occurrence| {
+                        occurrence
+                            .native_ref
+                            .as_ref()
+                            .is_some_and(|id| id.as_str() == self.object)
+                            && self.context.definitions.iter().any(|definition| {
+                                definition.id == occurrence.prototype
+                                    && definition.native_ref == occurrence.native_ref
+                            })
+                    })
+                    .and_then(|occurrence| occurrence.transform),
+            },
             None => Some(Transform::identity()),
         }
     }

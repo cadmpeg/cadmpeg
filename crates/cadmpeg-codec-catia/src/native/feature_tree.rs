@@ -7,6 +7,7 @@ use super::paired_records::PairedRecords;
 use super::{CatiaCatalog, CatiaCatalogEntry, CatiaDesignClass, CatiaObjectGraph};
 use crate::object_graph::fields::{EntityToken, Fields, Member, Value};
 use crate::wire::tokens::{catalog_entry, compact_prefix, ordinal_entry, tag_entry};
+use crate::wire::tokens::{field_token, CatiaFieldToken};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
@@ -32,18 +33,8 @@ const SEGMENTED_CLASSES: [&str; 6] = [
     "HybridBody",
     "GSMTool",
     UDF_SET_CLASS,
-    crate::design_v11::classes::RESULT_LIST,
+    crate::classes::RESULT_LIST,
 ];
-
-/// Stored token of one compact field: a class, a second prefix field, or a
-/// payload field tag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaFieldToken {
-    /// One-byte tag: the entry's one-based ordinal plus `33`.
-    Tag(u8),
-    /// Wide `32 <ordinal:u32le>` field: the entry's one-based ordinal.
-    Wide(u32),
-}
 
 impl CatiaFieldToken {
     pub(crate) fn ordinal(self) -> Option<usize> {
@@ -321,17 +312,6 @@ pub(crate) fn compact_second_name(
     Some(second.value.clone())
 }
 
-/// One field token at the start of `bytes` and the bytes after it: the wide
-/// field `32 <ordinal:u32le>` or one tag byte.
-pub(crate) fn field_token(bytes: &[u8]) -> Option<(CatiaFieldToken, &[u8])> {
-    let (_, end) = catalog_entry(bytes, 0)?;
-    let token = match *bytes.first()? {
-        0x32 => CatiaFieldToken::Wide(View::u32_le_at(bytes, 1)?),
-        tag => CatiaFieldToken::Tag(tag),
-    };
-    Some((token, bytes.get(end..)?))
-}
-
 pub(super) fn token_entry(
     catalog: &CatiaCatalog,
     token: CatiaFieldToken,
@@ -598,7 +578,7 @@ pub(crate) fn derive(
                 continue;
             };
             let named = SEGMENTED_CLASSES.contains(&class.name.as_str())
-                || crate::design_v11::classes::boolean(&class.name).is_some();
+                || crate::classes::boolean(&class.name).is_some();
             let Some(payload) = object_payload(bytes, object) else {
                 continue;
             };

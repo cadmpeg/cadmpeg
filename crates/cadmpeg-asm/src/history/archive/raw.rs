@@ -27,14 +27,14 @@ use crate::history::{
     StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
 };
 use crate::kernel_header::RefWidth;
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{RecordScan, RecordScanner, RecordSink, ScanToken, Token};
 use crate::stream_error::StreamFailure;
+use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, DecodeArena, DecodeContext, DecodeTrace, DepthGuard,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 /// Byte length above which a revision keeps no chunk descriptors; structural
 /// queries on it stream through an [`ArchiveLease`] instead.
@@ -83,6 +83,7 @@ pub struct RevisionMeta {
     attr_layout: u8,
     attr_next: Option<SlotId>,
     attr_owner: Option<SlotId>,
+    chunk0: Option<ChunkRef>,
     chunks: Span,
     refs: Span,
     geometry: Span,
@@ -170,6 +171,14 @@ impl RevisionMeta {
     #[must_use]
     pub const fn attr_layout(&self) -> Option<AttributeBase> {
         AttributeBase::from_bits(self.attr_layout)
+    }
+
+    /// Chunk `0` when it is a `Token::Ref`, resolved to an entity slot if
+    /// non-negative. Populated for every record regardless of `SUMMARY_HEADS`
+    /// or `OVERSIZED_STREAMING`.
+    #[must_use]
+    pub const fn chunk0(&self) -> Option<ChunkRef> {
+        self.chunk0
     }
 
     /// Range of the record's [`SparseChunk`]s in the archive's chunk table.
@@ -372,6 +381,13 @@ impl RawSabArchive {
         })
     }
 
+    /// The checked handle of `revision` where its record carries `slot`.
+    #[must_use]
+    pub fn key_at_slot(&self, revision: i64, slot: i64) -> Option<ArchiveRecordKey> {
+        self.record_key(revision)
+            .filter(|&key| self.slot_of(key).map(SlotId::get) == Some(slot))
+    }
+
     /// Validate stream revision identifiers into a batch owned by this
     /// archive; `None` when any identifier names no revision.
     #[must_use]
@@ -448,8 +464,24 @@ impl RawSabArchive {
         key: ArchiveRecordKey,
         index: usize,
     ) -> Result<Option<ChunkSummary>, NeedsMaterialization> {
-        let chunks = self.sparse_chunks(key)?;
         let meta = self.meta_of(key).ok_or(NeedsMaterialization)?;
+        self.chunk_of_meta(meta, index)
+    }
+
+    /// Chunk `index` of an already-resolved [`RevisionMeta`] without repeating
+    /// the revision lookup.
+    pub(super) fn chunk_of_meta(
+        &self,
+        meta: &RevisionMeta,
+        index: usize,
+    ) -> Result<Option<ChunkSummary>, NeedsMaterialization> {
+        if !meta.has(RevisionMeta::SUMMARIZED) {
+            return Err(NeedsMaterialization);
+        }
+        let chunks = self
+            .chunks
+            .get(meta.chunk_range())
+            .ok_or(NeedsMaterialization)?;
         if u64_from_index(index) >= u64::from(meta.chunk_count) {
             return Ok(None);
         }
@@ -668,7 +700,7 @@ enum BinderRefState {
 /// Flat tables the index pass fills.
 #[derive(Default)]
 struct Tables {
-    kinds: crate::brep::FastMap<Box<str>, u32>,
+    kinds: crate::fast_hash::FastMap<Box<str>, u32>,
     kind_names: Vec<Box<str>>,
     chunks: Vec<SparseChunk>,
     refs: Vec<i64>,
@@ -913,6 +945,10 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
         let attr_owner = layout
             .and_then(AttributeBase::owner_chunk)
             .and_then(raw_ref);
+        let chunk0 = self.head_refs[0].map(|value| match SlotId::new(value) {
+            Some(raw) => ChunkRef::Resolved(raw),
+            None => ChunkRef::Negative(value),
+        });
         let string_bytes = self.string_bytes.checked_add(u64_from_index(name.len()))?;
         if self.state_bits & IDX_OVERFLOW != 0 {
             return None;
@@ -929,6 +965,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             attr_layout: AttributeBase::to_bits(layout),
             attr_next,
             attr_owner,
+            chunk0,
             chunks: Span::between(self.starts[0], tables.chunks.len())?,
             refs: Span::between(self.starts[1], tables.refs.len())?,
             geometry: Span::between(self.starts[2], tables.geometry.len())?,
@@ -1457,6 +1494,9 @@ fn resolve(
             Some(raw) => Some(map(raw.get())?),
             None => None,
         };
+        if let Some(ChunkRef::Resolved(raw)) = &mut entry.chunk0 {
+            *raw = map(raw.get())?;
+        }
     }
     let mut keyed = HashSet::with_hasher(FastBuildHasher::default());
     for change in changes {

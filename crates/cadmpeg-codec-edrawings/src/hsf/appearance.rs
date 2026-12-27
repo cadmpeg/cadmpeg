@@ -199,7 +199,7 @@ struct TreeIndex<'a> {
     images: Vec<ParsedImage<'a>>,
     seg_images: BTreeMap<SegmentId, Vec<usize>>,
     global_images: BTreeMap<String, (usize, bool)>,
-    style_by_child: HashMap<(SegmentId, &'a str), StyleMatch>,
+    style_by_child: HashMap<(SegmentId, &'a str), Option<SegmentId>>,
 }
 
 struct Emitter {
@@ -972,7 +972,7 @@ fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex
         }
     }
     if !needed_names.is_empty() {
-        let mut style_by_child: HashMap<(SegmentId, &'a str), StyleMatch> = HashMap::new();
+        let mut style_by_child = HashMap::new();
         collect_style_index(
             tree,
             structure.active_config,
@@ -1011,7 +1011,7 @@ fn collect_style_index<'a>(
     active_config: Option<SegmentId>,
     seg_id: SegmentId,
     needed: &HashSet<&str>,
-    out: &mut HashMap<(SegmentId, &'a str), StyleMatch>,
+    out: &mut HashMap<(SegmentId, &'a str), Option<SegmentId>>,
 ) {
     let Some(segment) = tree.segment(seg_id) else {
         return;
@@ -1024,9 +1024,7 @@ fn collect_style_index<'a>(
     if !is_inactive_config {
         if let Some(parent) = segment.parent {
             if !is_root && needed.contains(segment.name.as_str()) {
-                out.entry((parent, segment.name.as_str()))
-                    .and_modify(|slot| *slot = StyleMatch::Ambiguous)
-                    .or_insert(StyleMatch::Unique(seg_id));
+                cadmpeg_core::decode::insert_unique(out, (parent, segment.name.as_str()), seg_id);
             }
         }
     }
@@ -1489,7 +1487,7 @@ fn resolve_style_segment(index: &TreeIndex<'_>, owner: SegmentId, style_path: &s
     }
     if style_path.contains('/') {
         if let Some(&hit) = index.style_by_child.get(&(owner, style_path)) {
-            return hit;
+            return hit.map_or(StyleMatch::Ambiguous, StyleMatch::Unique);
         }
     }
     let is_abs = style_path.starts_with('/');
@@ -1509,9 +1507,9 @@ fn resolve_style_segment(index: &TreeIndex<'_>, owner: SegmentId, style_path: &s
             name => {
                 any = true;
                 match index.style_by_child.get(&(cursor, name)).copied() {
-                    Some(StyleMatch::Unique(next)) => cursor = next,
-                    Some(StyleMatch::Ambiguous) => return StyleMatch::Ambiguous,
-                    Some(StyleMatch::None) | None => return StyleMatch::None,
+                    Some(Some(next)) => cursor = next,
+                    Some(None) => return StyleMatch::Ambiguous,
+                    None => return StyleMatch::None,
                 }
             }
         }
@@ -1668,13 +1666,14 @@ fn resolve_segment_textures(
         out.push(ResolvedTexture {
             asset_id: asset_id.clone(),
             texture_ref: TextureRef {
-                asset_guid: TextureAssetId::Asset(asset_id),
-                slot: "generic_diffuse".to_owned(),
-                schema: "UnifiedBitmapSchema".to_owned(),
                 paths: vec![tex_name],
-                urn: None,
-                mapping,
                 bump,
+                ..TextureRef::new(
+                    TextureAssetId::Asset(asset_id),
+                    "generic_diffuse".to_owned(),
+                    "UnifiedBitmapSchema".to_owned(),
+                    mapping,
+                )
             },
         });
     }
@@ -1700,20 +1699,8 @@ fn build_texture_mapping(
     notes: &mut BTreeMap<String, usize>,
 ) -> TextureMap2d {
     let mut mapping = TextureMap2d {
-        map_channel: None,
-        uvw_source: None,
-        u_offset: None,
-        v_offset: None,
-        u_scale: None,
-        v_scale: None,
-        rotation: None,
-        repeat_u: None,
-        repeat_v: None,
-        real_world_offset_x: None,
-        real_world_offset_y: None,
-        real_world_scale_x: None,
-        real_world_scale_y: None,
         coordinates: Some(cadmpeg_core::nonblank_const!("uv")),
+        ..TextureMap2d::new()
     };
     if let Some(m) = matrix {
         let [r0, r1, r2, r3, r4, r5, r6, r7, _, tx, ty, _] = m.map(f64::from);
@@ -1773,7 +1760,7 @@ fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeMap<String, usize>) ->
         depth: xml
             .bump_strength
             .and_then(|m| Length::new(m * super::shape::MILLIMETRES_PER_METRE)),
-        normal_scale: None,
+        ..BumpMap::new()
     })
 }
 
@@ -1989,9 +1976,9 @@ impl AppearanceContext<'_> {
                     continue;
                 }
                 appearances.push(ArrangementAppearance {
-                    path,
                     appearance: instance_appearance,
                     transparency,
+                    ..ArrangementAppearance::new(path)
                 });
             }
             if appearances.is_empty() {
@@ -2026,10 +2013,9 @@ fn occurrence_path(
     let mut cursor = Some(node_index);
     while let Some(idx) = cursor {
         let occ = occ_by_node.get(&idx)?;
-        steps.push(PathStep {
-            occurrence: StepRef::Occurrence(occ.occurrence_id.clone()),
-            configuration: None,
-        });
+        steps.push(PathStep::new(StepRef::Occurrence(
+            occ.occurrence_id.clone(),
+        )));
         cursor = occ.parent_node;
     }
     if steps.is_empty() {

@@ -78,9 +78,16 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Onshape bundle                                     | L4    |
 | Parasolid transmit files                           | L0    |
 | Shapr3D `.shapr`                                   | L4    |
-| Vectorworks `.vwx`                                 | L0    |
+| Vectorworks `.vwx`                                 | L2    |
 | 3DXML (`.3dxml`)                                   | L0    |
 | SketchUp `.skp`                                    | L0    |
+| PRC and 3D PDF `.prc` and `.pdf`                   | L0    |
+| Autodesk Revit `.rvt` and `.rfa`                   | L0    |
+| Siemens JT `.jt`                                   | L1    |
+| AutoCAD `.dwg`                                     | L0    |
+| ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
+| Bentley MicroStation `.dgn`                        | L0    |
+| Plasticity `.plasticity`                           | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -175,7 +182,7 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
   - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). A document of schema 4 with an edit that a patch does not write is constructed only where the new file holds its complete design history or, without a history, each of its bodies; otherwise the file keeps the stored content and reports `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
   - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
-  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. For unsupported history, including assemblies, configurations, and suppressed features, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
+  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. Where one feature has no FreeCAD form and the document stores the solid behind it with flat faces only, the file holds that solid as the base of the PartDesign Body, keeps the later features live, and reports `fcstd/writer.history-frozen`. For other unsupported history, including assemblies, configurations, and suppressed features without such a solid, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
 - **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
@@ -388,7 +395,7 @@ Connected Parasolid B-rep with structural validation across mainstream `nx:splms
 - **Tessellation (Partial):** Embedded JT 9 shape-LOD segments decode coordinates, normals, colors, texture coordinates, vertex flags, dual-mesh connectivity, and instance transforms. Body association remains open.
 - **Design intent (Partial):** Transfers ordered feature records, datum planes/CSYS, parameters, numeric expressions, arrangements/configurations, sketch lanes, and typed unite/subtract/intersect, sew, trim-body, surface-trim/extend, extrude, offset, thicken, blend/face-blend, block, simple-hole/hole-package, rib, chamfer, and pattern operations where operands resolve. Suppression and incomplete intermediate-body relations remain open.
 - **Product structure (Inspect):** Indexes `EXTREFSTREAM` records, persistent handles, child `.prt` references, and raw `assembly_placements` matrices (translation unit assignment and child-occurrence binding remain open).
-- **Presentation and metadata (Partial):** Retains Parasolid attribute classes and topology-bound attribute lists, deltas headers/trailers, and part attributes. Colors and materials remain open.
+- **Presentation and metadata (Partial):** Retains Parasolid attribute classes and topology-bound attribute lists, deltas headers/trailers, and part attributes. Transfers body and face colors. Materials remain open.
 - **Write:** None.
 
 See [`formats/siemens_nx.md`](formats/siemens_nx.md), [`formats/siemens_nx-coverage.md`](formats/siemens_nx-coverage.md), and [`formats/siemens_nx-open-items.md`](formats/siemens_nx-open-items.md).
@@ -448,11 +455,11 @@ Incomplete model-space coverage across analytic and spline carrier families bloc
 
 ### Read profile
 
-- **Container and versions (Partial):** Detects `#UGC:1`/`#UGC:2`, enumerates sections, distinguishes ND, DEPDB, and legacy `P_OBJECT` layouts, decodes compact integers/floats, expands Unix-compress streams, and retains `double_xar` dictionaries.
+- **Container and versions (Partial):** Detects `#UGC:1`/`#UGC:2` across `.prt`, `.asm`, and `.drw` files (including versioned suffixes detected by content magic, disambiguated from Siemens NX `.prt` and Solid Edge `.asm`), enumerates sections, distinguishes ND, DEPDB, and legacy `P_OBJECT` layouts, decodes compact integers/floats, expands Unix-compress streams, and retains `double_xar` dictionaries.
 - **Geometry and topology (Partial):** Transfers model-space ActDatums/VisibGeom planes, finite `MdlRefInfo` lines/circles, placed ND plane/torus/sphere instances, topology-bound cylinders, evaluated linear and rotational sweep carriers, analytic surface intersections, exact surface-chart pcurves, and connected B-rep topology for resolved base sweeps, full-turn revolutions, and uniquely solved analytic vertex components. Unresolved prototype templates stay attached as unknown carriers.
 - **Tessellation (Partial):** Complete `prim_tristripsetwithatt` position arrays transfer as triangle strips.
 - **Design intent (Partial):** Transfers ordered feature states, `AllFeatur` reference graphs, placed and unplaced section sketches with constraints and dimensions, curve-equation programs, helix semantics, and typed linear/rotational sweep, datum, draft, fill, merge, and protrusion/cut families.
-- **Product structure and metadata (Partial):** Model-name headers emit a root product definition; `NeuAsmSld` assembly rows emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Container attributes and coverage censuses transfer; materials and display attributes remain open.
+- **Product structure and metadata (Partial):** Model-name headers emit a root product definition (`Assembly` for `ASSEMBLY`, `Part` for parts, unset for `DRAWING`); `NeuAsmSld` assembly rows and legacy component features emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Drawing `Dwg_Models`, `Dwg_Objects`, `Dwg_Drawing`, and `DwgData` sections emit `DrawingSet`, `Sheet`, and `Template` records with millimetre sheet sizes and report external model references and untransferred views. Container attributes and coverage censuses transfer; materials and display attributes remain open.
 - **Write:** None.
 
 See [`formats/creo_prt.md`](formats/creo_prt.md), [`formats/creo_prt-coverage.md`](formats/creo_prt-coverage.md), and [`formats/creo_prt-open-items.md`](formats/creo_prt-open-items.md).
@@ -822,6 +829,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
     - Bodies without regions that reference tessellations write one region, one shell, and one loopless face per tessellation on a `MESH` record (positions, triangles, per-vertex normals), preserving occurrences; the body is written as solid if all meshes are closed triangle sets and sheet otherwise.
     - Opaque surfaces (or cacheless constructions referencing opaque carriers) drop the owning face, its loops/coedges, and unshared edges/vertices; losing a face converts a solid body to a sheet, and losing all faces omits the body.
     - Models with no bodies write only part records; models with no bodies and no occurrences write a terminator-only sequence that reads back empty.
+    - A solid body omits its void regions when a shell has wireframe members, or when one of several regions has more than one shell. Wire and general bodies omit them. The chains and owners of a body omit wireframe edges, free vertices, polylines, and meshes. Only the dependence of a trimmed curve on its basis curve and of a surface curve on its surface has a `GEOMETRIC_OWNER`.
   - **Refusals:** Models with bodies lacking B-rep topology or mesh bodies, and models with a carrier family lacking a transmit writer, are refused.
 - **Writer loss codes:**
 
@@ -884,11 +892,11 @@ See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.
 
 ## Vectorworks `.vwx`
 
-**Container and kernel:** Binary document opening with a 148-byte big-endian outer header carrying the `VectorWorks\0` marker, followed by a length-prefixed document header record and an uncompressed or Snappy-framed body stream of 64-bit length-prefixed records containing embedded Parasolid neutral-binary transmit streams.
+**Container and kernel:** Binary document opening with a 148-byte big-endian outer header carrying the `VectorWorks\0` marker, followed by a length-prefixed document header record and an uncompressed or Snappy-framed body stream of 32-bit or 64-bit length-prefixed records containing embedded Parasolid neutral-binary transmit streams.
 
 <!-- generated: dialects vwx -->
 
-**Ladder: L0.**
+**Ladder: L2.**
 
 | Dialect        | Read     | Write |
 | -------------- | -------- | ----- |
@@ -897,12 +905,24 @@ See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.
 
 <!-- /generated: dialects vwx -->
 
-Content detection, outer header parsing, document-header framing, Snappy block framing and bounded decompression, 64-bit record stream walking, and embedded Parasolid transmit stream inventory establish L0. Geometry transfer from embedded Parasolid streams and scene object decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+Content detection, outer header parsing, document-header framing, Snappy block framing and bounded decompression, record stream walking, document settings and tables, placed points, analytic curves and surfaces, NURBS, meshes, embedded Parasolid section-19 decoding, and profile-built B-rep reconstruction with millimeter units and model-space placement establish **L2** for format versions `195`, `199`, `203`, and `210` through `232` (backed by [`docs/evaluations.toml`](evaluations.toml)). Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so `vwx:document` remains `detected`.
+
+| Format versions | Level | What blocks the next level |
+| --- | :---: | --- |
+| `146`, `153`, `162`, `176` | L0 | Legacy payload offsets (`VW-09`) and asset/reference enumeration without `vwx:layout.unsupported` block L1. |
+| `182`, `186` | L0 | All evaluated files pass validation, but legacy 3D and structure offsets remain unverified (emitting `vwx:layout.unsupported`) and block L1/L2. |
+| `200`–`202` | L0 | No evaluated files; emits `vwx:layout.unsupported`. |
+| `195`, `199`, `203`, `210`–`232` | L2 | Committed binary fixture gating and unverified legacy bands block L3. Pitched sweeps, non-polygonal/non-planar multiple extrudes, uncached CSG solids (`VW-15`), non-round primitives (`VW-17`), CSG opcodes `0x09`/`0x10`/`0x11` (`VW-07`), multiple-extrude non-identity frames (`VW-14`), elevated symbol-instance height (`VW-03`), and `vwx:step.unverified` block L4/L5. Missing sketch constraints, dimensions, and parameters block L6. |
 
 ### Read profile
 
-- **Container and outer header:** Detects the 148-byte big-endian outer header (`0x94` bytes, `0x00 0x20` tag, version banner, and `VectorWorks\0` marker at `0x3a`), validates document-header and declared file lengths (reporting mismatches as `vwx:container.noncanonical`), parses format version, optional build string, and body compression flag (`0` uncompressed, `1` Snappy-framed blocks), omits the license/serial slice (`0x20..0x2e`), and counts Snappy block frames during `inspect` without decompressing payloads.
-- **Body stream:** Expands Snappy-framed blocks under `DecodeContext` expansion bounds and `WorkBudget`, walks the 64-bit little-endian length-prefixed record stream, inventories embedded Parasolid transmit streams, distinct `SCH_*` schema tokens, and embedded PNG signatures into `SourceMeta` attributes, and reports unreadable streams (`vwx:body.unreadable`), work caps (`vwx:body.scan-capped`), pending Parasolid body decoding (`vwx:body.decode-pending`), and pending scene record decoding (`vwx:scene.decode-pending`).
+- **Container and outer header:** Detects 148-byte (`0x94`) and legacy 84-byte (`0x54`) big-endian outer headers (`0x00 0x20` tag, version banner, and `VectorWorks\0` marker at `0x3a`), validates document-header and declared file lengths (reporting mismatches as `vwx:container.noncanonical`), parses format version, body endianness flags (`0x0100` little-endian), optional build string, and body compression flag (`0` uncompressed, `1` Snappy-framed blocks), omits the license/serial slice (`0x20..0x2e`), counts Snappy block frames during `inspect` without decompressing payloads, and reports unverified layouts (`0x54` headers, non-little-endian body flags, unverified format versions or document-header lengths) as `vwx:layout.unsupported`.
+- **Document header, record tree, and tables:** Parses version-shifted UTF-16LE (`0x9c0`, `0x9d4`, `0x9dc`, `0x9e0`) and legacy Pascal-string (`0x858`, `0x874`, `0x880`, `0x8a8`) document headers for primary and secondary units, angle unit, printable page settings, and user origin (UTF-16LE layouts), emitting Z-up axis and root `ProductDefinition` display units. Expands Snappy-framed blocks under `DecodeContext` expansion bounds and `WorkBudget`, builds a zero-copy depth-first record tree (40-byte `u32`-framed headers for `146`–`176`, 56-byte headers for `182`–`186`, 72-byte headers for `195`–`199`, 80-byte headers for `200`–`232`), preserves prefix records on truncation (`vwx:record.truncated`), flags parent-address anomalies (`vwx:record.tree-anomaly`), parses reference tables (type `33`), name lists (type `55`: fixed Str63, split-array, and interleaved layouts), classes (type `94`), layers (type `31`), `TDMD` user-data records (type `76`), and document `TDMD:DCDN` colour palettes.
+- **Structure, appearances, and records:** For format versions `195`, `199`, `203`, and `210` through `232` (reporting `146`–`186` as `vwx:layout.unsupported`), emits design layers and classes as `PresentationLayer` records with `CSED` descriptions, order, scale, elevation, and visibility (reporting greyed visibility reductions as `vwx:visibility.greyed-reduced`), maps symbol definitions (type `16`), folders (type `92`), instances (type `15`, transposed row-vector matrix with axis scale and mirroring), groups (type `11`, omitting `gchw`/`ggcw`/`cotq` helpers), plug-in objects (type `86`, named from the last child type `48` format), walls (type `68`), slabs and roof faces (type `71`), and roofs (type `83`) into `ProductDefinition` and `Occurrence` records with cycle and missing-definition guards (`vwx:product.cycle`, `vwx:symbol.definition-missing`). Applies `TDMD:rwtt` part-`3` assignments, class texture references, plain/transparency/image-colour textures (type `97`, embedding PNG/JPEG assets from type `119`), object fill/pen colours with by-class flags and opacity (`vwx:texture.filter-color-scaled` for wide filter channels), typed record attributes from formats (type `47`, `u16` field count) and records (type `48`, including IFC parameter pairs and `Title Block Project Data`; `vwx:record.fields-incomplete` when records do not tile), georeference WKT (`feRG`), and level types/templates (`PTLL`/`TLTS`).
+- **3D solids, meshes, and wires:** For format versions `195` through `232`, decodes embedded Parasolid section-19 streams through the shared `cadmpeg-parasolid` driver with `10x` transmit-to-mm scaling and per-type placement transforms (extrudes, sweeps, CSG solids, plug-in objects, primitives, walls, slabs, NURBS surfaces, layers), reconstructs exact B-rep solids and sheets from 2D profiles and parameters when section `19` is absent (extrudes, zero-pitch sweeps, and proven planar polygonal multiple extrudes using `Plane`, `Cylinder`, `Cone`, `Sphere`, `Torus`, and extruded/revolved `NurbsSurface` faces), native type `95`/`85` primitives and fallback meshes (exact spheres, hemispheres, and right circular cones), type `40`/`41` meshes, type `113` NURBS surfaces with type `111` trim curves, standalone type `111` NURBS curves, type `25` 3D polygons, and type `9` 3D loci. Skips helper groups (`gchw`, `ggcw`, `cotq`, `porc`, `onna`, `mnna`, `hcac`), viewports, CSG operand children, and duplicate sibling faces under plug-in objects with direct section-19 caches. Emits symbol-definition bodies once without copying per instance. Reports unreadable or partial records (`vwx:solid.body-unreadable`, `vwx:solid.body-partial`), remaining missing section-19 caches (`vwx:solid.cache-missing` for pitched sweeps, axis-crossing or degenerate profiles, unproven multiple extrudes, and CSG solids without section `19`), and unverified legacy 3D record offsets for format versions `146`–`186` (`vwx:layout.unsupported`).
+- **2D shapes and modelling steps:** Decodes standalone design-layer and symbol-definition 2D shapes (line, rectangle, oval, polygon, arc, rounded rectangle, 2D locus, and polyline with corner, Bezier, cubic B-spline control-point, fillet-arc, and point-on-arc vertices plus child polyline holes) into exact `BodyKind::Wire` bodies (`vwx:shape.hidden-sides`, `vwx:shape.damaged`, `vwx:shape.unverified`) for format versions `182` through `232`, reporting `vwx:step.unverified` for earlier versions. Decodes modelling steps (extrude, multiple extrude, sweep, CSG solid, roof, roof face, slab, and tapered extrude) in tree order into CADIR design features with planar sketches inside the document timeline container and one `DesignScope` per non-empty symbol definition for format versions `195` through `232` (`vwx:step.unverified`, `vwx:step.missing-body`, `vwx:step.partial`, `vwx:step.native`, `vwx:step.damaged`), and inventories associative link records (`vwx:constraint.unread`).
+- **Document preview, sheets, viewports, annotations, and resources:** Embeds document preview images (`TDMD:dprv`) as `vwx:document:asset#preview` (`vwx:preview.unavailable` when absent or unreadable), projects sheet layers (type `31`, `layer_type == 2`) to `DrawingDefinition::Sheet` (omitting printer paper dimensions) and viewports (type `122`) to `DrawingDefinition::View` with scale, transposed view axes, caption, render settings, tail visibility lists, and child group tags (`onna`, `mnna`, `porc`, `hcac`, `hcsc`, decoding supported 2D shapes in `porc`, `hcac`, and `hcsc` into `Drawing::curves` for format versions `195` through `232` and reporting `vwx:viewport.curves-pending` when records cannot be converted). Reads font tables (type `74`, 0-based index), text (type `10`, reporting `vwx:text.unavailable` for missing character bytes and `vwx:text.style-partial` for multi-run or approximate vertical anchors), dimensions (type `63`, kinds `0`/`1`/`3`/`4`/`5`, `vwx:dimension.partial`), and `Callout` plug-in objects (type `86` with `47`/`48`, `vwx:callout.partial`). Retains saved views (`49`+`43`), style resources (`66`, `96`, `120`, `108`, `109`), and worksheets (`18`, `56`, `60`) as compact native records (`vwx:saved-views.native`, `vwx:styles.native`, `vwx:worksheets.native`), embeds placed bitmaps (type `14`) and shader/named image resources (type `119`), skips anonymous thumbnails (`vwx:thumbnails.skipped`), reports retention-budget image drops (`vwx:image.budget-exceeded`), and isolates damaged records (`vwx:record.damaged`).
+- **Body inventory and pending transfers:** Inventories embedded Parasolid transmit streams, distinct `SCH_*` schema tokens, and embedded PNG signatures into `SourceMeta` attributes, and reports unreadable streams (`vwx:body.unreadable`), work caps (`vwx:body.scan-capped`), pending Parasolid body decoding (`vwx:body.decode-pending`, for undecoded non-skipped `type 114` Parasolid streams), and pending scene record decoding (`vwx:scene.decode-pending`).
 - **Write:** None.
 
 See [`formats/vwx.md`](formats/vwx.md) and [`formats/vwx-open-items.md`](formats/vwx-open-items.md).
@@ -953,6 +973,200 @@ Content detection, container inspection, header/metadata extraction, and PNG pre
 - **Write:** None.
 
 See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats/skp-open-items.md).
+
+## PRC and 3D PDF `.prc` and `.pdf`
+
+**Container and kernel:** Standalone ISO 14739-1 Product Representation Compact (`.prc`) binary streams and 3D PDF (`.pdf`) documents embedding raw or `FlateDecode`-compressed PRC streams (via `/Subtype /PRC` 3D stream objects or embedded-file payloads).
+
+<!-- generated: dialects prc -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `prc:stream`  | detected | none  |
+| `prc:pdf-3d`  | detected | none  |
+| `prc:unknown` | refused  | none  |
+
+<!-- /generated: dialects prc -->
+
+Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` bitstream metadata reading establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. Full `FileStructureGlobals` table parsing, schema skipping, and section-level validation block L1; exact B-rep geometry, display tessellation, and product occurrence tree decoding remain pending.
+
+### Read profile
+
+- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents carrying embedded PRC payloads; parses global `FileHeader` versions, UUIDs, `FileStructureInformation` offset tables, uncompressed auxiliary file blocks, and `FileStructureHeader` records; inflates `ModelFileData` under bounded `DecodeContext` expansion to read internal version and model name metadata; reports unreadable streams, unsupported PDF filters, capped scans, and pending geometry, tessellation, and product-tree sections through typed `prc:*` loss codes.
+- **Geometry, tessellation, and product structure (None):** Exact B-rep (`FileStructureGeometry` / `FileStructureExtraGeometry`), display meshes (`FileStructureTessellation`), and occurrence hierarchies (`FileStructureTree`) report pending losses (`prc:geometry.decode-pending`, `prc:tessellation.decode-pending`, `prc:tree.decode-pending`).
+- **Write:** None.
+
+See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats/prc-open-items.md).
+
+## Autodesk Revit `.rvt` and `.rfa`
+
+**Container and kernel:** Microsoft Compound File Binary (CFB v4, 4096-byte sectors) container holding `BasicFileInfo`, `RevitPreview4.0`, `TransmissionData`, `Contents`, `ProjectInformation` (`.rvt`) or `PartAtom` (`.rfa`), and `Global`, `Formats`, and `Partitions` storages.
+
+**Primary envelope:** CFB containers carrying `BasicFileInfo` alongside Revit root streams (`RevitPreview4.0`, `TransmissionData`, `ProjectInformation`, `PartAtom`, `Global/Latest`, `Global/ElemTable`, `Global/History`, or `Formats/Latest`), classified as `rvt:project` (`.rvt`) or `rvt:family` (`.rfa`).
+
+<!-- generated: dialects rvt -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `rvt:project` | detected | none  |
+| `rvt:family`  | detected | none  |
+| `rvt:unknown` | refused  | none  |
+
+<!-- /generated: dialects rvt -->
+
+**Domain status:**
+
+- **Container & detection (Inspect):** Detects Revit CFB containers without colliding with other CFB CAD codecs, classifies `rvt:project` and `rvt:family`, lists compound storages and streams with semantic roles, and reports recovered CFB deviations (`rvt:container.noncanonical`).
+- **Metadata & preview (Partial):** Extracts bounded document metadata from `BasicFileInfo`, `ProjectInformation` / `PartAtom`, and `TransmissionData` into `SourceMeta` attributes and dialect declared entries, and extracts the embedded PNG preview image from `RevitPreview4.0` as an `image/png` asset.
+- **Model, geometry & references (None):** Reports pending losses for `Global/*`, `Formats/*`, and `Contents` streams (`rvt:global.decode-pending`), `Partitions/*` streams (`rvt:partitions.decode-pending`), and external links declared in `TransmissionData` (`rvt:references.decode-pending`).
+- **Write:** None.
+
+See [`formats/rvt.md`](formats/rvt.md) and [`formats/rvt-open-items.md`](formats/rvt-open-items.md).
+
+## Siemens JT `.jt`
+
+**Container and kernel:** ISO 14306 binary segment container with an 80-byte ASCII version banner (`Version <major>.<minor>`), 105-byte (JT 8/9) or 109-byte (JT 10) file header, 28-byte or 32-byte table of contents (before or after segments), ZLIB or LZMA compressed segment envelopes, Logical Scene Graph (LSG) element sequences and property tables, and late-loaded shape-LOD segments (plus optional type-17 XT B-Rep Parasolid segments).
+
+<!-- generated: dialects jt -->
+
+**Ladder: L1.**
+
+| Dialect      | Read     | Write |
+| ------------ | -------- | ----- |
+| `jt:v8`      | detected | none  |
+| `jt:v9`      | detected | none  |
+| `jt:v10`     | detected | none  |
+| `jt:unknown` | refused  | none  |
+
+<!-- /generated: dialects jt -->
+
+Content detection, container inspection, bounded ZLIB and LZMA segment decompression, LSG scene-graph traversal, transforms, materials, external partition links (`Storage::External`), Range-LOD finest-branch selection, and JT 9 topologically compressed `Int32CDP2` tri-strip mesh decoding through the shared `cadmpeg-jt` crate establish L1. Embedded XT B-Rep (type-17 Parasolid) decoding, JT 8 and JT 10 tri-strip shape-LOD decoders, and semantic PMI segments block L2 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml). Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so the admitted dialect rows remain `detected`.
+
+### Read profile
+
+- **Container and TOC:** Detects JT 8, JT 9, and JT 10 files (little-endian and big-endian), validates header/TOC spans without overlap, deduplicates repeated TOC entries (`jt:container.duplicate-toc-entry`), checks 24-byte segment headers against TOC metadata (`jt:container.segment-header-mismatch`), and lists all segments and compression envelopes during `inspect` without decompressing payloads.
+- **Logical Scene Graph (Partial):** Decompresses type-1 LSG segments under `DecodeContext` expansion bounds, parses JT 8 (pre-versioned), JT 9 (`u16`-versioned), and JT 10 (`u8`-versioned) nodes, attributes, and string/late-loaded property tables, resolves measurement units (`JT_PROP_MEASUREMENT_UNITS` / `JT_PROP_UNITS`, assuming metres with `jt:document.units-assumed`), projects non-root external partitions as `Storage::External` occurrences (`jt:scene.external-partition-unresolved`), selects the finest child of Range-LOD/LOD nodes (`jt:scene.coarser-lod-omitted`), applies orthogonal geometric transforms and diffuse material colors (with compact-RGB JT 8 flags), and enforces cycle and visit-count bounds (`jt:scene.graph-cycle`, `jt:scene.walk-bounded`).
+- **Geometry (Partial):** Decodes JT 9 type-7 topologically compressed `Int32CDP2` tri-strip shape LODs via `cadmpeg-jt` into `Tessellation` meshes with positions, triangles, normals, vertex colors, provenance annotations, and `jt:geometry.tessellation-only`. Reports undecoded XT B-Rep (`jt:container.xt-brep-undecoded`), undecoded metadata/PMI segments (`jt:container.segment-undecoded`), undecoded shape LODs (`jt:geometry.shape-lod-undecoded`), arithmetic packet bounds (`jt:geometry.arithmetic-lane-bounded`), and big-endian inner-body deferral (`jt:source.big-endian-partial`).
+- **Write:** None.
+
+See [`formats/jt.md`](formats/jt.md) and [`formats/jt-open-items.md`](formats/jt-open-items.md).
+
+## AutoCAD `.dwg`
+
+**Container and kernel:** Binary drawing database opening with a 6-byte ASCII version signature (`AC1012` through `AC1032`) spanning three container generations: R13–R15 flat section-locator tables, R2004/R2010/R2013/R2018 `AcFssFcAJMB` paged containers with LZ77 system pages and XOR-masked data pages, and R2007 Reed-Solomon paged containers. Solid bodies reside in `3DSOLID` entities and, from R2013 (`AC1027`) onward, in `AcDb:AcDsPrototype_1b`.
+
+<!-- generated: dialects dwg -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `dwg:ac1012`  | detected | none  |
+| `dwg:ac1014`  | detected | none  |
+| `dwg:ac1015`  | detected | none  |
+| `dwg:ac1018`  | detected | none  |
+| `dwg:ac1021`  | detected | none  |
+| `dwg:ac1024`  | detected | none  |
+| `dwg:ac1027`  | detected | none  |
+| `dwg:ac1032`  | detected | none  |
+| `dwg:unknown` | refused  | none  |
+
+<!-- /generated: dialects dwg -->
+
+Content detection across R13 through R2018+ (`AC1012` through `AC1032`), header CRC-16 and CRC-32 validation, section-locator and paged section-directory decoding (both R2004 LZ77 and R2007 Reed-Solomon/LZ77), preview and summary/application metadata extraction, and explicit pending losses establish L0. Bit-level `AcDb:Header`, `AcDb:Handles`, `AcDb:AcDbObjects`, and embedded ACIS/ASM body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects structurally valid R13–R15 (`AC1012`, `AC1014`, `AC1015`), R2004/R2010/R2013/R2018 (`AC1018`, `AC1024`, `AC1027`, `AC1032`), and R2007 (`AC1021`) headers, rejecting arbitrary text prefixes and pre-R13 files. Validates R13–R15 CRC-16 and 16-byte ending sentinel, decrypts the `0x6C`-byte R2004+ `AcFssFcAJMB\0` header and validates its IEEE CRC-32, and deinterleaves and decompresses the R2007 Reed-Solomon(255,239) file header, reporting header/checksum/length mismatches as `dwg/container.noncanonical`.
+- **Section directory and metadata:** Decodes R13–R15 section locators, R2004+ LZ77 system page and section maps with Adler checksum verification, and R2007 Reed-Solomon system page and UTF-16LE section maps under `DecodeContext` expansion ceilings and `WorkBudget`. Extracts `AcDb:Preview` (DIB/BMP, WMF, and PNG), `AcDb:SummaryInfo` (single-byte in R2004, UTF-16LE in R2007+), and `AcDb:AppInfo` into `SourceMeta` attributes, and reports encrypted sections (`dwg/section.encrypted`), unreadable directories (`dwg/section-directory.unreadable`), unreadable metadata (`dwg/metadata.unreadable`), work caps (`dwg/body.scan-capped`), pending database objects (`dwg/objects.decode-pending`), and pending `AcDb:AcDsPrototype_1b` ACIS storage (`dwg/acis-storage.decode-pending`).
+- **Write:** None.
+
+See [`formats/dwg.md`](formats/dwg.md) and [`formats/dwg-open-items.md`](formats/dwg-open-items.md).
+
+## ZW3D `.z3`, `.z3prt`, and `.z3asm`
+
+**Container and kernel:** Custom binary container for ZWSOFT ZW3D Overdrive kernel models (`.z3` multi-object projects, `.z3prt` single-object parts, `.z3asm` single-object assemblies) and legacy VX CAD/CAM models (`.vx` and older `.z3`). Files open with a 768-byte asterisk-padded ASCII preamble (`Z3` or `VX`) or a `Z3******` variant prefix.
+
+<!-- generated: dialects zw3d -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `zw3d:z3`         | detected | none  |
+| `zw3d:z3-variant` | detected | none  |
+| `zw3d:vx-legacy`  | detected | none  |
+| `zw3d:unknown`    | refused  | none  |
+
+<!-- /generated: dialects zw3d -->
+
+Content detection for 768-byte `Z3` and legacy `VX` preambles as well as `Z3******` variant headers, ASCII preamble field extraction, bounded section-marker and embedded PNG/BMP preview scanning, and explicit pending losses establish L0. Preamble field semantics, multi-object directory framing, ZW3D-specific preview headers, and Overdrive body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Preamble and detection:** Detects 768-byte `Z3` and legacy `VX` asterisk-padded ASCII preambles (`0x000..0x300`) plus `Z3******` variant headers confirmed by a known marker or asterisk-padded line delimiter, rejecting Infocom Z-Code V3, `VXDS`, and plain text prefixes. Flags truncated or altered 768-byte `Z3` padding/delimiters as `zw3d/container.noncanonical`.
+- **Markers, previews, and pending losses:** Extracts trimmed printable ASCII slices from preamble lines 2–4, counts known internal markers (`CGAT`, `DMAT`, `PMIDMAT`, `WINDOWSNT`, `ZWSOFT`), catalogs well-formed embedded PNG (`IHDR`–`IEND`) and BMP preview images under `WorkBudget`, and reports `zw3d/directory.decode-pending`, `zw3d/metadata.decode-pending`, `zw3d/preview.decode-pending` (when no embedded preview is found), `zw3d/body.scan-capped`, and `zw3d/body.decode-pending`.
+- **Write:** None.
+
+See [`formats/zw3d.md`](formats/zw3d.md) and [`formats/zw3d-open-items.md`](formats/zw3d-open-items.md).
+## Bentley MicroStation `.dgn`
+
+**Container and kernel:** Two binary container families: V7 (Intergraph Standard File Format, a flat little-endian element stream opening with a Type 9 Terminal Control Block) and V8 (Microsoft Compound File Binary storing zlib-compressed file headers, manifests, model headers, and chunked element streams alongside optional OLE property sets).
+
+<!-- generated: dialects dgn -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `dgn:v7`      | detected | none  |
+| `dgn:v8`      | detected | none  |
+| `dgn:unknown` | refused  | none  |
+
+<!-- /generated: dialects dgn -->
+
+Content detection across V7 and V8, V7 TCB parsing and bounded element-stream scanning, V8 CFB inspection, bounded header and model-header decompression, OLE summary/thumbnail extraction, and explicit pending losses establish L0. V7 graphic element geometry decoding and V8 chunked element (`Dgn^G`, `Dgn^C`, `Dgn^Nm`) decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **V7 (ISFF):** Detects Type 9 TCB headers with non-deleted, non-complex flags and validates trailing element framing. Extracts 2D/3D dimension flag, middle-endian working units (`sub_per_master`, `uor_per_sub`), ASCII unit labels, and VAX D-float global origin coordinates; scans element framing under a bounded work budget, reports missing EOF sentinels or truncated tails as `dgn/container.noncanonical`, reports caps as `dgn/body.scan-capped`, and reports pending graphic elements as `dgn/elements.decode-pending`.
+- **V8 (OLE2/CFB):** Detects DGN V8 compound directories via `Dgn~H`/`Dgn^H` or `Dgn~Mf` paired with DGN companion entries without colliding with other CFB CAD codecs. Inflates `Dgn~H`, `Dgn~Mf`, and `Dgn-Md/#<hex>/Dgn~Mh` under `DecodeContext` expansion bounds to extract model names, descriptions, and unit labels; reads `\x05SummaryInformation` and `\x05DocumentSummaryInformation` via the shared OLE property-set reader, converts `CF_DIB` thumbnails to embedded `image/bmp` assets, and reports `dgn/container.noncanonical`, `dgn/metadata.unreadable`, `dgn/preview.unreadable`, `dgn/elements.decode-pending`, and `dgn/models.decode-pending`.
+- **Write:** None.
+
+See [`formats/dgn.md`](formats/dgn.md) and [`formats/dgn-open-items.md`](formats/dgn-open-items.md).
+
+## Plasticity `.plasticity`
+
+**Container and kernel:** Chunked little-endian binary container opening with the 10-byte ASCII signature `plasticity`, a `u32` LE container version, and a `u32` LE declared file length, followed by unpadded `(length, tag, payload)` chunks (`JSON`, `BIN\0`, and optional `THMB` PNG preview). Body items reference Parasolid neutral-binary transmit streams (`PS\0\0\0`, `SCH_*_13006`) inside the `BIN\0` chunk.
+
+<!-- generated: dialects plasticity -->
+
+**Ladder: L0.**
+
+| Dialect                      | Read                   | Write |
+| ---------------------------- | ---------------------- | ----- |
+| `plasticity:v1-manifest-2`   | detected               | none  |
+| `plasticity:v1-manifest-2.1` | detected               | none  |
+| `plasticity:v1-manifest-2.5` | detected               | none  |
+| `plasticity:v1-manifest-2.8` | detected               | none  |
+| `plasticity:unknown`         | unclassified-recovered | none  |
+
+<!-- /generated: dialects plasticity -->
+
+Content detection, chunked container framing, JSON manifest metadata, scene hierarchy and unit decoding, PBR material bindings, PNG thumbnail inspection, and embedded Parasolid transmit decoding through `cadmpeg-parasolid` establish L0. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and manifest:** Detects the 18-byte `plasticity` header and validates declared length and sequential unpadded `JSON`, `BIN\0`, and optional `THMB` chunks. Reports length mismatches, duplicate chunks, trailing bytes, and non-PNG thumbnails as `plasticity/container.noncanonical`, unrecognized chunk tags as `plasticity/container.unknown-chunk`, and missing or unreadable manifests as `plasticity/manifest.unreadable`.
+- **Metadata, hierarchy, and materials:** Reads `asset`, `document`, `meta`, `units`, `grid`, and `snapping` into `SourceMeta` and root `UnitSystem`. Maps `groups` and `nodes` into `PresentationLayer` records with cycle checks, applies node names and visibility flags to decoded bodies, binds `materials[].pbrMetallicRoughness.baseColorFactor` into `Appearance` entries with `plasticity/material.color-assumed`, and reports unmapped manifest arrays as `plasticity/extras.not-transferred`.
+- **Geometry:** Decodes each `items[].bufferView` Parasolid neutral-binary transmit stream through `cadmpeg-parasolid` (`xt::driver::decode` and boundary completion), reporting missing, out-of-bounds, non-Parasolid, or failed items as `plasticity/body.unreadable` and partial or given-up decodes as `plasticity/body.partial`.
+- **Write:** None.
+
+See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
 
 ## Maintaining these profiles
 
