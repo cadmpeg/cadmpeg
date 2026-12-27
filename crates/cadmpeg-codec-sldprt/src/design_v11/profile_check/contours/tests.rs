@@ -9,7 +9,7 @@ use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{PositiveLength, UnitVector2};
 use cadmpeg_test_support::design::line;
 
-use super::{chosen_regions, NamedRegion, RegionCurve};
+use super::{chosen_curves, chosen_regions, NamedRegion, RegionCurve};
 use crate::carchive::reader::ContourBox;
 
 fn id(key: &str) -> SketchEntityId {
@@ -246,4 +246,34 @@ fn a_box_names_a_region_with_an_ellipse_or_a_spline() {
     let outline = || by_box([0.015, 0.01, 0.025], [0.05, 0.03]);
     assert!(taken(&bent(None), &[outline(), under()]).is_some());
     assert_eq!(taken(&bent(Some(2.0)), &[outline(), under()]), None);
+}
+
+/// A sheet or a thin wall takes the curves of its chains, then those around its contours.
+#[test]
+fn chains_and_contours_name_the_curves_of_a_wall() {
+    let curves = divided();
+    let curves = curves.iter().map(|(id, curve)| (id, curve)).collect();
+    let sketch = SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap();
+    let hole = || by_curves(vec![curve("hole", ["hole", "hole"])]);
+    let taken = |named: &[NamedRegion], chains: &[&[&str]]| {
+        let chains = chains
+            .iter()
+            .map(|chain| chain.iter().copied().map(id).collect());
+        let chosen = chosen_curves(&sketch, named, &chains.collect::<Vec<_>>(), &curves)?;
+        Some((chosen.curves, chosen.whole))
+    };
+    let named = |names: &[&str]| names.iter().copied().map(id).collect::<Vec<_>>();
+    assert_eq!(
+        taken(&[], &[&["low", "right"]]),
+        Some((named(&["low", "right"]), false))
+    );
+    assert_eq!(
+        taken(&[hole()], &[&["cut"], &["cut"]]),
+        Some((named(&["cut", "hole"]), false))
+    );
+    let (all, whole) = taken(&[hole()], &[&["low", "right", "high", "left", "cut"]]).unwrap();
+    assert_eq!((all.len(), whole), (6, true));
+    // The left region takes pieces of two lines.
+    assert_eq!(taken(&[by_curves(left_curves())], &[]), None);
+    assert_eq!(taken(&[], &[]), None);
 }

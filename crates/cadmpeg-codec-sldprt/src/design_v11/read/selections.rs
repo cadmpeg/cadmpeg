@@ -261,27 +261,11 @@ impl Read<'_> {
         base: &records::Feature,
     ) -> Option<(&WalkedSelection, Vec<(u32, &str)>)> {
         let exact = self.objects.witnessed.exact_profiles;
-        let own = |marker: &&records::SketchInputEntity| {
-            marker.feature_ref.as_deref() == Some(base.id.as_str())
-        };
         let selection = |lane: &FeatureInputLane| exact.selection(&lane.id, &record.name);
-        let holds =
-            |lane: &FeatureInputLane| lane.sketch_entities.iter().any(|marker| own(&marker));
         let lane = self
-            .lane(|lane| holds(lane) && selection(lane).is_some())
+            .lane(|lane| holds_sketch(lane, &base.id) && selection(lane).is_some())
             .or_else(|| self.lane(|lane| selection(lane).is_some()))?;
-        let curves = lane
-            .sketch_entities
-            .iter()
-            .filter(own)
-            .filter_map(|marker| {
-                let identifier = crate::resolved_features::sketch_lists::chain_identifier(
-                    &lane.native_payload,
-                    marker.offset(),
-                )?;
-                Some((identifier, marker.id()))
-            });
-        Some((selection(lane)?, curves.collect()))
+        Some((selection(lane)?, owned_curves(lane, self.lanes, &base.id)))
     }
 
     /// The guide curves of the loft `record`, each where it is one contour of a
@@ -1154,10 +1138,64 @@ fn chain_curves<'l>(
         .collect()
 }
 
+/// Whether the sketch feature `owner` owns a marker of `lane`.
+fn holds_sketch(lane: &FeatureInputLane, owner: &str) -> bool {
+    let mut markers = lane.sketch_entities.iter();
+    markers.any(|marker| marker.feature_ref.as_deref() == Some(owner))
+}
+
+/// The chain identifier and the record of each curve of the sketch feature `owner`. Where the
+/// stream of `lane` names a sketch object that another one of `lanes` holds, the curves stand
+/// there.
+fn owned_curves<'a>(
+    lane: &'a FeatureInputLane,
+    lanes: &'a [FeatureInputLane],
+    owner: &str,
+) -> Vec<(u32, &'a str)> {
+    let lanes = if holds_sketch(lane, owner) {
+        std::slice::from_ref(lane)
+    } else {
+        lanes
+    };
+    let curves = lanes.iter().flat_map(|lane| {
+        let owned = lane.sketch_entities.iter();
+        let owned = owned.filter(|marker| marker.feature_ref.as_deref() == Some(owner));
+        owned.filter_map(|marker| {
+            let payload = &lane.native_payload;
+            let offset = marker.offset();
+            let identifier =
+                crate::resolved_features::sketch_lists::chain_identifier(payload, offset)?;
+            Some((identifier, marker.id()))
+        })
+    });
+    curves.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cadmpeg_test_support::bytes::push_fields;
+
+    /// `docs/formats/sldprt.md`, "Sketch objects": a profile feature can name a sketch object that
+    /// stands in the `Config-N` stream.
+    #[test]
+    fn the_curves_of_a_sketch_in_another_stream_keep_their_identifiers() {
+        use crate::records::SketchInputKind;
+        use crate::test_support::records::feature_lane;
+        use crate::test_support::sketch_records::{framed_line_sketch, lane_marker};
+
+        let points = [[0.0, 0.0], [0.01, 0.0], [0.0, 0.01]];
+        let (mut payload, _, lines) = framed_line_sketch(&points, &[(0, 1, 4), (1, 2, 4)]);
+        let line = usize::try_from(lines[1]).unwrap();
+        payload[line - 8..line - 4].copy_from_slice(&24_u32.to_le_bytes());
+        let mut holder = feature_lane("config", payload);
+        let kind = SketchInputKind::LineOrCircle;
+        holder.sketch_entities = vec![lane_marker("line", "sketch", 0, lines[1], kind, None)];
+        let lanes = [feature_lane("resolved", Vec::new()), holder];
+        assert_eq!(owned_curves(&lanes[0], &lanes, "sketch"), [(24, "line")]);
+        assert_eq!(owned_curves(&lanes[1], &lanes, "sketch"), [(24, "line")]);
+        assert_eq!(owned_curves(&lanes[0], &lanes, "other"), []);
+    }
 
     #[test]
     fn a_sketch_plane_face_of_more_than_64_cells_is_marked() {

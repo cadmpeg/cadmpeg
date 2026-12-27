@@ -4265,7 +4265,10 @@ center of the bounding box of its outer boundary in the space of the model
 (three f64, metres) and the length of the diagonal of that box (f64, metres).
 
 A solid extrusion or revolution picks the regions that its contours and chains
-name, or the whole sketch where they are all that the sketch closes. Several
+name, or the whole sketch where they are all that the sketch closes. A sheet or a
+thin wall picks curves in place of regions: those of its chains in their order,
+then those around its contours, or the whole sketch where they are all its
+curves. A contour that takes a piece of a curve names no curve for it. Several
 features can reuse one sketch (a profile feature with a `<n>` suffix), each with
 its own parts. The decoder takes, for a contour, the region that the named
 curves close, all of them in its boundary. Where several regions have the same
@@ -4283,8 +4286,7 @@ region, or one whose curves the sketch holds or whose sketch has a region
 without a measure selects none, the feature picks
 what a feature without contours and chains picks: the whole sketch, or the regions
 of its stored profile where curves outside that profile divide them. The decoder
-charges `design.profile-contour-unmatched`. A sheet or a thin feature that
-states parts of its sketch takes the whole sketch with the same loss.
+charges `design.profile-contour-unmatched`.
 
 The caps of an extrusion carry the end-face roles (`moEndFaceSurfIdRep_c` 40 or
 `moEndFace3IntSurfIdRep_c` 81) with the extrusion's identifier and end `0` or `1`
