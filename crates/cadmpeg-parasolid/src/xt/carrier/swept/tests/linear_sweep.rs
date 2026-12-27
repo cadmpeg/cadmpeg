@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{linear_sweep_surface_parameters_with_index_and_budget, scale_is_section_radius};
+use super::super::{scale_is_section_radius, swept_surface_parameters_with_index_and_budget};
 use crate::test_support::inversion::invert_surface_point;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -98,7 +98,7 @@ fn invert(ir: &CadIr, surface: &SurfaceId, uv: Point2, seed: Option<Point2>) -> 
         uv,
         seed,
         FIT_TOLERANCE,
-        linear_sweep_surface_parameters_with_index_and_budget,
+        swept_surface_parameters_with_index_and_budget,
     )
 }
 
@@ -138,6 +138,23 @@ fn an_unseeded_point_on_an_offset_of_a_nurbs_sweep_inverts() {
 }
 
 #[test]
+fn a_directrix_sample_within_a_wide_tolerance_is_not_the_answer() {
+    let (ir, sweep, offset) = sweep_model(cubic());
+    let uv = Point2::new(0.35, 2.5);
+    for surface in [sweep, offset] {
+        let found = invert_surface_point(
+            &ir,
+            &surface,
+            uv,
+            None,
+            10.0,
+            swept_surface_parameters_with_index_and_budget,
+        );
+        assert_parameters(found.expect("the point inverts"), uv);
+    }
+}
+
+#[test]
 fn a_seed_selects_the_angular_turn_of_an_ellipse_sweep() {
     let (ir, _, offset) = sweep_model(ellipse());
     let uv = Point2::new(1.0, 0.4);
@@ -146,6 +163,77 @@ fn a_seed_selects_the_angular_turn_of_an_ellipse_sweep() {
     assert_parameters(
         invert(&ir, &offset, uv, Some(seed)).expect("the point inverts"),
         turned,
+    );
+}
+
+#[test]
+fn a_deep_stacked_offset_of_a_linear_sweep_inverts() {
+    let (mut ir, mut current, _) = sweep_model(ellipse());
+    for layer in 0..10 {
+        current = push_surface(
+            &mut ir,
+            &format!("stacked-offset-{layer}"),
+            ProceduralSurfaceDefinition::Offset(
+                OffsetSurfaceConstruction::neutral(
+                    current,
+                    cadmpeg_ir::scalar::FiniteReal::new(0.05).unwrap(),
+                )
+                .with_linear_support_extension(true),
+            ),
+        );
+    }
+    let uv = Point2::new(1.2, 0.5);
+    assert_parameters(
+        invert(&ir, &current, uv, None).expect("10-layer stacked offset sweep should invert"),
+        uv,
+    );
+}
+
+#[test]
+fn an_offset_sweep_past_its_center_of_curvature_is_rejected() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+
+    let circle = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("circle"),
+    );
+    let curve = CurveId::mint("test:nx:curve#circle-directrix").expect("identity grammar");
+    let mut ir = CadIr::empty();
+    ir.geometry.curves.push(Curve {
+        id: curve.clone(),
+        geometry: CurveGeometry::Solved(circle),
+        parameter_range: None,
+        source_object: None,
+    });
+    let sweep = push_surface(
+        &mut ir,
+        "circle-sweep",
+        ProceduralSurfaceDefinition::LinearSweep(
+            LinearSweepSurfaceConstruction::try_new(curve, Vector3::new(0.0, 0.0, 1.0))
+                .expect("direction"),
+        ),
+    );
+    let collapsed = push_surface(
+        &mut ir,
+        "collapsed-offset",
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+            sweep,
+            cadmpeg_ir::scalar::FiniteReal::new(-3.0).unwrap(),
+        )),
+    );
+    let uv = Point2::new(0.5, 1.0);
+    assert!(
+        invert(&ir, &collapsed, uv, Some(uv)).is_none(),
+        "inverted offset linear sweep past center of curvature must be rejected"
+    );
+    assert!(
+        invert(&ir, &collapsed, uv, None).is_none(),
+        "unseeded inverted offset linear sweep past center of curvature must be rejected"
     );
 }
 
