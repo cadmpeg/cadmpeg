@@ -247,9 +247,11 @@ fn construction_axis_two_planes_decodes_and_resolves_axis_snap_joints() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let report =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let report = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
 
     let axis_feature = result

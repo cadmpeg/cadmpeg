@@ -608,6 +608,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &nodes,
             &parameters,
             scoped_lanes,
+            &mut losses,
         )?;
         crate::resolved_features::profiles::finalize_unread_marker_entities(
             &mut read.sketch_entities,

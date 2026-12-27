@@ -5,11 +5,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::configurations::{Configuration, OwnFeature, OwnParameter, ParameterCell};
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Sense;
 use serde::Serialize;
@@ -24,6 +27,17 @@ pub(super) fn f3d_native(
         .map(|namespace| F3dNative::load_inner(ctx, namespace))
         .transpose()
         .map_err(Into::into)
+}
+
+/// The parameter range of an edge record on `curve`: a line's parameter is a
+/// length, every other curve's parameter has no unit.
+pub(super) fn native_edge_range(range: [f64; 2], curve: &CurveGeometry) -> [f64; 2] {
+    match curve {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+            range.map(|parameter| parameter / LEN_TO_MM)
+        }
+        _ => range,
+    }
 }
 
 /// What a configuration that states no override of a feature or a parameter
@@ -218,6 +232,63 @@ pub(super) fn native_bool(value: bool) -> u8 {
         0x0a
     } else {
         0x0b
+    }
+}
+
+/// The twelve stored doubles of a sketch line or arc (f3d.md §3.1): a line as
+/// start, extent, direction and normal, an arc as center, normal, reference
+/// direction, radius and angles.
+pub(super) fn sketch_curve_scalars(geometry: &SketchCurveGeometry) -> Option<[f64; 12]> {
+    match geometry {
+        SketchCurveGeometry::Line {
+            start,
+            end,
+            direction,
+            normal,
+        } => {
+            let (start, end) = (start.get(), end.get());
+            let (direction, normal) = (direction.as_raw(), normal.as_raw());
+            Some([
+                start.x / LEN_TO_MM,
+                start.y / LEN_TO_MM,
+                start.z / LEN_TO_MM,
+                (end.x - start.x) / LEN_TO_MM,
+                (end.y - start.y) / LEN_TO_MM,
+                (end.z - start.z) / LEN_TO_MM,
+                direction.x,
+                direction.y,
+                direction.z,
+                normal.x,
+                normal.y,
+                normal.z,
+            ])
+        }
+        SketchCurveGeometry::Arc {
+            center,
+            normal,
+            reference_direction,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            let (center, normal) = (center.as_raw(), normal.as_raw());
+            let reference = reference_direction.as_raw();
+            Some([
+                center.x / LEN_TO_MM,
+                center.y / LEN_TO_MM,
+                center.z / LEN_TO_MM,
+                normal.x,
+                normal.y,
+                normal.z,
+                reference.x,
+                reference.y,
+                reference.z,
+                radius.get() / LEN_TO_MM,
+                start_angle.get(),
+                end_angle.get(),
+            ])
+        }
+        _ => None,
     }
 }
 

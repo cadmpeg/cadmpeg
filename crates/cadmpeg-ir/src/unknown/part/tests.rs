@@ -101,8 +101,8 @@ fn a_failed_part_leaves_one_linked_stub_its_bytes_and_one_error_loss() {
     assert_eq!(
         stubs,
         [NativeUnknownRecord {
-            id: id.clone(),
             links: vec![identity("synthetic:native:body#7")],
+            ..NativeUnknownRecord::new(id.clone())
         }]
     );
     let retained = fidelity
@@ -141,8 +141,8 @@ fn a_committed_stub_is_linked_to_the_record_defined_after_it() {
     assert_eq!(
         ir.native_unknowns("synthetic").expect("stub"),
         [NativeUnknownRecord {
-            id: id.clone(),
             links: vec![member.clone()],
+            ..NativeUnknownRecord::new(id.clone())
         }]
     );
     let before = ir.clone();

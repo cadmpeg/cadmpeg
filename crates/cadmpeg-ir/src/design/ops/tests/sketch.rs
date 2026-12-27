@@ -2,7 +2,6 @@
 //! Sketches: every type in both spaces, written, read back strictly, and
 //! written again, and the stated wire forms.
 
-use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::num::NonZeroU32;
 
@@ -28,7 +27,6 @@ use crate::design::ops::sketch::{
     SketchSpace, SketchText, SolveState, Spatial, SpatialCurve, SpatialSketch, SplineHandle,
     TextAlign, TextContent, TextHorizontalBox, TextLayout, TextVerticalBox,
 };
-use crate::design::options::NativeOptions;
 use crate::design::selection::{BoundaryUse, Fragment};
 use crate::document::{CadIr, Design};
 use crate::geometry::analytic::LineCurve;
@@ -132,12 +130,9 @@ fn solves() -> Vec<SketchSolve> {
     vec![
         SketchSolve {
             state: Some(SolveState::Full),
-            status: EvaluationStatus::Current,
+            ..SketchSolve::new(EvaluationStatus::Current)
         },
-        SketchSolve {
-            state: None,
-            status: EvaluationStatus::Stale,
-        },
+        SketchSolve::new(EvaluationStatus::Stale),
     ]
 }
 
@@ -172,16 +167,17 @@ fn sketches() -> Vec<Sketch> {
             let named = key % 2 == 0;
             Sketch {
                 loops: if named { sketch_loops() } else { Vec::new() },
-                id: id("sketch", u32::try_from(key).unwrap()),
-                owner: id("feature", 1),
                 name: named.then(|| "Sketch1".to_owned()),
-                plane,
                 origin: named.then_some(crate::design::ops::sketch::SketchOrigin::DesignOriginFoot),
-                solve,
                 native_options: native_options(),
-                source_settings: NativeOptions::new(),
                 native_ref: named
                     .then(|| crate::ids::Identity::new("sldprt:history:sketch#3").unwrap()),
+                ..Sketch::new(
+                    id("sketch", u32::try_from(key).unwrap()),
+                    id("feature", 1),
+                    plane,
+                    solve,
+                )
             }
         })
         .collect()
@@ -190,23 +186,20 @@ fn sketches() -> Vec<Sketch> {
 fn spatial_sketches() -> Vec<SpatialSketch> {
     vec![
         SpatialSketch {
-            id: id("spatial-sketch", 1),
-            owner: id("feature", 2),
             name: Some("3DSketch1".to_owned()),
-            solve: solves().remove(0),
-            native_options: NativeOptions::new(),
             source_settings: native_options(),
             native_ref: Some(crate::ids::Identity::new("sldprt:history:sketch#4").unwrap()),
+            ..SpatialSketch::new(
+                id("spatial-sketch", 1),
+                id("feature", 2),
+                solves().remove(0),
+            )
         },
-        SpatialSketch {
-            id: id("spatial-sketch", 2),
-            owner: id("feature", 3),
-            name: None,
-            solve: solves().remove(1),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        },
+        SpatialSketch::new(
+            id("spatial-sketch", 2),
+            id("feature", 3),
+            solves().remove(1),
+        ),
     ]
 }
 
@@ -218,13 +211,10 @@ fn spatial_curves() -> Vec<SpatialCurve> {
     vec![
         SpatialCurve::Point(point3(1.0, 2.0, 3.0)),
         SpatialCurve::Bounded(BoundedCurve {
-            carrier: line_carrier(),
             range: IncreasingParameterInterval::new([0.0, 4.0]),
+            ..BoundedCurve::new(line_carrier())
         }),
-        SpatialCurve::Bounded(BoundedCurve {
-            carrier: line_carrier(),
-            range: None,
-        }),
+        SpatialCurve::Bounded(BoundedCurve::new(line_carrier())),
     ]
 }
 
@@ -298,11 +288,11 @@ fn spline_handles<S: Fixture>() -> Vec<SplineHandle<S>> {
             direction: Some(S::direction()),
             magnitude: Some(lit(real(1.5))),
             curvature: Some(real(0.25)),
+            ..SplineHandle::new()
         },
         SplineHandle {
-            direction: None,
             magnitude: Some(bound(3)),
-            curvature: None,
+            ..SplineHandle::new()
         },
     ]
 }
@@ -317,36 +307,26 @@ fn interpolated_splines<S: Fixture>() -> Vec<InterpolatedSpline<S>> {
                 .enumerate()
                 .map(|(fit, handle)| (u32::try_from(fit * 4).unwrap(), handle))
                 .collect(),
+            ..InterpolatedSpline::new()
         },
-        InterpolatedSpline {
-            degree: None,
-            closed: None,
-            handles: BTreeMap::new(),
-        },
+        InterpolatedSpline::new(),
     ]
 }
 
 fn derivations() -> Vec<Derivation> {
     vec![
         Derivation {
-            mode: DerivationMode::Project,
-            source: selection(7),
             piece: Some(2),
             link: Some(LinkState::Broken),
+            ..Derivation::new(DerivationMode::Project, selection(7))
         },
-        Derivation {
-            mode: DerivationMode::Include,
-            source: unread(),
-            piece: None,
-            link: None,
-        },
+        Derivation::new(DerivationMode::Include, unread()),
     ]
 }
 
 fn text_contents() -> Vec<TextContent> {
     vec![
         TextContent {
-            content: text("CADMPEG"),
             font: Some(text("Arial")),
             height: Some(lit(length(5.0))),
             width_factor: Some(lit(real(1.2))),
@@ -358,21 +338,9 @@ fn text_contents() -> Vec<TextContent> {
             tracking: Some(lit(length(0.2))),
             oblique: Some(lit(angle(0.1))),
             filled: Some(lit(false)),
+            ..TextContent::new(text("CADMPEG"))
         },
-        TextContent {
-            content: text("A"),
-            font: None,
-            height: None,
-            width_factor: None,
-            angle: None,
-            horizontal: None,
-            vertical: None,
-            horizontal_box: None,
-            vertical_box: None,
-            tracking: None,
-            oblique: None,
-            filled: None,
-        },
+        TextContent::new(text("A")),
     ]
 }
 
@@ -399,39 +367,33 @@ fn sketch_texts<S: Fixture>() -> Vec<SketchText<S>> {
     layouts
         .into_iter()
         .zip(text_contents().into_iter().cycle())
-        .map(|(layout, text)| SketchText { text, layout })
+        .map(|(layout, text)| SketchText {
+            layout,
+            ..SketchText::new(text)
+        })
         .collect()
 }
 
 fn block_instances() -> Vec<BlockInstance> {
     vec![
         BlockInstance {
-            block: id("sketch", 9),
             angle: Some(lit(angle(0.75))),
             scale: Some(lit(real(2.0))),
             placement: Some(
                 Transform2::affine([[0.0, -2.0, 10.0], [2.0, 0.0, 20.0]]).expect("finite map"),
             ),
+            ..BlockInstance::new(id("sketch", 9))
         },
+        BlockInstance::new(id("sketch", 9)),
         BlockInstance {
-            block: id("sketch", 9),
-            angle: None,
-            scale: None,
-            placement: None,
-        },
-        BlockInstance {
-            block: id("sketch", 9),
-            angle: None,
-            scale: None,
             placement: Some(Transform2::identity()),
+            ..BlockInstance::new(id("sketch", 9))
         },
         BlockInstance {
-            block: id("sketch", 9),
-            angle: None,
-            scale: None,
             placement: Some(
                 Transform2::affine([[2.0, 0.5, 4.0], [0.0, -3.0, -5.0]]).expect("finite map"),
             ),
+            ..BlockInstance::new(id("sketch", 9))
         },
     ]
 }
@@ -488,28 +450,17 @@ fn sketch_entities<S: Fixture>() -> Vec<SketchEntity<S>> {
     let defined = definitions.pop().unwrap();
     vec![
         SketchEntity {
-            id: S::entity(1),
-            sketch: S::sketch(1),
-            definition: free,
             roles: entity_roles(),
             construction: Some(true),
             centerline: Some(false),
             native: Some(native_name()),
             native_options: native_options(),
-            source_settings: NativeOptions::new(),
             native_ref: Some(crate::ids::Identity::new("sldprt:sketch:segment#12").unwrap()),
+            ..SketchEntity::new(S::entity(1), S::sketch(1), free)
         },
         SketchEntity {
-            id: S::entity(2),
-            sketch: S::sketch(1),
-            definition: defined,
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
             source_settings: native_options(),
-            native_ref: None,
+            ..SketchEntity::new(S::entity(2), S::sketch(1), defined)
         },
     ]
 }
@@ -521,27 +472,23 @@ fn entity<S: Fixture>(key: u32) -> Operand<S> {
 fn sketch_constraints<S: Fixture>() -> Vec<SketchConstraint<S>> {
     vec![
         SketchConstraint {
-            id: S::constraint(1),
-            sketch: S::sketch(1),
-            relation: SketchRelation::Fixed { of: entity(1) },
             name: Some("Fix1".to_owned()),
             active: Some(bound(2)),
             native_options: native_options(),
-            source_settings: NativeOptions::new(),
             native_ref: Some(crate::ids::Identity::new("catia:sketch:constraint#4").unwrap()),
+            ..SketchConstraint::new(
+                S::constraint(1),
+                S::sketch(1),
+                SketchRelation::Fixed { of: entity(1) },
+            )
         },
-        SketchConstraint {
-            id: S::constraint(2),
-            sketch: S::sketch(1),
-            relation: SketchRelation::Equal {
+        SketchConstraint::new(
+            S::constraint(2),
+            S::sketch(1),
+            SketchRelation::Equal {
                 members: Vec::new(),
             },
-            name: None,
-            active: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        },
+        ),
     ]
 }
 
@@ -668,9 +615,8 @@ fn ellipse_point(axes: crate::design::ops::sketch::EllipseAxes, parameter: f64) 
 #[test]
 fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
     let stored = crate::design::ops::sketch::EllipseAxes {
-        angle: 0.3,
-        radii: [2.0, 5.0],
         range: Some([0.25, 1.75]),
+        ..crate::design::ops::sketch::EllipseAxes::new(0.3, [2.0, 5.0])
     };
     let ordered = stored.major_first();
     assert_eq!(ordered.radii, [5.0, 2.0]);
@@ -699,20 +645,13 @@ fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
 fn block_instance_placement_distinguishes_identity_from_unresolved_and_reads_strictly() {
     use crate::one_zero::OneZero;
 
-    let unresolved = BlockInstance {
-        block: id("sketch", 9),
-        angle: None,
-        scale: None,
-        placement: None,
-    };
+    let unresolved = BlockInstance::new(id("sketch", 9));
     let unresolved_json = to_value(&unresolved);
     assert_eq!(unresolved_json, json!({"block": "test:design:sketch#9"}));
 
     let identity = BlockInstance {
-        block: id("sketch", 9),
-        angle: None,
-        scale: None,
         placement: Some(Transform2::identity()),
+        ..BlockInstance::new(id("sketch", 9))
     };
     let identity_json = to_value(&identity);
     assert_eq!(
@@ -745,12 +684,10 @@ fn block_instance_placement_distinguishes_identity_from_unresolved_and_reads_str
     );
 
     let mut neg_zero = BlockInstance {
-        block: id("sketch", 9),
-        angle: None,
-        scale: None,
         placement: Some(
             Transform2::affine([[1.0, -0.0, -0.0], [-0.0, 1.0, -0.0]]).expect("finite map"),
         ),
+        ..BlockInstance::new(id("sketch", 9))
     };
     neg_zero.one_zero();
     let rows = neg_zero.placement.expect("placement").affine_rows();

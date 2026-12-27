@@ -7,6 +7,7 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -203,14 +204,7 @@ fn operation(
         usize::try_from(scope.reference_count_offset()).ok()?,
     )?;
     frame.skip(prefix::ZERO_RUN)?;
-    if frame.take(prefix::EXTENSION - prefix::ZERO_RUN)? != [0; 9] {
-        return None;
-    }
-    match frame.u8()? {
-        0 => {}
-        1 if frame.u32_le()? == 0 => {}
-        _ => return None,
-    }
+    skip_empty_prologue(&mut frame)?;
     if frame.u8()? != 1 {
         return None;
     }

@@ -190,7 +190,7 @@ fn build_doc(features: &[u32], mut extra: Vec<Object>) -> Vec<u8> {
 fn assert_valid(result: &DecodeResult) {
     let mut ir = result.ir().clone();
     ir.source = None;
-    let errors = cadmpeg_ir::validate::validate_neutral(&ir)
+    let errors = cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
         .into_iter()

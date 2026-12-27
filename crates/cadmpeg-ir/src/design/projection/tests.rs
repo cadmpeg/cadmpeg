@@ -81,7 +81,7 @@ fn a_sketch_feature_takes_the_name_of_its_sketch() {
     use crate::design::feature::{FeatureOperation, OperationFamily};
     use crate::design::ops::sketch::{SketchSolve, SpatialSketch};
     use crate::design::options::NativeOption;
-    use crate::validate::design::fixture;
+    use crate::test_support::design as fixture;
 
     let mut design = crate::document::Design::default();
     for (key, owner_name, sketch_feature) in [
@@ -97,16 +97,12 @@ fn a_sketch_feature_takes_the_name_of_its_sketch() {
             feature.definition.operation = FeatureOperation::SpatialSketch(sketch.clone());
         }
         design.spatial_sketches.push(SpatialSketch {
-            id: sketch,
-            owner: feature.id.clone(),
             name: Some("Sketch1".to_owned()),
-            solve: SketchSolve {
-                state: None,
-                status: crate::design::evaluation::EvaluationStatus::Current,
-            },
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
-            native_ref: None,
+            ..SpatialSketch::new(
+                sketch,
+                feature.id.clone(),
+                SketchSolve::new(crate::design::evaluation::EvaluationStatus::Current),
+            )
         });
         design.features.push(feature);
     }

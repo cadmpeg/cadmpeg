@@ -156,39 +156,6 @@ before typed admission.
 settle future suffix field semantics. Opaque retention and refusal are settled
 CADIR decisions, not evidence that a future suffix has been characterized.
 
-### QA-05. Archive OpenNURBS version gates that owners do not apply
-
-**Question.** Which record owners must read the archive OpenNURBS version
-before they frame or default their fields, and what does each gate change?
-
-**Known.** The scan decodes the archive OpenNURBS version as the writer
-version. Five owners apply it: `objects.rs`, `settings.rs`, `brep.rs`,
-`mesh.rs`, and `presentation.rs` (`dimension_style_controls`, matching
-`opennurbs_dimensionstyle.cpp:3111-3134`: when minor is 0, archive is 60, and
-`writer_version <= 2348833437`, stop before the three arrow-block UUIDs). Two
-source gates remain unapplied in owners that do not emit the gated fields or
-band: `settings.rs` (`parse_earth_anchor`) validates and skips the earth-anchor
-coordinates without admitting latitude, longitude, or elevation into native or
-neutral data (so the `opennurbs_3dm_settings.cpp:4535-4546` unset-zero reset at
-`<= 2348834428` must accompany any future admission of those fields);
-`dimensions.rs` and `annotations.rs` select the direct packed legacy annotation
-form from archive version `2..=4` alone while `container.rs` refuses raw
-archive 5 (any future admission of archive 5 or pre-`200710180` archive-50
-records must apply `opennurbs_internal_V2_annotation.cpp:1062`).
-
-**Need.** Each owner must state whether its source gate applies to the archive
-bands the codec decodes, and the specification must carry the same rule. An
-owner that does not apply a gate needs the source citation that supports that
-result.
-
-**Note.** Without the dimension-style gate, an archive-60 record that has no
-arrow-block UUIDs exhausts its bounded body, becomes an opaque record with a
-presentation loss, and each dimension that names the style loses it. If
-earth-anchor coordinates are later admitted without the earth-anchor gate, an
-unset anchor would enter native data as latitude 0, longitude 0, and elevation
-0, which is a valid position. The legacy annotation gate has no effect now
-because `container.rs` refuses raw archive value 5.
-
 ### QA-10. Marked CADIR decisions have no decision records
 
 **Question.** Where does each marked CADIR decision record its Question,
@@ -220,7 +187,7 @@ code.
 ### QA-12. Earth-anchor unset-zero witness
 
 **Question.** Which test fails when the earth-anchor unset-zero cutoff
-(`2348834428`) in QA-05 chooses the wrong branch?
+(`2348834428`, `opennurbs_3dm_settings.cpp:4535-4546`) chooses the wrong branch?
 
 **Known.** Synthetic boundary tests now cover the archive-60 minor-0
 dimension-style arrow-block UUID cutoff (`2348833437`), the archive-60
@@ -257,27 +224,6 @@ source geometries and admits the result as the neutral carrier.
 without claiming one continuous curve, or defines an explicit repaired
 geometry whose invented join and displacement remain queryable on that curve.
 The ordinary neutral carrier must not present the midpoint as source geometry.
-
-### BR-01. Region topology replaced by incidence-derived shells
-
-**Question.** What neutral region and shell structure can transfer when a
-minor-3 Brep's serialized region topology does not assign exactly one bounded
-region to each face?
-
-**Known.** The Brep stores explicit face-side and region records.
-`crates/cadmpeg-codec-rhino/src/decode.rs:4632-4636` commits the staged
-grouping and reports incidence-derived shells when the explicit topology is
-unusable, falling back through `region_shell_groups_without_records` at
-`crates/cadmpeg-codec-rhino/src/decode.rs:5573-5599`, which groups faces by
-edge-incidence component and assigns generated numeric region labels.
-The decoder commits those inferred shells and reports that incidence-derived
-shells were used. The source region records remain in native data; the neutral ownership graph follows the inferred shells.
-
-**Need.** Edge incidence can identify connected face components, but it does
-not define the source's bounded-region membership. The answer withholds the
-region and shell projection when the explicit relationship is unusable, or
-represents the incidence grouping as inferred topology that cannot be mistaken
-for the serialized Brep regions.
 
 ### QA-15. Error-severity decode losses do not fail `cadmpeg check`
 
@@ -384,7 +330,8 @@ that measures its sheet along neither sheet axis, and an annotation of an
 instance definition?
 
 **Known.** `along` names a sheet axis or a model direction. An annotation that
-is a member of an instance definition is retained.
+is a member of an instance definition is retained and charges
+`reference.annotation-not-placed`; the expansion holds the other members.
 
 **Need.** A home for each, or a reason for its absence.
 
@@ -474,7 +421,7 @@ relationship.
 model grows?
 
 **Known.** `decode.rs:637` calls `try_admit_append`, which uses
-`AdmittedState` (`crates/cadmpeg-ir/src/validate/admit/incremental.rs`) with
+`AdmittedState` (`crates/cadmpeg-check/src/validate/admit/incremental.rs`) with
 hashed identity lookup (`FastBuildHasher`) to validate independent appended
 graphs without re-validating the accumulated document. History records also
 bypass full-model re-validation by writing directly into the document.
@@ -489,23 +436,3 @@ these incremental-admission changes.
 full-model fallback on shared-reference candidates or batch candidates before
 commit, and add a scaling benchmark that varies accumulated entity count and
 object count with a regression ceiling.
-
-### AN-4065. Dimension style overrides retained without application
-
-**Question.** How are per-dimension style overrides framed and applied to
-neutral dimension values and formatting?
-
-**Known.** `dimensions.rs` parses the override envelope matching
-`ON_BinaryArchive::Internal_Write3dmDimStyleOverrides`
-(`opennurbs_annotationbase.cpp:113-155`: anonymous version-1 chunk, `bool`
-presence flag, and when true one `ON_DimStyle` object wrapper) and skips the
-override style wrapper. `decode/annotations.rs` checks
-`dimension.override_present` and emits `dimension.override-dropped` without
-applying the override fields to the projected dimension. Distinct from `AN-01`
-(resolving the base style reference), the dimension resolves to its base style
-or no style while its per-object overrides stay unapplied.
-
-**Need.** Save a linear and angular dimension referencing the same dimension
-style, override one formatting field (for example text height, tolerance, or
-unit rounding) on one dimension only, and compare the override payload and its
-neutral projection mapping.

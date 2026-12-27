@@ -355,19 +355,19 @@ fn session_refusal<R>(context: &DecodeContext<'_>) -> Result<(), EvaluationFailu
         .map_or(Ok(()), |limit| Err(EvaluationFailure::ResourceLimit(limit)))
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const fn evaluation_cap() -> usize {
     MAX_MODEL_EVALUATION_WORK
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn evaluation_cap() -> usize {
     crate::test_support::evaluation_work::EVALUATION_CAP
         .with(Cell::get)
         .unwrap_or(MAX_MODEL_EVALUATION_WORK)
 }
 
-pub(crate) struct ModelEvaluationPass {
+pub struct ModelEvaluationPass {
     evaluation_cap: usize,
     pass_cap: usize,
     allowance: WorkBudget,
@@ -375,8 +375,14 @@ pub(crate) struct ModelEvaluationPass {
     starved: Cell<usize>,
 }
 
+impl Default for ModelEvaluationPass {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ModelEvaluationPass {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_caps(evaluation_cap(), MAX_MODEL_PASS_EVALUATION_WORK)
     }
 
@@ -409,7 +415,7 @@ impl ModelEvaluationPass {
         result
     }
 
-    pub(crate) fn report(&self, findings: &mut Vec<crate::report::check::Finding>) {
+    pub fn report(&self, findings: &mut Vec<crate::report::check::Finding>) {
         for (count, cap, limit) in [
             (
                 self.capped.get(),
@@ -423,17 +429,15 @@ impl ModelEvaluationPass {
             ),
         ] {
             if count > 0 {
-                findings.push(crate::report::check::Finding {
-                    rule: crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
-                    check: crate::report::check::Check::GeometricConsistency,
-                    severity: crate::report::Severity::Warning,
-                    message: format!(
+                findings.push(crate::report::check::Finding::new(
+                    crate::report::check::Check::GeometricConsistency,
+                    crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
+                    crate::report::Severity::Warning,
+                    format!(
                         "{count} model carrier evaluations reached the local work cap {cap} \
                          ({limit} steps); their geometric consistency checks were skipped"
                     ),
-                    entity: None,
-                    related: Vec::new(),
-                });
+                ));
             }
         }
     }
@@ -484,12 +488,11 @@ impl Drop for EvaluationDepthGuard<'_> {
 mod tests {
     use super::EvaluationAdmission;
     use crate::eval::EvaluationFailure;
+    use crate::test_support::evaluation_work::doubling_model;
     use cadmpeg_core::decode::{
         DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, WorkBudget,
     };
     use cadmpeg_core::CodecError;
-
-    use crate::test_support::evaluation_work::doubling_model;
 
     #[test]
     fn model_text_comparison_exhausts_only_its_local_slice() {
@@ -540,21 +543,19 @@ mod tests {
         let mut ir = crate::CadIr::empty();
         let curve = crate::ids::CurveId::mint("test:model:curve#line").unwrap();
         let surface = crate::ids::SurfaceId::mint("test:model:surface#plane").unwrap();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -562,8 +563,7 @@ mod tests {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let index = crate::index::ModelIndex::build(&ir);
         for route in 0..4 {
             let mut policy = DecodePolicy::service();
@@ -619,12 +619,10 @@ mod tests {
         use crate::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
         let mut ir = crate::CadIr::empty();
         let id = crate::ids::CurveId::mint("test:model:curve#cycle").unwrap();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         ir.geometry
             .add_procedural_curve(
                 &id,
@@ -757,24 +755,6 @@ mod tests {
         assert!(findings.is_empty());
         assert_eq!(ctx.resource_refusal(), None);
         assert!(ctx.finish_session().is_ok());
-    }
-
-    #[test]
-    fn validation_reports_a_capped_endpoint_evaluation_as_skipped() {
-        let (ir, _) = doubling_model(16);
-        let report = crate::validate::validate_neutral(&ir).unwrap();
-        assert!(report.findings.iter().any(|finding| {
-            finding.severity == crate::report::Severity::Warning
-                && finding.message.contains("MAX_MODEL_EVALUATION_WORK")
-        }));
-        let names = |entity: &str| {
-            report
-                .findings
-                .iter()
-                .any(|finding| finding.entity.as_deref() == Some(entity))
-        };
-        assert!(names("test:model:procedural#curve-15"));
-        assert!(!names("test:model:procedural#curve-16"));
     }
 
     #[test]
