@@ -7,8 +7,6 @@
 //! than two stated sections stays unresolved and adds
 //! `feature.extent-unread`.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
@@ -106,14 +104,7 @@ fn loft(
         } else {
             profiles_selection(ir, cluster, types, owner, &[profile], false, "section")?
         };
-        sections.push(Section {
-            form: SectionForm::Profile(selection),
-            flip: None,
-            seam: None,
-            condition: None,
-            trim_support: None,
-            spine_point: None,
-        });
+        sections.push(Section::new(SectionForm::Profile(selection)));
     }
     if sections.len() < MIN_SECTIONS {
         return Err(format!(
@@ -142,11 +133,7 @@ fn loft(
                 profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")
             });
         match path {
-            Ok(path) => guides.push(Guide {
-                path,
-                tangency: None,
-                influence: None,
-            }),
+            Ok(path) => guides.push(Guide::new(path)),
             Err(reason) => {
                 incomplete = true;
                 losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -166,27 +153,15 @@ fn loft(
     let closed = closed(cluster, types, object, end, sections.len()).map(Dimension::Literal);
     Ok((
         FeatureOperation::Loft(Box::new(Loft {
-            start: None,
             sections,
-            end: None,
-            cross: Vec::new(),
-            spine: None,
             guides,
-            correspondence: None,
-            shape: LoftShape {
-                style: None,
-                max_degree: None,
-                rebuild: None,
-                ruled: None,
-                closed,
-                relimit: None,
-                merge_tangent_faces: None,
-                smoothing: None,
-                section_law: None,
-            },
-            output: output(cut),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Loft::new(
+                LoftShape {
+                    closed,
+                    ..LoftShape::new()
+                },
+                output(cut),
+            )
         })),
         incomplete,
     ))

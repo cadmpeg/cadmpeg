@@ -208,13 +208,15 @@ pub(crate) fn project_display(
         };
         ctx.charge_entities(1, "state a Solid Edge display precision")?;
         ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("solidedge", "model", "display-precision"),
-                rank,
-            ),
-            target: AttributeTarget::ProductDefinition(definition.clone()).into(),
-            name: name.to_owned(),
             values: vec![Some(AttributeValue::Integer(value.into()))],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("solidedge", "model", "display-precision"),
+                    rank,
+                ),
+                AttributeTarget::ProductDefinition(definition.clone()).into(),
+                name.to_owned(),
+            )
         });
     }
     if !omitted.is_empty() {
@@ -250,10 +252,8 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
         }
     };
     Some(UnitSystem {
-        length,
         angle,
-        mass: None,
-        time: None,
+        ..UnitSystem::new(length)
     })
 }
 

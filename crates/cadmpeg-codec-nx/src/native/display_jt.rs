@@ -4545,12 +4545,13 @@ pub(super) fn display_jt_tessellations(
             ctx.charge_entities(1, "nx JT tessellations")?;
             mesh_tessellations.push((
                 tessellation.with_source_object(Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("nx"),
-                    object_id: required!(cadmpeg_core::text::NonBlankString::new(
-                        shape_node.id.clone(),
-                    )),
                     instance_path,
+                    ..SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("nx"),
+                        required!(cadmpeg_core::text::NonBlankString::new(
+                            shape_node.id.clone(),
+                        )),
+                    )
                 })),
                 shape_node.source_offset,
                 color,

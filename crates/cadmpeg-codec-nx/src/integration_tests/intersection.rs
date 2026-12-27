@@ -62,12 +62,9 @@ fn intersection_support_completion_requires_one_unique_incident_complement() {
                     [
                         IntcurveSupportSide {
                             surface: Some(incident[0].clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                     [Vec::new(), Vec::new(), Vec::new()],
@@ -125,11 +122,7 @@ fn intersection_support_completion_requires_one_unique_incident_complement() {
         .iter_mut()
         .find(|coedge| coedge.edge == edge.id && coedge.owner_loop == second_loop)
         .expect("second incident coedge")
-        .pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: pcurve_id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+        .pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(pcurve_id)];
 
     complete_intersection_pcurves_from_coedge_incidence(&mut ir);
     let ProceduralCurveDefinition::Intersection { context, .. } =

@@ -7,8 +7,8 @@ use std::collections::HashSet;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId};
-use cadmpeg_ir::index::FastBuildHasher;
 
 use super::plan::AppearancePlan;
 use super::shape_index::{displayed_shape_topology, GuiLookups, IdIndex, TopologyIndex};

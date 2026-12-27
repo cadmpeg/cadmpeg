@@ -32,8 +32,8 @@ use cadmpeg_ir::geometry::{
     procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Turn;
@@ -5446,8 +5446,10 @@ pub fn state_blend_supports_in_rail_order_with_solves(
     solves: Option<&ReplaySolves>,
 ) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
     let reordered = {
-        type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-        type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::index::FastBuildHasher>;
+        type Lookup<K, V> =
+            std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
+        type Membership<K> =
+            std::collections::HashSet<K, cadmpeg_ir::identity_hash::FastBuildHasher>;
         let proc_surfaces: Membership<&str> = ir
             .geometry
             .surfaces

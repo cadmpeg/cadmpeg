@@ -839,30 +839,6 @@ fn unsigned_zero(value: f64) -> f64 {
     }
 }
 
-pub(crate) fn without_assets(text: &str, paths: &[String]) -> String {
-    let values: Vec<String> = paths.iter().map(|path| asset(path)).collect();
-    let mut out = String::with_capacity(text.len());
-    let mut skipping = false;
-    for line in text.split_inclusive('\n') {
-        if skipping {
-            skipping = line.trim() != ")";
-            continue;
-        }
-        let value = line
-            .split_once(" = ")
-            .map_or("", |(_, value)| value.trim_end());
-        let (value, opens) = value
-            .strip_suffix(" (")
-            .map_or((value, false), |value| (value, true));
-        if values.iter().any(|asset| asset == value) {
-            skipping = opens;
-            continue;
-        }
-        out.push_str(line);
-    }
-    out
-}
-
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Cut {
     pub(super) text: String,
@@ -1101,15 +1077,6 @@ pub(super) fn quoted(text: &str) -> String {
 
 fn hex_digit(value: u32) -> char {
     char::from_digit(value, 16).unwrap_or('0')
-}
-
-/// An asset path in the delimiter its text admits (spec §2.8).
-pub(crate) fn asset(path: &str) -> String {
-    if path.contains('@') {
-        format!("@@@{}@@@", path.replace("@@@", "\\@@@"))
-    } else {
-        format!("@{path}@")
-    }
 }
 
 /// A prim name: the identifier of spec §2.4 nearest to `name`, in ASCII.

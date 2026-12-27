@@ -1186,7 +1186,8 @@ impl Reader<'_, '_> {
                     .extend(found.hole_start_carriers);
                 output.between.corner_solids.extend(found.corner_solids);
             }
-            let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+            let mut held =
+                HashSet::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
                 held.insert(record.as_str());
             });
