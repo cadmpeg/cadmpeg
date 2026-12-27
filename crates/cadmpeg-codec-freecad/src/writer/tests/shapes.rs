@@ -361,6 +361,23 @@ fn an_open_edge_without_an_interval_has_the_one_between_its_ends() {
 }
 
 #[test]
+fn a_small_gap_at_a_corner_becomes_its_tolerance() {
+    for (gap, covered) in [(1e-3, true), (0.5, false)] {
+        let mut ir = solid_cylinder();
+        let point = &mut ir.geometry.points[0];
+        let mut beside = point.position().get();
+        beside.x += gap;
+        let beside = FinitePoint3::new(beside).expect("a finite point");
+        *point = Point::new(point.id.clone(), beside, None);
+        let widest = (read_back(&ir).vertices.iter())
+            .filter_map(|vertex| vertex.tolerance)
+            .fold(0.0_f64, |widest, tolerance| widest.max(tolerance.get()));
+        assert_eq!(widest >= gap, covered, "{gap}: {widest}");
+        assert!(widest <= 2.0 * gap, "{gap}: {widest}");
+    }
+}
+
+#[test]
 fn a_small_number_is_written_with_an_exponent() {
     let mut ir = solid_cylinder();
     for point in &mut ir.geometry.points {

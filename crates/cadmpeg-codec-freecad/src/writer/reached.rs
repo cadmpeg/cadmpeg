@@ -20,7 +20,7 @@ use cadmpeg_ir::CadIr;
 
 /// The widest gap in millimeters that is a tolerance and no other place.
 // resource-cap: MAX_GAP_MM = N
-const MAX_GAP_MM: f64 = 1e-2;
+pub(super) const MAX_GAP_MM: f64 = 1e-2;
 /// The tolerance as a multiple of the gap that it covers.
 const COVER: f64 = 1.1;
 /// The parts of an edge between the points that are measured.

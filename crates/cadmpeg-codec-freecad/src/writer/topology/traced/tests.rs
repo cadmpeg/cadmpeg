@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Images of curves that are no lines in the parameters of a surface.
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
+use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv};
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, SphereSurface, TorusSurface,
+};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::math::{Point3, Vector3};
+
+use super::{place, traced};
+
+const RADIUS: f64 = 5.0;
+const GAP: f64 = 1e-6;
+const X: Vector3 = Vector3::new(1.0, 0.0, 0.0);
+const Z: Vector3 = Vector3::new(0.0, 0.0, 1.0);
+
+fn sphere() -> RevolvedForm {
+    (&SphereSurface::try_new(Point3::default(), Z, X, RADIUS).expect("a sphere")).into()
+}
+
+fn circle(center: Point3, axis: Vector3, reference: Vector3, radius: f64) -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(center, axis, reference, radius).expect("a circle"),
+    )
+}
+
+#[test]
+fn an_oblique_arc_has_an_image_that_follows_it() {
+    let half = 0.5_f64.sqrt();
+    let oblique = Vector3::new(half, 0.0, half);
+    let across = Vector3::new(half, 0.0, -half);
+    let y = Vector3::new(0.0, 1.0, 0.0);
+    let cylinder = CylinderSurface::try_new(Point3::default(), Z, X, RADIUS).expect("a cylinder");
+    let cone = ConeSurface::try_new(Point3::default(), Z, X, RADIUS, 1.0, 0.3).expect("a cone");
+    let torus =
+        TorusSurface::try_new(Point3::default(), Z, X, 3.0 * RADIUS, RADIUS).expect("a torus");
+    let ellipse = EllipseCurve::try_new(Point3::default(), oblique, across, RADIUS / half, RADIUS)
+        .expect("an ellipse");
+    // The plane through the center that touches the tube on two sides cuts a
+    // torus in two circles.
+    let slope = (1.0_f64 / 3.0).asin();
+    let tilted = Vector3::new(-slope.sin(), 0.0, slope.cos());
+    let villarceau = circle(Point3::new(0.0, RADIUS, 0.0), tilted, y, 3.0 * RADIUS);
+    // A sphere around the axis of the cone has no oblique circle on it, so the
+    // edge there is the cut of an oblique plane.
+    let tangent = 0.3_f64.tan();
+    let cut = |along: f64| RADIUS / (1.0 - tangent * along);
+    let (far, near) = (cut(0.5), cut(-0.5));
+    let middle = f64::midpoint(far, -near);
+    let run = Vector3::new(1.0, 0.0, 0.5).scale(1.25_f64.sqrt().recip());
+    let center = Point3::new(middle, 0.0, 0.5 * middle);
+    let major = f64::midpoint(far, near) * 1.25_f64.sqrt();
+    let minor = (tangent.mul_add(center.z, RADIUS).powi(2) - middle * middle).sqrt();
+    let normal = run.cross(y);
+    let on_cone = EllipseCurve::try_new(center, normal, run, major, minor).expect("an ellipse");
+    let cases = [
+        (
+            "sphere",
+            sphere(),
+            circle(Point3::default(), oblique, across, RADIUS),
+            [0.2, 2.9],
+        ),
+        (
+            "cylinder",
+            (&cylinder).into(),
+            SolvedCurveGeometry::Ellipse(ellipse),
+            [0.1, 6.0],
+        ),
+        (
+            "cone",
+            (&cone).into(),
+            SolvedCurveGeometry::Ellipse(on_cone),
+            [0.3, 5.0],
+        ),
+        ("torus", (&torus).into(), villarceau, [0.4, 5.5]),
+    ];
+    for (name, form, curve, range) in cases {
+        let image = traced(Standard, form, &curve, range, GAP)
+            .expect("no limit")
+            .unwrap_or_else(|| panic!("the {name} has an image"));
+        for step in 0..=97 {
+            let t = (range[1] - range[0]).mul_add(f64::from(step) / 97.0, range[0]);
+            let uv = pcurve_uv(Standard, &image, t).expect("a point").get();
+            let on_curve = curve_point_solved(Standard, &curve, t)
+                .expect("a point")
+                .get();
+            let gap = place(&form, uv).distance(on_curve);
+            assert!(gap <= 1.5 * GAP, "{name} at {t}: {gap}");
+        }
+    }
+}
+
+#[test]
+fn a_curve_beside_the_surface_or_through_its_pole_has_no_image() {
+    let beside = circle(Point3::default(), Z, X, RADIUS + 0.1);
+    let through = circle(Point3::default(), X, Vector3::new(0.0, 1.0, 0.0), RADIUS);
+    for (curve, range) in [(&beside, [0.0, 1.0]), (&through, [0.0, PI])] {
+        assert_eq!(traced(Standard, sphere(), curve, range, GAP), Ok(None));
+    }
+    let to_pole = traced(Standard, sphere(), &through, [0.0, FRAC_PI_2], GAP);
+    assert!(to_pole.expect("no limit").is_some());
+}

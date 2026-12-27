@@ -17,6 +17,8 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
+use crate::writer::reached::MAX_GAP_MM;
+
 /// The spans that a trace starts from.
 const SPANS: u32 = 8;
 const DEPTH: u32 = 16;
@@ -114,7 +116,8 @@ impl OnForm<'_, '_, '_> {
     }
 
     /// The first places of a trace. An end at a pole takes the angle of its
-    /// neighbour. `None` where the edge passes a pole between its ends.
+    /// neighbour. `None` where the edge passes a pole between its ends or leaves the
+    /// surface.
     fn first_nodes(&self, [start, end]: [f64; 2]) -> Result<Option<Vec<TraceNode>>, ResourceLimit> {
         let mut places: Vec<(f64, Option<f64>, f64)> = Vec::new();
         let mut near = None;
@@ -146,14 +149,18 @@ impl OnForm<'_, '_, '_> {
             let Some(u) = u.or_else(|| beside.and_then(|beside| beside.1)) else {
                 return Ok(None);
             };
-            nodes.push(self.node(t, Point2::new(u, v))?);
+            let uv = Point2::new(u, v);
+            if (self.point(t)?).is_none_or(|on| place(&self.form, uv).distance(on) > MAX_GAP_MM) {
+                return Ok(None);
+            }
+            nodes.push(self.node(t, uv)?);
         }
         Ok(Some(nodes))
     }
 }
 
 /// The image of `curve` over `range` on `form`, within `gap` of the curve where
-/// the curve is that near to the surface.
+/// the curve is that near to the surface. `None` for a curve off the surface.
 pub(super) fn traced(
     admission: EvaluationAdmission<'_, '_>,
     form: RevolvedForm,
@@ -180,8 +187,11 @@ pub(super) fn traced(
         |span, at| edge.gap(span, at),
         |span| edge.middle(span),
     )?;
-    if trace.nodes.len() >= MAX_NODES {
+    if trace.nodes.len() >= MAX_NODES || trace.off > MAX_GAP_MM {
         return Ok(None);
     }
     Ok(spline(&trace.nodes).map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
+
+#[cfg(test)]
+mod tests;
