@@ -1512,8 +1512,8 @@ fn periodic_band_lower_pos(
         nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
         nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
     ];
-    for span_axis in 0..2 {
-        let Some([s0, s1]) = domains[span_axis] else {
+    for (span_axis, domain) in domains.into_iter().enumerate() {
+        let Some([s0, s1]) = domain else {
             continue;
         };
         let domain_span = (s1 - s0).abs();
