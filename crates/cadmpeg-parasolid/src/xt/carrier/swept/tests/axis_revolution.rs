@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::axis_revolution_surface_parameters_with_index_and_budget;
+use super::super::swept_surface_parameters_with_index_and_budget;
 use crate::test_support::inversion::invert_surface_point;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
@@ -96,7 +96,7 @@ fn invert(ir: &CadIr, surface: &SurfaceId, uv: Point2, seed: Option<Point2>) -> 
         uv,
         seed,
         FIT_TOLERANCE,
-        axis_revolution_surface_parameters_with_index_and_budget,
+        swept_surface_parameters_with_index_and_budget,
     )
 }
 

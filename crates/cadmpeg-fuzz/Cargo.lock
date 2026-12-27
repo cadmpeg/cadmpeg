@@ -428,7 +428,10 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "encoding_rs",
  "memchr",
+ "serde_json",
 ]
 
 [[package]]

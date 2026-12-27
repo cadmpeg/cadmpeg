@@ -7,6 +7,7 @@ use crate::carrier::Nodes;
 use crate::loss::SolidEdgeLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -23,6 +24,7 @@ use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::topology;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 // resource-cap: MAX_OFFSET_LINKS = 2
 const MAX_OFFSET_LINKS: usize = 32;
@@ -390,16 +392,19 @@ pub(super) fn spun_lineage(nodes: &Nodes<'_>, surface: Node<'_>) -> bool {
 }
 
 fn offset_terminal<'a>(nodes: &Nodes<'a>, surface: Node<'a>) -> Option<Node<'a>> {
-    let mut node = surface;
-    for _ in 0..=MAX_OFFSET_LINKS {
+    let Ok(base) = walk_offset_lineage(&surface, MAX_OFFSET_LINKS + 1, |node| {
         if node.kind() != kind::OFFSET_SURF {
-            return Some(node);
+            return Ok::<_, Infallible>(OffsetStep::Base(*node));
         }
-        node = *node
-            .pointer("surface")
-            .and_then(|index| nodes.get(&index))?;
-    }
-    None
+        let support = node.pointer("surface").and_then(|index| nodes.get(&index));
+        Ok(
+            support.map_or(OffsetStep::Stop, |support| OffsetStep::Offset {
+                support,
+                distance: 0.0,
+            }),
+        )
+    });
+    base.map(|(terminal, _)| terminal)
 }
 
 pub(super) fn spun_surface(
