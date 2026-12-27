@@ -6253,6 +6253,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/RevisionCompoundLoftConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6319,6 +6320,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/RevisionSkinConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6404,6 +6406,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/RevisionG2BlendConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6685,6 +6688,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/TSplineSurfaceConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6703,6 +6707,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/HelixSurfaceConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6829,6 +6834,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/Transform"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "source",
@@ -6878,6 +6884,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "select_outer"
@@ -6914,6 +6921,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "support",
@@ -6943,6 +6951,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/LegacyCache"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "first",
@@ -7044,6 +7053,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/LegacyCache"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind"
       ]
@@ -10974,10 +10984,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "type": "object",
   "properties": {
     "parameter_ranges": {
-      "description": "Ordered U and V native parameter intervals.",
+      "description": "U and V native parameter intervals, `None` in a direction where the\nsource records none.",
       "type": "array",
       "items": {
-        "type": "array",
+        "type": [
+          "array",
+          "null"
+        ],
         "items": {
           "type": "number",
           "format": "double"

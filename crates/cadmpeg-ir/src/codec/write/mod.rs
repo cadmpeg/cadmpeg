@@ -2235,7 +2235,8 @@ fn without_unwritable_records(
     let native_codec = native_record_codecs(ir);
     let mut ir = ir.clone();
     let seeds = unwritable.keys().cloned().collect();
-    let removed = crate::give_up::drop_records(ctx, &mut ir, seeds)?;
+    let removed =
+        crate::give_up::release_records(ctx, &mut ir, seeds, crate::give_up::ReleaseMode::Drop)?;
     let losses = removed
         .into_iter()
         .filter_map(|(seed, released)| {
@@ -2444,7 +2445,12 @@ fn drop_records_past_the_bounds(
         return Ok(Vec::new());
     }
     let native_codec = native_record_codecs(ir);
-    let removed = crate::give_up::unstate_records(ctx, ir, bounds.keys().cloned().collect())?;
+    let removed = crate::give_up::release_records(
+        ctx,
+        ir,
+        bounds.keys().cloned().collect(),
+        crate::give_up::ReleaseMode::Unstate,
+    )?;
     let mut losses = Vec::new();
     for (seed, released) in removed {
         let bound = bounds

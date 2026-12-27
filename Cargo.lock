@@ -724,6 +724,9 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+ "libm",
+ "roxmltree",
+ "serde_json",
  "zip",
 ]
 
