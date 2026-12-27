@@ -1009,11 +1009,6 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             .filter(|(position, body)| *position > 0 || body.sheet)
             .map(|(_, body)| body.id.to_string()),
     ));
-    notes.extend(record_residual_unavailable(
-        "F3D",
-        "stores the box of each body's vertex points as its axis-aligned bounding box in the Scene records, the HOME camera and the scene radius; a curved face can extend past its vertices",
-        ctx.bodies.iter().map(|body| body.id.to_string()),
-    ));
     let item = ctx
         .roster
         .items
@@ -1076,7 +1071,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
     ));
     notes.extend(record_residual_unavailable(
         "F3D",
-        "stores the box of the vertices in the Scene records of these bodies, one of whose faces has no measured box",
+        "stores the box of the vertices of these bodies, one of whose faces has no measured box, in the Scene records, the HOME camera and the scene radius; a curved face can extend past its vertices",
         ctx.values.boxed_by_vertices.iter().cloned(),
     ));
     notes

@@ -1361,7 +1361,7 @@ fn wires_of_two_streams_can_have_one_record_number() {
     let archive = f3d_with_model_breps(&["BREP.a.smbh", "BREP.b.smbh"].map(|basename| ModelBlob {
         basename,
         smbh: &smbh,
-        selector: 42,
+        selector: 1,
     }));
     let (mut ir, _, _) = crate::test_support::native_fixture::decode_full(&archive).into_parts();
     let ids = {
