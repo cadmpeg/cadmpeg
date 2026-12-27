@@ -188,12 +188,16 @@ fn curve(ir: &CadIr) -> (&SolvedCurveGeometry, [f64; 2]) {
     )
 }
 
+/// Parameters over a range, none of them past its end by a rounding step.
+fn stations([low, high]: [f64; 2]) -> impl Iterator<Item = f64> {
+    (0..=41).map(move |step| (low + (high - low) * f64::from(step) / 41.0).min(high))
+}
+
 fn points(ir: &CadIr) -> Vec<Point3> {
-    let (curve, [low, high]) = curve(ir);
+    let (curve, range) = curve(ir);
     crate::test_support::with_service_context(|ctx| {
-        (0..=41)
-            .map(|step| {
-                let parameter = (low + (high - low) * f64::from(step) / 41.0).min(high);
+        stations(range)
+            .map(|parameter| {
                 cadmpeg_ir::eval::decode::curve_point_solved(ctx, curve, parameter)
                     .expect("point")
                     .get()
@@ -218,7 +222,7 @@ fn assert_image_stays_in_the_ranges(surface: &SurfaceGeometry, image: &PcurveGeo
 }
 
 fn assert_every_coedge_has_the_image_of_the_edge(ir: &CadIr, limit: f64) {
-    let (_, [low, high]) = curve(ir);
+    let (_, range) = curve(ir);
     let curve_points = points(ir);
     let sides = ir.geometry.coedges.len();
     assert_eq!(ir.geometry.pcurves.len(), sides);
@@ -227,19 +231,14 @@ fn assert_every_coedge_has_the_image_of_the_edge(ir: &CadIr, limit: f64) {
         sides
     );
     for (side, pcurve) in ir.geometry.pcurves.iter().enumerate() {
-        assert_eq!(pcurve.parameter_range().expect("range").get(), [low, high]);
+        assert_eq!(pcurve.parameter_range().expect("range").get(), range);
         assert_eq!(ir.geometry.coedges[side].pcurves[0].pcurve, pcurve.id);
         assert_image_stays_in_the_ranges(&ir.geometry.surfaces[side].geometry, &pcurve.geometry);
         crate::test_support::with_service_context(|ctx| {
-            for (step, expected) in curve_points.iter().enumerate() {
-                let fraction = f64::from(u32::try_from(step).expect("few points")) / 41.0;
-                let uv = cadmpeg_ir::eval::decode::pcurve_uv(
-                    ctx,
-                    &pcurve.geometry,
-                    low + (high - low) * fraction,
-                )
-                .expect("parameters")
-                .get();
+            for (parameter, expected) in stations(range).zip(&curve_points) {
+                let uv = cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pcurve.geometry, parameter)
+                    .expect("parameters")
+                    .get();
                 let image = cadmpeg_ir::eval::decode::surface_point(
                     ctx,
                     &ir.geometry.surfaces[side].geometry,
