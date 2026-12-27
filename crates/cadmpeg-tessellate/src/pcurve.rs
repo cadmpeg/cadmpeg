@@ -3,7 +3,7 @@
 //! a face, each span mapped onto the surface within a stated distance of the
 //! edge curve.
 
-use cadmpeg_ir::eval::{curve_derivative, finite_or_refusal};
+use cadmpeg_ir::eval::curve_derivative;
 use cadmpeg_ir::geometry::pcurve::trace::{
     parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
 };
@@ -132,22 +132,15 @@ impl Derivation<'_, '_, '_, '_, '_> {
     fn curve_tangent(&self, t: f64) -> Result<Option<Vector3>, Refusal> {
         if let Some(geometry) = self.solved {
             let sampler = self.sampler;
-            return match finite_or_refusal(sampler.admission.within_work_slice(
-                sampler.work,
-                |admission| {
-                    curve_derivative(
-                        admission,
-                        geometry,
-                        t,
-                        cadmpeg_ir::eval::CurveDerivative::First,
-                    )
-                },
-            )) {
-                Ok(tangent) => Ok(tangent.map(cadmpeg_ir::units::FiniteVector3::get)),
-                Err(limit) => Err(Refusal::new(format!(
-                    "an evaluation exceeded a resource limit: {limit:?}"
-                ))),
-            };
+            return crate::eval_in_slice(sampler.admission, sampler.work, |admission| {
+                curve_derivative(
+                    admission,
+                    geometry,
+                    t,
+                    cadmpeg_ir::eval::CurveDerivative::First,
+                )
+            })
+            .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get));
         }
         let [low, high] = self.range;
         let step = (high - low) * DIFFERENCE_STEP;

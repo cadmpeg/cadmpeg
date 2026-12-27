@@ -21,7 +21,7 @@ use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_lower::joined_knots::{curve_direction, surface_direction, weighted_pole, Joined};
 use cadmpeg_lower::use_intervals::UseIntervals;
 
-use crate::brep::topology_transfer::occt_parabola_range;
+use cadmpeg_brep::topology_transfer::occt_parabola_range;
 use trims::{reach, Chart, Use};
 
 mod trims;
