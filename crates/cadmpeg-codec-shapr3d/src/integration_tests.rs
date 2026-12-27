@@ -1360,7 +1360,7 @@ fn decodes_variable_expression_sketch_link_and_extrude_layouts() {
     let FeatureOperation::Sketch(sk_id) = &ir.design.features[0].definition.operation else {
         panic!("expected sketch link feature");
     };
-    assert_eq!(sk_id, &crate::history::ids::sketch_id_for_controller(77));
+    assert_eq!(sk_id, &crate::ids::sketch_id("77"));
 
     let FeatureOperation::Extrude(ext_expr) = &ir.design.features[1].definition.operation else {
         panic!("expected extrude 1");
