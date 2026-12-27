@@ -33,11 +33,13 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::tessellation::MeshProperty;
+use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
-use cadmpeg_ir::topology::{Loop, LoopBoundaryRole, PcurveUse};
+use cadmpeg_ir::topology::{Loop, PcurveUse};
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, unstated_edge_ranges, EdgeRangePlan};
 use sha2::{Digest, Sha256};
 
@@ -301,67 +303,6 @@ impl Records {
     }
 }
 
-fn positions_by<'a, T>(
-    arena: &'a [T],
-    key: impl Fn(&'a T) -> &'a str,
-) -> std::collections::HashMap<&'a str, Vec<usize>> {
-    let mut index = std::collections::HashMap::<&str, Vec<usize>>::new();
-    for (position, entity) in arena.iter().enumerate() {
-        index.entry(key(entity)).or_default().push(position);
-    }
-    index
-}
-
-fn members<'a, 'k, T>(
-    arena: &'a [T],
-    index: &std::collections::HashMap<&str, Vec<usize>>,
-    keys: impl IntoIterator<Item = &'k str>,
-) -> Vec<&'a T> {
-    let mut positions = keys
-        .into_iter()
-        .filter_map(|key| index.get(key))
-        .flatten()
-        .copied()
-        .collect::<Vec<_>>();
-    positions.sort_unstable();
-    positions.dedup();
-    positions
-        .into_iter()
-        .map(|position| &arena[position])
-        .collect()
-}
-
-struct TopologyIndex<'a> {
-    faces_by_shell: std::collections::HashMap<&'a str, Vec<usize>>,
-    shells_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-    loops_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-    coedges_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-    edges_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-    vertices_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-    points_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-    surfaces_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-    curves_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-    pcurves_by_id: std::collections::HashMap<&'a str, Vec<usize>>,
-}
-
-impl<'a> TopologyIndex<'a> {
-    fn new(ir: &'a CadIr) -> Self {
-        let geometry = &ir.geometry;
-        Self {
-            faces_by_shell: positions_by(&geometry.faces, |face| face.shell.as_str()),
-            shells_by_id: positions_by(&geometry.shells, |shell| shell.id.as_str()),
-            loops_by_id: positions_by(&geometry.loops, |loop_| loop_.id.as_str()),
-            coedges_by_id: positions_by(&geometry.coedges, |coedge| coedge.id.as_str()),
-            edges_by_id: positions_by(&geometry.edges, |edge| edge.id.as_str()),
-            vertices_by_id: positions_by(&geometry.vertices, |vertex| vertex.id.as_str()),
-            points_by_id: positions_by(&geometry.points, |point| point.id.as_str()),
-            surfaces_by_id: positions_by(&geometry.surfaces, |surface| surface.id.as_str()),
-            curves_by_id: positions_by(&geometry.curves, |curve| curve.id.as_str()),
-            pcurves_by_id: positions_by(&geometry.pcurves, |pcurve| pcurve.id.as_str()),
-        }
-    }
-}
-
 fn brep_scopes(
     ir: &CadIr,
     unjoined: &BTreeSet<&str>,
@@ -370,8 +311,8 @@ fn brep_scopes(
     use cadmpeg_ir::topology::BodyKind;
 
     let geometry = &ir.geometry;
-    let regions_by_body = positions_by(&geometry.regions, |region| region.body.as_str());
-    let index = TopologyIndex::new(ir);
+    let index = BodyIndex::new(geometry);
+    let lists = index.records().children();
     let mut planned = Vec::new();
     let mut splits = Vec::new();
     for body in geometry
@@ -380,20 +321,20 @@ fn brep_scopes(
         .filter(|body| matches!(body.kind, BodyKind::Sheet | BodyKind::Solid))
     {
         let mut pieces = Vec::new();
-        for region in members(&geometry.regions, &regions_by_body, [body.id.as_str()]) {
+        for region in lists.stated_body_regions(&body.id) {
             for shell in region.stated_shells() {
-                let faces = members(&geometry.faces, &index.faces_by_shell, [shell.as_str()]);
+                let faces = lists.stated_shell_faces(shell);
                 if faces.is_empty() {
                     continue;
                 }
                 if unjoined.contains(region.id.as_str()) {
                     pieces.extend(
                         faces
-                            .into_iter()
-                            .map(|face| (face.id.as_str().to_owned(), region, shell, vec![face])),
+                            .iter()
+                            .map(|&face| (face.id.as_str().to_owned(), region, shell, vec![face])),
                     );
                 } else {
-                    pieces.push((shell.as_str().to_owned(), region, shell, faces));
+                    pieces.push((shell.as_str().to_owned(), region, shell, faces.to_vec()));
                 }
             }
         }
@@ -418,168 +359,88 @@ fn brep_scopes(
     (scopes, splits)
 }
 
-fn brep_scope(
+/// Keeps the carriers and vertices that a 3DM brep stores, so that the others
+/// are named as left out: the vertex and pcurves of a loop without edges, the
+/// curve of a coedge use, the segments of a composite curve and the support of
+/// a pcurve.
+fn retain_stored(geometry: &mut cadmpeg_ir::document::Topology) {
+    let stored = (geometry.faces.iter().map(|face| face.surface.as_str()))
+        .chain(
+            (geometry.coedges.iter())
+                .flat_map(|coedge| coedge.pcurves.iter().map(|use_| use_.pcurve.as_str())),
+        )
+        .chain((geometry.edges.iter()).flat_map(|edge| {
+            let ends = edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str);
+            ends.chain(edge.curve().map(cadmpeg_ir::ids::CurveId::as_str))
+        }))
+        .collect::<BTreeSet<_>>();
+    let is_stored = |id: &str| stored.contains(id);
+    geometry
+        .surfaces
+        .retain(|record| is_stored(record.id.as_str()));
+    geometry
+        .pcurves
+        .retain(|record| is_stored(record.id.as_str()));
+    geometry
+        .curves
+        .retain(|record| is_stored(record.id.as_str()));
+    geometry
+        .vertices
+        .retain(|record| is_stored(record.id.as_str()));
+    let points = (geometry.vertices.iter())
+        .map(|vertex| vertex.point.as_str())
+        .collect::<BTreeSet<_>>();
+    geometry
+        .points
+        .retain(|record| points.contains(record.id.as_str()));
+}
+
+fn brep_scope<'a>(
     ir: &CadIr,
-    index: &TopologyIndex<'_>,
+    index: &BodyIndex<'a>,
     identity: String,
     body: &cadmpeg_ir::topology::Body,
     region: &cadmpeg_ir::topology::Region,
     shell: &cadmpeg_ir::ids::ShellId,
-    faces: &[&cadmpeg_ir::topology::Face],
+    faces: &[&'a cadmpeg_ir::topology::Face],
 ) -> BrepScope {
-    let geometry = &ir.geometry;
-    let loops = faces
-        .iter()
-        .flat_map(|face| face.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str))
-        .collect::<BTreeSet<_>>();
-    let scope_loops = members(&geometry.loops, &index.loops_by_id, loops.iter().copied());
-    let coedges = scope_loops
-        .iter()
-        .flat_map(|loop_| {
-            loop_
-                .coedges()
-                .iter()
-                .map(cadmpeg_ir::ids::CoedgeId::as_str)
-        })
-        .collect::<BTreeSet<_>>();
-    let scope_coedges = members(
-        &geometry.coedges,
-        &index.coedges_by_id,
-        coedges.iter().copied(),
-    );
-    let edges = scope_coedges
-        .iter()
-        .map(|coedge| coedge.edge.as_str())
-        .collect::<BTreeSet<_>>();
-    let pcurves = scope_coedges
-        .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| use_.pcurve.as_str()))
-        .collect::<BTreeSet<_>>();
-    let scope_edges = members(&geometry.edges, &index.edges_by_id, edges.iter().copied());
-    let vertices = scope_edges
-        .iter()
-        .flat_map(|edge| edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str))
-        .collect::<BTreeSet<_>>();
-    let curves = scope_edges
-        .iter()
-        .filter_map(|edge| edge.curve().map(cadmpeg_ir::ids::CurveId::as_str))
-        .collect::<BTreeSet<_>>();
-    let scope_vertices = members(
-        &geometry.vertices,
-        &index.vertices_by_id,
-        vertices.iter().copied(),
-    );
-    let points = scope_vertices
-        .iter()
-        .map(|vertex| vertex.point.as_str())
-        .collect::<BTreeSet<_>>();
-    let surfaces = faces
-        .iter()
-        .map(|face| face.surface.as_str())
-        .collect::<BTreeSet<_>>();
-    let radial = |id: &str| {
-        index
-            .coedges_by_id
-            .get(id)
-            .and_then(|positions| positions.last())
-            .map(|position| &geometry.coedges[*position].radial_next)
-    };
+    fn ids<T: EntitySchema>(records: &[T]) -> impl Iterator<Item = String> + '_ {
+        records.iter().map(|record| record.identity().to_owned())
+    }
 
     let mut scoped = CadIr::empty();
     scoped.tolerances = ir.tolerances;
+    scoped.geometry = index.part(faces.iter().map(|face| UsedRecord::Face(&face.id)));
+    retain_stored(&mut scoped.geometry);
     scoped.geometry.bodies.push(body.clone());
     let mut region = region.clone();
     if !region.stated_shells().eq(std::iter::once(shell)) {
         region.set_shells(vec![shell.clone()]);
     }
     scoped.geometry.regions.push(region);
-    scoped.geometry.shells = members(&geometry.shells, &index.shells_by_id, [shell.as_str()])
-        .into_iter()
-        .map(|shell| {
-            let mut shell = shell.clone();
-            shell.members.clear();
-            shell
-        })
+    if let Some(shell) = index.records().shells(shell.as_str()) {
+        let mut shell = shell.clone();
+        shell.members.clear();
+        scoped.geometry.shells.push(shell);
+    }
+    let geometry = &scoped.geometry;
+    let held = ids(&geometry.bodies)
+        .chain(ids(&geometry.regions))
+        .chain(ids(&geometry.shells))
+        .chain(ids(&geometry.faces))
+        .chain(ids(&geometry.loops))
+        .chain(ids(&geometry.coedges))
+        .chain(ids(&geometry.edges))
+        .chain(ids(&geometry.vertices))
+        .chain(ids(&geometry.pcurves))
         .collect();
-    scoped.geometry.faces = faces.iter().map(|face| (*face).clone()).collect();
-    scoped.geometry.loops = scope_loops.into_iter().cloned().collect();
-    scoped.geometry.coedges = scope_coedges
-        .into_iter()
-        .map(|coedge| {
-            let mut next = &coedge.radial_next;
-            for _ in 0..geometry.coedges.len() {
-                match radial(next.as_str()) {
-                    Some(following) if !coedges.contains(next.as_str()) => next = following,
-                    _ => break,
-                }
-            }
-            let mut coedge = coedge.clone();
-            if coedges.contains(next.as_str()) {
-                coedge.radial_next = next.clone();
-            } else {
-                coedge.radial_next = coedge.id.clone();
-            }
-            coedge
-        })
-        .collect();
-    scoped.geometry.edges = scope_edges.into_iter().cloned().collect();
-    scoped.geometry.vertices = scope_vertices.into_iter().cloned().collect();
-    scoped.geometry.points = members(
-        &geometry.points,
-        &index.points_by_id,
-        points.iter().copied(),
-    )
-    .into_iter()
-    .cloned()
-    .collect();
-    scoped.geometry.surfaces = members(
-        &geometry.surfaces,
-        &index.surfaces_by_id,
-        surfaces.iter().copied(),
-    )
-    .into_iter()
-    .cloned()
-    .collect();
-    scoped.geometry.curves = members(
-        &geometry.curves,
-        &index.curves_by_id,
-        curves.iter().copied(),
-    )
-    .into_iter()
-    .cloned()
-    .collect();
-    scoped.geometry.pcurves = members(
-        &geometry.pcurves,
-        &index.pcurves_by_id,
-        pcurves.iter().copied(),
-    )
-    .into_iter()
-    .cloned()
-    .collect();
-
-    let owned = |ids: BTreeSet<&str>| ids.into_iter().map(str::to_owned).collect::<BTreeSet<_>>();
-    let mut held = owned(
-        [
-            body.id.as_str(),
-            scoped.geometry.regions[0].id.as_str(),
-            shell.as_str(),
-        ]
-        .into_iter()
-        .chain(faces.iter().map(|face| face.id.as_str()))
-        .chain(loops)
-        .chain(coedges.iter().copied())
-        .chain(edges)
-        .chain(vertices)
-        .collect(),
-    );
-    held.extend(pcurves.iter().map(|id| (*id).to_owned()));
     BrepScope {
         identity,
         held,
-        points: owned(points),
-        surfaces: owned(surfaces),
-        curves: owned(curves),
-        pcurves: owned(pcurves),
+        points: ids(&geometry.points).collect(),
+        surfaces: ids(&geometry.surfaces).collect(),
+        curves: ids(&geometry.curves).collect(),
+        pcurves: ids(&geometry.pcurves).collect(),
         ir: scoped,
     }
 }
@@ -733,7 +594,7 @@ fn brep_pieces(scope: &BrepScope, converted: &mut convert::ConvertedScope) -> Ve
         };
         return vec![piece];
     };
-    let index = TopologyIndex::new(ir);
+    let index = BodyIndex::new(&ir.geometry);
     let components = disjoint_set::groups(&connected_faces(
         &geometry.faces,
         &geometry.loops,
@@ -2430,16 +2291,9 @@ fn brep_payload(
         .iter()
         .enumerate()
         .map(|(index, loop_)| {
-            let face = &model.faces[loop_.face];
             let mut record = wire_index(index)?.to_le_bytes().to_vec();
             record.extend(indexes(&wire_indexes(loop_.coedges.iter().copied())?)?);
-            record.extend(
-                brep_loop_type(
-                    face.source.loop_role(&loop_.source.id),
-                    face.loops.first() == Some(&index),
-                )
-                .to_le_bytes(),
-            );
+            record.extend(brep_loop_type(loop_.role).to_le_bytes());
             record.extend(wire_index(loop_.face)?.to_le_bytes());
             Ok(record)
         })
@@ -2523,12 +2377,10 @@ fn brep_trim_type(edge_use_count: usize, two_uses_in_one_loop: bool) -> i32 {
     }
 }
 
-fn brep_loop_type(role: LoopBoundaryRole, first_on_face: bool) -> i32 {
+fn brep_loop_type(role: self::model::ResolvedLoopRole) -> i32 {
     match role {
-        LoopBoundaryRole::Outer => 1,
-        LoopBoundaryRole::Inner => 2,
-        LoopBoundaryRole::Unspecified if first_on_face => 1,
-        LoopBoundaryRole::Unspecified => 2,
+        self::model::ResolvedLoopRole::Outer => 1,
+        self::model::ResolvedLoopRole::Inner => 2,
     }
 }
 

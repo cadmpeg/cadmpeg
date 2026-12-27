@@ -2,8 +2,9 @@
 //! Match the signed left offset to the stored result before linking the chain.
 
 use super::{push_named, refuse, scalar, weld, Construct, Driver, EntityIndices};
-use cadmpeg_core::graph::dependency_order;
+use cadmpeg_core::graph::{cycles, dependency_order};
 use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::codec::write::dependency_cycle_broken;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchOffset};
@@ -343,12 +344,36 @@ pub(super) fn lower_all(
             _ => None,
         })
     };
-    let order = dependency_order(offsets.len(), sources, |index| index);
-    if order.len() != offsets.len() {
-        return Err(refuse("offset dependencies form a cycle"));
-    }
+    let mut left_out = BTreeSet::new();
+    let order = loop {
+        let kept = |index: usize| {
+            let left_out = &left_out;
+            sources(index)
+                .filter(move |parent| !left_out.contains(&index) && !left_out.contains(parent))
+        };
+        let order = dependency_order(offsets.len(), kept, |index| index);
+        if order.len() == offsets.len() {
+            break order;
+        }
+        let sets = cycles(offsets.len(), kept).sets;
+        left_out.extend(sets.into_iter().filter_map(|set| set.into_iter().max()));
+    };
+    let outputs = left_out
+        .iter()
+        .filter_map(|&index| offsets[index].pairs.first())
+        .map(|[_, output]| output.to_string());
+    ctx.lineage
+        .losses
+        .borrow_mut()
+        .extend(dependency_cycle_broken(
+            "SolidCraft",
+            "refreshes each sketch offset once, and leaves out one offset of each cycle, the one \
+             that gives these curves",
+            outputs,
+        ));
     order
         .into_iter()
+        .filter(|index| !left_out.contains(index))
         .map(|index| lower(ctx, offsets[index], welds, constraints))
         .collect()
 }

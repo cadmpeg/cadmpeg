@@ -251,14 +251,14 @@ pub fn current_is_after(
 }
 
 impl Boundary {
-    /// The boundary around one feature whose result no other feature takes
-    /// part in.
+    /// The boundary around the features `frozen`, in whose results no other
+    /// feature takes part.
     #[must_use]
-    pub fn around(feature: &FeatureId) -> Self {
+    pub fn around(trigger: &FeatureId, frozen: Vec<FeatureId>) -> Self {
         Self {
-            trigger: feature.clone(),
+            trigger: trigger.clone(),
             end: 0,
-            frozen: vec![feature.clone()],
+            frozen,
             downstream: Vec::new(),
         }
     }

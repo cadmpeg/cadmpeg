@@ -113,6 +113,7 @@ pub(crate) enum F3dLossCode {
     PlacementConstructionUntyped,
     WorkPlaneFrameUnbound,
     WorkPlaneInferredAxisAssumed,
+    JointOriginInferredAxisAssumed,
     WorkPlaneConstructionUnread,
     WorkPlaneThreePointUnchecked,
     WorkPlaneOffsetParentUnread,
@@ -226,6 +227,7 @@ pub(crate) enum F3dLossCode {
     AssemblyLinkedMemberUnjoined,
     AssemblyAlignmentPartial,
     AssemblyJointOriginEnvelopeMatrixDiscarded,
+    AssemblyJointOriginFramesDisagree,
     AssemblyJointOriginIdentityMarkerDiscarded,
     AssemblyJointMotionUndecoded,
     AssemblyJointRestUnprojected,
@@ -275,6 +277,7 @@ pub(crate) enum F3dLossCode {
     AssemblyAdditionalOwnerMotionAssumed,
     AssemblyTailSlotUnverified,
     AssemblyScopeGrammarUnread,
+    AssemblyJointClaimedTwice,
     AssemblyOperandNestedPathRetained,
     AssemblyOperandPathWordAssumed,
     AssemblyLocatorPrefixFrameAssumed,
@@ -465,6 +468,7 @@ pub(crate) enum F3dLossCode {
     FeatureChamferSetConflict,
     /// A Chamfer set list is read with an assumption on its layout: class versions that select no known layout that fits it, or another assumed part of DR-460 or DR-1125.
     FeatureChamferSetLayoutAssumed,
+    FeatureChamferSetListUnread,
     EmbossControlsNative,
     FeatureShellAuxiliaryReferencesNative,
     EmbossPrefixUnparsed,
@@ -1121,6 +1125,7 @@ impl F3dLossCode {
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
             Self::WorkPlaneFrameUnbound => "work-plane.frame-unbound",
             Self::WorkPlaneInferredAxisAssumed => "work-plane.inferred-axis-assumed",
+            Self::JointOriginInferredAxisAssumed => "joint-origin.inferred-axis-assumed",
             Self::WorkPlaneConstructionUnread => "work-plane.construction-unread",
             Self::WorkPlaneThreePointUnchecked => "work-plane.three-point-unchecked",
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
@@ -1232,6 +1237,7 @@ impl F3dLossCode {
             Self::AssemblyJointOriginEnvelopeMatrixDiscarded => {
                 "assembly.joint-origin-envelope-matrix-discarded"
             }
+            Self::AssemblyJointOriginFramesDisagree => "assembly.joint-origin-frames-disagree",
             Self::AssemblyJointOriginIdentityMarkerDiscarded => {
                 "assembly.joint-origin-identity-marker-discarded"
             }
@@ -1281,6 +1287,7 @@ impl F3dLossCode {
             }
             Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
             Self::AssemblyScopeGrammarUnread => "assembly.scope-grammar-unread",
+            Self::AssemblyJointClaimedTwice => "assembly.joint-claimed-twice",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
             Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
@@ -1510,6 +1517,7 @@ impl F3dLossCode {
             Self::FeatureFilletSetConflict => "feature.fillet-set-conflict",
             Self::FeatureChamferSetConflict => "feature.chamfer-set-conflict",
             Self::FeatureChamferSetLayoutAssumed => "feature.chamfer-set-layout-assumed",
+            Self::FeatureChamferSetListUnread => "feature.chamfer-set-list-unread",
             Self::FeatureScopeEnvelopeSuperseded => "feature.scope-envelope-superseded",
             Self::FeatureScopeEnvelopeUnparsed => "feature.scope-envelope-unparsed",
             Self::FeaturePointDirectionInputsUnrepresented => {
@@ -2407,6 +2415,7 @@ impl F3dLossCode {
             | Self::BodyReferenceTailUntyped
             | Self::WorkPlaneFrameUnbound
             | Self::WorkPlaneInferredAxisAssumed
+            | Self::JointOriginInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
@@ -2501,6 +2510,7 @@ impl F3dLossCode {
             | Self::ComponentReferenceContextAssumed
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyJointOriginFramesDisagree
             | Self::AssemblyJointOriginIdentityMarkerDiscarded
             | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
@@ -2543,6 +2553,7 @@ impl F3dLossCode {
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyTailSlotUnverified
             | Self::AssemblyScopeGrammarUnread
+            | Self::AssemblyJointClaimedTwice
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -2678,6 +2689,7 @@ impl F3dLossCode {
             | Self::FeatureFilletSetConflict
             | Self::FeatureChamferSetConflict
             | Self::FeatureChamferSetLayoutAssumed
+            | Self::FeatureChamferSetListUnread
             | Self::FeatureScopeEnvelopeSuperseded
             | Self::FeatureScopeEnvelopeUnparsed
             | Self::ParameterUnprojected
@@ -3408,6 +3420,7 @@ impl F3dLossCode {
             | Self::BaseFlangeSideAssumed
             | Self::WorkPlaneFrameUnbound
             | Self::WorkPlaneInferredAxisAssumed
+            | Self::JointOriginInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
@@ -3477,6 +3490,7 @@ impl F3dLossCode {
             | Self::FeatureFilletSetConflict
             | Self::FeatureChamferSetConflict
             | Self::FeatureChamferSetLayoutAssumed
+            | Self::FeatureChamferSetListUnread
             | Self::FeatureScopeEnvelopeSuperseded
             | Self::FeatureScopeEnvelopeUnparsed
             | Self::ParameterUnprojected
@@ -3793,6 +3807,7 @@ impl F3dLossCode {
             | Self::FeaturePatternInstanceSearchCapped
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyJointOriginFramesDisagree
             | Self::AssemblyJointOriginIdentityMarkerDiscarded
             | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
@@ -3835,6 +3850,7 @@ impl F3dLossCode {
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyTailSlotUnverified
             | Self::AssemblyScopeGrammarUnread
+            | Self::AssemblyJointClaimedTwice
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -4161,6 +4177,7 @@ mod tests {
                 "placement.construction-untyped",
                 "work-plane.frame-unbound",
                 "work-plane.inferred-axis-assumed",
+                "joint-origin.inferred-axis-assumed",
                 "work-plane.construction-unread",
                 "work-plane.three-point-unchecked",
                 "work-plane.offset-parent-unread",
@@ -4254,6 +4271,7 @@ mod tests {
                 "assembly.linked-member-unjoined",
                 "assembly.alignment-partial",
                 "assembly.joint-origin-envelope-matrix-discarded",
+                "assembly.joint-origin-frames-disagree",
                 "assembly.joint-origin-identity-marker-discarded",
                 "assembly.joint-motion-undecoded",
                 "assembly.joint-rest-unprojected",
@@ -4297,6 +4315,7 @@ mod tests {
                 "assembly.additional-owner-motion-assumed",
                 "assembly.tail-slot-unverified",
                 "assembly.scope-grammar-unread",
+                "assembly.joint-claimed-twice",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
                 "assembly.locator-prefix-frame-assumed",
@@ -4463,6 +4482,7 @@ mod tests {
                 "feature.fillet-set-conflict",
                 "feature.chamfer-set-conflict",
                 "feature.chamfer-set-layout-assumed",
+                "feature.chamfer-set-list-unread",
                 "feature.emboss-controls-native",
                 "feature.shell-auxiliary-references-native",
                 "feature.emboss-prefix-unparsed",
