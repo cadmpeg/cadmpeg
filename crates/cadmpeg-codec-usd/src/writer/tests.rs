@@ -1209,11 +1209,7 @@ fn nurbs_patch_rejects_negative_weights() {
         .into_iter()
         .map(|k| FiniteReal::new(k).unwrap())
         .collect::<Vec<_>>();
-    let axis = NurbsSurfaceAxis {
-        degree: 1,
-        knots,
-        periodic: false,
-    };
+    let axis = NurbsSurfaceAxis::new(1, knots, false);
     let grid = vec![
         vec![
             FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
@@ -1234,10 +1230,7 @@ fn nurbs_patch_rejects_negative_weights() {
     let negative = NurbsSurface::from_finite_lanes(
         axis.clone(),
         axis,
-        NurbsSurfaceLanes {
-            control_points: grid,
-            weights: Some(weights),
-        },
+        NurbsSurfaceLanes::new(grid, Some(weights)),
         false,
     )
     .expect("IR allows negative NonZeroReal weight");

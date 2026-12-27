@@ -78,9 +78,9 @@ pub fn rejected_outside_admission(prefix: &str) -> Result<CadIr, FixtureError> {
 #[cfg(test)]
 mod tests {
     use super::{rejected_missing_point, rejected_outside_admission};
+    use cadmpeg_check::validate::{validate_neutral, validate_neutral_with_annotations};
     use cadmpeg_ir::annotations::Annotations;
     use cadmpeg_ir::report::check::Check;
-    use cadmpeg_ir::validate::{validate_neutral, validate_neutral_with_annotations};
     use cadmpeg_ir::CadIr;
 
     /// Frozen legacy Rhino draft predicate: full annotations validation minus `ArenaOrder`.
@@ -124,7 +124,7 @@ mod tests {
                 .findings
                 .iter()
                 .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-                .all(|finding| !cadmpeg_ir::ANNOTATED_DRAFT.admits(finding)),
+                .all(|finding| !cadmpeg_check::validate::admit::ANNOTATED_DRAFT.admits(finding)),
             "{report:?}"
         );
     }

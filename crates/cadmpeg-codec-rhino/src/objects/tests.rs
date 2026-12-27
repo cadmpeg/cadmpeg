@@ -721,12 +721,10 @@ fn report_attributes_aggregated_class_losses_to_first_object_record() {
 #[test]
 fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     let archive = ArchiveVersion::V8;
-    let mut uuid_body = [0_u8; 16].to_vec();
-    uuid_body.extend(crc32fast::hash(&uuid_body).to_le_bytes());
     let null_wrapper = long_chunk(
         archive,
         0x0002_7ffa,
-        &long_chunk(archive, 0x0002_fffb, &uuid_body),
+        &crc_chunk(archive, 0x0002_fffb, &[0; 16]),
     );
     let mut body = short_chunk(archive, 0x8200_0071, 1);
     body.extend(null_wrapper);

@@ -5646,6 +5646,7 @@ pub(crate) mod tests {
             ParameterValue::Length(value) => (PmDcUnitDimension::Length, value.get()),
             ParameterValue::Angle(value) => (PmDcUnitDimension::Angle, value.get()),
             ParameterValue::Real(value) => (PmDcUnitDimension::Dimensionless, value.get()),
+            ParameterValue::Force(value) => (PmDcUnitDimension::Force, value.get()),
         };
         parameter.dimension = dimension;
         parameter.number = cadmpeg_ir::scalar::FiniteReal::new(number);
