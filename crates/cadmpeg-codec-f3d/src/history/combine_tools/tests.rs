@@ -583,12 +583,12 @@ fn tools_with_nodes(
     [tool.component_body, second.component_body]
 }
 
-fn in_b(slot: i64, named_by_node: bool) -> Option<DesignComponentBody> {
-    Some(DesignComponentBody {
+fn in_b(slot: i64, named_by_node: bool) -> DesignComponentBody {
+    DesignComponentBody {
         brep_source: "b.smbh".into(),
         slot,
         named_by_node,
-    })
+    }
 }
 
 #[test]
@@ -600,11 +600,11 @@ fn a_tool_whose_recipe_names_no_body_takes_the_body_of_its_node() {
     let nodes = [Some(TARGET_BODY), Some(TOOL_BODY), None];
     assert_eq!(
         tools_with_nodes(9, nodes, &pairs),
-        [in_b(6, true), in_b(5, false)]
+        [in_b(6, true), in_b(5, false)].map(Some)
     );
     assert_eq!(
         tools_with_nodes(8, nodes, &[pair(TOOL_BODY, "b", 4, true)]),
-        [in_b(6, false), in_b(5, false)],
+        [in_b(6, false), in_b(5, false)].map(Some),
         "the recipe names slot 6 and the node slot 4"
     );
 }
@@ -623,7 +623,10 @@ fn a_node_that_names_no_current_body_of_the_component_binds_nothing() {
             pair(TOOL_BODY, "b", 4, true),
         ],
     ] {
-        assert_eq!(tools_with_nodes(9, nodes, &pairs), [None, in_b(5, false)]);
+        assert_eq!(
+            tools_with_nodes(9, nodes, &pairs),
+            [None, Some(in_b(5, false))]
+        );
     }
 }
 
@@ -641,7 +644,7 @@ fn a_node_that_shares_its_body_with_another_operand_binds_nothing() {
     ] {
         assert_eq!(
             tools_with_nodes(9, nodes, &pairs),
-            [None, in_b(5, false)],
+            [None, Some(in_b(5, false))],
             "{nodes:?}"
         );
     }
