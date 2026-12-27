@@ -377,7 +377,7 @@ def readme_lines(
         cad_rows.sort(key=lambda item: item[0])
         sections.append(
             _table(
-                ("CAD systems", "Level", "Read geometry", "Read design", "Write geometry", "Write design"),
+                ("Design formats", "Level", "Read geometry", "Read design", "Write geometry", "Write design"),
                 [row for _, row in cad_rows],
                 alignments=README_CAD_ALIGNMENTS,
             )
@@ -386,7 +386,7 @@ def readme_lines(
         geom_rows.sort(key=lambda item: item[0])
         sections.append(
             _table(
-                ("Formats without design history", "Level", "Read geometry", "Write geometry"),
+                ("Geometry formats", "Level", "Read geometry", "Write geometry"),
                 [row for _, row in geom_rows],
                 alignments=README_GEOM_ALIGNMENTS,
             )

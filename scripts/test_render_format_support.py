@@ -139,7 +139,7 @@ class ReadmeTableCase(unittest.TestCase):
         cad_headers = [cell.strip() for cell in blocks[0][0].strip("|").split("|")]
         self.assertEqual(
             cad_headers,
-            ["CAD systems", "Level", "Read geometry", "Read design", "Write geometry", "Write design"],
+            ["Design formats", "Level", "Read geometry", "Read design", "Write geometry", "Write design"],
         )
         cad_rows = [
             [cell.strip() for cell in line.strip("|").split("|")]
@@ -157,7 +157,7 @@ class ReadmeTableCase(unittest.TestCase):
         geom_headers = [cell.strip() for cell in blocks[1][0].strip("|").split("|")]
         self.assertEqual(
             geom_headers,
-            ["Formats without design history", "Level", "Read geometry", "Write geometry"],
+            ["Geometry formats", "Level", "Read geometry", "Write geometry"],
         )
         geom_rows = [
             [cell.strip() for cell in line.strip("|").split("|")]

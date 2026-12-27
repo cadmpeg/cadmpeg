@@ -50,7 +50,7 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 
 <!-- generated: capability-lines -->
 
-| CAD systems                                                                                 | Level | Read geometry | Read design | Write geometry | Write design |
+| Design formats                                                                              | Level | Read geometry | Read design | Write geometry | Write design |
 | ------------------------------------------------------------------------------------------- | :---: | :-----------: | :---------: | :------------: | :----------: |
 | [SolidCraft](docs/format-support.md#solidcraft-sc-and-solidcraft) `.sc` `.solidcraft`       |   L5  |       ●       |      ●      |       ●        |      ◐       |
 | [FreeCAD](docs/format-support.md#freecad-fcstd) `.FCStd`                                    |   L5  |       ●       |      ●      |       ◐        |      ◐       |
@@ -68,7 +68,7 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 | [Solid Edge](docs/format-support.md#solid-edge-par-psm-and-asm) `.par` `.psm` `.asm` `.dft` |   L2  |       ◐       |             |                |              |
 | [Creo](docs/format-support.md#creo-parametric-prt) `.prt` `.asm` `.drw`                     |   L1  |       ◐       |      ◐      |                |              |
 
-| Formats without design history                                                                      | Level | Read geometry | Write geometry |
+| Geometry formats                                                                                    | Level | Read geometry | Write geometry |
 | --------------------------------------------------------------------------------------------------- | :---: | :-----------: | :------------: |
 | [IGES](docs/format-support.md#iges) `.iges` `.igs`                                                  |   L9  |       ●       |       ●        |
 | [STEP](docs/format-support.md#step-part-21) `.step` `.stp` `.stpz` `.stpa` `.stpx` `.stpxz`         |   L8  |       ●       |       ●        |
