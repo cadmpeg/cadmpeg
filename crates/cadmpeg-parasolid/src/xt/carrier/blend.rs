@@ -11,6 +11,7 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
 use super::support_uv::parameterization_equivalent_surfaces_with_index;
+use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
@@ -2919,39 +2920,63 @@ pub(super) fn blend_boundary_parameter_from_contact_pcurve(
         )?,
         None => None,
     };
-    let parameter = match seeded {
-        Some(parameter) => Some(parameter),
-        None => closest_pcurve_parameter_from_coarse_grid(
+    let surface_point = |uv: FinitePoint2| {
+        decoded_surface_point_with_geometry_and_budget(
+            index,
+            support,
+            support_geometry,
+            uv.u,
+            uv.v,
+            0,
+            geometry_budget,
+        )
+    };
+    let reaching =
+        |parameter: f64, from: Point3, tolerance: f64| {
+            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, contact_pcurve, parameter),
+            )?
+            else {
+                return Ok(false);
+            };
+            let at = surface_point(uv)?;
+            Ok::<_, cadmpeg_core::decode::ResourceLimit>(
+                at.is_some_and(|at| at.distance(from) <= tolerance),
+            )
+        };
+    let whole = || {
+        closest_pcurve_parameter_from_coarse_grid(
             geometry_budget.ctx,
             contact_pcurve,
             support_uv.get(),
-        )?,
+        )
     };
-    let Some(parameter) = parameter else {
+    let mut found = seeded;
+    if found.is_none() {
+        found = whole()?;
+    }
+    let Some(mut parameter) = found else {
         return Ok(None);
     };
-    let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        geometry_budget.ctx,
-        contact_pcurve,
-        parameter,
-    ))?
-    else {
-        return Ok(None);
-    };
-    let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
-        index,
-        support,
-        support_geometry,
-        uv.u,
-        uv.v,
-        0,
-        geometry_budget,
-    )?
-    else {
-        return Ok(None);
-    };
-    if Point3::distance(candidate, target.point) > target.tolerance {
-        return Ok(None);
+    if !reaching(parameter, target.point, target.tolerance)? {
+        // The foot from the seed can lie on another part of the pcurve. The
+        // foot on the whole pcurve counts only for a point of the rail itself:
+        // a wide tolerance would move a curve beside the rail onto it.
+        if seeded.is_none() {
+            return Ok(None);
+        }
+        let (Some(whole), Some(on_support)) = (whole()?, surface_point(support_uv)?) else {
+            return Ok(None);
+        };
+        if !reaching(
+            whole,
+            on_support,
+            target.tolerance.min(LINEAR_RESOLUTION_MM),
+        )? || on_support.distance(target.point) > target.tolerance
+        {
+            return Ok(None);
+        }
+        parameter = whole;
     }
     let boundary = blend_support_section_boundary_with_index_and_budget(
         index,
