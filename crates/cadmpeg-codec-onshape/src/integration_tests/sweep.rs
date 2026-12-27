@@ -1147,7 +1147,7 @@ fn a_helix_about_a_sketch_axis_binds_its_driving_quantities() {
             let bound = parameters.iter().find(|row| row.id.as_str() == id).unwrap();
             if native == "revolutions" {
                 assert_eq!(
-                    serde_json::to_value(&bound.value).unwrap()["value"],
+                    json::to_value(&bound.value).unwrap()["value"],
                     json!(4.5),
                     "{law}: {bound:?}"
                 );
