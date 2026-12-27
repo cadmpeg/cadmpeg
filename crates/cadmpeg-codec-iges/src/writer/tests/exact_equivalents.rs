@@ -894,7 +894,11 @@ fn each_coordinate_of_an_edge_end_lies_within_the_tolerance_of_the_edge() {
 #[test]
 fn a_wide_face_or_fit_tolerance_leaves_the_resolution_of_the_file() {
     const WIDE: f64 = 10.0;
-    for version in [IgesVersion::V5_1, IgesVersion::V5_3] {
+    for (version, solid) in [
+        (IgesVersion::V5_1, false),
+        (IgesVersion::V5_3, false),
+        (IgesVersion::V5_3, true),
+    ] {
         for on_face in [false, true] {
             for (shift, omitted) in [
                 ([0.0, 0.0], false),
@@ -902,7 +906,10 @@ fn a_wide_face_or_fit_tolerance_leaves_the_resolution_of_the_file() {
                 ([0.009, 0.009], true),
                 ([0.5, 0.5], true),
             ] {
-                let mut ir = first_face_sheet(cube_with_pcurves(false));
+                let cube = cube_with_pcurves(false);
+                let mut ir = if solid { cube } else { first_face_sheet(cube) };
+                let faces = ir.geometry.faces.len();
+                let pcurves = ir.geometry.pcurves.len();
                 let coarse = &mut ir.geometry.pcurves[0];
                 let PcurveGeometry::Line(line) = &coarse.geometry else {
                     panic!("a parameter line");
@@ -918,22 +925,24 @@ fn a_wide_face_or_fit_tolerance_leaves_the_resolution_of_the_file() {
                 let fit = (!on_face).then(|| FitTolerance::try_new(WIDE).expect("a tolerance"));
                 coarse.metadata = PcurveMetadata::general(None, coarse.parameter_range(), fit);
                 if on_face {
-                    ir.geometry.faces[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(WIDE);
+                    for face in &mut ir.geometry.faces {
+                        face.tolerance = cadmpeg_ir::scalar::PositiveLength::new(WIDE);
+                    }
                 }
                 ir.finalize();
-                let case = format!("{version:?} {on_face} {shift:?}");
+                let case = format!("{version:?} {solid} {on_face} {shift:?}");
                 let (losses, bytes) = written(&ir, version);
                 assert!(
                     charged(&losses, "iges/writer.face-omitted").is_empty(),
                     "{case}: {losses:#?}"
                 );
                 let read = decoded_with(&bytes, &[]);
-                assert_eq!(read.geometry.faces.len(), 1, "{case}");
+                assert_eq!(read.geometry.faces.len(), faces, "{case}");
                 assert!(read.tolerances.linear.get() <= 0.01, "{case}");
-                // A boundary on a plane gets a computed curve in its place. A
-                // loop of a B-rep face has one curve less.
-                let omitted = usize::from(omitted && version == IgesVersion::V5_3);
-                assert_eq!(read.geometry.pcurves.len(), 4 - omitted, "{case}");
+                // The trimmed surface of the sheet gets a computed curve in its
+                // place. A loop of a B-rep face has one curve less.
+                let omitted = usize::from(omitted && solid);
+                assert_eq!(read.geometry.pcurves.len(), pcurves - omitted, "{case}");
                 assert_eq!(
                     charged(&losses, "iges/writer.pcurve-omitted").len(),
                     omitted,
