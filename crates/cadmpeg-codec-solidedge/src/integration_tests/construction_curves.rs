@@ -38,6 +38,8 @@ struct Parts {
     surface_slots: usize,
     depth: bool,
     slots: &'static [(usize, u32)],
+    /// The words in front of the slots of the second direction.
+    second_header: [u32; 2],
     curve_slots: usize,
     face_set_name: &'static str,
     second_faces_of: u32,
@@ -50,6 +52,7 @@ impl Default for Parts {
             surface_slots: 160,
             depth: true,
             slots: &[],
+            second_header: [0x10, 0x8000_0000],
             curve_slots: 100,
             face_set_name: "JMGetAllFacesOfFeature",
             second_faces_of: SECOND_SURFACE,
@@ -144,6 +147,10 @@ fn decoded(parts: &Parts) -> DecodeResult {
         ]
     };
     let mut first_words = surface_words(101, 401).to_vec();
+    for slot in [352, 380, 408] {
+        first_words.push((slot - 8, parts.second_header[0]));
+        first_words.push((slot - 4, parts.second_header[1]));
+    }
     first_words.extend_from_slice(parts.slots);
     let mut second_words = surface_words(201, 401).to_vec();
     second_words.push((40, FIRST_SURFACE));
@@ -582,6 +589,19 @@ fn an_unread_second_direction_keeps_the_first_and_charges() {
         assert_eq!(surface.unstated, Some(Unstated::Members));
         assert!(charges(&result, "feature.construction-extrude-unread"));
     }
+}
+
+#[test]
+fn words_without_a_slot_header_state_no_second_direction() {
+    let result = decoded(&Parts {
+        surface_slots: 412,
+        slots: &[(352, 0x000b_07d1), (380, 0x0034_002f), (408, 0x0033_0030)],
+        second_header: [0, 1],
+        ..Parts::default()
+    });
+    assert_eq!(surface_extrusion(&result).1, &Span::one_side(*amount(25.0)));
+    assert_eq!(feature(&result, FIRST_SURFACE).unstated, None);
+    assert!(!charges(&result, "feature.construction-extrude-unread"));
 }
 
 #[test]

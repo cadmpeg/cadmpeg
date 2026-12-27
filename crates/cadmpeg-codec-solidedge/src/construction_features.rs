@@ -20,7 +20,7 @@ use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profiles_selection, LOFT_SECTION_STRIDE};
 use crate::slots::{
-    is, named,
+    has_slot_header, is, named,
     ScalarSlot::{Double, Measure},
     SIDE_BOTH,
 };
@@ -130,8 +130,12 @@ fn read_direction(
     Ok((side, limit))
 }
 
+/// The length of the header in front of a slot identifier.
+const SLOT_HEADER_LEN: usize = 8;
+
 /// The limit of the second direction, which runs opposite to `side`. `None`
-/// where the surface stores one direction.
+/// where the surface stores one direction. Other data lies at these offsets in
+/// older releases, so only a slot behind its header counts.
 fn read_second_limit(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -145,7 +149,10 @@ fn read_second_limit(
         SECOND_DIRECTION.side,
         SECOND_DIRECTION.extent,
     ] {
-        stored |= optional_slot(object, end, after)?.is_some();
+        let headed = end
+            .checked_add(after - SLOT_HEADER_LEN)
+            .is_some_and(|at| has_slot_header(object.bytes, at));
+        stored |= headed && optional_slot(object, end, after)?.is_some();
     }
     if !stored {
         return Ok(None);
