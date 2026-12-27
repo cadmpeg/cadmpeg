@@ -9,8 +9,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::text::NonBlankString;
-
 use super::Decoded;
 use crate::history::bind::sketch_alias_base_name;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
@@ -242,8 +240,9 @@ fn one_equal<'a>(
 mod tests {
     use std::collections::{BTreeMap, HashMap};
 
+    use cadmpeg_core::text::NonBlankString;
+
     use super::super::{Decoded, NamedScalar};
-    use super::NonBlankString;
     use crate::records::{Feature, FeatureHistory};
 
     fn record(ordinal: u32, tag: &str, name: &str, dimensions: &[(&str, &str)]) -> Feature {

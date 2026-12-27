@@ -655,7 +655,7 @@ impl<'a> DimensionRecord<'a, '_> {
         if !sketch_entities.is_empty()
             && (parameter.length().is_none()
                 || find_profile_entity(sketch_entities, &entity)
-                    .and_then(circular)
+                    .and_then(|entity| entity.geometry.circular())
                     .is_none())
         {
             return Ok(None);

@@ -211,18 +211,7 @@ impl Typing<'_> {
             let condition = self.condition(condition)?;
             let (values, quantity) = self.alike(values, place)?;
             let [value, otherwise] = <[_; 2]>::try_from(values).ok()?;
-            let mut cases = vec![(condition, value)];
-            let otherwise = match otherwise {
-                Node::If {
-                    cases: rest,
-                    otherwise,
-                } => {
-                    cases.extend(rest);
-                    otherwise
-                }
-                otherwise => Box::new(otherwise),
-            };
-            return Some((Node::If { cases, otherwise }, quantity));
+            return Some((Node::branch(condition, value, otherwise), quantity));
         }
         let [argument] = arguments else {
             return None;

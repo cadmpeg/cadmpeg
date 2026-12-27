@@ -59,6 +59,7 @@ use cadmpeg_ir::design::ids::{
     ConfigurationId, ContainerId, FeatureId, SketchConstraintId, SketchEntityId, SketchId,
 };
 use cadmpeg_ir::design::names::NameTable;
+use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
