@@ -27,7 +27,7 @@ pub enum SceneBinding {
 pub struct SceneTransform(pub [[f64; 4]; 4]);
 
 impl TryFrom<[[f64; 4]; 4]> for SceneTransform {
-    type Error = String;
+    type Error = &'static str;
 
     fn try_from(matrix: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
         super::identity::DesignAffineTransform::try_from_checked(

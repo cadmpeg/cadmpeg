@@ -448,10 +448,10 @@ impl DesignAffineTransform {
         rows: [[f64; 4]; 4],
         admit: impl FnOnce(Transform) -> bool,
         message: &'static str,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, &'static str> {
         let map = Transform::from_matrix(rows).ok_or(message)?;
         if !admit(map) {
-            return Err(message.to_owned());
+            return Err(message);
         }
         Ok(Self(rows))
     }

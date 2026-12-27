@@ -4,9 +4,7 @@ use crate::design::test_support::component_naming_space;
 use crate::history::extrude_target::across_travel::ProfileSources;
 use crate::test_support::extrusion::{distance, profile_group, prologue};
 use crate::test_support::region_selection::sketch_placement;
-use cadmpeg_f3d_native::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
-};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
