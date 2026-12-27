@@ -872,6 +872,19 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_entity_tables_unread(&mut self, unread: usize) {
+        if unread == 0 {
+            return;
+        }
+        self.notes.push(
+            crate::loss::CatiaLossCode::HistoryEntityTablesUnread.note(format!(
+                "{unread} entity table(s) before an object graph have no single reading of their \
+                 entity identities; the graph keeps its object records without the entities, \
+                 and the features that the entities define are absent.",
+            )),
+        );
+    }
+
     pub(crate) fn push_relation_dependencies_bounded(
         &mut self,
         bounded_relations: usize,

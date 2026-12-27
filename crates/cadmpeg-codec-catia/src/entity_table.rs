@@ -795,14 +795,19 @@ impl EntityRecord {
     }
 }
 
-pub(crate) fn parse_runs(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
-) -> Result<Vec<Vec<EntityRecord>>, CodecError> {
-    let candidate_runs = parse_candidate_runs(data);
+pub(crate) struct EntityRuns {
+    pub(crate) runs: Vec<Vec<EntityRecord>>,
+    /// The runs before an object graph that have no reading, or more than one.
+    pub(crate) unread: usize,
+}
+
+pub(crate) fn parse_runs(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<EntityRuns, CodecError> {
     let mut runs = Vec::new();
-    for candidates in candidate_runs {
+    let mut unread = 0;
+    for candidates in parse_candidate_runs(data) {
+        let before_graph = graph_root_after(data, &candidates).is_some();
         let Some(identities) = unique_monotone_run(&candidates) else {
+            unread += usize::from(before_graph);
             continue;
         };
         let mut records = Vec::new();
@@ -818,9 +823,18 @@ pub(crate) fn parse_runs(
         }
         if complete {
             runs.push(records);
+        } else {
+            unread += usize::from(before_graph);
         }
     }
-    Ok(runs)
+    Ok(EntityRuns { runs, unread })
+}
+
+/// The offset of the object graph that starts right after a run.
+fn graph_root_after(data: &[u8], run: &[EntityRecordCandidates]) -> Option<usize> {
+    let last = run.last()?;
+    let end = last.pos.checked_add(last.total_len)?;
+    (data.get(end) == Some(&0xde)).then_some(end + 1)
 }
 
 pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMap<usize, usize> {
@@ -829,14 +843,8 @@ pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMa
         if unique_monotone_run(&candidates).is_none() {
             continue;
         }
-        let Some(end) = candidates
-            .last()
-            .and_then(|last| last.pos.checked_add(last.total_len))
-        else {
-            continue;
-        };
-        if data.get(end) == Some(&0xde) {
-            roots.insert(end + 1, candidates.len());
+        if let Some(root) = graph_root_after(data, &candidates) {
+            roots.insert(root, candidates.len());
         }
     }
     roots
@@ -1371,7 +1379,7 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .expect("build the decode context");
-        super::parse_runs(&ctx, data).expect("parse runs")
+        super::parse_runs(&ctx, data).expect("parse runs").runs
     }
 
     #[test]

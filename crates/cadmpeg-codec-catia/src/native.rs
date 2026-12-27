@@ -6086,6 +6086,7 @@ impl CatiaNative {
             bounded_catalogs,
             bounded_graphs,
             assumed_heads,
+            unread_entity_tables,
         } = ObjectLayer::read(ctx, design.bytes(), |byte_offset, byte_len| {
             if let Some(run) = design.run_of(byte_offset) {
                 return GraphPlace {
@@ -6117,6 +6118,7 @@ impl CatiaNative {
         refusal.push_catalog_scan_bounded(bounded_catalogs);
         refusal.push_object_graph_scan_bounded(bounded_graphs);
         refusal.push_object_head_form_assumed(assumed_heads);
+        refusal.push_entity_tables_unread(unread_entity_tables);
         let catalogs_by_graph = named_records::graph_catalogs(&catalogs, &object_graphs);
         for entity in &mut entity_records {
             let catalog = catalogs_by_graph.get(entity.object_graph.as_str()).copied();
