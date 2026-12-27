@@ -822,10 +822,10 @@ fn unsettled_affine_projection_returns_no_value() {
         model_curve_point_by_id(adm, &index, &proj, 0.0),
         Err(crate::eval::EvaluationFailure::NoValue)
     );
-    assert_eq!(
+    assert!(matches!(
         model_curve_differential_by_id(adm, &index, &proj, 0.0),
         Err(crate::eval::EvaluationFailure::NoValue)
-    );
+    ));
 }
 
 #[test]

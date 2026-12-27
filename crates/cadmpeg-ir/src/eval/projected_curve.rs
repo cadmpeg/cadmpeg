@@ -20,6 +20,10 @@ use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 /// of a circle that it offsets as a circle. The two directions can come from
 /// different records, each with its own rounding.
 const EPS_OFFSET_CIRCLE_AXIS: f64 = 1.0e-9;
+// resource-cap: MAX_AFFINE_PROJECTION_STEPS = 4
+const MAX_AFFINE_PROJECTION_STEPS: usize = 24;
+// resource-cap: MAX_AFFINE_PROJECTION_TRIALS = 4
+const MAX_AFFINE_PROJECTION_TRIALS: usize = 12;
 
 impl PlaneOffset<'_> {
     /// The offset of a solved source as a curve of the same kind and
@@ -199,10 +203,6 @@ fn project_onto_surface_with_uv(
             let Some(seed_uv) = seed_uv else {
                 return Err(EvaluationFailure::NoValue);
             };
-            // resource-cap: MAX_AFFINE_PROJECTION_STEPS = 4
-            const MAX_AFFINE_PROJECTION_STEPS: usize = 24;
-            // resource-cap: MAX_AFFINE_PROJECTION_TRIALS = 4
-            const MAX_AFFINE_PROJECTION_TRIALS: usize = 12;
             let search = FootSearch {
                 axes: surface_foot_axes(placed.basis()),
                 steps: MAX_AFFINE_PROJECTION_STEPS,
