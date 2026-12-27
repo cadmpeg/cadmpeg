@@ -3,9 +3,9 @@
 //! [`cadmpeg_ir::CadIr`].
 //!
 //! [`SkpCodec`] detects both classic MFC binary (`skp:classic`) and VFF
-//! ZIP-packaged (`skp:vff`) `SketchUp` files, inspects their container framing,
-//! extracts header metadata and embedded PNG preview thumbnails, and reports
-//! pending decoding for model geometry and appearances.
+//! ZIP-packaged (`skp:vff`) `SketchUp` files and converts planar geometry,
+//! definitions, occurrences, tags, attributes, materials, textures, styles,
+//! cameras, scenes, texts, dimensions, guides, and section planes into CADIR.
 //!
 //! <!-- generated: capability skp -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#sketchup-skp)).
@@ -15,10 +15,14 @@ mod classic;
 mod container;
 mod decode;
 mod dialect;
+mod geometry;
 mod ids;
+mod looks;
 mod loss;
 mod mfc;
 mod model;
+mod notes;
+mod structure;
 mod thumbnail;
 mod vff;
 
@@ -62,10 +66,10 @@ impl CodecBackend for SkpCodec {
     fn decode_impl(
         &self,
         ctx: &DecodeContext<'_>,
-        _token: NativeToken,
+        token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+        decode::decode(ctx, token, root)
     }
 }
 

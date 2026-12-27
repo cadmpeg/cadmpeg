@@ -11,8 +11,6 @@
 //! among the source entities in that component. That key is deterministic and
 //! independent of iteration order.
 
-#![expect(dead_code)]
-
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::ids::{
@@ -214,14 +212,6 @@ pub(crate) fn attribute_id(scope: &str, owner_entity_id: u64, dict_name: &str) -
     )
 }
 
-/// Attribute identity for one tag (layer) definition.
-pub(crate) fn layer_attribute_id(layer_entity_id: u64) -> AttributeId {
-    AttributeId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "tag", "attribute"),
-        layer_entity_id,
-    )
-}
-
 /// PMI identity for a text note or dimension entity inside `def_key`.
 pub(crate) fn pmi_id(kind: &str, def_key: u64, entity_id: u64) -> PmiId {
     let key = IdentityKey::encode_key_text(&format!("{kind}-d{def_key}-e{entity_id}"));
@@ -283,7 +273,6 @@ mod tests {
                 .as_str()
                 .to_owned(),
             attribute_id("model", 0, "GeoReference").as_str().to_owned(),
-            layer_attribute_id(5).as_str().to_owned(),
             pmi_id("text", 0, 88).as_str().to_owned(),
             native_id("guide", 0, 91)
                 .expect("valid native id")

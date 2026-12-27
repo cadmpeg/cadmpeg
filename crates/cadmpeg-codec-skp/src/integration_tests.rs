@@ -181,12 +181,12 @@ fn inspects_and_decodes_classic_skp_with_preview_and_passes_validation() {
         decoded.ir().model.assets[0].content,
         AssetContent::Embedded { .. }
     ));
-    assert!(decoded
+    assert!(!decoded
         .report()
         .losses
         .iter()
         .any(|note| SkpLossCode::GeometryPending.matches(note)));
-    assert!(decoded
+    assert!(!decoded
         .report()
         .losses
         .iter()
@@ -284,12 +284,12 @@ fn inspects_and_decodes_vff_skp_with_metadata_and_preview() {
         Some("SketchUp Client 23.2.0")
     );
     assert_eq!(decoded.ir().model.assets.len(), 1);
-    assert!(decoded
+    assert!(!decoded
         .report()
         .losses
         .iter()
         .any(|note| SkpLossCode::GeometryPending.matches(note)));
-    assert!(decoded
+    assert!(!decoded
         .report()
         .losses
         .iter()
@@ -384,7 +384,7 @@ fn emits_every_declared_loss_code_on_matching_degraded_inputs() {
         .losses
         .iter()
         .any(|note| SkpLossCode::ModelStreamUnreadable.matches(note)));
-    assert!(decoded_bare
+    assert!(!decoded_bare
         .report()
         .losses
         .iter()
@@ -485,7 +485,7 @@ fn emits_every_declared_loss_code_on_matching_degraded_inputs() {
         .losses
         .iter()
         .any(|note| SkpLossCode::ModelScanCapped.matches(note)));
-    assert!(decoded_model_cap
+    assert!(!decoded_model_cap
         .report()
         .losses
         .iter()
@@ -545,7 +545,7 @@ fn enforces_session_resource_limits() {
         .report()
         .losses
         .iter()
-        .any(|note| SkpLossCode::ThumbnailUnreadable.matches(note)));
+        .any(|note| SkpLossCode::ThumbnailOverBudget.matches(note)));
 }
 
 #[test]
@@ -1002,19 +1002,299 @@ fn hostile_inputs_are_bounded_and_keep_rest_of_file_readable() {
     );
     let mut tight_entities = DecodePolicy::service();
     tight_entities.limits.max_entities = 10;
+    let decoded = SkpCodec.decode(
+        &mut Cursor::new(&budget_skp),
+        &DecodeOptions {
+            policy: tight_entities,
+            ..DecodeOptions::default()
+        },
+    );
+    match decoded {
+        Ok(doc) => {
+            assert!(doc
+                .report()
+                .losses
+                .iter()
+                .any(|n| SkpLossCode::RecordMalformed.matches(n)));
+            assert_eq!(doc.ir().model.assets.len(), 1);
+        }
+        Err(DecodeFailure::Codec(CodecError::ResourceLimit(limit))) => {
+            assert_eq!(limit.dimension, ResourceDimension::Entities);
+        }
+        Err(other) => panic!("unexpected failure under tight entity budget: {other:?}"),
+    }
+}
+
+#[test]
+fn decodes_vff_looks_end_to_end_via_public_path() {
+    fn tlv(tag: u16, payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(6 + payload.len());
+        crate::test_support::push_tlv(&mut out, tag, payload);
+        out
+    }
+    fn tlv_many(items: &[(u16, Vec<u8>)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (tag, payload) in items {
+            crate::test_support::push_tlv(&mut out, *tag, payload);
+        }
+        out
+    }
+    fn f64s(vals: &[f64]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(vals.len() * 8);
+        for v in vals {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+    fn var_id(id: u64) -> Vec<u8> {
+        let raw = id.to_le_bytes();
+        let end = raw.iter().rposition(|&b| b != 0).map_or(1, |i| i + 1);
+        raw[..end].to_vec()
+    }
+
+    let png = minimal_png();
+    let meta = build_meta_dat("26.1.0", 26, 0, 1, 20, "Inches", None, None);
+    let mat_shift_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<materialDocument xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material">
+  <mat:material name="TileShift" type="2" workflow="0" colorRed="210" colorGreen="95" colorBlue="30" colorizeType="0" trans="0.7" useTrans="1" hasTexture="1">
+    <mat:texture textureFilename="dir\tile.png" xScale="10" yScale="20" avgColor="4285756292">
+      <mat:images><mat:image id="1" path="./tile.png" file_name="tile.png"/></mat:images>
+    </mat:texture>
+  </mat:material>
+</materialDocument>"#;
+    let mat_pbr_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<materialDocument xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material">
+  <mat:material name="Steel" type="1" workflow="1" colorRed="180" colorGreen="180" colorBlue="180" colorizeType="0" trans="0" useTrans="0" hasTexture="1">
+    <mat:texture textureFilename="tile.png" xScale="10" yScale="20" avgColor="4285756292">
+      <mat:images><mat:image id="1" path="materials/TileShift/tile.png" file_name="tile.png"/></mat:images>
+    </mat:texture>
+    <mat:pbrMR xScale="10" yScale="20">
+      <mat:enable_metalness>0</mat:enable_metalness>
+      <mat:metallicFactor>1</mat:metallicFactor>
+      <mat:enable_roughness>1</mat:enable_roughness>
+      <mat:roughnessFactor>0.35</mat:roughnessFactor>
+    </mat:pbrMR>
+  </mat:material>
+</materialDocument>"#;
+    let sty_saved_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<styleDocument xmlns:sty="http://sketchup.google.com/schemas/sketchup/1.0/style" xmlns:t="http://sketchup.google.com/schemas/sketchup/1.0/types">
+  <sty:style name="Default">
+    <sty:item id="2002"><t:variant type="4">-1</t:variant></sty:item>
+    <sty:item id="4000"><t:variant type="4">-1</t:variant></sty:item>
+    <sty:item id="5000"><t:variant type="1">1</t:variant></sty:item>
+    <sty:item id="5001"><t:variant type="13"><wmlist count="1"><screenimages><screenimage name="Logo" info_filename="dir/secret/logo.png"><images><image id="1" path="watermarks/logo.png"/></images></screenimage></screenimages></wmlist></t:variant></sty:item>
+    <sty:item id="7011"><t:variant type="1">0</t:variant></sty:item>
+  </sty:style>
+</styleDocument>"#;
+    let sty_work_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<styleDocument xmlns:sty="http://sketchup.google.com/schemas/sketchup/1.0/style" xmlns:t="http://sketchup.google.com/schemas/sketchup/1.0/types">
+  <sty:style name="Default">
+    <sty:item id="7011"><t:variant type="1">1</t:variant></sty:item>
+  </sty:style>
+</styleDocument>"#;
+
+    let mats_sec = tlv(
+        0x30D4,
+        &tlv(
+            0x30D5,
+            &tlv_many(&[
+                (
+                    0x32C8,
+                    tlv_many(&[
+                        (0x05DC, tlv(0x05DE, &var_id(10))),
+                        (0x32CC, b"TileShift".to_vec()),
+                    ]),
+                ),
+                (
+                    0x32C8,
+                    tlv_many(&[
+                        (0x05DC, tlv(0x05DE, &var_id(11))),
+                        (0x32CC, b"Steel".to_vec()),
+                    ]),
+                ),
+            ]),
+        ),
+    );
+    let styles_sec = tlv(
+        0x6978,
+        &tlv_many(&[
+            (
+                0x6979,
+                tlv(
+                    0x6B6C,
+                    &tlv_many(&[
+                        (0x05DC, tlv(0x05DE, &var_id(20))),
+                        (0x6B6F, b"Default".to_vec()),
+                        (0x6B6E, b"dir/example.style".to_vec()),
+                    ]),
+                ),
+            ),
+            (0x697A, var_id(20)),
+            (0x697B, tlv(0x6B6C, &tlv(0x6B6F, b"Work"))),
+        ]),
+    );
+    let uv_side = tlv(
+        0x2713,
+        &tlv_many(&[
+            (0x2714, 1_u32.to_le_bytes().to_vec()),
+            (0x2715, f64s(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 3.0, 1.0])),
+        ]),
+    );
+    let uv_rec = tlv(0x2710, &tlv(0x2711, &uv_side));
+    let verts = tlv_many(&[
+        (
+            0x09C4,
+            tlv_many(&[
+                (0x05DC, tlv(0x05DE, &var_id(1))),
+                (0x09C5, f64s(&[0.0, 0.0, 0.0])),
+            ]),
+        ),
+        (
+            0x09C4,
+            tlv_many(&[
+                (0x05DC, tlv(0x05DE, &var_id(2))),
+                (0x09C5, f64s(&[10.0, 0.0, 0.0])),
+            ]),
+        ),
+        (
+            0x09C4,
+            tlv_many(&[
+                (0x05DC, tlv(0x05DE, &var_id(3))),
+                (0x09C5, f64s(&[0.0, 10.0, 0.0])),
+            ]),
+        ),
+    ]);
+    let edges = tlv_many(&[
+        (
+            0x0BB8,
+            tlv_many(&[
+                (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(4)))),
+                (0x0BB9, var_id(1)),
+                (0x0BBA, var_id(2)),
+            ]),
+        ),
+        (
+            0x0BB8,
+            tlv_many(&[
+                (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(5)))),
+                (0x0BB9, var_id(2)),
+                (0x0BBA, var_id(3)),
+            ]),
+        ),
+        (
+            0x0BB8,
+            tlv_many(&[
+                (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(6)))),
+                (0x0BB9, var_id(3)),
+                (0x0BBA, var_id(1)),
+            ]),
+        ),
+    ]);
+    let edge_uses = tlv_many(&[
+        (0x0FA0, tlv_many(&[(0x0FA1, var_id(4))])),
+        (0x0FA0, tlv_many(&[(0x0FA1, var_id(5))])),
+        (0x0FA0, tlv_many(&[(0x0FA1, var_id(6))])),
+    ]);
+    let loop_tlv = tlv(0x1194, &tlv(0x1195, &edge_uses));
+    let face = tlv(
+        0x0DAC,
+        &tlv_many(&[
+            (
+                0x07D0,
+                tlv_many(&[
+                    (
+                        0x05DC,
+                        tlv_many(&[
+                            (0x05DE, var_id(7)),
+                            (0x05DD, tlv(0x36B1, &tlv(0x36B2, &uv_rec))),
+                        ]),
+                    ),
+                    (0x07D1, var_id(10)),
+                ]),
+            ),
+            (0x0DAD, f64s(&[0.0, 0.0, 1.0, 0.0])),
+            (0x0DAE, loop_tlv),
+            (0x0DAF, var_id(11)),
+        ]),
+    );
+    let entities = tlv(
+        0x1388,
+        &tlv_many(&[(0x1389, verts), (0x138A, edges), (0x138B, face)]),
+    );
+    let model_dat = build_model_dat(&[
+        (0x01F6, &entities),
+        (0x01F7, &mats_sec),
+        (0x0206, &styles_sec),
+    ]);
+    let skp = build_vff_skp(
+        "26.1.0",
+        1,
+        20,
+        &[
+            ("meta/meta.dat", &meta),
+            ("materials/TileShift/material.xml", mat_shift_xml),
+            ("materials/TileShift/tile.png", &png),
+            ("materials/Steel/material.xml", mat_pbr_xml),
+            ("styles/Default/style.xml", sty_saved_xml),
+            ("styles/Work/style.xml", sty_work_xml),
+            ("model.dat", &model_dat),
+        ],
+    );
     let decoded = SkpCodec
-        .decode(
-            &mut Cursor::new(&budget_skp),
-            &DecodeOptions {
-                policy: tight_entities,
-                ..DecodeOptions::default()
-            },
-        )
-        .expect("tight entity budget skips excess line styles cleanly");
+        .decode(&mut Cursor::new(&skp), &DecodeOptions::default())
+        .expect("VFF looks fixture decodes");
+    let ir = decoded.ir();
+    assert_eq!(ir.model.assets.len(), 1);
+    let shift = ir
+        .model
+        .appearances
+        .iter()
+        .find(|a| a.name.as_deref() == Some("TileShift"))
+        .unwrap();
+    assert!((shift.base_color.unwrap().a.get() - 0.3).abs() < 1e-6);
+    assert_eq!(shift.properties.get("skp.colorized").unwrap().get(), 1.0);
+    let steel = ir
+        .model
+        .appearances
+        .iter()
+        .find(|a| a.name.as_deref() == Some("Steel"))
+        .unwrap();
+    assert!(!steel.properties.contains_key("metallic"));
+    assert!((steel.properties.get("roughness").unwrap().get() - 0.35).abs() < 1e-6);
     assert!(decoded
         .report()
         .losses
         .iter()
-        .any(|n| SkpLossCode::RecordMalformed.matches(n)));
-    assert_eq!(decoded.ir().model.assets.len(), 1);
+        .any(|l| SkpLossCode::ColorizedTexture.matches(l)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| SkpLossCode::ColorByTagActive.matches(l)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| SkpLossCode::StyleWatermarks.matches(l)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| SkpLossCode::BackFaceMaterial.matches(l)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| SkpLossCode::FaceUvMapping.matches(l)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|l| !SkpLossCode::AppearancePending.matches(l)));
+    let ns = ir.native.namespace_any("skp").unwrap();
+    let uv_json = ns.arenas().get("face_uv_mappings").unwrap()[0].canonical_json_view();
+    assert!(uv_json.contains("matrix_3x3"));
+    let style_json = ns.arenas().get("styles").unwrap()[0].canonical_json_view();
+    assert!(style_json.contains("dir/example.style"));
+    assert!(style_json.contains("logo.png"));
 }

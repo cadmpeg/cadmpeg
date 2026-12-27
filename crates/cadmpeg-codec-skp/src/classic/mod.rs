@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Classic MFC binary `SketchUp` header, `CVersionMap`, and `CDib` preview reader.
+//! Classic MFC binary `SketchUp` reader (versions 3 through 20).
 
-use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
+mod archive;
+mod convert;
+mod objects;
+mod sections;
+
+use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::loss::SkpLossCode;
 use crate::mfc::{read_mfc_utf16_string, MfcStringOutcome};
+use crate::model::SkpModel;
 use crate::thumbnail::{MAX_THUMBNAIL_BYTES, PNG_SIGNATURE};
 
 pub(crate) const VERSION_MAP_MARKER: [u8; 17] = [
@@ -176,24 +185,134 @@ pub(crate) fn scan_structure<'a>(root: View<'a>, header: &ClassicHeader) -> Clas
     }
 }
 
+/// Decodes a classic MFC `SketchUp` stream into [`SkpModel`], retaining all
+/// objects parsed before any stop error and emitting one precise loss note.
+pub(crate) fn read_model(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+    header: &ClassicHeader,
+    version_text: &str,
+    unicode_strings: bool,
+    losses: &mut Vec<LossNote>,
+) -> Result<SkpModel, CodecError> {
+    let mut parsed = sections::parse_classic(ctx, root, header, version_text, unicode_strings)?;
+    if let Some(reason) = &parsed.stop_reason {
+        losses.push(SkpLossCode::ModelStreamUnreadable.note(reason.clone()));
+    }
+    let skipped = std::mem::take(&mut parsed.skipped);
+    let model = convert::to_model(ctx, parsed)?;
+    emit_skipped_losses(&skipped, losses);
+    Ok(model)
+}
+
+fn emit_skipped_losses(skipped: &objects::SkippedCounts, losses: &mut Vec<LossNote>) {
+    let emit = |count: u64, code: SkpLossCode, label: &str, losses: &mut Vec<LossNote>| {
+        if count > 0 {
+            losses.push(code.note(format!("{count} {label}")));
+        }
+    };
+    emit(
+        skipped.polylines,
+        SkpLossCode::PolylineSkipped,
+        "classic CPolyline3d entities skipped",
+        losses,
+    );
+    emit(
+        skipped.background_images,
+        SkpLossCode::BackgroundImageSkipped,
+        "classic CBackgroundImage records skipped",
+        losses,
+    );
+    emit(
+        skipped.watermarks,
+        SkpLossCode::WatermarkSkipped,
+        "classic CWatermark records skipped",
+        losses,
+    );
+    emit(
+        skipped.component_thumbnails,
+        SkpLossCode::ComponentThumbnailsSkipped,
+        "classic CThumbnail records skipped",
+        losses,
+    );
+    emit(
+        skipped.layer_textures,
+        SkpLossCode::LayerTextureSkipped,
+        "classic CLayer texture blocks skipped",
+        losses,
+    );
+    emit(
+        skipped.relationships,
+        SkpLossCode::RelationshipSkipped,
+        "classic CRelationship records skipped",
+        losses,
+    );
+    emit(
+        skipped.scene_axes,
+        SkpLossCode::SceneAxesSkipped,
+        "classic CViewPage axes blocks skipped",
+        losses,
+    );
+    emit(
+        skipped.scene_thumbnails,
+        SkpLossCode::SceneThumbnailSkipped,
+        "classic CViewPage embedded PNG thumbnails skipped",
+        losses,
+    );
+    emit(
+        skipped.style_sketchy,
+        SkpLossCode::StyleSketchySkipped,
+        "classic CSkpStyle sketchy-edge item 1013 records skipped",
+        losses,
+    );
+    emit(
+        skipped.schema_payloads,
+        SkpLossCode::SchemaPayloadSkipped,
+        "classic CSchemaZipFile archive payloads skipped (metadata kept)",
+        losses,
+    );
+    emit(
+        skipped.conn_path2,
+        SkpLossCode::ConnectionPathSkipped,
+        "classic connection secondary instance-path refs skipped",
+        losses,
+    );
+    emit(
+        skipped.text_path1,
+        SkpLossCode::ConnectionPathSkipped,
+        "classic CText instance-path refs skipped",
+        losses,
+    );
+    emit(
+        skipped.scene_extra_active_sections,
+        SkpLossCode::ConnectionPathSkipped,
+        "classic CViewPage extra active section refs skipped",
+        losses,
+    );
+}
+
 fn probe_cdib_thumbnail(root: View<'_>, after_cvm: usize) -> (ClassicThumbnail<'_>, usize) {
     let Some(mut cursor) = root.child(after_cvm, root.end()) else {
         return (ClassicThumbnail::Absent, after_cvm);
     };
-    if cursor.u32_le().is_none() || cursor.u32_le().is_none() {
+    if cursor.u32_le().is_none() || cursor.u32_le().is_none() || cursor.u32_le().is_none() {
         return (ClassicThumbnail::Absent, after_cvm);
     }
-    let Some(thumbnail_flag) = cursor.u32_le() else {
-        return (ClassicThumbnail::Absent, after_cvm);
-    };
-    if thumbnail_flag == 0 {
-        return (ClassicThumbnail::Absent, cursor.position());
-    }
-
     let mut candidate = cursor;
     let found_marker = (candidate.unread().starts_with(&CDIB_MARKER)
         || (candidate.u64_le().is_some() && candidate.unread().starts_with(&CDIB_MARKER)))
         && candidate.skip(CDIB_MARKER.len()).is_some();
+    let (found_marker, mut candidate) = if found_marker {
+        (true, candidate)
+    } else {
+        // Pre-v6 streams omit w2, so CDib can follow directly after w1 and codepage.
+        let mut early = root.child(after_cvm, root.end()).unwrap_or(cursor);
+        let ok = early.u32_le().is_some()
+            && early.u32_le().is_some()
+            && early.unread().starts_with(&CDIB_MARKER)
+            && early.skip(CDIB_MARKER.len()).is_some();
+        (ok, early)
+    };
     if !found_marker {
         return (ClassicThumbnail::Absent, cursor.position());
     }
@@ -246,44 +365,4 @@ fn probe_cdib_thumbnail(root: View<'_>, after_cvm: usize) -> (ClassicThumbnail<'
 }
 
 #[cfg(test)]
-mod tests {
-    use cadmpeg_core::decode::View;
-
-    use super::{parse_header, scan_structure, ClassicThumbnail};
-    use crate::container::{parse_preamble, PreambleOutcome};
-    use crate::test_support::{build_classic_skp, minimal_png, ClassicFixture};
-
-    #[test]
-    fn parses_classic_header_version_map_and_v20_thumbnail() {
-        let png = minimal_png();
-        let bytes = build_classic_skp(&ClassicFixture {
-            version: "20.2.160",
-            saved_path: "model.skp",
-            timestamp: 1_600_000_000,
-            class_entries: &[("CArcCurve", 3), ("CFace", 4)],
-            include_terminator: true,
-            include_v18_prefix: true,
-            thumbnail_format: Some(4),
-            thumbnail_bytes: Some(&png),
-            trailing_bytes: &[1, 2, 3, 4],
-        });
-        let root = View::over_retained(&bytes);
-        let PreambleOutcome::Ok(preamble) = parse_preamble(root) else {
-            panic!("preamble should parse");
-        };
-        let after = root.child(preamble.body_offset, root.end()).unwrap();
-        let header = parse_header(after).expect("classic header parses");
-        assert_eq!(header.saved_path, "model.skp");
-        assert_eq!(header.saved_timestamp, 1_600_000_000);
-
-        let scanned = scan_structure(root, &header);
-        assert_eq!(scanned.version_map.entry_count, 2);
-        assert!(scanned.version_map.terminated);
-        assert!(!scanned.version_map.capped);
-        let ClassicThumbnail::Png(extracted) = scanned.thumbnail else {
-            panic!("expected PNG thumbnail");
-        };
-        assert_eq!(extracted.window(), png.as_slice());
-        assert_eq!(bytes.len() - scanned.model_offset, 4);
-    }
-}
+mod tests;

@@ -18,14 +18,14 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SkpLossCode;
 use crate::model::{
-    ArcParams, AttrDict, AttrEntry, AttrValue, Axes, Camera, Curve, CurveKind, DefBehaviour,
-    DefIdx, Definition, DefinitionKind, DiagnosticKind, DimConnection, DimStyle, Dimension,
-    DimensionKind, DrawFlags, Edge, EdgeIdx, EdgeUse, EntityRef, Face, Font, FontIdx, GuideLine,
-    GuidePoint, Instance, InstanceKind, Layer, LayerFolder, LayerFolderIdx, LayerIdx, LineStyle,
-    LineStyleIdx, Loop, Material, MaterialIdx, ModelMetadata, OptionsProvider, PbrProperties,
-    RenderingOptions, Rgba, SaveHistoryEntry, Scene, SceneIdx, SectionPlane, SectionPlaneIdx,
-    ShadowInfo, SkpFamily, SkpModel, SkpTransform, Span, Style, StyleIdx, Text, TextStyle, Texture,
-    Vertex, VertexIdx,
+    ArcParams, AttrDict, AttrEntry, AttrValue, Axes, Camera, ClassificationSchema, Curve,
+    CurveKind, DefBehaviour, DefIdx, Definition, DefinitionKind, DiagnosticKind, DimConnection,
+    DimStyle, Dimension, DimensionKind, DrawFlags, Edge, EdgeIdx, EdgeUse, EntityRef, Face, Font,
+    FontIdx, GuideLine, GuidePoint, Instance, InstanceKind, Layer, LayerFolder, LayerFolderIdx,
+    LayerIdx, LineStyle, LineStyleIdx, Loop, Material, MaterialIdx, ModelMetadata, OptionsProvider,
+    PbrProperties, RenderingOptions, Rgba, SaveHistoryEntry, Scene, SceneIdx, SectionPlane,
+    SectionPlaneIdx, ShadowInfo, SkpFamily, SkpModel, SkpTransform, Span, Style, StyleIdx, Text,
+    TextStyle, Texture, UvMapping, UvMappingIdx, Vertex, VertexIdx,
 };
 use crate::thumbnail::{sniff_image_mime, MAX_THUMBNAIL_BYTES};
 
@@ -77,10 +77,15 @@ const TAG_TEXT_STYLE: u16 = 0x01FE;
 const TAG_DIM_STYLE: u16 = 0x01FF;
 const TAG_OPTIONS_MODEL: u16 = 0x0200;
 const TAG_SHADOWS: u16 = 0x0204;
+const TAG_CLASSIFICATIONS: u16 = 0x0205;
 const TAG_STYLES: u16 = 0x0206;
 const TAG_PAGES_MODEL: u16 = 0x0207;
 const TAG_LINE_STYLES: u16 = 0x0208;
 const TAG_MODEL_PROPS: u16 = 0x0209;
+const TAG_CLASSIF_SCHEMA: u16 = 0x6784;
+const TAG_CLASSIF_DIR: u16 = 0x6785;
+const TAG_CLASSIF_NAME: u16 = 0x6786;
+const TAG_CLASSIF_MEMBER: u16 = 0x6787;
 
 // Entity base & drawing element tags
 const TAG_ENTITY_BASE: u16 = 0x05DC;
@@ -189,6 +194,17 @@ const TAG_ATTR_DICT: u16 = 0x36B3;
 const TAG_ATTR_NAME: u16 = 0x36B4;
 const TAG_ATTR_ENTRIES: u16 = 0x36B5;
 const TAG_ATTR_KEY: u16 = 0x36B6;
+const TAG_FACE_UV: u16 = 0x2710;
+const TAG_FACE_UV_FRONT: u16 = 0x2711;
+const TAG_FACE_UV_BACK: u16 = 0x2712;
+const TAG_FACE_UV_SIDE: u16 = 0x2713;
+const TAG_FACE_UV_FLAGS: u16 = 0x2714;
+const TAG_FACE_UV_MATRIX: u16 = 0x2715;
+const TAG_FACE_UV_PROJ: u16 = 0x2716;
+const TAG_FACE_UV_PINS: u16 = 0x2717;
+const TAG_FACE_UV_PIN: u16 = 0x2718;
+const TAG_FACE_UV_PIN_UV: u16 = 0x2719;
+const TAG_FACE_UV_PIN_PT: u16 = 0x271A;
 const TAG_ATTR_VALUE: u16 = 0x38A4;
 const TAG_ATTR_VAL_INT: u16 = 0x38A7;
 const TAG_ATTR_VAL_DOUBLE: u16 = 0x38A9;
@@ -220,8 +236,8 @@ const TAG_LINESTYLE_LIST: u16 = 0x4075;
 const TAG_LINESTYLE: u16 = 0x4076;
 const TAG_LINESTYLE_NAME: u16 = 0x4077;
 const TAG_LINESTYLE_PATTERN: u16 = 0x4078;
-const TAG_LINESTYLE_WIDTH_SCALE: u16 = 0x4079;
-const TAG_LINESTYLE_LENGTH_SCALE: u16 = 0x407A;
+const TAG_LINESTYLE_LENGTH_SCALE: u16 = 0x4079;
+const TAG_LINESTYLE_WIDTH_SCALE: u16 = 0x407A;
 const TAG_LINESTYLE_TYPE: u16 = 0x407B;
 const TAG_LINESTYLE_USER_FLAG: u16 = 0x407C;
 
@@ -298,10 +314,12 @@ const TAG_DIM_START: u16 = 0x5BCD;
 const TAG_DIM_END: u16 = 0x5BCE;
 const TAG_DIM_NORMAL: u16 = 0x5BCF;
 const TAG_DIM_XAXIS: u16 = 0x5BD0;
+const TAG_DIM_ALIGN_MODE: u16 = 0x5BD1;
 const TAG_DIM_OFFSET: u16 = 0x5BD2;
 const TAG_DIM_ARROW: u16 = 0x5BD4;
 const TAG_DIM_RADIAL: u16 = 0x5DC0;
 const TAG_DIM_RADIAL_TARGET: u16 = 0x5DC1;
+const TAG_DIM_RADIAL_ANGLE: u16 = 0x5DC3;
 const TAG_DIM_RADIAL_OFFSET: u16 = 0x5DC4;
 const TAG_DIM_RADIAL_IS_DIAMETER: u16 = 0x5DC5;
 const TAG_DIM_STYLE_CONTAINER: u16 = 0x5FB4;
@@ -365,6 +383,7 @@ const TAG_PAGE_RENDERING: u16 = 0x714D;
 const TAG_PAGE_SHADOWS: u16 = 0x714E;
 const TAG_PAGE_AXES: u16 = 0x714F;
 const TAG_PAGE_HIDDEN_LAYERS: u16 = 0x7150;
+const TAG_PAGE_ACTIVE_SECTIONS: u16 = 0x7151;
 const TAG_PAGE_ANIMATION: u16 = 0x7152;
 const TAG_PAGE_NAME_FALLBACK: u16 = 0x7153;
 const TAG_PAGE_TRANSITION: u16 = 0x7154;
@@ -585,6 +604,7 @@ pub(crate) fn entry_role(name: &str) -> ContainerRole {
 
 enum MemberOpenError {
     Rejected(String),
+    OverBudget(String),
 }
 
 fn open_optional_member<'a>(
@@ -621,7 +641,7 @@ fn open_optional_member<'a>(
         )));
     }
     if check_retained && entry.uncompressed_size > ctx.retained_bytes_available() {
-        return Err(MemberOpenError::Rejected(format!(
+        return Err(MemberOpenError::OverBudget(format!(
             "`{name}` exceeds remaining retained-byte allowance"
         )));
     }
@@ -672,7 +692,7 @@ pub(crate) fn read_meta_dat(
         false,
     ) {
         Ok(bytes) => bytes,
-        Err(MemberOpenError::Rejected(reason)) => {
+        Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
             losses.push(SkpLossCode::MetadataUnreadable.note(reason));
             return Ok(None);
         }
@@ -726,6 +746,10 @@ pub(crate) fn read_preview_thumbnail<'a>(
     let name = chosen?;
     let bytes = match open_optional_member(ctx, snapshot, name, MAX_THUMBNAIL_BYTES, true, true) {
         Ok(bytes) => bytes,
+        Err(MemberOpenError::OverBudget(reason)) => {
+            losses.push(SkpLossCode::ThumbnailOverBudget.note(reason));
+            return None;
+        }
         Err(MemberOpenError::Rejected(reason)) => {
             losses.push(SkpLossCode::ThumbnailUnreadable.note(reason));
             return None;
@@ -769,7 +793,7 @@ pub(crate) fn read_vff_model(
         false,
     ) {
         Ok(bytes) => bytes,
-        Err(MemberOpenError::Rejected(reason)) => {
+        Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
             losses.push(SkpLossCode::ModelStreamUnreadable.note(reason));
             return Ok(None);
         }
@@ -822,7 +846,13 @@ pub(crate) fn read_vff_model(
         &mut xml_count,
         &mut texture_count,
     );
-    load_style_xmls(ctx, snapshot, &mut state.model, &mut xml_count);
+    load_style_xmls(
+        ctx,
+        snapshot,
+        &mut state.model,
+        state.working_style_name.as_deref(),
+        &mut xml_count,
+    );
     summarize_diagnostics(&state, losses);
 
     Ok(Some((state.model, summary)))
@@ -1302,6 +1332,7 @@ struct PendingFace {
     loops: Vec<Vec<PendingEdgeUse>>,
     front_mat_id: Option<u64>,
     back_mat_id: Option<u64>,
+    uv_mappings: [Option<UvMapping>; 2],
     layer_id: Option<u64>,
     flags: DrawFlags,
     attr_dicts: Span,
@@ -1386,9 +1417,9 @@ struct VffBuilder {
     pending_guides: Vec<PendingGuideRefs>,
     pending_sections: Vec<PendingSectionRefs>,
     pending_active_layer: Option<u64>,
-    pending_active_material: Option<u64>,
     pending_active_scene: Option<u64>,
     pending_selected_style: Option<u64>,
+    working_style_name: Option<String>,
     pending_active_sections: Vec<(DefIdx, u64)>,
     pending_text_style_font: Option<u64>,
     pending_dim_style_font: Option<u64>,
@@ -1401,6 +1432,7 @@ struct VffBuilder {
     unmapped_tags: BTreeMap<(&'static str, u16), u64>,
     unmapped_ro_count: u64,
     unmapped_ro_tags: BTreeSet<u16>,
+    polyline3d_skipped: u64,
 }
 
 struct DrawingHeader {
@@ -1412,7 +1444,6 @@ struct DrawingHeader {
 }
 
 type ParsedAttrDict = (String, Vec<(String, AttrValue)>);
-type TexturePayload = (Vec<u8>, Option<String>);
 
 impl VffBuilder {
     fn new(model: SkpModel) -> Self {
@@ -1430,9 +1461,9 @@ impl VffBuilder {
             pending_guides: Vec::new(),
             pending_sections: Vec::new(),
             pending_active_layer: None,
-            pending_active_material: None,
             pending_active_scene: None,
             pending_selected_style: None,
+            working_style_name: None,
             pending_active_sections: Vec::new(),
             pending_text_style_font: None,
             pending_dim_style_font: None,
@@ -1444,6 +1475,7 @@ impl VffBuilder {
             unmapped_tags: BTreeMap::new(),
             unmapped_ro_count: 0,
             unmapped_ro_tags: BTreeSet::new(),
+            polyline3d_skipped: 0,
         }
     }
 
@@ -1593,9 +1625,10 @@ impl VffBuilder {
                 TAG_PAGES_MODEL => self.parse_pages_section(ctx, payload, 1)?,
                 TAG_LINE_STYLES => self.parse_line_styles_section(ctx, payload, 1)?,
                 TAG_MODEL_PROPS => {
-                    self.model.model_attr_dicts = self.parse_attr_list(ctx, payload, 1)?;
+                    self.model.model_attr_dicts = self.parse_attr_list(ctx, payload, 1, None)?;
                 }
-                0x0063 | 0x01F5 | 0x020A | 0x020F | 0x0205 => {}
+                TAG_CLASSIFICATIONS => self.parse_classifications_section(ctx, payload, 1)?,
+                0x0063 | 0x01F5 | 0x020A | 0x020F => {}
                 0x0201 => {
                     if !payload.is_empty() && !self.note_unmapped("root", tag) {
                         break;
@@ -1645,6 +1678,7 @@ impl VffBuilder {
         ctx: &DecodeContext<'_>,
         mut payload: View<'_>,
         depth: usize,
+        mut uv_out: Option<&mut [Option<UvMapping>; 2]>,
     ) -> Result<(u64, Span), CodecError> {
         if !self.enter_tlv_depth(depth, "entity base") {
             return Ok((0, Span::EMPTY));
@@ -1660,7 +1694,7 @@ impl VffBuilder {
                     }
                 }
                 TAG_ENTITY_ATTRS => {
-                    attrs = self.parse_attr_list(ctx, val, depth + 1)?;
+                    attrs = self.parse_attr_list(ctx, val, depth + 1, uv_out.as_deref_mut())?;
                 }
                 _ => {}
             }
@@ -1673,6 +1707,7 @@ impl VffBuilder {
         ctx: &DecodeContext<'_>,
         mut payload: View<'_>,
         depth: usize,
+        mut uv_out: Option<&mut [Option<UvMapping>; 2]>,
     ) -> Result<DrawingHeader, CodecError> {
         if !self.enter_tlv_depth(depth, "drawing header") {
             return Ok(DrawingHeader {
@@ -1694,7 +1729,8 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "drawing") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, attrs) =
+                        self.parse_entity_base(ctx, val, depth + 1, uv_out.as_deref_mut())?;
                     hdr.entity_id = id;
                     hdr.attr_dicts = attrs;
                 }
@@ -1716,9 +1752,10 @@ impl VffBuilder {
         ctx: &DecodeContext<'_>,
         payload: View<'_>,
         depth: usize,
+        uv_out: Option<&mut [Option<UvMapping>; 2]>,
     ) -> Result<Span, CodecError> {
         let mut dicts = Vec::new();
-        self.collect_attr_dicts(ctx, payload, depth, &mut dicts)?;
+        self.collect_attr_dicts(ctx, payload, depth, &mut dicts, uv_out)?;
         Ok(self.model.push_attr_dicts(dicts))
     }
 
@@ -1728,6 +1765,7 @@ impl VffBuilder {
         mut payload: View<'_>,
         depth: usize,
         out: &mut Vec<ParsedAttrDict>,
+        mut uv_out: Option<&mut [Option<UvMapping>; 2]>,
     ) -> Result<(), CodecError> {
         if !self.enter_tlv_depth(depth, "nested attr list") {
             return Ok(());
@@ -1735,7 +1773,7 @@ impl VffBuilder {
         let _d = ctx.enter_nested("skp nested attr list")?;
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "attr list") {
             if tag == TAG_ATTR_LIST {
-                self.collect_attr_dicts(ctx, val, depth + 1, out)?;
+                self.collect_attr_dicts(ctx, val, depth + 1, out, uv_out.as_deref_mut())?;
                 continue;
             }
             if tag != TAG_ATTR_SET {
@@ -1746,7 +1784,191 @@ impl VffBuilder {
                     if let Some(dict) = self.parse_attr_dict(ctx, sval, depth + 2)? {
                         out.push(dict);
                     }
+                } else if st == TAG_FACE_UV {
+                    if let Some(target) = uv_out.as_deref_mut() {
+                        self.parse_face_uv_record(ctx, sval, depth + 2, target)?;
+                    }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_face_uv_record(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        mut payload: View<'_>,
+        depth: usize,
+        out: &mut [Option<UvMapping>; 2],
+    ) -> Result<(), CodecError> {
+        if !self.enter_tlv_depth(depth, "face uv") {
+            return Ok(());
+        }
+        let _d = ctx.enter_nested("skp face uv")?;
+        while let Some((side_tag, mut side_val)) = self.next_tlv(&mut payload, "face uv") {
+            let side_idx = match side_tag {
+                TAG_FACE_UV_FRONT => 0,
+                TAG_FACE_UV_BACK => 1,
+                _ => continue,
+            };
+            while let Some((wrap_tag, mut wrap_val)) = self.next_tlv(&mut side_val, "face uv side")
+            {
+                if wrap_tag != TAG_FACE_UV_SIDE {
+                    continue;
+                }
+                let mut flags = 0_u32;
+                let mut matrix = None;
+                let mut plane_vec = None;
+                let mut samples = Vec::new();
+                while let Some((ft, fval)) = self.next_tlv(&mut wrap_val, "face uv field") {
+                    match ft {
+                        TAG_FACE_UV_FLAGS => {
+                            if let Some(parsed) = read_u32_exact(fval.window()) {
+                                flags = parsed;
+                            }
+                        }
+                        TAG_FACE_UV_MATRIX => {
+                            if let Some(m) = read_f64_array::<9>(fval.window()) {
+                                matrix = Some([
+                                    m[0], m[1], m[2], 0.0, m[3], m[4], m[5], 0.0, m[6], m[7], m[8],
+                                    0.0, 0.0, 0.0, 0.0, 1.0,
+                                ]);
+                            }
+                        }
+                        TAG_FACE_UV_PROJ => {
+                            plane_vec = read_f64_array::<3>(fval.window());
+                        }
+                        TAG_FACE_UV_PINS => {
+                            let mut pins = fval;
+                            while let Some((pt, mut pval)) = self.next_tlv(&mut pins, "face uv pin")
+                            {
+                                if pt != TAG_FACE_UV_PIN {
+                                    continue;
+                                }
+                                let mut uv = None;
+                                let mut xy = None;
+                                while let Some((ct, cval)) =
+                                    self.next_tlv(&mut pval, "face uv pin coord")
+                                {
+                                    match ct {
+                                        TAG_FACE_UV_PIN_UV => {
+                                            uv = read_f64_array::<2>(cval.window());
+                                        }
+                                        TAG_FACE_UV_PIN_PT => {
+                                            xy = read_f64_array::<2>(cval.window());
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                if let (Some([sx, sy]), Some([px, py])) = (uv, xy) {
+                                    samples.push(([px, py, 0.0], [sx, sy, 1.0]));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if (flags & 1) != 0 || plane_vec.is_some() || !samples.is_empty() {
+                    let cost = u64_from_index(samples.len())
+                        .checked_mul(u64_from_index(size_of::<([f64; 3], [f64; 3])>()))
+                        .and_then(|bytes| {
+                            u64_from_index(size_of::<UvMapping>()).checked_add(bytes)
+                        });
+                    let Some(cost) = cost else {
+                        self.model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            "face UV mapping byte size overflows",
+                            None,
+                        );
+                        continue;
+                    };
+                    if ctx.admit_optional(cost, 1, "skp face uv mapping").is_ok() {
+                        out[side_idx] = Some(UvMapping {
+                            samples,
+                            matrix,
+                            plane_vec,
+                            source_tag: Some(side_tag),
+                        });
+                    } else {
+                        self.model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            "face UV mapping exceeds decode budget",
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_classifications_section(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        mut payload: View<'_>,
+        depth: usize,
+    ) -> Result<(), CodecError> {
+        if !self.enter_tlv_depth(depth, "classifications") {
+            return Ok(());
+        }
+        let _d = ctx.enter_nested("skp classifications")?;
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "classifications") {
+            if tag != TAG_CLASSIF_SCHEMA {
+                continue;
+            }
+            let mut name = String::new();
+            let mut dir_path = None;
+            let mut member_path = None;
+            while let Some((ft, fval)) = self.next_tlv(&mut val, "classification schema") {
+                let bytes = fval.window();
+                match ft {
+                    TAG_CLASSIF_NAME => {
+                        if let Some(s) = read_utf8_charged(
+                            ctx,
+                            bytes,
+                            &mut self.model,
+                            "skp classification schema name",
+                        ) {
+                            name = s;
+                        }
+                    }
+                    TAG_CLASSIF_DIR => {
+                        dir_path = read_utf8_charged(
+                            ctx,
+                            bytes,
+                            &mut self.model,
+                            "skp classification schema dir path",
+                        )
+                        .filter(|s| !s.is_empty());
+                    }
+                    TAG_CLASSIF_MEMBER => {
+                        member_path = read_utf8_charged(
+                            ctx,
+                            bytes,
+                            &mut self.model,
+                            "skp classification schema member path",
+                        )
+                        .filter(|s| !s.is_empty());
+                    }
+                    _ => {}
+                }
+            }
+            if !name.is_empty()
+                && ctx
+                    .admit_optional(
+                        u64_from_index(size_of::<ClassificationSchema>()),
+                        1,
+                        "skp classification schema",
+                    )
+                    .is_ok()
+            {
+                self.model
+                    .classification_schemas
+                    .push(ClassificationSchema {
+                        name,
+                        dir_path,
+                        member_path,
+                    });
             }
         }
         Ok(())
@@ -2131,7 +2353,7 @@ impl VffBuilder {
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "def container") {
             match tag {
                 TAG_DRAWING => {
-                    let hdr = self.parse_drawing_header(ctx, val, depth + 1)?;
+                    let hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?;
                     let def = &mut self.model.definitions[def_idx.index()];
                     if def_idx != DefIdx::ROOT && hdr.entity_id != 0 {
                         def.entity_id = hdr.entity_id;
@@ -2285,7 +2507,22 @@ impl VffBuilder {
                         break;
                     }
                 }
-                0x1395 | 0x139D | 0x13A4 => {
+                0x1395 => {
+                    let mut count = 0_u64;
+                    let mut poly_list = val;
+                    while let Some((pt, _)) = self.next_tlv(&mut poly_list, "polylines") {
+                        if pt == 0x4844 {
+                            count = count.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("skp polyline count overflow")
+                            })?;
+                        }
+                    }
+                    self.polyline3d_skipped = self
+                        .polyline3d_skipped
+                        .checked_add(count.max(1))
+                        .ok_or_else(|| CodecError::malformed("skp polyline total overflow"))?;
+                }
+                0x139D | 0x13A4 => {
                     if !self.note_unmapped("defc", tag) {
                         break;
                     }
@@ -2315,7 +2552,7 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "vertex") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, _) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, _) = self.parse_entity_base(ctx, val, depth + 1, None)?;
                     eid = id;
                 }
                 TAG_VERTEX_POINT => pos = read_f64_array::<3>(val.window()),
@@ -2375,7 +2612,7 @@ impl VffBuilder {
         let mut curve_id: Option<u64> = None;
         while let Some((tag, val)) = self.next_tlv(&mut payload, "edge") {
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
                 TAG_EDGE_START => start_vid = read_var_le_u64(val.window()),
                 TAG_EDGE_END => end_vid = read_var_le_u64(val.window()),
                 TAG_EDGE_CURVE => curve_id = read_var_le_u64(val.window()),
@@ -2417,10 +2654,13 @@ impl VffBuilder {
         };
         let mut plane: Option<[f64; 4]> = None;
         let mut back_mat_id: Option<u64> = None;
+        let mut uv_mappings: [Option<UvMapping>; 2] = [None, None];
         let mut loops: Vec<Vec<PendingEdgeUse>> = Vec::new();
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "face") {
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => {
+                    hdr = self.parse_drawing_header(ctx, val, depth + 1, Some(&mut uv_mappings))?
+                }
                 TAG_FACE_PLANE => plane = read_f64_array::<4>(val.window()),
                 TAG_FACE_BACK_MATERIAL => back_mat_id = read_var_le_u64(val.window()),
                 TAG_FACE_LOOPS => {
@@ -2508,6 +2748,7 @@ impl VffBuilder {
             loops,
             front_mat_id: hdr.mat_id,
             back_mat_id,
+            uv_mappings,
             layer_id: hdr.layer_id,
             flags: hdr.flags,
             attr_dicts: hdr.attr_dicts,
@@ -2534,7 +2775,7 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "curve") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
@@ -2657,7 +2898,7 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "instance") {
             let bytes = val.window();
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
                 TAG_INSTANCE_NAME => {
                     name = read_utf8_charged(ctx, bytes, &mut self.model, "skp instance name")
                         .filter(|s| !s.is_empty());
@@ -2735,7 +2976,7 @@ impl VffBuilder {
                 TAG_ANNOTATION_BASE => {
                     while let Some((bt, bval)) = self.next_tlv(&mut val, "guide base") {
                         if bt == TAG_DRAWING {
-                            hdr = self.parse_drawing_header(ctx, bval, depth + 2)?;
+                            hdr = self.parse_drawing_header(ctx, bval, depth + 2, None)?;
                         }
                     }
                 }
@@ -2810,7 +3051,7 @@ impl VffBuilder {
                 TAG_ANNOTATION_BASE => {
                     while let Some((bt, bval)) = self.next_tlv(&mut val, "guide point base") {
                         if bt == TAG_DRAWING {
-                            hdr = self.parse_drawing_header(ctx, bval, depth + 2)?;
+                            hdr = self.parse_drawing_header(ctx, bval, depth + 2, None)?;
                         }
                     }
                 }
@@ -2883,7 +3124,7 @@ impl VffBuilder {
         let mut symbol: Option<String> = None;
         while let Some((tag, val)) = self.next_tlv(&mut payload, "section plane") {
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
                 TAG_SECTION_PLANE_EQ => plane = read_f64_array::<4>(val.window()),
                 TAG_SECTION_NAME => {
                     name =
@@ -3036,7 +3277,7 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "text") {
             let bytes = val.window();
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
                 TAG_TEXT_STRING => {
                     if let Some(s) =
                         read_utf8_charged(ctx, bytes, &mut self.model, "skp text string")
@@ -3154,7 +3395,9 @@ impl VffBuilder {
                 TAG_DIM_HEAD => {
                     while let Some((ht, hval)) = self.next_tlv(&mut val, "dimension head") {
                         match ht {
-                            TAG_DRAWING => hdr = self.parse_drawing_header(ctx, hval, depth + 2)?,
+                            TAG_DRAWING => {
+                                hdr = self.parse_drawing_header(ctx, hval, depth + 2, None)?
+                            }
                             TAG_DIM_HEAD_TEXT => {
                                 text = read_utf8_charged(
                                     ctx,
@@ -3175,8 +3418,12 @@ impl VffBuilder {
                 TAG_DIM_NORMAL => normal = read_f64_array::<3>(bytes),
                 TAG_DIM_XAXIS => x_axis = read_f64_array::<3>(bytes),
                 TAG_DIM_OFFSET => offset = read_f64_array::<1>(bytes).map(|a| a[0]),
-                TAG_DIM_ARROW => align_mode = read_u32_exact(bytes),
-                0x5BD1 => {}
+                TAG_DIM_ALIGN_MODE => align_mode = read_u32_exact(bytes),
+                TAG_DIM_ARROW => {
+                    if arrow_type.is_none() {
+                        arrow_type = read_u32_exact(bytes);
+                    }
+                }
                 0x5BD3 => {
                     if !is_all_zero(bytes) && !self.note_unmapped("dim", tag) {
                         break;
@@ -3206,6 +3453,7 @@ impl VffBuilder {
             normal,
             x_axis,
             offset,
+            radial_angle: None,
             text,
             arrow_type,
             align_mode,
@@ -3251,6 +3499,7 @@ impl VffBuilder {
         let mut text: Option<String> = None;
         let mut target_entity_id: Option<u64> = None;
         let mut offset: Option<f64> = None;
+        let mut radial_angle: Option<f64> = None;
         let mut is_diameter = false;
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "radial dimension") {
             let bytes = val.window();
@@ -3258,7 +3507,9 @@ impl VffBuilder {
                 TAG_DIM_HEAD => {
                     while let Some((ht, hval)) = self.next_tlv(&mut val, "radial dimension head") {
                         match ht {
-                            TAG_DRAWING => hdr = self.parse_drawing_header(ctx, hval, depth + 2)?,
+                            TAG_DRAWING => {
+                                hdr = self.parse_drawing_header(ctx, hval, depth + 2, None)?
+                            }
                             TAG_DIM_HEAD_TEXT => {
                                 text = read_utf8_charged(
                                     ctx,
@@ -3275,13 +3526,9 @@ impl VffBuilder {
                     }
                 }
                 TAG_DIM_RADIAL_TARGET => target_entity_id = read_var_le_u64(bytes),
+                TAG_DIM_RADIAL_ANGLE => radial_angle = read_f64_array::<1>(bytes).map(|a| a[0]),
                 TAG_DIM_RADIAL_OFFSET => offset = read_f64_array::<1>(bytes).map(|a| a[0]),
                 TAG_DIM_RADIAL_IS_DIAMETER => is_diameter = bytes.first().is_some_and(|&b| b != 0),
-                0x5DC3 => {
-                    if !is_all_zero(bytes) && !self.note_unmapped("rdim", tag) {
-                        break;
-                    }
-                }
                 other => {
                     if !self.note_unmapped("rdim", other) {
                         break;
@@ -3315,6 +3562,7 @@ impl VffBuilder {
             normal: None,
             x_axis: None,
             offset,
+            radial_angle,
             text,
             arrow_type,
             align_mode: None,
@@ -3363,7 +3611,7 @@ impl VffBuilder {
                         }
                     }
                     TAG_MATERIAL_ACTIVE => {
-                        self.pending_active_material = read_var_le_u64(list.window());
+                        // Active material is transient editor UI state; skip its reference.
                     }
                     _ => {}
                 }
@@ -3387,7 +3635,7 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "material") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
@@ -3398,8 +3646,8 @@ impl VffBuilder {
                         name = s;
                     }
                 }
-                0x32CB | 0x32CE => {}
-                0x32CA | 0x32CD => {
+                0x32CB | 0x32CE | 0x32CA => {}
+                0x32CD => {
                     if !is_all_zero(val.window()) && !self.note_unmapped("mat", tag) {
                         break;
                     }
@@ -3507,7 +3755,7 @@ impl VffBuilder {
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "layer") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
@@ -3606,6 +3854,14 @@ impl VffBuilder {
         let mut subfolders = Vec::new();
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "layer folder") {
             match tag {
+                TAG_ENTITY_BASE => {
+                    let (id, _) = self.parse_entity_base(ctx, val, depth + 1, None)?;
+                    if id != 0 {
+                        self.model.layer_folders[idx.index()].entity_id = id;
+                        self.model.layer_folders[idx.index()].persistent_id = NonZeroU64::new(id);
+                        self.model.index_entity(id, EntityRef::LayerFolder(idx));
+                    }
+                }
                 TAG_LAYER_FOLDER_NAME => {
                     if let Some(s) =
                         read_utf8_charged(ctx, val.window(), &mut self.model, "skp folder name")
@@ -3653,7 +3909,6 @@ impl VffBuilder {
                         break;
                     }
                 }
-                TAG_ENTITY_BASE => {}
                 other => {
                     if !self.note_unmapped("folder", other) {
                         break;
@@ -3698,7 +3953,7 @@ impl VffBuilder {
                         let bytes = fval.window();
                         match ft {
                             TAG_ENTITY_BASE => {
-                                eid = self.parse_entity_base(ctx, fval, depth + 4)?.0;
+                                eid = self.parse_entity_base(ctx, fval, depth + 4, None)?.0;
                             }
                             TAG_LINESTYLE_NAME => {
                                 if let Some(s) = read_utf8_charged(
@@ -3798,7 +4053,7 @@ impl VffBuilder {
                         let bytes = ival.window();
                         match it {
                             TAG_ENTITY_BASE => {
-                                eid = self.parse_entity_base(ctx, ival, depth + 4)?.0;
+                                eid = self.parse_entity_base(ctx, ival, depth + 4, None)?.0;
                             }
                             TAG_FONT_NAME => {
                                 if let Some(s) =
@@ -4328,18 +4583,29 @@ impl VffBuilder {
                     }
                     TAG_STYLE_WORKING => {
                         let mut wrap = sval;
-                        while let Some((wt, wval)) = self.next_tlv(&mut wrap, "style working") {
+                        while let Some((wt, mut wval)) = self.next_tlv(&mut wrap, "style working") {
                             if wt == TAG_STYLE {
-                                // discarded-value: working style XML is loaded from styles/*_1/style.xml
-                                let _ = wval;
+                                while let Some((ft, fval)) =
+                                    self.next_tlv(&mut wval, "style working body")
+                                {
+                                    if ft == TAG_STYLE_NAME {
+                                        if let Some(s) = read_utf8_charged(
+                                            ctx,
+                                            fval.window(),
+                                            &mut self.model,
+                                            "skp working style name",
+                                        ) {
+                                            if !s.is_empty() {
+                                                self.working_style_name = Some(s);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    0x697C => {
-                        if !is_all_zero(sval.window()) && !self.note_unmapped("sty_sec", st) {
-                            break;
-                        }
-                    }
+                    // Editor dirty flag (`style_changed`), omitted without loss.
+                    0x697C => {}
                     other => {
                         if !self.note_unmapped("sty_sec", other) {
                             break;
@@ -4368,7 +4634,7 @@ impl VffBuilder {
         while let Some((tag, val)) = self.next_tlv(&mut payload, "style") {
             let bytes = val.window();
             match tag {
-                TAG_ENTITY_BASE => eid = self.parse_entity_base(ctx, val, depth + 1)?.0,
+                TAG_ENTITY_BASE => eid = self.parse_entity_base(ctx, val, depth + 1, None)?.0,
                 TAG_STYLE_GUID => guid = read_guid_16(bytes),
                 TAG_STYLE_PATH => {
                     path = read_utf8_charged(ctx, bytes, &mut self.model, "skp style path")
@@ -4477,6 +4743,7 @@ impl VffBuilder {
         let mut style_id = None;
         let mut hidden_layer_ids = Vec::new();
         let mut hidden_entity_ids = Vec::new();
+        let mut active_section_id = None;
         let mut include_in_animation = true;
         let mut transition_time = None;
         let mut delay_time = None;
@@ -4487,7 +4754,8 @@ impl VffBuilder {
                     while let Some((bt, bval)) = self.next_tlv(&mut val, "page base") {
                         match bt {
                             TAG_ENTITY_BASE => {
-                                let (id, attrs) = self.parse_entity_base(ctx, bval, depth + 2)?;
+                                let (id, attrs) =
+                                    self.parse_entity_base(ctx, bval, depth + 2, None)?;
                                 eid = id;
                                 attr_dicts = attrs;
                             }
@@ -4549,9 +4817,19 @@ impl VffBuilder {
                         name_fallback = s;
                     }
                 }
+                TAG_PAGE_ACTIVE_SECTIONS => {
+                    active_section_id = read_len_prefixed_id_list_charged(
+                        ctx,
+                        bytes,
+                        &mut self.model,
+                        "page active sections",
+                    )
+                    .into_iter()
+                    .next();
+                }
                 TAG_PAGE_TRANSITION => transition_time = read_f64_array::<1>(bytes).map(|a| a[0]),
                 TAG_PAGE_DELAY => delay_time = read_f64_array::<1>(bytes).map(|a| a[0]),
-                0x7151 | 0x7158 | 0x715C => {}
+                0x7158 | 0x715C => {}
                 0x7159 => {
                     if !bytes.is_empty() && !self.note_unmapped("page", tag) {
                         break;
@@ -4597,7 +4875,7 @@ impl VffBuilder {
                 style: None,
                 hidden_layer_ids,
                 hidden_entity_ids,
-                active_section_id: None,
+                active_section_id,
                 include_in_animation,
                 transition_time,
                 delay_time,
@@ -4841,6 +5119,17 @@ impl VffBuilder {
             }
             let loop_span = Span::from_usize(loop_start, loop_count).unwrap_or(Span::EMPTY);
             let def = &mut self.model.definitions[pf.def.index()];
+            let [front_uv_opt, back_uv_opt] = pf.uv_mappings;
+            let front_uv = front_uv_opt.and_then(|uv| {
+                let idx = UvMappingIdx::from_usize(def.uv_mappings.len())?;
+                def.uv_mappings.push(uv);
+                Some(idx)
+            });
+            let back_uv = back_uv_opt.and_then(|uv| {
+                let idx = UvMappingIdx::from_usize(def.uv_mappings.len())?;
+                def.uv_mappings.push(uv);
+                Some(idx)
+            });
             let Some(fidx) = crate::model::FaceIdx::from_usize(def.faces.len()) else {
                 continue;
             };
@@ -4851,8 +5140,8 @@ impl VffBuilder {
                 loops: loop_span,
                 front_material,
                 back_material,
-                front_uv: None,
-                back_uv: None,
+                front_uv,
+                back_uv,
                 layer,
                 flags: pf.flags,
                 attr_dicts: pf.attr_dicts,
@@ -4939,7 +5228,6 @@ impl VffBuilder {
             self.model.layer_folders[fidx.index()].layers = resolved;
         }
         self.model.active_layer = self.resolve_layer(self.pending_active_layer);
-        self.model.active_material = self.resolve_material(self.pending_active_material);
         self.model.active_scene =
             self.pending_active_scene
                 .and_then(|id| match self.model.entity(id) {
@@ -5085,7 +5373,7 @@ fn read_archive_xml(
 ) -> Option<String> {
     let bytes = match open_optional_member(ctx, snapshot, name, MAX_XML_BYTES, false, true) {
         Ok(bytes) => bytes,
-        Err(MemberOpenError::Rejected(reason)) => {
+        Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
             model.push_diagnostic(DiagnosticKind::XmlError, reason, None);
             return None;
         }
@@ -5112,13 +5400,32 @@ fn read_archive_xml(
     Some(text.to_owned())
 }
 
+enum CachedTexture {
+    Loaded(Option<String>),
+    OverBudget,
+    Failed,
+}
+
+enum LoadedTexture {
+    Bytes(Vec<u8>, Option<String>),
+    Reused(Option<String>),
+    Missing,
+}
+
 fn read_texture_bytes(
     ctx: &DecodeContext<'_>,
     snapshot: &ArchiveSnapshot<'_>,
     member_path: &str,
     texture_count: &mut usize,
+    tex_cache: &mut HashMap<String, CachedTexture>,
     model: &mut SkpModel,
-) -> Option<TexturePayload> {
+) -> LoadedTexture {
+    if let Some(cached) = tex_cache.get(member_path) {
+        return match cached {
+            CachedTexture::Loaded(mime) => LoadedTexture::Reused(mime.clone()),
+            CachedTexture::OverBudget | CachedTexture::Failed => LoadedTexture::Missing,
+        };
+    }
     if *texture_count >= MAX_TEXTURE_MEMBERS {
         if *texture_count == MAX_TEXTURE_MEMBERS {
             model.push_diagnostic(
@@ -5128,7 +5435,7 @@ fn read_texture_bytes(
             );
             *texture_count = MAX_TEXTURE_MEMBERS + 1;
         }
-        return None;
+        return LoadedTexture::Missing;
     }
     if MemberPath::of(member_path) != MemberPath::File {
         model.push_diagnostic(
@@ -5136,7 +5443,8 @@ fn read_texture_bytes(
             format!("texture member path `{member_path}` is invalid"),
             None,
         );
-        return None;
+        tex_cache.insert(member_path.to_owned(), CachedTexture::Failed);
+        return LoadedTexture::Missing;
     }
     if let Some(next) = texture_count.checked_add(1) {
         *texture_count = next;
@@ -5144,9 +5452,10 @@ fn read_texture_bytes(
     let payload =
         match open_optional_member(ctx, snapshot, member_path, MAX_TEXTURE_BYTES, true, true) {
             Ok(bytes) => bytes,
-            Err(MemberOpenError::Rejected(reason)) => {
+            Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
                 model.push_diagnostic(DiagnosticKind::TextureError, reason, None);
-                return None;
+                tex_cache.insert(member_path.to_owned(), CachedTexture::Failed);
+                return LoadedTexture::Missing;
             }
         };
     let bytes = payload.as_slice();
@@ -5154,17 +5463,16 @@ fn read_texture_bytes(
         .admit_optional(u64_from_index(bytes.len()), 0, "skp material texture")
         .is_err()
     {
-        model.push_diagnostic(
-            DiagnosticKind::TextureError,
-            format!("`{member_path}` exceeds remaining retained-byte allowance"),
-            None,
-        );
-        return None;
+        model.over_budget_textures.push(member_path.to_owned());
+        tex_cache.insert(member_path.to_owned(), CachedTexture::OverBudget);
+        return LoadedTexture::Missing;
     }
+    model.charged_texture_members.insert(member_path.to_owned());
     let mime = sniff_image_mime(bytes)
         .or_else(|| image_media_type(member_path))
         .map(str::to_owned);
-    Some((bytes.to_vec(), mime))
+    tex_cache.insert(member_path.to_owned(), CachedTexture::Loaded(mime.clone()));
+    LoadedTexture::Bytes(bytes.to_vec(), mime)
 }
 
 struct TextureSpec<'a> {
@@ -5180,6 +5488,7 @@ fn load_material_texture(
     snapshot: &ArchiveSnapshot<'_>,
     spec: &TextureSpec<'_>,
     texture_count: &mut usize,
+    tex_cache: &mut HashMap<String, CachedTexture>,
     model: &mut SkpModel,
 ) -> Texture {
     let member_path = spec
@@ -5194,9 +5503,10 @@ fn load_material_texture(
             }
         });
     let (image_bytes, mime) = if let Some(ref mp) = member_path {
-        match read_texture_bytes(ctx, snapshot, mp, texture_count, model) {
-            Some((bytes, mime)) => (Some(bytes), mime),
-            None => (None, None),
+        match read_texture_bytes(ctx, snapshot, mp, texture_count, tex_cache, model) {
+            LoadedTexture::Bytes(bytes, mime) => (Some(bytes), mime),
+            LoadedTexture::Reused(mime) => (None, mime),
+            LoadedTexture::Missing => (None, None),
         }
     } else {
         (None, None)
@@ -5228,6 +5538,7 @@ fn parse_material_xml_doc(
     folder: &str,
     xml: &str,
     texture_count: &mut usize,
+    tex_cache: &mut HashMap<String, CachedTexture>,
     model: &mut SkpModel,
 ) -> Option<ParsedMaterialXml> {
     let doc = match roxmltree::Document::parse(xml) {
@@ -5256,18 +5567,13 @@ fn parse_material_xml_doc(
     let blue = mat_el
         .attribute("colorBlue")
         .and_then(|v| v.parse::<u8>().ok());
-    let alpha = mat_el
+    let raw_trans = mat_el
         .attribute("trans")
         .and_then(|v| v.parse::<f64>().ok());
     let use_alpha = mat_el.attribute("useTrans").is_some_and(|v| v == "1");
-    let alpha_byte = if use_alpha {
-        alpha
-            .map(|t| (t.clamp(0.0, 1.0) * 255.0).round())
-            .and_then(|v| format!("{v:.0}").parse::<u8>().ok())
-            .unwrap_or(255)
-    } else {
-        255
-    };
+    let opacity = crate::model::opacity_from_transparency(use_alpha, raw_trans);
+    let alpha = Some(opacity);
+    let alpha_byte = cadmpeg_core::convert::unit_f64_to_u8(opacity);
     let color = match (red, green, blue) {
         (Some(r), Some(g), Some(b)) => Some(Rgba {
             r,
@@ -5281,7 +5587,7 @@ fn parse_material_xml_doc(
     let colorize_type = mat_el
         .attribute("colorizeType")
         .and_then(|v| v.parse::<u32>().ok());
-    let colorized = colorize_type.is_some_and(|c| c != 0);
+    let colorized = material_type == Some(2);
 
     let mut texture: Option<Texture> = None;
     let mut avg_color: Option<Rgba> = None;
@@ -5315,6 +5621,7 @@ fn parse_material_xml_doc(
                 height_inches,
             },
             texture_count,
+            tex_cache,
             model,
         ));
     }
@@ -5352,6 +5659,7 @@ fn parse_material_xml_doc(
                     height_inches: pbr_y_scale,
                 },
                 texture_count,
+                tex_cache,
                 model,
             ))
         };
@@ -5661,6 +5969,7 @@ fn load_material_xmls(
             members.push(entry.name.clone());
         }
     }
+    let mut tex_cache: HashMap<String, CachedTexture> = HashMap::new();
     for member in members {
         let Some(rest) = member.strip_prefix("materials/") else {
             continue;
@@ -5671,9 +5980,15 @@ fn load_material_xmls(
         let Some(xml) = read_archive_xml(ctx, snapshot, &member, model) else {
             continue;
         };
-        let Some(parsed) =
-            parse_material_xml_doc(ctx, snapshot, folder, &xml, texture_count, model)
-        else {
+        let Some(parsed) = parse_material_xml_doc(
+            ctx,
+            snapshot,
+            folder,
+            &xml,
+            texture_count,
+            &mut tex_cache,
+            model,
+        ) else {
             continue;
         };
         let target_idx = by_folder.get(folder).copied().or_else(|| {
@@ -5716,6 +6031,7 @@ fn load_style_xmls(
     ctx: &DecodeContext<'_>,
     snapshot: &ArchiveSnapshot<'_>,
     model: &mut SkpModel,
+    working_style_name: Option<&str>,
     xml_count: &mut usize,
 ) {
     let mut by_style_name: HashMap<String, Vec<usize>> = HashMap::new();
@@ -5803,7 +6119,11 @@ fn load_style_xmls(
                 }
             }
         }
-        if member.ends_with("_1/style.xml") && model.working_style_xml.is_none() {
+        let is_working = match working_style_name {
+            Some(wn) if !wn.is_empty() => member == format!("styles/{wn}/style.xml"),
+            _ => member.ends_with("_1/style.xml"),
+        };
+        if is_working && model.working_style_xml.is_none() {
             model.working_style_xml = Some(xml);
             continue;
         }
@@ -5831,7 +6151,6 @@ fn summarize_diagnostics(state: &VffBuilder, losses: &mut Vec<LossNote>) {
         let code = match kind {
             DiagnosticKind::TruncatedRecord
             | DiagnosticKind::MalformedRecord
-            | DiagnosticKind::UnknownTag
             | DiagnosticKind::DuplicateEntityId
             | DiagnosticKind::ResourceSkipped => SkpLossCode::RecordMalformed,
             DiagnosticKind::DanglingReference => SkpLossCode::DanglingReference,
@@ -5848,6 +6167,16 @@ fn summarize_diagnostics(state: &VffBuilder, losses: &mut Vec<LossNote>) {
             "{} additional VFF diagnostic(s) dropped past cap",
             model.dropped_diagnostics
         )));
+    }
+    if state.polyline3d_skipped > 0 {
+        losses.push(
+            SkpLossCode::PolylineSkipped
+                .note(format!(
+                    "{} VFF Polyline3d record(s) skipped",
+                    state.polyline3d_skipped
+                ))
+                .with_count(state.polyline3d_skipped),
+        );
     }
     for ((scope, tag), count) in &state.unmapped_tags {
         losses.push(SkpLossCode::RecordUnsupported.note(format!(
@@ -6426,15 +6755,16 @@ mod vff_reader_tests {
             model.materials[0].pbr.as_ref().unwrap().metallic_factor,
             Some(0.25)
         );
-        assert!(model.materials[0]
+        let diffuse_tex = model.materials[0].texture.as_ref().unwrap();
+        let rough_tex = model.materials[0]
             .pbr
             .as_ref()
             .unwrap()
             .roughness_texture
             .as_ref()
-            .unwrap()
-            .image_bytes
-            .is_some());
+            .unwrap();
+        assert_eq!(rough_tex.member_path, diffuse_tex.member_path);
+        assert!(rough_tex.image_bytes.is_none());
         assert_eq!(model.dicts(model.materials[0].attr_dicts).len(), 1);
         assert_eq!(model.layers.len(), 1);
         assert!(model.layers[0].line_style.is_some());
@@ -6890,7 +7220,6 @@ mod vff_reader_tests {
         assert_eq!(root.curves.len(), 2);
         assert!(!root.curves[0].closed, "2-edge open curve is not closed");
         assert!(root.curves[1].closed, "3-edge triangle curve is closed");
-        assert_eq!(model.active_material, Some(crate::model::MaterialIdx(0)));
         assert_eq!(model.active_scene, Some(crate::model::SceneIdx(0)));
         let tex = model.materials[0].texture.as_ref().unwrap();
         assert_eq!(
