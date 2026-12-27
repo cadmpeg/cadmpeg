@@ -121,6 +121,7 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &mut expected_operands,
         &native.construction_recipes,
         &native.design_parameter_scopes,
+        &native.design_component_naming_spaces,
         &native.asm_histories,
     );
     history::combine_tools::bind_combine_tools(
@@ -135,6 +136,7 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &mut expected_operands,
         &native.construction_recipes,
         &native.design_parameter_scopes,
+        &native.design_component_naming_spaces,
         &native.asm_histories,
         scope_histories,
     );

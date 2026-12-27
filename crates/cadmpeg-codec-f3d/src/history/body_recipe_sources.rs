@@ -11,7 +11,7 @@ use super::{finalized_documents, projection_was_finalized};
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use std::collections::HashMap;
 
@@ -19,6 +19,7 @@ pub(crate) fn bind(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
     scopes: &[DesignParameterScope],
+    naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) {
@@ -45,7 +46,7 @@ pub(crate) fn bind(
         {
             continue;
         }
-        match body_recipe_operand_state_indexes(operand, &scopes, histories) {
+        match body_recipe_operand_state_indexes(operand, &scopes, naming_spaces, histories) {
             Some((history, _, _)) => read.push((position, history)),
             None => copies.push(position),
         }

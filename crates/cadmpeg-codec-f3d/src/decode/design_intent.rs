@@ -3174,6 +3174,7 @@ fn extend_related_design_records(
         &mut design.design_body_recipe_operands,
         &prereqs.construction_recipes,
         &design.design_parameter_scopes,
+        &prereqs.design_component_naming_spaces,
         &design.asm_histories,
         &scope_histories,
     );

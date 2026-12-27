@@ -2,7 +2,7 @@
 
 use super::bind;
 use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
-use crate::test_support::history::{delta_state, history, history_scope};
+use crate::test_support::history::{component_context, delta_state, history, history_scope};
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
@@ -10,7 +10,7 @@ use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParam
 use cadmpeg_f3d_native::records::identity::RecordedValue;
 use cadmpeg_f3d_native::records::recipes::{
     ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
-    ConstructionRecipeSelector,
+    ConstructionRecipeSelector, DesignComponentNamingSpace,
 };
 use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
@@ -104,7 +104,8 @@ fn scope(record: u32, states: Option<(i64, i64)>) -> DesignParameterScope {
 
 /// The body slot and the BREP source of each operand, where the history of
 /// `bound` is that of every scope.
-fn sources(
+fn sources_in(
+    naming_spaces: &[DesignComponentNamingSpace],
     operands: &[DesignBodyRecipeOperand],
     histories: &[AsmHistory],
     bound: &str,
@@ -116,11 +117,18 @@ fn sources(
         .map(|scope| (scope.id.clone(), history_id(bound)))
         .collect::<HashMap<_, _>>();
     let mut operands = operands.to_vec();
-    bind_body_recipe_operand_history_candidates(&mut operands, &recipes, &scopes, histories);
+    bind_body_recipe_operand_history_candidates(
+        &mut operands,
+        &recipes,
+        &scopes,
+        naming_spaces,
+        histories,
+    );
     bind(
         &mut operands,
         &recipes,
         &scopes,
+        naming_spaces,
         histories,
         &scope_histories,
     );
@@ -128,6 +136,45 @@ fn sources(
         .into_iter()
         .map(|operand| (operand.resolved_body_slot, operand.resolved_brep_source))
         .collect()
+}
+
+fn sources(
+    operands: &[DesignBodyRecipeOperand],
+    histories: &[AsmHistory],
+    bound: &str,
+) -> Vec<(Option<i64>, Option<String>)> {
+    sources_in(&[], operands, histories, bound)
+}
+
+/// The result of the feature lies in one stream, and so do the faces that both
+/// recipes find in the final model.
+#[test]
+fn an_operand_reads_the_history_of_its_component_where_its_faces_lie_in_the_result() {
+    let contexts = [
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222",
+    ];
+    let naming_spaces = [
+        component_context(STREAM, contexts[0], "BREP.first.smbh"),
+        component_context(STREAM, contexts[1], "BREP.second.smbh"),
+    ];
+    let histories = [
+        linked_history(FIRST, "1018"),
+        linked_history(SECOND, "2036"),
+    ];
+    let mut operands = [
+        operand(100, 120, "1018", FIRST),
+        operand(100, 140, "2036", FIRST),
+        operand(200, 160, "2036", FIRST),
+    ];
+    for (operand, context) in operands.iter_mut().zip([0, 1, 1]) {
+        operand.context_id = contexts[context].to_owned().try_into().unwrap();
+    }
+    let second = (Some(SLOT), Some(SECOND.to_owned()));
+    assert_eq!(
+        sources_in(&naming_spaces, &operands, &histories, FIRST),
+        [(Some(SLOT), None), second.clone(), second]
+    );
 }
 
 #[test]
