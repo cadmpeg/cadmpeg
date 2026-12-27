@@ -695,6 +695,7 @@ fn excluded_seeds_keep_each_result_linked_to_its_seed_and_read_both_modes() {
         panic!("expected named seeds")
     };
     let seed_ids: Vec<_> = picks
+        .as_slice()
         .iter()
         .map(|pick| {
             let Some(PickContext::Occurrence(path)) = &pick.context else {
@@ -1085,6 +1086,7 @@ fn linked_seeds_keep_native_ids_and_read_result_modes_and_exclusions() {
         panic!("expected named seeds")
     };
     let ids: Vec<_> = picks
+        .as_slice()
         .iter()
         .map(|pick| {
             let Some(PickContext::Occurrence(path)) = &pick.context else {
