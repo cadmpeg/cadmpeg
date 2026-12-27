@@ -339,6 +339,13 @@ impl TolerantUse {
         Ok(Some(read))
     }
 
+    /// Whether the read of a `tcoedge` record depends on the curve of its edge.
+    pub(super) fn reads_edge_curve(record: &Record) -> bool {
+        let selector = tolerant_coedge_parameter_start(record) + 3;
+        matches!(record.chunk(selector), Some(Token::Long(1)))
+            && matches!(record.chunks().next_back(), Some(Token::Long(value)) if *value > 0)
+    }
+
     /// Whether the extension embeds a curve before a nonzero final LONG.
     fn has_unproven_curve(&self) -> bool {
         matches!(

@@ -15,7 +15,7 @@ use crate::brep::dense::{
     record_flags, RecordKind, FLAG_ENDS_WITH_ATTRIB, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT,
     R_VERTEX,
 };
-use crate::brep::entity::RecordGraph;
+use crate::brep::entity::{RecordGraph, TolerantUse};
 use crate::brep::geometry::{coedge_pcurve_ref, vertex_point_ref};
 use crate::brep::topology::walk_subshells;
 use crate::fast_hash::{FastMap, FastSet};
@@ -250,12 +250,6 @@ pub(crate) struct Subphase0Delta {
     pub(crate) face_surface_count_deltas: BTreeMap<i64, i64>,
 }
 
-fn has_extended_use_curve(record: &Record) -> bool {
-    let selector = crate::brep::geometry::tolerant_coedge_parameter_start(record) + 3;
-    matches!(record.chunk(selector), Some(Token::Long(1)))
-        && matches!(record.chunks().next_back(), Some(Token::Long(value)) if *value > 0)
-}
-
 impl Subphase0Delta {
     pub(crate) fn sort_dedup_all(&mut self) {
         sort_dedup(&mut self.dirty_faces);
@@ -303,7 +297,7 @@ impl LiveSlotGraph {
             .flat_map(SmallRevSet::iter)
             .filter(move |&slot| {
                 self.kind(slot) == Some(RecordKind::TCoedge)
-                    && self.record(slot).is_some_and(has_extended_use_curve)
+                    && self.record(slot).is_some_and(TolerantUse::reads_edge_curve)
             })
     }
 
