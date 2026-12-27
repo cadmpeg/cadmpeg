@@ -72,7 +72,7 @@ fn a_zero_body_frame_of_any_kind_name_checks_its_metadata_reference() {
         let bytes = frame(kind);
         assert_eq!(metadata_record(&bytes, kind), Some(METADATA), "{kind}");
         let mut flagged = bytes.clone();
-        flagged[30] = 1;
+        flagged[29] = 1;
         assert_eq!(
             metadata_record(&flagged, kind),
             Some(METADATA),
@@ -81,8 +81,8 @@ fn a_zero_body_frame_of_any_kind_name_checks_its_metadata_reference() {
         for (at, value) in [
             (20, 0),
             (25, 1),
-            (30, 2),
-            (31, 1),
+            (29, 2),
+            (30, 1),
             (36, 0),
             (37, 78),
             (55, 1),

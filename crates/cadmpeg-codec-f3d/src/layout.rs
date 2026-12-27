@@ -3708,12 +3708,12 @@ pub(crate) mod base_feature_wide_shifted_zero_body {
     pub(crate) const ZERO_RUN_9: usize = 11;
     /// Offset of `zero_body_marker` (`u8`). Spec §3.1.
     pub(crate) const ZERO_BODY_MARKER: usize = 20;
-    /// Offset of `prologue_zero_run_9` (`bytes[9]`). Spec §3.1.
-    pub(crate) const PROLOGUE_ZERO_RUN_9: usize = 21;
+    /// Offset of `prologue_zero_run_8` (`bytes[8]`). Spec §3.1.
+    pub(crate) const PROLOGUE_ZERO_RUN_8: usize = 21;
     /// Offset of `prologue_flag` (`u8`). Spec §3.1.
-    pub(crate) const PROLOGUE_FLAG: usize = 30;
-    /// Offset of `prologue_zero_run_5` (`bytes[5]`). Spec §3.1.
-    pub(crate) const PROLOGUE_ZERO_RUN_5: usize = 31;
+    pub(crate) const PROLOGUE_FLAG: usize = 29;
+    /// Offset of `prologue_zero_run_6` (`bytes[6]`). Spec §3.1.
+    pub(crate) const PROLOGUE_ZERO_RUN_6: usize = 30;
     /// Offset of `shared_metadata_marker` (`u8`). Spec §3.1.
     pub(crate) const SHARED_METADATA_MARKER: usize = 36;
     /// Offset of `shared_metadata_record` (`u64`, little-endian). Spec §3.1.

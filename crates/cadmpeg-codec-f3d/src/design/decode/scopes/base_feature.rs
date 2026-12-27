@@ -1248,17 +1248,17 @@ fn exact_wide_shifted_zero_body_base_feature(
         != [0; 9]
         || bytes.get(start + shifted_zero_body::ZERO_BODY_MARKER) != Some(&1)
         || bytes.get(
-            start + shifted_zero_body::PROLOGUE_ZERO_RUN_9
+            start + shifted_zero_body::PROLOGUE_ZERO_RUN_8
                 ..start + shifted_zero_body::PROLOGUE_FLAG,
-        )? != [0; 9]
+        )? != [0; 8]
         || !matches!(
             bytes.get(start + shifted_zero_body::PROLOGUE_FLAG),
             Some(0 | 1)
         )
         || bytes.get(
-            start + shifted_zero_body::PROLOGUE_ZERO_RUN_5
+            start + shifted_zero_body::PROLOGUE_ZERO_RUN_6
                 ..start + shifted_zero_body::SHARED_METADATA_MARKER,
-        )? != [0; 5]
+        )? != [0; 6]
     {
         return None;
     }
