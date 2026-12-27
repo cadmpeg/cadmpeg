@@ -123,9 +123,8 @@ impl<'a> Timelines<'a> {
             }
             let start = timeline.features.len();
             timeline.containers.push(TimelineContainer {
-                container,
                 parent,
-                features: start..start,
+                ..TimelineContainer::new(container, start..start)
             });
             Some(Open {
                 at: timeline.containers.len() - 1,

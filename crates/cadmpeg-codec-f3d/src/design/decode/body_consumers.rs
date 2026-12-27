@@ -2,7 +2,7 @@
 //! Bodies that a `Combine`, Remove, `MeshTessellate`, `SurfaceStitch`,
 //! `Extrude`, solid primitive, Coil, or `Pipe` scope names as consumed.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::container::ContainerRole;

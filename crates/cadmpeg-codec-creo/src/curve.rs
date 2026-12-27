@@ -17,15 +17,15 @@ use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
 
 use crate::axis::Sign;
+use crate::linear_system::{unique_solution, uniquely_solved_variables, LinearRow};
 use crate::psb::{self, compact_int, reference_id};
 use crate::scalar;
+use crate::uniqueness::UniqueById;
 
 pub(crate) mod body;
 
 const EPS_RELATION_ROUND: f64 = 1.0e-9;
 const EPS_DIMENSION_SOLUTION: f64 = 1.0e-9;
-const EPS_LINEAR_SYSTEM_COEFFICIENT: f64 = 1.0e-12;
-const EPS_LINEAR_SYSTEM_RESIDUAL: f64 = 1.0e-9;
 const EPS_ORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_CIRCLE_RESIDUAL: f64 = 1.0e-9;
 const EPS_ANGLE_AGREEMENT: f64 = 1.0e-6;
@@ -737,11 +737,8 @@ pub(crate) fn prototype_topology_rows(
     positional_rows: &[CurveTopologyRow],
     face_ids: &BTreeSet<u32>,
 ) -> Vec<CurveTopologyRow> {
-    let unique_prototypes =
-        cadmpeg_core::decode::unique_keys(prototypes.iter().map(|prototype| prototype.id));
-    let unique_topology = cadmpeg_core::decode::unique_keys(
-        prototype_topology.iter().map(|topology| topology.curve_id),
-    );
+    let prototypes = UniqueById::new(prototypes, |prototype| prototype.id);
+    let unique_topology = UniqueById::new(prototype_topology, |topology| topology.curve_id);
     let mut positional_ids = BTreeSet::new();
     for row in positional_rows {
         positional_ids.insert(row.id);
@@ -758,8 +755,7 @@ pub(crate) fn prototype_topology_rows(
     let mut rows = Vec::new();
     for topology in prototype_topology {
         if positional_ids.contains(&topology.curve_id)
-            || !unique_prototypes.contains(&topology.curve_id)
-            || !unique_topology.contains(&topology.curve_id)
+            || unique_topology.get(topology.curve_id).is_none()
             || !referenced_ids.contains(&topology.curve_id)
             || !topology
                 .faces
@@ -768,10 +764,7 @@ pub(crate) fn prototype_topology_rows(
         {
             continue;
         }
-        let Some(prototype) = prototypes
-            .iter()
-            .find(|prototype| prototype.id == topology.curve_id)
-        else {
+        let Some(prototype) = prototypes.get(topology.curve_id) else {
             continue;
         };
         let Some(directions) = prototype.directions else {
@@ -884,12 +877,8 @@ pub(crate) fn expression_records_with_model_name(
                 break;
             };
             let line_end = cursor + relative_end;
-            let Ok(text) = std::str::from_utf8(&payload[cursor..line_end]) else {
-                lines.clear();
-                break;
-            };
             lines.push(CurveExpressionLine {
-                text: text.to_owned(),
+                text: String::from_utf8_lossy(&payload[cursor..line_end]).into_owned(),
                 offset: cursor,
             });
             cursor = line_end + 1;
@@ -972,10 +961,10 @@ fn synchronize_solve_blocks(
 ) {
     for block in blocks {
         for assignment in &mut block.assignments {
-            if let Some(evaluated) = assignments
-                .iter()
-                .find(|evaluated| evaluated.offset == assignment.offset)
+            if let Ok(index) =
+                assignments.binary_search_by_key(&assignment.offset, |evaluated| evaluated.offset)
             {
+                let evaluated = &assignments[index];
                 assignment.value = evaluated.value.as_ref().map(copy_expression_value);
                 assignment.activation = evaluated.activation;
             }
@@ -1004,50 +993,16 @@ fn curve_equation_prohibited_constructs(lines: &[CurveExpressionLine]) -> Vec<St
                 prohibited.insert(keyword.to_owned());
             }
         }
-        let bytes = source.as_bytes();
-        let mut cursor = 0;
-        while cursor < bytes.len() {
-            if matches!(bytes[cursor], b'\'' | b'"') {
-                let delimiter = bytes[cursor];
-                cursor += 1;
-                while bytes.get(cursor).is_some_and(|byte| *byte != delimiter) {
-                    cursor += 1;
-                }
-                cursor += usize::from(bytes.get(cursor) == Some(&delimiter));
-                continue;
+        for (name, called) in relation_names(source) {
+            if let Some(function) = PROHIBITED_FUNCTIONS
+                .iter()
+                .find(|function| called && source[name.clone()].eq_ignore_ascii_case(function))
+            {
+                prohibited.insert((*function).to_owned());
             }
-            if bytes[cursor] == b'_' || bytes[cursor].is_ascii_alphabetic() {
-                let start = cursor;
-                let Some(end) = expression_identifier_end(bytes, start) else {
-                    cursor += 1;
-                    continue;
-                };
-                cursor = end;
-                let mut following = cursor;
-                while bytes.get(following).is_some_and(u8::is_ascii_whitespace) {
-                    following += 1;
-                }
-                let name = &source[start..end];
-                if bytes.get(following) == Some(&b'(')
-                    && PROHIBITED_FUNCTIONS
-                        .iter()
-                        .any(|candidate| name.eq_ignore_ascii_case(candidate))
-                    && !prohibited
-                        .iter()
-                        .any(|known: &String| known.eq_ignore_ascii_case(name))
-                {
-                    let mut name = name.to_owned();
-                    name.make_ascii_lowercase();
-                    prohibited.insert(name);
-                }
-                continue;
-            }
-            cursor += 1;
         }
     }
-    let mut ordered = Vec::new();
-    ordered.extend(prohibited);
-    ordered
+    prohibited.into_iter().collect()
 }
 
 #[derive(Default)]
@@ -1091,16 +1046,16 @@ fn expression_assignment(line: &CurveExpressionLine) -> Option<CurveExpressionAs
     } = &target
     {
         dependencies.push(parameter.to_owned());
-        extend_expression_dependencies(&mut dependencies, row)?;
+        extend_expression_dependencies(&mut dependencies, row);
         if let Some(column) = column {
-            extend_expression_dependencies(&mut dependencies, column)?;
+            extend_expression_dependencies(&mut dependencies, column);
         }
     } else if let CurveExpressionTarget::FunctionWrite { arguments, .. } = &target {
         for argument in arguments {
-            extend_expression_dependencies(&mut dependencies, argument)?;
+            extend_expression_dependencies(&mut dependencies, argument);
         }
     }
-    extend_expression_dependencies(&mut dependencies, expression)?;
+    extend_expression_dependencies(&mut dependencies, expression);
     Some(CurveExpressionAssignment {
         target,
         expression: expression.to_owned(),
@@ -1111,52 +1066,61 @@ fn expression_assignment(line: &CurveExpressionLine) -> Option<CurveExpressionAs
     })
 }
 
-fn extend_expression_dependencies(dependencies: &mut Vec<String>, expression: &str) -> Option<()> {
+/// The names in `expression` outside quoted text, numbers and unit brackets, and whether an
+/// argument list follows each.
+fn relation_names(expression: &str) -> impl Iterator<Item = (std::ops::Range<usize>, bool)> + '_ {
     let bytes = expression.as_bytes();
     let mut cursor = 0;
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\'' | b'"') {
-            let delimiter = bytes[cursor];
-            cursor += 1;
-            while bytes.get(cursor).is_some_and(|byte| *byte != delimiter) {
-                cursor += 1;
-            }
-            if bytes.get(cursor) == Some(&delimiter) {
-                cursor += 1;
-            }
-        } else if let Some(length) = number_length(&bytes[cursor..]) {
-            cursor += length;
-        } else if bytes[cursor] == b'[' {
-            if let Some(end) = bytes[cursor + 1..].iter().position(|byte| *byte == b']') {
-                cursor += end + 2;
+    std::iter::from_fn(move || {
+        while let Some(&byte) = bytes.get(cursor) {
+            let close = match byte {
+                b'\'' | b'"' => Some(byte),
+                b'[' => Some(b']'),
+                _ => None,
+            };
+            let rest = &bytes[cursor + 1..];
+            if let Some(close) = close {
+                cursor = match rest.iter().position(|byte| *byte == close) {
+                    Some(length) => cursor + length + 2,
+                    None if byte == b'[' => cursor + 1,
+                    None => bytes.len(),
+                };
+            } else if let Some(length) = number_length(&bytes[cursor..]) {
+                cursor += length;
+            } else if let Some(end) = expression_identifier_end(bytes, cursor) {
+                let name = cursor..end;
+                cursor = end;
+                let called = expression[end..].trim_ascii_start().starts_with('(');
+                return Some((name, called));
             } else {
                 cursor += 1;
             }
-        } else if bytes[cursor] == b'_' || bytes[cursor].is_ascii_alphabetic() {
-            let start = cursor;
-            let end = expression_identifier_end(bytes, start)?;
-            cursor = end;
-            let dependency = &expression[start..cursor];
-            let mut following = cursor;
-            while bytes.get(following).is_some_and(u8::is_ascii_whitespace) {
-                following += 1;
-            }
-            let function =
-                bytes.get(following) == Some(&b'(') && creo_relation_function(dependency).is_some();
-            let constant = reserved_relation_scalar(dependency).is_some();
-            if !function
-                && !constant
-                && !dependencies
-                    .iter()
-                    .any(|existing| existing.eq_ignore_ascii_case(dependency))
-            {
-                dependencies.push(dependency.to_owned());
-            }
-        } else {
-            cursor += 1;
+        }
+        None
+    })
+}
+
+/// The names in `expression` that refer to a parameter or a dimension.
+pub(crate) fn relation_references(
+    expression: &str,
+) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    relation_names(expression).filter_map(|(name, called)| {
+        let text = &expression[name.clone()];
+        let function = called && creo_relation_function(text).is_some();
+        (!function && reserved_relation_scalar(text).is_none()).then_some(name)
+    })
+}
+
+fn extend_expression_dependencies(dependencies: &mut Vec<String>, expression: &str) {
+    for name in relation_references(expression) {
+        let dependency = &expression[name];
+        if !dependencies
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(dependency))
+        {
+            dependencies.push(dependency.to_owned());
         }
     }
-    Some(())
 }
 
 fn split_expression_assignment(source: &str) -> Option<(&str, &str)> {
@@ -1295,13 +1259,8 @@ fn curve_expression_solve_program(lines: &[CurveExpressionLine]) -> CurveExpress
             continue;
         }
         let mut dependencies = Vec::new();
-        if extend_expression_dependencies(&mut dependencies, left).is_none()
-            || extend_expression_dependencies(&mut dependencies, right).is_none()
-        {
-            program.unresolved_control = true;
-            block.valid = false;
-            continue;
-        }
+        extend_expression_dependencies(&mut dependencies, left);
+        extend_expression_dependencies(&mut dependencies, right);
         block.statements.push(PendingCurveExpressionSolveStatement {
             equation: CurveExpressionEquation {
                 left: left.to_owned(),
@@ -1770,6 +1729,7 @@ fn evaluate_expression_program_details(
             values.insert(name.to_owned(), copy_expression_value(value));
         }
     }
+    let blocks = &solve_program.blocks;
     let mut stack = ConditionalStack::default();
     let mut activity = CurveExpressionActivation::Active;
     let mut assignments = Vec::<CurveExpressionAssignment>::new();
@@ -1780,11 +1740,8 @@ fn evaluate_expression_program_details(
     let mut solve_block_dimensions = BTreeMap::new();
     let mut solve_block_initial_values = BTreeMap::new();
     for (index, line) in lines.iter().enumerate() {
-        if let Some(block) = solve_program
-            .blocks
-            .iter()
-            .find(|block| block.offset == line.offset)
-        {
+        if let Ok(index) = blocks.binary_search_by_key(&line.offset, |block| block.offset) {
+            let block = &blocks[index];
             let mut dimensions =
                 ctx.alloc_filled(block.unknowns.len(), None, "creo solve dimension snapshots")?;
             let mut initial_values = ctx.alloc_filled(
@@ -1820,11 +1777,8 @@ fn evaluate_expression_program_details(
             solve_block_dimensions.insert(block.offset, dimensions);
             solve_block_initial_values.insert(block.offset, initial_values);
         }
-        if let Some(block) = solve_program
-            .blocks
-            .iter()
-            .find(|block| block.for_offset == line.offset)
-        {
+        if let Ok(index) = blocks.binary_search_by_key(&line.offset, |block| block.for_offset) {
+            let block = &blocks[index];
             let mut block_work_caps = BTreeSet::new();
             let affine_solution = match solve_block_dimensions.get(&block.offset) {
                 Some(dimensions) => match infer_solve_variable_dimensions(
@@ -2424,6 +2378,10 @@ trait ExpressionValue: Sized + Clone {
     ) -> Result<Option<Self>, cadmpeg_core::CodecError>;
     fn negate_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError>;
     fn finite(&self) -> bool;
+    /// The physical dimension of this value, or `None` when it has none to state.
+    fn dimension(&self) -> Option<RelationDimension> {
+        None
+    }
     /// Bytes of string text this value holds, or `None` when it holds none.
     fn text_len(&self) -> Option<usize> {
         None
@@ -2504,151 +2462,32 @@ impl ExpressionValue for f64 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct AffineValue {
-    constant: f64,
-    linear: f64,
-}
-
-impl ExpressionValue for AffineValue {
-    fn number(value: f64) -> Option<Self> {
-        Some(Self {
-            constant: value,
-            linear: 0.0,
-        })
-    }
-
-    fn add_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(Some(Self {
-            constant: self.constant + right.constant,
-            linear: self.linear + right.linear,
-        }))
-    }
-
-    fn with_unit_checked(
-        self,
-        unit: RelationUnit,
-    ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(Some(Self {
-            constant: self.constant * unit.scale + unit.offset,
-            linear: self.linear * unit.scale,
-        }))
-    }
-
-    fn subtract_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(Some(Self {
-            constant: self.constant - right.constant,
-            linear: self.linear - right.linear,
-        }))
-    }
-
-    fn multiply_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0 || right.linear == 0.0).then_some(Self {
-            constant: self.constant * right.constant,
-            linear: self.constant * right.linear + self.linear * right.constant,
-        }))
-    }
-
-    fn divide_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(
-            (right.linear == 0.0 && right.constant != 0.0).then_some(Self {
-                constant: self.constant / right.constant,
-                linear: self.linear / right.constant,
-            }),
-        )
-    }
-
-    fn power_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            if right.linear == 0.0 && right.constant == 1.0 {
-                return Some(self);
-            }
-            if right.linear == 0.0 && right.constant == 0.0 {
-                return Self::number(1.0);
-            }
-            (self.linear == 0.0 && right.linear == 0.0)
-                .then(|| self.constant.powf(right.constant))
-                .filter(|value| value.is_finite())
-                .and_then(Self::number)
-        };
-        Ok(arithmetic())
-    }
-
-    fn compare_checked(
-        self,
-        right: Self,
-        operator: ComparisonOperator,
-    ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0 && right.linear == 0.0)
-            .then(|| Self::number(f64::from(operator.evaluate(self.constant, right.constant))))
-            .flatten())
-    }
-
-    fn logical_and_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0 && right.linear == 0.0)
-            .then(|| Self::number(f64::from(self.constant != 0.0 && right.constant != 0.0)))
-            .flatten())
-    }
-
-    fn logical_or_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0 && right.linear == 0.0)
-            .then(|| Self::number(f64::from(self.constant != 0.0 || right.constant != 0.0)))
-            .flatten())
-    }
-
-    fn logical_not_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0)
-            .then(|| Self::number(f64::from(self.constant == 0.0)))
-            .flatten())
-    }
-
-    fn function_checked(
-        name: CreoMathFunction,
-        scope: Option<&str>,
-        arguments: &[Self],
-        _context: RelationEvaluationContext<'_>,
-    ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            scope.is_none().then_some(())?;
-            let mut constants = [0.0; 3];
-            if arguments.len() > constants.len() {
-                return None;
-            }
-            for (slot, argument) in constants.iter_mut().zip(arguments) {
-                (argument.linear == 0.0).then_some(())?;
-                *slot = argument.constant;
-            }
-            evaluate_creo_math_function(name, &constants[..arguments.len()]).and_then(Self::number)
-        };
-        Ok(arithmetic())
-    }
-
-    fn negate_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(Some(Self {
-            constant: -self.constant,
-            linear: -self.linear,
-        }))
-    }
-
-    fn finite(&self) -> bool {
-        self.constant.is_finite() && self.linear.is_finite()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
-struct SimultaneousAffineValue {
+struct AffineValue {
     dimension: RelationDimension,
     constant: f64,
     coefficients: BTreeMap<String, f64>,
 }
 
-impl SimultaneousAffineValue {
+impl AffineValue {
     fn constant(value: f64, dimension: RelationDimension) -> Self {
         Self {
             dimension,
             constant: value,
             coefficients: BTreeMap::new(),
         }
+    }
+
+    fn variable(name: &str, dimension: RelationDimension) -> Self {
+        Self {
+            dimension,
+            constant: 0.0,
+            coefficients: BTreeMap::from([(name.to_owned(), 1.0)]),
+        }
+    }
+
+    fn coefficient(&self, variable: &str) -> f64 {
+        self.coefficients.get(variable).copied().unwrap_or(0.0)
     }
 
     fn scale(mut self, factor: f64) -> Self {
@@ -2661,7 +2500,11 @@ impl SimultaneousAffineValue {
 
     fn combine(mut self, right: Self, subtract: bool) -> Option<Self> {
         if self.dimension != right.dimension {
-            return None;
+            let degrees = [RelationDimension::ANGLE, RelationDimension::default()];
+            if !degrees.contains(&self.dimension) || !degrees.contains(&right.dimension) {
+                return None;
+            }
+            self.dimension = RelationDimension::ANGLE;
         }
         let sign = if subtract { -1.0 } else { 1.0 };
         self.constant += sign * right.constant;
@@ -2699,10 +2542,11 @@ impl SimultaneousAffineValue {
         if self
             .coefficients
             .iter()
-            .any(|(name, value)| *value != right.coefficients.get(name).map_or(0.0, |value| *value))
-            || right.coefficients.iter().any(|(name, value)| {
-                *value != self.coefficients.get(name).map_or(0.0, |value| *value)
-            })
+            .any(|(name, value)| *value != right.coefficient(name))
+            || right
+                .coefficients
+                .iter()
+                .any(|(name, value)| *value != self.coefficient(name))
         {
             return None;
         }
@@ -2737,7 +2581,7 @@ impl SimultaneousAffineValue {
     }
 }
 
-impl ExpressionValue for SimultaneousAffineValue {
+impl ExpressionValue for AffineValue {
     fn number(value: f64) -> Option<Self> {
         Some(Self::constant(value, RelationDimension::default()))
     }
@@ -2995,6 +2839,10 @@ impl ExpressionValue for SimultaneousAffineValue {
 
     fn finite(&self) -> bool {
         self.constant.is_finite() && self.coefficients.values().all(|value| value.is_finite())
+    }
+
+    fn dimension(&self) -> Option<RelationDimension> {
+        Some(self.dimension)
     }
 }
 
@@ -4206,6 +4054,10 @@ impl ExpressionValue for CurveExpressionValue {
         Some(Self::String(value))
     }
 
+    fn dimension(&self) -> Option<RelationDimension> {
+        quantity_parts_ref(self).map(|(_, dimension)| dimension)
+    }
+
     fn reserved(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("g") {
             quantity_value(9_800.0, RelationDimension::ACCELERATION)
@@ -5394,28 +5246,25 @@ fn parse_relation_expression<V: ExpressionValue>(
     parse_capped_relation_expression(ctx, expression, values, context, &mut false)
 }
 
-fn apply_declared_relation_unit(
+/// Reads a plain number in the declared unit; a value that states its own unit must have the
+/// declared dimension.
+fn apply_declared_relation_unit<V: ExpressionValue>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    value: CurveExpressionValue,
+    value: V,
     declared_unit: Option<&str>,
-) -> Result<Option<CurveExpressionValue>, cadmpeg_core::CodecError> {
+) -> Result<Option<V>, cadmpeg_core::CodecError> {
     let Some(declared_unit) = declared_unit else {
         return Ok(Some(value));
     };
     let Some(unit) = relation_unit(ctx, declared_unit)? else {
         return Ok(None);
     };
-    Ok(match (value, unit.dimension) {
-        (CurveExpressionValue::Number(value), _) => {
-            quantity_value(value.get() * unit.scale + unit.offset, unit.dimension)
+    match value.dimension() {
+        Some(dimension) if dimension != RelationDimension::default() => {
+            Ok((dimension == unit.dimension).then_some(value))
         }
-        (value @ CurveExpressionValue::Length(_), RelationDimension::LENGTH)
-        | (value @ CurveExpressionValue::Angle(_), RelationDimension::ANGLE) => Some(value),
-        (CurveExpressionValue::Quantity(value), dimension) if value.dimension() == dimension => {
-            Some(CurveExpressionValue::Quantity(value))
-        }
-        _ => None,
-    })
+        _ => value.with_unit_checked(unit),
+    }
 }
 
 fn infer_solve_variable_dimensions(
@@ -5502,8 +5351,7 @@ fn infer_solve_variable_dimensions(
         });
     }
 
-    let mut axis_rows: [Vec<AffineEquationRow>; 5] =
-        std::array::from_fn(|_| Vec::<AffineEquationRow>::new());
+    let mut axis_rows: [Vec<LinearRow>; 5] = std::array::from_fn(|_| Vec::new());
     let mut axis_variable_keys: [Vec<String>; 5] = std::array::from_fn(|_| Vec::new());
     for (axis, keys) in axis_variable_keys.iter_mut().enumerate() {
         for variable in &variable_keys {
@@ -5517,31 +5365,27 @@ fn infer_solve_variable_dimensions(
             let Some(difference) = left.combine(right, true) else {
                 return Ok(None);
             };
-            let mut coefficients = ctx.alloc_filled(
-                axis_variable_keys[axis].len(),
-                0.0,
-                "creo dimension equation coefficients",
-            )?;
-            for (coefficient, variable) in coefficients.iter_mut().zip(&axis_variable_keys[axis]) {
-                *coefficient = difference
-                    .variables
-                    .get(variable)
-                    .copied()
-                    .unwrap_or_default()
-                    .as_f64()
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed(
-                            "Creo dimension coefficient cannot be represented exactly",
-                        )
-                    })?;
+            let mut coefficients = BTreeMap::new();
+            for (column, variable) in axis_variable_keys[axis].iter().enumerate() {
+                let Some(coefficient) = difference.variables.get(variable) else {
+                    continue;
+                };
+                let coefficient = coefficient.as_f64().ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "Creo dimension coefficient cannot be represented exactly",
+                    )
+                })?;
+                if coefficient != 0.0 {
+                    coefficients.insert(column, coefficient);
+                }
             }
             let rhs = -difference.constant.as_f64().ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed(
                     "Creo dimension constant cannot be represented exactly",
                 )
             })?;
-            if coefficients.iter().any(|coefficient| *coefficient != 0.0) || rhs != 0.0 {
-                rows.push(AffineEquationRow { coefficients, rhs });
+            if !coefficients.is_empty() || rhs != 0.0 {
+                rows.push(LinearRow { coefficients, rhs });
             }
         }
     }
@@ -5564,22 +5408,18 @@ fn infer_solve_variable_dimensions(
             components[4][index] = dimension.temperature;
         }
     }
-    let mut required_columns = BTreeSet::new();
-    for (index, dimension) in known_dimensions.iter().enumerate() {
-        if dimension.is_none() {
-            required_columns.insert(index);
-        }
-    }
     for (axis, rows) in axis_rows.iter_mut().enumerate() {
-        let Some(solution) =
-            solve_dimension_axis(ctx, rows, variable_keys.len(), &required_columns)?
-        else {
+        let Some(solution) = uniquely_solved_variables(rows, variable_keys.len(), None) else {
             return Ok(None);
         };
-        for (index, value) in solution.into_iter().enumerate() {
-            if known_dimensions[index].is_some() {
+        let solution = solution.into_iter().collect::<BTreeMap<_, _>>();
+        for (index, known) in known_dimensions.iter().enumerate() {
+            if known.is_some() {
                 continue;
             }
+            let Some(&value) = solution.get(&index) else {
+                return Ok(None);
+            };
             let rounded = value.round();
             if !value.is_finite()
                 || (value - rounded).abs() > EPS_DIMENSION_SOLUTION
@@ -5617,60 +5457,6 @@ fn infer_solve_variable_dimensions(
     Ok(Some(dimensions))
 }
 
-fn solve_dimension_axis(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    rows: &mut [AffineEquationRow],
-    variable_count: usize,
-    required_columns: &BTreeSet<usize>,
-) -> Result<Option<Vec<f64>>, cadmpeg_core::CodecError> {
-    let mut pivot_row = 0;
-    let mut pivot_rows = Vec::new();
-    let coefficient_tolerance = EPS_LINEAR_SYSTEM_COEFFICIENT;
-    for column in 0..variable_count {
-        let Some(selected) = (pivot_row..rows.len()).max_by(|&first, &second| {
-            rows[first].coefficients[column]
-                .abs()
-                .total_cmp(&rows[second].coefficients[column].abs())
-        }) else {
-            break;
-        };
-        let divisor = rows[selected].coefficients[column];
-        if divisor.abs() <= coefficient_tolerance {
-            continue;
-        }
-        rows.swap(pivot_row, selected);
-        for coefficient in &mut rows[pivot_row].coefficients {
-            *coefficient /= divisor;
-        }
-        rows[pivot_row].rhs /= divisor;
-        eliminate_pivot_column(rows, pivot_row, column, coefficient_tolerance);
-        pivot_rows.push((column, pivot_row));
-        pivot_row += 1;
-    }
-    let residual_tolerance =
-        EPS_LINEAR_SYSTEM_RESIDUAL * rows.iter().map(|row| row.rhs.abs()).fold(1.0, f64::max);
-    if !rows.iter().all(|row| {
-        let has_coefficients = row
-            .coefficients
-            .iter()
-            .any(|coefficient| coefficient.abs() > coefficient_tolerance);
-        has_coefficients || row.rhs.abs() <= residual_tolerance
-    }) {
-        return Ok(None);
-    }
-    if !required_columns
-        .iter()
-        .all(|required| pivot_rows.iter().any(|(column, _)| column == required))
-    {
-        return Ok(None);
-    }
-    let mut solution = ctx.alloc_filled(variable_count, 0.0, "creo_solve_dimension_axis")?;
-    for (column, row) in pivot_rows {
-        solution[column] = rows[row].rhs;
-    }
-    Ok(Some(solution))
-}
-
 fn solve_affine_expression_block(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     block: &CurveExpressionSolveBlock,
@@ -5692,35 +5478,22 @@ fn solve_affine_expression_block(
         let Some((value, dimension)) = quantity_parts_ref(value) else {
             continue;
         };
-        affine_values.insert(
-            name.to_owned(),
-            SimultaneousAffineValue::constant(value, dimension),
-        );
+        affine_values.insert(name.to_owned(), AffineValue::constant(value, dimension));
     }
     for (variable, dimension) in variable_keys.iter().zip(variable_dimensions) {
-        let mut coefficients = BTreeMap::new();
-        coefficients.insert(variable.to_owned(), 1.0);
         affine_values.insert(
             variable.to_owned(),
-            SimultaneousAffineValue {
-                dimension: *dimension,
-                constant: 0.0,
-                coefficients,
-            },
+            AffineValue::variable(variable, *dimension),
         );
     }
     let mut rows = Vec::new();
     for equation in &block.equations {
-        let Some(left) = parse_relation_expression::<SimultaneousAffineValue>(
-            ctx,
-            &equation.left,
-            &affine_values,
-            context,
-        )?
+        let Some(left) =
+            parse_relation_expression::<AffineValue>(ctx, &equation.left, &affine_values, context)?
         else {
             return Ok(None);
         };
-        let Some(right) = parse_relation_expression::<SimultaneousAffineValue>(
+        let Some(right) = parse_relation_expression::<AffineValue>(
             ctx,
             &equation.right,
             &affine_values,
@@ -5732,24 +5505,19 @@ fn solve_affine_expression_block(
         let Some(difference) = left.combine(right, true) else {
             return Ok(None);
         };
-        let mut coefficients = ctx.alloc_filled(
-            variable_keys.len(),
-            0.0,
-            "creo affine equation coefficients",
-        )?;
-        for (coefficient, variable) in coefficients.iter_mut().zip(&variable_keys) {
-            *coefficient = difference
-                .coefficients
-                .get(variable)
-                .copied()
-                .unwrap_or(0.0);
-        }
-        rows.push(AffineEquationRow {
+        let coefficients = variable_keys
+            .iter()
+            .enumerate()
+            .filter_map(|(column, variable)| {
+                Some((column, *difference.coefficients.get(variable)?))
+            })
+            .collect();
+        rows.push(LinearRow {
             coefficients,
             rhs: -difference.constant,
         });
     }
-    let Some(solution) = solve_unique_affine_system(ctx, &mut rows, variable_keys.len())? else {
+    let Some(solution) = unique_solution(&mut rows, variable_keys.len()) else {
         return Ok(None);
     };
     let mut values = Vec::new();
@@ -5860,54 +5628,17 @@ fn nonlinear_equations_are_smooth(block: &CurveExpressionSolveBlock) -> bool {
 }
 
 fn nonlinear_expression_is_smooth(expression: &str) -> bool {
-    let bytes = expression.as_bytes();
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\'' | b'"') {
-            let delimiter = bytes[cursor];
-            cursor += 1;
-            while bytes.get(cursor).is_some_and(|byte| *byte != delimiter) {
-                cursor += 1;
-            }
-            if bytes.get(cursor) != Some(&delimiter) {
-                return false;
-            }
-            cursor += 1;
-            continue;
-        }
-        if matches!(
-            bytes[cursor],
-            b'=' | b'!' | b'~' | b'<' | b'>' | b'&' | b'|'
-        ) {
-            return false;
-        }
-        if bytes[cursor] == b'_' || bytes[cursor].is_ascii_alphabetic() {
-            let start = cursor;
-            let Some(end) = expression_identifier_end(bytes, start) else {
-                return false;
-            };
-            cursor = end;
-            let mut following = cursor;
-            while bytes.get(following).is_some_and(u8::is_ascii_whitespace) {
-                following += 1;
-            }
-            if bytes.get(following) == Some(&b'(') {
-                let name = &expression[start..end];
-                let smooth = [
-                    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh",
-                    "log", "ln", "exp", "pow", "sqrt",
-                ]
-                .into_iter()
-                .any(|candidate| name.eq_ignore_ascii_case(candidate));
-                if !smooth {
-                    return false;
-                }
-            }
-            continue;
-        }
-        cursor += 1;
-    }
-    true
+    const SMOOTH_FUNCTIONS: [&str; 15] = [
+        "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "log", "ln",
+        "exp", "pow", "sqrt",
+    ];
+    !expression.contains(['=', '!', '~', '<', '>', '&', '|'])
+        && relation_names(expression).all(|(name, called)| {
+            !called
+                || SMOOTH_FUNCTIONS
+                    .iter()
+                    .any(|function| expression[name.clone()].eq_ignore_ascii_case(function))
+        })
 }
 
 fn nonlinear_initial_guesses(
@@ -6000,7 +5731,7 @@ fn refine_nonlinear_solution(
             else {
                 return Ok(None);
             };
-            if solve_unique_affine_system(ctx, &mut rank_rows, variable_count)?.is_none() {
+            if unique_solution(&mut rank_rows, variable_count).is_none() {
                 return Ok(None);
             }
             return Ok(Some(point));
@@ -6023,7 +5754,7 @@ fn refine_nonlinear_solution(
         for (row, residual) in rows.iter_mut().zip(&residuals) {
             row.rhs = -residual.value;
         }
-        let Some(delta) = solve_unique_affine_system(ctx, &mut rows, variable_count)? else {
+        let Some(delta) = unique_solution(&mut rows, variable_count) else {
             return Ok(None);
         };
         let maximum_delta = delta.iter().map(|value| value.abs()).fold(0.0, f64::max);
@@ -6092,7 +5823,7 @@ fn refine_nonlinear_solution(
     else {
         return Ok(None);
     };
-    if solve_unique_affine_system(ctx, &mut rank_rows, variable_count)?.is_none() {
+    if unique_solution(&mut rank_rows, variable_count).is_none() {
         return Ok(None);
     }
     Ok(Some(point))
@@ -6104,11 +5835,11 @@ fn nonlinear_jacobian_rows(
     point: &[f64],
     residuals: &[SolveResidual],
     mut evaluate: impl FnMut(&[f64]) -> Result<Option<Vec<SolveResidual>>, cadmpeg_core::CodecError>,
-) -> Result<Option<Vec<AffineEquationRow>>, cadmpeg_core::CodecError> {
+) -> Result<Option<Vec<LinearRow>>, cadmpeg_core::CodecError> {
     let mut rows: Vec<_> = residuals
         .iter()
-        .map(|_| AffineEquationRow {
-            coefficients: Vec::new(),
+        .map(|_| LinearRow {
+            coefficients: BTreeMap::new(),
             rhs: 0.0,
         })
         .collect();
@@ -6147,7 +5878,7 @@ fn nonlinear_jacobian_rows(
             if !derivative.is_finite() {
                 return Ok(None);
             }
-            rows[row_index].coefficients.push(derivative);
+            rows[row_index].coefficients.insert(column, derivative);
         }
     }
     Ok(Some(rows))
@@ -6261,98 +5992,6 @@ fn nonlinear_solutions_close(left: &[f64], right: &[f64]) -> bool {
         })
 }
 
-struct AffineEquationRow {
-    coefficients: Vec<f64>,
-    rhs: f64,
-}
-
-fn eliminate_pivot_column(
-    rows: &mut [AffineEquationRow],
-    pivot_row: usize,
-    column: usize,
-    coefficient_tolerance: f64,
-) {
-    let (before, pivot_and_after) = rows.split_at_mut(pivot_row);
-    let Some((pivot, after)) = pivot_and_after.split_first_mut() else {
-        return;
-    };
-    for row in before.iter_mut().chain(after.iter_mut()) {
-        let factor = row.coefficients[column];
-        if factor.abs() <= coefficient_tolerance {
-            continue;
-        }
-        for (coefficient, pivot_coefficient) in row.coefficients.iter_mut().zip(&pivot.coefficients)
-        {
-            *coefficient -= factor * pivot_coefficient;
-            if coefficient.abs() <= coefficient_tolerance {
-                *coefficient = 0.0;
-            }
-        }
-        row.rhs -= factor * pivot.rhs;
-    }
-}
-
-fn solve_unique_affine_system(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    rows: &mut [AffineEquationRow],
-    variable_count: usize,
-) -> Result<Option<Vec<f64>>, cadmpeg_core::CodecError> {
-    if variable_count == 0 || rows.len() < variable_count {
-        return Ok(None);
-    }
-    for row in rows.iter_mut() {
-        let scale = row
-            .coefficients
-            .iter()
-            .map(|value| value.abs())
-            .fold(0.0, f64::max);
-        if scale > 0.0 {
-            for coefficient in &mut row.coefficients {
-                *coefficient /= scale;
-            }
-            row.rhs /= scale;
-        }
-    }
-    let rhs_scale = rows.iter().map(|row| row.rhs.abs()).fold(1.0, f64::max);
-    let coefficient_tolerance = EPS_LINEAR_SYSTEM_COEFFICIENT;
-    let residual_tolerance = EPS_LINEAR_SYSTEM_RESIDUAL * rhs_scale;
-    for (pivot_row, column) in (0..variable_count).enumerate() {
-        let Some(selected) = (pivot_row..rows.len()).max_by(|&first, &second| {
-            rows[first].coefficients[column]
-                .abs()
-                .total_cmp(&rows[second].coefficients[column].abs())
-        }) else {
-            return Ok(None);
-        };
-        let divisor = rows[selected].coefficients[column];
-        if divisor.abs() <= coefficient_tolerance {
-            return Ok(None);
-        }
-        rows.swap(pivot_row, selected);
-        for coefficient in &mut rows[pivot_row].coefficients {
-            *coefficient /= divisor;
-        }
-        rows[pivot_row].rhs /= divisor;
-        eliminate_pivot_column(rows, pivot_row, column, coefficient_tolerance);
-    }
-    if !rows.iter().skip(variable_count).all(|row| {
-        row.coefficients
-            .iter()
-            .all(|coefficient| coefficient.abs() <= coefficient_tolerance)
-            && row.rhs.abs() <= residual_tolerance
-    }) {
-        return Ok(None);
-    }
-    let mut solution = ctx.alloc_filled(variable_count, 0.0, "creo affine unique solution")?;
-    for (slot, row) in solution.iter_mut().zip(rows.iter()) {
-        *slot = row.rhs;
-    }
-    Ok(solution
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(solution))
-}
-
 fn evaluate_affine_program(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     record: &CurveExpressionRecord,
@@ -6360,15 +5999,12 @@ fn evaluate_affine_program(
     let mut values = BTreeMap::new();
     values.insert(
         "t".to_owned(),
-        AffineValue {
-            constant: 0.0,
-            linear: 1.0,
-        },
+        AffineValue::variable("t", RelationDimension::default()),
     );
     let mut defined_symbols = BTreeSet::new();
     defined_symbols.insert("t".to_owned());
     for assignment in &record.assignments {
-        let Some((name, declared_unit)) = assignment.parameter_target() else {
+        let Some((name, declared_unit)) = assignment.scalar_target() else {
             continue;
         };
         let mut key = name.to_owned();
@@ -6380,19 +6016,13 @@ fn evaluate_affine_program(
         match assignment.activation {
             CurveExpressionActivation::Active => {
                 let value = if declaration_is_valid {
-                    parse_relation_expression::<crate::curve::AffineValue>(
+                    parse_relation_expression::<AffineValue>(
                         ctx,
                         &assignment.expression,
                         &values,
                         RelationEvaluationContext::default(),
                     )?
-                    .map(|value| match declared_unit {
-                        Some(unit) => match relation_unit(ctx, unit)? {
-                            Some(unit) => value.with_unit_checked(unit),
-                            None => Ok(None),
-                        },
-                        None => Ok(Some(value)),
-                    })
+                    .map(|value| apply_declared_relation_unit(ctx, value, declared_unit))
                     .transpose()?
                     .flatten()
                 } else {
@@ -6434,19 +6064,26 @@ pub(crate) fn expression_helix(
     }
     let values = evaluate_affine_program(ctx, record)?;
     Ok((|| {
-        let radius = values.get("r")?;
-        let theta = values.get("theta")?;
-        let z = values.get("z")?;
-        if radius.linear != 0.0 {
+        let output = |name: &str, dimension: RelationDimension| {
+            values
+                .get(name)
+                .filter(|value| {
+                    [RelationDimension::default(), dimension].contains(&value.dimension)
+                })
+                .map(|value| (value.constant, value.coefficient("t")))
+        };
+        let (radius, radial_travel) = output("r", RelationDimension::LENGTH)?;
+        let (start_angle, angular_travel) = output("theta", RelationDimension::ANGLE)?;
+        let (z_start, height) = output("z", RelationDimension::LENGTH)?;
+        if radial_travel != 0.0 {
             return None;
         }
-        let angular_travel = theta.linear;
         CurveExpressionHelix::new(
-            radius.constant,
-            z.linear,
-            z.constant,
+            radius,
+            height,
+            z_start,
             angular_travel.abs() / 360.0,
-            theta.constant.to_radians(),
+            start_angle.to_radians(),
             angular_travel < 0.0,
         )
     })())
@@ -6516,11 +6153,7 @@ pub(crate) fn depdb_cross_section_rows(
     }
     let mut rows = Vec::new();
     let mut boundaries = Vec::new();
-    for (marker, length) in [
-        (b"\xe1\xe3".as_slice(), 2),
-        (b"\xe1\xf5\x05\xf6\xe3", 5),
-        (b"\xe1\xe0", 1),
-    ] {
+    for (marker, length) in ROW_CLOSES.into_iter().chain([(b"\xe1\xe0".as_slice(), 1)]) {
         let mut search = cursor;
         while let Some(offset) = find(payload, marker, search) {
             boundaries.push((offset, length));
@@ -6705,19 +6338,25 @@ fn known_curve_face_ids(
     Some(known)
 }
 
-fn row_terminator(payload: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
-    const TERMINATORS: [(&[u8], usize); 5] = [
-        (b"\xe1\xe3", 2),
-        (b"\xe1\xf2\xe3", 3),
-        (b"\xe1\xf5\x05\xf6\xe3", 5),
-        (b"\xe1\xf5\x05\xf6\xf2\xe3", 6),
-        // The final row before a named field closes without its final `e3`.
-        (b"\xe1\xf5\x05\xf6\xe0\x00", 4),
-    ];
-    TERMINATORS
+/// The bytes that close a curve row, and how many of them belong to the row.
+type RowClose = (&'static [u8], usize);
+
+const ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xe3", 2), (b"\xe1\xf5\x05\xf6\xe3", 5)];
+/// The closes of a row whose successor omits the header of its point matrix.
+const MATRIX_ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xf2\xe3", 3), (b"\xe1\xf5\x05\xf6\xf2\xe3", 6)];
+/// The final row before a named field closes without its final `e3`.
+const LONG_FIELD_ROW_CLOSE: RowClose = (b"\xe1\xf5\x05\xf6\xe0\x00", 4);
+
+fn next_row_close(
+    payload: &[u8],
+    closes: impl IntoIterator<Item = RowClose>,
+    start: usize,
+    end: usize,
+) -> Option<(usize, usize)> {
+    closes
         .into_iter()
-        .filter_map(|(terminator, length)| {
-            find_in(payload, terminator, start, end).map(|offset| (offset, length))
+        .filter_map(|(close, length)| {
+            find_in(payload, close, start, end).map(|offset| (offset, length))
         })
         .min_by_key(|(offset, _)| *offset)
 }
@@ -6760,7 +6399,13 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
         let mut cursor = label + b"topol_ref_data\0".len();
         let mut boundary_anchored = false;
         let mut segments = Vec::new();
-        while let Some((terminator, length)) = row_terminator(payload, cursor, namespace_end) {
+        let closes = ROW_CLOSES
+            .into_iter()
+            .chain(MATRIX_ROW_CLOSES)
+            .chain([LONG_FIELD_ROW_CLOSE]);
+        while let Some((terminator, length)) =
+            next_row_close(payload, closes.clone(), cursor, namespace_end)
+        {
             segments.push((cursor, terminator, boundary_anchored));
             cursor = terminator + length;
             boundary_anchored = true;
@@ -7033,10 +6678,7 @@ fn named_curve_matrix_shape(
     .then_some(())?;
     let close = topology_label + b"topol_ref_data\0".len();
     (payload.get(close) == Some(&0xe3)).then_some(())?;
-    let entry_end = [b"\xe1\xf2\xe3".as_slice(), b"\xe1\xf5\x05\xf6\xf2\xe3"]
-        .into_iter()
-        .filter_map(|footer| find_in(payload, footer, close + 1, namespace_end))
-        .min()?;
+    let (entry_end, _) = next_row_close(payload, MATRIX_ROW_CLOSES, close + 1, namespace_end)?;
     let class = curve_parameter_class(payload.get(close + 1..entry_end)?)?;
     Some(((owner, 8, class), count))
 }
@@ -7083,8 +6725,9 @@ fn declared_bare_curve_frame(
     let mut result = None;
     for (row_start, _) in segment.iter().enumerate().filter(|(at, _)| {
         (boundary_anchored && *at == 0)
-            || (*at >= 3 && segment.get(at - 3..*at) == Some(&[0xe1, 0xf2, 0xe3]))
-            || (*at >= 6 && segment.get(at - 6..*at) == Some(&[0xe1, 0xf5, 0x05, 0xf6, 0xf2, 0xe3]))
+            || MATRIX_ROW_CLOSES
+                .iter()
+                .any(|(close, _)| segment[..*at].ends_with(close))
     }) {
         let Some(prefix) = topology_prefix_fields(segment, row_start) else {
             continue;
@@ -7287,7 +6930,7 @@ fn compact_link_len_at(bytes: &[u8], offset: usize) -> Option<usize> {
 
 fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
     let bytes = bytes
-        .strip_suffix(&[0xe1, 0xf5, 0x05, 0xf6, 0xe0, 0x00])
+        .strip_suffix(LONG_FIELD_ROW_CLOSE.0)
         .or_else(|| bytes.strip_suffix(&[0xe1, 0xe0, 0x00]))
         .unwrap_or(bytes);
     let mut cursor = 0;
@@ -7459,20 +7102,17 @@ pub(crate) fn parameter_records_from_section(
     let mut records = Vec::new();
     for framed in &section.framed {
         let row = &payload[framed.start..framed.end];
-        let (curve_id, after_id) = compact_int(row, 0);
-        let Some(&type_byte) = row.get(after_id) else {
-            continue;
-        };
-        let (_, after_feature) = compact_int(row, after_id + 1);
-        let body_start = after_feature + 2;
-        let Some(close) = row.len().checked_sub(1) else {
-            continue;
-        };
-        if row.get(close) != Some(&psb::token::COMPOUND_CLOSE) || body_start > close {
-            continue;
-        }
         let suffix_start = framed.suffix_start;
-        if suffix_start < body_start {
+        let Some(TopologyPrefix {
+            id: curve_id,
+            type_byte,
+            end: body_start,
+            ..
+        }) = topology_prefix(row, 0, suffix_start)
+        else {
+            continue;
+        };
+        if row.last() != Some(&psb::token::COMPOUND_CLOSE) || body_start >= row.len() {
             continue;
         }
         let body = row[body_start..suffix_start].to_vec();
@@ -7581,11 +7221,21 @@ fn complete_pcurve_values(record: &CurveParameterRecord) -> Option<[f64; 8]> {
         .or_else(|| claimed_pcurve_values(record, true))
 }
 
+fn topology_row_of<'a>(
+    record: &CurveParameterRecord,
+    topology: &UniqueById<'a, CurveTopologyRow>,
+) -> Option<&'a CurveTopologyRow> {
+    topology
+        .get(record.curve_id)
+        .filter(|row| row.type_byte == record.type_byte)
+}
+
 pub(crate) fn pcurve_endpoints(
     parameters: &[CurveParameterRecord],
     topology: &[CurveTopologyRow],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<PcurveEndpoints> {
+    let topology = UniqueById::new(topology, |row| row.id);
     let mut result = Vec::new();
     for record in crate::identity::uniquely_identified_rows(parameters, |record| record.curve_id) {
         if !matches!(record.type_byte, 0x00 | 0x01 | 0x06 | 0x08) {
@@ -7611,13 +7261,9 @@ pub(crate) fn pcurve_endpoints(
             }
             continue;
         };
-        let mut matching = topology.iter().filter(|row| row.id == record.curve_id);
-        let Some(topology) = matching.next() else {
+        let Some(topology) = topology_row_of(record, &topology) else {
             continue;
         };
-        if matching.next().is_some() || topology.type_byte != record.type_byte {
-            continue;
-        }
         result.push(PcurveEndpoints {
             curve_id: record.curve_id,
             faces: topology.faces,
@@ -8283,18 +7929,15 @@ pub(crate) fn fc02_short_pcurve_endpoints(
     parameters: &[CurveParameterRecord],
     topology: &[CurveTopologyRow],
 ) -> Vec<Fc02ShortPcurveEndpoints> {
+    let topology = UniqueById::new(topology, |row| row.id);
     let mut result = Vec::new();
     for record in crate::identity::uniquely_identified_rows(parameters, |record| record.curve_id) {
         let Some(face_0_endpoints) = complete_fc02_short_pcurve_values(record) else {
             continue;
         };
-        let mut matching = topology.iter().filter(|row| row.id == record.curve_id);
-        let Some(topology) = matching.next() else {
+        let Some(topology) = topology_row_of(record, &topology) else {
             continue;
         };
-        if matching.next().is_some() || topology.type_byte != record.type_byte {
-            continue;
-        }
         result.push(Fc02ShortPcurveEndpoints {
             curve_id: record.curve_id,
             faces: topology.faces.map(stored_face_reference),

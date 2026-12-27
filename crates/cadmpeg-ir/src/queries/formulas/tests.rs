@@ -31,10 +31,7 @@ fn driven(name: &str, value: f64) -> DesignParameter {
 
 /// `name` is `read` and 1 mm, with the cache `value`.
 fn next_to(name: &str, read: &str, value: f64) -> DesignParameter {
-    let reference = Node::Reference(ParameterRef {
-        target: RefTarget::Parameter(id(read)),
-        through: None,
-    });
+    let reference = Node::Reference(ParameterRef::new(RefTarget::Parameter(id(read))));
     let step = Node::literal(1.0, UnitSymbol::Mm.into()).unwrap();
     let tree = Node::add(reference, AddOp::Add, step);
     DesignParameter {
@@ -117,8 +114,8 @@ fn an_own_value_is_a_cache_only_where_nothing_it_rests_on_can_differ() {
     overrides.parameters.insert(
         id("stated"),
         ParameterOverride {
-            expression: None,
             value: Some(number(8.0)),
+            ..ParameterOverride::new()
         },
     );
     let caches = overrides.parameter_caches(&parameters, &[]);

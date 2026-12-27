@@ -94,6 +94,7 @@ pub(crate) fn emitter_profile(schema: SchemaDiscriminant) -> EmitterProfile<'sta
         product_label: XT_PRODUCT_LABEL,
         derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
+        exact_edge_pcurves: true,
     }
 }
 

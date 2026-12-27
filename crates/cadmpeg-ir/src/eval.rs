@@ -1852,8 +1852,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
                         return Err(limit);
                     }
                     return Ok::<_, ResourceLimit>(Some(foot::FootJet {
-                        point: finite_point(lanes.point),
                         partials: Some([finite_vector(tangent)]),
+                        ..foot::FootJet::new(finite_point(lanes.point))
                     }));
                 }
             }
@@ -1868,8 +1868,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
                     CurveDerivative::First,
                 ));
                 return Ok::<_, ResourceLimit>(Some(foot::FootJet {
-                    point,
                     partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+                    ..foot::FootJet::new(point)
                 }));
             }
         }
@@ -1886,8 +1886,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
             CurveDerivative::First,
         ));
         Ok::<_, ResourceLimit>(Some(foot::FootJet {
-            point,
             partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+            ..foot::FootJet::new(point)
         }))
     })?;
     Ok(Some(
@@ -5280,8 +5280,8 @@ fn helix_parameter_near_point(
             return Ok(None);
         };
         Ok::<_, ResourceLimit>(Some(foot::FootJet {
-            point: differential.point,
             partials: finite_or_refusal(differential.tangent)?.map(|tangent| [tangent]),
+            ..foot::FootJet::new(differential.point)
         }))
     })?;
     Ok(foot

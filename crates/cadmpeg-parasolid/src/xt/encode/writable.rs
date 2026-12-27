@@ -92,6 +92,7 @@ use crate::xt::carrier::pcurves::{
 };
 use crate::xt::emitted::polar_fit::fitted_polar_pcurve;
 use crate::xt::project::{canonical_trim_range, polyline_vertex_range, range_points, EdgeEnds};
+pub use edge_forms::exact_edge_pcurve_uses;
 use edge_forms::without_point_edges;
 use opaque::{curve_supports, without_opaque_carriers};
 pub use opaque::{OmittedFace, OpaqueOmission};
@@ -143,7 +144,8 @@ pub struct OmittedCarrier {
 /// omit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PcurveUseRecord {
-    pub(crate) coedge: String,
+    /// The coedge that states the use.
+    pub coedge: String,
     pub(crate) pcurve: String,
     /// The parameter-space curve kind.
     pub kind: String,
