@@ -9,13 +9,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::native::element_map::{
     ElementMapGroup, ElementMapNode, ElementMapNodes, ElementMapRecord, ElementMappedName,
 };
 use crate::native::{
     EntryRecord, PropertyRecord, StringTableEntry, StringTableRecord, StringTables,
 };
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 fn recover_metadata<T>(
     result: Result<T, CodecError>,

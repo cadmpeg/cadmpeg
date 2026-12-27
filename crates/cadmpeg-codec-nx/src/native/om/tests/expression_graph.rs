@@ -185,7 +185,8 @@ fn nx_feature_parameter_binding_joins_only_resolved_input_references() {
                 u8::try_from(201 + ordinal).expect("fixture value fits u8"),
             ],
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         target_record: Some(format!("nx:om-record-directory-0:entry#{ordinal}")),
         target_expression_declaration: declaration.map(str::to_string),
         source_offset: 800 + u64::from(ordinal),

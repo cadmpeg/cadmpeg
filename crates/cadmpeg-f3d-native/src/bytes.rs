@@ -25,6 +25,13 @@ use utf16::Utf16View;
 
 pub const MIN_PROPERTY_LEN: usize = 9;
 
+/// Whether `range` lies in `bytes` and holds zero bytes alone.
+pub fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
+    bytes
+        .get(range)
+        .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+}
+
 pub fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, offset)?).ok()?;
     let start = offset.checked_add(4)?;
@@ -326,6 +333,10 @@ pub fn take_reference_lossless<'a>(
     Some(reference)
 }
 
+pub const PLAIN_LOCAL_REFERENCE_LEN: usize =
+    crate::layout::component_insert_identity_scope_272_prefix::IDENTITY_MARKERS
+        - crate::layout::component_insert_identity_scope_272_prefix::RELATION_REFERENCE;
+
 pub const TYPED_LOCAL_REFERENCE_LEN: usize = 51;
 
 /// The u32 target and type GUID of the typed local reference that occupies
@@ -355,6 +366,55 @@ pub fn local_reference_target(bytes: &[u8], at: usize, typed: bool) -> Option<u3
     } else {
         None
     }
+}
+
+const COUNT_LEN: usize = 4;
+
+pub const fn local_reference_len(typed: bool) -> usize {
+    if typed {
+        TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        PLAIN_LOCAL_REFERENCE_LEN
+    }
+}
+
+/// The entries of a counted run of local references of one spelling.
+pub fn reference_run<'a>(view: &mut View<'a>, typed: bool) -> Option<&'a [u8]> {
+    let width = local_reference_len(typed);
+    let stored = view.u32_le()?;
+    let count = view.counted(u64::from(stored), width)?.get();
+    let run = view.take(count.checked_mul(width)?)?;
+    run.chunks_exact(width)
+        .all(|entry| local_reference_target(entry, 0, typed).is_some())
+        .then_some(run)
+}
+
+/// The records that a run of marked references names.
+pub fn marked_references(view: &mut View<'_>) -> Option<Vec<u32>> {
+    reference_run(view, false)?
+        .chunks_exact(PLAIN_LOCAL_REFERENCE_LEN)
+        .map(|entry| local_reference_target(entry, 0, false))
+        .collect()
+}
+
+/// Pass the prologue of a record without properties: nine zero bytes, and a
+/// presence byte that is `0`, or `1` before a zero property count.
+pub fn skip_empty_prologue(view: &mut View<'_>) -> Option<()> {
+    let zeros = |bytes: &[u8]| bytes.iter().all(|byte| *byte == 0).then_some(());
+    zeros(view.take(9)?)?;
+    match view.u8()? {
+        0 => Some(()),
+        1 => zeros(view.take(COUNT_LEN)?),
+        _ => None,
+    }
+}
+
+/// The position after the empty prologue of the record at `start`.
+pub fn empty_prologue_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut view = View::over_retained(bytes);
+    view.seek(start.checked_add(crate::layout::indexed_design_record_header::LEN)?)?;
+    skip_empty_prologue(&mut view)?;
+    Some(view.position())
 }
 
 pub fn is_guid_relaxed(value: &str) -> bool {
