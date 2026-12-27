@@ -2500,16 +2500,28 @@ pub(super) fn indexed_full_circle(
     .iter()
     .any(|prefix| marker_head(payload, offset, prefix))
         || !matches!(
-            payload.get(offset + 23..offset + 27),
+            payload.get(
+                offset + profile_circle_104::PROFILE_LOCUS
+                    ..offset
+                        + profile_circle_104::PROFILE_LOCUS
+                        + profile_circle_104::PROFILE_LOCUS_VALUE.len()
+            ),
             Some([0x04, 0x00, 0x02, 0x00] | [0x05, 0x00, 0x01, 0x00])
         )
         || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
+        || View::u16_le_at(payload, offset + profile_circle_104::STATE)
+            != Some(profile_circle_104::STATE_VALUE)
         || !matches!(
-            payload.get(offset + 31..offset + 39),
+            payload.get(
+                offset + profile_circle_104::SELECTOR
+                    ..offset
+                        + profile_circle_104::SELECTOR
+                        + profile_circle_104::SELECTOR_VALUE.len()
+            ),
             Some([0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x01 | 0x04, 0x00])
         )
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+        || View::f64_le_at(payload, offset + profile_circle_104::STATE_SCALAR)
+            != Some(profile_circle_104::STATE_SCALAR_VALUE)
         || !matches!(
             compact_indexed_curve_record_end(payload, offset),
             Some(
@@ -2520,8 +2532,11 @@ pub(super) fn indexed_full_circle(
         return None;
     }
     let index = |relative: usize| View::u16_le_at(payload, offset + relative);
-    let (rim, center) = (index(56)?, index(76)?);
-    if index(58)? != rim {
+    let (rim, center) = (
+        index(profile_circle_104::RADIAL_INDEX)?,
+        index(geom_104::CENTER_INDEX)?,
+    );
+    if index(profile_circle_104::RADIAL_INDEX_REPEAT)? != rim {
         return None;
     }
     let mut points = collect_endpoint_markers(markers.iter().copied(), circle, is_point);
@@ -2659,7 +2674,7 @@ pub(super) fn compact_profile_full_circle(
                 != Some(profile_circle_104::SIGNED_RADIUS_SELECTOR_VALUE)
             || View::i32_le_at(payload, offset + profile_circle_104::ARC_SELECTOR)
                 .is_none_or(|selector| !matches!(selector, -1 | 1))
-            || View::u16_le_at(payload, offset + 76) != Some(0)
+            || View::u16_le_at(payload, offset + geom_104::CENTER_INDEX) != Some(0)
             || payload.get(
                 offset + profile_circle_104::REFERENCE_SENTINELS
                     ..offset

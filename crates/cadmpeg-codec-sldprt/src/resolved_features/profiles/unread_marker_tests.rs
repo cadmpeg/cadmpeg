@@ -500,7 +500,7 @@ fn drawn_circle(
     (code, locus): (u32, [u8; 4]),
     kind: SketchInputKind,
     (rim, center): (u16, u16),
-    points: &[[f64; 2]],
+    points: &[Option<[f64; 2]>],
 ) -> Option<([f64; 2], f64)> {
     let mut payload = marker_payload(prefix, 256);
     payload[17..21].copy_from_slice(&code.to_le_bytes());
@@ -520,18 +520,69 @@ fn drawn_circle(
             ordinal,
             200 + u64::from(ordinal),
             SketchInputKind::Point,
-            Some(*at),
+            *at,
         ));
     }
     let (entities, _) = projected_entities(markers, payload);
+    circle_of(&entities, "circle")
+}
+
+fn circle_of(entities: &[SketchEntity], id: &str) -> Option<([f64; 2], f64)> {
     entities.iter().find_map(|entity| {
         let SketchGeometryDefinition::Circle { center, radius } = *entity.geometry.definition()
         else {
             return None;
         };
-        (entity.native_ref.as_deref() == Some("circle"))
+        (entity.native_ref.as_deref() == Some(id))
             .then(|| ([center.get().u, center.get().v], radius.get()))
     })
+}
+
+/// The second of the four point records of the sketch has no finite place.
+#[test]
+fn a_listed_circle_counts_the_point_record_without_coordinates() {
+    use crate::test_support::sketch_records::{coded_point_record, sketch_record_head};
+    use cadmpeg_test_support::bytes::push_fields;
+    for (center, wanted) in [(2u16, Some(([20.0, 0.0], 5.0))), (1, None)] {
+        let mut payload = vec![0; 7];
+        push_fields(&mut payload, "u32:4 00*6 u32:1");
+        let mut markers = Vec::new();
+        for (ordinal, [u, v]) in
+            (0..).zip([[0.0, 0.0], [f64::NAN, 0.0], [0.02, 0.0], [0.02, 0.005]])
+        {
+            let at = coded_point_record(&mut payload, 1, u, v);
+            markers.push(marker_at(
+                &format!("point-{ordinal}"),
+                ordinal,
+                u64::try_from(at).unwrap(),
+                SketchInputKind::Point,
+                u.is_finite().then_some([u, v]),
+            ));
+        }
+        payload.extend_from_slice(&[0; 4]);
+        let at = u64::try_from(payload.len()).unwrap();
+        sketch_record_head(&mut payload);
+        push_fields(&mut payload, "u16:3 u16:3 u32:1 f64:-1.0 u32:1");
+        payload.extend_from_slice(&center.to_le_bytes());
+        push_fields(&mut payload, "i32:-2 i32:-2 i32:-2 i32:-2 00*10");
+        markers.push(marker_at(
+            "circle",
+            4,
+            at,
+            SketchInputKind::LineOrCircle,
+            None,
+        ));
+
+        let mut losses = Vec::new();
+        let (_, mut entities, held) = charged_projection(markers, payload, &mut losses);
+        assert_eq!(circle_of(&entities, "circle"), wanted, "center {center}");
+        finalize_unread_marker_entities(&mut entities, held, &mut losses);
+        let unread = SldprtLossCode::SketchHandleUnresolved.kind();
+        assert_eq!(
+            losses.iter().any(|loss| loss.code == unread),
+            wanted.is_none()
+        );
+    }
 }
 
 #[test]
@@ -539,7 +590,9 @@ fn a_full_circle_takes_its_center_from_the_stored_index() {
     use crate::resolved_features::{LEGACY_EXTENDED_SKETCH_MARKER, SKETCH_MARKER};
     const PROFILE: [u8; 4] = [4, 0, 2, 0];
     const GEOMETRY: [u8; 4] = [5, 0, 1, 0];
-    let points = [[0.0, 0.0], [0.01, 0.0], [0.02, 0.0], [0.02, 0.005]];
+    let points = [[0.0, 0.0], [0.01, 0.0], [0.02, 0.0], [0.02, 0.005]].map(Some);
+    let mut one_unread = points;
+    one_unread[1] = None;
     for (prefix, record, kind) in [
         (
             LEGACY_EXTENDED_SKETCH_MARKER,
@@ -566,6 +619,16 @@ fn a_full_circle_takes_its_center_from_the_stored_index() {
         assert_eq!(
             drawn_circle(prefix, record, kind, (3, 1), &points[..]).map(|(center, _)| center),
             Some([10.0, 0.0]),
+            "{prefix:?} {record:?} {kind:?}"
+        );
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (3, 2), &one_unread),
+            Some(([20.0, 0.0], 5.0)),
+            "{prefix:?} {record:?} {kind:?}"
+        );
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (3, 1), &one_unread),
+            None,
             "{prefix:?} {record:?} {kind:?}"
         );
     }

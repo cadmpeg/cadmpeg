@@ -255,3 +255,24 @@ fn offset_plane_rejects_a_stored_value_its_display_does_not_show() {
     assert!((distance - 6.0).abs() <= EPS_VALUE);
     assert!(plane.displayed);
 }
+
+#[test]
+fn streams_that_name_one_face_at_other_places_agree() {
+    use crate::resolved_features::datums::{PlaneFace, PlaneFaceIdentity};
+    let lanes = ["0", "1"].map(crate::test_support::history::bare_lane);
+    let face = |lane: &FeatureInputLane, at, identity| PlaneFace {
+        lane: lane.id.clone(),
+        at,
+        identity: PlaneFaceIdentity::Components(vec![identity]),
+    };
+    for (second, assumed) in [(7, false), (8, true)] {
+        let mut votes = StreamVotes::default();
+        let readings = [
+            (&lanes[0], Some(face(&lanes[0], 10, 7))),
+            (&lanes[1], Some(face(&lanes[1], 30, second))),
+        ];
+        let settled = votes.settle("plane", &readings).unwrap();
+        assert_eq!(settled.identity, PlaneFaceIdentity::Components(vec![7]));
+        assert_eq!(votes.loss().is_some(), assumed);
+    }
+}
