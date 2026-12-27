@@ -7250,7 +7250,7 @@ fn append_unbounded_line(
     let direction = cadmpeg_ir::units::UnitVector3::normalized(*line.direction().as_raw())
         .map(|direction| *direction.as_raw())
         .ok_or_else(|| CodecError::NotImplemented("IGES line direction has no unit form".into()))?;
-    let magnitude = origin.x.abs().max(origin.y.abs()).max(origin.z.abs());
+    let magnitude = point_coordinate_scale(origin);
     let mut step = 1.0_f64;
     while step < magnitude {
         step *= 2.0;
