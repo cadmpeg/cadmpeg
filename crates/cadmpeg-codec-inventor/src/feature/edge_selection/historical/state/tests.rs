@@ -214,6 +214,7 @@ fn a_walk_over_its_work_limit_names_the_features_without_an_input_state() {
         closed.take_cut()
     };
     assert_eq!(cut(0), [(StateReader::TreatmentEdges, 3)]);
-    assert_eq!(cut(1), [(StateReader::TreatmentEdges, 2)]);
+    // One unit for each of the two newest states, and one for the version of the second.
+    assert_eq!(cut(3), [(StateReader::TreatmentEdges, 2)]);
     assert_eq!(cut(MAX_INPUT_STATE_WORK), []);
 }

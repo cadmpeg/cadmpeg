@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{record_unreadable_kind, Cause};
+use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind, Cause};
 
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, acis_sphere_kernel_stream_with_body_key, content, fixture_with_ufrx,
@@ -872,7 +872,7 @@ fn a_loose_face_in_an_assembly_carrier_is_given_up_without_its_bodies() {
         .expect("the assembly definition");
     assert_eq!(root.bodies.len(), 1, "{losses:#?}");
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    let charges = charges(losses);
+    let charges = cadmpeg_test_support::losses::charged_kind(losses, &record_undecoded_kind());
     let [charge] = charges.as_slice() else {
         panic!("one charge gives up the face: {losses:#?}");
     };

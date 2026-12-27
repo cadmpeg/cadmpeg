@@ -239,10 +239,14 @@ fn a_curve_of_every_kind_states_the_construction_flag_that_it_stores() {
         );
     }
     run(&mut ir);
-    let stated = (ir.design.sketch_entities.iter())
-        .map(|entity| entity.construction)
+    let mut stated = (ir.design.sketch_entities.iter())
+        .map(|entity| (entity.id.as_str().contains("true"), entity.construction))
         .collect::<Vec<_>>();
-    assert_eq!(stated, [Some(false), Some(false), Some(true), Some(true)]);
+    stated.sort_unstable();
+    assert_eq!(
+        stated,
+        [false, false, true, true].map(|stored| (stored, Some(stored)))
+    );
 }
 
 #[test]

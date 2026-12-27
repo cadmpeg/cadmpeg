@@ -5,10 +5,12 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::base_envelope::label as root_label;
 use super::test_fixtures::{
     acis_kernel_stream, content, primary_envelope_fixture_with_design, push_u16, push_u32,
     push_utf16,
 };
+use super::thicken::model_root_bytes;
 
 fn guid(value: &str) -> [u8; 16] {
     json::from_value::<NativeBytes<[u8; 16]>>(json!(value))
@@ -17,7 +19,8 @@ fn guid(value: &str) -> [u8; 16] {
 }
 
 /// A part whose one feature has label class `class` and the property vector
-/// `slots`. Record 0 is the feature, and `operands` are the records from 1.
+/// `slots`. Record 0 is the feature, and `operands` are the records from 1. The
+/// model root lists the feature.
 pub(crate) fn feature_document(
     class: &str,
     slots: &[u32],
@@ -40,6 +43,15 @@ pub(crate) fn feature_document(
     let mut records = vec![(guid("914d8790d011f8d10008cabc0663dc09"), feature)];
     records.extend(operands);
     records.push((guid("2ba4482bd2115864600074b79b49ebb0"), label));
+    records.push((
+        crate::design::scope::MODEL_ROOT_TYPE,
+        model_root_bytes(0, "PmBRepSegment", &[]),
+    ));
+    let root = u32::try_from(records.len()).expect("record count");
+    records.push((
+        guid("2ba4482bd2115864600074b79b49ebb0"),
+        root_label(root, &[1], false),
+    ));
     primary_envelope_fixture_with_design(&acis_kernel_stream(700), &records)
 }
 
