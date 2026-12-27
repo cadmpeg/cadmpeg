@@ -4501,6 +4501,59 @@ pub(crate) fn layer_keys(layers: &[settings::LayerRecord]) -> Vec<LayerKey> {
         .collect()
 }
 
+pub(crate) fn material_diffuse_colors(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+    archive: ArchiveVersion,
+    writer_version: Option<i64>,
+    tables: &[crate::records::Table],
+) -> Result<HashMap<i32, Option<[u8; 4]>>, CodecError> {
+    let mut colors = HashMap::new();
+    for table in tables {
+        if table.typecode & !0x0000_8000 != MATERIAL_TABLE {
+            continue;
+        }
+        for record in &table.records {
+            let (range, _userdata) = match class_data_with_userdata(data, record, archive, MATERIAL)
+            {
+                Ok(parsed) => parsed,
+                Err(FramingError::Resource(limit)) => {
+                    return Err(CodecError::ResourceLimit(limit));
+                }
+                Err(_) => continue,
+            };
+            let mut losses = Vec::new();
+            match parse_material(
+                ctx,
+                data,
+                MaterialParseInput {
+                    range,
+                    archive,
+                    writer_version,
+                    source_offset: record.range.start,
+                    physically_based: None,
+                },
+                &mut losses,
+            ) {
+                Ok(material) => {
+                    if let Some(index) = material.archive_index {
+                        cadmpeg_core::decode::insert_unique(
+                            &mut colors,
+                            index,
+                            material.diffuse.into_inner(),
+                        );
+                    }
+                }
+                Err(FramingError::Resource(limit)) => {
+                    return Err(CodecError::ResourceLimit(limit));
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    Ok(colors)
+}
+
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,

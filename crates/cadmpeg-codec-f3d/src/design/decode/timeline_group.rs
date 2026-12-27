@@ -3,6 +3,7 @@
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -96,10 +97,8 @@ pub(crate) fn decode(
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let index = match crate::metastream::RecordIndex::new(bytes, &meta) {
-            Ok(index) => index,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(index) = readable(crate::metastream::RecordIndex::new(bytes, &meta))? else {
+            continue;
         };
         for (tag, row) in rows {
             let flags = trailing_flags(row);
