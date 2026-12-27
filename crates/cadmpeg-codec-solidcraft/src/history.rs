@@ -1392,19 +1392,23 @@ fn decode_profile(
                         }
                         got == want
                     })?;
-                    let outer = matched
-                        .outer
-                        .iter()
-                        .map(|usage| BoundaryUse {
-                            fragment: usage.fragment,
-                            reversed: Some(usage.reversed),
-                            ..BoundaryUse::new(usage.entity.clone())
-                        })
-                        .collect();
+                    let to_uses = |edges: &[cadmpeg_ir::design::regions::FaceUse]| {
+                        edges
+                            .iter()
+                            .map(|usage| BoundaryUse {
+                                fragment: usage.fragment,
+                                reversed: Some(usage.reversed),
+                                ..BoundaryUse::new(usage.entity.clone())
+                            })
+                            .collect()
+                    };
+                    let outer = to_uses(&matched.outer);
+                    let holes = matched.holes.iter().map(|hole| to_uses(hole)).collect();
                     targets.push(PickTarget::SketchRegion {
                         sketch: sketch_id.clone(),
                         region: SketchRegion {
                             outer,
+                            holes,
                             ..SketchRegion::new()
                         },
                     });

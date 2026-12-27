@@ -328,9 +328,7 @@
       "exactness": {},
       "provenance": {}
     },
-    "codec_digests": {
-      "solidcraft_non_design_local_sha256": "092c0c88934e2c05bd5a4b344117a0ae79692da6c0fe3552decb37c6acb80ed5"
-    },
+    "codec_digests": {},
     "content_digest": "59d3be3aee30bfd950ae4137154bd0668db34967612a7137de9d9a2b7e6ae88b",
     "decode_digest": "b63e1b109ce9f4ec6574c8183e9775f8085768a45a6a8d4f17709ff453d83225",
     "file_digests": {},

@@ -322,9 +322,7 @@
       "exactness": {},
       "provenance": {}
     },
-    "codec_digests": {
-      "solidcraft_non_design_local_sha256": "1eb3446b9c262b9e9a81e0b2df5c92f236a083e06a8a9b68ee800b20ab0dc6ae"
-    },
+    "codec_digests": {},
     "content_digest": "a49ae5a38476ea4e7fd20002fcc2f25554fde2cdced22719a6a99f185e711387",
     "decode_digest": "a89c8fc96c5903ca4f2b62283d2b828a689c176d65762e2f3c993f231574eb4d",
     "file_digests": {},

@@ -124,22 +124,6 @@ impl CodecBackend for SolidcraftCodec {
     ) -> Result<Decoded, CodecError> {
         decode::decode(ctx, root)
     }
-
-    fn record_codec_digests(
-        &self,
-        ctx: &DecodeContext<'_>,
-        _token: cadmpeg_ir::native::NativeToken,
-        decoded: &mut Decoded,
-    ) -> Result<(), CodecError> {
-        if ctx.depth() >= DecodeDepth::Design && ctx.wants_native(dialect::FORMAT) {
-            let digest = writer::semantic::non_design_digest_mut(ctx, &mut decoded.ir)?;
-            decoded.source_fidelity.codec_digests.insert(
-                cadmpeg_core::nonblank_const!(writer::semantic::NON_DESIGN_DIGEST),
-                digest,
-            );
-        }
-        Ok(())
-    }
 }
 
 impl EncoderBackend for SolidcraftCodec {

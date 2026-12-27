@@ -329,3 +329,53 @@ fn curves_profile_decodes_as_entity_and_unreadable_sweep_counts_unread() {
     assert_eq!(ext_kind, "sketch_entity", "{ops:?}");
     assert_eq!(unread_selections(&codes), 1, "{codes:?}");
 }
+
+#[test]
+fn ring_sided_curves_profile_preserves_holes_on_round_trip() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let document = json!({"format": "solidcraft/87", "name": "Ring", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [{"id": "c", "pos": [0.0, 0.0]}],
+          "curves": [
+             {"id": "c_outer", "type": "circle", "c": 0, "r": 10.0},
+             {"id": "c_inner", "type": "circle", "c": 0, "r": 4.0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {"type": "sided_curves", "loops": [[
+             {"curve": "c_outer", "side": "inside"}]]},
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"}
+    ]});
+    let ir = crate::test_support::design_ir(&document);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("ring profile should write back without source fidelity");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    assert_eq!(written["features"][1]["profiles"]["type"], "sided_curves");
+    let ops = features(&out);
+    let codes = loss_codes(&out);
+    let target =
+        &ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]["target"];
+    assert_eq!(target["kind"], "sketch_region", "{ops:?}");
+    let outer = target["value"]["region"]["outer"].as_array().unwrap();
+    let holes = target["value"]["region"]["holes"].as_array().unwrap();
+    assert_eq!(outer.len(), 1, "{target:?}");
+    assert!(
+        outer[0]["entity"].as_str().unwrap().ends_with("%3Ac_outer"),
+        "{target:?}"
+    );
+    assert_eq!(holes.len(), 1, "ring hole was dropped: {target:?}");
+    assert!(
+        holes[0][0]["entity"]
+            .as_str()
+            .unwrap()
+            .ends_with("%3Ac_inner"),
+        "{target:?}"
+    );
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
