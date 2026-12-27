@@ -2,7 +2,7 @@
 //! A process document that breaks no part 10 rule, and the builders of its
 //! records.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use cadmpeg_core::text::NonBlankString;
@@ -57,7 +57,7 @@ pub fn native(value: &str) -> NativeName {
 pub fn constant<T>(value: T) -> Choice<T> {
     Choice {
         value: Some(value),
-        parameters: BTreeSet::new(),
+        ..Choice::new()
     }
 }
 
@@ -66,68 +66,36 @@ pub fn lit<T>(value: T) -> ProcessDimension<T> {
 }
 
 pub fn unread<O: crate::design::selection::MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Current, Picks::Unread)
 }
 
 pub fn workpiece_selection(workpiece: Option<u32>) -> WorkpieceSelection {
     WorkpieceSelection {
         workpiece,
-        selection: unread(),
+        ..WorkpieceSelection::new(unread())
     }
 }
 
 pub fn machining(key: &str, class: OperationClass) -> Operation {
-    Operation {
-        id: id("operation", key),
-        name: None,
-        comment: None,
-        kind: OperationKind::Machining { class, phase: None },
-        native_kind: native(key),
-        tooling: None,
-        features: Vec::new(),
-        groups: Vec::new(),
-        geometry: Vec::new(),
-        heights: BTreeMap::new(),
-        radii: BTreeMap::new(),
-        axial: BTreeMap::new(),
-        technology: crate::test_support::empty_technology(),
-        tool_frame: None,
-        tool_axis: None,
-        leads: None,
-        plunge: None,
-        linking: None,
-        cycle: None,
-        suppressed: None,
-        configuration_states: BTreeMap::new(),
-        optional: None,
-        unstated: None,
-        native_ref: None,
-    }
+    Operation::new(
+        id("operation", key),
+        OperationKind::Machining { class, phase: None },
+        native(key),
+        crate::test_support::empty_technology(),
+    )
 }
 
 fn no_numbers() -> NcNumbers {
-    NcNumbers {
-        number: None,
-        length_offset: None,
-        diameter_offset: None,
-        turret: None,
-    }
+    NcNumbers::new()
 }
 
 pub fn tool(key: &str, class: ToolClass) -> Tool {
-    Tool {
-        id: id("tool", key),
-        name: None,
+    Tool::new(
+        id("tool", key),
         class,
-        native_kind: native(key),
-        library: None,
-        unit: None,
-        nc: no_numbers(),
-        cutter: Cutter {
+        native(key),
+        no_numbers(),
+        Cutter {
             diameter: None,
             corner_radius: None,
             flute_length: None,
@@ -140,38 +108,30 @@ pub fn tool(key: &str, class: ToolClass) -> Tool {
             flutes: None,
             hand: None,
         },
-        insert: None,
-        holder: None,
-        material: None,
-        chip_load: None,
-        catalog: None,
-        unstated: None,
-        native_ref: None,
-    }
+        None,
+    )
 }
 
 pub fn parameter(key: &str, owner: ProcessOwner) -> ProcessParameter {
     ProcessParameter {
-        id: id("parameter", key),
-        owner,
-        name: text(key),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        definition: ProcessDefinition::Computed,
         value: Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap())),
+        ..ProcessParameter::new(
+            id("parameter", key),
+            owner,
+            text(key),
+            ProcessDefinition::Computed,
+        )
     }
 }
 
 pub fn state(key: &str, of: ProcessStateOf, base: ProcessBase) -> ProcessState {
     ProcessState {
-        id: id("state", key),
-        of,
-        configuration: None,
-        status: EvaluationStatus::Current,
         content: Some(ProcessContent {
             base,
             delta: StateDelta::default(),
         }),
-        feature: None,
+        ..ProcessState::new(id("state", key), of, EvaluationStatus::Current)
     }
 }
 
@@ -179,11 +139,6 @@ pub fn document() -> CadIr {
     let mut ir = design::document();
     let process = &mut ir.process;
     process.setups.push(Setup {
-        id: id("setup", "1"),
-        scope: design::id("definition", "part"),
-        name: None,
-        job: None,
-        axes: None,
         steps: vec![
             Step::Operation(id("operation", "mill")),
             Step::Folder {
@@ -191,32 +146,22 @@ pub fn document() -> CadIr {
                 steps: vec![Step::Operation(id("operation", "dogbone"))],
             },
         ],
-        workpieces: vec![WorkpieceSetup {
-            workpiece: unread(),
-            placement: None,
-        }],
-        fixtures: None,
-        stock: None,
-        wcs: Wcs {
-            orientation: None,
-            origin: None,
-            placement: None,
-        },
-        work_offsets: Vec::new(),
+        workpieces: vec![WorkpieceSetup::new(unread())],
         machine: Some(id("machine", "1")),
-        unstated: None,
-        native_ref: None,
+        ..Setup::new(
+            id("setup", "1"),
+            design::id("definition", "part"),
+            Wcs::new(),
+        )
     });
     let mut mill = machining("mill", OperationClass::Milling(MillingClass::Side));
     mill.tooling = Some(Tooling::Preset(id("preset", "1")));
     mill.features = vec![id("feature", "hole")];
     mill.groups = vec![id("group", "method")];
-    mill.geometry = vec![ProcessGeometry {
-        role: GeometryRole::Machine,
-        source: GeometrySource::Selection(vec![workpiece_selection(Some(0))]),
-        slot: None,
-        combine: None,
-    }];
+    mill.geometry = vec![ProcessGeometry::new(
+        GeometryRole::Machine,
+        GeometrySource::Selection(vec![workpiece_selection(Some(0))]),
+    )];
     mill.heights = BTreeMap::from([(
         HeightRole::Bottom,
         Height {
@@ -224,6 +169,7 @@ pub fn document() -> CadIr {
             offset: Some(Dimension::Parameter(
                 crate::design::dimension::ParamRef::Process(id("parameter", "depth")),
             )),
+            ..Height::new()
         },
     )]);
     let mut drill = machining("drill", OperationClass::Drilling(DrillingClass::Drilling));
@@ -232,22 +178,15 @@ pub fn document() -> CadIr {
         HeightRole::Bottom,
         Height {
             from: Some(constant(HeightFrom::Wcs)),
-            offset: None,
+            ..Height::new()
         },
     )]);
     drill.cycle = Some(CycleSettings {
-        kind: None,
-        increment: None,
-        increment_reduction: None,
-        minimum_increment: None,
-        full_retract_after: None,
-        chip_break_retract: None,
-        dwell: None,
         depth: Some(HoleDepth {
             tip_through: Some(lit(true)),
-            break_through: None,
+            ..HoleDepth::new(None)
         }),
-        probe_at: None,
+        ..CycleSettings::new(None, None, None, None, None)
     });
     let mut dogbone = machining("dogbone", OperationClass::Unclassified);
     dogbone.kind = OperationKind::Modifier {
@@ -255,73 +194,48 @@ pub fn document() -> CadIr {
         inputs: vec![id("operation", "drill")],
     };
     process.operations = vec![dogbone, drill, mill];
-    process.features.push(MachiningFeature {
-        id: id("feature", "hole"),
-        name: None,
-        class: MachiningFeatureClass::RoundHole,
-        native_kind: native("hole"),
-        geometry: Vec::new(),
-    });
-    process.groups.push(ProcessGroup {
-        id: id("group", "method"),
-        kind: GroupKind::Method,
-        name: None,
-        parent: None,
-    });
+    process.features.push(MachiningFeature::new(
+        id("feature", "hole"),
+        MachiningFeatureClass::RoundHole,
+        native("hole"),
+    ));
+    process
+        .groups
+        .push(ProcessGroup::new(id("group", "method"), GroupKind::Method));
     process.tools.push(tool("1", ToolClass::FlatEndmill));
     process.presets.push(Preset {
-        id: id("preset", "1"),
         tool: Some(id("tool", "1")),
-        name: None,
-        nc: no_numbers(),
-        technology: crate::test_support::empty_technology(),
-        unstated: None,
-        native_ref: None,
+        ..Preset::new(
+            id("preset", "1"),
+            no_numbers(),
+            crate::test_support::empty_technology(),
+        )
     });
     process.machines.push(Machine {
-        id: id("machine", "1"),
-        name: None,
-        job: None,
-        vendor: None,
-        model: None,
-        control: None,
-        linear_axes: None,
-        rotary_axes: None,
         pockets: vec![ToolPocket {
             tool: id("tool", "1"),
             nc: no_numbers(),
         }],
+        ..Machine::new(id("machine", "1"))
     });
     process.programs.push(Program {
-        id: id("program", "1"),
-        name: None,
         steps: vec![ProgramStep::Setup(id("setup", "1"))],
-        post: None,
         machine: Some(id("machine", "1")),
-        output: ProgramOutput {
-            filename: None,
-            folder: None,
-            extension: None,
-            unit: None,
-        },
-        unstated: None,
-        native_ref: None,
+        ..Program::new(id("program", "1"), ProgramOutput::new())
     });
     process.parameters.push(parameter(
         "depth",
         ProcessOwner::Operation(id("operation", "mill")),
     ));
-    process.toolpaths.push(Toolpath {
-        id: id("toolpath", "mill"),
-        operation: id("operation", "mill"),
-        feature: None,
-        configuration: None,
-        status: EvaluationStatus::Current,
-        content: ToolpathContent::Motions {
+    process.toolpaths.push(Toolpath::new(
+        id("toolpath", "mill"),
+        id("operation", "mill"),
+        EvaluationStatus::Current,
+        ToolpathContent::Motions {
             frame: Transform::default(),
             motions: Vec::<Motion>::new(),
         },
-    });
+    ));
     process.states = vec![
         state(
             "after-mill",
@@ -344,17 +258,12 @@ pub fn place_pin(ir: &mut CadIr) {
     pin.occurrences = vec![design::id("occurrence", "nested")];
     ir.model.product_definitions[0].occurrences = vec![design::id("occurrence", "pin")];
     ir.model.product_definitions.push(pin);
-    let occurrence = |key: &str| Occurrence {
-        id: design::id("occurrence", key),
-        prototype: design::id("definition", "pin"),
-        transform: None,
-        suppressed: None,
-        visible: None,
-        excluded_from_bom: None,
-        representation: None,
-        overrides: Vec::new(),
-        name: None,
-        native_ref: None,
+    let occurrence = |key: &str| {
+        Occurrence::new(
+            design::id("occurrence", key),
+            design::id("definition", "pin"),
+            None,
+        )
     };
     ir.model.occurrences.push(occurrence("nested"));
     ir.model.occurrences.push(occurrence("pin"));
@@ -366,10 +275,9 @@ pub fn place_pin(ir: &mut CadIr) {
 
 pub fn width_through(occurrence: &str) -> ParamRef {
     ParamRef::Design(ParameterRef {
-        target: RefTarget::Parameter(design::id("parameter", "width")),
-        through: Some(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(design::id("occurrence", occurrence)),
-            configuration: None,
-        }])),
+        through: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            design::id("occurrence", occurrence),
+        ))])),
+        ..ParameterRef::new(RefTarget::Parameter(design::id("parameter", "width")))
     })
 }

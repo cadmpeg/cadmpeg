@@ -2300,11 +2300,10 @@ mod tests {
         let first = super::CoedgeId::mint("test:model:coedge#prefix-long").unwrap();
         let second = super::CoedgeId::mint("test:model:coedge#prefix").unwrap();
         let third = super::CoedgeId::mint("test:model:coedge#alpha").unwrap();
-        let vertex_uses = vec![AnchoredVertexUse {
-            vertex: "test:model:vertex#0".try_into().unwrap(),
-            after: second.clone(),
-            pcurves: vec![],
-        }];
+        let vertex_uses = vec![AnchoredVertexUse::new(
+            "test:model:vertex#0".try_into().unwrap(),
+            second.clone(),
+        )];
         let ring = LoopRing::new(
             vec![first.clone(), second.clone(), third.clone()],
             vertex_uses.clone(),
@@ -2324,11 +2323,10 @@ mod tests {
         let foreign = super::CoedgeId::mint("test:model:coedge#prefix-longer").unwrap();
         let invalid = LoopRing::new(
             ring.coedges().to_vec(),
-            vec![AnchoredVertexUse {
-                vertex: "test:model:vertex#0".try_into().unwrap(),
-                after: foreign,
-                pcurves: vec![],
-            }],
+            vec![AnchoredVertexUse::new(
+                "test:model:vertex#0".try_into().unwrap(),
+                foreign,
+            )],
         )
         .unwrap_err();
         assert_eq!(
@@ -2367,11 +2365,10 @@ mod tests {
         assert!(loop_
             .replace_ring(
                 vec![coedge],
-                vec![AnchoredVertexUse {
-                    vertex: "test:model:vertex#0".try_into().unwrap(),
-                    after: "test:model:coedge#foreign".try_into().unwrap(),
-                    pcurves: Vec::new(),
-                }]
+                vec![AnchoredVertexUse::new(
+                    "test:model:vertex#0".try_into().unwrap(),
+                    "test:model:coedge#foreign".try_into().unwrap()
+                )]
             )
             .is_err());
         assert_eq!(loop_, before);
