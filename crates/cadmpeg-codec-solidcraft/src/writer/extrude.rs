@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use super::lower::{Lineage, LoweredFeature};
 use crate::history::boolean_name;
 
-const ORIGIN_PLANE_PARALLEL_TOLERANCE: f64 = 1e-6;
+use super::planes::FRAME_AGREEMENT as ORIGIN_PLANE_PARALLEL_TOLERANCE;
 const ORIGIN_PLANE_OFFSET_TOLERANCE: f64 = 1e-9;
 
 fn refuse(message: &str) -> CodecError {
@@ -40,7 +40,7 @@ pub(super) fn record(
     configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
     extrude: &Extrude,
     limits: &ResourceLimits,
-) -> Result<Value, CodecError> {
+) -> Result<(Value, cadmpeg_ir::design::ids::SketchId), CodecError> {
     let (feature, id, suppressed) = (&item.feature, item.id, item.suppressed);
     let name = feature.name.as_deref().unwrap_or("Extrude");
     if extrude
@@ -91,6 +91,17 @@ pub(super) fn record(
                 extent["direction"] = json!(side(reversed ^ against ^ turned));
             }
             (Limit::Amount(second), Limit::Amount(first)) => {
+                for (label, amount) in [("first", first), ("second", second)] {
+                    let depth = ir.dimension_value(amount).ok().flatten().map(Length::get);
+                    if let Some(depth) = depth {
+                        if depth == 0.0 {
+                            return Err(refuse(&format!("has a zero {label} depth")));
+                        }
+                        if depth < 0.0 {
+                            return Err(refuse(&format!("has a negative {label} depth")));
+                        }
+                    }
+                }
                 extent["distance"] = json!(dim(first)?);
                 extent["distance2"] = json!(dim(second)?);
             }
@@ -100,6 +111,17 @@ pub(super) fn record(
                 if matches!(start, Limit::ThroughAll) {
                     extent["through_all2"] = json!(true);
                 }
+            }
+            (Limit::Amount(second), Limit::ThroughAll) => {
+                let depth = ir.dimension_value(second).ok().flatten().map(Length::get);
+                if let Some(depth) = depth {
+                    if depth <= 0.0 {
+                        return Err(refuse("has a non-positive second depth"));
+                    }
+                }
+                extent["distance"] = json!("1 mm");
+                extent["through_all"] = json!(true);
+                extent["distance2"] = json!(dim(second)?);
             }
             (Limit::ThroughAll, Limit::Amount(first)) => {
                 extent["distance"] = json!(dim(first)?);
@@ -114,7 +136,7 @@ pub(super) fn record(
             amount: Some(value),
             measure,
             limit: None,
-        }) if !reversed => {
+        }) => {
             let resolved = (*measure).or_else(|| {
                 ir.resolve_symmetric_extrude_measure(&feature.id, configuration, limits)
             });
@@ -141,7 +163,7 @@ pub(super) fn record(
             });
         }
         Some(ExtrudeOrigin::Plane(plane)) => {
-            let plane = plane
+            let resolved = plane
                 .resolved
                 .as_ref()
                 .ok_or_else(|| refuse("has an unresolved origin plane"))?;
@@ -149,19 +171,26 @@ pub(super) fn record(
                 .sketch_frames
                 .get(&sketch.id)
                 .ok_or_else(|| refuse("sketch frame is missing"))?;
-            let plane_normal = cadmpeg_ir::math::Vector3::from(plane.normal);
+            let plane_normal = cadmpeg_ir::math::Vector3::from(resolved.normal);
             let alignment = plane_normal.x * normal[0]
                 + plane_normal.y * normal[1]
                 + plane_normal.z * normal[2];
             if (alignment.abs() - 1.0).abs() > ORIGIN_PLANE_PARALLEL_TOLERANCE {
                 return Err(refuse("has a non-parallel origin plane"));
             }
-            let point = plane.origin.get();
+            let point = resolved.origin.get();
             let offset = (point.x - origin[0]) * normal[0]
                 + (point.y - origin[1]) * normal[1]
                 + (point.z - origin[2]) * normal[2];
             if offset.abs() > ORIGIN_PLANE_OFFSET_TOLERANCE {
                 extent["start_offset"] = json!(format!("{offset} mm"));
+            }
+            if !super::planes::fixed(plane) {
+                lineage.losses.borrow_mut().extend(value_unwritable(
+                    "SolidCraft",
+                    "writes a literal start offset in place of a linked start plane",
+                    [feature.id.to_string()],
+                ));
             }
         }
         _ => return Err(refuse("has an unsupported origin")),
@@ -224,7 +253,7 @@ pub(super) fn record(
             .map(|_| feature.id.to_string()),
     ));
     drop(losses);
-    Ok(result)
+    Ok((result, sketch.id.clone()))
 }
 
 fn is_single_closed_non_analytic_sketch(
@@ -597,7 +626,7 @@ mod tests {
             panic!("extrude");
         };
         let limits = ResourceLimits::default();
-        let written = record(&ir, &lowered.lineage, item, None, ext, &limits)
+        let (written, _) = record(&ir, &lowered.lineage, item, None, ext, &limits)
             .expect("Amount + ThroughAll should write");
         assert_eq!(written["extent"]["through_all"], true);
         assert_eq!(written["extent"]["distance2"], "5 mm");
@@ -640,7 +669,7 @@ mod tests {
             resolved_in: BTreeMap::new(),
         }));
         let limits = ResourceLimits::default();
-        let written = record(&ir, &lowered.lineage, item, None, &ext, &limits).unwrap();
+        let (written, _) = record(&ir, &lowered.lineage, item, None, &ext, &limits).unwrap();
         assert_eq!(written["extent"]["start_offset"], "3 mm");
         assert!(
             !lowered.lineage.losses.borrow().is_empty(),
@@ -693,7 +722,7 @@ mod tests {
             reversed: Some(Dimension::Literal(true)),
         });
         let limits = ResourceLimits::default();
-        let written = record(&ir, &lowered.lineage, item, None, &ext, &limits)
+        let (written, _) = record(&ir, &lowered.lineage, item, None, &ext, &limits)
             .expect("reversed symmetric extrude should succeed");
         assert_eq!(written["extent"]["direction"], "symmetric");
     }

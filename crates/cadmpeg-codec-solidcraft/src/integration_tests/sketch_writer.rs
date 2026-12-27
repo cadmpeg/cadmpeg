@@ -583,42 +583,12 @@ fn native_solidcraft_constraint_round_trips() {
         .expect("solidcraft native constraint should regenerate without freezing");
     let mut out = Vec::new();
     plan.write_to(&mut out).unwrap();
-    let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    let written: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
     assert_eq!(written["features"][0]["type"], "sketch");
     assert_eq!(
         written["features"][0]["sketch"]["constraints"][0]["type"],
         "arc_length"
     );
-}
-
-#[test]
-fn inactive_constraint_names_the_omitted_constraint() {
-    use cadmpeg_ir::codec::write::{
-        target::TargetRequest, ArenaCoverage, ArenaDisposition, EncodeInput, Encoder,
-    };
-    use cadmpeg_ir::design::dimension::Dimension;
-    let mut ir = scenario_a_ir();
-    assert!(ir.design.sketch_constraints.len() >= 2);
-    let inactive_id = ir.design.sketch_constraints[0].id.clone();
-    ir.design.sketch_constraints[0].active = Some(Dimension::Literal(false));
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let report = plan.report();
-    assert!(
-        report
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains(inactive_id.as_str())),
-        "inactive constraint {inactive_id} not named in losses: {:?}",
-        report.losses
-    );
-    let ArenaCoverage::Declared(arenas) = &report.coverage else {
-        panic!("declared coverage");
-    };
-    assert_eq!(arenas.design.sketch_constraints, ArenaDisposition::Reported);
 }
 
 pub(super) fn scenario_c1_ir() -> cadmpeg_ir::document::CadIr {

@@ -18,10 +18,12 @@ mod assembly;
 mod bind;
 mod constraints;
 mod expr;
+pub(crate) use expr::is_reserved_name;
 pub(crate) mod make;
 pub(crate) mod names;
 mod operations;
 mod sketch;
+pub(crate) use sketch::origin_plane;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -522,7 +524,18 @@ impl Walk<'_, '_> {
         let unread_bodies = self.bodies.take_unread();
         let operation = match operation {
             Some(operation) => {
-                self.tally.selections += unread_bodies;
+                let unread_profile = match &operation {
+                    FeatureOperation::Extrude(extrude) => Some(&extrude.profile.picks),
+                    FeatureOperation::Revolve(revolve) => Some(&revolve.profile.picks),
+                    _ => None,
+                }
+                .is_some_and(|picks| {
+                    matches!(picks, cadmpeg_ir::design::selection::Picks::Named(members)
+                        if members.as_slice().iter().any(|pick| {
+                            matches!(pick.target, cadmpeg_ir::design::selection::PickTarget::Native { .. })
+                        }))
+                });
+                self.tally.selections += unread_bodies + usize::from(unread_profile);
                 self.formulas.push((feature_id, formulas));
                 operation
             }
@@ -1522,6 +1535,10 @@ fn revolve_axis(
                 frame.direction([end[0] - start[0], end[1] - start[1]]),
             ))
         }
+        "line" => Some((
+            sketch::numbers3(axis.get("origin"))?,
+            sketch::numbers3(axis.get("dir"))?,
+        )),
         _ => None,
     }
 }

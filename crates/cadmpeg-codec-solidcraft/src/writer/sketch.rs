@@ -426,7 +426,8 @@ impl SketchEntityMap {
     }
 }
 
-const CARRIER_SNAP_MM: f64 = 1.0e-5;
+const POINT_AGREEMENT_MM: f64 = 1.0e-7;
+use crate::history::POINT_ROLE_AGREEMENT_MM as CARRIER_SNAP_MM;
 
 const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
 
@@ -1331,6 +1332,26 @@ fn constraint(
             param = binding;
             json!({"type":kind,"c":curve(&Operand::Entity(of.clone()))?,"value":number})
         }
+        SketchRelation::Native {
+            kind,
+            operands,
+            values,
+        } if kind.as_str() == "solidcraft:arc_length" => {
+            let ([operand], [ScalarDimension::Length(length)]) =
+                (operands.as_slice(), values.as_slice())
+            else {
+                return Err(refuse("arc_length has unsupported operands or values"));
+            };
+            let (number, binding) = scalar(
+                source,
+                lineage,
+                length,
+                cadmpeg_ir::scalar::Length::get,
+                " mm",
+            )?;
+            param = binding;
+            json!({"type": "arc_length", "c": curve(operand)?, "value": number})
+        }
         _ => {
             return Err(refuse(&format!(
                 "has an unsupported constraint relation: {relation:?}"
@@ -1457,7 +1478,7 @@ fn relation_records(
     Ok(())
 }
 
-const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
+use super::planes::FRAME_AGREEMENT as EMITTED_FRAME_AGREEMENT;
 
 fn indexed_point(value: &Value) -> Option<usize> {
     value.as_u64().and_then(|n| usize::try_from(n).ok())
@@ -1767,12 +1788,10 @@ pub(super) fn sketch_plane_frame(
 /// Whether the sketch frame `frame` is that of the live plane `live`. A sketch
 /// on a live plane takes its axes from the plane.
 fn has_frame(live: &super::lower::PlaneFrame, frame: &FrameValue) -> bool {
-    let origin = frame.origin.get();
-    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-    let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
-    agrees(live.origin, [origin.x, origin.y, origin.z])
-        && agrees(live.x_axis, [x.x, x.y, x.z])
-        && agrees(live.normal, [z.x, z.y, z.z])
+    live.agrees(
+        &super::lower::PlaneFrame::from(frame),
+        EMITTED_FRAME_AGREEMENT,
+    )
 }
 
 pub(super) fn record(
@@ -2002,7 +2021,15 @@ pub(super) fn record(
         .enumerate()
     {
         match &entry.active {
-            Some(Dimension::Literal(false)) => continue,
+            Some(Dimension::Literal(false)) => {
+                lineage.losses.borrow_mut().push(
+                    crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted.note(format!(
+                        "The writer omits inactive constraint {} in sketch {id}.",
+                        entry.id
+                    )),
+                );
+                continue;
+            }
             None | Some(Dimension::Literal(true)) => {}
             _ => return Err(refuse("has parameterized constraint activity")),
         }

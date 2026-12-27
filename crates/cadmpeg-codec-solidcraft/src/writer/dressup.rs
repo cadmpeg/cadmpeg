@@ -145,10 +145,6 @@ fn record(
     if let Some(names) = names {
         result.insert("edge_names".into(), json!(names));
     }
-    let refs: Option<Vec<_>> = selected.iter().map(|e| e.edge_ref.as_ref()).collect();
-    if let Some(refs) = refs {
-        result.insert("edge_refs".into(), json!(refs));
-    }
     Ok(result)
 }
 

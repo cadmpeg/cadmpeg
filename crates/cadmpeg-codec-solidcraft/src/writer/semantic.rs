@@ -287,13 +287,23 @@ impl<'a> Source<'a> {
             .roles()
             .keys()
             .filter(|name| *name != MARKER_MEMBER && *name != DOCUMENT_MEMBER);
-        let (cache, kept): (Vec<_>, Vec<_>) =
+        let (cache, others): (Vec<_>, Vec<_>) =
             others.partition(|name| name.starts_with(CACHE_PREFIX));
+        let (provenance, kept): (Vec<_>, Vec<_>) = others
+            .into_iter()
+            .partition(|name| name.starts_with("provenance/"));
         if !cache.is_empty() {
             losses.push(SolidcraftLossCode::ModelCacheStale.note(format!(
                 "{} model cache members were not written: the cache is keyed to the unedited \
                  document, and SolidCraft rebuilds it from the history",
                 cache.len()
+            )));
+        }
+        if !provenance.is_empty() {
+            losses.push(SolidcraftLossCode::EntryRetained.note(format!(
+                "{} provenance log member(s) were dropped because the patched document no longer \
+                 matches the signed save log",
+                provenance.len()
             )));
         }
         let members = kept.into_iter().map(|name| {
