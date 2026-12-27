@@ -336,8 +336,8 @@ fn counterbore_dimensions_ignores_another_hole_sharing_cbore_radius() {
             fid,
             29,
             vec![
-                table_entry(fid * 10 + 1, 200, None),
-                table_entry(fid * 10 + 2, 200, None),
+                table_entry(fid * 10 + 1, 200, Some(100)),
+                table_entry(fid * 10 + 2, 200, Some(100)),
             ],
         )
         .with_surface_ids([fid * 10 + 1, fid * 10 + 2]);

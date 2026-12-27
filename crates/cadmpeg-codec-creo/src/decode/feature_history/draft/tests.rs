@@ -229,16 +229,27 @@ fn thicken_operation_names_present_source_surface_as_generated() {
     ));
     scan.features
         .entity_tables
-        .push(crate::test_support::feature_entity_table(
+        .push(crate::feature::entity::FeatureEntityTable::new(
             20,
             29,
-            vec![crate::feature::entity::FeatureEntityTableEntry {
-                entity_id: 2,
-                payload: crate::feature::entity::entry_payload(210, Some(1), None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 1,
-            }],
+            vec![
+                crate::feature::entity::FeatureEntityTableEntry {
+                    entity_id: 2,
+                    payload: crate::feature::entity::entry_payload(210, None, Some(99), Some(0)),
+                    prefixed: false,
+                    offset: 0,
+                    end_offset: 1,
+                },
+                crate::feature::entity::FeatureEntityTableEntry {
+                    entity_id: 99,
+                    payload: crate::feature::entity::entry_payload(214, None, Some(1), Some(0)),
+                    prefixed: false,
+                    offset: 1,
+                    end_offset: 2,
+                },
+            ],
+            &std::collections::BTreeSet::from([2]),
+            0,
         ));
     let mut ir = CadIr::empty();
     ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
