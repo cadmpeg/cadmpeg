@@ -7,13 +7,11 @@
 //! compact `u32` indices and contiguous [`Span`] slices into per-definition
 //! arenas so large models avoid per-face heap allocations.
 
-#![expect(dead_code)]
-
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::ops::Range;
 
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
 
 #[cfg(test)]
@@ -35,10 +33,17 @@ macro_rules! define_idx {
             pub(crate) fn index(self) -> usize {
                 index_from_u32(self.0)
             }
+        }
+    };
+    (id $name:ident, $doc:expr) => {
+        #[doc = $doc]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub(crate) struct $name(pub(crate) u32);
 
-            /// Returns the raw `u32` index.
-            pub(crate) const fn get(self) -> u32 {
-                self.0
+        impl $name {
+            /// Wraps a `usize` index when it fits in `u32`.
+            pub(crate) fn from_usize(index: usize) -> Option<Self> {
+                u32::try_from(index).ok().map(Self)
             }
         }
     };
@@ -47,8 +52,6 @@ macro_rules! define_idx {
 define_idx!(DefIdx, "Dense index into [`SkpModel::definitions`].");
 define_idx!(VertexIdx, "Dense index into [`Definition::vertices`].");
 define_idx!(EdgeIdx, "Dense index into [`Definition::edges`].");
-define_idx!(EdgeUseIdx, "Dense index into [`Definition::edge_uses`].");
-define_idx!(LoopIdx, "Dense index into [`Definition::loops`].");
 define_idx!(FaceIdx, "Dense index into [`Definition::faces`].");
 define_idx!(
     UvMappingIdx,
@@ -56,14 +59,14 @@ define_idx!(
 );
 define_idx!(CurveIdx, "Dense index into [`Definition::curves`].");
 define_idx!(InstanceIdx, "Dense index into [`Definition::instances`].");
-define_idx!(TextIdx, "Dense index into [`Definition::texts`].");
-define_idx!(DimIdx, "Dense index into [`Definition::dimensions`].");
+define_idx!(id TextIdx, "Dense index into [`Definition::texts`].");
+define_idx!(id DimIdx, "Dense index into [`Definition::dimensions`].");
 define_idx!(
-    GuideLineIdx,
+    id GuideLineIdx,
     "Dense index into [`Definition::guide_lines`]."
 );
 define_idx!(
-    GuidePointIdx,
+    id GuidePointIdx,
     "Dense index into [`Definition::guide_points`]."
 );
 define_idx!(
@@ -80,8 +83,6 @@ define_idx!(MaterialIdx, "Dense index into [`SkpModel::materials`].");
 define_idx!(StyleIdx, "Dense index into [`SkpModel::styles`].");
 define_idx!(SceneIdx, "Dense index into [`SkpModel::scenes`].");
 define_idx!(FontIdx, "Dense index into [`SkpModel::fonts`].");
-define_idx!(AttrDictIdx, "Dense index into [`SkpModel::attr_dicts`].");
-define_idx!(AttrEntryIdx, "Dense index into [`SkpModel::attr_entries`].");
 
 impl DefIdx {
     /// Index of the model root definition.
@@ -189,11 +190,6 @@ impl DrawFlags {
         self.contains(Self::CASTS_SHADOWS)
     }
 
-    /// True when the entity receives shadows.
-    pub(crate) const fn receives_shadows(self) -> bool {
-        self.contains(Self::RECEIVES_SHADOWS)
-    }
-
     /// True when the entity is locked.
     pub(crate) const fn is_locked(self) -> bool {
         self.contains(Self::LOCKED)
@@ -225,16 +221,17 @@ impl Rgba {
 
 /// Affine 3D transform preserving `SketchUp`'s native 13-double components.
 ///
-/// The three columns hold the transformed basis axes in inches, `translation`
+/// The three rows hold the transformed basis axes in inches, `translation`
 /// holds the origin offset in inches, and `w_scale` holds the homogeneous
-/// divisor slot (`1.0` when neutral).
+/// multiplier (`1/w`, `1.0` when neutral) applied across all rows and
+/// translation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SkpTransform {
-    /// Basis vectors `[x_axis, y_axis, z_axis]`.
-    pub(crate) cols: [[f64; 3]; 3],
+    /// Linear 3x3 rows in `SketchUp`'s row-major serialized order.
+    pub(crate) rows: [[f64; 3]; 3],
     /// Origin translation `[tx, ty, tz]` in inches.
     pub(crate) translation: [f64; 3],
-    /// Homogeneous scale term (`m[15]`), `1.0` when unscaled.
+    /// Homogeneous scale multiplier (`1/w`, `1.0` when neutral).
     pub(crate) w_scale: f64,
 }
 
@@ -248,7 +245,7 @@ impl SkpTransform {
     /// Identity transform.
     pub(crate) const fn identity() -> Self {
         Self {
-            cols: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            rows: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             translation: [0.0, 0.0, 0.0],
             w_scale: 1.0,
         }
@@ -258,7 +255,7 @@ impl SkpTransform {
     /// `[r00, r01, r02, r10, r11, r12, r20, r21, r22, tx, ty, tz, w_scale]`.
     pub(crate) const fn from_skp_13(v: [f64; 13]) -> Self {
         Self {
-            cols: [[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]],
+            rows: [[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]],
             translation: [v[9], v[10], v[11]],
             w_scale: v[12],
         }
@@ -268,21 +265,21 @@ impl SkpTransform {
     pub(crate) const fn to_affine_rows(self) -> [[f64; 4]; 3] {
         [
             [
-                self.cols[0][0],
-                self.cols[1][0],
-                self.cols[2][0],
+                self.rows[0][0],
+                self.rows[0][1],
+                self.rows[0][2],
                 self.translation[0],
             ],
             [
-                self.cols[0][1],
-                self.cols[1][1],
-                self.cols[2][1],
+                self.rows[1][0],
+                self.rows[1][1],
+                self.rows[1][2],
                 self.translation[1],
             ],
             [
-                self.cols[0][2],
-                self.cols[1][2],
-                self.cols[2][2],
+                self.rows[2][0],
+                self.rows[2][1],
+                self.rows[2][2],
                 self.translation[2],
             ],
         ]
@@ -389,7 +386,6 @@ pub(crate) struct ModelDiagnostic {
 pub(crate) enum DiagnosticKind {
     TruncatedRecord,
     MalformedRecord,
-    UnknownTag,
     DanglingReference,
     CycleSkipped,
     DuplicateEntityId,
@@ -436,13 +432,37 @@ pub(crate) struct Loop {
     pub(crate) is_outer: bool,
 }
 
+/// Converts a stored `SketchUp` transparency value (`0.0` opaque, `1.0` clear)
+/// into linear opacity (`0.0` clear, `1.0` opaque). When `use_alpha` is `false`
+/// or `stored_transparency` is absent or non-finite, returns `1.0`.
+pub(crate) fn opacity_from_transparency(use_alpha: bool, stored_transparency: Option<f64>) -> f64 {
+    if !use_alpha {
+        return 1.0;
+    }
+    match stored_transparency {
+        Some(t) if t.is_finite() => (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0),
+        _ => 1.0,
+    }
+}
+
+/// One registered classification schema (e.g. `IFC 2x3`, `IFC4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClassificationSchema {
+    pub(crate) name: String,
+    pub(crate) dir_path: Option<String>,
+    pub(crate) member_path: Option<String>,
+}
+
 /// Texture placement data attached to one side of a face.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UvMapping {
     /// Four UV control points `(point_3d, uvq_3d)` when stored explicitly.
     pub(crate) samples: Vec<([f64; 3], [f64; 3])>,
-    /// Optional 4x4 projective/affine texture transform matrix.
+    /// Optional 4x4 projective/affine texture transform matrix whose top-left
+    /// 3x3 stores the row-major plane-to-texture mapping `(u, v, q)`.
     pub(crate) matrix: Option<[f64; 16]>,
+    /// Optional face plane vector stored alongside texture coordinates.
+    pub(crate) plane_vec: Option<[f64; 3]>,
     /// Source tag or format discriminant when preserved for diagnostics.
     pub(crate) source_tag: Option<u16>,
 }
@@ -470,7 +490,6 @@ pub(crate) struct Face {
 pub(crate) enum CurveKind {
     Plain,
     Arc,
-    Polygon,
 }
 
 /// Geometric parameters of an arc or circle curve.
@@ -557,6 +576,8 @@ pub(crate) enum DimensionKind {
     Linear,
     Radial,
     Diameter,
+    /// Reserved for future/unknown dimension subtypes (exercised in unit tests).
+    #[cfg(test)]
     Unknown(u32),
 }
 
@@ -580,6 +601,8 @@ pub(crate) struct Dimension {
     pub(crate) normal: Option<[f64; 3]>,
     pub(crate) x_axis: Option<[f64; 3]>,
     pub(crate) offset: Option<f64>,
+    /// Leader angle in radians for radial and diameter dimensions.
+    pub(crate) radial_angle: Option<f64>,
     pub(crate) text: Option<String>,
     pub(crate) arrow_type: Option<u32>,
     pub(crate) align_mode: Option<u32>,
@@ -765,28 +788,6 @@ impl Definition {
             attr_dicts: Span::EMPTY,
         }
     }
-
-    /// Estimates heap bytes owned directly by this definition's table vectors.
-    pub(crate) fn estimated_bytes(&self) -> Option<u64> {
-        let count = |n: usize, elem: usize| u64_from_index(n).checked_mul(u64_from_index(elem));
-        let parts = [
-            count(self.vertices.len(), size_of::<Vertex>())?,
-            count(self.edges.len(), size_of::<Edge>())?,
-            count(self.edge_uses.len(), size_of::<EdgeUse>())?,
-            count(self.loops.len(), size_of::<Loop>())?,
-            count(self.faces.len(), size_of::<Face>())?,
-            count(self.uv_mappings.len(), size_of::<UvMapping>())?,
-            count(self.curve_edges.len(), size_of::<EdgeIdx>())?,
-            count(self.curves.len(), size_of::<Curve>())?,
-            count(self.instances.len(), size_of::<Instance>())?,
-            count(self.texts.len(), size_of::<Text>())?,
-            count(self.dimensions.len(), size_of::<Dimension>())?,
-            count(self.guide_lines.len(), size_of::<GuideLine>())?,
-            count(self.guide_points.len(), size_of::<GuidePoint>())?,
-            count(self.section_planes.len(), size_of::<SectionPlane>())?,
-        ];
-        parts.into_iter().try_fold(0_u64, u64::checked_add)
-    }
 }
 
 /// One tag (layer) definition.
@@ -869,6 +870,8 @@ pub(crate) struct Material {
     pub(crate) avg_color: Option<Rgba>,
     pub(crate) kind: Option<u32>,
     pub(crate) use_alpha: bool,
+    /// Linear opacity (`0.0` clear, `1.0` opaque), converted from stored
+    /// transparency via [`opacity_from_transparency`] when `use_alpha` is true.
     pub(crate) alpha: Option<f64>,
     pub(crate) colorized: bool,
     pub(crate) colorize_type: Option<u32>,
@@ -1065,6 +1068,9 @@ pub(crate) struct AttrDict {
     pub(crate) entries: Span,
 }
 
+// resource-cap: MAX_DIAGNOSTICS = 4
+const MAX_DIAGNOSTICS: usize = 4096;
+
 /// Complete decoded `SketchUp` document table model consumed by every neutral
 /// IR conversion slice.
 #[derive(Debug, Clone, PartialEq)]
@@ -1081,6 +1087,7 @@ pub(crate) struct SkpModel {
     pub(crate) selected_style: Option<StyleIdx>,
     pub(crate) working_style_xml: Option<String>,
     pub(crate) scenes: Vec<Scene>,
+    pub(crate) active_scene: Option<SceneIdx>,
     pub(crate) fonts: Vec<Font>,
     pub(crate) camera: Option<Camera>,
     pub(crate) axes: Option<Axes>,
@@ -1089,14 +1096,22 @@ pub(crate) struct SkpModel {
     pub(crate) rendering_options: Option<RenderingOptions>,
     pub(crate) text_style: Option<TextStyle>,
     pub(crate) dim_style: Option<DimStyle>,
+    pub(crate) classification_schemas: Vec<ClassificationSchema>,
     pub(crate) attr_dicts: Vec<AttrDict>,
     pub(crate) attr_entries: Vec<AttrEntry>,
     pub(crate) attr_array_items: Vec<AttrValue>,
     pub(crate) model_attr_dicts: Span,
+    /// Archive texture member paths whose image bytes were already charged to
+    /// the decode context's retained-byte budget during VFF parsing.
+    pub(crate) charged_texture_members: HashSet<String>,
+    /// Archive texture member paths skipped because they exceeded the retained-byte budget.
+    pub(crate) over_budget_textures: Vec<String>,
     /// O(1) index from source `entity_id` to arena slot.
     pub(crate) entity_index: HashMap<u64, EntityRef>,
     /// Non-fatal per-record diagnostics collected while populating the model.
     pub(crate) diagnostics: Vec<ModelDiagnostic>,
+    /// Count of diagnostics dropped after [`MAX_DIAGNOSTICS`].
+    pub(crate) dropped_diagnostics: u64,
 }
 
 impl SkpModel {
@@ -1115,6 +1130,7 @@ impl SkpModel {
             selected_style: None,
             working_style_xml: None,
             scenes: Vec::new(),
+            active_scene: None,
             fonts: Vec::new(),
             camera: None,
             axes: None,
@@ -1123,23 +1139,23 @@ impl SkpModel {
             rendering_options: None,
             text_style: None,
             dim_style: None,
+            classification_schemas: Vec::new(),
             attr_dicts: Vec::new(),
             attr_entries: Vec::new(),
             attr_array_items: Vec::new(),
             model_attr_dicts: Span::EMPTY,
+            charged_texture_members: HashSet::new(),
+            over_budget_textures: Vec::new(),
             entity_index: HashMap::new(),
             diagnostics: Vec::new(),
+            dropped_diagnostics: 0,
         }
     }
 
     /// Returns the root definition (`DefIdx::ROOT`).
+    #[cfg(test)]
     pub(crate) fn root(&self) -> Option<&Definition> {
         self.definitions.first()
-    }
-
-    /// Returns a mutable handle to the root definition (`DefIdx::ROOT`).
-    pub(crate) fn root_mut(&mut self) -> Option<&mut Definition> {
-        self.definitions.first_mut()
     }
 
     /// Looks up one definition by dense index.
@@ -1159,11 +1175,11 @@ impl SkpModel {
             return;
         }
         if self.entity_index.contains_key(&entity_id) {
-            self.diagnostics.push(ModelDiagnostic {
-                kind: DiagnosticKind::DuplicateEntityId,
-                context: "duplicate source entity id ignored".to_owned(),
-                entity_id: Some(entity_id),
-            });
+            self.push_diagnostic(
+                DiagnosticKind::DuplicateEntityId,
+                "duplicate source entity id ignored",
+                Some(entity_id),
+            );
             return;
         }
         self.entity_index.insert(entity_id, target);
@@ -1189,8 +1205,9 @@ impl SkpModel {
         self.options.iter().find(|provider| provider.name == name)
     }
 
-    /// Appends one attribute dictionary and returns the span covering just it,
-    /// or appends a contiguous batch with [`Self::push_attr_dicts`].
+    /// Appends attribute dictionaries into [`Self::attr_dicts`] and returns
+    /// their contiguous span, or [`Span::EMPTY`] if appending would overflow
+    /// `u32` indices.
     pub(crate) fn push_attr_dicts(
         &mut self,
         dicts: Vec<(String, Vec<(String, AttrValue)>)>,
@@ -1199,7 +1216,19 @@ impl SkpModel {
             return Span::EMPTY;
         }
         let dict_start = self.attr_dicts.len();
-        let mut added = 0usize;
+        let entry_base = self.attr_entries.len();
+        let total_entries = dicts
+            .iter()
+            .try_fold(0usize, |acc, (_, entries)| acc.checked_add(entries.len()));
+        let Some(total_entries) = total_entries else {
+            return Span::EMPTY;
+        };
+        if Span::from_usize(dict_start, dicts.len()).is_none()
+            || Span::from_usize(entry_base, total_entries).is_none()
+        {
+            return Span::EMPTY;
+        }
+        let dict_count = dicts.len();
         for (name, entries) in dicts {
             let entry_start = self.attr_entries.len();
             let entry_count = entries.len();
@@ -1211,26 +1240,23 @@ impl SkpModel {
                 name,
                 entries: entry_span,
             });
-            let Some(next) = added.checked_add(1) else {
-                return Span::EMPTY;
-            };
-            added = next;
         }
-        Span::from_usize(dict_start, added).unwrap_or(Span::EMPTY)
+        Span::from_usize(dict_start, dict_count).unwrap_or(Span::EMPTY)
     }
 
-    /// Appends array items into [`Self::attr_array_items`] and returns their span.
+    /// Appends array items into [`Self::attr_array_items`] and returns their
+    /// span, or [`Span::EMPTY`] if appending would overflow `u32` indices.
     pub(crate) fn push_attr_array(&mut self, items: impl IntoIterator<Item = AttrValue>) -> Span {
-        let start = self.attr_array_items.len();
-        let mut count = 0usize;
-        for item in items {
-            let Some(next) = count.checked_add(1) else {
-                return Span::EMPTY;
-            };
-            self.attr_array_items.push(item);
-            count = next;
+        let items: Vec<AttrValue> = items.into_iter().collect();
+        if items.is_empty() {
+            return Span::EMPTY;
         }
-        Span::from_usize(start, count).unwrap_or(Span::EMPTY)
+        let start = self.attr_array_items.len();
+        let Some(span) = Span::from_usize(start, items.len()) else {
+            return Span::EMPTY;
+        };
+        self.attr_array_items.extend(items);
+        span
     }
 
     /// Charges retained memory and entity count for a newly admitted record batch.
@@ -1249,13 +1275,20 @@ impl SkpModel {
         Ok(())
     }
 
-    /// Records a diagnostic entry without aborting decode.
+    /// Records a diagnostic entry without aborting decode, capped at
+    /// [`MAX_DIAGNOSTICS`] entries.
     pub(crate) fn push_diagnostic(
         &mut self,
         kind: DiagnosticKind,
         context: impl Into<String>,
         entity_id: Option<u64>,
     ) {
+        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+            if let Some(next) = self.dropped_diagnostics.checked_add(1) {
+                self.dropped_diagnostics = next;
+            }
+            return;
+        }
         self.diagnostics.push(ModelDiagnostic {
             kind,
             context: context.into(),
@@ -1334,15 +1367,15 @@ mod tests {
     #[test]
     fn transform_preserves_basis_translation_and_w_scale() {
         let t = SkpTransform::from_skp_13([
-            2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0, 10.0, 20.0, 30.0, 2.0,
+            2.0, 0.5, 0.0, 0.0, 3.0, -1.0, 0.0, 0.0, 4.0, 10.0, 20.0, 30.0, 2.0,
         ]);
         let raw = t.to_affine_rows();
-        assert_eq!(raw[0], [2.0, 0.0, 0.0, 10.0]);
-        assert_eq!(raw[1], [0.0, 3.0, 0.0, 20.0]);
+        assert_eq!(raw[0], [2.0, 0.5, 0.0, 10.0]);
+        assert_eq!(raw[1], [0.0, 3.0, -1.0, 20.0]);
         assert_eq!(raw[2], [0.0, 0.0, 4.0, 30.0]);
         let norm = t.to_affine_rows_normalized();
-        assert_eq!(norm[0], [4.0, 0.0, 0.0, 20.0]);
-        assert_eq!(norm[1], [0.0, 6.0, 0.0, 40.0]);
+        assert_eq!(norm[0], [4.0, 1.0, 0.0, 20.0]);
+        assert_eq!(norm[1], [0.0, 6.0, -2.0, 40.0]);
         assert_eq!(norm[2], [0.0, 0.0, 8.0, 60.0]);
     }
 }

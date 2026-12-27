@@ -2,27 +2,32 @@
 //! `SketchUp` 2021+ VFF header, embedded ZIP role mapping, `meta/meta.dat`,
 //! `model.dat` TLV decoding into [`SkpModel`], and material/style XML readers.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU64;
 
-use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
+use cadmpeg_container::{ArchiveSnapshot, MemberPath, ZipCompression};
+use cadmpeg_core::bytes::{assemble_u16_le, assemble_u32_le};
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{
+    index_from_u32, u64_from_index, DecodeArena, DecodeContext, Rollback, View, WorkBudget,
+};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::assets::image_media_type;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SkpLossCode;
 use crate::model::{
-    ArcParams, AttrValue, Axes, Camera, Curve, CurveKind, DefBehaviour, DefIdx, Definition,
-    DefinitionKind, DiagnosticKind, DimConnection, DimStyle, Dimension, DimensionKind, DrawFlags,
-    Edge, EdgeIdx, EdgeUse, EntityRef, Face, Font, FontIdx, GuideLine, GuidePoint, Instance,
-    InstanceKind, Layer, LayerFolder, LayerFolderIdx, LayerIdx, LineStyle, LineStyleIdx, Loop,
-    Material, MaterialIdx, ModelMetadata, OptionsProvider, PbrProperties, RenderingOptions, Rgba,
-    SaveHistoryEntry, Scene, SceneIdx, SectionPlane, SectionPlaneIdx, ShadowInfo, SkpFamily,
-    SkpModel, SkpTransform, Span, Style, StyleIdx, Text, TextStyle, Texture, Vertex, VertexIdx,
+    ArcParams, AttrDict, AttrEntry, AttrValue, Axes, Camera, ClassificationSchema, Curve,
+    CurveKind, DefBehaviour, DefIdx, Definition, DefinitionKind, DiagnosticKind, DimConnection,
+    DimStyle, Dimension, DimensionKind, DrawFlags, Edge, EdgeIdx, EdgeUse, EntityRef, Face, Font,
+    FontIdx, GuideLine, GuidePoint, Instance, InstanceKind, Layer, LayerFolder, LayerFolderIdx,
+    LayerIdx, LineStyle, LineStyleIdx, Loop, Material, MaterialIdx, ModelMetadata, OptionsProvider,
+    PbrProperties, RenderingOptions, Rgba, SaveHistoryEntry, Scene, SceneIdx, SectionPlane,
+    SectionPlaneIdx, ShadowInfo, SkpFamily, SkpModel, SkpTransform, Span, Style, StyleIdx, Text,
+    TextStyle, Texture, UvMapping, UvMappingIdx, Vertex, VertexIdx,
 };
-use crate::thumbnail::{MAX_THUMBNAIL_BYTES, PNG_SIGNATURE};
+use crate::thumbnail::{sniff_image_mime, MAX_THUMBNAIL_BYTES};
 
 pub(crate) const VFF_MAGIC: [u8; 3] = *b"VFF";
 const ZIP_LOCAL_HEADER_MAGIC: [u8; 4] = *b"PK\x03\x04";
@@ -72,10 +77,15 @@ const TAG_TEXT_STYLE: u16 = 0x01FE;
 const TAG_DIM_STYLE: u16 = 0x01FF;
 const TAG_OPTIONS_MODEL: u16 = 0x0200;
 const TAG_SHADOWS: u16 = 0x0204;
+const TAG_CLASSIFICATIONS: u16 = 0x0205;
 const TAG_STYLES: u16 = 0x0206;
 const TAG_PAGES_MODEL: u16 = 0x0207;
 const TAG_LINE_STYLES: u16 = 0x0208;
 const TAG_MODEL_PROPS: u16 = 0x0209;
+const TAG_CLASSIF_SCHEMA: u16 = 0x6784;
+const TAG_CLASSIF_DIR: u16 = 0x6785;
+const TAG_CLASSIF_NAME: u16 = 0x6786;
+const TAG_CLASSIF_MEMBER: u16 = 0x6787;
 
 // Entity base & drawing element tags
 const TAG_ENTITY_BASE: u16 = 0x05DC;
@@ -154,6 +164,7 @@ const TAG_THUMB_WRAP_PATH: u16 = 0x251E;
 // Materials
 const TAG_MATERIAL_SECTION: u16 = 0x30D4;
 const TAG_MATERIAL_LIST: u16 = 0x30D5;
+const TAG_MATERIAL_ACTIVE: u16 = 0x30D6;
 const TAG_MATERIAL: u16 = 0x32C8;
 const TAG_MATERIAL_NAME: u16 = 0x32CC;
 
@@ -183,6 +194,17 @@ const TAG_ATTR_DICT: u16 = 0x36B3;
 const TAG_ATTR_NAME: u16 = 0x36B4;
 const TAG_ATTR_ENTRIES: u16 = 0x36B5;
 const TAG_ATTR_KEY: u16 = 0x36B6;
+const TAG_FACE_UV: u16 = 0x2710;
+const TAG_FACE_UV_FRONT: u16 = 0x2711;
+const TAG_FACE_UV_BACK: u16 = 0x2712;
+const TAG_FACE_UV_SIDE: u16 = 0x2713;
+const TAG_FACE_UV_FLAGS: u16 = 0x2714;
+const TAG_FACE_UV_MATRIX: u16 = 0x2715;
+const TAG_FACE_UV_PROJ: u16 = 0x2716;
+const TAG_FACE_UV_PINS: u16 = 0x2717;
+const TAG_FACE_UV_PIN: u16 = 0x2718;
+const TAG_FACE_UV_PIN_UV: u16 = 0x2719;
+const TAG_FACE_UV_PIN_PT: u16 = 0x271A;
 const TAG_ATTR_VALUE: u16 = 0x38A4;
 const TAG_ATTR_VAL_INT: u16 = 0x38A7;
 const TAG_ATTR_VAL_DOUBLE: u16 = 0x38A9;
@@ -214,8 +236,8 @@ const TAG_LINESTYLE_LIST: u16 = 0x4075;
 const TAG_LINESTYLE: u16 = 0x4076;
 const TAG_LINESTYLE_NAME: u16 = 0x4077;
 const TAG_LINESTYLE_PATTERN: u16 = 0x4078;
-const TAG_LINESTYLE_WIDTH_SCALE: u16 = 0x4079;
-const TAG_LINESTYLE_LENGTH_SCALE: u16 = 0x407A;
+const TAG_LINESTYLE_LENGTH_SCALE: u16 = 0x4079;
+const TAG_LINESTYLE_WIDTH_SCALE: u16 = 0x407A;
 const TAG_LINESTYLE_TYPE: u16 = 0x407B;
 const TAG_LINESTYLE_USER_FLAG: u16 = 0x407C;
 
@@ -292,10 +314,12 @@ const TAG_DIM_START: u16 = 0x5BCD;
 const TAG_DIM_END: u16 = 0x5BCE;
 const TAG_DIM_NORMAL: u16 = 0x5BCF;
 const TAG_DIM_XAXIS: u16 = 0x5BD0;
+const TAG_DIM_ALIGN_MODE: u16 = 0x5BD1;
 const TAG_DIM_OFFSET: u16 = 0x5BD2;
 const TAG_DIM_ARROW: u16 = 0x5BD4;
 const TAG_DIM_RADIAL: u16 = 0x5DC0;
 const TAG_DIM_RADIAL_TARGET: u16 = 0x5DC1;
+const TAG_DIM_RADIAL_ANGLE: u16 = 0x5DC3;
 const TAG_DIM_RADIAL_OFFSET: u16 = 0x5DC4;
 const TAG_DIM_RADIAL_IS_DIAMETER: u16 = 0x5DC5;
 const TAG_DIM_STYLE_CONTAINER: u16 = 0x5FB4;
@@ -346,6 +370,7 @@ const TAG_STYLE_NAME: u16 = 0x6B6F;
 const TAG_STYLE_DESC: u16 = 0x6B70;
 const TAG_PAGE_LIST: u16 = 0x6D60;
 const TAG_PAGE_ITEMS: u16 = 0x6D61;
+const TAG_PAGE_ACTIVE: u16 = 0x6D62;
 const TAG_PAGE_BASE: u16 = 0x6F54;
 const TAG_PAGE_BASE_NAME: u16 = 0x6F55;
 const TAG_PAGE_BASE_DESC: u16 = 0x6F56;
@@ -358,6 +383,7 @@ const TAG_PAGE_RENDERING: u16 = 0x714D;
 const TAG_PAGE_SHADOWS: u16 = 0x714E;
 const TAG_PAGE_AXES: u16 = 0x714F;
 const TAG_PAGE_HIDDEN_LAYERS: u16 = 0x7150;
+const TAG_PAGE_ACTIVE_SECTIONS: u16 = 0x7151;
 const TAG_PAGE_ANIMATION: u16 = 0x7152;
 const TAG_PAGE_NAME_FALLBACK: u16 = 0x7153;
 const TAG_PAGE_TRANSITION: u16 = 0x7154;
@@ -386,14 +412,33 @@ const MAX_METADATA_BYTES: u64 = 256 * 1024;
 pub(crate) const MAX_META_TLV_NODES: usize = 4096;
 // resource-cap: MAX_MODEL_SECTIONS = 4
 pub(crate) const MAX_MODEL_SECTIONS: usize = 4096;
+// resource-cap: MAX_MODEL_TLV_NODES = 4
+pub(crate) const MAX_MODEL_TLV_NODES: usize = 16_000_000;
+// resource-cap: MAX_UNKNOWN_TLV_RECORDS = 4
+pub(crate) const MAX_UNKNOWN_TLV_RECORDS: usize = 4_096;
+// resource-cap: MAX_UNMAPPED_TAG_KINDS = 4
+const MAX_UNMAPPED_TAG_KINDS: usize = 256;
 // resource-cap: MAX_VFF_TLV_DEPTH = 2
 pub(crate) const MAX_VFF_TLV_DEPTH: usize = 64;
 // resource-cap: MAX_XML_BYTES = 2
 const MAX_XML_BYTES: u64 = 4 * 1024 * 1024;
+// resource-cap: MAX_XML_MEMBERS = 4
+pub(crate) const MAX_XML_MEMBERS: usize = 1024;
+// resource-cap: MAX_XML_NODES = 4
+pub(crate) const MAX_XML_NODES: usize = 65_536;
 // resource-cap: MAX_TEXTURE_BYTES = 2
 const MAX_TEXTURE_BYTES: u64 = 32 * 1024 * 1024;
+// resource-cap: MAX_TEXTURE_MEMBERS = 4
+pub(crate) const MAX_TEXTURE_MEMBERS: usize = 1024;
+// resource-cap: MAX_ID_LIST_ITEMS = 4
+pub(crate) const MAX_ID_LIST_ITEMS: usize = 65_536;
 // resource-cap: MAX_ATTR_ARRAY_DEPTH = 2
 const MAX_ATTR_ARRAY_DEPTH: usize = 16;
+
+/// Empty `0x520C` connection reference wrapper (`0x53FC` -> empty `0x53FE`).
+const EMPTY_CONN_REF: [u8; 12] = [
+    0xFC, 0x53, 0x06, 0x00, 0x00, 0x00, 0xFE, 0x53, 0x00, 0x00, 0x00, 0x00,
+];
 
 /// Relative semi-axis mismatch above which an arc frame is treated as elliptical.
 const ELLIPSE_RADIUS_REL_TOL: f64 = 1e-6;
@@ -425,6 +470,38 @@ pub(crate) struct VffMetaSummary {
     pub(crate) last_saved_timestamp: Option<u32>,
     pub(crate) save_history: Vec<SaveHistoryEntry>,
     pub(crate) scan_capped: bool,
+    pub(crate) unmapped_tags: BTreeMap<(&'static str, u16), u64>,
+}
+
+/// Decoded archive member payload held either borrowed from a stored slice or
+/// owned after bounded decompression.
+pub(crate) enum MemberBytes<'a> {
+    Borrowed(View<'a>),
+    Owned(Vec<u8>),
+}
+
+impl MemberBytes<'_> {
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(view) => view.window(),
+            Self::Owned(bytes) => bytes.as_slice(),
+        }
+    }
+
+    fn view(&self) -> View<'_> {
+        match self {
+            Self::Borrowed(view) => *view,
+            Self::Owned(bytes) => View::over_retained(bytes),
+        }
+    }
+}
+
+/// Preview thumbnail bytes returned with the media type detected from leading
+/// image signature bytes.
+pub(crate) struct PreviewImage<'a> {
+    pub(crate) name: String,
+    pub(crate) bytes: MemberBytes<'a>,
+    pub(crate) mime: &'static str,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -525,44 +602,116 @@ pub(crate) fn entry_role(name: &str) -> ContainerRole {
     }
 }
 
-pub(crate) fn read_meta_dat(
-    ctx: &DecodeContext<'_>,
-    snapshot: &ArchiveSnapshot<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Option<VffMetaSummary>, CodecError> {
-    let Some(entry) = snapshot.entry(META_DAT_MEMBER) else {
-        losses.push(
-            SkpLossCode::MetadataUnreadable.note("VFF archive does not contain `meta/meta.dat`"),
-        );
-        return Ok(None);
+enum MemberOpenError {
+    Rejected(String),
+    OverBudget(String),
+}
+
+fn open_optional_member<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &ArchiveSnapshot<'a>,
+    name: &str,
+    max_bytes: u64,
+    require_nonempty: bool,
+    check_retained: bool,
+) -> Result<MemberBytes<'a>, MemberOpenError> {
+    let Some(entry) = snapshot.entry(name) else {
+        return Err(MemberOpenError::Rejected(format!(
+            "`{name}` is missing from archive"
+        )));
     };
     if entry.encrypted
-        || entry.uncompressed_size > MAX_METADATA_BYTES
+        || (require_nonempty && entry.uncompressed_size == 0)
+        || entry.uncompressed_size > max_bytes
         || entry.uncompressed_size > ctx.per_expand_allowance()
         || !matches!(
             entry.compression,
             ZipCompression::Stored | ZipCompression::Deflate
         )
     {
+        return Err(MemberOpenError::Rejected(format!(
+            "`{name}` exceeds admission bounds or uses an unsupported method"
+        )));
+    }
+    if entry.compression == ZipCompression::Deflate
+        && entry.uncompressed_size > ctx.policy().limits.max_decompressed_bytes_total
+    {
+        return Err(MemberOpenError::Rejected(format!(
+            "`{name}` exceeds total decompression budget"
+        )));
+    }
+    if check_retained && entry.uncompressed_size > ctx.retained_bytes_available() {
+        return Err(MemberOpenError::OverBudget(format!(
+            "`{name}` exceeds remaining retained-byte allowance"
+        )));
+    }
+    match entry.compression {
+        ZipCompression::Stored => {
+            snapshot
+                .open(ctx, name)
+                .map(MemberBytes::Borrowed)
+                .map_err(|error| {
+                    MemberOpenError::Rejected(format!("`{name}` could not be read: {error}"))
+                })
+        }
+        ZipCompression::Deflate => {
+            let local_arena = DecodeArena::new();
+            match ctx.try_transaction(&local_arena, |task| snapshot.open_owned(task, name)) {
+                Ok(bytes) => Ok(MemberBytes::Owned(bytes)),
+                Err(Rollback::Unfit) => Err(MemberOpenError::Rejected(format!(
+                    "`{name}` exceeds remaining decompression budget"
+                ))),
+                Err(Rollback::Failed(error)) => Err(MemberOpenError::Rejected(format!(
+                    "`{name}` could not be expanded: {error}"
+                ))),
+            }
+        }
+        ZipCompression::Zstd | ZipCompression::Unsupported(_) => Err(MemberOpenError::Rejected(
+            format!("`{name}` uses an unsupported compression method"),
+        )),
+    }
+}
+
+pub(crate) fn read_meta_dat(
+    ctx: &DecodeContext<'_>,
+    snapshot: &ArchiveSnapshot<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<VffMetaSummary>, CodecError> {
+    if snapshot.entry(META_DAT_MEMBER).is_none() {
         losses.push(
-            SkpLossCode::MetadataUnreadable
-                .note("`meta/meta.dat` exceeds admission bounds or uses an unsupported method"),
+            SkpLossCode::MetadataUnreadable.note("VFF archive does not contain `meta/meta.dat`"),
         );
         return Ok(None);
     }
-    let view = match snapshot.open(ctx, META_DAT_MEMBER) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(
-                SkpLossCode::MetadataUnreadable
-                    .note(format!("`meta/meta.dat` could not be expanded: {error}")),
-            );
+    let payload = match open_optional_member(
+        ctx,
+        snapshot,
+        META_DAT_MEMBER,
+        MAX_METADATA_BYTES,
+        false,
+        false,
+    ) {
+        Ok(bytes) => bytes,
+        Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
+            losses.push(SkpLossCode::MetadataUnreadable.note(reason));
             return Ok(None);
         }
     };
-    match parse_meta_tlv(ctx, view) {
-        Ok(summary) => Ok(Some(summary)),
+    match parse_meta_tlv(ctx, payload.view()) {
+        Ok(summary) => {
+            for ((scope, tag), count) in &summary.unmapped_tags {
+                if *scope == "meta-tail" {
+                    losses.push(SkpLossCode::RecordMalformed.note(
+                        "`meta/meta.dat` has trailing bytes after root TLV record".to_owned(),
+                    ));
+                } else {
+                    losses.push(SkpLossCode::RecordUnsupported.note(format!(
+                        "{scope} tag 0x{tag:04x}: {count} record(s) skipped"
+                    )));
+                }
+            }
+            Ok(Some(summary))
+        }
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             losses.push(SkpLossCode::MetadataUnreadable.note(format!(
@@ -578,7 +727,7 @@ pub(crate) fn read_preview_thumbnail<'a>(
     snapshot: &ArchiveSnapshot<'a>,
     meta: Option<&VffMetaSummary>,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<(String, View<'a>)>, CodecError> {
+) -> Option<PreviewImage<'a>> {
     let mut candidates: Vec<&str> = Vec::new();
     if let Some(meta) = meta {
         if let Some(path) = meta.preview_thumbnail_path.as_deref() {
@@ -594,45 +743,29 @@ pub(crate) fn read_preview_thumbnail<'a>(
     let chosen = candidates
         .into_iter()
         .find(|candidate| snapshot.entry(candidate).is_some());
-    let Some(name) = chosen else {
-        return Ok(None);
-    };
-    let Some(entry) = snapshot.entry(name) else {
-        return Ok(None);
-    };
-    if entry.encrypted
-        || entry.uncompressed_size == 0
-        || entry.uncompressed_size > MAX_THUMBNAIL_BYTES
-        || entry.uncompressed_size > ctx.per_expand_allowance()
-        || !matches!(
-            entry.compression,
-            ZipCompression::Stored | ZipCompression::Deflate
-        )
-    {
-        losses.push(SkpLossCode::ThumbnailUnreadable.note(format!(
-            "`{name}` exceeds thumbnail admission bounds or uses an unsupported method"
-        )));
-        return Ok(None);
-    }
-    let view = match snapshot.open(ctx, name) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(
-                SkpLossCode::ThumbnailUnreadable
-                    .note(format!("`{name}` could not be expanded: {error}")),
-            );
-            return Ok(None);
+    let name = chosen?;
+    let bytes = match open_optional_member(ctx, snapshot, name, MAX_THUMBNAIL_BYTES, true, true) {
+        Ok(bytes) => bytes,
+        Err(MemberOpenError::OverBudget(reason)) => {
+            losses.push(SkpLossCode::ThumbnailOverBudget.note(reason));
+            return None;
+        }
+        Err(MemberOpenError::Rejected(reason)) => {
+            losses.push(SkpLossCode::ThumbnailUnreadable.note(reason));
+            return None;
         }
     };
-    if !view.window().starts_with(&PNG_SIGNATURE) {
-        losses.push(
-            SkpLossCode::ThumbnailUnreadable
-                .note(format!("`{name}` does not open with a PNG signature")),
-        );
-        return Ok(None);
-    }
-    Ok(Some((name.to_owned(), view)))
+    let Some(mime) = sniff_image_mime(bytes.as_slice()) else {
+        losses.push(SkpLossCode::ThumbnailUnreadable.note(format!(
+            "`{name}` does not open with a PNG, JPEG, BMP, or WebP signature"
+        )));
+        return None;
+    };
+    Some(PreviewImage {
+        name: name.to_owned(),
+        bytes,
+        mime,
+    })
 }
 
 /// Reads `model.dat`, `materials/*/material.xml`, and `styles/*/style.xml`
@@ -645,33 +778,23 @@ pub(crate) fn read_vff_model(
     meta: Option<&VffMetaSummary>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<(SkpModel, VffModelSummary)>, CodecError> {
-    let Some(entry) = snapshot.entry(MODEL_DAT_MEMBER) else {
+    if snapshot.entry(MODEL_DAT_MEMBER).is_none() {
         losses.push(
             SkpLossCode::ModelStreamUnreadable.note("VFF archive does not contain `model.dat`"),
         );
         return Ok(None);
-    };
-    if entry.encrypted
-        || entry.uncompressed_size > ctx.per_expand_allowance()
-        || !matches!(
-            entry.compression,
-            ZipCompression::Stored | ZipCompression::Deflate
-        )
-    {
-        losses.push(
-            SkpLossCode::ModelStreamUnreadable
-                .note("`model.dat` exceeds admission bounds or uses an unsupported method"),
-        );
-        return Ok(None);
     }
-    let view = match snapshot.open(ctx, MODEL_DAT_MEMBER) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(
-                SkpLossCode::ModelStreamUnreadable
-                    .note(format!("`model.dat` could not be expanded: {error}")),
-            );
+    let payload = match open_optional_member(
+        ctx,
+        snapshot,
+        MODEL_DAT_MEMBER,
+        ctx.per_expand_allowance(),
+        false,
+        false,
+    ) {
+        Ok(bytes) => bytes,
+        Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
+            losses.push(SkpLossCode::ModelStreamUnreadable.note(reason));
             return Ok(None);
         }
     };
@@ -701,7 +824,7 @@ pub(crate) fn read_vff_model(
 
     let mut state = VffBuilder::new(SkpModel::new(metadata));
     let section_budget = WorkBudget::new(MAX_MODEL_SECTIONS);
-    let summary = match state.parse_model_dat(ctx, view, &section_budget) {
+    let summary = match state.parse_model_dat(ctx, payload.view(), &section_budget) {
         Ok(summary) => summary,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => {
@@ -714,9 +837,23 @@ pub(crate) fn read_vff_model(
 
     state.resolve_all_refs();
     state.eliminate_definition_cycles();
-    load_material_xmls(ctx, snapshot, &mut state.model)?;
-    load_style_xmls(ctx, snapshot, &mut state.model)?;
-    summarize_diagnostics(&state.model, losses);
+    let mut xml_count = 0usize;
+    let mut texture_count = 0usize;
+    load_material_xmls(
+        ctx,
+        snapshot,
+        &mut state.model,
+        &mut xml_count,
+        &mut texture_count,
+    );
+    load_style_xmls(
+        ctx,
+        snapshot,
+        &mut state.model,
+        state.working_style_name.as_deref(),
+        &mut xml_count,
+    );
+    summarize_diagnostics(&state, losses);
 
     Ok(Some((state.model, summary)))
 }
@@ -778,10 +915,81 @@ fn read_var_le_u64(bytes: &[u8]) -> Option<u64> {
     Some(val)
 }
 
-fn read_len_prefixed_id_list(bytes: &[u8]) -> Vec<u64> {
-    let mut out = Vec::new();
+fn is_all_zero(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| b == 0)
+}
+
+fn read_len_prefixed_id_list_charged(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    model: &mut SkpModel,
+    context: &str,
+) -> Vec<u64> {
+    let mut count = 0usize;
     let mut pos = 0usize;
+    let mut capped = false;
     while pos < bytes.len() {
+        if count >= MAX_ID_LIST_ITEMS {
+            capped = true;
+            break;
+        }
+        let width = usize::from(bytes[pos]);
+        pos += 1;
+        if width == 0 || width > 8 {
+            break;
+        }
+        let Some(end) = pos.checked_add(width) else {
+            break;
+        };
+        if end > bytes.len() {
+            break;
+        }
+        if let Some(next) = count.checked_add(1) {
+            count = next;
+        } else {
+            capped = true;
+            break;
+        }
+        pos = end;
+    }
+    if capped {
+        model.push_diagnostic(
+            DiagnosticKind::ScanCapped,
+            format!("{context}: id list exceeded cap of {MAX_ID_LIST_ITEMS}"),
+            None,
+        );
+    }
+    if count == 0 {
+        return Vec::new();
+    }
+    let Some(byte_cost) = u64_from_index(count).checked_mul(u64_from_index(size_of::<u64>()))
+    else {
+        model.push_diagnostic(
+            DiagnosticKind::ResourceSkipped,
+            format!("{context}: id list byte size overflowed"),
+            None,
+        );
+        return Vec::new();
+    };
+    if ctx.admit_optional(byte_cost, 0, "skp id list").is_err() {
+        model.push_diagnostic(
+            DiagnosticKind::ResourceSkipped,
+            format!("{context}: id list exceeds retained-byte allowance"),
+            None,
+        );
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if out.try_reserve_exact(count).is_err() {
+        model.push_diagnostic(
+            DiagnosticKind::ResourceSkipped,
+            format!("{context}: id list allocation failed"),
+            None,
+        );
+        return Vec::new();
+    }
+    let mut pos = 0usize;
+    while pos < bytes.len() && out.len() < count {
         let width = usize::from(bytes[pos]);
         pos += 1;
         if width == 0 || width > 8 {
@@ -815,32 +1023,53 @@ fn read_f64_array<const N: usize>(bytes: &[u8]) -> Option<[f64; N]> {
 }
 
 fn read_u32_exact(bytes: &[u8]) -> Option<u32> {
-    if bytes.len() != 4 {
-        return None;
-    }
-    View::u32_le_at(bytes, 0)
+    bytes.try_into().ok().map(assemble_u32_le)
 }
 
 fn read_i32_exact(bytes: &[u8]) -> Option<i32> {
-    if bytes.len() != 4 {
-        return None;
-    }
-    View::i32_le_at(bytes, 0)
+    read_u32_exact(bytes).map(u32::cast_signed)
 }
 
 fn read_u16_exact(bytes: &[u8]) -> Option<u16> {
-    if bytes.len() != 2 {
+    bytes.try_into().ok().map(assemble_u16_le)
+}
+
+fn read_utf8_admitted(ctx: &DecodeContext<'_>, bytes: &[u8], op: &'static str) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if !text.is_empty()
+        && ctx
+            .admit_optional(u64_from_index(text.len()), 0, op)
+            .is_err()
+    {
         return None;
     }
-    View::u16_le_at(bytes, 0)
+    Some(text.to_owned())
+}
+
+fn read_utf8_charged(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    model: &mut SkpModel,
+    op: &'static str,
+) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if !text.is_empty()
+        && ctx
+            .admit_optional(u64_from_index(text.len()), 0, op)
+            .is_err()
+    {
+        model.push_diagnostic(
+            DiagnosticKind::ResourceSkipped,
+            format!("{op} exceeds retained-byte allowance"),
+            None,
+        );
+        return None;
+    }
+    Some(text.to_owned())
 }
 
 fn read_guid_16(bytes: &[u8]) -> Option<[u8; 16]> {
     bytes.try_into().ok()
-}
-
-fn read_utf8(bytes: &[u8]) -> Option<String> {
-    std::str::from_utf8(bytes).ok().map(str::to_owned)
 }
 
 fn unpack_abgr_u32(word: u32) -> Rgba {
@@ -880,7 +1109,9 @@ fn parse_meta_tlv(ctx: &DecodeContext<'_>, view: View<'_>) -> Result<VffMetaSumm
         let bytes = payload.window();
         match tag {
             TAG_META_VERSION => {
-                if let Some(text) = read_utf8(bytes).filter(|t| !t.is_empty()) {
+                if let Some(text) =
+                    read_utf8_admitted(ctx, bytes, "skp meta version").filter(|t| !t.is_empty())
+                {
                     summary.app_version = Some(text);
                 }
             }
@@ -890,22 +1121,30 @@ fn parse_meta_tlv(ctx: &DecodeContext<'_>, view: View<'_>) -> Result<VffMetaSumm
             TAG_META_VFF_MINOR => summary.vff_minor = read_u16_exact(bytes),
             TAG_META_GUID => summary.model_guid = read_guid_16(bytes),
             TAG_META_NAME => {
-                if let Some(text) = read_utf8(bytes).filter(|t| !t.is_empty()) {
+                if let Some(text) =
+                    read_utf8_admitted(ctx, bytes, "skp meta name").filter(|t| !t.is_empty())
+                {
                     summary.name = Some(text);
                 }
             }
             TAG_META_DESCRIPTION => {
-                if let Some(text) = read_utf8(bytes).filter(|t| !t.is_empty()) {
+                if let Some(text) =
+                    read_utf8_admitted(ctx, bytes, "skp meta description").filter(|t| !t.is_empty())
+                {
                     summary.description = Some(text);
                 }
             }
             TAG_META_UNITS => {
-                if let Some(text) = read_utf8(bytes).filter(|t| !t.is_empty()) {
+                if let Some(text) =
+                    read_utf8_admitted(ctx, bytes, "skp meta units").filter(|t| !t.is_empty())
+                {
                     summary.units_name = Some(text);
                 }
             }
             TAG_META_SAVED_PATH => {
-                if let Some(text) = read_utf8(bytes).filter(|t| !t.is_empty()) {
+                if let Some(text) =
+                    read_utf8_admitted(ctx, bytes, "skp meta saved path").filter(|t| !t.is_empty())
+                {
                     summary.saved_path = Some(text);
                 }
             }
@@ -920,8 +1159,23 @@ fn parse_meta_tlv(ctx: &DecodeContext<'_>, view: View<'_>) -> Result<VffMetaSumm
             TAG_META_SAVE_HISTORY => {
                 parse_save_history(ctx, payload, &budget, &mut summary)?;
             }
-            _ => {}
+            0x0069 | 0x006C | 0x0071 | 0x0072 | 0x0079 => {}
+            0x006E => {
+                if !bytes.is_empty() && summary.unmapped_tags.len() < MAX_UNMAPPED_TAG_KINDS {
+                    *summary.unmapped_tags.entry(("meta", tag)).or_insert(0) += 1;
+                }
+            }
+            other => {
+                if summary.unmapped_tags.len() < MAX_UNMAPPED_TAG_KINDS
+                    || summary.unmapped_tags.contains_key(&("meta", other))
+                {
+                    *summary.unmapped_tags.entry(("meta", other)).or_insert(0) += 1;
+                }
+            }
         }
+    }
+    if !cursor.is_empty() {
+        *summary.unmapped_tags.entry(("meta-tail", 0)).or_insert(0) += 1;
     }
     Ok(summary)
 }
@@ -951,7 +1205,10 @@ fn parse_thumbnail_ref(
                 return Ok(None);
             }
             if inner_tag == TAG_THUMBNAIL_PATH {
-                if let Some(text) = read_utf8(inner_payload.window()).filter(|t| !t.is_empty()) {
+                if let Some(text) =
+                    read_utf8_admitted(ctx, inner_payload.window(), "skp meta thumbnail path")
+                        .filter(|t| !t.is_empty())
+                {
                     return Ok(Some(text));
                 }
             }
@@ -1008,7 +1265,9 @@ fn parse_save_history(
                     let bytes = field_payload.window();
                     match field_tag {
                         TAG_HISTORY_CLIENT => {
-                            if let Some(text) = read_utf8(bytes) {
+                            if let Some(text) =
+                                read_utf8_admitted(ctx, bytes, "skp save history client")
+                            {
                                 client = text;
                             }
                         }
@@ -1016,6 +1275,17 @@ fn parse_save_history(
                         TAG_HISTORY_TOKEN => token = bytes.try_into().ok(),
                         _ => {}
                     }
+                }
+                if ctx
+                    .admit_optional(
+                        u64_from_index(size_of::<SaveHistoryEntry>()),
+                        1,
+                        "skp save history entry",
+                    )
+                    .is_err()
+                {
+                    summary.scan_capped = true;
+                    return Ok(());
                 }
                 if !client.is_empty() {
                     summary.last_saved_by = Some(client.clone());
@@ -1062,6 +1332,7 @@ struct PendingFace {
     loops: Vec<Vec<PendingEdgeUse>>,
     front_mat_id: Option<u64>,
     back_mat_id: Option<u64>,
+    uv_mappings: [Option<UvMapping>; 2],
     layer_id: Option<u64>,
     flags: DrawFlags,
     attr_dicts: Span,
@@ -1146,12 +1417,22 @@ struct VffBuilder {
     pending_guides: Vec<PendingGuideRefs>,
     pending_sections: Vec<PendingSectionRefs>,
     pending_active_layer: Option<u64>,
+    pending_active_scene: Option<u64>,
     pending_selected_style: Option<u64>,
+    working_style_name: Option<String>,
     pending_active_sections: Vec<(DefIdx, u64)>,
     pending_text_style_font: Option<u64>,
     pending_dim_style_font: Option<u64>,
     /// Per-definition local vertex maps for fast O(1) edge vertex resolution.
     def_vertices: Vec<HashMap<u64, VertexIdx>>,
+    node_budget: WorkBudget,
+    unknown_budget: WorkBudget,
+    node_capped: bool,
+    unknown_capped: bool,
+    unmapped_tags: BTreeMap<(&'static str, u16), u64>,
+    unmapped_ro_count: u64,
+    unmapped_ro_tags: BTreeSet<u16>,
+    polyline3d_skipped: u64,
 }
 
 struct DrawingHeader {
@@ -1163,7 +1444,6 @@ struct DrawingHeader {
 }
 
 type ParsedAttrDict = (String, Vec<(String, AttrValue)>);
-type TexturePayload = (Vec<u8>, Option<String>);
 
 impl VffBuilder {
     fn new(model: SkpModel) -> Self {
@@ -1181,12 +1461,94 @@ impl VffBuilder {
             pending_guides: Vec::new(),
             pending_sections: Vec::new(),
             pending_active_layer: None,
+            pending_active_scene: None,
             pending_selected_style: None,
+            working_style_name: None,
             pending_active_sections: Vec::new(),
             pending_text_style_font: None,
             pending_dim_style_font: None,
             def_vertices: vec![HashMap::new()],
+            node_budget: WorkBudget::new(MAX_MODEL_TLV_NODES),
+            unknown_budget: WorkBudget::new(MAX_UNKNOWN_TLV_RECORDS),
+            node_capped: false,
+            unknown_capped: false,
+            unmapped_tags: BTreeMap::new(),
+            unmapped_ro_count: 0,
+            unmapped_ro_tags: BTreeSet::new(),
+            polyline3d_skipped: 0,
         }
+    }
+
+    fn next_tlv<'a>(&mut self, cursor: &mut View<'a>, context: &str) -> Option<(u16, View<'a>)> {
+        if !self.node_budget.charge() {
+            if !self.node_capped {
+                self.node_capped = true;
+                self.model.push_diagnostic(
+                    DiagnosticKind::ScanCapped,
+                    format!("{context}: model TLV node cap reached"),
+                    None,
+                );
+            }
+            cursor.seek_to_end();
+            return None;
+        }
+        next_tlv_soft(cursor, &mut self.model, context)
+    }
+
+    fn note_unmapped(&mut self, scope: &'static str, tag: u16) -> bool {
+        if !self.unknown_budget.charge() {
+            if !self.unknown_capped {
+                self.unknown_capped = true;
+                self.model.push_diagnostic(
+                    DiagnosticKind::ScanCapped,
+                    format!("{scope}: unknown/unmapped TLV record cap reached"),
+                    None,
+                );
+            }
+            return false;
+        }
+        let key = (scope, tag);
+        if self.unmapped_tags.len() < MAX_UNMAPPED_TAG_KINDS
+            || self.unmapped_tags.contains_key(&key)
+        {
+            *self.unmapped_tags.entry(key).or_insert(0) += 1;
+        }
+        true
+    }
+
+    fn note_unmapped_ro(&mut self, tag: u16) -> bool {
+        if !self.unknown_budget.charge() {
+            if !self.unknown_capped {
+                self.unknown_capped = true;
+                self.model.push_diagnostic(
+                    DiagnosticKind::ScanCapped,
+                    "rendering-option: unknown TLV record cap reached",
+                    None,
+                );
+            }
+            return false;
+        }
+        if let Some(next) = self.unmapped_ro_count.checked_add(1) {
+            self.unmapped_ro_count = next;
+        }
+        if self.unmapped_ro_tags.len() < MAX_UNMAPPED_TAG_KINDS {
+            self.unmapped_ro_tags.insert(tag);
+        }
+        true
+    }
+
+    fn root_behaviour_has_nonzero(&mut self, mut payload: View<'_>) -> bool {
+        while let Some((tag, mut inner)) = self.next_tlv(&mut payload, "root behaviour") {
+            if tag != TAG_DEF_BEHAVIOUR {
+                continue;
+            }
+            while let Some((_ft, fval)) = self.next_tlv(&mut inner, "root behaviour field") {
+                if !is_all_zero(fval.window()) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn enter_tlv_depth(&mut self, depth: usize, op: &str) -> bool {
@@ -1213,12 +1575,21 @@ impl VffBuilder {
                 "model.dat root tag 0x{root_tag:04x} is not 0x{TAG_MODEL_ROOT:04x}"
             )));
         }
+        if !cursor.is_empty() {
+            self.model.push_diagnostic(
+                DiagnosticKind::MalformedRecord,
+                format!(
+                    "model.dat has {} trailing byte(s) after root 0x{TAG_MODEL_ROOT:04x}",
+                    cursor.remaining()
+                ),
+                None,
+            );
+        }
         let _root_depth = ctx.enter_nested("skp model.dat root")?;
         let mut section_count = 0usize;
         let mut scan_capped = false;
 
-        while let Some((tag, payload)) = next_tlv_soft(&mut root_body, &mut self.model, "model.dat")
-        {
+        while let Some((tag, payload)) = self.next_tlv(&mut root_body, "model.dat") {
             if !budget.charge() {
                 scan_capped = true;
                 self.model.push_diagnostic(
@@ -1253,13 +1624,52 @@ impl VffBuilder {
                 TAG_STYLES => self.parse_styles_section(ctx, payload, 1)?,
                 TAG_PAGES_MODEL => self.parse_pages_section(ctx, payload, 1)?,
                 TAG_LINE_STYLES => self.parse_line_styles_section(ctx, payload, 1)?,
-                TAG_MODEL_PROPS => self.parse_model_props(ctx, payload, 1)?,
-                _ => {}
+                TAG_MODEL_PROPS => {
+                    self.model.model_attr_dicts = self.parse_attr_list(ctx, payload, 1, None)?;
+                }
+                TAG_CLASSIFICATIONS => self.parse_classifications_section(ctx, payload, 1)?,
+                0x0063 | 0x01F5 | 0x020A | 0x020F => {}
+                0x0201 => {
+                    if !payload.is_empty() && !self.note_unmapped("root", tag) {
+                        break;
+                    }
+                }
+                0x0203 => {
+                    if payload.window().len() > 22 && !self.note_unmapped("root", tag) {
+                        break;
+                    }
+                }
+                0x020E => {
+                    if self.root_behaviour_has_nonzero(payload) && !self.note_unmapped("root", tag)
+                    {
+                        break;
+                    }
+                }
+                0x0210 | 0x0211 | 0x0213 => {
+                    if payload.window().len() > 12 && !self.note_unmapped("root", tag) {
+                        break;
+                    }
+                }
+                0x0214 => {
+                    if !is_all_zero(payload.window()) && !self.note_unmapped("root", tag) {
+                        break;
+                    }
+                }
+                0x0215 | 0x0218 => {
+                    if payload.window().len() > 6 && !self.note_unmapped("root", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("root", other) {
+                        break;
+                    }
+                }
             }
         }
         Ok(VffModelSummary {
             section_count,
-            scan_capped,
+            scan_capped: scan_capped || self.node_capped || self.unknown_capped,
         })
     }
 
@@ -1268,6 +1678,7 @@ impl VffBuilder {
         ctx: &DecodeContext<'_>,
         mut payload: View<'_>,
         depth: usize,
+        mut uv_out: Option<&mut [Option<UvMapping>; 2]>,
     ) -> Result<(u64, Span), CodecError> {
         if !self.enter_tlv_depth(depth, "entity base") {
             return Ok((0, Span::EMPTY));
@@ -1275,7 +1686,7 @@ impl VffBuilder {
         let _d = ctx.enter_nested("skp entity base")?;
         let mut eid = 0_u64;
         let mut attrs = Span::EMPTY;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "entity base") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "entity base") {
             match tag {
                 TAG_ENTITY_ID => {
                     if let Some(id) = read_var_le_u64(val.window()) {
@@ -1283,7 +1694,7 @@ impl VffBuilder {
                     }
                 }
                 TAG_ENTITY_ATTRS => {
-                    attrs = self.parse_attr_list(ctx, val, depth + 1)?;
+                    attrs = self.parse_attr_list(ctx, val, depth + 1, uv_out.as_deref_mut())?;
                 }
                 _ => {}
             }
@@ -1296,6 +1707,7 @@ impl VffBuilder {
         ctx: &DecodeContext<'_>,
         mut payload: View<'_>,
         depth: usize,
+        mut uv_out: Option<&mut [Option<UvMapping>; 2]>,
     ) -> Result<DrawingHeader, CodecError> {
         if !self.enter_tlv_depth(depth, "drawing header") {
             return Ok(DrawingHeader {
@@ -1314,10 +1726,11 @@ impl VffBuilder {
             flags: DrawFlags::default(),
             attr_dicts: Span::EMPTY,
         };
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "drawing") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "drawing") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, attrs) =
+                        self.parse_entity_base(ctx, val, depth + 1, uv_out.as_deref_mut())?;
                     hdr.entity_id = id;
                     hdr.attr_dicts = attrs;
                 }
@@ -1337,32 +1750,12 @@ impl VffBuilder {
     fn parse_attr_list(
         &mut self,
         ctx: &DecodeContext<'_>,
-        mut payload: View<'_>,
+        payload: View<'_>,
         depth: usize,
+        uv_out: Option<&mut [Option<UvMapping>; 2]>,
     ) -> Result<Span, CodecError> {
-        if !self.enter_tlv_depth(depth, "attr list") {
-            return Ok(Span::EMPTY);
-        }
-        let _d = ctx.enter_nested("skp attr list")?;
         let mut dicts = Vec::new();
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "attr list") {
-            if tag == TAG_ATTR_LIST {
-                let mut inner_dicts = Vec::new();
-                self.collect_attr_dicts(ctx, val, depth + 1, &mut inner_dicts)?;
-                dicts.extend(inner_dicts);
-                continue;
-            }
-            if tag != TAG_ATTR_SET {
-                continue;
-            }
-            while let Some((st, sval)) = next_tlv_soft(&mut val, &mut self.model, "attr set") {
-                if st == TAG_ATTR_DICT {
-                    if let Some(dict) = self.parse_attr_dict(ctx, sval, depth + 2)? {
-                        dicts.push(dict);
-                    }
-                }
-            }
-        }
+        self.collect_attr_dicts(ctx, payload, depth, &mut dicts, uv_out)?;
         Ok(self.model.push_attr_dicts(dicts))
     }
 
@@ -1372,25 +1765,210 @@ impl VffBuilder {
         mut payload: View<'_>,
         depth: usize,
         out: &mut Vec<ParsedAttrDict>,
+        mut uv_out: Option<&mut [Option<UvMapping>; 2]>,
     ) -> Result<(), CodecError> {
         if !self.enter_tlv_depth(depth, "nested attr list") {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp nested attr list")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "attr list") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "attr list") {
             if tag == TAG_ATTR_LIST {
-                self.collect_attr_dicts(ctx, val, depth + 1, out)?;
+                self.collect_attr_dicts(ctx, val, depth + 1, out, uv_out.as_deref_mut())?;
                 continue;
             }
             if tag != TAG_ATTR_SET {
                 continue;
             }
-            while let Some((st, sval)) = next_tlv_soft(&mut val, &mut self.model, "attr set") {
+            while let Some((st, sval)) = self.next_tlv(&mut val, "attr set") {
                 if st == TAG_ATTR_DICT {
                     if let Some(dict) = self.parse_attr_dict(ctx, sval, depth + 2)? {
                         out.push(dict);
                     }
+                } else if st == TAG_FACE_UV {
+                    if let Some(target) = uv_out.as_deref_mut() {
+                        self.parse_face_uv_record(ctx, sval, depth + 2, target)?;
+                    }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_face_uv_record(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        mut payload: View<'_>,
+        depth: usize,
+        out: &mut [Option<UvMapping>; 2],
+    ) -> Result<(), CodecError> {
+        if !self.enter_tlv_depth(depth, "face uv") {
+            return Ok(());
+        }
+        let _d = ctx.enter_nested("skp face uv")?;
+        while let Some((side_tag, mut side_val)) = self.next_tlv(&mut payload, "face uv") {
+            let side_idx = match side_tag {
+                TAG_FACE_UV_FRONT => 0,
+                TAG_FACE_UV_BACK => 1,
+                _ => continue,
+            };
+            while let Some((wrap_tag, mut wrap_val)) = self.next_tlv(&mut side_val, "face uv side")
+            {
+                if wrap_tag != TAG_FACE_UV_SIDE {
+                    continue;
+                }
+                let mut flags = 0_u32;
+                let mut matrix = None;
+                let mut plane_vec = None;
+                let mut samples = Vec::new();
+                while let Some((ft, fval)) = self.next_tlv(&mut wrap_val, "face uv field") {
+                    match ft {
+                        TAG_FACE_UV_FLAGS => {
+                            if let Some(parsed) = read_u32_exact(fval.window()) {
+                                flags = parsed;
+                            }
+                        }
+                        TAG_FACE_UV_MATRIX => {
+                            if let Some(m) = read_f64_array::<9>(fval.window()) {
+                                matrix = Some([
+                                    m[0], m[1], m[2], 0.0, m[3], m[4], m[5], 0.0, m[6], m[7], m[8],
+                                    0.0, 0.0, 0.0, 0.0, 1.0,
+                                ]);
+                            }
+                        }
+                        TAG_FACE_UV_PROJ => {
+                            plane_vec = read_f64_array::<3>(fval.window());
+                        }
+                        TAG_FACE_UV_PINS => {
+                            let mut pins = fval;
+                            while let Some((pt, mut pval)) = self.next_tlv(&mut pins, "face uv pin")
+                            {
+                                if pt != TAG_FACE_UV_PIN {
+                                    continue;
+                                }
+                                let mut uv = None;
+                                let mut xy = None;
+                                while let Some((ct, cval)) =
+                                    self.next_tlv(&mut pval, "face uv pin coord")
+                                {
+                                    match ct {
+                                        TAG_FACE_UV_PIN_UV => {
+                                            uv = read_f64_array::<2>(cval.window());
+                                        }
+                                        TAG_FACE_UV_PIN_PT => {
+                                            xy = read_f64_array::<2>(cval.window());
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                if let (Some([sx, sy]), Some([px, py])) = (uv, xy) {
+                                    samples.push(([px, py, 0.0], [sx, sy, 1.0]));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if (flags & 1) != 0 || plane_vec.is_some() || !samples.is_empty() {
+                    let cost = u64_from_index(samples.len())
+                        .checked_mul(u64_from_index(size_of::<([f64; 3], [f64; 3])>()))
+                        .and_then(|bytes| {
+                            u64_from_index(size_of::<UvMapping>()).checked_add(bytes)
+                        });
+                    let Some(cost) = cost else {
+                        self.model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            "face UV mapping byte size overflows",
+                            None,
+                        );
+                        continue;
+                    };
+                    if ctx.admit_optional(cost, 1, "skp face uv mapping").is_ok() {
+                        out[side_idx] = Some(UvMapping {
+                            samples,
+                            matrix,
+                            plane_vec,
+                            source_tag: Some(side_tag),
+                        });
+                    } else {
+                        self.model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            "face UV mapping exceeds decode budget",
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_classifications_section(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        mut payload: View<'_>,
+        depth: usize,
+    ) -> Result<(), CodecError> {
+        if !self.enter_tlv_depth(depth, "classifications") {
+            return Ok(());
+        }
+        let _d = ctx.enter_nested("skp classifications")?;
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "classifications") {
+            if tag != TAG_CLASSIF_SCHEMA {
+                continue;
+            }
+            let mut name = String::new();
+            let mut dir_path = None;
+            let mut member_path = None;
+            while let Some((ft, fval)) = self.next_tlv(&mut val, "classification schema") {
+                let bytes = fval.window();
+                match ft {
+                    TAG_CLASSIF_NAME => {
+                        if let Some(s) = read_utf8_charged(
+                            ctx,
+                            bytes,
+                            &mut self.model,
+                            "skp classification schema name",
+                        ) {
+                            name = s;
+                        }
+                    }
+                    TAG_CLASSIF_DIR => {
+                        dir_path = read_utf8_charged(
+                            ctx,
+                            bytes,
+                            &mut self.model,
+                            "skp classification schema dir path",
+                        )
+                        .filter(|s| !s.is_empty());
+                    }
+                    TAG_CLASSIF_MEMBER => {
+                        member_path = read_utf8_charged(
+                            ctx,
+                            bytes,
+                            &mut self.model,
+                            "skp classification schema member path",
+                        )
+                        .filter(|s| !s.is_empty());
+                    }
+                    _ => {}
+                }
+            }
+            if !name.is_empty()
+                && ctx
+                    .admit_optional(
+                        u64_from_index(size_of::<ClassificationSchema>()),
+                        1,
+                        "skp classification schema",
+                    )
+                    .is_ok()
+            {
+                self.model
+                    .classification_schemas
+                    .push(ClassificationSchema {
+                        name,
+                        dir_path,
+                        member_path,
+                    });
             }
         }
         Ok(())
@@ -1408,19 +1986,42 @@ impl VffBuilder {
         let _d = ctx.enter_nested("skp attr dict")?;
         let mut name: Option<String> = None;
         let mut entries = Vec::new();
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "attr dict") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "attr dict") {
             match tag {
-                TAG_ATTR_NAME => name = read_utf8(val.window()),
+                TAG_ATTR_NAME => {
+                    name =
+                        read_utf8_charged(ctx, val.window(), &mut self.model, "skp attr dict name");
+                }
                 TAG_ATTR_ENTRIES => {
                     let mut pending_key: Option<String> = None;
-                    while let Some((et, eval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "attr entries")
-                    {
+                    while let Some((et, eval)) = self.next_tlv(&mut val, "attr entries") {
                         match et {
-                            TAG_ATTR_KEY => pending_key = read_utf8(eval.window()),
+                            TAG_ATTR_KEY => {
+                                pending_key = read_utf8_charged(
+                                    ctx,
+                                    eval.window(),
+                                    &mut self.model,
+                                    "skp attr key",
+                                );
+                            }
                             TAG_ATTR_VALUE => {
                                 if let Some(key) = pending_key.take() {
                                     let v = self.parse_attr_value(ctx, eval, depth + 2, 0)?;
+                                    if ctx
+                                        .admit_optional(
+                                            u64_from_index(size_of::<AttrEntry>()),
+                                            1,
+                                            "skp attr entry",
+                                        )
+                                        .is_err()
+                                    {
+                                        self.model.push_diagnostic(
+                                            DiagnosticKind::ResourceSkipped,
+                                            "attribute entry exceeds decode budget",
+                                            None,
+                                        );
+                                        break;
+                                    }
                                     entries.push((key, v));
                                 }
                             }
@@ -1431,7 +2032,21 @@ impl VffBuilder {
                 _ => {}
             }
         }
-        Ok(name.map(|n| (n, entries)))
+        let Some(n) = name else {
+            return Ok(None);
+        };
+        if ctx
+            .admit_optional(u64_from_index(size_of::<AttrDict>()), 1, "skp attr dict")
+            .is_err()
+        {
+            self.model.push_diagnostic(
+                DiagnosticKind::ResourceSkipped,
+                "attribute dictionary exceeds decode budget",
+                None,
+            );
+            return Ok(None);
+        }
+        Ok(Some((n, entries)))
     }
 
     fn parse_attr_value(
@@ -1456,8 +2071,7 @@ impl VffBuilder {
             return Ok(AttrValue::Nil);
         }
         let _d = ctx.enter_nested("skp attr value")?;
-        let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "attr value")
-        else {
+        let Some((tag, mut val)) = self.next_tlv(&mut payload, "attr value") else {
             return Ok(AttrValue::Nil);
         };
         let bytes = val.window();
@@ -1473,7 +2087,10 @@ impl VffBuilder {
                 .first()
                 .map_or(AttrValue::Nil, |&b| AttrValue::Bool(b != 0)),
             TAG_ATTR_VAL_TIME => read_u32_exact(bytes).map_or(AttrValue::Nil, AttrValue::Time),
-            TAG_ATTR_VAL_STRING => read_utf8(bytes).map_or(AttrValue::Nil, AttrValue::String),
+            TAG_ATTR_VAL_STRING => {
+                read_utf8_charged(ctx, bytes, &mut self.model, "skp attr string")
+                    .map_or(AttrValue::Nil, AttrValue::String)
+            }
             TAG_ATTR_VAL_POINT3D => {
                 read_f64_array::<3>(bytes).map_or(AttrValue::Nil, AttrValue::Point3d)
             }
@@ -1482,26 +2099,31 @@ impl VffBuilder {
             }
             TAG_ATTR_VAL_ARRAY => {
                 let mut items = Vec::new();
-                while let Some((it, ival)) = next_tlv_soft(&mut val, &mut self.model, "attr array")
-                {
+                while let Some((it, ival)) = self.next_tlv(&mut val, "attr array") {
                     if it == TAG_ATTR_VALUE {
-                        items.push(self.parse_attr_value(ctx, ival, depth + 1, arr_depth + 1)?);
+                        let item = self.parse_attr_value(ctx, ival, depth + 1, arr_depth + 1)?;
+                        if ctx
+                            .admit_optional(
+                                u64_from_index(size_of::<AttrValue>()),
+                                1,
+                                "skp attr array item",
+                            )
+                            .is_err()
+                        {
+                            self.model.push_diagnostic(
+                                DiagnosticKind::ResourceSkipped,
+                                "attribute array item exceeds decode budget",
+                                None,
+                            );
+                            break;
+                        }
+                        items.push(item);
                     }
                 }
                 AttrValue::Array(self.model.push_attr_array(items))
             }
             _ => AttrValue::Nil,
         })
-    }
-
-    fn parse_model_props(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        payload: View<'_>,
-        depth: usize,
-    ) -> Result<(), CodecError> {
-        self.model.model_attr_dicts = self.parse_attr_list(ctx, payload, depth)?;
-        Ok(())
     }
 
     fn parse_entities_section(
@@ -1514,7 +2136,7 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp root entities")?;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "entities") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "entities") {
             if tag == TAG_DEF_CONTAINER {
                 self.parse_def_container(ctx, DefIdx::ROOT, val, depth + 1)?;
             }
@@ -1532,20 +2154,15 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp definitions section")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "definitions")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "definitions") {
             if tag != TAG_DEF_SECTION {
                 continue;
             }
-            while let Some((lt, mut list)) =
-                next_tlv_soft(&mut val, &mut self.model, "definition section")
-            {
+            while let Some((lt, mut list)) = self.next_tlv(&mut val, "definition section") {
                 if lt != TAG_DEF_LIST {
                     continue;
                 }
-                while let Some((dt, dval)) =
-                    next_tlv_soft(&mut list, &mut self.model, "definition list")
-                {
+                while let Some((dt, dval)) = self.next_tlv(&mut list, "definition list") {
                     if dt == TAG_DEFINITION {
                         self.parse_definition(ctx, dval, depth + 3)?;
                     }
@@ -1585,23 +2202,26 @@ impl VffBuilder {
         self.def_vertices.push(HashMap::new());
 
         let mut pending_container: Option<View<'_>> = None;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "definition") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "definition") {
             let bytes = val.window();
             match tag {
                 TAG_DEF_GUID => self.model.definitions[def_idx.index()].guid = read_guid_16(bytes),
                 TAG_DEF_NAME => {
-                    if let Some(s) = read_utf8(bytes) {
+                    if let Some(s) = read_utf8_charged(ctx, bytes, &mut self.model, "skp def name")
+                    {
                         self.model.definitions[def_idx.index()].name = s;
                     }
                 }
                 TAG_DEF_DESCRIPTION => {
-                    if let Some(s) = read_utf8(bytes) {
+                    if let Some(s) = read_utf8_charged(ctx, bytes, &mut self.model, "skp def desc")
+                    {
                         self.model.definitions[def_idx.index()].description = s;
                     }
                 }
                 TAG_DEF_PATH => {
                     self.model.definitions[def_idx.index()].path =
-                        read_utf8(bytes).filter(|s| !s.is_empty());
+                        read_utf8_charged(ctx, bytes, &mut self.model, "skp def path")
+                            .filter(|s| !s.is_empty());
                 }
                 TAG_DEF_LOAD_TIME => {
                     self.model.definitions[def_idx.index()].load_time = read_u32_exact(bytes);
@@ -1628,7 +2248,16 @@ impl VffBuilder {
                         self.parse_def_thumbnail_path(ctx, val, depth + 1)?;
                 }
                 TAG_DEF_CONTAINER => pending_container = Some(val),
-                _ => {}
+                0x1588 => {
+                    if !self.note_unmapped("def", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("def", other) {
+                        break;
+                    }
+                }
             }
         }
         if let Some(container) = pending_container {
@@ -1650,7 +2279,7 @@ impl VffBuilder {
         }
         let _d = ctx.enter_nested("skp definition behaviour")?;
         let mut out = DefBehaviour::default();
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "behaviour") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "behaviour") {
             let bytes = val.window();
             match tag {
                 TAG_BEHAVIOUR_SNAP_TO => out.snap_to = read_u32_exact(bytes).unwrap_or(0),
@@ -1681,29 +2310,27 @@ impl VffBuilder {
             return Ok(None);
         }
         let _d = ctx.enter_nested("skp def thumbnail")?;
-        while let Some((tag, mut wrap)) =
-            next_tlv_soft(&mut payload, &mut self.model, "def thumbnail")
-        {
+        while let Some((tag, mut wrap)) = self.next_tlv(&mut payload, "def thumbnail") {
             if tag != TAG_THUMB_WRAP_A {
                 continue;
             }
-            while let Some((wt, mut path_wrap)) =
-                next_tlv_soft(&mut wrap, &mut self.model, "def thumbnail wrap")
-            {
+            while let Some((wt, mut path_wrap)) = self.next_tlv(&mut wrap, "def thumbnail wrap") {
                 if wt != TAG_THUMB_WRAP_PATH {
                     continue;
                 }
-                while let Some((rt, mut rec)) =
-                    next_tlv_soft(&mut path_wrap, &mut self.model, "def thumbnail ref")
-                {
+                while let Some((rt, mut rec)) = self.next_tlv(&mut path_wrap, "def thumbnail ref") {
                     if rt != TAG_THUMBNAIL_RECORD {
                         continue;
                     }
-                    while let Some((pt, pval)) =
-                        next_tlv_soft(&mut rec, &mut self.model, "def thumbnail path")
-                    {
+                    while let Some((pt, pval)) = self.next_tlv(&mut rec, "def thumbnail path") {
                         if pt == TAG_THUMBNAIL_PATH {
-                            return Ok(read_utf8(pval.window()).filter(|s| !s.is_empty()));
+                            return Ok(read_utf8_charged(
+                                ctx,
+                                pval.window(),
+                                &mut self.model,
+                                "skp def thumbnail path",
+                            )
+                            .filter(|s| !s.is_empty()));
                         }
                     }
                 }
@@ -1723,12 +2350,10 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp definition container")?;
-        while let Some((tag, mut val)) =
-            next_tlv_soft(&mut payload, &mut self.model, "def container")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "def container") {
             match tag {
                 TAG_DRAWING => {
-                    let hdr = self.parse_drawing_header(ctx, val, depth + 1)?;
+                    let hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?;
                     let def = &mut self.model.definitions[def_idx.index()];
                     if def_idx != DefIdx::ROOT && hdr.entity_id != 0 {
                         def.entity_id = hdr.entity_id;
@@ -1748,49 +2373,42 @@ impl VffBuilder {
                     }
                 }
                 TAG_VERTICES => {
-                    while let Some((vt, vval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "vertices")
-                    {
+                    while let Some((vt, vval)) = self.next_tlv(&mut val, "vertices") {
                         if vt == TAG_VERTEX {
                             self.parse_vertex(ctx, def_idx, vval, depth + 2)?;
                         }
                     }
                 }
                 TAG_EDGES => {
-                    while let Some((et, eval)) = next_tlv_soft(&mut val, &mut self.model, "edges") {
+                    while let Some((et, eval)) = self.next_tlv(&mut val, "edges") {
                         if et == TAG_EDGE {
                             self.parse_edge(ctx, def_idx, eval, depth + 2)?;
                         }
                     }
                 }
                 TAG_FACES => {
-                    while let Some((ft, fval)) = next_tlv_soft(&mut val, &mut self.model, "faces") {
+                    while let Some((ft, fval)) = self.next_tlv(&mut val, "faces") {
                         if ft == TAG_FACE {
                             self.parse_face(ctx, def_idx, fval, depth + 2)?;
                         }
                     }
                 }
                 TAG_CURVES => {
-                    while let Some((ct, cval)) = next_tlv_soft(&mut val, &mut self.model, "curves")
-                    {
+                    while let Some((ct, cval)) = self.next_tlv(&mut val, "curves") {
                         if ct == TAG_CURVE {
                             self.parse_curve(ctx, def_idx, cval, CurveKind::Plain, depth + 2)?;
                         }
                     }
                 }
                 TAG_ARC_CURVES => {
-                    while let Some((ct, cval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "arc curves")
-                    {
+                    while let Some((ct, cval)) = self.next_tlv(&mut val, "arc curves") {
                         if ct == TAG_ARC_CURVE {
                             self.parse_arc_curve(ctx, def_idx, cval, depth + 2)?;
                         }
                     }
                 }
                 TAG_COMPONENTS => {
-                    while let Some((it, ival)) =
-                        next_tlv_soft(&mut val, &mut self.model, "components")
-                    {
+                    while let Some((it, ival)) = self.next_tlv(&mut val, "components") {
                         if it == TAG_INSTANCE {
                             self.parse_instance(
                                 ctx,
@@ -1803,13 +2421,9 @@ impl VffBuilder {
                     }
                 }
                 TAG_GROUPS => {
-                    while let Some((gt, mut gval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "groups")
-                    {
+                    while let Some((gt, mut gval)) = self.next_tlv(&mut val, "groups") {
                         if gt == TAG_GROUP {
-                            while let Some((it, ival)) =
-                                next_tlv_soft(&mut gval, &mut self.model, "group")
-                            {
+                            while let Some((it, ival)) = self.next_tlv(&mut gval, "group") {
                                 if it == TAG_INSTANCE {
                                     self.parse_instance(
                                         ctx,
@@ -1824,13 +2438,9 @@ impl VffBuilder {
                     }
                 }
                 TAG_IMAGES => {
-                    while let Some((imt, mut imval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "images")
-                    {
+                    while let Some((imt, mut imval)) = self.next_tlv(&mut val, "images") {
                         if imt == TAG_IMAGE {
-                            while let Some((it, ival)) =
-                                next_tlv_soft(&mut imval, &mut self.model, "image")
-                            {
+                            while let Some((it, ival)) = self.next_tlv(&mut imval, "image") {
                                 if it == TAG_INSTANCE {
                                     self.parse_instance(
                                         ctx,
@@ -1845,58 +2455,83 @@ impl VffBuilder {
                     }
                 }
                 TAG_GUIDE_LINES => {
-                    while let Some((gt, gval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "guide lines")
-                    {
+                    while let Some((gt, gval)) = self.next_tlv(&mut val, "guide lines") {
                         if gt == TAG_GUIDE_LINE {
                             self.parse_guide_line(ctx, def_idx, gval, depth + 2)?;
                         }
                     }
                 }
                 TAG_GUIDE_POINTS => {
-                    while let Some((gt, gval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "guide points")
-                    {
+                    while let Some((gt, gval)) = self.next_tlv(&mut val, "guide points") {
                         if gt == TAG_GUIDE_POINT {
                             self.parse_guide_point(ctx, def_idx, gval, depth + 2)?;
                         }
                     }
                 }
                 TAG_SECTION_PLANES => {
-                    while let Some((st, sval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "section planes")
-                    {
+                    while let Some((st, sval)) = self.next_tlv(&mut val, "section planes") {
                         if st == TAG_SECTION_PLANE {
                             self.parse_section_plane(ctx, def_idx, sval, depth + 2)?;
                         }
                     }
                 }
                 TAG_TEXTS => {
-                    while let Some((tt, tval)) = next_tlv_soft(&mut val, &mut self.model, "texts") {
+                    while let Some((tt, tval)) = self.next_tlv(&mut val, "texts") {
                         if tt == TAG_TEXT {
                             self.parse_text(ctx, def_idx, tval, depth + 2)?;
                         }
                     }
                 }
                 TAG_DIMENSIONS => {
-                    while let Some((dt, dval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "dimensions")
-                    {
+                    while let Some((dt, dval)) = self.next_tlv(&mut val, "dimensions") {
                         if dt == TAG_DIMENSION {
                             self.parse_dimension(ctx, def_idx, dval, depth + 2)?;
                         }
                     }
                 }
                 TAG_DIM_RADIALS => {
-                    while let Some((dt, dval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "radial dimensions")
-                    {
+                    while let Some((dt, dval)) = self.next_tlv(&mut val, "radial dimensions") {
                         if dt == TAG_DIM_RADIAL {
                             self.parse_radial_dimension(ctx, def_idx, dval, depth + 2)?;
                         }
                     }
                 }
-                _ => {}
+                0x138E | 0x139E => {}
+                0x139B => {
+                    if val.window().len() > 12 && !self.note_unmapped("defc", tag) {
+                        break;
+                    }
+                }
+                0x139F => {
+                    if !is_all_zero(val.window()) && !self.note_unmapped("defc", tag) {
+                        break;
+                    }
+                }
+                0x1395 => {
+                    let mut count = 0_u64;
+                    let mut poly_list = val;
+                    while let Some((pt, _)) = self.next_tlv(&mut poly_list, "polylines") {
+                        if pt == 0x4844 {
+                            count = count.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("skp polyline count overflow")
+                            })?;
+                        }
+                    }
+                    self.polyline3d_skipped = self
+                        .polyline3d_skipped
+                        .checked_add(count.max(1))
+                        .ok_or_else(|| CodecError::malformed("skp polyline total overflow"))?;
+                }
+                0x139D | 0x13A4 => {
+                    if !self.note_unmapped("defc", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("defc", other) {
+                        break;
+                    }
+                }
             }
         }
         Ok(())
@@ -1914,10 +2549,10 @@ impl VffBuilder {
         }
         let mut eid = 0_u64;
         let mut pos: Option<[f64; 3]> = None;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "vertex") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "vertex") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, _) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, _) = self.parse_entity_base(ctx, val, depth + 1, None)?;
                     eid = id;
                 }
                 TAG_VERTEX_POINT => pos = read_f64_array::<3>(val.window()),
@@ -1975,9 +2610,9 @@ impl VffBuilder {
         let mut start_vid: Option<u64> = None;
         let mut end_vid: Option<u64> = None;
         let mut curve_id: Option<u64> = None;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "edge") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "edge") {
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
                 TAG_EDGE_START => start_vid = read_var_le_u64(val.window()),
                 TAG_EDGE_END => end_vid = read_var_le_u64(val.window()),
                 TAG_EDGE_CURVE => curve_id = read_var_le_u64(val.window()),
@@ -2009,6 +2644,7 @@ impl VffBuilder {
         if !self.enter_tlv_depth(depth, "face") {
             return Ok(());
         }
+        SkpModel::charge_batch(ctx, u64_from_index(size_of::<Face>()), 1, "skp face")?;
         let mut hdr = DrawingHeader {
             entity_id: 0,
             mat_id: None,
@@ -2018,37 +2654,44 @@ impl VffBuilder {
         };
         let mut plane: Option<[f64; 4]> = None;
         let mut back_mat_id: Option<u64> = None;
+        let mut uv_mappings: [Option<UvMapping>; 2] = [None, None];
         let mut loops: Vec<Vec<PendingEdgeUse>> = Vec::new();
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "face") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "face") {
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => {
+                    hdr = self.parse_drawing_header(ctx, val, depth + 1, Some(&mut uv_mappings))?;
+                }
                 TAG_FACE_PLANE => plane = read_f64_array::<4>(val.window()),
                 TAG_FACE_BACK_MATERIAL => back_mat_id = read_var_le_u64(val.window()),
                 TAG_FACE_LOOPS => {
-                    while let Some((lt, mut lval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "face loops")
-                    {
+                    while let Some((lt, mut lval)) = self.next_tlv(&mut val, "face loops") {
                         if lt != TAG_LOOP {
                             continue;
                         }
-                        let mut uses = Vec::new();
-                        while let Some((et, mut eval)) =
-                            next_tlv_soft(&mut lval, &mut self.model, "loop")
+                        if ctx
+                            .admit_optional(u64_from_index(size_of::<Loop>()), 1, "skp loop")
+                            .is_err()
                         {
+                            self.model.push_diagnostic(
+                                DiagnosticKind::ResourceSkipped,
+                                "face loop exceeds decode budget",
+                                (hdr.entity_id != 0).then_some(hdr.entity_id),
+                            );
+                            break;
+                        }
+                        let mut uses = Vec::new();
+                        while let Some((et, mut eval)) = self.next_tlv(&mut lval, "loop") {
                             if et != TAG_LOOP_EDGES {
                                 continue;
                             }
-                            while let Some((ut, mut uval)) =
-                                next_tlv_soft(&mut eval, &mut self.model, "loop edges")
+                            while let Some((ut, mut uval)) = self.next_tlv(&mut eval, "loop edges")
                             {
                                 if ut != TAG_EDGE_USE {
                                     continue;
                                 }
                                 let mut eid: Option<u64> = None;
                                 let mut rev = false;
-                                while let Some((ft, fval)) =
-                                    next_tlv_soft(&mut uval, &mut self.model, "edge use")
-                                {
+                                while let Some((ft, fval)) = self.next_tlv(&mut uval, "edge use") {
                                     match ft {
                                         TAG_EDGE_USE_ID => eid = read_var_le_u64(fval.window()),
                                         TAG_EDGE_USE_REVERSED => {
@@ -2058,6 +2701,21 @@ impl VffBuilder {
                                     }
                                 }
                                 if let Some(edge_id) = eid {
+                                    if ctx
+                                        .admit_optional(
+                                            u64_from_index(size_of::<EdgeUse>()),
+                                            1,
+                                            "skp edge use",
+                                        )
+                                        .is_err()
+                                    {
+                                        self.model.push_diagnostic(
+                                            DiagnosticKind::ResourceSkipped,
+                                            "face loop edge use exceeds decode budget",
+                                            (hdr.entity_id != 0).then_some(hdr.entity_id),
+                                        );
+                                        break;
+                                    }
                                     uses.push(PendingEdgeUse {
                                         edge_id,
                                         reversed: rev,
@@ -2068,7 +2726,11 @@ impl VffBuilder {
                         loops.push(uses);
                     }
                 }
-                _ => {}
+                other => {
+                    if !self.note_unmapped("face", other) {
+                        break;
+                    }
+                }
             }
         }
         let Some(plane) = plane else {
@@ -2079,25 +2741,6 @@ impl VffBuilder {
             );
             return Ok(());
         };
-        let loop_count = u64_from_index(loops.len());
-        let edge_use_count: u64 = loops.iter().map(|l| u64_from_index(l.len())).sum();
-        SkpModel::charge_batch(ctx, u64_from_index(size_of::<Face>()), 1, "skp face")?;
-        if loop_count > 0 {
-            SkpModel::charge_batch(
-                ctx,
-                u64_from_index(size_of::<Loop>()),
-                loop_count,
-                "skp loop",
-            )?;
-        }
-        if edge_use_count > 0 {
-            SkpModel::charge_batch(
-                ctx,
-                u64_from_index(size_of::<EdgeUse>()),
-                edge_use_count,
-                "skp edge use",
-            )?;
-        }
         self.pending_faces.push(PendingFace {
             def: def_idx,
             entity_id: hdr.entity_id,
@@ -2105,6 +2748,7 @@ impl VffBuilder {
             loops,
             front_mat_id: hdr.mat_id,
             back_mat_id,
+            uv_mappings,
             layer_id: hdr.layer_id,
             flags: hdr.flags,
             attr_dicts: hdr.attr_dicts,
@@ -2128,17 +2772,26 @@ impl VffBuilder {
         let mut first_edge_id: Option<u64> = None;
         let mut last_edge_id: Option<u64> = None;
         let mut edge_count = 0_u32;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "curve") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "curve") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
                 TAG_CURVE_COUNT => edge_count = read_u32_exact(val.window()).unwrap_or(0),
                 TAG_CURVE_FIRST => first_edge_id = read_var_le_u64(val.window()),
                 TAG_CURVE_LAST => last_edge_id = read_var_le_u64(val.window()),
-                _ => {}
+                0x4A3A => {
+                    if !is_all_zero(val.window()) && !self.note_unmapped("curve", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("curve", other) {
+                        break;
+                    }
+                }
             }
         }
         SkpModel::charge_batch(ctx, u64_from_index(size_of::<Curve>()), 1, "skp curve")?;
@@ -2168,7 +2821,7 @@ impl VffBuilder {
         }
         let mut curve_slot: Option<usize> = None;
         let mut arc: Option<ArcParams> = None;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "arc curve") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "arc curve") {
             match tag {
                 TAG_CURVE => {
                     curve_slot = self.parse_curve(ctx, def_idx, val, CurveKind::Arc, depth + 1)?;
@@ -2242,11 +2895,14 @@ impl VffBuilder {
         let mut transform = SkpTransform::identity();
         let mut def_id: Option<u64> = None;
         let mut guid: Option<[u8; 16]> = None;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "instance") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "instance") {
             let bytes = val.window();
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
-                TAG_INSTANCE_NAME => name = read_utf8(bytes).filter(|s| !s.is_empty()),
+                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
+                TAG_INSTANCE_NAME => {
+                    name = read_utf8_charged(ctx, bytes, &mut self.model, "skp instance name")
+                        .filter(|s| !s.is_empty());
+                }
                 TAG_INSTANCE_TRANSFORM => {
                     if let Some(arr) = read_f64_array::<13>(bytes) {
                         transform = SkpTransform::from_skp_13(arr);
@@ -2254,7 +2910,16 @@ impl VffBuilder {
                 }
                 TAG_INSTANCE_DEF_REF => def_id = read_var_le_u64(bytes),
                 TAG_INSTANCE_GUID => guid = read_guid_16(bytes),
-                _ => {}
+                0x1969 => {
+                    if !self.note_unmapped("inst", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("inst", other) {
+                        break;
+                    }
+                }
             }
         }
         let Some(def_id) = def_id else {
@@ -2306,15 +2971,12 @@ impl VffBuilder {
         };
         let mut body: Option<[f64; 8]> = None;
         let mut stipple: Option<u32> = None;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "guide line")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "guide line") {
             match tag {
                 TAG_ANNOTATION_BASE => {
-                    while let Some((bt, bval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "guide base")
-                    {
+                    while let Some((bt, bval)) = self.next_tlv(&mut val, "guide base") {
                         if bt == TAG_DRAWING {
-                            hdr = self.parse_drawing_header(ctx, bval, depth + 2)?;
+                            hdr = self.parse_drawing_header(ctx, bval, depth + 2, None)?;
                         }
                     }
                 }
@@ -2384,15 +3046,12 @@ impl VffBuilder {
         let mut position: Option<[f64; 3]> = None;
         let mut from_position: Option<[f64; 3]> = None;
         let mut display_as_line = false;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "guide point")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "guide point") {
             match tag {
                 TAG_ANNOTATION_BASE => {
-                    while let Some((bt, bval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "guide point base")
-                    {
+                    while let Some((bt, bval)) = self.next_tlv(&mut val, "guide point base") {
                         if bt == TAG_DRAWING {
-                            hdr = self.parse_drawing_header(ctx, bval, depth + 2)?;
+                            hdr = self.parse_drawing_header(ctx, bval, depth + 2, None)?;
                         }
                     }
                 }
@@ -2463,13 +3122,30 @@ impl VffBuilder {
         let mut plane: Option<[f64; 4]> = None;
         let mut name: Option<String> = None;
         let mut symbol: Option<String> = None;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "section plane") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "section plane") {
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
                 TAG_SECTION_PLANE_EQ => plane = read_f64_array::<4>(val.window()),
-                TAG_SECTION_NAME => name = read_utf8(val.window()).filter(|s| !s.is_empty()),
-                TAG_SECTION_SYMBOL => symbol = read_utf8(val.window()).filter(|s| !s.is_empty()),
-                _ => {}
+                TAG_SECTION_NAME => {
+                    name =
+                        read_utf8_charged(ctx, val.window(), &mut self.model, "skp section name")
+                            .filter(|s| !s.is_empty());
+                }
+                TAG_SECTION_SYMBOL => {
+                    symbol =
+                        read_utf8_charged(ctx, val.window(), &mut self.model, "skp section symbol")
+                            .filter(|s| !s.is_empty());
+                }
+                0x4460 => {
+                    if !self.note_unmapped("sec", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("sec", other) {
+                        break;
+                    }
+                }
             }
         }
         let Some(plane) = plane else {
@@ -2527,8 +3203,7 @@ impl VffBuilder {
             return Ok(out);
         }
         let _d = ctx.enter_nested("skp connection")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "connection")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "connection") {
             if tag == TAG_CONNECTION {
                 return self.parse_connection(ctx, val, depth + 1);
             }
@@ -2539,27 +3214,31 @@ impl VffBuilder {
                     }
                 }
                 TAG_CONNECTION_REF_A => {
-                    while let Some((rt, mut rval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "connection ref a")
-                    {
+                    while let Some((rt, mut rval)) = self.next_tlv(&mut val, "connection ref a") {
                         if rt != TAG_CONNECTION_REF {
                             continue;
                         }
-                        while let Some((ft, fval)) =
-                            next_tlv_soft(&mut rval, &mut self.model, "connection ref")
-                        {
+                        while let Some((ft, fval)) = self.next_tlv(&mut rval, "connection ref") {
                             match ft {
                                 TAG_CONNECTION_VERTEX => {
                                     out.vertex_entity_id = read_var_le_u64(fval.window());
                                     out.target_entity_id = out.vertex_entity_id;
                                 }
                                 TAG_CONNECTION_PATH => {
-                                    out.instance_path = read_len_prefixed_id_list(fval.window());
+                                    out.instance_path = read_len_prefixed_id_list_charged(
+                                        ctx,
+                                        fval.window(),
+                                        &mut self.model,
+                                        "connection path",
+                                    );
                                 }
                                 _ => {}
                             }
                         }
                     }
+                }
+                0x520C if val.window() != EMPTY_CONN_REF && !self.note_unmapped("conn", tag) => {
+                    break;
                 }
                 _ => {}
             }
@@ -2595,12 +3274,14 @@ impl VffBuilder {
         let mut arrow_type: Option<u32> = None;
         let mut leader_type: Option<u32> = None;
         let mut has_leader = false;
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "text") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "text") {
             let bytes = val.window();
             match tag {
-                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1)?,
+                TAG_DRAWING => hdr = self.parse_drawing_header(ctx, val, depth + 1, None)?,
                 TAG_TEXT_STRING => {
-                    if let Some(s) = read_utf8(bytes) {
+                    if let Some(s) =
+                        read_utf8_charged(ctx, bytes, &mut self.model, "skp text string")
+                    {
                         text = s;
                     }
                 }
@@ -2621,7 +3302,22 @@ impl VffBuilder {
                 TAG_TEXT_ARROW => arrow_type = read_u32_exact(bytes),
                 TAG_TEXT_HAS_LEADER => has_leader = bytes.first().is_some_and(|&b| b != 0),
                 TAG_TEXT_LEADER_TYPE => leader_type = read_u32_exact(bytes),
-                _ => {}
+                0x55FF => {}
+                0x55F6 | 0x55FB => {
+                    if !self.note_unmapped("text", tag) {
+                        break;
+                    }
+                }
+                0x55F8 | 0x55FE => {
+                    if !is_all_zero(bytes) && !self.note_unmapped("text", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("text", other) {
+                        break;
+                    }
+                }
             }
         }
         SkpModel::charge_batch(ctx, u64_from_index(size_of::<Text>()), 1, "skp text")?;
@@ -2693,17 +3389,23 @@ impl VffBuilder {
         let mut x_axis: Option<[f64; 3]> = None;
         let mut offset: Option<f64> = None;
         let mut align_mode: Option<u32> = None;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "dimension") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "dimension") {
             let bytes = val.window();
             match tag {
                 TAG_DIM_HEAD => {
-                    while let Some((ht, hval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "dimension head")
-                    {
+                    while let Some((ht, hval)) = self.next_tlv(&mut val, "dimension head") {
                         match ht {
-                            TAG_DRAWING => hdr = self.parse_drawing_header(ctx, hval, depth + 2)?,
+                            TAG_DRAWING => {
+                                hdr = self.parse_drawing_header(ctx, hval, depth + 2, None)?;
+                            }
                             TAG_DIM_HEAD_TEXT => {
-                                text = read_utf8(hval.window()).filter(|s| !s.is_empty());
+                                text = read_utf8_charged(
+                                    ctx,
+                                    hval.window(),
+                                    &mut self.model,
+                                    "skp dim text",
+                                )
+                                .filter(|s| !s.is_empty());
                             }
                             TAG_DIM_HEAD_FONT => font_id = read_var_le_u64(hval.window()),
                             TAG_DIM_HEAD_ARROW => arrow_type = read_u32_exact(hval.window()),
@@ -2716,8 +3418,22 @@ impl VffBuilder {
                 TAG_DIM_NORMAL => normal = read_f64_array::<3>(bytes),
                 TAG_DIM_XAXIS => x_axis = read_f64_array::<3>(bytes),
                 TAG_DIM_OFFSET => offset = read_f64_array::<1>(bytes).map(|a| a[0]),
-                TAG_DIM_ARROW => align_mode = read_u32_exact(bytes),
-                _ => {}
+                TAG_DIM_ALIGN_MODE => align_mode = read_u32_exact(bytes),
+                TAG_DIM_ARROW => {
+                    if arrow_type.is_none() {
+                        arrow_type = read_u32_exact(bytes);
+                    }
+                }
+                0x5BD3 => {
+                    if !is_all_zero(bytes) && !self.note_unmapped("dim", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("dim", other) {
+                        break;
+                    }
+                }
             }
         }
         SkpModel::charge_batch(
@@ -2737,6 +3453,7 @@ impl VffBuilder {
             normal,
             x_axis,
             offset,
+            radial_angle: None,
             text,
             arrow_type,
             align_mode,
@@ -2782,20 +3499,25 @@ impl VffBuilder {
         let mut text: Option<String> = None;
         let mut target_entity_id: Option<u64> = None;
         let mut offset: Option<f64> = None;
+        let mut radial_angle: Option<f64> = None;
         let mut is_diameter = false;
-        while let Some((tag, mut val)) =
-            next_tlv_soft(&mut payload, &mut self.model, "radial dimension")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "radial dimension") {
             let bytes = val.window();
             match tag {
                 TAG_DIM_HEAD => {
-                    while let Some((ht, hval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "radial dimension head")
-                    {
+                    while let Some((ht, hval)) = self.next_tlv(&mut val, "radial dimension head") {
                         match ht {
-                            TAG_DRAWING => hdr = self.parse_drawing_header(ctx, hval, depth + 2)?,
+                            TAG_DRAWING => {
+                                hdr = self.parse_drawing_header(ctx, hval, depth + 2, None)?;
+                            }
                             TAG_DIM_HEAD_TEXT => {
-                                text = read_utf8(hval.window()).filter(|s| !s.is_empty());
+                                text = read_utf8_charged(
+                                    ctx,
+                                    hval.window(),
+                                    &mut self.model,
+                                    "skp dim text",
+                                )
+                                .filter(|s| !s.is_empty());
                             }
                             TAG_DIM_HEAD_FONT => font_id = read_var_le_u64(hval.window()),
                             TAG_DIM_HEAD_ARROW => arrow_type = read_u32_exact(hval.window()),
@@ -2804,9 +3526,14 @@ impl VffBuilder {
                     }
                 }
                 TAG_DIM_RADIAL_TARGET => target_entity_id = read_var_le_u64(bytes),
+                TAG_DIM_RADIAL_ANGLE => radial_angle = read_f64_array::<1>(bytes).map(|a| a[0]),
                 TAG_DIM_RADIAL_OFFSET => offset = read_f64_array::<1>(bytes).map(|a| a[0]),
                 TAG_DIM_RADIAL_IS_DIAMETER => is_diameter = bytes.first().is_some_and(|&b| b != 0),
-                _ => {}
+                other => {
+                    if !self.note_unmapped("rdim", other) {
+                        break;
+                    }
+                }
             }
         }
         SkpModel::charge_batch(
@@ -2835,6 +3562,7 @@ impl VffBuilder {
             normal: None,
             x_axis: None,
             offset,
+            radial_angle,
             text,
             arrow_type,
             align_mode: None,
@@ -2868,23 +3596,24 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp materials section")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "materials") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "materials") {
             if tag != TAG_MATERIAL_SECTION {
                 continue;
             }
-            while let Some((lt, mut list)) =
-                next_tlv_soft(&mut val, &mut self.model, "material section")
-            {
-                if lt != TAG_MATERIAL_LIST {
-                    continue;
-                }
-                while let Some((mt, mval)) =
-                    next_tlv_soft(&mut list, &mut self.model, "material list")
-                {
-                    if mt == TAG_MATERIAL {
-                        // discarded-value: parsed material is pushed directly into model.materials
-                        let _ = self.parse_material(ctx, mval, depth + 3)?;
+            while let Some((lt, mut list)) = self.next_tlv(&mut val, "material section") {
+                match lt {
+                    TAG_MATERIAL_LIST => {
+                        while let Some((mt, mval)) = self.next_tlv(&mut list, "material list") {
+                            if mt == TAG_MATERIAL {
+                                // discarded-value: parsed material is pushed directly into model.materials
+                                let _ = self.parse_material(ctx, mval, depth + 3)?;
+                            }
+                        }
                     }
+                    TAG_MATERIAL_ACTIVE => {
+                        // Active material is transient editor UI state; skip its reference.
+                    }
+                    _ => {}
                 }
             }
         }
@@ -2903,19 +3632,36 @@ impl VffBuilder {
         let mut eid = 0_u64;
         let mut attr_dicts = Span::EMPTY;
         let mut name = String::new();
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "material") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "material") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
                 TAG_MATERIAL_NAME => {
-                    if let Some(s) = read_utf8(val.window()) {
+                    if let Some(s) =
+                        read_utf8_charged(ctx, val.window(), &mut self.model, "skp material name")
+                    {
                         name = s;
                     }
                 }
-                _ => {}
+                0x32CB | 0x32CE | 0x32CA => {}
+                0x32CD => {
+                    if !is_all_zero(val.window()) && !self.note_unmapped("mat", tag) {
+                        break;
+                    }
+                }
+                0x32CF => {
+                    if !self.note_unmapped("mat", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("mat", other) {
+                        break;
+                    }
+                }
             }
         }
         SkpModel::charge_batch(
@@ -2962,18 +3708,14 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp layers section")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "layers") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "layers") {
             if tag != TAG_LAYER_SECTION {
                 continue;
             }
-            while let Some((lt, mut lval)) =
-                next_tlv_soft(&mut val, &mut self.model, "layer section")
-            {
+            while let Some((lt, mut lval)) = self.next_tlv(&mut val, "layer section") {
                 match lt {
                     TAG_LAYER_LIST => {
-                        while let Some((et, eval)) =
-                            next_tlv_soft(&mut lval, &mut self.model, "layer list")
-                        {
+                        while let Some((et, eval)) = self.next_tlv(&mut lval, "layer list") {
                             if et == TAG_LAYER {
                                 self.parse_layer(ctx, eval, depth + 3)?;
                             }
@@ -2981,9 +3723,7 @@ impl VffBuilder {
                     }
                     TAG_LAYER_ACTIVE => self.pending_active_layer = read_var_le_u64(lval.window()),
                     TAG_LAYER_FOLDERS => {
-                        while let Some((ft, fval)) =
-                            next_tlv_soft(&mut lval, &mut self.model, "layer folders")
-                        {
+                        while let Some((ft, fval)) = self.next_tlv(&mut lval, "layer folders") {
                             if ft == TAG_LAYER_FOLDER {
                                 // discarded-value: parsed folder is pushed directly into model.layer_folders
                                 let _ = self.parse_layer_folder(ctx, fval, None, depth + 3)?;
@@ -3012,30 +3752,39 @@ impl VffBuilder {
         let mut hidden = false;
         let mut material_idx: Option<MaterialIdx> = None;
         let mut line_style_id: Option<u64> = None;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "layer") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "layer") {
             match tag {
                 TAG_ENTITY_BASE => {
-                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1)?;
+                    let (id, attrs) = self.parse_entity_base(ctx, val, depth + 1, None)?;
                     eid = id;
                     attr_dicts = attrs;
                 }
                 TAG_LAYER_NAME => {
-                    if let Some(s) = read_utf8(val.window()) {
+                    if let Some(s) =
+                        read_utf8_charged(ctx, val.window(), &mut self.model, "skp layer name")
+                    {
                         name = s;
                     }
                 }
                 TAG_LAYER_HIDDEN => hidden = val.window().first().is_some_and(|&b| b != 0),
                 TAG_LAYER_MATERIAL => {
-                    while let Some((mt, mval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "layer material")
-                    {
+                    while let Some((mt, mval)) = self.next_tlv(&mut val, "layer material") {
                         if mt == TAG_MATERIAL {
                             material_idx = self.parse_material(ctx, mval, depth + 2)?;
                         }
                     }
                 }
                 TAG_LAYER_LINESTYLE => line_style_id = read_var_le_u64(val.window()),
-                _ => {}
+                0x3C90 => {
+                    if !is_all_zero(val.window()) && !self.note_unmapped("layer", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("layer", other) {
+                        break;
+                    }
+                }
             }
         }
         SkpModel::charge_batch(ctx, u64_from_index(size_of::<Layer>()), 1, "skp layer")?;
@@ -3075,6 +3824,21 @@ impl VffBuilder {
             return Ok(None);
         }
         let _d = ctx.enter_nested("skp layer folder")?;
+        if ctx
+            .admit_optional(
+                u64_from_index(size_of::<LayerFolder>()),
+                1,
+                "skp layer folder",
+            )
+            .is_err()
+        {
+            self.model.push_diagnostic(
+                DiagnosticKind::ResourceSkipped,
+                "layer folder exceeds decode budget",
+                None,
+            );
+            return Ok(None);
+        }
         let Some(idx) = LayerFolderIdx::from_usize(self.model.layer_folders.len()) else {
             return Ok(None);
         };
@@ -3088,12 +3852,20 @@ impl VffBuilder {
             layers: Vec::new(),
         });
         let mut subfolders = Vec::new();
-        while let Some((tag, mut val)) =
-            next_tlv_soft(&mut payload, &mut self.model, "layer folder")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "layer folder") {
             match tag {
+                TAG_ENTITY_BASE => {
+                    let (id, _) = self.parse_entity_base(ctx, val, depth + 1, None)?;
+                    if id != 0 {
+                        self.model.layer_folders[idx.index()].entity_id = id;
+                        self.model.layer_folders[idx.index()].persistent_id = NonZeroU64::new(id);
+                        self.model.index_entity(id, EntityRef::LayerFolder(idx));
+                    }
+                }
                 TAG_LAYER_FOLDER_NAME => {
-                    if let Some(s) = read_utf8(val.window()) {
+                    if let Some(s) =
+                        read_utf8_charged(ctx, val.window(), &mut self.model, "skp folder name")
+                    {
                         self.model.layer_folders[idx.index()].name = s;
                     }
                 }
@@ -3102,25 +3874,46 @@ impl VffBuilder {
                     self.model.layer_folders[idx.index()].visible = !hidden;
                 }
                 TAG_LAYER_FOLDER_SUBS => {
-                    while let Some((st, sval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "layer folder subs")
-                    {
+                    while let Some((st, sval)) = self.next_tlv(&mut val, "layer folder subs") {
                         if st == TAG_LAYER_FOLDER {
                             if let Some(sub) =
                                 self.parse_layer_folder(ctx, sval, Some(idx), depth + 2)?
                             {
-                                subfolders.push(sub);
+                                if ctx
+                                    .admit_optional(
+                                        u64_from_index(size_of::<LayerFolderIdx>()),
+                                        0,
+                                        "skp subfolder ref",
+                                    )
+                                    .is_ok()
+                                {
+                                    subfolders.push(sub);
+                                }
                             }
                         }
                     }
                 }
                 TAG_LAYER_FOLDER_ITEMS => {
-                    let ids = read_len_prefixed_id_list(val.window());
+                    let ids = read_len_prefixed_id_list_charged(
+                        ctx,
+                        val.window(),
+                        &mut self.model,
+                        "layer folder items",
+                    );
                     if !ids.is_empty() {
                         self.pending_layer_folders.push((idx, ids));
                     }
                 }
-                _ => {}
+                0x3E85 => {
+                    if !is_all_zero(val.window()) && !self.note_unmapped("folder", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("folder", other) {
+                        break;
+                    }
+                }
             }
         }
         self.model.layer_folders[idx.index()].subfolders = subfolders;
@@ -3137,20 +3930,15 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp line styles")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "line styles")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "line styles") {
             if tag != TAG_LINESTYLE_MGR {
                 continue;
             }
-            while let Some((lt, mut list)) =
-                next_tlv_soft(&mut val, &mut self.model, "line style mgr")
-            {
+            while let Some((lt, mut list)) = self.next_tlv(&mut val, "line style mgr") {
                 if lt != TAG_LINESTYLE_LIST {
                     continue;
                 }
-                while let Some((st, mut sval)) =
-                    next_tlv_soft(&mut list, &mut self.model, "line style list")
-                {
+                while let Some((st, mut sval)) = self.next_tlv(&mut list, "line style list") {
                     if st != TAG_LINESTYLE {
                         continue;
                     }
@@ -3161,21 +3949,29 @@ impl VffBuilder {
                     let mut length_scale = None;
                     let mut line_type = None;
                     let mut user_flag = false;
-                    while let Some((ft, fval)) =
-                        next_tlv_soft(&mut sval, &mut self.model, "line style")
-                    {
+                    while let Some((ft, fval)) = self.next_tlv(&mut sval, "line style") {
                         let bytes = fval.window();
                         match ft {
                             TAG_ENTITY_BASE => {
-                                eid = self.parse_entity_base(ctx, fval, depth + 4)?.0;
+                                eid = self.parse_entity_base(ctx, fval, depth + 4, None)?.0;
                             }
                             TAG_LINESTYLE_NAME => {
-                                if let Some(s) = read_utf8(bytes) {
+                                if let Some(s) = read_utf8_charged(
+                                    ctx,
+                                    bytes,
+                                    &mut self.model,
+                                    "skp line style name",
+                                ) {
                                     name = s;
                                 }
                             }
                             TAG_LINESTYLE_PATTERN => {
-                                if let Some(s) = read_utf8(bytes) {
+                                if let Some(s) = read_utf8_charged(
+                                    ctx,
+                                    bytes,
+                                    &mut self.model,
+                                    "skp line style pattern",
+                                ) {
                                     pattern = s;
                                 }
                             }
@@ -3191,6 +3987,17 @@ impl VffBuilder {
                             }
                             _ => {}
                         }
+                    }
+                    if ctx
+                        .admit_optional(u64_from_index(size_of::<LineStyle>()), 1, "skp line style")
+                        .is_err()
+                    {
+                        self.model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            "line style exceeds decode budget",
+                            (eid != 0).then_some(eid),
+                        );
+                        continue;
                     }
                     if let Some(idx) = LineStyleIdx::from_usize(self.model.line_styles.len()) {
                         self.model.line_styles.push(LineStyle {
@@ -3223,17 +4030,15 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp fonts")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "fonts") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "fonts") {
             if tag != TAG_FONT_MGR {
                 continue;
             }
-            while let Some((lt, mut list)) = next_tlv_soft(&mut val, &mut self.model, "font mgr") {
+            while let Some((lt, mut list)) = self.next_tlv(&mut val, "font mgr") {
                 if lt != TAG_FONT_LIST {
                     continue;
                 }
-                while let Some((ft, mut fval)) =
-                    next_tlv_soft(&mut list, &mut self.model, "font list")
-                {
+                while let Some((ft, mut fval)) = self.next_tlv(&mut list, "font list") {
                     if ft != TAG_FONT {
                         continue;
                     }
@@ -3244,14 +4049,16 @@ impl VffBuilder {
                     let mut point_size = None;
                     let mut use_world_size = false;
                     let mut world_size = None;
-                    while let Some((it, ival)) = next_tlv_soft(&mut fval, &mut self.model, "font") {
+                    while let Some((it, ival)) = self.next_tlv(&mut fval, "font") {
                         let bytes = ival.window();
                         match it {
                             TAG_ENTITY_BASE => {
-                                eid = self.parse_entity_base(ctx, ival, depth + 4)?.0;
+                                eid = self.parse_entity_base(ctx, ival, depth + 4, None)?.0;
                             }
                             TAG_FONT_NAME => {
-                                if let Some(s) = read_utf8(bytes) {
+                                if let Some(s) =
+                                    read_utf8_charged(ctx, bytes, &mut self.model, "skp font name")
+                                {
                                     face_name = s;
                                 }
                             }
@@ -3266,6 +4073,17 @@ impl VffBuilder {
                             }
                             _ => {}
                         }
+                    }
+                    if ctx
+                        .admit_optional(u64_from_index(size_of::<Font>()), 1, "skp font")
+                        .is_err()
+                    {
+                        self.model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            "font exceeds decode budget",
+                            (eid != 0).then_some(eid),
+                        );
+                        continue;
                     }
                     if let Some(idx) = FontIdx::from_usize(self.model.fonts.len()) {
                         self.model.fonts.push(Font {
@@ -3296,16 +4114,13 @@ impl VffBuilder {
         if !self.enter_tlv_depth(depth, "text style") {
             return Ok(());
         }
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "text style")
-        {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "text style") {
             if tag != TAG_TEXT_STYLE_CONTAINER {
                 continue;
             }
             let _d = ctx.enter_nested("skp text style")?;
             let mut style = TextStyle::default();
-            while let Some((ft, fval)) =
-                next_tlv_soft(&mut val, &mut self.model, "text style fields")
-            {
+            while let Some((ft, fval)) = self.next_tlv(&mut val, "text style fields") {
                 let bytes = fval.window();
                 match ft {
                     TAG_TEXT_STYLE_FONT => self.pending_text_style_font = read_var_le_u64(bytes),
@@ -3338,15 +4153,13 @@ impl VffBuilder {
         if !self.enter_tlv_depth(depth, "dim style") {
             return Ok(());
         }
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "dim style") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "dim style") {
             if tag != TAG_DIM_STYLE_CONTAINER {
                 continue;
             }
             let _d = ctx.enter_nested("skp dim style")?;
             let mut style = DimStyle::default();
-            while let Some((ft, fval)) =
-                next_tlv_soft(&mut val, &mut self.model, "dim style fields")
-            {
+            while let Some((ft, fval)) = self.next_tlv(&mut val, "dim style fields") {
                 let bytes = fval.window();
                 match ft {
                     TAG_DIM_STYLE_FONT => self.pending_dim_style_font = read_var_le_u64(bytes),
@@ -3386,44 +4199,69 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp options")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "options") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "options") {
             if tag != TAG_OPTIONS_MGR {
                 continue;
             }
-            while let Some((pt, mut provs)) =
-                next_tlv_soft(&mut val, &mut self.model, "options mgr")
-            {
+            while let Some((pt, mut provs)) = self.next_tlv(&mut val, "options mgr") {
                 if pt != TAG_OPTIONS_PROVIDERS {
                     continue;
                 }
-                while let Some((ot, mut prov)) =
-                    next_tlv_soft(&mut provs, &mut self.model, "options providers")
-                {
+                while let Some((ot, mut prov)) = self.next_tlv(&mut provs, "options providers") {
                     if ot != TAG_OPTIONS_PROVIDER {
                         continue;
                     }
                     let mut name = String::new();
                     let mut entries = BTreeMap::new();
-                    while let Some((ft, mut fval)) =
-                        next_tlv_soft(&mut prov, &mut self.model, "options provider")
-                    {
+                    while let Some((ft, mut fval)) = self.next_tlv(&mut prov, "options provider") {
                         match ft {
                             TAG_OPTIONS_PROV_NAME => {
-                                if let Some(s) = read_utf8(fval.window()) {
+                                if let Some(s) = read_utf8_charged(
+                                    ctx,
+                                    fval.window(),
+                                    &mut self.model,
+                                    "skp options provider name",
+                                ) {
                                     name = s;
                                 }
                             }
                             TAG_OPTIONS_PROV_ENTRIES => {
                                 let mut pending_key: Option<String> = None;
                                 while let Some((et, eval)) =
-                                    next_tlv_soft(&mut fval, &mut self.model, "options entries")
+                                    self.next_tlv(&mut fval, "options entries")
                                 {
                                     match et {
-                                        TAG_OPTIONS_KEY => pending_key = read_utf8(eval.window()),
+                                        TAG_OPTIONS_KEY => {
+                                            pending_key = read_utf8_charged(
+                                                ctx,
+                                                eval.window(),
+                                                &mut self.model,
+                                                "skp options key",
+                                            );
+                                        }
                                         TAG_ATTR_VALUE => {
                                             if let Some(key) = pending_key.take() {
                                                 let v =
                                                     self.parse_attr_value(ctx, eval, depth + 4, 0)?;
+                                                if ctx
+                                                    .admit_optional(
+                                                        u64_from_index(size_of::<(
+                                                            String,
+                                                            AttrValue,
+                                                        )>(
+                                                        )),
+                                                        1,
+                                                        "skp options entry",
+                                                    )
+                                                    .is_err()
+                                                {
+                                                    self.model.push_diagnostic(
+                                                        DiagnosticKind::ResourceSkipped,
+                                                        "options entry exceeds decode budget",
+                                                        None,
+                                                    );
+                                                    break;
+                                                }
                                                 entries.insert(key, v);
                                             }
                                         }
@@ -3435,6 +4273,21 @@ impl VffBuilder {
                         }
                     }
                     if !name.is_empty() {
+                        if ctx
+                            .admit_optional(
+                                u64_from_index(size_of::<OptionsProvider>()),
+                                1,
+                                "skp options provider",
+                            )
+                            .is_err()
+                        {
+                            self.model.push_diagnostic(
+                                DiagnosticKind::ResourceSkipped,
+                                "options provider exceeds decode budget",
+                                None,
+                            );
+                            continue;
+                        }
                         self.model.options.push(OptionsProvider { name, entries });
                     }
                 }
@@ -3452,7 +4305,7 @@ impl VffBuilder {
         if !self.enter_tlv_depth(depth, "camera") {
             return Ok(None);
         }
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "camera") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "camera") {
             if tag != TAG_CAMERA {
                 continue;
             }
@@ -3476,7 +4329,7 @@ impl VffBuilder {
             };
             let mut c2x = None;
             let mut c2y = None;
-            while let Some((ft, fval)) = next_tlv_soft(&mut val, &mut self.model, "camera fields") {
+            while let Some((ft, fval)) = self.next_tlv(&mut val, "camera fields") {
                 let bytes = fval.window();
                 match ft {
                     TAG_CAMERA_EYE => {
@@ -3510,7 +4363,9 @@ impl VffBuilder {
                         cam.fov_is_height = bytes.first().map(|&b| b != 0);
                     }
                     TAG_CAMERA_DESCRIPTION => {
-                        cam.description = read_utf8(bytes).filter(|s| !s.is_empty());
+                        cam.description =
+                            read_utf8_charged(ctx, bytes, &mut self.model, "skp camera desc")
+                                .filter(|s| !s.is_empty());
                     }
                     TAG_CAMERA_IMAGE_WIDTH => {
                         cam.image_width = read_f64_array::<1>(bytes).map(|a| a[0]);
@@ -3539,7 +4394,7 @@ impl VffBuilder {
         if !self.enter_tlv_depth(depth, "axes") {
             return Ok(None);
         }
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "axes") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "axes") {
             if tag != TAG_AXES_CONTAINER {
                 continue;
             }
@@ -3550,7 +4405,7 @@ impl VffBuilder {
                 y: [0.0, 1.0, 0.0],
                 z: [0.0, 0.0, 1.0],
             };
-            while let Some((ft, fval)) = next_tlv_soft(&mut val, &mut self.model, "axes fields") {
+            while let Some((ft, fval)) = self.next_tlv(&mut val, "axes fields") {
                 if let Some(v) = read_f64_array::<3>(fval.window()) {
                     match ft {
                         TAG_AXES_ORIGIN => axes.origin = v,
@@ -3575,19 +4430,27 @@ impl VffBuilder {
         if !self.enter_tlv_depth(depth, "shadows") {
             return Ok(None);
         }
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "shadows") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "shadows") {
             if tag != TAG_SHADOW_CONTAINER {
                 continue;
             }
             let _d = ctx.enter_nested("skp shadows")?;
             let mut info = ShadowInfo::default();
-            while let Some((ft, fval)) = next_tlv_soft(&mut val, &mut self.model, "shadow fields") {
+            while let Some((ft, fval)) = self.next_tlv(&mut val, "shadow fields") {
                 let bytes = fval.window();
                 match ft {
                     TAG_SHADOW_TIME => info.shadow_time = read_u32_exact(bytes),
                     TAG_SHADOW_DST => info.daylight_savings = bytes.first().map(|&b| b != 0),
-                    TAG_SHADOW_CITY => info.city = read_utf8(bytes).filter(|s| !s.is_empty()),
-                    TAG_SHADOW_COUNTRY => info.country = read_utf8(bytes).filter(|s| !s.is_empty()),
+                    TAG_SHADOW_CITY => {
+                        info.city =
+                            read_utf8_charged(ctx, bytes, &mut self.model, "skp shadow city")
+                                .filter(|s| !s.is_empty());
+                    }
+                    TAG_SHADOW_COUNTRY => {
+                        info.country =
+                            read_utf8_charged(ctx, bytes, &mut self.model, "skp shadow country")
+                                .filter(|s| !s.is_empty());
+                    }
                     TAG_SHADOW_LONGITUDE => {
                         info.longitude = read_f64_array::<1>(bytes).map(|a| a[0]);
                     }
@@ -3640,15 +4503,13 @@ impl VffBuilder {
         if !self.enter_tlv_depth(depth, "rendering options") {
             return Ok(None);
         }
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "rendering") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "rendering") {
             if tag != TAG_RO_CONTAINER {
                 continue;
             }
             let _d = ctx.enter_nested("skp rendering options")?;
             let mut ro = RenderingOptions::default();
-            while let Some((ft, fval)) =
-                next_tlv_soft(&mut val, &mut self.model, "rendering fields")
-            {
+            while let Some((ft, fval)) = self.next_tlv(&mut val, "rendering fields") {
                 let bytes = fval.window();
                 match ft {
                     TAG_RO_RENDER_MODE => ro.render_mode = read_u32_exact(bytes),
@@ -3681,7 +4542,11 @@ impl VffBuilder {
                     TAG_RO_DRAW_HIDDEN_OBJECTS => {
                         ro.draw_hidden_objects = bytes.first().map(|&b| b != 0);
                     }
-                    _ => {}
+                    other => {
+                        if !self.note_unmapped_ro(other) {
+                            break;
+                        }
+                    }
                 }
             }
             return Ok(Some(ro));
@@ -3699,17 +4564,15 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp styles")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "styles") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "styles") {
             if tag != TAG_STYLE_MGR {
                 continue;
             }
-            while let Some((st, sval)) = next_tlv_soft(&mut val, &mut self.model, "style mgr") {
+            while let Some((st, sval)) = self.next_tlv(&mut val, "style mgr") {
                 match st {
                     TAG_STYLE_LIST => {
                         let mut list = sval;
-                        while let Some((et, eval)) =
-                            next_tlv_soft(&mut list, &mut self.model, "style list")
-                        {
+                        while let Some((et, eval)) = self.next_tlv(&mut list, "style list") {
                             if et == TAG_STYLE {
                                 self.parse_style(ctx, eval, depth + 3)?;
                             }
@@ -3720,16 +4583,34 @@ impl VffBuilder {
                     }
                     TAG_STYLE_WORKING => {
                         let mut wrap = sval;
-                        while let Some((wt, wval)) =
-                            next_tlv_soft(&mut wrap, &mut self.model, "style working")
-                        {
+                        while let Some((wt, mut wval)) = self.next_tlv(&mut wrap, "style working") {
                             if wt == TAG_STYLE {
-                                // discarded-value: working style XML is loaded from styles/*_1/style.xml
-                                let _ = wval;
+                                while let Some((ft, fval)) =
+                                    self.next_tlv(&mut wval, "style working body")
+                                {
+                                    if ft == TAG_STYLE_NAME {
+                                        if let Some(s) = read_utf8_charged(
+                                            ctx,
+                                            fval.window(),
+                                            &mut self.model,
+                                            "skp working style name",
+                                        ) {
+                                            if !s.is_empty() {
+                                                self.working_style_name = Some(s);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    _ => {}
+                    // Editor dirty flag (`style_changed`), omitted without loss.
+                    0x697C => {}
+                    other => {
+                        if !self.note_unmapped("sty_sec", other) {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -3750,24 +4631,42 @@ impl VffBuilder {
         let mut path = None;
         let mut name = String::new();
         let mut description = String::new();
-        while let Some((tag, val)) = next_tlv_soft(&mut payload, &mut self.model, "style") {
+        while let Some((tag, val)) = self.next_tlv(&mut payload, "style") {
             let bytes = val.window();
             match tag {
-                TAG_ENTITY_BASE => eid = self.parse_entity_base(ctx, val, depth + 1)?.0,
+                TAG_ENTITY_BASE => eid = self.parse_entity_base(ctx, val, depth + 1, None)?.0,
                 TAG_STYLE_GUID => guid = read_guid_16(bytes),
-                TAG_STYLE_PATH => path = read_utf8(bytes).filter(|s| !s.is_empty()),
+                TAG_STYLE_PATH => {
+                    path = read_utf8_charged(ctx, bytes, &mut self.model, "skp style path")
+                        .filter(|s| !s.is_empty());
+                }
                 TAG_STYLE_NAME => {
-                    if let Some(s) = read_utf8(bytes) {
+                    if let Some(s) =
+                        read_utf8_charged(ctx, bytes, &mut self.model, "skp style name")
+                    {
                         name = s;
                     }
                 }
                 TAG_STYLE_DESC => {
-                    if let Some(s) = read_utf8(bytes) {
+                    if let Some(s) =
+                        read_utf8_charged(ctx, bytes, &mut self.model, "skp style desc")
+                    {
                         description = s;
                     }
                 }
                 _ => {}
             }
+        }
+        if ctx
+            .admit_optional(u64_from_index(size_of::<Style>()), 1, "skp style")
+            .is_err()
+        {
+            self.model.push_diagnostic(
+                DiagnosticKind::ResourceSkipped,
+                "style exceeds decode budget",
+                (eid != 0).then_some(eid),
+            );
+            return Ok(());
         }
         if let Some(idx) = StyleIdx::from_usize(self.model.styles.len()) {
             self.model.styles.push(Style {
@@ -3798,19 +4697,23 @@ impl VffBuilder {
             return Ok(());
         }
         let _d = ctx.enter_nested("skp pages")?;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "pages") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "pages") {
             if tag != TAG_PAGE_LIST {
                 continue;
             }
-            while let Some((lt, mut items)) = next_tlv_soft(&mut val, &mut self.model, "page list")
-            {
-                if lt != TAG_PAGE_ITEMS {
-                    continue;
-                }
-                while let Some((pt, pval)) = next_tlv_soft(&mut items, &mut self.model, "pages") {
-                    if pt == TAG_PAGE {
-                        self.parse_page(ctx, pval, depth + 3)?;
+            while let Some((lt, mut items)) = self.next_tlv(&mut val, "page list") {
+                match lt {
+                    TAG_PAGE_ITEMS => {
+                        while let Some((pt, pval)) = self.next_tlv(&mut items, "pages") {
+                            if pt == TAG_PAGE {
+                                self.parse_page(ctx, pval, depth + 3)?;
+                            }
+                        }
                     }
+                    TAG_PAGE_ACTIVE => {
+                        self.pending_active_scene = read_var_le_u64(items.window());
+                    }
+                    _ => {}
                 }
             }
         }
@@ -3840,29 +4743,39 @@ impl VffBuilder {
         let mut style_id = None;
         let mut hidden_layer_ids = Vec::new();
         let mut hidden_entity_ids = Vec::new();
+        let mut active_section_id = None;
         let mut include_in_animation = true;
         let mut transition_time = None;
         let mut delay_time = None;
-        while let Some((tag, mut val)) = next_tlv_soft(&mut payload, &mut self.model, "page") {
+        while let Some((tag, mut val)) = self.next_tlv(&mut payload, "page") {
             let bytes = val.window();
             match tag {
                 TAG_PAGE_BASE => {
-                    while let Some((bt, bval)) =
-                        next_tlv_soft(&mut val, &mut self.model, "page base")
-                    {
+                    while let Some((bt, bval)) = self.next_tlv(&mut val, "page base") {
                         match bt {
                             TAG_ENTITY_BASE => {
-                                let (id, attrs) = self.parse_entity_base(ctx, bval, depth + 2)?;
+                                let (id, attrs) =
+                                    self.parse_entity_base(ctx, bval, depth + 2, None)?;
                                 eid = id;
                                 attr_dicts = attrs;
                             }
                             TAG_PAGE_BASE_NAME => {
-                                if let Some(s) = read_utf8(bval.window()) {
+                                if let Some(s) = read_utf8_charged(
+                                    ctx,
+                                    bval.window(),
+                                    &mut self.model,
+                                    "skp scene name",
+                                ) {
                                     name = s;
                                 }
                             }
                             TAG_PAGE_BASE_DESC => {
-                                if let Some(s) = read_utf8(bval.window()) {
+                                if let Some(s) = read_utf8_charged(
+                                    ctx,
+                                    bval.window(),
+                                    &mut self.model,
+                                    "skp scene desc",
+                                ) {
                                     description = s;
                                 }
                             }
@@ -3872,29 +4785,81 @@ impl VffBuilder {
                 }
                 TAG_PAGE_FLAGS => flags = read_u32_exact(bytes).unwrap_or(0),
                 TAG_PAGE_CAMERA => camera = self.parse_camera_wrapper(ctx, val, depth + 1)?,
-                TAG_PAGE_HIDDEN_LAYERS => hidden_layer_ids = read_len_prefixed_id_list(bytes),
+                TAG_PAGE_HIDDEN_LAYERS => {
+                    hidden_layer_ids = read_len_prefixed_id_list_charged(
+                        ctx,
+                        bytes,
+                        &mut self.model,
+                        "page hidden layers",
+                    );
+                }
                 TAG_PAGE_STYLE => style_id = read_var_le_u64(bytes),
                 TAG_PAGE_RENDERING => {
                     rendering_options = self.parse_rendering_wrapper(ctx, val, depth + 1)?;
                 }
                 TAG_PAGE_SHADOWS => shadows = self.parse_shadows_wrapper(ctx, val, depth + 1)?,
                 TAG_PAGE_AXES => axes = self.parse_axes_wrapper(ctx, val, depth + 1)?,
-                TAG_PAGE_HIDDEN_ENTITIES => hidden_entity_ids = read_len_prefixed_id_list(bytes),
+                TAG_PAGE_HIDDEN_ENTITIES => {
+                    hidden_entity_ids = read_len_prefixed_id_list_charged(
+                        ctx,
+                        bytes,
+                        &mut self.model,
+                        "page hidden entities",
+                    );
+                }
                 TAG_PAGE_ANIMATION => {
                     include_in_animation = bytes.first().is_some_and(|&b| b != 0);
                 }
                 TAG_PAGE_NAME_FALLBACK => {
-                    if let Some(s) = read_utf8(bytes) {
+                    if let Some(s) =
+                        read_utf8_charged(ctx, bytes, &mut self.model, "skp scene fallback name")
+                    {
                         name_fallback = s;
                     }
                 }
+                TAG_PAGE_ACTIVE_SECTIONS => {
+                    active_section_id = read_len_prefixed_id_list_charged(
+                        ctx,
+                        bytes,
+                        &mut self.model,
+                        "page active sections",
+                    )
+                    .into_iter()
+                    .next();
+                }
                 TAG_PAGE_TRANSITION => transition_time = read_f64_array::<1>(bytes).map(|a| a[0]),
                 TAG_PAGE_DELAY => delay_time = read_f64_array::<1>(bytes).map(|a| a[0]),
-                _ => {}
+                0x7158 | 0x715C => {}
+                0x7159 => {
+                    if !bytes.is_empty() && !self.note_unmapped("page", tag) {
+                        break;
+                    }
+                }
+                0x7156 | 0x7157 | 0x715A | 0x715B => {
+                    if !self.note_unmapped("page", tag) {
+                        break;
+                    }
+                }
+                other => {
+                    if !self.note_unmapped("page", other) {
+                        break;
+                    }
+                }
             }
         }
         if name.is_empty() {
             name = name_fallback;
+        }
+        if ctx
+            .admit_optional(u64_from_index(size_of::<Scene>()), 1, "skp scene")
+            .is_err()
+        {
+            self.model.push_diagnostic(
+                DiagnosticKind::ResourceSkipped,
+                "scene exceeds decode budget",
+                (eid != 0).then_some(eid),
+            );
+            return Ok(());
         }
         if let Some(idx) = SceneIdx::from_usize(self.model.scenes.len()) {
             self.model.scenes.push(Scene {
@@ -3910,7 +4875,7 @@ impl VffBuilder {
                 style: None,
                 hidden_layer_ids,
                 hidden_entity_ids,
-                active_section_id: None,
+                active_section_id,
                 include_in_animation,
                 transition_time,
                 delay_time,
@@ -4057,11 +5022,29 @@ impl VffBuilder {
                 .last_edge_id
                 .and_then(|eid| def_edge_maps[di].get(&eid).copied())
                 .or_else(|| bucket.last().copied());
-            let closed = matches!((first, last), (Some(f), Some(l)) if f != l && {
-                let fe = &def.edges[f.index()];
-                let le = &def.edges[l.index()];
-                fe.start == le.end || fe.start == le.start || fe.end == le.end || fe.end == le.start
-            });
+            let closed = if bucket.len() == 1 {
+                let edge = &def.edges[bucket[0].index()];
+                edge.start == edge.end
+            } else if bucket.len() == 2 {
+                let e0 = &def.edges[bucket[0].index()];
+                let e1 = &def.edges[bucket[1].index()];
+                (e0.start == e1.start && e0.end == e1.end)
+                    || (e0.start == e1.end && e0.end == e1.start)
+            } else {
+                matches!((first, last), (Some(f), Some(l)) if f != l && {
+                    let fe = &def.edges[f.index()];
+                    let le = &def.edges[l.index()];
+                    fe.start == le.end || fe.start == le.start || fe.end == le.end || fe.end == le.start
+                }) && {
+                    let mut degree: HashMap<VertexIdx, usize> = HashMap::new();
+                    for &eidx in bucket {
+                        let edge = &def.edges[eidx.index()];
+                        *degree.entry(edge.start).or_insert(0) += 1;
+                        *degree.entry(edge.end).or_insert(0) += 1;
+                    }
+                    !degree.is_empty() && degree.values().all(|&d| d == 2)
+                }
+            };
             let c = &mut def.curves[cidx.index()];
             c.edges = span;
             c.first_edge = first;
@@ -4081,6 +5064,7 @@ impl VffBuilder {
             let layer = self.resolve_layer(pf.layer_id);
             let loop_start = self.model.definitions[pf.def.index()].loops.len();
             let mut loop_count = 0usize;
+            let mut missing_outer = false;
             for (ordinal, raw_loop) in pf.loops.iter().enumerate() {
                 let eu_start = self.model.definitions[pf.def.index()].edge_uses.len();
                 let mut eu_count = 0usize;
@@ -4104,6 +5088,10 @@ impl VffBuilder {
                     eu_count = next;
                 }
                 if eu_count == 0 {
+                    if ordinal == 0 {
+                        missing_outer = true;
+                        break;
+                    }
                     continue;
                 }
                 let eu_span = Span::from_usize(eu_start, eu_count).unwrap_or(Span::EMPTY);
@@ -4117,16 +5105,31 @@ impl VffBuilder {
                 };
                 loop_count = next_loop;
             }
-            if loop_count == 0 {
+            if missing_outer || loop_count == 0 {
                 self.model.push_diagnostic(
                     DiagnosticKind::DanglingReference,
-                    "face has no valid boundary loops",
+                    if missing_outer {
+                        "face outer loop has no valid edges"
+                    } else {
+                        "face has no valid boundary loops"
+                    },
                     (pf.entity_id != 0).then_some(pf.entity_id),
                 );
                 continue;
             }
             let loop_span = Span::from_usize(loop_start, loop_count).unwrap_or(Span::EMPTY);
             let def = &mut self.model.definitions[pf.def.index()];
+            let [front_uv_opt, back_uv_opt] = pf.uv_mappings;
+            let front_uv = front_uv_opt.and_then(|uv| {
+                let idx = UvMappingIdx::from_usize(def.uv_mappings.len())?;
+                def.uv_mappings.push(uv);
+                Some(idx)
+            });
+            let back_uv = back_uv_opt.and_then(|uv| {
+                let idx = UvMappingIdx::from_usize(def.uv_mappings.len())?;
+                def.uv_mappings.push(uv);
+                Some(idx)
+            });
             let Some(fidx) = crate::model::FaceIdx::from_usize(def.faces.len()) else {
                 continue;
             };
@@ -4137,8 +5140,8 @@ impl VffBuilder {
                 loops: loop_span,
                 front_material,
                 back_material,
-                front_uv: None,
-                back_uv: None,
+                front_uv,
+                back_uv,
                 layer,
                 flags: pf.flags,
                 attr_dicts: pf.attr_dicts,
@@ -4202,6 +5205,16 @@ impl VffBuilder {
             let mut resolved = Vec::with_capacity(layer_ids.len());
             for lid in layer_ids {
                 if let Some(lidx) = self.resolve_layer(Some(lid)) {
+                    if let Some(existing) = self.model.layers[lidx.index()].folder {
+                        if existing != fidx {
+                            self.model.push_diagnostic(
+                                DiagnosticKind::MalformedRecord,
+                                format!("layer {lid} assigned to multiple folders; keeping first"),
+                                Some(self.model.layer_folders[fidx.index()].entity_id),
+                            );
+                        }
+                        continue;
+                    }
                     resolved.push(lidx);
                     self.model.layers[lidx.index()].folder = Some(fidx);
                 } else {
@@ -4215,6 +5228,12 @@ impl VffBuilder {
             self.model.layer_folders[fidx.index()].layers = resolved;
         }
         self.model.active_layer = self.resolve_layer(self.pending_active_layer);
+        self.model.active_scene =
+            self.pending_active_scene
+                .and_then(|id| match self.model.entity(id) {
+                    Some(EntityRef::Scene(idx)) => Some(idx),
+                    _ => None,
+                });
         self.model.selected_style =
             self.pending_selected_style
                 .and_then(|id| match self.model.entity(id) {
@@ -4351,119 +5370,165 @@ fn read_archive_xml(
     snapshot: &ArchiveSnapshot<'_>,
     name: &str,
     model: &mut SkpModel,
-) -> Result<Option<String>, CodecError> {
-    let Some(entry) = snapshot.entry(name) else {
-        return Ok(None);
+) -> Option<String> {
+    let bytes = match open_optional_member(ctx, snapshot, name, MAX_XML_BYTES, false, true) {
+        Ok(bytes) => bytes,
+        Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
+            model.push_diagnostic(DiagnosticKind::XmlError, reason, None);
+            return None;
+        }
     };
-    if entry.encrypted
-        || entry.uncompressed_size > MAX_XML_BYTES
-        || entry.uncompressed_size > ctx.per_expand_allowance()
-        || !matches!(
-            entry.compression,
-            ZipCompression::Stored | ZipCompression::Deflate
-        )
+    let Ok(text) = std::str::from_utf8(bytes.as_slice()) else {
+        model.push_diagnostic(
+            DiagnosticKind::XmlError,
+            format!("`{name}` is not valid UTF-8"),
+            None,
+        );
+        return None;
+    };
+    if ctx
+        .admit_optional(u64_from_index(text.len()), 0, "skp xml text")
+        .is_err()
     {
         model.push_diagnostic(
             DiagnosticKind::XmlError,
-            format!("`{name}` exceeds XML admission bounds"),
+            format!("`{name}` exceeds remaining retained-byte allowance"),
             None,
         );
-        return Ok(None);
+        return None;
     }
-    let view = match snapshot.open(ctx, name) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            model.push_diagnostic(
-                DiagnosticKind::XmlError,
-                format!("`{name}` could not be expanded: {error}"),
-                None,
-            );
-            return Ok(None);
-        }
-    };
-    match std::str::from_utf8(view.window()) {
-        Ok(text) => Ok(Some(text.to_owned())),
-        Err(_) => {
-            model.push_diagnostic(
-                DiagnosticKind::XmlError,
-                format!("`{name}` is not valid UTF-8"),
-                None,
-            );
-            Ok(None)
-        }
-    }
+    Some(text.to_owned())
+}
+
+enum CachedTexture {
+    Loaded(Option<String>),
+    OverBudget,
+    Failed,
+}
+
+enum LoadedTexture {
+    Bytes(Vec<u8>, Option<String>),
+    Reused(Option<String>),
+    Missing,
 }
 
 fn read_texture_bytes(
     ctx: &DecodeContext<'_>,
     snapshot: &ArchiveSnapshot<'_>,
     member_path: &str,
+    texture_count: &mut usize,
+    tex_cache: &mut HashMap<String, CachedTexture>,
     model: &mut SkpModel,
-) -> Result<Option<TexturePayload>, CodecError> {
-    let Some(entry) = snapshot.entry(member_path) else {
-        model.push_diagnostic(
-            DiagnosticKind::TextureError,
-            format!("texture member `{member_path}` is missing from archive"),
-            None,
-        );
-        return Ok(None);
-    };
-    if entry.encrypted
-        || entry.uncompressed_size == 0
-        || entry.uncompressed_size > MAX_TEXTURE_BYTES
-        || entry.uncompressed_size > ctx.per_expand_allowance()
-        || entry.uncompressed_size > ctx.retained_bytes_available()
-        || !matches!(
-            entry.compression,
-            ZipCompression::Stored | ZipCompression::Deflate
-        )
-    {
-        model.push_diagnostic(
-            DiagnosticKind::TextureError,
-            format!("`{member_path}` exceeds texture admission bounds"),
-            None,
-        );
-        return Ok(None);
+) -> LoadedTexture {
+    if let Some(cached) = tex_cache.get(member_path) {
+        return match cached {
+            CachedTexture::Loaded(mime) => LoadedTexture::Reused(mime.clone()),
+            CachedTexture::OverBudget | CachedTexture::Failed => LoadedTexture::Missing,
+        };
     }
-    let view = match snapshot.open(ctx, member_path) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
+    if *texture_count >= MAX_TEXTURE_MEMBERS {
+        if *texture_count == MAX_TEXTURE_MEMBERS {
             model.push_diagnostic(
                 DiagnosticKind::TextureError,
-                format!("`{member_path}` could not be expanded: {error}"),
+                format!("texture member cap of {MAX_TEXTURE_MEMBERS} reached"),
                 None,
             );
-            return Ok(None);
+            *texture_count = MAX_TEXTURE_MEMBERS + 1;
         }
-    };
-    let bytes = view.window();
-    ctx.retain_bytes(u64_from_index(bytes.len()), "skp material texture")?;
-    let mime = guess_image_mime(member_path, bytes).map(str::to_owned);
-    Ok(Some((bytes.to_vec(), mime)))
+        return LoadedTexture::Missing;
+    }
+    if MemberPath::of(member_path) != MemberPath::File {
+        model.push_diagnostic(
+            DiagnosticKind::TextureError,
+            format!("texture member path `{member_path}` is invalid"),
+            None,
+        );
+        tex_cache.insert(member_path.to_owned(), CachedTexture::Failed);
+        return LoadedTexture::Missing;
+    }
+    if let Some(next) = texture_count.checked_add(1) {
+        *texture_count = next;
+    }
+    let payload =
+        match open_optional_member(ctx, snapshot, member_path, MAX_TEXTURE_BYTES, true, true) {
+            Ok(bytes) => bytes,
+            Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
+                model.push_diagnostic(DiagnosticKind::TextureError, reason, None);
+                tex_cache.insert(member_path.to_owned(), CachedTexture::Failed);
+                return LoadedTexture::Missing;
+            }
+        };
+    let bytes = payload.as_slice();
+    if ctx
+        .admit_optional(u64_from_index(bytes.len()), 0, "skp material texture")
+        .is_err()
+    {
+        model.over_budget_textures.push(member_path.to_owned());
+        tex_cache.insert(member_path.to_owned(), CachedTexture::OverBudget);
+        return LoadedTexture::Missing;
+    }
+    model.charged_texture_members.insert(member_path.to_owned());
+    let mime = sniff_image_mime(bytes)
+        .or_else(|| image_media_type(member_path))
+        .map(str::to_owned);
+    tex_cache.insert(member_path.to_owned(), CachedTexture::Loaded(mime.clone()));
+    LoadedTexture::Bytes(bytes.to_vec(), mime)
 }
 
-fn guess_image_mime(path: &str, bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&PNG_SIGNATURE) {
-        return Some("image/png");
-    }
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return Some("image/jpeg");
-    }
-    if bytes.starts_with(b"BM") {
-        return Some("image/bmp");
-    }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return Some("image/webp");
-    }
-    let ext = std::path::Path::new(path).extension();
-    if ext.is_some_and(|e| e.eq_ignore_ascii_case("png")) {
-        Some("image/png")
-    } else if ext.is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")) {
-        Some("image/jpeg")
+struct TextureSpec<'a> {
+    folder: &'a str,
+    rel_path: Option<&'a str>,
+    filename: Option<&'a str>,
+    width_inches: Option<f64>,
+    height_inches: Option<f64>,
+}
+
+fn load_material_texture(
+    ctx: &DecodeContext<'_>,
+    snapshot: &ArchiveSnapshot<'_>,
+    spec: &TextureSpec<'_>,
+    texture_count: &mut usize,
+    tex_cache: &mut HashMap<String, CachedTexture>,
+    model: &mut SkpModel,
+) -> Texture {
+    let member_path = spec
+        .rel_path
+        .map(|rel| rel.strip_prefix("./").unwrap_or(rel))
+        .or(spec.filename)
+        .map(|file| {
+            if file.starts_with("materials/") {
+                file.to_owned()
+            } else {
+                format!("materials/{}/{file}", spec.folder)
+            }
+        });
+    let (image_bytes, mime) = if let Some(ref mp) = member_path {
+        match read_texture_bytes(ctx, snapshot, mp, texture_count, tex_cache, model) {
+            LoadedTexture::Bytes(bytes, mime) => (Some(bytes), mime),
+            LoadedTexture::Reused(mime) => (None, mime),
+            LoadedTexture::Missing => (None, None),
+        }
     } else {
-        None
+        (None, None)
+    };
+    let filename = spec.filename.and_then(|s| {
+        if ctx
+            .admit_optional(u64_from_index(s.len()), 0, "skp texture filename")
+            .is_ok()
+        {
+            Some(s.to_owned())
+        } else {
+            None
+        }
+    });
+    Texture {
+        filename,
+        member_path,
+        width_inches: spec.width_inches,
+        height_inches: spec.height_inches,
+        color_mode: None,
+        mime,
+        image_bytes,
     }
 }
 
@@ -4472,8 +5537,10 @@ fn parse_material_xml_doc(
     snapshot: &ArchiveSnapshot<'_>,
     folder: &str,
     xml: &str,
+    texture_count: &mut usize,
+    tex_cache: &mut HashMap<String, CachedTexture>,
     model: &mut SkpModel,
-) -> Result<Option<ParsedMaterialXml>, CodecError> {
+) -> Option<ParsedMaterialXml> {
     let doc = match roxmltree::Document::parse(xml) {
         Ok(doc) => doc,
         Err(error) => {
@@ -4482,16 +5549,15 @@ fn parse_material_xml_doc(
                 format!("material XML parse failed: {error}"),
                 None,
             );
-            return Ok(None);
+            return None;
         }
     };
-    let Some(mat_el) = doc
+    let mat_el = doc
         .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "material")
-    else {
-        return Ok(None);
-    };
-    let display_name = mat_el.attribute("name").map(str::to_owned);
+        .find(|node| node.is_element() && node.tag_name().name() == "material")?;
+    let display_name = mat_el
+        .attribute("name")
+        .and_then(|s| read_utf8_charged(ctx, s.as_bytes(), model, "skp material display name"));
     let red = mat_el
         .attribute("colorRed")
         .and_then(|v| v.parse::<u8>().ok());
@@ -4501,18 +5567,13 @@ fn parse_material_xml_doc(
     let blue = mat_el
         .attribute("colorBlue")
         .and_then(|v| v.parse::<u8>().ok());
-    let alpha = mat_el
+    let raw_trans = mat_el
         .attribute("trans")
         .and_then(|v| v.parse::<f64>().ok());
     let use_alpha = mat_el.attribute("useTrans").is_some_and(|v| v == "1");
-    let alpha_byte = if use_alpha {
-        alpha
-            .map(|t| (t.clamp(0.0, 1.0) * 255.0).round())
-            .and_then(|v| format!("{v:.0}").parse::<u8>().ok())
-            .unwrap_or(255)
-    } else {
-        255
-    };
+    let opacity = crate::model::opacity_from_transparency(use_alpha, raw_trans);
+    let alpha = Some(opacity);
+    let alpha_byte = cadmpeg_core::convert::unit_f64_to_u8(opacity);
     let color = match (red, green, blue) {
         (Some(r), Some(g), Some(b)) => Some(Rgba {
             r,
@@ -4526,7 +5587,7 @@ fn parse_material_xml_doc(
     let colorize_type = mat_el
         .attribute("colorizeType")
         .and_then(|v| v.parse::<u32>().ok());
-    let colorized = colorize_type.is_some_and(|c| c != 0);
+    let colorized = material_type == Some(2);
 
     let mut texture: Option<Texture> = None;
     let mut avg_color: Option<Rgba> = None;
@@ -4538,7 +5599,7 @@ fn parse_material_xml_doc(
             .attribute("avgColor")
             .and_then(|v| v.parse::<u32>().ok())
             .map(unpack_abgr_u32);
-        let filename = tex_el.attribute("textureFilename").map(str::to_owned);
+        let filename = tex_el.attribute("textureFilename");
         let width_inches = tex_el
             .attribute("xScale")
             .and_then(|v| v.parse::<f64>().ok());
@@ -4549,33 +5610,20 @@ fn parse_material_xml_doc(
             .descendants()
             .find(|n| n.is_element() && n.tag_name().name() == "image")
             .and_then(|n| n.attribute("path").or_else(|| n.attribute("file_name")));
-        let member_path = img_rel
-            .map(|rel| rel.trim_start_matches("./"))
-            .or(filename.as_deref())
-            .map(|file| {
-                if file.starts_with("materials/") {
-                    file.to_owned()
-                } else {
-                    format!("materials/{folder}/{file}")
-                }
-            });
-        let (image_bytes, mime) = if let Some(ref mp) = member_path {
-            match read_texture_bytes(ctx, snapshot, mp, model)? {
-                Some((bytes, mime)) => (Some(bytes), mime),
-                None => (None, None),
-            }
-        } else {
-            (None, None)
-        };
-        texture = Some(Texture {
-            filename,
-            member_path,
-            width_inches,
-            height_inches,
-            color_mode: None,
-            mime,
-            image_bytes,
-        });
+        texture = Some(load_material_texture(
+            ctx,
+            snapshot,
+            &TextureSpec {
+                folder,
+                rel_path: img_rel,
+                filename,
+                width_inches,
+                height_inches,
+            },
+            texture_count,
+            tex_cache,
+            model,
+        ));
     }
 
     let pbr = if let Some(el) = mat_el
@@ -4590,50 +5638,35 @@ fn parse_material_xml_doc(
         };
         let pbr_x_scale = el.attribute("xScale").and_then(|v| v.parse::<f64>().ok());
         let pbr_y_scale = el.attribute("yScale").and_then(|v| v.parse::<f64>().ok());
-        let mut read_pbr_tex = |tag_name: &str| -> Result<Option<Texture>, CodecError> {
-            let Some(tex_el) = el
+        let mut read_pbr_tex = |tag_name: &str| -> Option<Texture> {
+            let tex_el = el
                 .children()
-                .find(|n| n.is_element() && n.tag_name().name() == tag_name)
-            else {
-                return Ok(None);
-            };
+                .find(|n| n.is_element() && n.tag_name().name() == tag_name)?;
             let filename = tex_el
                 .attribute("file_name")
-                .or_else(|| tex_el.attribute("path"))
-                .map(str::to_owned);
+                .or_else(|| tex_el.attribute("path"));
             let rel = tex_el
                 .attribute("path")
-                .or_else(|| tex_el.attribute("file_name"))
-                .map(|r| r.trim_start_matches("./"));
-            let member_path = rel.map(|file| {
-                if file.starts_with("materials/") {
-                    file.to_owned()
-                } else {
-                    format!("materials/{folder}/{file}")
-                }
-            });
-            let (image_bytes, mime) = if let Some(ref mp) = member_path {
-                match read_texture_bytes(ctx, snapshot, mp, model)? {
-                    Some((bytes, mime)) => (Some(bytes), mime),
-                    None => (None, None),
-                }
-            } else {
-                (None, None)
-            };
-            Ok(Some(Texture {
-                filename,
-                member_path,
-                width_inches: pbr_x_scale,
-                height_inches: pbr_y_scale,
-                color_mode: None,
-                mime,
-                image_bytes,
-            }))
+                .or_else(|| tex_el.attribute("file_name"));
+            Some(load_material_texture(
+                ctx,
+                snapshot,
+                &TextureSpec {
+                    folder,
+                    rel_path: rel,
+                    filename,
+                    width_inches: pbr_x_scale,
+                    height_inches: pbr_y_scale,
+                },
+                texture_count,
+                tex_cache,
+                model,
+            ))
         };
-        let metallic_texture = read_pbr_tex("metallic_texture")?;
-        let roughness_texture = read_pbr_tex("roughness_texture")?;
-        let normal_texture = read_pbr_tex("normal_texture")?;
-        let ao_texture = read_pbr_tex("occlusion_texture")?;
+        let metallic_texture = read_pbr_tex("metallic_texture");
+        let roughness_texture = read_pbr_tex("roughness_texture");
+        let normal_texture = read_pbr_tex("normal_texture");
+        let ao_texture = read_pbr_tex("occlusion_texture");
         Some(PbrProperties {
             metallic_enabled: child_text("enable_metalness").map(|v| v == "1"),
             metallic_factor: child_text("metallicFactor").and_then(|v| v.parse().ok()),
@@ -4653,6 +5686,8 @@ fn parse_material_xml_doc(
         None
     };
 
+    let xml_budget = WorkBudget::new(MAX_XML_NODES);
+    let mut xml_capped = false;
     let mut attr_dicts: Vec<(String, Vec<(String, AttrValue)>)> = Vec::new();
     if let Some(dicts_el) = mat_el
         .children()
@@ -4662,25 +5697,81 @@ fn parse_material_xml_doc(
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "AttributeDictionary")
         {
+            if !xml_budget.charge() {
+                xml_capped = true;
+                break;
+            }
             let Some(dname) = dict_el.attribute("name") else {
                 continue;
+            };
+            let Some(dname_owned) =
+                read_utf8_charged(ctx, dname.as_bytes(), model, "skp xml attr dict name")
+            else {
+                break;
             };
             let mut entries = Vec::new();
             for attr_el in dict_el
                 .children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "Attribute")
             {
+                if !xml_budget.charge() {
+                    xml_capped = true;
+                    break;
+                }
                 let Some(key) = attr_el.attribute("key") else {
                     continue;
                 };
-                let value = parse_xml_attr_value(attr_el, model);
-                entries.push((key.to_owned(), value));
+                let Some(key_owned) =
+                    read_utf8_charged(ctx, key.as_bytes(), model, "skp xml attr key")
+                else {
+                    break;
+                };
+                let value =
+                    parse_xml_attr_value(ctx, attr_el, 0, &xml_budget, &mut xml_capped, model);
+                if ctx
+                    .admit_optional(
+                        u64_from_index(size_of::<AttrEntry>()),
+                        1,
+                        "skp xml attr entry",
+                    )
+                    .is_err()
+                {
+                    model.push_diagnostic(
+                        DiagnosticKind::ResourceSkipped,
+                        "XML attribute entry exceeds decode budget",
+                        None,
+                    );
+                    break;
+                }
+                entries.push((key_owned, value));
             }
-            attr_dicts.push((dname.to_owned(), entries));
+            if ctx
+                .admit_optional(
+                    u64_from_index(size_of::<AttrDict>()),
+                    1,
+                    "skp xml attr dict",
+                )
+                .is_err()
+            {
+                model.push_diagnostic(
+                    DiagnosticKind::ResourceSkipped,
+                    "XML attribute dictionary exceeds decode budget",
+                    None,
+                );
+                break;
+            }
+            attr_dicts.push((dname_owned, entries));
         }
     }
+    if xml_capped {
+        model.push_diagnostic(
+            DiagnosticKind::ScanCapped,
+            format!("material XML `{folder}` exceeded node cap of {MAX_XML_NODES}"),
+            None,
+        );
+    }
 
-    Ok(Some(ParsedMaterialXml {
+    Some(ParsedMaterialXml {
         display_name,
         color,
         avg_color,
@@ -4692,10 +5783,37 @@ fn parse_material_xml_doc(
         texture,
         pbr,
         attr_dicts,
-    }))
+    })
 }
 
-fn parse_xml_attr_value(el: roxmltree::Node<'_, '_>, model: &mut SkpModel) -> AttrValue {
+fn parse_xml_attr_value(
+    ctx: &DecodeContext<'_>,
+    el: roxmltree::Node<'_, '_>,
+    arr_depth: usize,
+    xml_budget: &WorkBudget,
+    xml_capped: &mut bool,
+    model: &mut SkpModel,
+) -> AttrValue {
+    if arr_depth > MAX_ATTR_ARRAY_DEPTH || ctx.nesting_headroom() == 0 {
+        model.push_diagnostic(
+            DiagnosticKind::NestingExceeded,
+            "XML attribute value nesting limit exceeded",
+            None,
+        );
+        return AttrValue::Nil;
+    }
+    if !xml_budget.charge() {
+        *xml_capped = true;
+        return AttrValue::Nil;
+    }
+    let Ok(_guard) = ctx.enter_nested("skp xml attr value") else {
+        model.push_diagnostic(
+            DiagnosticKind::NestingExceeded,
+            "XML attribute value recursion depth exceeded",
+            None,
+        );
+        return AttrValue::Nil;
+    };
     let type_code = el.attribute("type").unwrap_or("");
     let raw = el.text().unwrap_or("");
     match type_code {
@@ -4712,13 +5830,36 @@ fn parse_xml_attr_value(el: roxmltree::Node<'_, '_>, model: &mut SkpModel) -> At
             .trim()
             .parse::<u32>()
             .map_or(AttrValue::Nil, AttrValue::Time),
-        "10" => AttrValue::String(raw.to_owned()),
+        "10" => read_utf8_charged(ctx, raw.as_bytes(), model, "skp xml attr string")
+            .map_or(AttrValue::Nil, AttrValue::String),
         "11" => {
-            let items: Vec<AttrValue> = el
+            let mut items = Vec::new();
+            for v in el
                 .children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "value")
-                .map(|v| parse_xml_attr_value(v, model))
-                .collect();
+            {
+                let item =
+                    parse_xml_attr_value(ctx, v, arr_depth + 1, xml_budget, xml_capped, model);
+                if ctx
+                    .admit_optional(
+                        u64_from_index(size_of::<AttrValue>()),
+                        1,
+                        "skp xml attr array item",
+                    )
+                    .is_err()
+                {
+                    model.push_diagnostic(
+                        DiagnosticKind::ResourceSkipped,
+                        "XML attribute array item exceeds decode budget",
+                        None,
+                    );
+                    break;
+                }
+                items.push(item);
+                if *xml_capped {
+                    break;
+                }
+            }
             AttrValue::Array(model.push_attr_array(items))
         }
         _ => AttrValue::Nil,
@@ -4739,11 +5880,70 @@ struct ParsedMaterialXml {
     attr_dicts: Vec<(String, Vec<(String, AttrValue)>)>,
 }
 
+fn merge_material_xml_attrs(
+    ctx: &DecodeContext<'_>,
+    model: &mut SkpModel,
+    idx: usize,
+    xml_dicts: Vec<ParsedAttrDict>,
+) {
+    if xml_dicts.is_empty() {
+        return;
+    }
+    let existing_span = model.materials[idx].attr_dicts;
+    if existing_span.is_empty() {
+        model.materials[idx].attr_dicts = model.push_attr_dicts(xml_dicts);
+        return;
+    }
+    let existing: Vec<AttrDict> = existing_span.slice(&model.attr_dicts).to_vec();
+    let existing_names: BTreeSet<String> = existing.iter().map(|d| d.name.clone()).collect();
+    let new_dicts: Vec<ParsedAttrDict> = xml_dicts
+        .into_iter()
+        .filter(|(name, _)| !existing_names.contains(name))
+        .collect();
+    if new_dicts.is_empty() {
+        return;
+    }
+    let added_span = model.push_attr_dicts(new_dicts);
+    if added_span.is_empty() {
+        return;
+    }
+    let combined_len = existing.len().checked_add(index_from_u32(added_span.len));
+    let Some(combined_len) = combined_len else {
+        return;
+    };
+    let Some(cost) =
+        u64_from_index(combined_len).checked_mul(u64_from_index(size_of::<AttrDict>()))
+    else {
+        return;
+    };
+    if ctx
+        .admit_optional(cost, 0, "skp merged material attr dicts")
+        .is_err()
+    {
+        model.push_diagnostic(
+            DiagnosticKind::ResourceSkipped,
+            "merged material XML attribute dictionaries exceed decode budget",
+            Some(model.materials[idx].entity_id),
+        );
+        return;
+    }
+    let added_headers: Vec<AttrDict> = added_span.slice(&model.attr_dicts).to_vec();
+    let start = model.attr_dicts.len();
+    let Some(span) = Span::from_usize(start, combined_len) else {
+        return;
+    };
+    model.attr_dicts.extend(existing);
+    model.attr_dicts.extend(added_headers);
+    model.materials[idx].attr_dicts = span;
+}
+
 fn load_material_xmls(
     ctx: &DecodeContext<'_>,
     snapshot: &ArchiveSnapshot<'_>,
     model: &mut SkpModel,
-) -> Result<(), CodecError> {
+    xml_count: &mut usize,
+    texture_count: &mut usize,
+) {
     let mut by_folder: HashMap<String, usize> = HashMap::new();
     let mut by_display: HashMap<String, usize> = HashMap::new();
     for (idx, mat) in model.materials.iter().enumerate() {
@@ -4754,12 +5954,22 @@ fn load_material_xmls(
             by_display.entry(dn.clone()).or_insert(idx);
         }
     }
-    let members: Vec<String> = snapshot
-        .entries()
-        .iter()
-        .filter(|e| e.name.starts_with("materials/") && e.name.ends_with("/material.xml"))
-        .map(|e| e.name.clone())
-        .collect();
+    let mut members: Vec<String> = Vec::new();
+    for entry in snapshot.entries() {
+        if entry.name.starts_with("materials/") && entry.name.ends_with("/material.xml") {
+            if *xml_count >= MAX_XML_MEMBERS {
+                model.push_diagnostic(
+                    DiagnosticKind::ScanCapped,
+                    format!("XML member cap of {MAX_XML_MEMBERS} reached"),
+                    None,
+                );
+                break;
+            }
+            *xml_count += 1;
+            members.push(entry.name.clone());
+        }
+    }
+    let mut tex_cache: HashMap<String, CachedTexture> = HashMap::new();
     for member in members {
         let Some(rest) = member.strip_prefix("materials/") else {
             continue;
@@ -4767,10 +5977,18 @@ fn load_material_xmls(
         let Some(folder) = rest.strip_suffix("/material.xml") else {
             continue;
         };
-        let Some(xml) = read_archive_xml(ctx, snapshot, &member, model)? else {
+        let Some(xml) = read_archive_xml(ctx, snapshot, &member, model) else {
             continue;
         };
-        let Some(parsed) = parse_material_xml_doc(ctx, snapshot, folder, &xml, model)? else {
+        let Some(parsed) = parse_material_xml_doc(
+            ctx,
+            snapshot,
+            folder,
+            &xml,
+            texture_count,
+            &mut tex_cache,
+            model,
+        ) else {
             continue;
         };
         let target_idx = by_folder.get(folder).copied().or_else(|| {
@@ -4780,11 +5998,7 @@ fn load_material_xmls(
                 .and_then(|dn| by_folder.get(dn).or_else(|| by_display.get(dn)).copied())
         });
         if let Some(idx) = target_idx {
-            let xml_attr_span = if parsed.attr_dicts.is_empty() {
-                Span::EMPTY
-            } else {
-                model.push_attr_dicts(parsed.attr_dicts)
-            };
+            let xml_attr_dicts = parsed.attr_dicts;
             let mat = &mut model.materials[idx];
             if let Some(ref dn) = parsed.display_name {
                 by_display.entry(dn.clone()).or_insert(idx);
@@ -4801,9 +6015,7 @@ fn load_material_xmls(
             mat.pbr = parsed.pbr;
             mat.member_dir = Some(format!("materials/{folder}"));
             mat.xml = Some(xml);
-            if mat.attr_dicts.is_empty() && !xml_attr_span.is_empty() {
-                mat.attr_dicts = xml_attr_span;
-            }
+            merge_material_xml_attrs(ctx, model, idx, xml_attr_dicts);
         }
     }
     for layer in &mut model.layers {
@@ -4813,14 +6025,15 @@ fn load_material_xmls(
             }
         }
     }
-    Ok(())
 }
 
 fn load_style_xmls(
     ctx: &DecodeContext<'_>,
     snapshot: &ArchiveSnapshot<'_>,
     model: &mut SkpModel,
-) -> Result<(), CodecError> {
+    working_style_name: Option<&str>,
+    xml_count: &mut usize,
+) {
     let mut by_style_name: HashMap<String, Vec<usize>> = HashMap::new();
     for (idx, style) in model.styles.iter().enumerate() {
         by_style_name
@@ -4828,14 +6041,23 @@ fn load_style_xmls(
             .or_default()
             .push(idx);
     }
-    let members: Vec<String> = snapshot
-        .entries()
-        .iter()
-        .filter(|e| e.name.starts_with("styles/") && e.name.ends_with("/style.xml"))
-        .map(|e| e.name.clone())
-        .collect();
+    let mut members: Vec<String> = Vec::new();
+    for entry in snapshot.entries() {
+        if entry.name.starts_with("styles/") && entry.name.ends_with("/style.xml") {
+            if *xml_count >= MAX_XML_MEMBERS {
+                model.push_diagnostic(
+                    DiagnosticKind::ScanCapped,
+                    format!("XML member cap of {MAX_XML_MEMBERS} reached"),
+                    None,
+                );
+                break;
+            }
+            *xml_count += 1;
+            members.push(entry.name.clone());
+        }
+    }
     for member in members {
-        let Some(xml) = read_archive_xml(ctx, snapshot, &member, model)? else {
+        let Some(xml) = read_archive_xml(ctx, snapshot, &member, model) else {
             continue;
         };
         let Ok(doc) = roxmltree::Document::parse(&xml) else {
@@ -4853,22 +6075,55 @@ fn load_style_xmls(
             continue;
         };
         let name = sty_el.attribute("name").unwrap_or("");
+        let xml_budget = WorkBudget::new(MAX_XML_NODES);
         let mut props = BTreeMap::new();
         for item in sty_el
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "item")
         {
+            if !xml_budget.charge() {
+                model.push_diagnostic(
+                    DiagnosticKind::ScanCapped,
+                    format!("style XML `{member}` exceeded node cap of {MAX_XML_NODES}"),
+                    None,
+                );
+                break;
+            }
             if let Some(id) = item.attribute("id") {
                 if let Some(val) = item
                     .children()
                     .find(|n| n.is_element() && n.tag_name().name() == "variant")
                     .and_then(|n| n.text())
                 {
-                    props.insert(id.to_owned(), val.trim().to_owned());
+                    let trimmed = val.trim();
+                    let Some(cost) = u64_from_index(size_of::<(String, String)>())
+                        .checked_add(u64_from_index(id.len()))
+                        .and_then(|c| c.checked_add(u64_from_index(trimmed.len())))
+                    else {
+                        model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            format!("style XML `{member}` property size overflowed"),
+                            None,
+                        );
+                        break;
+                    };
+                    if ctx.admit_optional(cost, 1, "skp style property").is_err() {
+                        model.push_diagnostic(
+                            DiagnosticKind::ResourceSkipped,
+                            format!("style XML `{member}` property exceeds decode budget"),
+                            None,
+                        );
+                        break;
+                    }
+                    props.insert(id.to_owned(), trimmed.to_owned());
                 }
             }
         }
-        if member.ends_with("_1/style.xml") && model.working_style_xml.is_none() {
+        let is_working = match working_style_name {
+            Some(wn) if !wn.is_empty() => member == format!("styles/{wn}/style.xml"),
+            _ => member.ends_with("_1/style.xml"),
+        };
+        if is_working && model.working_style_xml.is_none() {
             model.working_style_xml = Some(xml);
             continue;
         }
@@ -4884,10 +6139,10 @@ fn load_style_xmls(
             target.properties = props;
         }
     }
-    Ok(())
 }
 
-fn summarize_diagnostics(model: &SkpModel, losses: &mut Vec<LossNote>) {
+fn summarize_diagnostics(state: &VffBuilder, losses: &mut Vec<LossNote>) {
+    let model = &state.model;
     let mut counts: BTreeMap<DiagnosticKind, u64> = BTreeMap::new();
     for diag in &model.diagnostics {
         *counts.entry(diag.kind).or_insert(0) += 1;
@@ -4896,7 +6151,6 @@ fn summarize_diagnostics(model: &SkpModel, losses: &mut Vec<LossNote>) {
         let code = match kind {
             DiagnosticKind::TruncatedRecord
             | DiagnosticKind::MalformedRecord
-            | DiagnosticKind::UnknownTag
             | DiagnosticKind::DuplicateEntityId
             | DiagnosticKind::ResourceSkipped => SkpLossCode::RecordMalformed,
             DiagnosticKind::DanglingReference => SkpLossCode::DanglingReference,
@@ -4907,6 +6161,34 @@ fn summarize_diagnostics(model: &SkpModel, losses: &mut Vec<LossNote>) {
             DiagnosticKind::ScanCapped => SkpLossCode::ModelScanCapped,
         };
         losses.push(code.note(format!("{count} VFF diagnostic(s) of kind {kind:?}")));
+    }
+    if model.dropped_diagnostics > 0 {
+        losses.push(SkpLossCode::ModelScanCapped.note(format!(
+            "{} additional VFF diagnostic(s) dropped past cap",
+            model.dropped_diagnostics
+        )));
+    }
+    if state.polyline3d_skipped > 0 {
+        losses.push(
+            SkpLossCode::PolylineSkipped
+                .note(format!(
+                    "{} VFF Polyline3d record(s) skipped",
+                    state.polyline3d_skipped
+                ))
+                .with_count(state.polyline3d_skipped),
+        );
+    }
+    for ((scope, tag), count) in &state.unmapped_tags {
+        losses.push(SkpLossCode::RecordUnsupported.note(format!(
+            "{scope} tag 0x{tag:04x}: {count} record(s) skipped"
+        )));
+    }
+    if state.unmapped_ro_count > 0 {
+        losses.push(SkpLossCode::RecordUnsupported.note(format!(
+            "rendering-option: {} record(s) across {} tag(s) skipped",
+            state.unmapped_ro_count,
+            state.unmapped_ro_tags.len()
+        )));
     }
 }
 
@@ -5473,15 +6755,16 @@ mod vff_reader_tests {
             model.materials[0].pbr.as_ref().unwrap().metallic_factor,
             Some(0.25)
         );
-        assert!(model.materials[0]
+        let diffuse_tex = model.materials[0].texture.as_ref().unwrap();
+        let rough_tex = model.materials[0]
             .pbr
             .as_ref()
             .unwrap()
             .roughness_texture
             .as_ref()
-            .unwrap()
-            .image_bytes
-            .is_some());
+            .unwrap();
+        assert_eq!(rough_tex.member_path, diffuse_tex.member_path);
+        assert!(rough_tex.image_bytes.is_none());
         assert_eq!(model.dicts(model.materials[0].attr_dicts).len(), 1);
         assert_eq!(model.layers.len(), 1);
         assert!(model.layers[0].line_style.is_some());
@@ -5718,5 +7001,310 @@ mod vff_reader_tests {
         assert!(tex_losses
             .iter()
             .any(|n| crate::loss::SkpLossCode::TextureUnreadable.matches(n)));
+    }
+
+    #[test]
+    fn skips_face_without_outer_loop_and_fixes_closed_curves_and_merging() {
+        let verts = tlv_many(&[
+            (
+                0x09C4,
+                tlv_many(&[
+                    (0x05DC, tlv(0x05DE, &var_id(1))),
+                    (0x09C5, f64s(&[0.0, 0.0, 0.0])),
+                ]),
+            ),
+            (
+                0x09C4,
+                tlv_many(&[
+                    (0x05DC, tlv(0x05DE, &var_id(2))),
+                    (0x09C5, f64s(&[1.0, 0.0, 0.0])),
+                ]),
+            ),
+            (
+                0x09C4,
+                tlv_many(&[
+                    (0x05DC, tlv(0x05DE, &var_id(3))),
+                    (0x09C5, f64s(&[0.0, 1.0, 0.0])),
+                ]),
+            ),
+        ]);
+        let edges = tlv_many(&[
+            (
+                0x0BB8,
+                tlv_many(&[
+                    (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(4)))),
+                    (0x0BB9, var_id(1)),
+                    (0x0BBA, var_id(2)),
+                    (0x0BBB, var_id(30)),
+                ]),
+            ),
+            (
+                0x0BB8,
+                tlv_many(&[
+                    (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(5)))),
+                    (0x0BB9, var_id(2)),
+                    (0x0BBA, var_id(3)),
+                    (0x0BBB, var_id(30)),
+                ]),
+            ),
+            (
+                0x0BB8,
+                tlv_many(&[
+                    (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(6)))),
+                    (0x0BB9, var_id(1)),
+                    (0x0BBA, var_id(2)),
+                    (0x0BBB, var_id(31)),
+                ]),
+            ),
+            (
+                0x0BB8,
+                tlv_many(&[
+                    (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(7)))),
+                    (0x0BB9, var_id(2)),
+                    (0x0BBA, var_id(3)),
+                    (0x0BBB, var_id(31)),
+                ]),
+            ),
+            (
+                0x0BB8,
+                tlv_many(&[
+                    (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(8)))),
+                    (0x0BB9, var_id(3)),
+                    (0x0BBA, var_id(1)),
+                    (0x0BBB, var_id(31)),
+                ]),
+            ),
+        ]);
+        let curves = tlv_many(&[
+            (
+                0x4A38,
+                tlv_many(&[
+                    (0x05DC, tlv(0x05DE, &var_id(30))),
+                    (0x4A39, 2_u32.to_le_bytes().to_vec()),
+                    (0x4A3A, vec![1]),
+                    (0x4A3B, var_id(4)),
+                    (0x4A3C, var_id(5)),
+                ]),
+            ),
+            (
+                0x4A38,
+                tlv_many(&[
+                    (0x05DC, tlv(0x05DE, &var_id(31))),
+                    (0x4A39, 3_u32.to_le_bytes().to_vec()),
+                    (0x4A3B, var_id(6)),
+                    (0x4A3C, var_id(8)),
+                ]),
+            ),
+        ]);
+        // Outer loop references missing edge 999; inner loop references valid edge 4.
+        let bad_outer_loop = tlv(
+            0x1194,
+            &tlv(0x1195, &tlv(0x0FA0, &tlv(0x0FA1, &var_id(999)))),
+        );
+        let valid_inner_loop = tlv(0x1194, &tlv(0x1195, &tlv(0x0FA0, &tlv(0x0FA1, &var_id(4)))));
+        let mut loops_payload = bad_outer_loop;
+        loops_payload.extend_from_slice(&valid_inner_loop);
+        let face = tlv(
+            0x0DAC,
+            &tlv_many(&[
+                (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(9)))),
+                (0x0DAD, f64s(&[0.0, 0.0, 1.0, 0.0])),
+                (0x0DAE, loops_payload),
+            ]),
+        );
+        let entities = tlv(
+            0x1388,
+            &tlv_many(&[
+                (0x1389, verts),
+                (0x138A, edges),
+                (0x138B, face),
+                (0x1396, curves),
+            ]),
+        );
+        // Material with binary dict "Bin" and XML dicts "Bin" (dup) + "Xml" (new).
+        let bin_attrs = tlv(
+            0x36B1,
+            &tlv(
+                0x36B2,
+                &tlv(
+                    0x36B3,
+                    &tlv_many(&[
+                        (0x36B4, b"Bin".to_vec()),
+                        (
+                            0x36B5,
+                            tlv_many(&[
+                                (0x36B6, b"k".to_vec()),
+                                (0x38A4, tlv(0x38AD, b"from-bin")),
+                            ]),
+                        ),
+                    ]),
+                ),
+            ),
+        );
+        let mats = tlv(
+            0x30D4,
+            &tlv_many(&[
+                (
+                    0x30D5,
+                    tlv(
+                        0x32C8,
+                        &tlv_many(&[
+                            (
+                                0x05DC,
+                                tlv_many(&[(0x05DE, var_id(10)), (0x05DD, bin_attrs)]),
+                            ),
+                            (0x32CC, b"MergeMat".to_vec()),
+                        ]),
+                    ),
+                ),
+                (0x30D6, var_id(10)),
+            ]),
+        );
+        let mat_xml = br#"<materialDocument><mat:material xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material" name="MergeMat" xmlns:n0="http://sketchup.google.com/schemas/1.0/types"><mat:texture textureFilename="..dot.bmp"><mat:images><mat:image path="./..dot.bmp"/></mat:images></mat:texture><n0:AttributeDictionaries><n0:AttributeDictionary name="Bin"><n0:Attribute key="k" type="10">from-xml</n0:Attribute></n0:AttributeDictionary><n0:AttributeDictionary name="Xml"><n0:Attribute key="v" type="4">7</n0:Attribute></n0:AttributeDictionary></n0:AttributeDictionaries></mat:material></materialDocument>"#;
+        // Two folders claiming the same layer 11; scene 50 active.
+        let layers = tlv(
+            0x3A98,
+            &tlv_many(&[
+                (
+                    0x3A99,
+                    tlv(
+                        0x3C8C,
+                        &tlv_many(&[(0x05DC, tlv(0x05DE, &var_id(11))), (0x3C8D, b"L".to_vec())]),
+                    ),
+                ),
+                (
+                    0x3A9B,
+                    tlv_many(&[
+                        (
+                            0x3E80,
+                            tlv_many(&[(0x3E81, b"F1".to_vec()), (0x3E84, vec![1, 11])]),
+                        ),
+                        (
+                            0x3E80,
+                            tlv_many(&[(0x3E81, b"F2".to_vec()), (0x3E84, vec![1, 11])]),
+                        ),
+                    ]),
+                ),
+            ]),
+        );
+        let pages = tlv(
+            0x6D60,
+            &tlv_many(&[
+                (
+                    0x6D61,
+                    tlv(
+                        0x7148,
+                        &tlv(0x6F54, &tlv(0x05DC, &tlv(0x05DE, &var_id(50)))),
+                    ),
+                ),
+                (0x6D62, var_id(50)),
+            ]),
+        );
+        let model_dat = build_model_dat(&[
+            (0x01F6, &entities),
+            (0x01F7, &mats),
+            (0x01F8, &layers),
+            (0x0207, &pages),
+        ]);
+        let png = crate::test_support::minimal_png();
+        let (model, losses) = decode_vff_model(&[
+            ("materials/MergeMat/material.xml", mat_xml),
+            ("materials/MergeMat/..dot.bmp", &png),
+            ("model.dat", &model_dat),
+        ]);
+        let root = model.root().unwrap();
+        assert!(
+            root.faces.is_empty(),
+            "face with missing outer loop dropped"
+        );
+        assert_eq!(root.curves.len(), 2);
+        assert!(!root.curves[0].closed, "2-edge open curve is not closed");
+        assert!(root.curves[1].closed, "3-edge triangle curve is closed");
+        assert_eq!(model.active_scene, Some(crate::model::SceneIdx(0)));
+        let tex = model.materials[0].texture.as_ref().unwrap();
+        assert_eq!(
+            tex.member_path.as_deref(),
+            Some("materials/MergeMat/..dot.bmp")
+        );
+        assert_eq!(tex.mime.as_deref(), Some("image/png"));
+        let dicts = model.dicts(model.materials[0].attr_dicts);
+        assert_eq!(dicts.len(), 2);
+        assert_eq!(dicts[0].name, "Bin");
+        assert_eq!(dicts[1].name, "Xml");
+        assert_eq!(
+            model.layers[0].folder,
+            Some(crate::model::LayerFolderIdx(0))
+        );
+        assert_eq!(
+            model.layer_folders[0].layers,
+            vec![crate::model::LayerIdx(0)]
+        );
+        assert!(model.layer_folders[1].layers.is_empty());
+        assert!(model
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::MalformedRecord));
+        assert!(losses
+            .iter()
+            .any(|n| crate::loss::SkpLossCode::DanglingReference.matches(n)));
+        assert!(losses
+            .iter()
+            .any(|n| crate::loss::SkpLossCode::RecordUnsupported.matches(n)
+                && n.message.contains("0x4a3a")));
+    }
+
+    #[test]
+    fn technical_tags_emit_no_loss_and_unmapped_tags_aggregate_once() {
+        let meta = build_meta_dat("25.0.571", 25, 0, 1, 17, "Inches", None, None);
+        let empty_conn = [
+            0xFC, 0x53, 0x06, 0x00, 0x00, 0x00, 0xFE, 0x53, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let text_rec = tlv(
+            0x55F0,
+            &tlv_many(&[
+                (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(1)))),
+                (0x55F4, tlv(0x5208, &tlv(0x520C, &empty_conn))),
+                (0x55FF, Vec::new()),
+            ]),
+        );
+        let defc = tlv(
+            0x1388,
+            &tlv_many(&[
+                (0x138E, vec![1, 1]),
+                (0x139B, vec![0; 12]),
+                (0x139E, Vec::new()),
+                (0x1398, text_rec),
+            ]),
+        );
+        let ro = tlv(
+            0x733C,
+            &tlv_many(&[(0x733E, vec![0]), (0x733F, vec![1]), (0x733E, vec![0])]),
+        );
+        let model_dat = build_model_dat(&[
+            (0x0063, &[0, 0, 0, 0]),
+            (0x01F5, &tlv(0x03E8, &tlv(0x03E9, &var_id(10)))),
+            (0x01F6, &defc),
+            (0x01FB, &ro),
+            (0x020A, b"meta/meta.dat"),
+            (0x020F, &[0, 0, 0, 0]),
+            (0x0210, &[0; 12]),
+            (0x0211, &[0; 12]),
+            (0x0213, &[0; 12]),
+            (0x0214, &[0]),
+            (0x0215, &[0; 6]),
+            (0x0218, &[0; 6]),
+        ]);
+        let (_model, losses) =
+            decode_vff_model(&[("meta/meta.dat", &meta), ("model.dat", &model_dat)]);
+        let ro_losses: Vec<_> = losses
+            .iter()
+            .filter(|n| crate::loss::SkpLossCode::RecordUnsupported.matches(n))
+            .collect();
+        assert_eq!(
+            ro_losses.len(),
+            1,
+            "expected one grouped RO loss: {losses:?}"
+        );
+        assert!(ro_losses[0].message.contains("3 record(s) across 2 tag(s)"));
     }
 }

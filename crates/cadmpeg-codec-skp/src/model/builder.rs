@@ -7,9 +7,9 @@ use super::{
     ArcParams, AttrValue, Curve, CurveKind, DefBehaviour, DefIdx, Definition, DefinitionKind,
     Dimension, DrawFlags, Edge, EdgeIdx, EdgeUse, EntityRef, Face, FaceIdx, Font, FontIdx,
     GuideLine, GuideLineIdx, GuidePoint, GuidePointIdx, Instance, InstanceIdx, InstanceKind, Layer,
-    LayerIdx, Loop, Material, MaterialIdx, ModelMetadata, OptionsProvider, Rgba, Scene, SceneIdx,
-    SectionPlane, SectionPlaneIdx, SkpFamily, SkpModel, SkpTransform, Span, Style, StyleIdx, Text,
-    TextIdx, Vertex, VertexIdx,
+    LayerIdx, Loop, Material, MaterialIdx, ModelMetadata, Rgba, Scene, SceneIdx, SectionPlane,
+    SectionPlaneIdx, SkpFamily, SkpModel, SkpTransform, Span, Style, StyleIdx, Text, TextIdx,
+    Vertex, VertexIdx,
 };
 
 /// Test builder producing a populated [`SkpModel`] without reading any file.
@@ -343,11 +343,6 @@ impl ModelBuilder {
         self.model.scenes.push(scene);
         self.model.index_entity(eid, EntityRef::Scene(idx));
         idx
-    }
-
-    /// Adds a named options provider.
-    pub(crate) fn add_options_provider(&mut self, provider: OptionsProvider) {
-        self.model.options.push(provider);
     }
 
     /// Pushes attribute dictionaries into the global arena.

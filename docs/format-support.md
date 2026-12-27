@@ -971,12 +971,12 @@ See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](f
 
 <!-- /generated: dialects skp -->
 
-Content detection, container inspection, header/metadata extraction, and PNG preview embedding establish L0 across both `skp:classic` and `skp:vff`. Model geometry and material decoding remain pending.
+Content detection, container inspection, header/metadata extraction, PNG preview embedding, and full `SkpModel`-to-CADIR decoding of geometry, structure, appearances, and annotations operate across both `skp:classic` and `skp:vff`. Formal ladder promotion awaits external evaluation updates.
 
 ### Read profile
 
 - **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, units name, save history client, `model.dat` top-level section count, and embedded PNG preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
-- **Geometry and appearances (None):** Reports `skp:geometry.decode-pending` and `skp:appearance.decode-pending`.
+- **Geometry, structure, appearances, and annotations (Partial):** Decodes planar faces, loops, edges, curves/arcs, reusable component/group/image definitions with affine inch-to-millimetre transforms, tags and tag folders, typed attribute dictionaries, materials with textures and PBR properties, face/edge/occurrence bindings, viewport styles, texts, dimensions, construction guides, section planes, and scenes across both families with precise loss notes for unmapped fields.
 - **Write:** None.
 
 See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats/skp-open-items.md).

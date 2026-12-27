@@ -1625,13 +1625,13 @@ scored = ["skp:classic", "skp:vff"]
 dialect = "skp:classic"
 read = "detected"
 write = "none"
-reason = "Content detection, flat container inspection, preamble, GUID, saved path, timestamp, CVersionMap, and CDib PNG preview extraction, and pending losses for model geometry and appearances."
+reason = "Content detection, flat container inspection, preamble/GUID/metadata/CDib preview extraction, and full classic object-stream decode of geometry, structure, appearances, and annotations into CADIR."
 
 [[support]]
 dialect = "skp:vff"
 read = "detected"
 write = "none"
-reason = "Content detection, VFF header and embedded ZIP container inspection, meta/meta.dat TLV metadata, model.dat section counting, PNG preview extraction, and pending losses for model geometry and appearances."
+reason = "Content detection, VFF header and embedded ZIP inspection, meta/meta.dat, model.dat TLV, material/style XML, and preview extraction into CADIR geometry, structure, appearances, and annotations."
 
 [[support]]
 dialect = "skp:unknown"
