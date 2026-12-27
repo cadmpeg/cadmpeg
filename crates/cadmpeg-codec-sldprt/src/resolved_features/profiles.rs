@@ -848,6 +848,18 @@ impl ExactProfiles {
         self.walks.get(lane).map(|walk| &walk.known_tags)
     }
 
+    /// What the sketch record whose object pointer stands at `at` names outside its sketch, where
+    /// the walk of the lane read it.
+    pub(crate) fn projection(
+        &self,
+        lane: &str,
+        at: usize,
+    ) -> Option<&crate::carchive::reader::WalkedProjection> {
+        let projections = self.slice(lane, |walk| &walk.projections);
+        let index = projections.binary_search_by_key(&at, |projection| projection.at);
+        projections.get(index.ok()?)
+    }
+
     pub(crate) fn walk_stop(&self, lane: &str) -> Option<crate::carchive::WalkStop> {
         self.walks.get(lane)?.stop()
     }

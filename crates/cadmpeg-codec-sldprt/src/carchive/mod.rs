@@ -86,6 +86,8 @@ pub(crate) struct Walk {
     pub(crate) guides: Vec<reader::WalkedGuides>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// What each sketch record projected from outside its sketch names, in stream order.
+    pub(crate) projections: Vec<reader::WalkedProjection>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
@@ -481,6 +483,7 @@ fn finish(
         end_specs: r.end_specs,
         edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
+        projections: r.projections,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
         edge_radii: r.edge_radii,

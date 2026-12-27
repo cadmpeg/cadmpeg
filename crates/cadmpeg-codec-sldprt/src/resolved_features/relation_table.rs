@@ -33,7 +33,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
 use crate::design_read::relations::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
+    ArrayKind, RowPlace, RowRelation, RowRelations, SketchConstraint,
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
     SketchSameCoordinate,
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
@@ -45,7 +46,7 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 use super::markers::sketch_marker_prefix_at;
 use super::measure;
-use super::sketch_lists::point_array_record;
+use super::sketch_lists::{external_pointer, point_array_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
 use crate::records::{FeatureInputLane, SketchInputEntity};
@@ -58,13 +59,6 @@ const ARC_TAIL: [u8; 16] = [
 const MAX_ARRAY: usize = 100_000;
 // resource-cap: MAX_OPERANDS = 1
 const MAX_OPERANDS: usize = 16;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum ArrayKind {
-    Point,
-    Line,
-    Arc,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum HandleTag {
@@ -566,7 +560,7 @@ pub(crate) fn operand_kind(
 }
 
 /// The record array of the handle class `class`.
-fn class_kind(class: &str) -> Option<ArrayKind> {
+pub(crate) fn class_kind(class: &str) -> Option<ArrayKind> {
     match class {
         POINT_HANDLE => Some(ArrayKind::Point),
         LINE_HANDLE => Some(ArrayKind::Line),
@@ -676,6 +670,10 @@ const RELATIVE_TOLERANCE: f64 = 1e-6;
 
 const DIRECTION_TOLERANCE: f64 = 1e-7;
 
+/// The codes of rows that the design states with operands outside the sketch, and those of its own
+/// rows that [`typed_definition`] does not type.
+const ROW_CODES: [u32; 16] = [4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 17, 25, 26, 27, 28, 32];
+
 const TYPED_CODES: [u32; 14] = [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 25, 26, 27, 28];
 
 struct Resolved<'a> {
@@ -699,6 +697,51 @@ impl Resolved<'_> {
             Some(_) => self.entity.as_ref().is_some_and(in_sketch),
         }
     }
+}
+
+const COINCIDENT: u32 = 9;
+const CONCENTRIC: u32 = 10;
+
+/// The operands of a row of flag `0`, where each is a place of the sketch or an entity outside it,
+/// and the design types no row of those operands yet.
+fn row_relation(
+    row: &RelationRow,
+    operands: &[Resolved<'_>],
+    in_sketch: impl Fn(&SketchEntityId) -> bool + Copy,
+    projected: impl Fn(usize) -> Option<RowPlace>,
+) -> Option<RowRelation> {
+    if row.flag != 0 || !ROW_CODES.contains(&row.code) {
+        return None;
+    }
+    let operands = operands.iter().map(|operand| {
+        let kind = operand.kind?;
+        let own = operand
+            .locus
+            .clone()
+            .filter(|_| operand.complete(in_sketch));
+        let place = own.map(RowPlace::Own);
+        Some((kind, place.or_else(|| projected(operand.record?))?))
+    });
+    let mut operands = operands.collect::<Option<Vec<_>>>()?;
+    let mut code = row.code;
+    let points = operands
+        .iter()
+        .filter(|(kind, _)| *kind == ArrayKind::Point)
+        .count();
+    if code == CONCENTRIC && points == 1 {
+        // A point concentric with a circle or an arc stands on its center.
+        for (kind, place) in &mut operands {
+            if *kind == ArrayKind::Arc {
+                let RowPlace::Own(SketchLocus::Entity(curve)) = place else {
+                    return None;
+                };
+                *place = RowPlace::Own(SketchLocus::Center(curve.clone()));
+                *kind = ArrayKind::Point;
+            }
+        }
+        code = COINCIDENT;
+    }
+    Some(RowRelation { code, operands })
 }
 
 fn geometry_kind(entity: &SketchEntity) -> Option<ArrayKind> {
@@ -872,7 +915,8 @@ pub(super) fn project_relation_tables_with_cache(
     sketches_by_feature: &HashMap<&str, &SketchId>,
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
-) {
+) -> RowRelations {
+    let mut read = RowRelations::default();
     let cache = context.cache;
     let tables = lanes
         .iter()
@@ -888,7 +932,7 @@ pub(super) fn project_relation_tables_with_cache(
         .iter()
         .all(|sketches| sketches.iter().all(|sketch| sketch.rows.is_empty()))
     {
-        return;
+        return read;
     }
     let cached_declarations = cache.and_then(|cache| {
         lanes
@@ -955,10 +999,29 @@ pub(super) fn project_relation_tables_with_cache(
             }
         }
         for sketch in sketches.as_ref() {
+            let block_feature = block_feature(sketch, &records);
+            let bound = block_feature.and_then(|feature| sketches_by_feature.get(feature));
+            if let Some(&bound) = bound {
+                for (kind, array) in [
+                    (ArrayKind::Point, &sketch.points),
+                    (ArrayKind::Line, &sketch.lines),
+                    (ArrayKind::Arc, &sketch.arcs),
+                ] {
+                    for (slot, &record) in (0..=u16::MAX).zip(array) {
+                        let entity = records.entity(record);
+                        let entity = entity.filter(|entity| &entity.sketch == bound);
+                        if let Some(entity) = entity {
+                            let slot = (bound.clone(), kind, slot);
+                            read.slots
+                                .entry(slot)
+                                .or_insert_with(|| entity.id().clone());
+                        }
+                    }
+                }
+            }
             if sketch.rows.is_empty() {
                 continue;
             }
-            let block_feature = block_feature(sketch, &records);
             let curves = CurveIndex::new(&lane.native_payload, sketch);
             for row in &sketch.rows {
                 let row_identity = row_id(lane_key, row.offset);
@@ -1034,6 +1097,17 @@ pub(super) fn project_relation_tables_with_cache(
                     None => native_definition(row, &resolved, in_sketch),
                 };
                 let rank = resolution(&definition);
+                let relation = if rank < 2 {
+                    let projected = |record: usize| {
+                        let at = external_pointer(&lane.native_payload, record)?;
+                        let exact = context.exact?;
+                        exact.known_tags(&lane.id)?;
+                        Some(RowPlace::Outside(exact.projection(&lane.id, at).cloned()))
+                    };
+                    row_relation(row, &resolved, in_sketch, projected)
+                } else {
+                    None
+                };
                 let Ok(definition) =
                     crate::design_read::relations::SketchConstraintDefinition::try_from(definition)
                 else {
@@ -1049,9 +1123,14 @@ pub(super) fn project_relation_tables_with_cache(
                     driving: None,
                     native_ref: None,
                 };
+                let stated = relation.is_some();
+                if let Some(relation) = relation {
+                    read.rows.insert(projected.id.clone(), relation);
+                }
                 match earlier {
                     Some(index) => {
-                        if rank > resolution(constraints[index].definition.kind()) {
+                        let known = resolution(constraints[index].definition.kind());
+                        if stated || rank > known {
                             constraints[index] = projected;
                         }
                     }
@@ -1063,6 +1142,7 @@ pub(super) fn project_relation_tables_with_cache(
             }
         }
     }
+    read
 }
 
 fn block_feature<'a>(sketch: &SketchTable, records: &RecordEntities<'a>) -> Option<&'a str> {
