@@ -4,6 +4,7 @@
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use crate::uniqueness::UniqueById;
 
@@ -252,32 +253,10 @@ fn prototype_analytic_local_frame(
     Ok(frame)
 }
 
-fn first_instance_surface_row(
-    rows: &[crate::surface::SurfaceRow],
-    frame_start: usize,
-    frame_end: usize,
-    prototype_offset: usize,
-    row_kind: crate::surface::SurfaceKind,
-) -> Option<&crate::surface::SurfaceRow> {
-    let previous = rows
-        .iter()
-        .filter(|row| {
-            row.offset >= frame_start && row.offset < frame_end && row.offset < prototype_offset
-        })
-        .max_by_key(|row| row.offset);
-    if previous.is_some_and(|row| row.kind == row_kind) {
-        return previous;
-    }
-    rows.iter()
-        .filter(|row| row.offset >= frame_start && row.offset < frame_end)
-        .filter(|row| row.offset > prototype_offset && row.kind == row_kind)
-        .min_by_key(|row| row.offset)
-}
-
 fn section_complete_surface_arrays(
     scan: &ContainerScan<'_>,
     section: &crate::container::Section,
-) -> Result<Option<Vec<(usize, usize)>>, cadmpeg_core::CodecError> {
+) -> Result<Option<Vec<Range<usize>>>, cadmpeg_core::CodecError> {
     if scan.framing.data.is_empty() {
         return Ok(None);
     }
@@ -295,28 +274,23 @@ fn section_complete_surface_arrays(
 
 fn surface_prototype_frame_bounds(
     section: &crate::container::Section,
-    complete_bounds: Option<&[(usize, usize)]>,
+    complete_bounds: Option<&[Range<usize>]>,
     prototype_offset: usize,
-) -> Result<Option<(usize, usize)>, cadmpeg_core::CodecError> {
+) -> Result<Option<Range<usize>>, cadmpeg_core::CodecError> {
     let Some(complete_bounds) = complete_bounds else {
-        return Ok(Some((section.offset(), section.end())));
+        return Ok(Some(section.offset()..section.end()));
     };
     let Some(relative_prototype_offset) = prototype_offset.checked_sub(section.offset()) else {
         return Ok(None);
     };
-    let mut matches = complete_bounds.iter().filter(|(start, end)| {
-        relative_prototype_offset >= *start && relative_prototype_offset < *end
-    });
-    let Some(&(start, end)) = matches.next() else {
+    let Some(frame) =
+        crate::surface::frame_containing(complete_bounds, relative_prototype_offset, |span| span)
+    else {
         return Ok(None);
     };
-    if matches.next().is_some() {
-        return Ok(None);
-    }
-    Ok(Some((
-        frame_bound(section, start)?,
-        frame_bound(section, end)?,
-    )))
+    Ok(Some(
+        frame_bound(section, frame.start)?..frame_bound(section, frame.end)?,
+    ))
 }
 
 fn frame_bound(
@@ -359,14 +333,14 @@ pub(in super::super) type PrototypeAssociation<'a> = (
     SupportedPrototype<'a>,
     &'a crate::surface::SurfaceRow,
     &'a crate::container::Section,
-    (usize, usize),
+    Range<usize>,
 );
 
 pub(in super::super) fn unique_surface_prototype_associations<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Result<Vec<PrototypeAssociation<'a>>, cadmpeg_core::CodecError> {
     let mut associations = Vec::new();
-    let mut section_arrays = BTreeMap::<usize, Option<Vec<(usize, usize)>>>::new();
+    let mut section_arrays = BTreeMap::<usize, Option<Vec<Range<usize>>>>::new();
     for record in &scan.surfaces.prototype_records {
         let (prototype, row_kind) = match record.family {
             crate::surface::SurfacePrototypeFamily::Plane => (
@@ -406,15 +380,14 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
                 entry.insert(section_complete_surface_arrays(scan, section)?)
             }
         };
-        let Some((adjacent_start, adjacent_end)) =
+        let Some(frame) =
             surface_prototype_frame_bounds(section, complete_bounds.as_deref(), record.offset)?
         else {
             continue;
         };
-        let Some(row) = first_instance_surface_row(
+        let Some(row) = crate::surface::first_instance_row(
             &scan.surfaces.rows,
-            adjacent_start,
-            adjacent_end,
+            &frame,
             record.offset,
             row_kind,
         ) else {
@@ -432,7 +405,7 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
         {
             continue;
         }
-        associations.push((prototype, row, section, (adjacent_start, adjacent_end)));
+        associations.push((prototype, row, section, frame));
     }
     let mut association_counts = BTreeMap::<usize, usize>::new();
     for (_, row, _, _) in &associations {
@@ -791,6 +764,7 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
 
 struct SectionSplineReplays {
     relative_rows: Vec<crate::surface::SurfaceRow>,
+    records: Vec<crate::surface::SurfacePrototypeRecord>,
     prototypes: crate::surface::SplineReplayPrototypes,
     cache: Option<crate::scalar::ScalarCache>,
 }
@@ -798,7 +772,18 @@ struct SectionSplineReplays {
 impl SectionSplineReplays {
     fn new(scan: &ContainerScan, section: &crate::container::Section) -> Self {
         Self {
-            relative_rows: relative_surface_rows(&scan.surfaces.rows, section),
+            relative_rows: relative_records(
+                &scan.surfaces.rows,
+                section,
+                |row| row.offset,
+                |row, offset| row.offset = offset,
+            ),
+            records: relative_records(
+                &scan.surfaces.prototype_records,
+                section,
+                |record| record.offset,
+                |record, offset| record.offset = offset,
+            ),
             prototypes: crate::surface::SplineReplayPrototypes::default(),
             cache: None,
         }
@@ -825,20 +810,24 @@ fn owns_spline_row(
         .owns_row(payload, &state.relative_rows, offset)
 }
 
-fn relative_surface_rows(
-    rows: &[crate::surface::SurfaceRow],
+/// The records of a section, with offsets from the section start.
+fn relative_records<T: Clone>(
+    records: &[T],
     section: &crate::container::Section,
-) -> Vec<crate::surface::SurfaceRow> {
-    let mut relative = Vec::new();
-    for candidate in rows.iter().filter(|row| section.contains(row.offset)) {
-        let Some(offset) = candidate.offset.checked_sub(section.offset()) else {
-            continue;
-        };
-        let mut row = candidate.clone();
-        row.offset = offset;
-        relative.push(row);
-    }
-    relative
+    offset: impl Fn(&T) -> usize,
+    place: impl Fn(&mut T, usize),
+) -> Vec<T> {
+    records
+        .iter()
+        .filter_map(|record| {
+            let at = offset(record);
+            section.contains(at).then_some(())?;
+            let relative = at.checked_sub(section.offset())?;
+            let mut record = record.clone();
+            place(&mut record, relative);
+            Some(record)
+        })
+        .collect()
 }
 
 pub(in super::super) fn transfer_positional_spline_replays(
@@ -888,6 +877,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
         };
         let SectionSplineReplays {
             relative_rows,
+            records,
             prototypes,
             cache,
         } = section_replays
@@ -903,11 +893,11 @@ pub(in super::super) fn transfer_positional_spline_replays(
         {
             continue;
         } else {
-            let Some(prototype) = crate::surface::positional_spline_replay_prototype(
-                ctx,
+            let Some(prototype) = crate::surface::associated_spline_replay_prototype(
                 payload,
                 relative_rows,
                 &relative_row,
+                records,
                 prototypes,
             )?
             else {

@@ -64,14 +64,13 @@ fn with_carrier<T>(
             definition,
             None,
         ));
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("catia:test:cached-support#0").expect("ID"),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint("catia:test:cached-support#0").expect("ID"),
+            SurfaceGeometry::Procedural {
                 construction,
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         carriers.insert(records[1].byte_offset(), 0);
     }
     let mut refusal = LaneRefusals::new();

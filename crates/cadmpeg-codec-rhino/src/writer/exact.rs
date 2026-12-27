@@ -25,12 +25,20 @@ use cadmpeg_ir::units::FinitePoint2;
 
 pub(super) const DOMAIN_END_SLACK: f64 = 1e-12;
 const CONSTANT_COORDINATE_SPREAD: f64 = 1e-12;
-pub(super) const JOIN_GAP: f64 = 1e-9;
+const JOIN_GAP: f64 = 1e-9;
 /// The part of the tolerance of a face that the fit of a trim may use. The rest
 /// is for the distance that the source has between the trim and its edge.
 const TRIM_FIT_SHARE: f64 = 0.1;
 // resource-cap: MAX_ARCS = N
 pub(super) const MAX_ARCS: u32 = 4096;
+
+/// Whether a piece that starts at `start` goes on from one that ends at `end`.
+pub(super) fn ends_meet(end: Point3, start: Point3) -> bool {
+    let size = [end.x, end.y, end.z]
+        .iter()
+        .fold(1.0_f64, |size, lane| size.max(lane.abs()));
+    end.distance(start) <= JOIN_GAP * size
+}
 
 pub(super) fn joined(
     mut previous: HomogeneousSpline,
@@ -42,18 +50,11 @@ pub(super) fn joined(
     let (Some(last), Some(first)) = (previous.points().next_back(), next.points().next()) else {
         return Err("a piece has no control point".into());
     };
-    let largest = |lanes: [f64; 3]| {
-        lanes
-            .into_iter()
-            .fold(0.0_f64, |most, lane| most.max(lane.abs()))
-    };
-    let gap = largest([last.x - first.x, last.y - first.y, last.z - first.z]);
-    let size = largest([last.x, last.y, last.z]).max(1.0);
-    if !matches!(
-        gap.partial_cmp(&(JOIN_GAP * size)),
-        Some(Ordering::Less | Ordering::Equal)
-    ) {
-        return Err(format!("the pieces are {gap} apart where they meet"));
+    if !ends_meet(last, first) {
+        return Err(format!(
+            "the pieces are {} apart where they meet",
+            last.distance(first)
+        ));
     }
     previous
         .append(next)

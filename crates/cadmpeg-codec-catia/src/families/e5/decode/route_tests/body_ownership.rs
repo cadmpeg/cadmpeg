@@ -22,14 +22,13 @@ fn a_dropped_procedural_surface_drops_its_construction() {
             None,
         ));
     }
-    let dropped = [Surface {
-        id: SurfaceId::mint("catia:e5:surf#dropped".to_owned()).expect("surface identity"),
-        geometry: SurfaceGeometry::Procedural {
+    let dropped = [Surface::new(
+        SurfaceId::mint("catia:e5:surf#dropped".to_owned()).expect("surface identity"),
+        SurfaceGeometry::Procedural {
             construction: ids[0].clone(),
             cache: None,
         },
-        source_object: None,
-    }];
+    )];
     drop_unowned_e5_constructions(&mut ir, &mut AnnotationBuilder::new(), &dropped);
     let kept: Vec<_> = ir
         .geometry
