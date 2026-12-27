@@ -1179,12 +1179,11 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
     let whole = decode_whole_local(
         &ctx,
         &records,
-        &bytes,
         (None, &table),
         None,
         "unit_slim",
         FORMAT,
-        WholeDecodeMode::Unit,
+        WholeDecodeMode::Unit(&bytes),
     )
     .unwrap();
     let mut engine = AsmIncrementalEngine::new(FORMAT, None);

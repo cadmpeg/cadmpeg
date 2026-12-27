@@ -5845,27 +5845,26 @@ fn mark_vertex_restate_deps(
 
 /// Target mode for [`decode_whole_local`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WholeDecodeMode {
+pub enum WholeDecodeMode<'a> {
     /// Whole-graph `Purpose::Unit` decode (`double_sided = false` constantly).
-    Unit,
+    Unit(&'a [u8]),
     /// Whole-graph `Purpose::State` decode (retains `face_sidedness`).
-    State,
+    State(&'a [u8]),
 }
 
 /// Whole-graph local decode with unqualified local IDs.
 pub fn decode_whole_local(
     ctx: &DecodeContext<'_>,
     records: &[impl AsRef<Record>],
-    bytes: &[u8],
     tables: (Option<&KernelHeader>, &SubtypeTable),
     shared: Option<&StreamCarriers<'_>>,
     stream: &str,
     format: IdFormat,
-    mode: WholeDecodeMode,
+    mode: WholeDecodeMode<'_>,
 ) -> Result<LocalAsmBrep, CodecError> {
     let purpose = match mode {
-        WholeDecodeMode::Unit => Purpose::Unit(bytes),
-        WholeDecodeMode::State => Purpose::State(bytes),
+        WholeDecodeMode::Unit(bytes) => Purpose::Unit(bytes),
+        WholeDecodeMode::State(bytes) => Purpose::State(bytes),
     };
     let brep =
         decode_graph_with_workers(ctx, records, tables, stream, format, purpose, (shared, 1))?;

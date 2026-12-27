@@ -559,7 +559,7 @@ pub(super) struct CarrierDecodes<'a> {
     pub(super) shared: Option<&'a StreamCarriers<'a>>,
 }
 
-impl<'a> CarrierDecodes<'a> {
+impl CarrierDecodes<'_> {
     fn decode_spec<S: CarrierSpec>(
         self,
         ctx: &DecodeContext<'_>,

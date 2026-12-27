@@ -667,12 +667,11 @@ impl F3dIncrementalDecoder {
         let local = decode_whole_local(
             ctx,
             table,
-            source.bytes,
             (Some(source.header), source.carriers.table()),
             None,
             source.stream,
             cadmpeg_f3d_native::ids::ID_FORMAT,
-            WholeDecodeMode::State,
+            WholeDecodeMode::State(source.bytes),
         )?;
         crate::brep::check_links(&local.as_brep().attributes)?;
         Ok(UnitDecodeResult::WholeLocal(Box::new(local)))
