@@ -12,7 +12,6 @@
 //! the radial direction `(B − C)/r`.
 
 use crate::cached_values::CanalColumn;
-use crate::cached_values::CanalFrame;
 use crate::cached_values::FootGrid;
 use crate::cached_values::Frame;
 use crate::cached_values::Rates;
