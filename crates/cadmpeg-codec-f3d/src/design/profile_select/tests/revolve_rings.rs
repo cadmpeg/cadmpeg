@@ -95,7 +95,11 @@ fn bind(
         )
         .unwrap()
     });
-    let pieces = match &revolutions[0].profile {
+    let pieces = match revolutions[0]
+        .profile
+        .as_ref()
+        .and_then(|profile| profile.planar())
+    {
         Some(PlanarProfileRef::SketchRegions { regions, .. }) => match regions.as_slice() {
             [SketchProfileRegion::Trimmed {
                 outer_boundary,

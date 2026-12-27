@@ -15,7 +15,7 @@ use crate::design::geometry::{
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
 };
-use crate::design::sketches::{Sketch, SketchEntityUse, SketchGeometry};
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -39,6 +39,7 @@ pub(super) enum Checked {
     Unread,
 }
 
+#[derive(Default)]
 struct Stored {
     outline: FastSet<SketchEntityId>,
     named: FastSet<SketchEntityId>,
@@ -102,8 +103,42 @@ struct StoredRegion<Id> {
 }
 
 impl Stored {
-    fn take_side(&mut self, curve: &SketchEntityId, reversed: bool) {
-        self.sides.entry(curve.clone()).or_default()[usize::from(reversed)] = true;
+    /// Takes one stored loop: the name of each entry, its current curves and
+    /// the direction that it states. `region` is absent for a loop of a
+    /// further region.
+    fn take_loop<Id: Eq + Hash>(
+        &mut self,
+        region: Option<&mut StoredRegion<Id>>,
+        outer: bool,
+        entries: impl IntoIterator<Item = (Id, Vec<SketchEntityId>, Option<bool>)>,
+    ) {
+        let mut ring = StoredRing {
+            names: FastSet::default(),
+            held: FastSet::default(),
+        };
+        for (name, curves, reversed) in entries {
+            self.absent |= curves.is_empty();
+            if let ([curve], true) = (curves.as_slice(), region.is_some()) {
+                if let (true, Some(reversed)) = (outer, reversed) {
+                    self.sides.entry(curve.clone()).or_default()[usize::from(reversed)] = true;
+                }
+                self.outline.insert(curve.clone());
+            }
+            ring.names.insert(name);
+            ring.held.extend(curves.iter().cloned());
+            self.named.extend(curves);
+        }
+        if outer {
+            self.exteriors.push(ring.held.clone());
+        }
+        if let Some(region) = region {
+            let side = if outer {
+                &mut region.exteriors
+            } else {
+                &mut region.holes
+            };
+            side.push(ring);
+        }
     }
 
     fn take_region(
@@ -222,17 +257,9 @@ fn of_operand(
     };
     let whole = own_rings::operand_is_whole(scope, operand, selection);
     let mut stored = Stored {
-        outline: FastSet::default(),
-        named: FastSet::default(),
-        holes: FastSet::default(),
-        exteriors: Vec::new(),
-        picked_holes: Vec::new(),
-        hole_lost: Vec::new(),
-        sides: FastMap::default(),
-        closed: Vec::new(),
-        assumed: Vec::new(),
         complete: whole,
         absent: !whole,
+        ..Stored::default()
     };
     let mut selected_rings = Vec::new();
     for selected in regions.selected_regions() {
@@ -250,7 +277,7 @@ fn of_operand(
                 .members
                 .iter()
                 .map(|member| {
-                    let curve = super::sketch_profile_member_entity(
+                    let curve = super::sole_member_curve(
                         stream,
                         owner,
                         member,
@@ -258,36 +285,19 @@ fn of_operand(
                         selection.curve_identities,
                         resolution.entities,
                     );
-                    (curve, member.incidence_flag)
+                    (member, curve.map(SketchEntity::id))
                 })
                 .collect::<Vec<_>>();
-            let (held, whole) = current_curves(named.iter().map(|(curve, _)| *curve), resolution);
-            if first && !ring.hole {
-                for (curve, reversed) in &named {
-                    if let Some(curve) = curve.filter(|curve| held.contains(*curve)) {
-                        stored.take_side(curve, *reversed);
-                    }
-                }
-            }
-            stored.absent |= !whole;
-            stored.named.extend(held.iter().cloned());
-            if !ring.hole {
-                stored.exteriors.push(held.clone());
-            }
-            if !first {
-                continue;
-            }
-            stored.outline.extend(held.iter().cloned());
-            let names = ring
-                .members
-                .iter()
-                .map(|member| (member.curve_primary_id, member.curve_secondary_id))
-                .collect();
-            if ring.hole {
-                region.holes.push(StoredRing { names, held });
-            } else {
-                region.exteriors.push(StoredRing { names, held });
-            }
+            let (held, _) = current_curves(named.iter().map(|(_, curve)| *curve), resolution);
+            let entries = named.into_iter().map(|(member, curve)| {
+                let curve = curve.filter(|curve| held.contains(*curve));
+                (
+                    (member.curve_primary_id, member.curve_secondary_id),
+                    curve.cloned().into_iter().collect(),
+                    Some(member.incidence_flag),
+                )
+            });
+            stored.take_loop(first.then_some(&mut region), !ring.hole, entries);
         }
         selected_rings.push(region);
         let parts = if selected.atomic.is_empty() {
@@ -353,19 +363,14 @@ fn of_group(
     let mut stored = Stored {
         outline: outline.into_iter().cloned().collect(),
         named: named.into_iter().flatten().cloned().collect(),
-        holes: FastSet::default(),
         exteriors: closed
             .iter()
             .filter_map(|region| exterior_curves(region, sketch))
             .map(|curves| curves.into_iter().cloned().collect())
             .collect(),
-        picked_holes: Vec::new(),
-        hole_lost: Vec::new(),
-        sides: FastMap::default(),
         closed,
-        assumed: Vec::new(),
         complete: true,
-        absent: false,
+        ..Stored::default()
     };
     stored.take_holes(&rings.unwrap_or_default());
     Ok(Some(stored))
@@ -389,19 +394,7 @@ fn of_open_group(
         return Ok(None);
     };
     let mut entries = entries.into_iter();
-    let mut stored = Stored {
-        outline: FastSet::default(),
-        named: FastSet::default(),
-        holes: FastSet::default(),
-        exteriors: Vec::new(),
-        picked_holes: Vec::new(),
-        hole_lost: Vec::new(),
-        sides: FastMap::default(),
-        closed: Vec::new(),
-        assumed: Vec::new(),
-        complete: false,
-        absent: false,
-    };
+    let mut stored = Stored::default();
     let mut selected_rings = Vec::new();
     for member in member_selections(group, selection.profile_curves) {
         let Some(member) = member else {
@@ -414,17 +407,13 @@ fn of_open_group(
                 let mut exterior = Vec::new();
                 let mut holes = Vec::new();
                 let mut held = true;
-                let mut around = FastSet::default();
                 let mut rings = StoredRegion {
                     exteriors: Vec::new(),
                     holes: Vec::new(),
                 };
                 for stored_loop in loops {
                     let mut ring = Ring::new();
-                    let mut stored_ring = StoredRing {
-                        names: FastSet::default(),
-                        held: FastSet::default(),
-                    };
+                    let mut read = Vec::with_capacity(stored_loop.entries.len());
                     let named = entries
                         .by_ref()
                         .take(stored_loop.entries.len())
@@ -440,42 +429,28 @@ fn of_open_group(
                     );
                     for (entry, mut curves) in stored_loop.entries.iter().zip(named) {
                         curves.retain(|curve| current.contains(curve));
-                        stored.absent |= curves.is_empty();
-                        stored_ring
-                            .names
-                            .insert((entry.primary_id, entry.secondary_id));
-                        stored_ring.held.extend(curves.iter().cloned());
-                        if let ([direction @ (0 | 1), piece, pieces], [curve]) =
-                            (entry.entry_fields, curves.as_slice())
-                        {
-                            if first && stored_loop.outer {
-                                stored.take_side(curve, direction == 1);
+                        let stated = match entry.entry_fields {
+                            [direction @ (0 | 1), piece, pieces] => {
+                                Some((direction == 1, [piece, pieces]))
                             }
-                            ring.push((
-                                SketchEntityUse {
-                                    entity: curve.clone(),
-                                    reversed: direction == 1,
-                                },
-                                [piece, pieces],
-                            ));
+                            _ => None,
+                        };
+                        if let (Some((reversed, piece)), [curve]) = (stated, curves.as_slice()) {
+                            let entity = curve.clone();
+                            ring.push((SketchEntityUse { entity, reversed }, piece));
                         } else {
                             held = false;
                         }
-                        if let ([curve], true) = (curves.as_slice(), first) {
-                            stored.outline.insert(curve.clone());
-                        }
-                        stored.named.extend(curves);
+                        let name = (entry.primary_id, entry.secondary_id);
+                        read.push((name, curves, stated.map(|(reversed, _)| reversed)));
                     }
+                    stored.take_loop(first.then_some(&mut rings), stored_loop.outer, read);
                     if stored_loop.outer {
-                        around.extend(stored_ring.held.iter().cloned());
-                        rings.exteriors.push(stored_ring);
                         exterior.push(ring);
                     } else {
-                        rings.holes.push(stored_ring);
                         holes.push(ring);
                     }
                 }
-                stored.exteriors.push(around);
                 if first {
                     selected_rings.push(rings);
                 }
@@ -668,11 +643,7 @@ fn picked_loops(
     stored: &Stored,
     sketch: &Sketch,
 ) -> Vec<u32> {
-    let mut rings = region
-        .rings(sketch)
-        .into_iter()
-        .flatten()
-        .map(|ring| ring.curves().collect::<FastSet<_>>());
+    let mut rings = region.ring_curves(sketch).into_iter().flatten();
     let Some(around) = rings.next() else {
         return Vec::new();
     };
@@ -891,7 +862,7 @@ fn exterior_curves<'a>(
     region: &'a SketchProfileRegion,
     sketch: &'a Sketch,
 ) -> Option<FastSet<&'a SketchEntityId>> {
-    Some(region.rings(sketch)?.first()?.curves().collect())
+    region.ring_curves(sketch)?.next()
 }
 
 fn region_rings(

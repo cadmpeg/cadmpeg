@@ -77,9 +77,16 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
             ctx,
         }
         .scoped(&[]);
-        assert!(
-            resolve("stream", &profile, &sketch, &curves, &entities, resolution, true)?.is_none()
-        );
+        assert!(resolve(
+            "stream",
+            &profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            Reading::ASSUMED
+        )?
+        .is_none());
         let (selected, bridge) = resolve_assumed_boundary(
             "stream", &profile, &sketch, &curves, &entities, resolution, None,
         )?;
@@ -208,10 +215,22 @@ fn outcomes(
         }
         .scoped(&[]);
         let strict = resolve(
-            "stream", &profile, sketch, curves, entities, resolution, false,
+            "stream",
+            &profile,
+            sketch,
+            curves,
+            entities,
+            resolution,
+            Reading::STATED,
         )?;
         let lenient = resolve(
-            "stream", &profile, sketch, curves, entities, resolution, true,
+            "stream",
+            &profile,
+            sketch,
+            curves,
+            entities,
+            resolution,
+            Reading::ASSUMED,
         )?;
         let bridged =
             resolve_arc_bridges("stream", &profile, sketch, curves, entities, resolution)?;
@@ -334,10 +353,19 @@ fn an_arc_bridge_precedes_the_later_curve_reading() {
     let profile = operand(4);
     with_resolution(&entities, |work, resolution| {
         for allow in [false, true] {
-            assert!(
-                resolve("stream", &profile, &sketch, &curves, &entities, resolution, allow)?
-                    .is_none()
-            );
+            assert!(resolve(
+                "stream",
+                &profile,
+                &sketch,
+                &curves,
+                &entities,
+                resolution,
+                Reading {
+                    allow_assumptions: allow,
+                    ..Reading::STATED
+                }
+            )?
+            .is_none());
         }
         let (selected, bridge) = resolve_assumed_boundary(
             "stream", &profile, &sketch, &curves, &entities, resolution, None,
@@ -385,8 +413,18 @@ fn a_later_match_refused_by_the_assumption_gate_charges_no_later_curve_loss() {
     let profile = operand(4);
     with_resolution(&entities, |work, resolution| {
         let flags = work.assumed();
-        let refused =
-            resolve_counted_later("stream", &profile, &sketch, &curves, &entities, resolution)?;
+        let refused = resolve(
+            "stream",
+            &profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            Reading {
+                later_curves: true,
+                ..Reading::STATED
+            },
+        )?;
         assert!(refused.is_none());
         assert_eq!(work.assumed(), flags);
         work.finish_selection();
@@ -394,14 +432,17 @@ fn a_later_match_refused_by_the_assumption_gate_charges_no_later_curve_loss() {
         Ok(())
     });
     with_resolution(&entities, |work, resolution| {
-        let allowed = resolve_with_bridge(
+        let allowed = resolve(
             "stream",
             &profile,
             &sketch,
             &curves,
             &entities,
             resolution,
-            (true, None, true),
+            Reading {
+                later_curves: true,
+                ..Reading::ASSUMED
+            },
         )?;
         assert!(allowed.is_some());
         assert!(work.assumed().holds(ProfileNotes::LATER_CURVE_BOUNDARY));
@@ -470,7 +511,13 @@ fn selected_exteriors(
     let sketch = sketch_of(rounded_id());
     let selected = with_resolution(entities, |_, resolution| {
         resolve(
-            "stream", profile, &sketch, &curves, entities, resolution, false,
+            "stream",
+            profile,
+            &sketch,
+            &curves,
+            entities,
+            resolution,
+            Reading::STATED,
         )
     });
     let PlanarProfileRef::SketchRegions { regions, .. } = selected? else {

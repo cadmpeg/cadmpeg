@@ -179,7 +179,10 @@ fn binding_with_regions(
         .unwrap()
         .losses
     });
-    let profile = revolutions[0].profile.clone();
+    let profile = revolutions[0]
+        .profile
+        .as_ref()
+        .and_then(|profile| profile.planar().cloned());
     (losses, profile_group, sketch_id, profile, profile_curves)
 }
 

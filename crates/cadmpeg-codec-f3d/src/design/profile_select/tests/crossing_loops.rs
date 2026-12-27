@@ -73,7 +73,15 @@ fn resolve_selections(
             ctx,
         }
         .scoped(&[]);
-        super::super::resolve_profile_curve_arrangement_regions(&group, &resolution, scoped)
+        super::super::resolve_profile_curve_arrangement_regions(
+            &group,
+            &resolution,
+            scoped,
+            super::super::ArrangementReading {
+                allow_assumptions: true,
+                unions: true,
+            },
+        )
     })
     .unwrap()
 }
@@ -351,11 +359,14 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
                 ctx,
             }
             .scoped(&[]);
-            super::super::resolve_profile_curve_arrangement_regions_with_policy(
+            super::super::resolve_profile_curve_arrangement_regions(
                 &group,
                 &resolution,
                 scoped,
-                allow_assumptions,
+                super::super::ArrangementReading {
+                    allow_assumptions,
+                    unions: true,
+                },
             )
         })
         .unwrap();

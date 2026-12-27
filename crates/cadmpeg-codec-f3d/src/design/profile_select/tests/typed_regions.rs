@@ -304,6 +304,10 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
             &group,
             &arrangement_resolution,
             scoped,
+            super::super::ArrangementReading {
+                allow_assumptions: true,
+                unions: true,
+            },
         )
         .unwrap()
         .is_none());

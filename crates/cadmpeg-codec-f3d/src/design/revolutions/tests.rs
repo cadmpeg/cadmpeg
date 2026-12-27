@@ -111,7 +111,7 @@ fn directed_by(
     };
     assert_eq!(revolution.group, groups[0].id);
     assert_eq!(revolution.axis, Some(axis_value(1.0)));
-    revolution.profile = profile;
+    revolution.profile = profile.map(ProfileRef::Planar);
     let resolution = SketchProfileResolution {
         profile_curves: &[],
         entities: &[],

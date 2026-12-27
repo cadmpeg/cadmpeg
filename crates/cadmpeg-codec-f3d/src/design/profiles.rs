@@ -105,7 +105,7 @@ impl SketchProfileBoundaryUse {
         (entity, if descends { [end, start] } else { [start, end] })
     }
 
-    fn descends(&self) -> bool {
+    pub(crate) fn descends(&self) -> bool {
         let [start, end] = self.parameter_range.endpoints();
         end < start
     }
@@ -245,6 +245,15 @@ impl SketchProfileRegion {
                     .collect(),
             ),
         }
+    }
+
+    /// The curves of each ring, the exterior ring first.
+    pub(crate) fn ring_curves<'a, C: FromIterator<&'a SketchEntityId> + 'a>(
+        &'a self,
+        sketch: &'a Sketch,
+    ) -> Option<impl Iterator<Item = C> + 'a> {
+        let rings = self.rings(sketch)?.into_iter();
+        Some(rings.map(|ring| ring.curves().collect()))
     }
 
     pub(crate) fn trimmed_uses(&self) -> impl Iterator<Item = &SketchProfileBoundaryUse> {

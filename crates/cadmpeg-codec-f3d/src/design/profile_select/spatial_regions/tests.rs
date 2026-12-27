@@ -230,7 +230,7 @@ fn a_member_names_a_curve_by_its_primary_and_secondary_identity() {
     let operand = operand(&[vec![vec![(7, 71), (8, 80), (9, 0)]]]);
     let members = &operand.region_selection.as_ref().unwrap().regions[0].members;
     let named = |index: usize| {
-        super::super::spatial_profile_member_entity(
+        super::super::sole_member_curve(
             STREAM,
             OWNER,
             &members[index],

@@ -2,8 +2,7 @@
 //! The curves that a profile selection names.
 
 use super::{
-    native_stream, profile_curve_selection_names, sketch_profile_member_entity,
-    SketchProfileResolution,
+    native_stream, profile_curve_selection_names, sole_member_curve, SketchProfileResolution,
 };
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
@@ -36,7 +35,7 @@ pub(crate) fn named_curves(
         .flat_map(|selection| &selection.regions)
         .flat_map(|region| &region.members)
         .filter_map(|member| {
-            sketch_profile_member_entity(
+            sole_member_curve(
                 stream,
                 owner,
                 member,
@@ -44,7 +43,7 @@ pub(crate) fn named_curves(
                 resolution.curve_identities,
                 resolution.sketch_entities,
             )
-            .cloned()
+            .map(|entity| entity.id().clone())
         })
         .collect();
     Some((id, curves))

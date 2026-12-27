@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::TAU;
 
 use super::{
-    bind_one_extrude_profile_selection_indexed, sketch_profile_member_entity, ExtrudeBindInputs,
+    bind_one_extrude_profile_selection_indexed, sole_member_curve, ExtrudeBindInputs,
     ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::extrusions::Extrusion;
@@ -202,7 +202,7 @@ impl<'a> InPlaneSketch<'a> {
             )
             .flat_map(|ring| &ring.members)
             .all(|member| {
-                sketch_profile_member_entity(
+                sole_member_curve(
                     stream,
                     owner,
                     member,

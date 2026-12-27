@@ -21,8 +21,8 @@ use cadmpeg_ir::geometry::nurbs::crossings::{Bend, PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::planar::segment::{
-    chord_distance, chords_meet, directed_angle_parameter, loop_winding, point_chord_distance,
-    PlanarSegment,
+    chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle,
+    point_chord_distance, PlanarSegment,
 };
 use cadmpeg_ir::math::planar::{
     boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds,
@@ -3556,10 +3556,7 @@ fn sketch_arrangement_faces_with_nodes(
             };
             for angle in additional.into_iter().flatten() {
                 let count = nodes.points().len();
-                let index = nodes.weld(Point2::new(
-                    center.u + radius.get() * angle.cos(),
-                    center.v + radius.get() * angle.sin(),
-                ));
+                let index = nodes.weld(on_circle(center, radius.get(), angle));
                 if nodes.points().len() > count {
                     synthetic_nodes.push(index);
                 }
@@ -5202,12 +5199,9 @@ pub(super) fn line_or_arc_point(curve: &PlanarCurve, parameter: f64) -> Option<P
             start.u + parameter * (end.u - start.u),
             start.v + parameter * (end.v - start.v),
         )),
-        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
-            Some(Point2::new(
-                center.u + radius.get() * parameter.cos(),
-                center.v + radius.get() * parameter.sin(),
-            ))
-        }
+        PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => curve
+            .conic_point(parameter)
+            .map(cadmpeg_ir::units::FinitePoint2::get),
         _ => None,
     }
 }

@@ -9,8 +9,9 @@ use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
 use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use std::collections::HashSet;
+use std::f64::consts::FRAC_PI_2;
 
 use super::dimensions::measure::separation;
 
@@ -91,25 +92,20 @@ pub(super) fn curve_offset(
 fn end_frames(geometry: &SketchGeometry) -> Option<EndFrames> {
     match geometry.curve()? {
         PlanarCurve::Nurbs(spline) => EndFrames::of_clamped(spline),
-        PlanarCurve::Ellipse {
+        ellipse @ PlanarCurve::Ellipse {
             center,
-            major,
-            radii,
             range: Some(range),
+            ..
         } => {
             let center = center.get();
-            let [mu, mv] = major.get();
-            let [a, b] = radii.map(PositiveLength::get);
-            EndFrames::new(range.map(|angle| {
-                let (sin, cos) = angle.get().sin_cos();
-                [
-                    Point2::new(
-                        center.u + a * cos * mu - b * sin * mv,
-                        center.v + a * cos * mv + b * sin * mu,
-                    ),
-                    Point2::new(-a * sin * mu - b * cos * mv, -a * sin * mv + b * cos * mu),
-                ]
-            }))
+            let frame = |angle: Angle| {
+                let point = ellipse.conic_point(angle.get())?.get();
+                let conjugate = ellipse.conic_point(angle.get() + FRAC_PI_2)?.get();
+                let tangent = Point2::new(conjugate.u - center.u, conjugate.v - center.v);
+                Some([point, tangent])
+            };
+            let [start, end] = *range;
+            EndFrames::new([frame(start)?, frame(end)?])
         }
         _ => None,
     }
