@@ -244,7 +244,7 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
 }
 
 fn push_xml_value_ranges(
-    document: &cadmpeg_core::decode::XmlDocument<'_>,
+    document: &cadmpeg_core::decode::tree::XmlDocument<'_>,
     text: &str,
     name: &str,
     value: roxmltree::Node<'_, '_>,

@@ -1685,7 +1685,7 @@ fn assign_keyed_owners<'a, K: Eq + std::hash::Hash>(
     }
     let keys_by_table = unique_by_key(bindings);
     assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
-        let key = (*keys_by_table.get(table)?)?;
+        let key = keys_by_table.get(table)?.as_ref()?;
         *faces_by_key.get(key)?
     })
 }
