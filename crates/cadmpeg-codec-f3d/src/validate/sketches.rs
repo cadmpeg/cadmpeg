@@ -233,12 +233,13 @@ pub(super) fn emit_sketch_relation_finding(
         copied
     };
     findings.push(Finding {
-        related: Vec::new(),
-        check: Check::NativeLinks,
-        rule: cadmpeg_ir::rule_name!("f3d/sketches.sketch-relation"),
-        severity: Severity::Error,
-        message: message.into(),
         entity: Some(entity),
+        ..Finding::new(
+            Check::NativeLinks,
+            cadmpeg_ir::rule_name!("f3d/sketches.sketch-relation"),
+            Severity::Error,
+            message.into(),
+        )
     });
 }
 

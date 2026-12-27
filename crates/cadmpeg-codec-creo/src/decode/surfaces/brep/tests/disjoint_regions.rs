@@ -29,7 +29,7 @@ fn disjoint_native_parameter_regions_service<'a>(
                 incidence,
                 vertices: solved_vertices,
                 native_pcurves,
-                two_chart_pcurves: &[],
+                chart_paths: &crate::curve::ChartPaths::default(),
                 curves: curve_evidence,
             },
         )
@@ -39,7 +39,28 @@ fn disjoint_native_parameter_regions_service<'a>(
 
 #[test]
 fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
+    let turn = std::f64::consts::TAU;
     let cases = [
+        (
+            [
+                [turn - 0.8, 0.0],
+                [turn + 0.8, 0.0],
+                [turn + 0.8, 4.0],
+                [turn - 0.8, 4.0],
+            ],
+            [[0.2, 1.0], [0.2, 3.0], [0.4, 3.0], [0.4, 1.0]],
+            None,
+        ),
+        (
+            [
+                [turn - 0.8, 0.0],
+                [turn + 0.8, 0.0],
+                [turn + 0.8, 1.0],
+                [turn - 0.8, 1.0],
+            ],
+            [[1.0, 0.0], [1.5, 0.0], [1.5, 1.0], [1.0, 1.0]],
+            Some(2),
+        ),
         (
             [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             [[0.0, 3.0], [1.0, 3.0], [1.0, 4.0], [0.0, 4.0]],
@@ -327,7 +348,7 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         incidence: &incidence,
         vertices: &vertices,
         native_pcurves: &NativePcurveCandidates::new(),
-        two_chart_pcurves: &[],
+        chart_paths: &crate::curve::ChartPaths::default(),
         curves: NativeCurveEvidence {
             model_curves: &[],
             curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
@@ -349,7 +370,7 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         .expect("region operation")
     };
     assert!(regions(super::super::FaceBoundary {
-        two_chart_pcurves: &[],
+        chart_paths: &crate::curve::ChartPaths::default(),
         ..boundary
     })
     .is_none());
@@ -358,7 +379,7 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         chord_samples.into_iter().rev().collect(),
     ] {
         let groups = regions(super::super::FaceBoundary {
-            two_chart_pcurves: &[make_record(samples)],
+            chart_paths: &crate::curve::ChartPaths::new(&[make_record(samples)]),
             ..boundary
         })
         .expect("sampled curved loop separates from the lower loop");

@@ -720,12 +720,10 @@ fn tolerant_coedge_cube(record_range: [f64; 2]) -> (CadIr, String) {
         false,
     )
     .expect("a straight spline");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+    ));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve,
         parameter_range: cadmpeg_ir::topology::ParameterInterval::new([-2.0, 3.0])
@@ -859,12 +857,11 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
         },
     });
     ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve,
-        isoparametric: None,
         parameter_range: Some(
             cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([2.0, 3.0])
                 .expect("a range"),
         ),
+        ..cadmpeg_ir::topology::PcurveUse::new(pcurve)
     }];
     assert_valid(&ir);
     f3d_native_mut(&mut ir).tolerant_coedge_parameters = vec![TolerantCoedgeParameters {

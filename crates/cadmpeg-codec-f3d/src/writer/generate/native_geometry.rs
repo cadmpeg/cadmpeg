@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsS
 use cadmpeg_ir::geometry::pcurve::{
     PcurveGeometry, PcurveInlineForm, PcurveNurbs, PcurveNurbsPoles,
 };
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::procedural_curves::{IntersectionAsm, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -4098,17 +4098,20 @@ fn native_cached_procedural_curve(
     }
     if let ProceduralCurveDefinition::Intersection { context, asm, .. } = procedural.definition() {
         native_intcurve_scope(bytes, reversed, "int_int_cur")?;
-        let discontinuity_flag = asm.is_some_and(|form| form.discontinuity_flag);
+        let discontinuity_flag = matches!(asm, Some(IntersectionAsm::DiscontinuityFlag(true)));
         let supports = intcurve_supports(model, context)?;
-        if (supports.into_iter().flatten()).any(|surface| helix_support(model, surface).is_some()) {
-            refuse_support_pcurve_intervals(context)?;
+        let form = if let Some(IntersectionAsm::CacheFirst(form)) = asm {
+            Some(form.to_raw())
+        } else if (supports.into_iter().flatten())
+            .any(|surface| helix_support(model, surface).is_some())
+        {
             let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
                 CodecError::NotImplemented(
                     "F3D intersection writing requires a fit tolerance on a helix surface support"
                         .into(),
                 )
             })?;
-            let form = cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
+            Some(cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
                 revision: cadmpeg_ir::scalar::PositiveI64::try_from(1)
                     .map_err(CodecError::malformed)?,
                 cache: cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache {
@@ -4117,7 +4120,12 @@ fn native_cached_procedural_curve(
                 support_bounds: [[None; 4]; 2],
                 solved_range: context.parameter_range().endpoints().map(Some),
                 extension: i64::from(discontinuity_flag),
-            };
+            })
+        } else {
+            None
+        };
+        if let Some(form) = form {
+            refuse_support_pcurve_intervals(context)?;
             native_cache_first_curve_context(bytes, model, context, &form, Some(solved_cache))?;
         } else {
             native_intcurve_support_context(bytes, model, context, None)?;
@@ -4159,21 +4167,7 @@ fn native_cached_procedural_curve(
         };
         native_intcurve_scope(bytes, reversed, name)?;
         let cache_first = match tail {
-            Some((tail, flag, second_flag)) => Some((
-                cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
-                    revision: tail.revision(),
-                    cache: tail.cache().to_raw(),
-                    support_bounds: tail
-                        .support_bounds()
-                        .map(cadmpeg_ir::geometry::RecordBounds::get),
-                    solved_range: tail
-                        .solved_range()
-                        .map(|value| value.map(cadmpeg_ir::scalar::FiniteReal::get)),
-                    extension: tail.extension(),
-                },
-                flag,
-                second_flag,
-            )),
+            Some((tail, flag, second_flag)) => Some((tail.to_raw(), flag, second_flag)),
             None if context
                 .sides()
                 .iter()

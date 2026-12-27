@@ -650,10 +650,8 @@ impl Incidence {
         let mut source = super::read::record(derived.source);
         source.at = at.clone();
         Some(Derivation {
-            mode: derived.mode.clone(),
-            source,
             piece: derived.piece,
-            link: None,
+            ..Derivation::new(derived.mode.clone(), source)
         })
     }
 
@@ -877,20 +875,15 @@ fn restate(
             }
         };
         out.entities.push(SketchEntity {
-            id: entity.id().clone(),
-            sketch: record.id.clone(),
-            definition,
             roles: points.roles(entity.id()),
             construction: if entity.construction {
                 Some(true)
             } else {
                 scope.incidence.construction(entity.native_ref.as_deref())
             },
-            centerline: None,
-            native: None,
             native_options,
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(entity.id().clone(), record.id.clone(), definition)
         });
     }
     derived.charge(&record.id.to_string(), losses);
@@ -957,39 +950,29 @@ fn restate(
         );
     }
     out.records.push(Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: owner.clone(),
         name: record.name.clone(),
-        plane: SketchPlane::Placed(Box::new(Construction {
-            inputs: vec![ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(Selection {
-                    at: anchor,
-                    picks: Picks::Unread,
-                    native: None,
-                })),
-                value: None,
-                reversed: None,
-            }],
-            resolved: FrameValue::from_normal_and_u_axis(
-                record.frame.origin,
-                record.frame.normal,
-                record.frame.u_axis,
-            ),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved_in: BTreeMap::new(),
-        })),
         origin: record.origin,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..Sketch::new(
+            record.id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(Construction {
+                inputs: vec![ConstructionInput {
+                    reference: Some(InputReference::Picks(Selection::new(anchor, Picks::Unread))),
+                    ..ConstructionInput::new()
+                }],
+                resolved: FrameValue::from_normal_and_u_axis(
+                    record.frame.origin,
+                    record.frame.normal,
+                    record.frame.u_axis,
+                ),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved_in: BTreeMap::new(),
+            })),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     Ok(())
 }

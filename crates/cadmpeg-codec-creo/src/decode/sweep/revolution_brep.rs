@@ -5,7 +5,7 @@ use super::super::feature_history::axes::revolution_axis_for_transfer;
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::{
-    unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_feature_definition_for_transform, unique_section_transforms,
 };
 use super::pcurves::{
     add_extrusion_pcurve, revolution_face_sense, revolution_profile_boundary_pcurve,
@@ -72,16 +72,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
@@ -92,14 +83,23 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             || current_additive_feature_recipe(&scan.features.operations, feature_id)
                 != Some(crate::feature::operations::FeatureRecipeKind::Revolve)
             || !feature_is_first_material_operation(scan, feature_id)
-            || unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id)
-                .is_none()
         {
+            continue;
+        }
+        let body_id: BodyId = revolution_identity(feature_id, "body")?;
+        if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
+            continue;
+        }
+        let mut skip = |stem| push_revolution_loss(losses, feature_id, stem, &[]);
+        if unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id).is_none()
+        {
+            skip("has no single angular extent; its B-rep was skipped");
             continue;
         }
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
         else {
+            skip("has no single definition for its placed section; its B-rep was skipped");
             continue;
         };
         let extent = feature_revolution_extent(scan, feature_id);
@@ -113,25 +113,24 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             extent,
         )?
         else {
+            skip("has no resolved axis; its B-rep was skipped");
             continue;
         };
         let Some(sketch_id) = model_sketch_id(scan, definition) else {
+            skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };
         let Some(mut profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 2)?
         else {
+            skip("has a section profile that is not a closed chain of resolved curves; its B-rep was skipped");
             continue;
         };
         let [profile] = profiles.as_mut_slice() else {
-            push_revolution_loss(
-                losses,
-                feature_id,
-                "has a section of several closed profiles; its B-rep was skipped",
-                &[],
-            );
+            skip("has a section of several closed profiles; its B-rep was skipped");
             continue;
         };
         let Some(area) = extrusion_profile_signed_area(profile) else {
+            skip("has a section profile that encloses no area; its B-rep was skipped");
             continue;
         };
         let vertex_curves = profile
@@ -272,10 +271,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             );
             continue;
         };
-        let body_id: BodyId = revolution_identity(feature_id, "body")?;
-        if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
-            continue;
-        }
         let region_id: RegionId = revolution_identity(feature_id, "region")?;
         let shell_id: ShellId = revolution_identity(feature_id, "shell")?;
         let count = profile.len();

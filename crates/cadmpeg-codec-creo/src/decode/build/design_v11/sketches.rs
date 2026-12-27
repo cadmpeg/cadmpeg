@@ -14,8 +14,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::nonblank_literal;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, ScalarDimension,
 };
@@ -30,7 +32,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, Statement,
+    CurvePoint, EntityClass, Place, SketchPlaces, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::CadIr;
@@ -292,12 +294,12 @@ pub(super) fn project(
             Anchor::Current
         };
         ctx.charge_entities(1, "project Creo v11 sketch")?;
-        let mut sketch = project_sketch(section, owner, at, options);
+        let mut sketch = project_sketch(section, owner, at.clone(), options);
         if let Some(record) = listed {
             sketch.source_settings = options::source_settings(record)?;
         }
         ir.design.sketches.push(sketch);
-        let mut points = Points::new(section)?;
+        let mut points = Points::new(section, at)?;
         let first = ir.design.sketch_entities.len();
         for curve in &section.curves {
             ctx.charge_entities(1, "project Creo v11 sketch entity")?;
@@ -446,6 +448,7 @@ enum Standing {
 }
 
 struct Points {
+    at: Anchor,
     sketch: SketchId,
     native_ref: Option<String>,
     unread_point: NonBlankString,
@@ -458,8 +461,9 @@ struct Points {
 }
 
 impl Points {
-    fn new(section: &Section) -> Result<Self, CodecError> {
+    fn new(section: &Section, at: Anchor) -> Result<Self, CodecError> {
         let mut points = Self {
+            at,
             sketch: section.id.clone(),
             native_ref: section.native_ref.clone(),
             unread_point: NonBlankString::new("creo:point")
@@ -622,7 +626,17 @@ impl Points {
 
 impl SketchPlaces<Planar> for Points {
     fn entity(&self, entity: &SketchEntityId) -> Operand<Planar> {
-        Operand::Entity(entity.clone())
+        if self.curves.contains_key(entity) || self.minted.contains_key(entity) {
+            return Operand::Entity(entity.clone());
+        }
+        StoredOperand {
+            kind: &nonblank_literal!("creo:section_entity"),
+            field: None,
+            role: None,
+            index: None,
+            record: Some(entity.as_str()),
+        }
+        .unresolved(codec_id!("creo"), &self.at)
     }
 
     fn point(&mut self, curve: &SketchEntityId, point: CurvePoint) -> Option<Operand<Planar>> {

@@ -1197,7 +1197,7 @@ fn a_reversed_intcurve_cache_reverses_its_support_pcurves() {
                         parameter_range: [0.0, 2.0],
                         discontinuities: std::array::from_fn(|_| Vec::new()),
                     },
-                    false,
+                    None,
                 )),
                 cache_fit_tolerance: None,
                 parsed_domain: Some([0.0, 2.0]),
