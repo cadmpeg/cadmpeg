@@ -4,6 +4,8 @@
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::eval::foot::nearest_starts;
+use cadmpeg_ir::eval::swept::SweepMotion;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -25,15 +27,7 @@ pub(crate) struct SweptCarrier<'a> {
 }
 
 enum Sweep<'a> {
-    Extrusion {
-        profile: &'a SolvedCurveGeometry,
-        direction: Vector3,
-    },
-    Revolution {
-        profile: &'a SolvedCurveGeometry,
-        origin: Point3,
-        axis: Vector3,
-    },
+    Profile(&'a SolvedCurveGeometry, SweepMotion),
     RollingBall(&'a ProceduralSurfaceDefinition),
 }
 
@@ -55,40 +49,35 @@ impl<'a> SweptCarrier<'a> {
         let Some(definition) = topology.construction(construction) else {
             return Ok(None);
         };
-        let profile = |id: &CurveId| match topology.curve(id)? {
-            CurveGeometry::Solved(solved) => Some(solved),
+        let profile = |id: &CurveId, motion| match topology.curve(id)? {
+            CurveGeometry::Solved(solved) => {
+                Some((Sweep::Profile(solved, motion), profile_breaks(solved)))
+            }
             CurveGeometry::Procedural { .. } => None,
         };
-        let (sweep, breaks) = match definition {
+        let swept = match definition {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-                let Some(profile) = profile(sweep.directrix()) else {
-                    return Ok(None);
-                };
-                let direction = sweep.direction().get();
-                (
-                    Sweep::Extrusion { profile, direction },
-                    profile_breaks(profile),
-                )
+                let motion = SweepMotion::Line(sweep.direction().get());
+                profile(sweep.directrix(), motion)
             }
             ProceduralSurfaceDefinition::AxisRevolution(sweep) => {
-                let Some(profile) = profile(sweep.directrix()) else {
-                    return Ok(None);
-                };
-                let sweep = Sweep::Revolution {
-                    profile,
+                let motion = SweepMotion::Turn {
                     origin: sweep.axis_origin().get(),
                     axis: *sweep.axis_direction().as_raw(),
                 };
-                (sweep, profile_breaks(profile))
+                profile(sweep.directrix(), motion)
             }
-            ProceduralSurfaceDefinition::RollingBallJet(jet) => (
+            ProceduralSurfaceDefinition::RollingBallJet(jet) => Some((
                 Sweep::RollingBall(definition),
                 jet.stations()
                     .iter()
                     .map(|station| station.knot.get())
                     .collect(),
-            ),
-            _ => return Ok(None),
+            )),
+            _ => None,
+        };
+        let Some((sweep, breaks)) = swept else {
+            return Ok(None);
         };
         let mut sections = Vec::new();
         for span in breaks.windows(2) {
@@ -185,7 +174,7 @@ impl<'a> SweptCarrier<'a> {
     }
 
     fn refined_minima(&self, distances: &[f64], allowance: Option<f64>) -> Vec<usize> {
-        let mut minima = (0..distances.len())
+        let minima = (0..distances.len())
             .filter(|&index| {
                 let neighbor = |at: Option<usize>| at.and_then(|at| distances.get(at));
                 neighbor(index.checked_sub(1)).is_none_or(|left| distances[index] <= *left)
@@ -193,10 +182,8 @@ impl<'a> SweptCarrier<'a> {
                     && allowance
                         .is_none_or(|allowance| distances[index] - self.travels[index] <= allowance)
             })
-            .collect::<Vec<_>>();
-        minima.sort_by(|left, right| distances[*left].total_cmp(&distances[*right]));
-        minima.truncate(REFINED_MINIMA);
-        minima
+            .map(|index| (distances[index], index));
+        nearest_starts(minima, REFINED_MINIMA)
     }
 }
 
@@ -222,12 +209,10 @@ impl Sweep<'_> {
     ) -> Result<Option<Section>, ResourceLimit> {
         use cadmpeg_ir::eval::finite_or_refusal;
         match self {
-            Self::Extrusion { profile, .. } | Self::Revolution { profile, .. } => Ok(
-                finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
-                    ctx, profile, parameter,
-                ))?
-                .map(|point| Section::Swept(point.get())),
-            ),
+            Self::Profile(profile, _) => Ok(finite_or_refusal(
+                cadmpeg_ir::eval::decode::curve_point_solved(ctx, profile, parameter),
+            )?
+            .map(|point| Section::Swept(point.get()))),
             Self::RollingBall(definition) => {
                 let mut arc = [Point3::new(0.0, 0.0, 0.0); 3];
                 for (point, transverse) in arc.iter_mut().zip([0.0, 0.5, 1.0]) {
@@ -259,21 +244,7 @@ impl Sweep<'_> {
     fn distance(&self, section: &Section, point: Point3) -> f64 {
         match (self, section) {
             (_, Section::Arc(arc)) => arc_distance(*arc, point),
-            (Self::Revolution { origin, axis, .. }, Section::Swept(profile)) => {
-                let meridian = |point: Point3| {
-                    let from = point.vector_from(*origin);
-                    let height = from.dot(*axis);
-                    let radial = from - axis.scale(height);
-                    [radial.dot(radial).sqrt(), height]
-                };
-                let [left, right] = [meridian(point), meridian(*profile)];
-                (left[0] - right[0]).hypot(left[1] - right[1])
-            }
-            (Self::Extrusion { direction, .. }, Section::Swept(profile)) => {
-                let from = point.vector_from(*profile);
-                let across = from - direction.scale(from.dot(*direction));
-                across.dot(across).sqrt()
-            }
+            (Self::Profile(_, motion), Section::Swept(profile)) => motion.reach(*profile, point).0,
             (Self::RollingBall(_), Section::Swept(profile)) => point.distance(*profile),
         }
     }

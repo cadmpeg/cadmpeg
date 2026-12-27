@@ -1571,7 +1571,7 @@ fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[
     };
     let start = [FiniteReal::new(start[0])?, FiniteReal::new(start[1])?];
     let foot = |start: [FiniteReal; 2], jet: &dyn Fn([f64; 2]) -> Option<(V3, [V3; 2])>| {
-        surface_foot(&search, Point3::from(point), start, |parameters| {
+        surface_foot(&search, Point3::from(point), start, |parameters, _| {
             Ok::<_, Infallible>(
                 jet(parameters.map(FiniteReal::get)).and_then(|(at, [du, dv])| {
                     Some(FootJet {
