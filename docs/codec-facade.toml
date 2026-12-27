@@ -214,3 +214,9 @@ id = "wire"
 names = ["WireCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls WireCodec directly"
+
+[[crate]]
+id = "scdoc"
+names = ["ScdocCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls ScdocCodec directly"

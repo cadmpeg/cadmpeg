@@ -1,5 +1,7 @@
 //! Sketch marker record decoding and profile point coordinates.
 
+mod admission;
+
 use super::bindings::spatial_relation_manager_ranges;
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{
