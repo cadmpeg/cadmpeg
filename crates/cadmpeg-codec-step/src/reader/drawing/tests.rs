@@ -12,6 +12,8 @@ use crate::test_support::exchange::decode_inline;
 use crate::test_support::has_loss;
 use crate::test_support::retains_record;
 
+mod saved;
+
 const UNITS: &str = "#900=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #901=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));
 #902=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));

@@ -2,7 +2,7 @@
 //! Stored-body Base features and their current-model body joins.
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -483,30 +483,9 @@ pub(crate) fn project(
     else {
         return Ok(Projection::default());
     };
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
-    let raw = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|feature| (feature.id(), feature)),
-    );
-    let labels = unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let raw = crate::record_identity::records_by_id(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut projection = Projection::default();
     let mut sources = std::collections::HashMap::new();
     let mut carriers = std::collections::HashMap::new();
@@ -521,7 +500,7 @@ pub(crate) fn project(
         };
         let token = source.identity.segment_token.as_str();
         let Some(label) = labels
-            .get(&(token, Some(source.identity.record_ordinal)))
+            .get(&(token, source.identity.record_ordinal))
             .and_then(Option::as_ref)
         else {
             continue;

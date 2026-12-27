@@ -4,12 +4,13 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
-use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
+use cadmpeg_ir::ids::HistoricalFaceId;
 use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
+use crate::feature::edge_selection::historical::EdgeKey;
 use crate::feature::thread::HoleThreadFields;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,8 +33,7 @@ pub(crate) struct SeamRead {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InputEdge {
-    pub(crate) id: HistoricalEdgeId,
-    pub(crate) selector: u32,
+    pub(crate) selector: EdgeKey,
     pub(crate) sample: EdgeGeometry,
 }
 

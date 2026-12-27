@@ -56,35 +56,51 @@ pub(crate) fn fixture(inventor: bool) -> Vec<u8> {
 }
 
 pub(crate) fn fixture_with_ufrx(ufrx: &[u8]) -> Vec<u8> {
+    with_ufrx(fixture(true), ufrx)
+}
+
+/// Adds the root stream `UFRxDoc` to a compound file whose root storage holds
+/// `RSeStorage` as directory entry 1.
+pub(crate) fn with_ufrx(mut file: Vec<u8>, ufrx: &[u8]) -> Vec<u8> {
     const STREAM_LEN: usize = 4096;
+    const STREAM_SECTORS: usize = STREAM_LEN / SECTOR_SIZE;
+    const ENTRIES: usize = SECTOR_SIZE / 128;
+    const OBJECT_TYPE: usize = 66;
     assert!(ufrx.len() <= STREAM_LEN);
-    let mut file = fixture(true);
-    file.resize(3 * SECTOR_SIZE + STREAM_LEN, 0);
-    let directory = sector_mut(&mut file, 0);
-    put_u32(directory, 128 + 68, 3);
+    let header = |at: usize| {
+        cadmpeg_core::decode::index_from_u32(u32::from_le_bytes(
+            file[at..at + 4].try_into().expect("a header word"),
+        ))
+    };
+    let (directory, fat) = (header(48), header(76));
+    let first = file.len() / SECTOR_SIZE - 1;
+    let slot = (0..file.len() / 128)
+        .find(|slot| file[(directory + 1) * SECTOR_SIZE + slot * 128 + OBJECT_TYPE] == 0)
+        .expect("a free directory entry");
+    let sector = |sector: usize| u32::try_from(sector).expect("fixture value fits u32");
+    put_u32(sector_mut(&mut file, directory), 128 + 68, sector(slot));
+    let entries = sector_mut(&mut file, directory + slot / ENTRIES);
     directory_entry(
-        directory,
-        3,
+        entries,
+        slot % ENTRIES,
         "UFRxDoc",
         2,
         NO_STREAM,
-        2,
+        sector(first),
         cadmpeg_core::decode::u64_from_index(STREAM_LEN),
     );
-    directory[3 * 128 + 67] = 0;
-    let fat = sector_mut(&mut file, 1);
-    for sector in 2..10 {
-        put_u32(
-            fat,
-            sector * 4,
-            if sector == 9 {
-                END_OF_CHAIN
-            } else {
-                u32::try_from(sector).expect("fixture value fits u32") + 1
-            },
-        );
+    entries[slot % ENTRIES * 128 + 67] = 0;
+    let last = first + STREAM_SECTORS - 1;
+    for index in first..=last {
+        let next = if index == last {
+            END_OF_CHAIN
+        } else {
+            sector(index + 1)
+        };
+        put_u32(sector_mut(&mut file, fat), index * 4, next);
     }
-    file[3 * SECTOR_SIZE..3 * SECTOR_SIZE + ufrx.len()].copy_from_slice(ufrx);
+    file.extend_from_slice(ufrx);
+    file.resize((last + 2) * SECTOR_SIZE, 0);
     file
 }
 
@@ -292,22 +308,48 @@ const AMDC_SEGMENT: SegmentIdentity = SegmentIdentity {
     type_name: "AmDcSegmentType",
 };
 
+const fn design_segment(assembly: bool) -> &'static SegmentIdentity {
+    if assembly {
+        &AMDC_SEGMENT
+    } else {
+        &DESIGN_SEGMENT
+    }
+}
+
 const AM_BREP_SEGMENT: SegmentIdentity = SegmentIdentity {
     display_name: "AmBREPSegment",
     segment_id: [0x5a; 16],
     type_name: "AmBREPSegmentType",
 };
 
+const DESIGN_VIEW_SEGMENT: SegmentIdentity = SegmentIdentity {
+    display_name: "FWxDesignViewSegment",
+    segment_id: [0x5d; 16],
+    type_name: "FWxDesignViewType",
+};
+
+/// An assembly whose design-view segment has major version `version` and holds
+/// `records`.
+pub(crate) fn assembly_with_design_views(records: &[([u8; 16], Vec<u8>)], version: u8) -> Vec<u8> {
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations {
+            design_version: version,
+            ..EnvelopeDeclarations::default()
+        },
+        &kernel_carrier_fixture(&acis_sphere_kernel_stream(21_800)),
+        (&DESIGN_VIEW_SEGMENT, records),
+        false,
+        false,
+        [1, 1],
+        None,
+    )
+}
+
 pub(crate) fn primary_envelope_fixture_after_unstored_blocks(
     design: &[([u8; 16], Vec<u8>)],
     version: u8,
     assembly: bool,
 ) -> Vec<u8> {
-    let segment = if assembly {
-        &AMDC_SEGMENT
-    } else {
-        &DESIGN_SEGMENT
-    };
     primary_envelope_fixture_with_carrier_and_failures(
         EnvelopeDeclarations {
             design_version: version,
@@ -316,7 +358,7 @@ pub(crate) fn primary_envelope_fixture_after_unstored_blocks(
             ..EnvelopeDeclarations::default()
         },
         &kernel_carrier_fixture(&acis_sphere_kernel_stream(21_800)),
-        (segment, design),
+        (design_segment(assembly), design),
         false,
         false,
         [1, 1],
@@ -349,8 +391,9 @@ pub(crate) fn primary_envelope_fixture_with_brep_records(
     design: &[([u8; 16], Vec<u8>)],
     brep: Vec<([u8; 16], Vec<u8>)>,
     design_version: u8,
+    assembly: bool,
 ) -> Vec<u8> {
-    assert!(!design.is_empty(), "a PmDc segment carries a record");
+    assert!(!design.is_empty(), "a design segment carries a record");
     let base = BaseEnvelopeRecords {
         design_version,
         brep,
@@ -367,7 +410,7 @@ pub(crate) fn primary_envelope_fixture_with_brep_records(
             ..EnvelopeDeclarations::default()
         },
         &kernel_carrier_fixture(kernel),
-        (&DESIGN_SEGMENT, design),
+        (design_segment(assembly), design),
         false,
         false,
         [1, 1],
@@ -540,11 +583,12 @@ fn primary_envelope_fixture_with_carrier_and_failures(
                 .map(|(kind, bytes)| (*kind, bytes.as_slice())),
         );
     }
-    let brep_segment = if second.type_name == AMDC_SEGMENT.type_name {
-        &AM_BREP_SEGMENT
-    } else {
-        &BREP_SEGMENT
-    };
+    let brep_segment =
+        if [AMDC_SEGMENT.type_name, DESIGN_VIEW_SEGMENT.type_name].contains(&second.type_name) {
+            &AM_BREP_SEGMENT
+        } else {
+            &BREP_SEGMENT
+        };
     let brep_layout = brep_records
         .iter()
         .map(|(kind, bytes)| (*kind, bytes.len()))
@@ -848,8 +892,12 @@ fn registry_fixture(
         push_u32(&mut bytes, 11);
         push_version(
             &mut bytes,
-            if segment.type_name == DESIGN_SEGMENT.type_name
-                || segment.type_name == AMDC_SEGMENT.type_name
+            if [
+                DESIGN_SEGMENT.type_name,
+                AMDC_SEGMENT.type_name,
+                DESIGN_VIEW_SEGMENT.type_name,
+            ]
+            .contains(&segment.type_name)
             {
                 design_version
             } else if segment.type_name == BREP_SEGMENT.type_name
@@ -1268,6 +1316,11 @@ pub(crate) fn push_u16(bytes: &mut Vec<u8>, value: u16) {
 
 /// Append a little-endian `u32`.
 pub(crate) fn push_u32(bytes: &mut Vec<u8>, value: u32) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
+/// Append a little-endian `i32`.
+pub(crate) fn push_i32(bytes: &mut Vec<u8>, value: i32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 

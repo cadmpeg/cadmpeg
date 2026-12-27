@@ -107,9 +107,7 @@ pub(crate) fn fillet_set_list_is_unadmitted(
         return false;
     }
     let stream = native_stream(&scope.id);
-    owners
-        .iter()
-        .any(|owner| native_stream(owner.id()) == stream && scope.names_owner(owner))
+    scope.referenced_owners(owners).next().is_some()
         && groups.iter().any(|group| {
             native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
         })
@@ -197,10 +195,7 @@ pub(crate) fn decode_fillet_radius_groups(
             continue;
         }
         scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
-        let scope_owners = owners
-            .iter()
-            .filter(|owner| native_stream(owner.id()) == Some(stream) && scope.names_owner(owner))
-            .collect::<Vec<_>>();
+        let scope_owners = scope.referenced_owners(owners).collect::<Vec<_>>();
         let named_owners = scope_owners
             .iter()
             .filter_map(|owner| {
@@ -464,13 +459,7 @@ pub(crate) fn disambiguate_fixed_fillet_parameters(
     owners: &[DesignParameterOwner],
 ) {
     for scope in scopes {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        if owners
-            .iter()
-            .any(|owner| native_stream(owner.id()) == Some(stream) && scope.names_owner(owner))
-        {
+        if native_stream(&scope.id).is_some() && scope.referenced_owners(owners).next().is_some() {
             if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Fillet(
                 slot,
             ) = scope.payload_mut()

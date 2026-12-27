@@ -2,6 +2,7 @@
 //! Wire bodies restated as free curves and points. IGES has no entity for a
 //! body without faces, but each of its curves is an entity of its own.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -92,7 +93,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
         for member in members {
             match member {
                 ShellMember::WireEdge { id } => {
-                    let Some(edge) = index.edges.get(id.as_str()).copied() else {
+                    let Some(edge) = index.records.edges(id.as_str()) else {
                         continue;
                     };
                     let carrier = trimmed_carrier(ctx, &index, edge).and_then(|curve| {
@@ -122,8 +123,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
                 }
                 ShellMember::FreeVertex { id } => {
                     let point = vertex_point_id(&index, id)?;
-                    free.points
-                        .extend(index.points.get(point.as_str()).copied());
+                    free.points.extend(index.records.points(point.as_str()));
                 }
                 ShellMember::Subd { .. } => {}
             }
@@ -166,11 +166,7 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         before.procedural_curves.iter().map(|row| row.id.as_str()),
         after.procedural_curves.iter().map(|row| row.id.as_str()),
     );
-    let by_id = before
-        .curves
-        .iter()
-        .map(|row| (&row.id, row))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(before);
     let mut on_edges = BTreeSet::new();
     let mut pending = before
         .edges
@@ -179,7 +175,7 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         .cloned()
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
-        if let Some(curve) = by_id.get(&id) {
+        if let Some(curve) = records.curves(id.as_str()) {
             if on_edges.insert(id) {
                 pending.extend(listed(curve));
             }
@@ -230,7 +226,8 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
     let mut members = Vec::new();
     let mut edges = BTreeSet::new();
     let placed = |vertex: &VertexId| {
-        vertex_point_id(index, vertex).is_ok_and(|point| index.points.contains_key(point.as_str()))
+        vertex_point_id(index, vertex)
+            .is_ok_and(|point| index.records.points(point.as_str()).is_some())
     };
     let regions = complete_regions(index, &body.id).ok()?;
     if regions.is_empty() {
@@ -242,7 +239,7 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
             return None;
         }
         for shell in shells {
-            let shell = index.shells.get(shell.as_str()).copied()?;
+            let shell = index.records.shells(shell.as_str())?;
             let holds_face = |face: &Face| face.shell == shell.id;
             if shell.region != region.id || index.ir.geometry.faces.iter().any(holds_face) {
                 return None;
@@ -252,8 +249,8 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
                     ShellMember::WireEdge { id } => {
                         edges.insert(id)
                             && index
-                                .edges
-                                .get(id.as_str())
+                                .records
+                                .edges(id.as_str())
                                 .is_some_and(|edge| edge.vertices().all(placed))
                     }
                     ShellMember::FreeVertex { id } => placed(id),
@@ -278,7 +275,7 @@ fn trimmed_carrier(
     let id = edge
         .curve()
         .ok_or_else(|| CodecError::NotImplemented(format!("edge {} states no curve", edge.id)))?;
-    let curve = index.curves.get(id.as_str()).copied().ok_or_else(|| {
+    let curve = index.records.curves(id.as_str()).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "IGES edge {} references missing curve {id}",
             edge.id
@@ -364,7 +361,7 @@ fn collect_constituents<'ir>(
         if !found.insert(id.clone()) {
             continue;
         }
-        let Some(child) = index.curves.get(id.as_str()).copied() else {
+        let Some(child) = index.records.curves(id.as_str()) else {
             continue;
         };
         constituents.push(child);
@@ -446,11 +443,7 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .filter(|id| curves.contains(*id) && !on_edges.contains(id))
         .cloned()
         .collect::<BTreeSet<_>>();
-    let by_id = geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let mut pending = geometry
         .curves
         .iter()
@@ -459,7 +452,7 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
         if kept.remove(&id) {
-            pending.extend(by_id.get(&id).copied().map(listed).unwrap_or_default());
+            pending.extend(records.curves(id.as_str()).map(listed).unwrap_or_default());
         }
     }
     let mut renamed = BTreeMap::new();
