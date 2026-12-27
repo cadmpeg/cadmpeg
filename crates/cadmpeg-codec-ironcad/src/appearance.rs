@@ -48,37 +48,38 @@ pub(crate) struct SmartPaint {
 
 /// Extracts part-result `SmartPaint` appearances from `Public Access Data` and
 /// binds each part's decoded bodies to its `SmartPaint` appearance when the part
-/// count matches `result_bodies`. Display facet caches in `Public Access Data`
-/// remain reported by `scene_streams`.
+/// count matches `result_bodies`. Returns `true` when at least one appearance
+/// binding was admitted. Display facet caches in `Public Access Data` remain
+/// reported by `scene_streams`.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     result_bodies: &[Vec<BodyId>],
     ir: &mut CadIr,
-) -> Result<(), CodecError> {
+) -> Result<bool, CodecError> {
     if result_bodies.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let Some(entry) = snapshot.stream(PUBLIC_ACCESS_DATA) else {
-        return Ok(());
+        return Ok(false);
     };
     if entry.logical_size() == 0 || entry.chain_error().is_some() {
-        return Ok(());
+        return Ok(false);
     }
     let Ok(stream) = ctx.run_part(|| snapshot.open_part(ctx, entry))? else {
-        return Ok(());
+        return Ok(false);
     };
     if !frame::is_framed(stream.window()) {
-        return Ok(());
+        return Ok(false);
     }
     let Ok(decoded) = ctx.run_part(|| frame::payload(ctx, stream))? else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(paints) = parse_part_paints(decoded.payload.window()) else {
-        return Ok(());
+        return Ok(false);
     };
     if paints.len() != result_bodies.len() {
-        return Ok(());
+        return Ok(false);
     }
 
     let mut unique: Vec<SmartPaint> = Vec::new();
@@ -93,17 +94,17 @@ pub(crate) fn project(
     }
     let binding_count: usize = result_bodies.iter().map(Vec::len).sum();
     if binding_count == 0 {
-        return Ok(());
+        return Ok(false);
     }
     let Some(total_count) = unique.len().checked_add(binding_count) else {
-        return Ok(());
+        return Ok(false);
     };
     let total_entities = u64_from_index(total_count);
     if ctx
         .admit_optional(0, total_entities, "admit IronCAD SmartPaint appearances")
         .is_err()
     {
-        return Ok(());
+        return Ok(false);
     }
 
     let appearance_ids: Vec<AppearanceId> = unique
@@ -149,7 +150,7 @@ pub(crate) fn project(
             ));
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Walks the `u64`-length node tree of `Public Access Data` and returns the
@@ -234,8 +235,7 @@ fn parse_smartpaint(payload: &[u8], at: usize) -> Option<SmartPaint> {
     let g = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 8)?;
     let b = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 16)?;
     let transparency = View::f64_le_at(payload, at + TRANSPARENCY_OFFSET)?;
-    let alpha = 1.0 - transparency;
-    let color = Color::new(r, g, b, alpha)?;
+    let color = Color::new(r, g, b, transparency)?.invert_alpha();
     let shininess = View::f64_le_at(payload, at + SHININESS_OFFSET).and_then(FiniteReal::new);
     let diffuse_intensity =
         View::f64_le_at(payload, at + DIFFUSE_INTENSITY_OFFSET).and_then(FiniteReal::new);

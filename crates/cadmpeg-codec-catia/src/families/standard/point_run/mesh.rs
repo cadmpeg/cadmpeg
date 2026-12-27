@@ -19,7 +19,8 @@ use super::analytic::{
     ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, SolidFace, Tables, CARRIER_TOL,
 };
 use super::freeform::FreeformFace;
-use super::{area_vector, cross, distance, dot, sub, unit, PointRunModel, Triangle};
+use super::{area_vector, cross, distance, dot, sub, unit, PointRunModel};
+use crate::closed_shell::Triangle;
 use crate::families::standard::fbb::{self, FbbFaceRun};
 use crate::families::standard::records::{
     cone_axis_without_angle, roster_uses_ffff_freeform, standard_face_bounds, PointRunPopulation,

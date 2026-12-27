@@ -1076,11 +1076,11 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         )]))
     };
     part.design.scopes[0].current = vec![CurrentState {
-        at: Position::After(Member::Feature(feature(&part, DRAFT))),
         bodies: vec![part.geometry.bodies[0].id.clone()],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(
+            Position::After(Member::Feature(feature(&part, DRAFT))),
+            EvaluationStatus::Current,
+        )
     }];
     for (of, keeps) in [(PAD, true), (DRAFT, true), (FILLET, false)] {
         part.design.names = table(feature(&part, of));

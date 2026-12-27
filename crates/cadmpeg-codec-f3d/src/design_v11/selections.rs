@@ -17,11 +17,7 @@ pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Projected<Selecti
 }
 
 pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {

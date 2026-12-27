@@ -157,7 +157,7 @@ fn contour_flange(
                 read.radius.get(),
             )),
             radius_side: shown.radius_side,
-            relief: None,
+            ..BendSpec::new()
         },
         vertex_bends: Vec::new(),
         rule: None,
@@ -189,11 +189,7 @@ fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'st
     let line = Members::new(vec![pick(PickTarget::SketchEntity(line.id.clone()), None)])
         .map_err(|_| "its bend line is not selected")?;
     let kind = SheetMetalKind::Bend {
-        line: Selection {
-            at: stating.anchor.clone(),
-            picks: Picks::Named(line),
-            native: None,
-        },
+        line: Selection::new(stating.anchor.clone(), Picks::Named(line)),
         angle: Some(stating.dimension("angle", Angle::from(read.angle), read.angle.get())),
         radius: Some(stating.dimension(
             "radius",
@@ -233,18 +229,11 @@ fn refold(
         read.neutral_factor.get(),
     ));
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Refold {
-            bends: Some(BendSet::All),
-        },
         allowance: Some(allowance),
         native_options: BTreeMap::from([
             (
                 cadmpeg_ir::codec_name!("fcstd:BendLine"),
-                NativeOption::Selection(Selection {
-                    at: stating.anchor.clone(),
-                    picks: Picks::Named(line),
-                    native: None,
-                }),
+                NativeOption::Selection(Selection::new(stating.anchor.clone(), Picks::Named(line))),
             ),
             (
                 cadmpeg_ir::codec_name!("fcstd:angle"),
@@ -263,16 +252,16 @@ fn refold(
                 )),
             ),
         ]),
-        source_settings: BTreeMap::new(),
+        ..SheetMetal::new(SheetMetalKind::Refold {
+            bends: Some(BendSet::All),
+        })
     })))
 }
 
 fn sheet_metal(kind: SheetMetalKind, allowance: Option<BendAllowance>) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
         allowance,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..SheetMetal::new(kind)
     }))
 }
 

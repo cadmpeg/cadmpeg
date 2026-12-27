@@ -849,11 +849,7 @@ fn emit_frame(
     let first_id = identifier(first.entity.byte_offset, "datum", 0)?;
     let mut references = ctx.alloc_filled(
         count,
-        DatumReference {
-            datum: first_id,
-            precedence: NonZeroU32::MIN,
-            modifiers: Vec::new(),
-        },
+        DatumReference::new(first_id, NonZeroU32::MIN),
         OPERATION,
     )?;
     let mut precedence = 1_u32;
@@ -889,10 +885,12 @@ fn emit_frame(
             stats.unresolved_target_bindings += unresolved_targets;
         }
         *reference = DatumReference {
-            datum: id,
-            precedence: NonZeroU32::new(precedence)
-                .ok_or_else(|| CodecError::malformed("zero datum precedence"))?,
             modifiers: modifiers.get(at).cloned().unwrap_or_default(),
+            ..DatumReference::new(
+                id,
+                NonZeroU32::new(precedence)
+                    .ok_or_else(|| CodecError::malformed("zero datum precedence"))?,
+            )
         };
     }
     // The reference frame states no modifiers. Tolerances that share it can

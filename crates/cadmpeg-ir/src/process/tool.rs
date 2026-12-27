@@ -123,6 +123,8 @@ pub struct Tool {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Tool, ProcessTool, id);
+
 /// The ISO 14649-111 and 14649-121 tool classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -551,6 +553,8 @@ pub struct Preset {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Preset, ProcessPreset, id);
+
 /// A machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -613,6 +617,8 @@ pub struct Machine {
     /// The machine's tool table.
     pub pockets: Vec<ToolPocket>,
 }
+
+arena_record!(Machine, ProcessMachine, id);
 
 /// Whether a machine controls rotary axes. It states neither their
 /// directions nor their kinematic order.

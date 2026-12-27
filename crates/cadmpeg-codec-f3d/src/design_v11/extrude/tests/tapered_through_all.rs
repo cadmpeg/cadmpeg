@@ -58,6 +58,7 @@ fn assert_tapers(stated: &Stated) {
             start: Some(negated(1)),
             neutral: Some(DraftNeutral::Origin),
             holes: Some(HoleDraft::WithRegion),
+            ..ExtrudeDraft::new()
         })
     );
     assert_eq!(

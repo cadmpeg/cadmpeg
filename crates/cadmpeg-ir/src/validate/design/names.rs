@@ -24,15 +24,15 @@ use crate::design::ops::sketch::{SketchPatternLayout, SketchSpace};
 use crate::design::options::SymmetricMeasure;
 use crate::design::refs::{EntityRef, Evaluated};
 use crate::design::selection::{OrderedSelection, PickTarget, Picks};
+use crate::queries::states::Arena;
 use crate::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
 use super::ops::picks;
-use super::records::DesignRecords;
-use super::resolved::Arena;
 use super::states::States;
 use super::walk::with_limits;
 use super::Held;
+use crate::queries::design::DesignRecords;
 
 pub(super) fn check<'a>(
     ctx: &DecodeContext<'_>,

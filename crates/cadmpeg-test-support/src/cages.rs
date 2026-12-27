@@ -37,12 +37,7 @@ pub fn push_cage(ir: &mut CadIr, codec: &str, cage: cadmpeg_ir::subd::SubdCage) 
     let body = BodyId::mint(id("body")).expect("identity grammar");
     let owner = ir.geometry.bodies.first().map(|first| first.id.clone());
     ir.geometry.push_cage_object(
-        cadmpeg_ir::SubdSurface {
-            id: subd.clone(),
-            scheme: cadmpeg_ir::SubdScheme::CatmullClark,
-            source_object: None,
-            cage,
-        },
+        cadmpeg_ir::SubdSurface::new(subd.clone(), cadmpeg_ir::SubdScheme::CatmullClark, cage),
         body.clone(),
         RegionId::mint(id("region")).expect("identity grammar"),
         ShellId::mint(id("shell")).expect("identity grammar"),

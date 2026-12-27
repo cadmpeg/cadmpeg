@@ -49,8 +49,8 @@ use cadmpeg_ir::geometry::{
     procedural_surfaces::ProceduralSurfaceDefinition,
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
@@ -1162,11 +1162,7 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         let remaining = pending_sides_requiring_completion(ir, pending);
         let after = remaining.len();
         let opposite_available = || {
-            let mut lanes = BTreeMap::<&ProceduralCurveId, usize>::new();
-            for ((procedural_id, _), _) in &remaining {
-                *lanes.entry(procedural_id).or_default() += 1;
-            }
-            lanes.values().any(|missing| *missing == 1)
+            !cadmpeg_core::decode::unique_keys(remaining.iter().map(|((id, _), _)| id)).is_empty()
         };
         if (after >= before && (!first_wave || !(deferred || opposite_available())))
             || support_uv_budget_exhausted(support_budget)
@@ -2889,15 +2885,32 @@ fn attempt_support_uv_lane(
                     let candidate = match &surface.geometry {
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                             if let Some(seed) = seed {
-                                fit_nurbs_surface_parameter_locally(
-                                    geometry_budget.ctx,
-                                    nurbs,
-                                    *point,
-                                    Some(seed),
-                                    solve_tolerance,
-                                    geometry_budget,
-                                )?
-                                .map(|parameters| (parameters.get(), true))
+                                let tight = if origin == SeedOrigin::Decoded
+                                    && solve_tolerance > LINEAR_RESOLUTION_MM
+                                {
+                                    fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        LINEAR_RESOLUTION_MM,
+                                        geometry_budget,
+                                    )?
+                                } else {
+                                    None
+                                };
+                                let fitted = match tight {
+                                    Some(parameters) => Some(parameters),
+                                    None => fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        solve_tolerance,
+                                        geometry_budget,
+                                    )?,
+                                };
+                                fitted.map(|parameters| (parameters.get(), true))
                             } else {
                                 unseeded_nurbs_surface_parameters_with_index_and_budget(
                                     model_index,
@@ -4572,19 +4585,13 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             .or_default()
             .push(source_index);
     }
-    let mut loop_faces: HashMap<
-        &cadmpeg_ir::ids::LoopId,
-        &cadmpeg_ir::ids::FaceId,
-        FastBuildHasher,
-    > = HashMap::with_capacity_and_hasher(ir.geometry.loops.len(), FastBuildHasher::default());
-    for loop_ in &ir.geometry.loops {
-        loop_faces.insert(&loop_.id, &loop_.face);
-    }
     let mut face_surfaces: HashMap<&cadmpeg_ir::ids::FaceId, &SurfaceId, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(ir.geometry.faces.len(), FastBuildHasher::default());
     for face in &ir.geometry.faces {
         face_surfaces.insert(&face.id, &face.surface);
     }
+    let loop_surfaces =
+        cadmpeg_ir::topology::owners::loops_from_faces(&face_surfaces, &ir.geometry.loops);
     let mut edge_curves: HashMap<&cadmpeg_ir::ids::EdgeId, &CurveId, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
     let mut edge_tolerances: HashMap<&cadmpeg_ir::ids::EdgeId, f64, FastBuildHasher> =
@@ -4615,10 +4622,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         }) else {
             continue;
         };
-        let Some(surface) = loop_faces
-            .get(&coedge.owner_loop)
-            .and_then(|face| face_surfaces.get(*face))
-        else {
+        let Some(surface) = loop_surfaces.get(&coedge.owner_loop) else {
             continue;
         };
         let Some(curve) = edge_curves.get(&coedge.edge) else {
@@ -4976,11 +4980,9 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         if let Some(&coedge_index) = coedge_indices.get(&coedge_id) {
             let coedge = &mut ir.geometry.coedges[coedge_index];
             if coedge.pcurves.is_empty() {
-                coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
-                    pcurve: pcurve_id,
-                    isoparametric: None,
-                    parameter_range: None,
-                });
+                coedge
+                    .pcurves
+                    .push(cadmpeg_ir::topology::PcurveUse::new(pcurve_id));
             }
         }
     }
@@ -5205,8 +5207,8 @@ fn completed_pcurve_departure(
             _ => None,
         };
         Ok::<_, ResourceLimit>(Some(FootJet {
-            point,
             partials: tangent.map(|tangent| [tangent]),
+            ..FootJet::new(point)
         }))
     };
     let search = FootSearch {

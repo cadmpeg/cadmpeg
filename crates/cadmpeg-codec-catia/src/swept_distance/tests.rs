@@ -30,12 +30,9 @@ fn holds(
 ) {
     let construction = ProceduralSurfaceId::mint("catia:test:construction#0").expect("surface id");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: directrix(),
-        geometry: CurveGeometry::Solved(profile),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(directrix(), CurveGeometry::Solved(profile)));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
         definition,

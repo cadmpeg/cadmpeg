@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Frame whole-body reference tails by stable `MetaStream` registration.
 
+use crate::design::decode::scopes::shared_frames::zeros;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -131,14 +132,12 @@ fn recipe_selection_nodes(
     version: u32,
 ) -> Option<(bool, tail::ReferenceRunSpan)> {
     indexed_header(&mut view, frame, type_ordinal)?;
-    let zeros = match version {
+    let zero_run = match version {
         2 => recipe_v2::FLAG_BYTE - recipe_v2::ZERO_RUN,
         3 => recipe_v3::FLAG_BYTE - recipe_v3::ZERO_RUN,
         _ => return None,
     };
-    if view.take(zeros)?.iter().any(|byte| *byte != 0) {
-        return None;
-    }
+    zeros(&mut view, zero_run)?;
     let flag = match view.u8()? {
         0 => false,
         1 => true,
@@ -182,12 +181,7 @@ fn references(
 }
 
 fn is_selection(kind: &SegmentTypeData, guid: &str) -> bool {
-    kind.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && kind
-            .base_type_guid
-            .value()
-            .is_some_and(|guid| guid.as_str().eq_ignore_ascii_case(BASE_GUID))
-        && kind.module == "Fusion"
+    kind.is_type(guid) && kind.has_base(BASE_GUID) && kind.module == "Fusion"
 }
 
 pub(super) fn is_selection_type(kind: &SegmentTypeData) -> bool {
@@ -302,9 +296,9 @@ pub(crate) fn decode(
         given_up: Vec::new(),
     };
     for entry in &scan.entries {
-        let Some(prefix_name) = entry.name.strip_suffix("MetaStream.dat") else {
+        if !cadmpeg_f3d_native::ids::is_meta_stream(&entry.name) {
             continue;
-        };
+        }
         let Some(meta_view) = scan.entry_view(&entry.name) else {
             continue;
         };
@@ -316,8 +310,10 @@ pub(crate) fn decode(
             continue;
         }
         let meta = scan.parsed_metastream(&entry.name)?;
-        let bulk_name = format!("{prefix_name}BulkStream.dat");
-        let Some(root) = scan.entry_view(&bulk_name) else {
+        let Some((bulk_name, root)) = scan
+            .paired_bulk(&entry.name)
+            .and_then(|bulk| Some((&bulk.name, scan.entry_view(&bulk.name)?)))
+        else {
             continue;
         };
         let frames = primary_record_frames(&meta, root.remaining())?;
@@ -377,7 +373,7 @@ pub(crate) fn decode(
                     (|| -> Result<DesignBodyReferenceTail, CodecError> {
                         DesignBodyReferenceTail::try_from(DesignBodyReferenceTailWire {
                             id: super::text::design_record_id(
-                                &bulk_name,
+                                bulk_name,
                                 ":design-body-reference-tail#",
                                 u64_from_index(frame.start),
                             ),
@@ -396,7 +392,7 @@ pub(crate) fn decode(
                     &mut result.given_up,
                     cadmpeg_ir::unknown::part::Cause::Unreadable,
                     crate::design::decode::record::RecordFrame::new(
-                        &bulk_name,
+                        bulk_name,
                         frame.start,
                         frame.end,
                     ),
@@ -418,3 +414,6 @@ pub(crate) fn decode(
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests;

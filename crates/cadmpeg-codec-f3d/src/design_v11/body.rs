@@ -997,13 +997,15 @@ fn operation(
             stored.prefix.as_ref(),
             source,
         )),
-        DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
+        DesignScopePayload::SurfaceStitch(stored) => {
+            Some(surfaces::stitch(stored.as_ref(), source))
+        }
         DesignScopePayload::UnStitch(stored) => Some(surfaces::unstitch(stored.as_ref(), source)),
         DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
         DesignScopePayload::SurfaceUntrim(stored) => {
             Some(surfaces::untrim(stored.as_ref(), source))
         }
-        DesignScopePayload::SurfaceRuled(stored) => Some(surfaces::ruled(stored, source)),
+        DesignScopePayload::SurfaceRuled(Some(stored)) => Some(surfaces::ruled(stored, source)),
         DesignScopePayload::SurfaceTrim => Some(surfaces::trim(source)),
         DesignScopePayload::SilhouetteSplit(Some(stored)) => {
             Some(surfaces::silhouette(stored, source))
@@ -1058,8 +1060,7 @@ pub(super) fn input(
     ConstructionInput {
         role: role.map(|(subject, relation)| InputRole { subject, relation }),
         reference: Some(InputReference::Picks(selection)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -1075,11 +1076,7 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
         picks: Picks::Rule {
             terms: terms
                 .into_iter()
-                .map(|seeds| RuleTerm {
-                    rule: rule.clone(),
-                    seeds,
-                    propagation: None,
-                })
+                .map(|seeds| RuleTerm::new(rule.clone(), seeds))
                 .collect(),
             excluded: Vec::new(),
             resolved,
@@ -1110,9 +1107,8 @@ pub(super) fn propagated<O: MemberOrder>(
     let picks = match selection.picks {
         Picks::Named(seeds) if !seeds.as_slice().is_empty() => Picks::Rule {
             terms: vec![RuleTerm {
-                rule: SelectionRule::Explicit,
-                seeds,
                 propagation,
+                ..RuleTerm::new(SelectionRule::Explicit, seeds)
             }],
             excluded: Vec::new(),
             resolved: None,
@@ -1200,6 +1196,7 @@ pub(super) fn output(
             op,
             targets: Some(targets),
         })),
+        ..SolidOutput::new()
     }
 }
 
@@ -1254,16 +1251,14 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
     );
     Some(FeatureOperation::Combine(Box::new(Combine {
         target: Some(source.records([stored.target_record_index], "the target body")),
-        tools: source.selection(tools, "the tool bodies"),
         op: Some(operation),
         tools_after: Some(if stored.keep_tools {
             ToolDisposition::Kept
         } else {
             ToolDisposition::Consumed
         }),
-        new_component: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Combine::new(source.selection(tools, "the tool bodies"))
     })))
 }
 
@@ -1275,14 +1270,13 @@ fn split(
     source_settings: NativeOptions,
 ) -> FeatureOperation {
     FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
+        source_settings,
+        ..Split::new(SplitMode::ByTools {
             targets: Some(targets),
             tools,
             method,
             kept: Some(Kept::All { form: Some(form) }),
-        },
-        native_options: NativeOptions::new(),
-        source_settings,
+        })
     }))
 }
 
@@ -1718,10 +1712,8 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
         );
     }
     FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-        faces: source.members(faces, "the faces to delete"),
         heal: Some(heal),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteFaces::new(source.members(faces, "the faces to delete"))
     }))
 }
 
@@ -1836,12 +1828,9 @@ fn shell(
     };
     Some(FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
-        removed,
         thickness: Some(thickness),
-        faces: Vec::new(),
         join: stored.rounded_corners.map(offset_join),
-        face_meeting: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ShellFeature::new(removed)
     })))
 }

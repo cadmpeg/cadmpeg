@@ -5,8 +5,8 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use super::Coedge;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CoedgeId, EdgeId};
-use crate::index::FastBuildHasher;
 
 /// Links the uses of each edge into one ring in the order of `coedges`, the
 /// last use to the first. The only use of an edge names itself.

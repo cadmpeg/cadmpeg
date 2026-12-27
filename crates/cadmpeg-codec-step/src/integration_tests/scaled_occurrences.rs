@@ -445,10 +445,9 @@ fn variant_preserves_appearance_layer_attribute_and_pmi_targets() {
         AppearanceBindingId::mint("test:meta:appearance-binding#path").unwrap(),
         InstanceTarget {
             entity: AppearanceTarget::Body(body_id.clone()),
-            path: Some(OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(occ_id),
-                configuration: None,
-            }])),
+            path: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                occ_id,
+            ))])),
             state: None,
         },
         appearance_id,
@@ -456,23 +455,24 @@ fn variant_preserves_appearance_layer_attribute_and_pmi_targets() {
     ir.model.appearance_bindings.push(path_binding);
 
     ir.model.presentation_layers.push(PresentationLayer {
-        id: cadmpeg_ir::ids::LayerId::mint("test:meta:layer#main").unwrap(),
-        name: "MainLayer".to_owned(),
-        parent: None,
-        description: None,
         visible: Some(true),
         items: [InstanceTarget::new(PresentationItem::Body {
             body: body_id.clone(),
         })]
         .into_iter()
         .collect(),
-        native_ref: None,
+        ..PresentationLayer::new(
+            cadmpeg_ir::ids::LayerId::mint("test:meta:layer#main").unwrap(),
+            "MainLayer".to_owned(),
+        )
     });
     ir.model.attributes.push(SourceAttribute {
-        id: AttributeId::mint("test:meta:attribute#tag").unwrap(),
-        target: InstanceTarget::new(AttributeTarget::Body(body_id)),
-        name: "tag".to_owned(),
         values: vec![Some(AttributeValue::String("mirror-me".to_owned()))],
+        ..SourceAttribute::new(
+            AttributeId::mint("test:meta:attribute#tag").unwrap(),
+            InstanceTarget::new(AttributeTarget::Body(body_id)),
+            "tag".to_owned(),
+        )
     });
     ir.model.pmi.push(PmiAnnotation::new(
         PmiId::mint("test:meta:pmi#datum-a").unwrap(),
@@ -541,15 +541,13 @@ fn asm_nested_fixture_scaled_and_mirrored_round_trips_without_operator() {
 fn occurrence_with_procedural_surface_without_solved_form_has_no_operator() {
     let mut ir = single_occurrence_cube(diag(-2.0, 2.0, 2.0, 3.0, 4.0, 5.0));
     let directrix_id = CurveId::mint("test:proc:curve#dir").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: directrix_id.clone(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+    ir.geometry.curves.push(Curve::new(
+        directrix_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             UnitVector3::X_AXIS,
         ))),
-    });
+    ));
     let sweep_id = ProceduralSurfaceId::mint("test:proc:procedural-surface#sweep").unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         sweep_id.clone(),

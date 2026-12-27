@@ -19,25 +19,6 @@ fn bend() -> FeatureOperation {
     let option =
         |value| NativeOption::Length(Dimension::Literal(Length::new(value).expect("length")));
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::AttachedBend {
-            plate: mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#plate"),
-            attachment: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            inside_radius: positive(11.0),
-            relief: AttachedRelief {
-                form: AttachedReliefForm::StyleDefault,
-                width: positive(13.0),
-                depth: positive(17.0),
-                minimum_remnant: nonnegative(0.0),
-                seam_gap: nonnegative(19.0),
-            },
-            transition_form: TransitionForm::StyleDefault,
-            transition_radius: nonnegative(23.0),
-        },
-        allowance: None,
         native_options: NativeOptions::from([
             (
                 cadmpeg_ir::codec_name!("inventor:relief_width"),
@@ -48,7 +29,20 @@ fn bend() -> FeatureOperation {
                 option(23.0),
             ),
         ]),
-        source_settings: NativeOptions::new(),
+        ..SheetMetal::new(SheetMetalKind::AttachedBend {
+            plate: mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#plate"),
+            attachment: Selection::new(Anchor::Input, Picks::Unread),
+            inside_radius: positive(11.0),
+            relief: AttachedRelief {
+                form: AttachedReliefForm::StyleDefault,
+                width: positive(13.0),
+                depth: positive(17.0),
+                minimum_remnant: nonnegative(0.0),
+                seam_gap: nonnegative(19.0),
+            },
+            transition_form: TransitionForm::StyleDefault,
+            transition_radius: nonnegative(23.0),
+        })
     }))
 }
 

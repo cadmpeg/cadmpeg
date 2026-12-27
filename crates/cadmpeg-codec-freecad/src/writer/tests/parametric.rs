@@ -746,10 +746,7 @@ fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr, _reason: &str) {
 fn formula(text: &str, ids: &[&ParameterId]) -> ParameterDefinition {
     let refs = ids
         .iter()
-        .map(|id| ParameterRef {
-            target: RefTarget::Parameter((*id).clone()),
-            through: None,
-        })
+        .map(|id| ParameterRef::new(RefTarget::Parameter((*id).clone())))
         .collect::<Vec<_>>();
     ParameterDefinition::Expression(Expression::Neutral(Neutral(
         expr::parse(text, &refs, &[]).unwrap(),
@@ -922,12 +919,10 @@ fn foreign_settings_do_not_change_the_archive_or_losses_but_native_options_still
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
         panic!("unexpected branch")
     };
-    plane.mode = Some(SourceMode {
+    plane.mode = Some(SourceMode::new(
         codec,
-        method: NativeNameValue::Text(NonBlankString::new("Plane").unwrap()),
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-    });
+        NativeNameValue::Text(NonBlankString::new("Plane").unwrap()),
+    ));
     let base = super::super::parametric::plan(&ir).unwrap();
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
         panic!("unexpected branch")
@@ -1070,12 +1065,7 @@ fn bodies_are_written_without_each_unsupported_history() {
     expect_bodies_without_history(&symmetric, "symmetric Extrude span");
 
     let mut draft = base.clone();
-    design::extrude(&mut draft, "Pad").draft = Some(ExtrudeDraft {
-        end: None,
-        start: None,
-        neutral: None,
-        holes: None,
-    });
+    design::extrude(&mut draft, "Pad").draft = Some(ExtrudeDraft::new());
     expect_bodies_without_history(&draft, "draft");
 
     let mut suppressed = base.clone();
@@ -1125,6 +1115,7 @@ fn bodies_are_written_without_each_unsupported_history() {
                 region: SketchRegion {
                     outer: vec![boundary],
                     holes: inner,
+                    ..SketchRegion::new()
                 },
             });
         expect_bodies_without_history(&selection, reason);
@@ -1134,21 +1125,9 @@ fn bodies_are_written_without_each_unsupported_history() {
     design::push_feature(
         &mut unsupported_fillet,
         "Fillet",
-        FeatureOperation::Fillet(Box::new(cadmpeg_ir::design::ops::dressup::Fillet {
-            sets: Vec::new(),
-            controls: cadmpeg_ir::design::ops::dressup::BlendControls {
-                corner_style: None,
-                corners: Vec::new(),
-                limits: Vec::new(),
-                keep: None,
-                transitions: Vec::new(),
-                overflow: None,
-                keep_features: None,
-                round_corners: None,
-            },
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
-        })),
+        FeatureOperation::Fillet(Box::new(cadmpeg_ir::design::ops::dressup::Fillet::new(
+            cadmpeg_ir::design::ops::dressup::BlendControls::new(),
+        ))),
     );
     expect_bodies_without_history(&unsupported_fillet, "Fillet");
 
@@ -1191,12 +1170,7 @@ fn pocket_in_a_stored_pad() -> cadmpeg_ir::CadIr {
         "Sketch",
         Dimension::Literal(Length::new(10.0).unwrap()),
     );
-    design::extrude(&mut ir, "Pad").draft = Some(ExtrudeDraft {
-        end: None,
-        start: None,
-        neutral: None,
-        holes: None,
-    });
+    design::extrude(&mut ir, "Pad").draft = Some(ExtrudeDraft::new());
     store_cube_after(&mut ir, "Pad", EvaluationStatus::Current);
     design::push_sketch(
         &mut ir,
@@ -1216,15 +1190,6 @@ fn pocket_in_a_stored_pad() -> cadmpeg_ir::CadIr {
 fn store_cube_after(ir: &mut cadmpeg_ir::CadIr, feature: &str, status: EvaluationStatus) {
     let records = ir.geometry.clone();
     ir.design.evaluations.push(Evaluation {
-        id: format!("synthetic:test:evaluation#{feature}")
-            .try_into()
-            .expect("an id"),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            feature,
-        )))),
-        status,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -1232,7 +1197,16 @@ fn store_cube_after(ir: &mut cadmpeg_ir::CadIr, feature: &str, status: Evaluatio
                 ..Default::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            format!("synthetic:test:evaluation#{feature}")
+                .try_into()
+                .expect("an id"),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                feature,
+            )))),
+            status,
+        )
     });
 }
 
@@ -1558,10 +1532,12 @@ fn bodies_are_written_where_a_model_attribute_owns_a_parameter() {
     parameter.owner = Some(ParameterOwner::Attribute(id.clone()));
     let value = AttributeValue::Parameter(parameter.id.clone());
     ir.model.attributes.push(SourceAttribute {
-        id,
-        target: AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
-        name: "Height".into(),
         values: vec![Some(value)],
+        ..SourceAttribute::new(
+            id,
+            AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
+            "Height".into(),
+        )
     });
     expect_bodies_without_history(&ir, "belongs to model attribute");
 }
@@ -1572,11 +1548,8 @@ fn bodies_of_a_stale_state_are_written_with_the_stale_loss() {
     design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
     let at = Position::After(Member::Feature(design::feature_id("Pocket")));
     ir.design.scopes[0].current = vec![CurrentState {
-        at,
-        status: EvaluationStatus::Stale,
         bodies: vec![ir.geometry.bodies[0].id.clone()],
-        poses: std::collections::BTreeMap::new(),
-        native_ref: None,
+        ..CurrentState::new(at, EvaluationStatus::Stale)
     }];
     expect_bodies_without_history(&ir, "suppressed");
     let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
@@ -1878,14 +1851,11 @@ fn parametric_unread_support_reports_the_assumed_xy_plane() {
         panic!("unexpected branch")
     };
     plane.inputs.push(ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Picks::Unread,
+        ))),
+        ..ConstructionInput::new()
     });
     assert!(has_assumption(&ir));
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {

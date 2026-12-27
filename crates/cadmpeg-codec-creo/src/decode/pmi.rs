@@ -592,9 +592,8 @@ fn datum_system(
                 id
             };
             references.push(DatumReference {
-                datum,
-                precedence,
                 modifiers: modifier.into_iter().collect(),
+                ..DatumReference::new(datum, precedence)
             });
         }
     }

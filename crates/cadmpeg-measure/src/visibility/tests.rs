@@ -110,14 +110,10 @@ fn a_shown_instance_keeps_a_shared_body_visible_in_model_space() {
 fn nested_visibility_override_selects_one_instance() {
     let mut ir = assembly();
     instance(&mut ir, "outer").overrides.push(NestedOverride {
-        path: OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence("inner")),
-            configuration: None,
-        }]),
-        transform: None,
-        suppressed: None,
         visible: Some(false),
-        representation: None,
+        ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            occurrence("inner"),
+        ))]))
     });
     assert_eq!(shown(&ir, None), Some(false));
     assert_eq!(shown(&ir, Some("inner")), Some(false));
@@ -133,16 +129,13 @@ fn nested_visibility_override_selects_one_instance() {
 #[test]
 fn every_occurrence_above_an_instance_body_is_a_visibility_gate() {
     let mut ir = assembly();
-    let step = |key: &str| PathStep {
-        occurrence: StepRef::Occurrence(occurrence(key)),
-        configuration: None,
-    };
+    let step = |key: &str| PathStep::new(StepRef::Occurrence(occurrence(key)));
     for entry in &mut ir.model.product_definitions {
         entry.bodies.clear();
         if entry.id == definition("root") {
             entry.instance_bodies.push(InstanceBodies {
-                occurrence: OccurrencePath(vec![step("outer"), step("inner")]),
                 bodies: vec![ir.geometry.bodies[0].id.clone()],
+                ..InstanceBodies::new(OccurrencePath(vec![step("outer"), step("inner")]))
             });
         }
     }

@@ -16,18 +16,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::reference::{near, Projection, POINT_TOLERANCE};
 use super::{property, Properties};
-use crate::annotation::{dimension_type, enumeration_entry, enumeration_property, DimensionType};
+use crate::annotation::pmi::Measurement;
+use crate::annotation::{dimension_type, DimensionType};
 use crate::brep::{
     parse_shape_payload, Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry,
 };
 use crate::facts::attribute;
+use crate::facts::{enumeration_entry, enumeration_property};
 use crate::loss::FreecadLossCode;
 use crate::native::{AnnotationRuntimeType, ObjectRecord};
-
-pub(crate) struct Measurement {
-    pub(crate) value: Option<FiniteReal>,
-    pub(crate) anchors: Vec<FiniteVector<2>>,
-}
 
 pub(super) fn measure(
     ctx: &DecodeContext<'_>,

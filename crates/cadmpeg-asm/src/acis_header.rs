@@ -10,9 +10,7 @@ use crate::kernel_header::RefWidth;
 use crate::sab::{lex, Lexed};
 use cadmpeg_core::decode::View;
 
-use crate::kernel_header::{
-    read_string_region, BinaryHeader, HeaderRegion, KernelFamily, KernelHeader,
-};
+use crate::kernel_header::{read_string_region, BinaryHeader, KernelFamily, KernelHeader};
 use crate::layout::acisheader_binaryfile4 as acis_bf4;
 
 /// Exact binary ACIS magic, without a width suffix.
@@ -40,10 +38,9 @@ pub fn parse(bytes: &[u8]) -> Option<BinaryHeader> {
         linear: None,
         angular: None,
     };
-    let HeaderRegion {
-        strings: [family, version, date],
-        doubles: [scale, linear, angular],
-    } = read_string_region(bytes, acis_bf4::LEN);
+    let region = read_string_region(bytes, acis_bf4::LEN);
+    let [family, version, date] = region.text();
+    let [scale, linear, angular] = region.doubles;
     header.product_family = family;
     header.product_version = version;
     header.save_date = date;

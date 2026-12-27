@@ -12,18 +12,18 @@ use std::sync::{Arc, OnceLock};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-use crate::design::edit::state_view::StateChains;
-use crate::design::edit::{EditError, ExtentIndex};
 use crate::design::evaluation::{CurrentState, Evaluation, StateDelta};
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Topology};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::FastBuildHasher;
+use crate::queries::state_view::StateChains;
+use crate::queries::states::{records, Arena};
+use crate::queries::{EditError, ExtentIndex};
 
-use super::records::PositionKey;
-use super::resolved::{records, Arena};
+use crate::queries::design::PositionKey;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
@@ -55,7 +55,7 @@ pub(super) struct Extent<'a> {
 
 pub(super) struct Instance<'a> {
     pub(super) path: &'a OccurrencePath,
-    pub(super) records: HashSet<&'a str>,
+    pub(super) records: FastSet<&'a str>,
 }
 
 enum Reached<'a> {
@@ -347,6 +347,19 @@ impl<'a> States<'a> {
             .contains(id)
             .then(|| get(&self.ir.geometry, self.geometry.get(id)?))
             .flatten()
+    }
+
+    pub(super) fn has_evaluation(&self, evaluation: &str) -> bool {
+        let Some(mut last) = self.chains.index(evaluation) else {
+            return false;
+        };
+        for index in self.chains.down(last) {
+            last = index;
+            if self.layers[index].is_none() {
+                return false;
+            }
+        }
+        self.chains.start(last).is_ok()
     }
 
     pub(super) fn table(&self, evaluation: &str) -> Option<BTreeMap<&'a EntityRef, &'a NameEntry>> {

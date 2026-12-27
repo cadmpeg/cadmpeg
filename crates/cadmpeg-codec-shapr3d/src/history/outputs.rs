@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::CadIr;
@@ -200,18 +200,9 @@ impl StepOutputs {
                 }
                 let entry = names
                     .entry(EntityRef::Body(body_id.clone()))
-                    .or_insert(NameEntry {
-                        name: None,
-                        native: None,
-                    });
+                    .or_insert(NameEntry::new());
                 if entry.name.is_none() {
-                    entry.name = Some(TopoName::Generated {
-                        kind: NameKind::Body,
-                        feature: feature.clone(),
-                        role: Some(GenerationRole::Body),
-                        generator: None,
-                        index: None,
-                    });
+                    entry.name = Some(TopoName::made_body(feature.clone(), None));
                 }
             }
         }
@@ -222,11 +213,11 @@ impl StepOutputs {
             scope.current.clear();
             if !current_set.is_empty() {
                 scope.current.push(CurrentState {
-                    at: Position::After(Member::Container(timeline_container_id())),
                     bodies: current_set.into_iter().collect(),
-                    poses: BTreeMap::new(),
-                    status: EvaluationStatus::Current,
-                    native_ref: None,
+                    ..CurrentState::new(
+                        Position::After(Member::Container(timeline_container_id())),
+                        EvaluationStatus::Current,
+                    )
                 });
             }
         }
@@ -248,6 +239,7 @@ mod tests {
         replay_instances, CallCreated, CallForked, CallKey, CallKind, CallRecord, CallTable,
         CallTouched, HistoryNameTable, PlacementOp, TouchState,
     };
+    use cadmpeg_ir::design::names::{GenerationRole, NameKind};
     use cadmpeg_ir::identity_component;
     use cadmpeg_ir::ids::IdentityNamespace;
 
@@ -488,15 +480,7 @@ mod tests {
         use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
         use cadmpeg_ir::topology::{Body, BodyKind};
 
-        let make_body = |id: &BodyId| Body {
-            id: id.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        };
+        let make_body = |id: &BodyId| Body::new(id.clone(), BodyKind::Solid);
 
         let current_body = test_body_id("current");
         let pruned_body = test_body_id("pruned");
@@ -525,8 +509,8 @@ mod tests {
         ir.model.product_definitions[0]
             .instance_bodies
             .push(InstanceBodies {
-                occurrence: OccurrencePath::from_iter([occ_id]),
                 bodies: vec![instance_body.clone()],
+                ..InstanceBodies::new(OccurrencePath::from_iter([occ_id]))
             });
         ir.model.product_definitions.push(child_def);
 
