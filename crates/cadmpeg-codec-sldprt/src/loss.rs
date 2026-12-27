@@ -490,6 +490,8 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     DesignInContextCopyUnread,
     DesignParameterOwnerAssumed,
+    /// The mates of a body move do not tell which entity is on a moved body.
+    DesignBodyMateSideAssumed,
     /// A dimension takes a parameter of its name that no feature object holds.
     DesignLooseParameterAssumed,
     DesignInContextConfigurationAssumed,
@@ -1006,6 +1008,7 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignBodyMateSideAssumed => "design.body-mate-side-assumed",
             Self::DesignLooseParameterAssumed => "design.loose-parameter-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
@@ -1409,6 +1412,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
@@ -1667,6 +1671,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
@@ -2358,6 +2363,7 @@ mod tests {
                 "design.operand-native",
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
+                "design.body-mate-side-assumed",
                 "design.loose-parameter-assumed",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
