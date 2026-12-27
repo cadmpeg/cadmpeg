@@ -2596,3 +2596,52 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the SolveSpaceREVa identity"
 discriminants = { header = "any other input" }
 witness = "code:crates/cadmpeg-codec-slvs/src/parser.rs"
+
+# =============================================================================
+# Industry Foundation Classes (.ifc, .ifczip)
+# =============================================================================
+[format.ifc]
+complete = false
+
+[[dialect]]
+id = "ifc:ifc2x3"
+title = "IFC2X3 / IFC2X3_TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC2X3 or IFC2X3_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4"
+title = "IFC4 / IFC4 ADD1 / ADD2 / ADD2 TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4, IFC4_ADD1, IFC4_ADD2, or IFC4_ADD2_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x1"
+title = "IFC4X1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x2"
+title = "IFC4X2 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X2" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x3"
+title = "IFC4X3 / IFC4X3 ADD1 / ADD2 / TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X3, IFC4X3_ADD1, IFC4X3_ADD2, or IFC4X3_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifcxml"
+title = "ifcXML encoding (ISO 16739 XML serialization)"
+discriminants = { root_element = "ifcXML or uos with an IFC XML namespace" }
+witness = "code:crates/cadmpeg-codec-ifc/src/container.rs"
+
+[[dialect]]
+id = "ifc:unknown"
+unknown_kind = "recovered-residual"
+title = "IFC Part 21 exchange with an unrecognized or missing FILE_SCHEMA"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "any other IFC* or absent identifier" }
+witness = "code:crates/cadmpeg-codec-ifc/src/dialect.rs"

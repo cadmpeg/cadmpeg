@@ -65,9 +65,10 @@ pub(in crate::decode) fn chart_paths(body: &[u8]) -> Option<[[[f64; 2]; 2]; 2]> 
     } else {
         body
     };
-    let values =
-        crate::scalar::decode_pcurve_scalar_frame(body, &crate::scalar::ScalarCache::default())?
-            .values;
+    let values = crate::curve::body::endpoint_prefix(body, &crate::scalar::ScalarCache::default())
+        .filter(|(_, end)| *end == body.len())?
+        .0
+        .values;
     Some([
         [[values[0], values[1]], [values[4], values[5]]],
         [[values[2], values[3]], [values[6], values[7]]],
@@ -140,7 +141,7 @@ pub(in crate::decode) fn shared_generator(
 
 #[cfg(test)]
 mod tests {
-    use super::{shared_generator, CylinderEquation, CylinderPatch};
+    use super::{chart_paths, shared_generator, CylinderEquation, CylinderPatch};
     use crate::test_support::positional_cylinder_frame;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use std::f64::consts::PI;
@@ -156,6 +157,15 @@ mod tests {
 
     fn path(angle: f64) -> [[f64; 2]; 2] {
         [[angle, 0.0], [angle, 5.0]]
+    }
+
+    #[test]
+    fn chart_paths_share_the_owned_endpoint_quarter_reading() {
+        let expected = Some([[[0.25; 2]; 2]; 2]);
+        assert_eq!(chart_paths(&[0x0d, 0xe6, 0xe6, 0xe4]), expected);
+        assert_eq!(chart_paths(&[0xfc, 2, 0x0d, 0xe6, 0xe6, 0xe4]), expected);
+        assert!(chart_paths(&[0x0d, 0xe6, 0xe6]).is_none());
+        assert!(chart_paths(&[0xfc, 3, 0x0d, 0xe6, 0xe6, 0xe4]).is_none());
     }
 
     #[test]

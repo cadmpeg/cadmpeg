@@ -1626,6 +1626,9 @@ impl ReplaySolves {
                     key.add([2].into_iter())?;
                     key.surface_geometry(surface)?;
                 }
+                // Many curves can share one long section, and each would
+                // hash it whole.
+                carrier::Support::LinearSweep { .. } => return None,
             }
             key.pcurve(pcurve)?;
             key.numbers(&range)?;

@@ -102,7 +102,6 @@ pub(in super::super) fn build_report(
             ),
         );
     }
-    losses.extend(crate::decode::analytic::pcurves::unresolved_pcurve_chart_losses(scan));
 
     if let Some(loss) = classification.loss() {
         losses.push(loss);

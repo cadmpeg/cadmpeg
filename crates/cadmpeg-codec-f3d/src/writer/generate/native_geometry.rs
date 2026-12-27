@@ -20,7 +20,7 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3};
+use cadmpeg_ir::units::OrthonormalFrame3;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -192,9 +192,9 @@ fn native_procedural_surface_definition(
         }
     };
     let directrix_interval = match procedural.definition() {
-        ProceduralSurfaceDefinition::Extrusion(extrusion) => {
-            extrusion.parameter_interval().map(FiniteVector::get)
-        }
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => extrusion
+            .parameter_interval()
+            .map(IncreasingParameterInterval::endpoints),
         ProceduralSurfaceDefinition::Revolution(revolution) => revolution
             .parameter_interval()
             .map(IncreasingParameterInterval::endpoints),
@@ -1261,7 +1261,7 @@ fn native_procedural_surface_definition(
                                 "source-less F3D extrusion lacks its native interval".into(),
                             )
                         })?
-                        .get(),
+                        .endpoints(),
                     direction: direction.get(),
                     native_position: native_position
                         .ok_or_else(|| {
@@ -2090,7 +2090,7 @@ fn native_cacheless_procedural_surface_definition(
             procedural,
             crate::writer::generate::native_geometry::ExtrusionSurfaceRecord {
                 directrix,
-                parameter_interval: parameter_interval.get(),
+                parameter_interval: parameter_interval.endpoints(),
                 direction: direction.get(),
                 native_position: native_position.get(),
                 revision_form: revision_form.as_ref(),

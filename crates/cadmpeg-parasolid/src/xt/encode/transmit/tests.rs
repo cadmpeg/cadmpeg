@@ -1207,16 +1207,6 @@ fn an_axis_revolution_states_a_full_spun_surf_and_reads_back() {
     assert!(read.full_revolution);
 }
 
-fn surfaces_by_id(
-    ir: &cadmpeg_ir::document::CadIr,
-) -> std::collections::BTreeMap<&cadmpeg_ir::ids::SurfaceId, &cadmpeg_ir::geometry::Surface> {
-    ir.geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect()
-}
-
 #[test]
 fn an_offset_of_an_axis_revolution_states_the_distance_along_the_profile_then_angle_normal() {
     use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;

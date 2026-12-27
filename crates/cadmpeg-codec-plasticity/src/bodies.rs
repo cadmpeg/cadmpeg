@@ -338,7 +338,7 @@ pub(crate) fn decode_items(
         )?;
     }
     if !given_up.is_empty() {
-        losses.extend(GivenUpPart::commit_all(given_up, ctx, ir, source_fidelity)?);
+        GivenUpPart::commit_all(given_up, ctx, ir, source_fidelity, losses)?;
     }
 
     outcome.transferred = !ir.geometry.bodies.is_empty()

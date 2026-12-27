@@ -10,19 +10,17 @@ use cadmpeg_test_support::cacheless::{
 };
 use cadmpeg_test_support::solids::source_less_cube;
 
-fn fitted_under<'ir>(
-    policy: &DecodePolicy,
-    ir: &'ir CadIr,
-    unwritten: bool,
-) -> Result<FittedCurves<'ir>, CodecError> {
+#[track_caller]
+fn fitted_where(ir: &CadIr, unwritten: bool) -> FittedCurves<'_> {
     let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, policy, DecodeDepth::Design);
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     with_fitted_curves(&context, Cow::Borrowed(ir), |_| unwritten, |_| false)
+        .expect("the fit completes")
 }
 
 #[track_caller]
 fn fitted(ir: &CadIr) -> FittedCurves<'_> {
-    fitted_under(&DecodePolicy::default(), ir, true).expect("the fit completes")
+    fitted_where(ir, true)
 }
 
 fn form<'ir>(ir: &'ir CadIr, id: &CurveId) -> Option<&'ir SolvedCurveGeometry> {
@@ -78,7 +76,7 @@ fn a_curve_is_fitted_between_the_vertices_of_an_edge_that_states_no_range() {
 fn a_document_with_no_curve_to_fit_comes_back_as_it_is() {
     let mut ir = source_less_cube();
     state_first_edge_as_an_offset(&mut ir);
-    let written = fitted_under(&DecodePolicy::default(), &ir, false).expect("nothing to do");
+    let written = fitted_where(&ir, false);
     assert!(matches!(written.ir, Cow::Borrowed(_)));
     assert!(written.curves.is_empty() && written.assumptions.is_empty());
 }
@@ -132,10 +130,17 @@ fn a_curve_with_an_edge_that_gets_no_range_keeps_no_form() {
 
 #[test]
 fn a_refused_resource_stops_the_fit() {
-    let (ir, ..) = edge_on_an_ellipse_offset([0.2, 1.1]);
+    let (mut ir, curve, _) = edge_on_an_ellipse_offset([0.2, 1.1]);
+    let range = ParameterInterval::new([0.2, 1.1]).expect("an interval");
+    ir.geometry.edges[0].carrier = EdgeCarrier::Bounded(curve, range);
+    let arena = DecodeArena::new();
     let mut policy = DecodePolicy::default();
     policy.limits.max_entities = 1;
-    let refusal = fitted_under(&policy, &ir, true).expect_err("the entity ceiling refuses");
+    let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let refused = context.charge_entities(2, "a test over its ceiling");
+    refused.expect_err("two entities are over the ceiling");
+    let fit = with_fitted_curves(&context, Cow::Borrowed(&ir), |_| true, |_| false);
+    let refusal = fit.expect_err("a refused session fits no curve");
     assert!(
         matches!(refusal, CodecError::ResourceLimit(_)),
         "{refusal:?}"
