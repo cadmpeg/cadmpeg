@@ -36,10 +36,12 @@ fn within_nesting<S: RecordSource>(_: &S, depth: usize, family: &str) -> Result<
     Ok(())
 }
 
+const KEPT_PCURVE_KNOTS: usize = 2_000_000;
+
 fn unknown_family<S: RecordSource>(
     _: &S,
     family: &str,
-    kind: u8,
+    kind: u64,
     table_index: usize,
 ) -> CodecError {
     CodecError::NotImplemented(format!(
@@ -89,7 +91,7 @@ pub(super) fn read_curve2d(
     table_index: usize,
 ) -> Result<TextCurve2d, CodecError> {
     within_nesting(source, depth, "parameter-curve")?;
-    Ok(match source.code("2D curve type")? {
+    Ok(match source.family_code("2D curve type")? {
         1 => TextCurve2d::Line {
             origin: source.point2("2D line origin")?,
             direction: source.point2("2D line direction")?,
@@ -160,7 +162,7 @@ pub(super) fn read_curve(
     table_index: usize,
 ) -> Result<TextCurve, CodecError> {
     within_nesting(source, depth, "3D curve")?;
-    Ok(match source.code("curve type")? {
+    Ok(match source.family_code("curve type")? {
         1 => TextCurve::Line {
             origin: source.point3("line origin")?,
             direction: source.vector3("line direction")?,
@@ -262,8 +264,10 @@ pub(super) fn read_surface(
     table_index: usize,
 ) -> Result<TextSurface, CodecError> {
     within_nesting(source, depth, "surface")?;
-    Ok(match source.code("surface type")? {
-        kind @ 1..=5 => read_analytic_surface(source, kind)?,
+    Ok(match source.family_code("surface type")? {
+        kind @ 1..=5 => {
+            read_analytic_surface(source, u8::try_from(kind).expect("1..=5 fits in u8"))?
+        }
         6 => TextSurface::Extrusion {
             direction: read_direction(source, "extrusion direction")?,
             directrix: nested(
@@ -404,8 +408,12 @@ fn read_bspline<S: RecordSource, P: Clone>(
     let (mut poles, mut weights) = weighted_poles(source, pole_count, rational, pole)?;
     let maximum = knot_bound(source, pole_count, degree)?;
     let knots = read_knots(source, knot_count, degree, maximum)?;
-    let (knots, padding) = normalize_periodic_knots(knots, degree, periodic)?;
-    append_periodic_curve_poles(&mut poles, weights.as_mut(), padding)?;
+    let padding = if periodic {
+        periodic_knot_padding(&knots, degree)?
+    } else {
+        0
+    };
+    let knots = periodic_to_full(knots, &mut poles, weights.as_mut(), padding)?;
     Ok(SplineRecord {
         degree,
         knots,
@@ -514,9 +522,15 @@ pub(super) fn read_knots(
     degree: u32,
     maximum: usize,
 ) -> Result<Vec<FiniteReal>, CodecError> {
+    let max_multiplicity = u64::from(degree) + 1;
     let mut knots = Vec::new();
     for _ in 0..count {
-        let (knot, multiplicity) = source.knot(degree)?;
+        let (knot, multiplicity) = source.knot()?;
+        if u64::try_from(multiplicity).is_err_or(|m| m > max_multiplicity) {
+            return Err(CodecError::Malformed(
+                "B-spline knot multiplicity limit exceeded".into(),
+            ));
+        }
         if knots
             .len()
             .checked_add(multiplicity)
@@ -543,7 +557,7 @@ fn parameter_curve_knot_bound<S: RecordSource>(
     poles: usize,
     degree: u32,
 ) -> Result<usize, CodecError> {
-    Ok(knot_vector_length(poles, degree)?.max(S::KEPT_PCURVE_KNOTS))
+    Ok(knot_vector_length(poles, degree)?.max(KEPT_PCURVE_KNOTS))
 }
 
 pub(super) fn normalize_periodic_knots(
@@ -561,14 +575,18 @@ pub(super) fn normalize_periodic_knots(
     Ok((normalized, padding))
 }
 
-fn append_periodic_curve_poles<T: Clone>(
+pub(super) fn periodic_to_full<T: Clone>(
+    knots: Vec<FiniteReal>,
     control_points: &mut Vec<T>,
     weights: Option<&mut Vec<FiniteReal>>,
     padding: usize,
-) -> Result<(), CodecError> {
+) -> Result<Vec<FiniteReal>, CodecError> {
     if padding == 0 {
-        return Ok(());
+        return Ok(knots);
     }
+    let normalized = extend_periodic_knots(&knots, padding).ok_or_else(|| {
+        CodecError::malformed("periodic B-spline extension has no finite knot vector")
+    })?;
     if control_points.len() < padding {
         return Err(CodecError::Malformed(
             "periodic B-spline has insufficient poles".into(),
@@ -583,7 +601,7 @@ fn append_periodic_curve_poles<T: Clone>(
         }
         weights.extend_from_within(..padding);
     }
-    Ok(())
+    Ok(normalized)
 }
 
 pub(super) fn normalize_periodic_surface(

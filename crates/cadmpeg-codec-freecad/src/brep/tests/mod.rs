@@ -1209,7 +1209,7 @@ fn text_and_binary_bspline_treat_degree_70_alike() {
         text.push_str(&format!(" {} {} {}", pole[0], pole[1], pole[2]));
     }
     text.push_str(" 0 71 1 71");
-    let text_res = read_curve(&mut TextLexer::new(text.as_bytes()), 0, 1);
+    let text_res = read_curve(&mut TextLexer::new(&text), 0, 1);
     let bin_res = read_curve(&mut BinaryCursor::new(&bin), 0, 1);
     assert_eq!(
         text_res.is_ok(),
@@ -1223,12 +1223,15 @@ fn binary_pcurve_with_surplus_knots_drops_only_the_pcurve() {
     let mut bytes = vec![7_u8, 0_u8, 0_u8]; // 2D B-spline, non-rational, non-periodic
     bytes.extend_from_slice(&1_u16.to_le_bytes()); // degree 1
     bytes.extend_from_slice(&2_i32.to_le_bytes()); // 2 poles
-    bytes.extend_from_slice(&1_i32.to_le_bytes()); // 1 knot
+    let knot_count = 600_000_i32;
+    bytes.extend_from_slice(&knot_count.to_le_bytes());
     for coord in [0.0_f64, 0.0, 1.0, 0.0] {
         bytes.extend_from_slice(&coord.to_le_bytes());
     }
-    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&1_200_000_i32.to_le_bytes());
+    for i in 0..knot_count {
+        bytes.extend_from_slice(&f64::from(i).to_le_bytes());
+        bytes.extend_from_slice(&2_i32.to_le_bytes());
+    }
     let mut cursor = BinaryCursor::new(&bytes);
     let result = read_curve2d(&mut cursor, 0, 1);
     assert!(
@@ -1239,8 +1242,8 @@ fn binary_pcurve_with_surplus_knots_drops_only_the_pcurve() {
 
 #[test]
 fn text_surface_kind_300_is_not_implemented_like_kind_200() {
-    let res_200 = read_surface(&mut TextLexer::new(b"200"), 0, 1);
-    let res_300 = read_surface(&mut TextLexer::new(b"300"), 0, 1);
+    let res_200 = read_surface(&mut TextLexer::new("200"), 0, 1);
+    let res_300 = read_surface(&mut TextLexer::new("300"), 0, 1);
     assert!(
         matches!(res_200, Err(CodecError::NotImplemented(_))),
         "{res_200:?}"
@@ -1260,7 +1263,7 @@ fn edge_pcurve_refuses_reversed_parameter_range() {
     };
     let error = read_edge_representation(
         2,
-        &mut TextLexer::new(b"1 1 0 2.0 1.0"),
+        &mut TextLexer::new("1 1 0 2.0 1.0"),
         &rows,
         RecordLayout::from(TextTopologyVersion::V1),
     )

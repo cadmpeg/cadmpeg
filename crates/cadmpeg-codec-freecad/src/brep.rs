@@ -1505,6 +1505,15 @@ pub(super) fn periodic_knot_padding(
     Ok(degree + 1 - first_multiplicity)
 }
 
+pub(super) fn periodic_to_full<T: Clone>(
+    knots: Vec<FiniteReal>,
+    control_points: &mut Vec<T>,
+    weights: Option<&mut Vec<FiniteReal>>,
+    padding: usize,
+) -> Result<Vec<FiniteReal>, CodecError> {
+    geometry_records::periodic_to_full(knots, control_points, weights, padding)
+}
+
 pub(super) fn extend_periodic_knots(
     knots: &[FiniteReal],
     padding: usize,
