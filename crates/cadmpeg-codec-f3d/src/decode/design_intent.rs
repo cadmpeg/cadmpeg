@@ -2104,15 +2104,26 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &extrusions,
         )?,
     );
+    let mut sketchless = crate::design::decode::operands::sketch_profiles::sketchless_profiles(
+        ctx,
+        scan,
+        &design.design_construction_operand_groups,
+        &design.design_record_headers,
+        &extrusions,
+    )?;
+    crate::history::extrude_target::absent_sketch::component_turn::drop_turned(
+        scan,
+        &mut sketchless,
+        &crate::history::extrude_target::absent_sketch::component_turn::Sources {
+            scopes: &design.design_parameter_scopes,
+            types: &prereqs.design_types,
+            naming_spaces: &prereqs.design_component_naming_spaces,
+            occurrences: &prereqs.design_component_occurrences,
+        },
+    )?;
     let cap_profiles = crate::history::extrude_target::absent_sketch::read(
         &extrusions,
-        &crate::design::decode::operands::sketch_profiles::sketchless_profiles(
-            ctx,
-            scan,
-            &design.design_construction_operand_groups,
-            &design.design_record_headers,
-            &extrusions,
-        )?,
+        &sketchless,
         &crate::history::extrude_target::absent_sketch::Inputs {
             histories: &design.asm_histories,
             scope_histories: &scope_histories,

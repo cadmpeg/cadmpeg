@@ -40,6 +40,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup;
 
+pub(crate) mod component_turn;
 mod growth;
 
 const EPS_NORMAL: f64 = 1.0e-9;

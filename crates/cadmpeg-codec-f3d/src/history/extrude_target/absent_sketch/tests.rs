@@ -133,6 +133,7 @@ fn solid(faces: &[Face]) -> AsmHistoricalTopology {
     topology.loops.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.coedges.sort_unstable();
+    topology.face_senses.sort_by_key(|row| row.face);
     topology.face_surfaces.sort_by_key(|row| row.entity);
     topology.surface_planes.sort_by_key(|row| row.surface);
     topology.face_loops.sort_by_key(|row| row.owner_ref);

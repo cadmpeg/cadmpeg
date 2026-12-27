@@ -1301,6 +1301,9 @@ pub(crate) fn sketchless_profiles(
         else {
             continue;
         };
+        if cadmpeg_core::text::is_guid_hyphenated(&owner_text) {
+            continue;
+        }
         let Some((normal, _)) = pick_normal(bytes, prologue) else {
             continue;
         };
