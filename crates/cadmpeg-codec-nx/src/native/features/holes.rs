@@ -798,8 +798,7 @@ fn hole_template_candidates<T>(
         .iter()
         .map(|record| (record.id.as_str(), record))
         .collect::<BTreeMap<_, _>>();
-    let mut candidates =
-        BTreeMap::<&str, (usize, &FeaturePayloadString, &FeatureOperationLabel)>::new();
+    let mut candidates = BTreeMap::new();
     for string in strings {
         let Some(record) = records_by_id.get(string.operation_record.as_str()) else {
             continue;
@@ -810,15 +809,12 @@ fn hole_template_candidates<T>(
         if !eligible(label) || !string.value.as_str().starts_with("Hole_") {
             continue;
         }
-        candidates
-            .entry(label.id.as_str())
-            .or_insert((0, string, label))
-            .0 += 1;
+        cadmpeg_core::decode::insert_unique(&mut candidates, label.id.as_str(), (string, *label));
     }
     candidates
         .into_values()
-        .filter(|(count, _, _)| *count == 1)
-        .filter_map(|(_, string, label)| build(string, label))
+        .flatten()
+        .filter_map(|(string, label)| build(string, label))
         .collect()
 }
 

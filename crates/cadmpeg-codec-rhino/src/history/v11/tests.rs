@@ -1054,7 +1054,7 @@ fn each_embedded_form_states_its_keys() {
         ),
         (
             "curve on surface",
-            crate::curve_on_surface::CLASS.to_wire(),
+            crate::curves::curve_on_surface::CLASS.to_wire(),
             curve_on_surface_payload(plane_class, &plane),
             [
                 owned(vec![("form", text("curve_on_surface"))]),
@@ -1152,7 +1152,7 @@ fn an_embedded_geometry_stated_in_part_marks_its_feature_and_charges_a_loss() {
         ),
         (
             "curve on a clipping plane",
-            crate::curve_on_surface::CLASS.to_wire(),
+            crate::curves::curve_on_surface::CLASS.to_wire(),
             curve_on_surface_payload(clipping_class, &clipping),
             "support_surface.u_extent.end",
             false,

@@ -4,7 +4,7 @@ use cadmpeg_ir::math::Point3;
 
 use super::{mesh_facts, MeshFacts};
 use crate::budget::{PassAllowance, WorkProfile};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;

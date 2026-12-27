@@ -2,7 +2,7 @@
 
 use crate::feature::node::{Node, Nodes};
 use crate::feature::operation::{
-    operands::{EdgeRead, FilletSet, InputEdge},
+    operands::{ChamferSize, EdgeRead, FilletSet, InputEdge},
     Operation,
 };
 use crate::feature::tests::{reference, reference_list, test_feature, test_label, test_property};
@@ -216,14 +216,17 @@ fn resolve_first_group(feature: &mut FeatureRead) {
     let Some(Operation::Fillet { sets }) = &mut feature.operation else {
         panic!("fillet")
     };
-    sets[0].edges = EdgeRead::Historical {
+    sets[0].edges = resolved_edge();
+}
+
+fn resolved_edge() -> EdgeRead {
+    EdgeRead::Historical {
         edges: vec![InputEdge {
-            id: crate::feature::edge_selection::historical::edge_id("test", 7).expect("edge"),
-            selector: 7,
+            selector: crate::feature::edge_selection::historical::EdgeKey { item: 1, source: 7 },
             sample: crate::test_support::records::sample(),
         }],
         native: "test-collection".into(),
-    };
+    }
 }
 
 fn note_count(notes: &[cadmpeg_ir::report::loss::LossNote], code: &str) -> usize {
@@ -273,4 +276,30 @@ fn a_native_selection_keeps_its_empty_items_and_reports_no_item_omission_note() 
         note_count(&notes, "feature.fillet-empty-edge-items-omitted"),
         0
     );
+}
+
+#[test]
+fn a_resolved_chamfer_with_an_empty_item_beside_a_listed_item_reports_the_omission() {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let codes = |lists: &[&[u32]]| {
+        let (inventory, mut feature) = fixture(&ctx, CHAMFER_CLASS_ID, lists);
+        feature.operation = Some(Operation::Chamfer {
+            edges: resolved_edge(),
+            size: ChamferSize::Distance(
+                cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("distance"),
+            ),
+            flip: false,
+        });
+        native_losses(&inventory, &[feature])
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        codes(&[&[7], &[]]),
+        [crate::loss::InventorLossCode::FeatureChamferEmptyEdgeItemsOmitted.kind()]
+    );
+    assert_eq!(codes(&[&[7]]), []);
 }

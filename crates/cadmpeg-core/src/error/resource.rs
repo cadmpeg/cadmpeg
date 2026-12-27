@@ -3,7 +3,7 @@
 //!
 //! [`CodecError`]: crate::CodecError
 
-use super::space::SpaceId;
+use crate::space::SpaceId;
 
 /// Which resource a limit governs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

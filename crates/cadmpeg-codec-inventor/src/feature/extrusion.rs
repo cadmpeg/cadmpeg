@@ -169,11 +169,7 @@ pub(super) fn work_point_plane(
     direction: &UnitVector3,
 ) -> Option<Termination> {
     let point = extent_target_point(source, index, ExtrusionSideSlots::FIRST)?;
-    let direction_record = resolve_direction(source, 2, index)?;
-    if direction_record.entity_flags != 0
-        || direction_record.parameter.get() != 0.0
-        || direction_record.extension.is_some_and(|value| value != 0)
-    {
+    if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }
     let crate::sketch::read::SketchAxes {
@@ -277,14 +273,7 @@ pub(super) fn solid_result_wrappers<'a>(
         let new_body = property(0).is_some_and(|operation| {
             operation.identity.type_id.as_str()
                 == crate::pmdc::type_id_string(super::PART_OPERATION_TYPE)
-                && matches!(
-                    operation.kind,
-                    PmDcFeaturePropertyKind::Enumeration {
-                        family: PmDcFeatureEnumFamily::PartOperation,
-                        type_value: 5,
-                        value: 1,
-                    }
-                )
+                && operation.part_operation() == Some(1)
         });
         let Some(PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::ObjectCollection,
@@ -346,11 +335,7 @@ pub(super) fn indexed_operands(
         (Output::Surface, _) => return None,
     };
     let direction_record = resolve_direction(source, 2, index)?;
-    let mut direction = cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
-        direction_record.direction[0].get(),
-        direction_record.direction[1].get(),
-        direction_record.direction[2].get(),
-    ))?;
+    let mut direction = direction_record.unit()?;
     if boolean(source, 3, index)? {
         direction = direction.reversed();
     }
@@ -439,11 +424,7 @@ pub(super) fn indexed_operands(
         return None;
     }
     let profile_normal = (|| {
-        if !native_direction_controls(
-            direction_record.entity_flags,
-            direction_record.parameter.get(),
-            direction_record.extension,
-        ) {
+        if !direction_record.is_plain() {
             return None;
         }
         let axes = profile_axes(source, label, index)?;
@@ -503,7 +484,7 @@ fn profile_curves<'a>(
     let curves = index
         .neutral_entities
         .values()
-        .filter(|entity| entity.sketch == *neutral && !entity.construction)
+        .filter(|entity| entity.sketch == *neutral && !entity.is_construction())
         .map(|entity| entity.curve.planar.as_ref())
         .collect::<Option<_>>()?;
     Some((frame, curves))
@@ -637,24 +618,11 @@ pub(super) fn native_profile(
     {
         return None;
     }
-    let direction = resolve_direction(source, 2, index)?;
-    if !native_direction_controls(
-        direction.entity_flags,
-        direction.parameter.get(),
-        direction.extension,
-    ) {
+    if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }
     let text = super::slot_property(source, 1, index)?.id();
     Some(super::maps::ProfileRead::Native(text))
-}
-
-pub(super) fn native_direction_controls(
-    flags: u32,
-    parameter: f64,
-    extension: Option<u32>,
-) -> bool {
-    flags == 0 && parameter == 0.0 && extension.is_none_or(|value| value == 0)
 }
 
 pub(super) fn profile_loss() -> cadmpeg_ir::report::loss::LossNote {

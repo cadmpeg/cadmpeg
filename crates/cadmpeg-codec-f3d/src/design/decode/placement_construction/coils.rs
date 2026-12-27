@@ -13,6 +13,7 @@ use cadmpeg_f3d_native::records::feature::coil::{
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::MaybeRecordedValue;
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -28,21 +29,17 @@ enum Bound {
     Frame(DesignCoilTransform),
 }
 
-fn has_inferred_axis(placement: &DesignPlacementConstruction) -> bool {
-    placement.fields.inferred_x_axis.value != 0 || placement.fields.inferred_z_axis.value != 0
-}
-
 /// Whether the inferred-axis bytes of `placement` leave its frame readable:
 /// always in version 4, else where both are zero.
 fn admits_inferred_axes(placement: &DesignPlacementConstruction) -> bool {
-    placement.type_version == 4 || !has_inferred_axis(placement)
+    placement.type_version == 4 || !super::has_inferred_axis(placement)
 }
 
 fn inferred_axis_loss(
     scope: &DesignParameterScope,
     support: &DesignPlacementConstruction,
 ) -> Option<LossNote> {
-    has_inferred_axis(support).then(|| {
+    super::has_inferred_axis(support).then(|| {
         F3dLossCode::CoilInferredAxisAssumed.note(format!(
             "CoilPrimitive {} takes the stored frame of a support placement whose inferred-axis bytes are nonzero (DR-813).",
             scope.id
@@ -83,12 +80,7 @@ fn resolved_placement<'a>(
     let stream = native_stream(&scope.id)?;
     let registered = |ordinal: usize| {
         let index = *scope.reference_members().values().nth(ordinal)?;
-        let mut candidates = placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream)
-                && placement.record_index == u64::from(index)
-        });
-        let placement = candidates.next()?;
-        candidates.next().is_none().then_some((index, placement))
+        Some((index, super::sole_record(scope, index, placements)?))
     };
     let mut found = candidates
         .iter()
@@ -108,13 +100,9 @@ fn resolved_placement<'a>(
     if !transform.value.is_right_handed() {
         return None;
     }
-    let mut candidates = headers.iter().filter(|header| {
+    let header = sole(headers.iter().filter(|header| {
         native_stream(&header.id) == Some(stream) && header.record_index == selection_index
-    });
-    let header = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
+    }))?;
     let frame = matches!(version, 4 | 12 | 16).then_some((
         Bound::Frame(DesignCoilTransform {
             transform: transform.value,
@@ -172,24 +160,16 @@ fn supported_long_frame<'a>(
     {
         return None;
     }
-    let stream = native_stream(&scope.id)?;
-    let mut found = [3usize, 1].into_iter().filter_map(|ordinal| {
+    let placement = sole([3usize, 1].into_iter().filter_map(|ordinal| {
         let index = *scope.reference_members().values().nth(ordinal)?;
-        let mut candidates = placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream)
-                && placement.record_index == u64::from(index)
-        });
-        let placement = candidates.next()?;
-        candidates.next().is_none().then_some(placement)
-    });
-    let placement = found.next()?;
-    if found.next().is_some() || !admits_inferred_axes(placement) {
-        return None;
-    }
+        super::sole_record(scope, index, placements)
+    }))
+    .filter(|placement| admits_inferred_axes(placement))?;
     let support = Transform::from_matrix(super::checked_solved_frame(placement)?.value.rows())?;
     let local = Transform::from_matrix(local.transform.rows())?;
     let rows = support.compose(local).ok()?.rows();
-    Some((SketchPlacementMatrix::try_from(rows).ok()?, placement))
+    let placed = SketchPlacementMatrix::try_from(rows).ok()?;
+    placed.is_right_handed().then_some((placed, placement))
 }
 
 fn place_stored_matrix<'a>(

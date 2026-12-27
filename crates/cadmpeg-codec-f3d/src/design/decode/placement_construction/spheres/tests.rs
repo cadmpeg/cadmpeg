@@ -1,4 +1,4 @@
-use crate::test_support::placement_construction::{placement, primitive_scope};
+use crate::test_support::placement_construction::{placement, primitive_scope, reflected};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload,
@@ -33,6 +33,7 @@ fn sphere_retains_dimensions_with_missing_duplicate_foreign_or_unusable_placemen
         vec![placement(), placement()],
         vec![foreign],
         vec![unusable],
+        vec![reflected(placement())],
     ] {
         let mut scope = scope();
         let losses = super::bind(std::slice::from_mut(&mut scope), &candidates);
@@ -46,6 +47,7 @@ fn sphere_retains_dimensions_with_missing_duplicate_foreign_or_unusable_placemen
         let DesignScopePayload::SpherePrimitive(Some(sphere)) = scope.payload() else {
             panic!()
         };
+        assert_eq!(sphere.support_transform, None);
         assert_eq!(sphere.diameter.get(), 1.7);
         assert_eq!(
             sphere.transform,

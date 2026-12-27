@@ -10,6 +10,7 @@ mod index_admission_tests;
 mod segment_admission_tests;
 
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::cell::OnceCell;
@@ -137,10 +138,8 @@ fn inflate_display_jt<'a>(
     let (result, charges) = ctx.record_trace(|| {
         inflate_zlib_exact_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
     });
-    let buffer = match result.map_err(CodecError::from) {
-        Ok(output) => output,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(buffer) = readable(result.map_err(CodecError::from))? else {
+        return Ok(None);
     };
     Ok(Some(entry.or_insert(DisplayJtInflation {
         bytes: buffer,
@@ -4078,36 +4077,29 @@ impl<'b> JtSceneGraph<'b> {
                 return None;
             }
         }
-        let mut group_children = HashMap::<&str, Vec<&[u32]>>::new();
-        for node in inputs.group_nodes {
-            group_children
-                .entry(node.base_node.as_str())
-                .or_default()
-                .push(node.child_object_ids.as_slice());
-        }
-        let mut instance_children = HashMap::<&str, Vec<&[u32]>>::new();
-        for node in inputs.instance_nodes {
-            instance_children
-                .entry(node.base_node.as_str())
-                .or_default()
-                .push(std::slice::from_ref(&node.child_object_id));
-        }
+        let group_children = unique_index(
+            inputs
+                .group_nodes
+                .iter()
+                .map(|node| (node.base_node.as_str(), node.child_object_ids.as_slice())),
+        );
+        let instance_children = unique_index(inputs.instance_nodes.iter().map(|node| {
+            (
+                node.base_node.as_str(),
+                std::slice::from_ref(&node.child_object_id),
+            )
+        }));
         let mut parents = BTreeMap::<u32, Vec<u32>>::new();
         for (object_id, base) in &by_object {
-            let group = match group_children.get(base.id.as_str()).map(Vec::as_slice) {
-                None | Some([]) => None,
-                Some([children]) => Some(*children),
-                Some(_) => return None,
+            let children = match (
+                group_children.get(base.id.as_str()),
+                instance_children.get(base.id.as_str()),
+            ) {
+                (None, None) => &[][..],
+                (Some(held), None) | (None, Some(held)) => (*held)?,
+                (Some(_), Some(_)) => return None,
             };
-            let instance = match instance_children.get(base.id.as_str()).map(Vec::as_slice) {
-                None | Some([]) => None,
-                Some([children]) => Some(*children),
-                Some(_) => return None,
-            };
-            if group.is_some() && instance.is_some() {
-                return None;
-            }
-            for &child in group.or(instance).unwrap_or_default() {
+            for &child in children {
                 if !by_object.contains_key(&child) {
                     return None;
                 }

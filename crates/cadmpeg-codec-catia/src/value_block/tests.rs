@@ -224,3 +224,31 @@ fn a_byte_outside_the_groups_leaves_the_block_unread() {
     let nested = [&[0x82, 0x38][..], &[0x8d, 0x82].repeat(40), &[0x81]].concat();
     assert_eq!(groups(&nested), None);
 }
+
+#[test]
+fn extended_inline_type_04_consumes_its_bytes_without_supplying_attributes() {
+    let body = vec![0x05u8; 20];
+    let mut payload = vec![0x83, 0x38, 0x8e, 0xfb, 0x04];
+    payload.extend_from_slice(&body);
+    payload.extend_from_slice(&[0x39, 0x81]);
+    let mut expected_raw = vec![0x8e, 0xfb, 0x04];
+    expected_raw.extend_from_slice(&body);
+    assert_eq!(
+        groups(&payload),
+        Some(vec![vec![
+            property(4, &expected_raw, None),
+            property(5, &[0x81], None),
+        ]])
+    );
+
+    // Wrong type byte, truncated payload, and codes outside F0..=FD stay unread.
+    let mut wrong_type = payload.clone();
+    wrong_type[4] = 0x84;
+    assert_eq!(groups(&wrong_type), None);
+    assert_eq!(groups(&payload[..payload.len() - 3]), None);
+    for code in [0xfe, 0xff] {
+        let mut bad_code = payload.clone();
+        bad_code[3] = code;
+        assert_eq!(groups(&bad_code), None, "{code:#x}");
+    }
+}

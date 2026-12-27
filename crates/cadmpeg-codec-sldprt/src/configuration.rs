@@ -679,21 +679,10 @@ fn configuration_solid(
         );
     };
     let bodies = body_ids.iter().collect::<HashSet<_>>();
-    let faces = geometry
-        .faces_of_bodies(|body| bodies.contains(body))
-        .map(|face| &face.id)
-        .collect::<HashSet<_>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .filter(|face_loop| faces.contains(&face_loop.face))
-        .map(|face_loop| &face_loop.id)
-        .collect::<HashSet<_>>();
     let edge_ids = geometry
-        .coedges
-        .iter()
-        .filter(|coedge| loops.contains(&coedge.owner_loop))
-        .map(|coedge| &coedge.edge)
+        .body_edges()
+        .filter(|(body, _)| bodies.contains(body))
+        .map(|(_, edge)| edge)
         .collect::<HashSet<_>>();
     let edges = geometry
         .edges
@@ -871,14 +860,12 @@ pub(crate) fn unresolved_configuration_lanes(
 ) -> usize {
     let assigned_lanes =
         configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes);
-    let mut occurrences = HashMap::<&str, usize>::new();
-    for lane in lanes
-        .iter()
-        .filter(|lane| configuration_state_lane(lane))
-        .filter_map(|lane| lane.configuration.as_deref())
-    {
-        *occurrences.entry(lane).or_default() += 1;
-    }
+    let single_lanes = cadmpeg_core::decode::unique_keys(
+        lanes
+            .iter()
+            .filter(|lane| configuration_state_lane(lane))
+            .filter_map(|lane| lane.configuration.as_deref()),
+    );
     let mut count = 0;
     for (lane_index, lane) in lanes
         .iter()
@@ -886,7 +873,7 @@ pub(crate) fn unresolved_configuration_lanes(
         .filter(|(_, lane)| configuration_state_lane(lane))
     {
         if lane.configuration.as_deref().is_some_and(|slot| {
-            occurrences.get(slot).copied() != Some(1)
+            !single_lanes.contains(slot)
                 || !assigned_lanes
                     .iter()
                     .any(|(_, assigned)| *assigned == lane_index)

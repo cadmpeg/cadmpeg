@@ -500,11 +500,9 @@ fn construct_over_an_elliptical_cone(
         construction: construction.clone(),
         cache: None,
     };
-    ir.geometry.surfaces.push(Surface {
-        id: cone.clone(),
-        geometry: elliptical_cone(),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(cone.clone(), elliptical_cone()));
     let over = ProceduralSurface::new(construction, definition(cone), None);
     ir.geometry.procedural_surfaces.push(over);
 }
@@ -675,12 +673,10 @@ fn an_elliptical_cone_net_holds_the_peak_of_a_spline_edge() {
         false,
     )
     .expect("a spline with a peak");
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
+    ));
     ir.geometry.edges[edge].carrier =
         EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).expect("a bounded edge");
 

@@ -21,9 +21,9 @@ use crate::parallelism::pool::WorkerPool;
 use crate::parallelism::Schedule;
 
 use super::budget::{AtomicWorkPool, WorkBudget};
-use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
 use super::{DecodeArena, DecodeContext};
+use crate::error::resource::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 
 const CHUNK: u64 = 1 << 20;
 
