@@ -342,7 +342,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
         })
     }
 
-    fn bounds(&self) -> [Option<[f64; 2]>; 2] {
+    pub(crate) fn bounds(&self) -> [Option<[f64; 2]>; 2] {
         match &self.carrier {
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 nurbs_surface_parameter_domain(nurbs).map_or([None; 2], |ends| ends.map(Some))

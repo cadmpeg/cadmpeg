@@ -1088,6 +1088,7 @@ fn section(
         else {
             continue;
         };
+        eprintln!("DIAG edge {} coedge {coedge} side {side}", target.edge);
         if let Some((curve, distance)) = fit::parameter_curve(sides, &fit, side)? {
             if distance <= PARAMETER_CURVE_MM {
                 pcurves.push((

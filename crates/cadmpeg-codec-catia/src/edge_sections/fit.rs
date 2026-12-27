@@ -397,6 +397,10 @@ pub(super) fn parameter_curve(
             node(span.length, end, &span.to),
         ];
         if nodes.iter().any(|node| node.tangent.is_none()) {
+            eprintln!(
+                "DIAG tangent side {side} {:?} {:?}",
+                span.from.at.feet[side].partials, span.to.at.feet[side].partials
+            );
             return Ok(None);
         }
         let traced = TraceSpan::between(&nodes[0], &nodes[1]);
@@ -406,6 +410,7 @@ pub(super) fn parameter_curve(
         poles.extend(&traced.poles[1..]);
         for fraction in [0.25, 0.5, 0.75] {
             let Some(image) = support.point(sides.ctx, traced.point(fraction))? else {
+                eprintln!("DIAG point side {side} fraction {fraction} uv {:?} poles {:?} bounds {:?} periods {:?}", traced.point(fraction), traced.poles, support.bounds(), periods);
                 return Ok(None);
             };
             distance = distance.max(image.distance(span.point(fraction)));
@@ -416,7 +421,13 @@ pub(super) fn parameter_curve(
         let end = index == 0 || index + 1 == fit.knots.len();
         knots.extend(std::iter::repeat_n(knot, if end { 4 } else { 3 }));
     }
+    eprintln!(
+        "DIAG end side {side} distance {distance:e} poles {} knots {}",
+        poles.len(),
+        knots.len()
+    );
     Ok(PcurveNurbs::from_lanes(3, knots, poles, None, false)
+        .map_err(|error| eprintln!("DIAG lanes {error:?}"))
         .ok()
         .map(|curve| (curve, distance)))
 }
