@@ -1614,7 +1614,7 @@ fn vertical_edge_touching_a_separate_circle_does_not_select_it() {
     ]);
     let deleted = history_with_topologies(&[topology.clone(), AsmHistoricalTopology::default()]);
     assert_eq!(
-        walk_selection(&sketch, &[circle.clone()], &deleted, 1, 0),
+        walk_selection(&sketch, std::slice::from_ref(&circle), &deleted, 1, 0),
         None
     );
     let inserted = history_with_topologies(&[AsmHistoricalTopology::default(), topology]);
@@ -1934,7 +1934,7 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
         (2, 5.0, vec![rect]),
     ]);
     let history = history_with_topologies(&[AsmHistoricalTopology::default(), topo1]);
-    let group = extrude_group(vec![]);
+    let group = extrude_group(vec![10]);
     crate::test_support::with_decode_context(|ctx| {
         let profile_work = ProfileGeometryWork::new();
         profile_work.note(ProfileNotes::POLYLINE_SIDE);
