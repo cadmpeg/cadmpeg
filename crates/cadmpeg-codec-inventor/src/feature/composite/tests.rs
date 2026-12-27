@@ -14,10 +14,11 @@ use crate::feature::body_selection::tests::{body, carrier, metadata, root};
 use crate::feature::body_selection::Scope;
 use crate::feature::tests::{test_feature, test_label, test_property};
 use crate::feature::{
-    FeatureInventory, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcKernelEntityLink, PmDcKernelEntityLinkPayload, BODY_SET_TYPE, BOOLEAN_TYPE,
     KERNEL_ENTITY_LINK_TYPE,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::native::ActiveCarrierRecord;
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};

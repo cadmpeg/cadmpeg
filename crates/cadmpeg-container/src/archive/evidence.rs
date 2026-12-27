@@ -3,16 +3,16 @@
 
 use std::borrow::Cow;
 
-use cadmpeg_core::decode::{index_from_u32, DecodeContext};
+use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::Confidence;
 
 use super::records::LocalHeader;
 use super::{ArchiveSnapshot, ZipCompression};
 
 const HEAD_BYTES: usize = 64 * 1024;
 
-/// How the first bytes of a file name a package format. A codec gives each
-/// answer its own confidence.
+/// How the first bytes of a file name a package format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageEvidence {
     /// The bytes start with no local header, and end with no directory that
@@ -63,6 +63,54 @@ impl PackageEvidence {
                 .start(ctx, member.payload, HEAD_BYTES)?
                 .is_some_and(|head| is_signed(&head));
         Ok(if signed { Self::Signed } else { Self::Named })
+    }
+
+    /// Like [`Self::read`], but only the first member in physical archive order
+    /// counts as a format marker.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of a read. Bytes that are not a readable
+    /// ZIP are no error.
+    pub fn read_first(
+        ctx: &DecodeContext<'_>,
+        prefix: &[u8],
+        is_member: impl Fn(&str) -> bool,
+        is_signed: impl Fn(&[u8]) -> bool,
+    ) -> Result<Self, CodecError> {
+        if ArchiveSnapshot::starts_with_member(prefix) {
+            return match local_members(prefix).next() {
+                Some(member) if is_member(&member.name) => {
+                    Self::read(ctx, prefix, is_member, is_signed)
+                }
+                _ => Ok(Self::Zip),
+            };
+        }
+        if !ArchiveSnapshot::has_footer(prefix) {
+            return Ok(Self::None);
+        }
+        match ArchiveSnapshot::with_repeated_names(ctx, View::over_retained(prefix)) {
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Ok(archive)
+                if archive
+                    .first_member()
+                    .is_some_and(|entry| is_member(&entry.name)) =>
+            {
+                Ok(Self::Listed)
+            }
+            _ => Ok(Self::None),
+        }
+    }
+
+    /// The confidence of a format whose signed first member proves it, and
+    /// whose member name alone does not.
+    pub fn confidence(self) -> Confidence {
+        match self {
+            Self::Signed => Confidence::High,
+            Self::Named | Self::Listed => Confidence::Medium,
+            Self::Zip => Confidence::Low,
+            Self::None => Confidence::No,
+        }
     }
 }
 

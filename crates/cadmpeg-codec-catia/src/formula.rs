@@ -9,8 +9,8 @@ use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -19,10 +19,10 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::design_v11::history::member_feature_id;
 use crate::legacy_entity::design_records;
 use crate::native::display::stated_text;
 use crate::native::entity_record::CatiaEntityRecord;
+use crate::native::member_feature_id;
 use crate::native::named_records::{graph_catalogs, NamedRecords};
 use crate::native::named_value::{named_value, NamedValue, StoredValue};
 use crate::native::properties::Properties;
@@ -54,7 +54,7 @@ pub(crate) fn transfer_parameters<'a>(
     ctx: &DecodeContext<'_>,
     named: &NamedRecords<'a>,
     native: &'a CatiaNative,
-    graph_scope: &crate::decode::ModelingGraphScope,
+    graph_scope: &crate::object_graph::ModelingGraphScope,
     product: Option<&Structure>,
 ) -> Result<FormulaTransfer, CodecError> {
     let mut candidates = Candidates::default();
@@ -489,7 +489,7 @@ fn admit_restated_values(
     ctx: &DecodeContext<'_>,
     native: &CatiaNative,
     catalogs: &HashMap<&str, &CatiaCatalog>,
-    graph_scope: &crate::decode::ModelingGraphScope,
+    graph_scope: &crate::object_graph::ModelingGraphScope,
     candidates: &mut Candidates,
 ) -> Result<(), CodecError> {
     let graphs = native
@@ -724,7 +724,7 @@ enum LegacyModelingScope<'a> {
 }
 
 impl<'a> LegacyModelingScope<'a> {
-    fn of(native: &'a CatiaNative, graph_scope: &crate::decode::ModelingGraphScope) -> Self {
+    fn of(native: &'a CatiaNative, graph_scope: &crate::object_graph::ModelingGraphScope) -> Self {
         if graph_scope.is_unscoped() {
             return Self::Unbounded;
         }
@@ -888,7 +888,7 @@ fn collect_legacy_parameters(
     ctx: &DecodeContext<'_>,
     native: &CatiaNative,
     candidates: &mut Candidates,
-    graph_scope: &crate::decode::ModelingGraphScope,
+    graph_scope: &crate::object_graph::ModelingGraphScope,
 ) -> Result<LegacyParameterTransfer, CodecError> {
     let modeling_scope = LegacyModelingScope::of(native, graph_scope);
     let mut transfer = LegacyParameterTransfer::default();

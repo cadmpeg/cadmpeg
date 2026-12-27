@@ -25,21 +25,19 @@ use model::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{
-    edges_with_directed_uses, unstated_edge_ranges, EdgeRangePlan,
-};
 use cadmpeg_ir::codec::write::{record_invalid, value_unwritable};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::MeshProperty;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{Loop, LoopBoundaryRole, PcurveUse};
+use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, unstated_edge_ranges, EdgeRangePlan};
 use sha2::{Digest, Sha256};
 
 use crate::chunks::{MAGIC, TCODE_ENDOFFILE, TCODE_SHORT};
@@ -633,7 +631,7 @@ fn widen_to_edge_ends(
         .iter()
         .map(|(edge, _)| edge.as_str())
         .collect::<BTreeSet<_>>();
-    let positions = cadmpeg_ir::codec::write::edge_ranges::vertex_positions(&ranged.geometry);
+    let positions = cadmpeg_lower::edge_ranges::vertex_positions(&ranged.geometry);
     let index = ModelIndex::new_model_only(ranged);
     let mut raised = BTreeMap::<String, f64>::new();
     for edge in &ranged.geometry.edges {
@@ -1230,9 +1228,9 @@ fn prepare_write(
     ctx: &DecodeContext<'_>,
     schedule: Schedule,
 ) -> Result<WritePlan, CodecError> {
-    use cadmpeg_ir::codec::write::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 
     let mut losses = Vec::new();
     let angular = if ir.tolerances.angular.get() > std::f64::consts::PI {
@@ -3242,7 +3240,7 @@ fn check_knot_roundtrip(
         )));
     }
     crate::surfaces::reconstruct_knots(stored, order, count).map_err(|error| match error {
-        crate::curves::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
+        crate::geometry_error::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
             CodecError::ResourceLimit(limit)
         }
         error => CodecError::NotImplemented(format!("{direction} {id}: {error}")),

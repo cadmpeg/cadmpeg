@@ -82,7 +82,7 @@ pub enum AssetContent {
 }
 
 /// A document resource referenced by model, drawing, or presentation entities.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "AssetWire")]
 pub struct Asset {

@@ -132,6 +132,8 @@ fn binding_with_regions(
         sketch_entities: &sketch_entities,
         spatial_sketches: &[],
         spatial_sketch_entities: &[],
+        histories: &[],
+        scope_histories: &std::collections::HashMap::new(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
     };

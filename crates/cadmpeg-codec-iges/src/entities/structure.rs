@@ -9,9 +9,9 @@ use super::geometry::{
 };
 use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
-use crate::attribute_table;
 use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
 use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal};
+use crate::parameter::attribute_table;
 use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, ParameterRecord, TokenValue,
     TrailingPointerAnalysis,

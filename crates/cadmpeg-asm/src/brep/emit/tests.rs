@@ -5,7 +5,8 @@ use super::{
     CoedgeDecodeInputs, CurveSenseRefs,
 };
 use crate::brep::records::{FaceSidedness, TolerantCoedgeExtension};
-use crate::brep::{AsmBrep, Carriers, FastSet, Reachable};
+use crate::brep::{AsmBrep, Carriers, Reachable};
+use crate::fast_hash::FastSet;
 use crate::nurbs;
 use crate::nurbs::proc_curve::{
     EmbeddedSurfaceOffset, EmbeddedSurfaceOffsetLayout, ProceduralCurveConstruction,
@@ -525,7 +526,7 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
         };
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         assert!(
-            cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+            cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
                 &asm_decode_ctx,
                 &index,
                 &ir.geometry.curves[0],
@@ -938,7 +939,7 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
 
 #[test]
 fn legacy_tolerant_edge_tolerance_does_not_require_a_revision_field() {
-    use crate::brep::FastMap;
+    use crate::fast_hash::FastMap;
     for continuity in [false, true] {
         for value in [0.02, 0.0, -1.0] {
             let mut tokens = vec![
@@ -1428,7 +1429,7 @@ fn a_decode_counts_one_zero_axis_helix_record_once() {
 
 #[test]
 fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
-    use crate::brep::FastMap;
+    use crate::fast_hash::FastMap;
     use cadmpeg_ir::ids::VertexId;
 
     let format = crate::asm_format!("f3d");
@@ -1633,7 +1634,7 @@ fn a_cacheless_sum_of_a_conic_and_a_line_can_be_fitted() {
         }];
         ir.geometry.curves = out.curves;
         ir.geometry.procedural_surfaces = vec![construction];
-        let fitted = cadmpeg_ir::codec::write::approximation::Approximator::new(&ir, &ctx)
+        let fitted = cadmpeg_ir::eval::approximation::Approximator::new(&ir, &ctx)
             .surface("f3d:brep:entity#4");
         let Some(SolvedSurfaceGeometry::Nurbs(fitted)) = fitted else {
             panic!("the sum has a fit over its ranges");

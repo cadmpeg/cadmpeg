@@ -9,7 +9,7 @@ pub(crate) mod target;
 
 /// Every text field this writer fits to its width (cadir-v11.md §3.4).
 #[cfg(test)]
-pub(crate) const CAPACITY_FIELDS: &[cadmpeg_ir::codec::write::capacity::TextCapacity] = &[
+pub(crate) const CAPACITY_FIELDS: &[cadmpeg_lower::capacity::TextCapacity] = &[
     generate::configuration_root::TABLE_ID,
     generate::configuration_root::ROW_ID,
 ];

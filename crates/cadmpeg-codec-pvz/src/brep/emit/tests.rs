@@ -484,7 +484,7 @@ fn coedges_without_pcurves_are_reported() {
 
 #[test]
 fn pcurve_ends_off_the_edge_are_admitted_by_the_face_tolerance() {
-    let offset = 2.5 * crate::brep::resolve::ENDPOINT_TOLERANCE;
+    let offset = 2.5 * crate::tolerance::ENDPOINT_TOLERANCE;
     let (ir, losses, _) = emit_edited(square_face(&[0, 1, 2, 3]), None, |model| {
         for pcurve in &mut model.pcurves {
             if let CurveGeometry::Line { origin, .. } = &mut pcurve.geometry {

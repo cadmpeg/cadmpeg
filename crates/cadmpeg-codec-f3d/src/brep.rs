@@ -676,6 +676,17 @@ fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<
     })
 }
 
+/// The Design record index of the pick that a tracking attribute stores.
+pub(crate) fn tracked_pick(attribute: &SourceAttribute) -> Option<u32> {
+    let family = attribute_family(attribute, "FPM_tracked_attrib_def")?;
+    let [Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(record))] =
+        attribute.values.get(family + 1..)?
+    else {
+        return None;
+    };
+    u32::try_from(*record).ok()
+}
+
 fn creation_timestamp(attribute: &SourceAttribute) -> Option<CreationTimestamp> {
     let family = attribute_family(attribute, "Timestamp_attrib_def")?;
     let marker = attribute.values.get(family + 1)?;

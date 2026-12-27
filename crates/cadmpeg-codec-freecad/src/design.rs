@@ -3722,23 +3722,13 @@ fn preceding_profile_feature_dependencies<'a>(
     let mut payload_by_body_prefix =
         HashMap::<String, Option<usize>>::with_capacity(payloads.len());
     for (index, payload) in payloads.iter().enumerate() {
-        match payload_by_property.entry(payload.property.as_str()) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(index));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique(
+            &mut payload_by_property,
+            payload.property.as_str(),
+            index,
+        );
         let prefix = crate::native::model_id("body", &payload.id, "");
-        match payload_by_body_prefix.entry(prefix) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(index));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique(&mut payload_by_body_prefix, prefix, index);
     }
     let point_bodies = geometry.point_bodies();
     for body in &geometry.bodies {

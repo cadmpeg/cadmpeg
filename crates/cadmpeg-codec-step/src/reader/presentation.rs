@@ -138,10 +138,7 @@ pub(super) fn decode(
         if let Some(rel_id) = named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
             .and_then(ValueExt::reference)
         {
-            cdsr_by_relationship
-                .entry(rel_id)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(id));
+            cadmpeg_core::decode::insert_unique(&mut cdsr_by_relationship, rel_id, id);
         }
     }
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
@@ -2294,7 +2291,7 @@ fn find_color(
     Ok(result)
 }
 
-struct TransparencyDetails<'a>(&'a [(u64, Fraction)]);
+struct TransparencyDetails<'a>(&'a [(u64, f64)]);
 
 impl std::fmt::Display for TransparencyDetails<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2303,7 +2300,7 @@ impl std::fmt::Display for TransparencyDetails<'_> {
             self.0,
             ", ",
             |formatter, (property_id, transparency)| {
-                write!(formatter, "#{property_id}={}", transparency.get())
+                write!(formatter, "#{property_id}={transparency}")
             },
         )
     }
@@ -2342,7 +2339,7 @@ fn surface_transparency(
             )));
         }
     }
-    let mut candidates = Vec::new();
+    let mut stated = Vec::new();
     for property_id in record
         .partials
         .iter()
@@ -2363,25 +2360,39 @@ fn surface_transparency(
             .iter()
             .find(|partial| partial.name == "SURFACE_STYLE_TRANSPARENT")
             .and_then(|partial| partial.parameters.first())
-            .and_then(ValueExt::number)
-            .and_then(Fraction::new)
+            .and_then(ValueExt::typed_number)
+            .filter(|transparency| transparency.is_finite())
         else {
             continue;
         };
-        candidates.push((property_id, transparency));
+        stated.push((property_id, transparency));
     }
-    match candidates.as_slice() {
-        [] => Ok(None),
-        [(_, transparency)] => Ok(Some(*transparency)),
-        _ => {
-            let details = TransparencyDetails(&candidates);
+    let (admitted, outside): (Vec<_>, Vec<_>) = stated
+        .into_iter()
+        .partition(|&(_, transparency)| Fraction::new(transparency).is_some());
+    let (selected, reading) = match (admitted.as_slice(), outside.as_slice()) {
+        ([], []) => return Ok(None),
+        ([(_, transparency)], _) => (*transparency, "the value inside the range is read"),
+        ([], [(_, transparency)]) => (
+            transparency.clamp(0.0, 1.0),
+            "the nearer end of the range is read",
+        ),
+        ([], several) | (several, _) => {
+            let details = TransparencyDetails(several);
             let message = format!(
                 "surface style rendering #{id} has conflicting transparency properties ({details}); transparency omitted"
             );
             losses.push(StepLossCode::SurfaceTransparencyConflict.note(message));
-            Ok(None)
+            return Ok(None);
         }
+    };
+    if !outside.is_empty() {
+        let details = TransparencyDetails(&outside);
+        losses.push(StepLossCode::SurfaceTransparencyOutOfRange.note(format!(
+            "surface style rendering #{id} has a transparency outside 0.0..=1.0 ({details}); {reading}"
+        )));
     }
+    Ok(Fraction::new(selected))
 }
 
 fn surface_side_rank(

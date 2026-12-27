@@ -2,20 +2,27 @@
 //! The points of a planar sketch (§6.1, Points are entities).
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityRole, Operand, Planar, PlanarCurve, SketchEntity,
+    DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchEntity,
+    SketchRelation,
 };
+use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass, Place, SketchPlaces};
+use cadmpeg_ir::design::stated_relation::{
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::FinitePoint2;
 
 use super::Incidence;
 use crate::design::sketches::{runs_clockwise, SketchEntity as Stored};
+use crate::design::solved_relation::points_close;
 use crate::loss::F3dLossCode;
 
 pub(super) struct Points<'a> {
@@ -24,6 +31,9 @@ pub(super) struct Points<'a> {
     stored: CurvePoints<'a>,
     records: HashMap<&'a str, Option<&'a Stored>>,
     origins: HashSet<&'a SketchEntityId>,
+    /// The point entity that a coincidence holds at the sketch origin.
+    held: Option<SketchEntityId>,
+    linear: f64,
 }
 
 impl<'a> Points<'a> {
@@ -70,6 +80,8 @@ impl<'a> Points<'a> {
                     .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity))),
             ),
             origins,
+            held: None,
+            linear,
         })
     }
 
@@ -135,6 +147,124 @@ impl<'a> Points<'a> {
             [_] => lines.pop(),
             _ => None,
         }
+    }
+
+    /// Finds the one point entity of `entities` that a coincidence of `stated`
+    /// holds at the sketch origin, where a midpoint relation needs it.
+    pub(super) fn hold_origin(
+        &mut self,
+        entities: &[SketchEntity<Planar>],
+        stated: &[(&str, StatedRelation<'_, Planar>)],
+    ) {
+        if !stated
+            .iter()
+            .any(|(_, relation)| self.origin_middle(relation).is_some())
+        {
+            return;
+        }
+        let mut held = BTreeSet::new();
+        for (_, relation) in stated {
+            if !matches!(relation, StatedRelation::Coincident(_)) {
+                continue;
+            }
+            let Some(Statement::Relations(first, further)) = relation.typed(self, None, false)
+            else {
+                continue;
+            };
+            let further = further.into_iter().map(|(_, relation)| relation);
+            for relation in std::iter::once(first).chain(further) {
+                if let SketchRelation::Coincident {
+                    a: Operand::Entity(point),
+                    b: Operand::Frame(PrincipalEntity::Origin),
+                }
+                | SketchRelation::Coincident {
+                    a: Operand::Frame(PrincipalEntity::Origin),
+                    b: Operand::Entity(point),
+                } = relation
+                {
+                    held.insert(point);
+                }
+            }
+        }
+        held.retain(|point| {
+            entities.iter().any(|entity| {
+                &entity.id == point
+                    && matches!(
+                        entity.definition.solved_curve(),
+                        Some(PlanarCurve::Point(position)) if self.at_origin(position.get())
+                    )
+            })
+        });
+        if held.len() == 1 {
+            self.held = held.pop_first();
+        }
+    }
+
+    /// The midpoint relation of the sketch origin and a line. The relation
+    /// takes a point entity, so the point entity that a coincidence holds at
+    /// the origin states it, else one that is minted there with its
+    /// coincidence.
+    pub(super) fn origin_midpoint(
+        &mut self,
+        stated: &StatedRelation<'_, Planar>,
+        sketch: &SketchId,
+        entities: &mut Vec<SketchEntity<Planar>>,
+    ) -> Option<Statement<Planar>> {
+        let (origin, line) = self.origin_middle(stated)?;
+        let of = self.entity(line);
+        if let Some(point) = self.held.clone() {
+            let midpoint = SketchRelation::Midpoint { point, of };
+            return Some(Statement::Relations(midpoint, Vec::new()));
+        }
+        let point = SketchEntityId::mint(format!("{origin}:point"))
+            .ok()
+            .filter(|id| !self.contains(id))?;
+        entities.push(SketchEntity {
+            id: point.clone(),
+            sketch: sketch.clone(),
+            definition: EntityDefinition::Free(PlanarCurve::Point(FinitePoint2::ZERO)),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        });
+        self.held = Some(point.clone());
+        let coincident = SketchRelation::Coincident {
+            a: Operand::Entity(point.clone()),
+            b: Operand::Frame(PrincipalEntity::Origin),
+        };
+        Some(Statement::Relations(
+            SketchRelation::Midpoint { point, of },
+            vec![("/origin".to_owned(), coincident)],
+        ))
+    }
+
+    /// The stored origin point and the line whose middle `stated` puts there,
+    /// where the solved line has its middle at the origin.
+    fn origin_middle<'s>(
+        &self,
+        stated: &StatedRelation<'s, Planar>,
+    ) -> Option<(&'s SketchEntityId, &'s SketchEntityId)> {
+        let StatedRelation::Midpoint {
+            point: (origin, None),
+            of,
+        } = stated
+        else {
+            return None;
+        };
+        let Some(PlanarCurve::Line { start, end }) = self.curve(of) else {
+            return None;
+        };
+        let (start, end) = (start.get(), end.get());
+        let middle = Point2::new(f64::midpoint(start.u, end.u), f64::midpoint(start.v, end.v));
+        (self.is_origin(origin) && self.at_origin(middle)).then_some((*origin, *of))
+    }
+
+    fn at_origin(&self, position: Point2) -> bool {
+        points_close(position, FinitePoint2::ZERO.get(), self.linear)
     }
 
     pub(super) fn is_origin(&self, id: &SketchEntityId) -> bool {

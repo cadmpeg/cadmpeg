@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve declaration metadata to its explicitly named content stream.
 
-use super::{contiguous_descriptor_range, Descriptor, InnerDir};
+use super::{Descriptor, InnerDir};
 use crate::layout::{container_property_header as header, container_property_record as record};
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 
@@ -167,7 +167,9 @@ pub(super) fn resolve(
     if metadata.next().is_some() {
         return None;
     }
-    let range = contiguous_descriptor_range(descriptor, outer.inner, data.len())?;
+    let range = descriptor
+        .logical_extents(outer.inner, data.len())?
+        .contiguous_range()?;
     let target = content_name(data.get(range)?, uuid_name)?;
     let mut streams = outer
         .descriptors

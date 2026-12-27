@@ -402,10 +402,8 @@ fn record_decl_metadata(
         );
         *next_attr += 1;
         ir.model.attributes.push(SourceAttribute {
-            id,
-            target: AttributeTarget::Document.into(),
-            name: key.to_owned(),
             values: vec![Some(value)],
+            ..SourceAttribute::new(id, AttributeTarget::Document.into(), key.to_owned())
         });
     };
     push("attachment.name", AttributeValue::String(name.to_owned()));

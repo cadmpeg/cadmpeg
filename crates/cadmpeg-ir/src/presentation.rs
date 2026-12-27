@@ -11,8 +11,6 @@ use crate::ids::{
     ProductDefinitionId, SurfaceId, VertexId,
 };
 
-pub mod carriers;
-
 /// A model or presentation object assigned to a layer.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
@@ -90,7 +88,7 @@ pub enum PresentationItem {
 }
 
 /// One presentation layer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PresentationLayer {

@@ -102,8 +102,6 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-#[cfg(test)]
-use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -123,6 +121,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::{native_record_id, NativeToken};
+#[cfg(test)]
+use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -730,10 +730,7 @@ pub(crate) fn add_owned_states_pending(
     };
     let scan_mode = match &pending.outcome {
         PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
-            match receipt.scan_mode {
-                MemberScanMode::MemberHistoryScan => MemberScanMode::MemberScan,
-                other => other,
-            }
+            receipt.scan_mode
         }
         PendingOutcome::Unread(_) => MemberScanMode::Standalone,
     };
@@ -832,6 +829,9 @@ pub(crate) fn add_owned_states_pending(
         pending.memo.clear();
         let empty_memo = FastSet::default();
         pending.arena.sweep(&live_mandatory, &empty_memo);
+        if !matches!(pending.outcome, PendingOutcome::Spilled(_)) {
+            release_unpinned_history_raw(walk.histories);
+        }
         return Ok(pending);
     };
     let candidate_ids = read.projection.eval_ids();
@@ -865,6 +865,9 @@ pub(crate) fn add_owned_states_pending(
         pending.memo.clear();
         let empty_memo = FastSet::default();
         pending.arena.sweep(&pass1_roots, &empty_memo);
+    }
+    if !matches!(pending.outcome, PendingOutcome::Spilled(_)) {
+        release_unpinned_history_raw(walk.histories);
     }
     Ok(pending)
 }
@@ -1331,7 +1334,7 @@ fn current_base_deferred(
     scope: &Scope,
     items: &mut Vec<DeferredItem>,
 ) -> Result<(), CodecError> {
-    let Position::After(Member::Feature(feature)) = &scope.at else {
+    let Some(feature) = scope.at.feature() else {
         return Ok(());
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
@@ -1378,7 +1381,7 @@ fn current_base(
     scope: &Scope,
     out: &mut Vec<Evaluation>,
 ) -> Result<(), CodecError> {
-    let Position::After(Member::Feature(feature)) = &scope.at else {
+    let Some(feature) = scope.at.feature() else {
         return Ok(());
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
@@ -1720,8 +1723,8 @@ impl Entry<'_> {
 fn linking_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-) -> HashMap<(&'t str, u64), u64> {
-    let mut linking = HashMap::new();
+) -> FastMap<(&'t str, u64), u64> {
+    let mut linking = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
@@ -1736,9 +1739,9 @@ fn linking_items<'t>(
     linking
 }
 
-fn part_holder(
+fn part_holder<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
-    linking: &HashMap<(&str, u64), u64>,
+    linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
     (stream, item): (&str, u64),
     record: u64,
@@ -1779,10 +1782,10 @@ fn part_holder(
 fn part_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-    linking: &HashMap<(&'t str, u64), u64>,
+    linking: &FastMap<(&'t str, u64), u64>,
     histories: &[History<'_>],
-) -> HashMap<(&'t str, u64), u64> {
-    let mut parts = HashMap::new();
+) -> FastMap<(&'t str, u64), u64> {
+    let mut parts = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
@@ -1798,11 +1801,11 @@ fn part_items<'t>(
     parts
 }
 
-fn linked(
+fn linked<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
     items: &FastSet<(&str, u64)>,
-    linking: &HashMap<(&str, u64), u64>,
+    linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
 ) -> Result<Vec<(u64, Kind)>, String> {
     if entry.stateless {
@@ -2623,14 +2626,14 @@ fn design_null_keys(
     out
 }
 
-fn history_links(
+fn history_links<S: std::hash::BuildHasher>(
     bindings: &[DesignBodyBinding],
     prefix: &str,
     names: &[&str],
     entries: &[Entry<'_>],
-    parts: &HashMap<(&str, u64), u64>,
+    parts: &HashMap<(&str, u64), u64, S>,
 ) -> Vec<BTreeSet<usize>> {
-    let mut items = HashMap::<_, BTreeSet<usize>>::new();
+    let mut items = FastMap::<_, BTreeSet<usize>>::default();
     for entry in entries {
         let mut parts = entry.kind.parts().map(|part| part.history).peekable();
         let deleted = entry.deleted_in.filter(|_| parts.peek().is_none());
@@ -2821,12 +2824,9 @@ fn unstated(
 }
 
 fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
-    let emitted: HashSet<&FeatureId> = out
+    let emitted: FastSet<&FeatureId> = out
         .iter()
-        .filter_map(|evaluation| match &evaluation.of {
-            Evaluated::State(Position::After(Member::Feature(feature))) => Some(feature),
-            _ => None,
-        })
+        .filter_map(|evaluation| evaluation.of.state()?.feature())
         .collect();
     planned
         .iter()
@@ -3178,7 +3178,7 @@ fn earlier_states<'a>(
             let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
             held.extend(inserted.filter(counted));
         }
-        let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
+        let Some(feature) = evaluation.of.state().and_then(Position::feature) else {
             continue;
         };
         if earlier.contains(feature) {
@@ -3234,7 +3234,7 @@ fn earlier_states_deferred<'a>(
     };
     let mut stated = false;
     let mut observe = |of: &'a Evaluated, held: &BTreeSet<&'a BodyId>| {
-        let Evaluated::State(Position::After(Member::Feature(feature))) = of else {
+        let Some(feature) = of.state().and_then(Position::feature) else {
             return;
         };
         if earlier.contains(feature) {
@@ -3285,25 +3285,15 @@ fn emitted_planned_deferred(
     entries: &[Entry<'_>],
     items: &[DeferredItem],
 ) -> usize {
-    let mut emitted = HashSet::<&FeatureId>::new();
+    let mut emitted = FastSet::<&FeatureId>::default();
     for item in items {
         match item {
             DeferredItem::Stepped(step) => {
-                if let Evaluated::State(Position::After(Member::Feature(feature))) = &step.first.of
-                {
-                    emitted.insert(feature);
-                }
-                for header in &step.rest {
-                    if let Evaluated::State(Position::After(Member::Feature(feature))) = &header.of
-                    {
-                        emitted.insert(feature);
-                    }
-                }
+                let steps = std::iter::once(&step.first).chain(&step.rest);
+                emitted.extend(steps.filter_map(|header| header.of.state()?.feature()));
             }
             DeferredItem::Empty(header) => {
-                if let Evaluated::State(Position::After(Member::Feature(feature))) = &header.of {
-                    emitted.insert(feature);
-                }
+                emitted.extend(header.of.state().and_then(Position::feature));
             }
         }
     }
@@ -4630,11 +4620,11 @@ impl<'r> Reader<'r, '_> {
         }))
     }
 
-    fn consumed(
+    fn consumed<S: std::hash::BuildHasher>(
         &self,
         histories: &[History<'_>],
         owners: &[Option<ProductDefinitionId>],
-        parts: &HashMap<(&str, u64), u64>,
+        parts: &HashMap<(&str, u64), u64, S>,
         current_owners: &BTreeMap<BodyId, ProductDefinitionId>,
     ) -> Vec<Consumed> {
         let mut out = histories
@@ -5066,11 +5056,13 @@ impl<'r> Reader<'r, '_> {
 
         let outer_workers = self.workers;
         let active_outer = AtomicUsize::new(0);
-        let heavy_concurrent = if workers > 1 && remaining_heavy.len() >= 2 {
-            (workers / 2).clamp(2, 8).min(workers)
-        } else {
-            1
-        };
+        let max_heavy_blob = remaining_heavy
+            .iter()
+            .map(|&i| histories[i].blob.len())
+            .max()
+            .unwrap_or(0);
+        let (heavy_concurrent, heavy_wave_cap) =
+            heavy_concurrency_plan(workers, remaining_heavy.len(), max_heavy_blob);
         #[cfg(test)]
         if remaining_heavy.len() >= 2 {
             MAX_HEAVY_CONCURRENT_SEEN.fetch_max(heavy_concurrent, Relaxed);
@@ -5081,7 +5073,6 @@ impl<'r> Reader<'r, '_> {
         }
         .with_heavy_weight(u64_from_index(HEAVY_BYTES));
         options.max_heavy_concurrent = heavy_concurrent;
-        let heavy_wave_cap = heavy_concurrent.min(8);
         let active_pool = crate::archive_pool::active_pool();
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
@@ -5105,11 +5096,7 @@ impl<'r> Reader<'r, '_> {
                 .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
                 .count();
             let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
-            let heavy_inner_workers = if batch_heavy_count == batch.len() {
-                (outer_workers / active_heavy).clamp(1, 8)
-            } else {
-                (outer_workers / (active_heavy * 2)).clamp(1, 4)
-            };
+            let heavy_inner_workers = heavy_inner_workers_for(outer_workers, active_heavy);
             let shared = AtomicUsize::new(reach_val);
             let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
             let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
@@ -5204,8 +5191,16 @@ impl<'r> Reader<'r, '_> {
             if let Some(stop) = stop {
                 reach.0 = reach.0.min(stop);
             }
-            if memo_enabled && cacheable {
-                memo.insert(key, walk_id, arena);
+            if memo_enabled {
+                if cacheable {
+                    memo.insert(key, walk_id, arena);
+                }
+            } else if let Some((pool, scope)) = &active_pool {
+                if let Some(history) = histories.get(key.history_index) {
+                    let raw_key =
+                        crate::archive_pool::RawBufferKey::new(scope.as_str(), history.blob.stream);
+                    pool.release_raw_if_unpinned(&raw_key);
+                }
             }
         };
 
@@ -6379,7 +6374,7 @@ impl<'r> Reader<'r, '_> {
         if noted.is_empty() {
             return Ok(());
         }
-        let mut stated_ids = HashSet::<String>::new();
+        let mut stated_ids = FastSet::<String>::default();
         if rewrites.is_empty() {
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
@@ -6626,7 +6621,25 @@ const MAX_DIGEST_CACHE_BYTES: usize = 16 << 20;
 const RETAIN_SMBH_HISTORIES_LIMIT: usize = 4;
 const RETAIN_SMBH_BYTES_LIMIT: usize = 48 << 20;
 
-type DigestMap = FastMap<String, (Vec<u8>, String)>;
+type DigestMap = FastMap<String, (u64, Vec<u8>, String)>;
+
+fn fast_payload_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+
+    let mut hasher = cadmpeg_ir::index::FastBuildHasher::default().build_hasher();
+    hasher.write_usize(bytes.len());
+    if bytes.len() <= 64 {
+        hasher.write(bytes);
+    } else {
+        let tail = bytes.len() - 8;
+        hasher.write(&bytes[..8]);
+        hasher.write(&bytes[tail / 4..tail / 4 + 8]);
+        hasher.write(&bytes[tail / 2..tail / 2 + 8]);
+        hasher.write(&bytes[(tail / 4) * 3..(tail / 4) * 3 + 8]);
+        hasher.write(&bytes[tail..]);
+    }
+    hasher.finish()
+}
 
 struct DigestCacheState {
     by_id: DigestMap,
@@ -6692,14 +6705,18 @@ impl DigestCache {
         if bytes.len() > DIGEST_CACHE_ENTRY_MAX_BYTES || bytes.len() > self.inner.cap_bytes {
             return cadmpeg_ir::hash::sha256_hex(bytes);
         }
+        let fast_hash = fast_payload_hash(bytes);
         {
             let guard = self
                 .inner
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some((cached_bytes, digest)) = guard.by_id.get(id) {
-                if cached_bytes.as_slice() == bytes {
+            if let Some((cached_hash, cached_bytes, digest)) = guard.by_id.get(id) {
+                if cached_bytes.len() == bytes.len()
+                    && *cached_hash == fast_hash
+                    && cached_bytes.as_slice() == bytes
+                {
                     return digest.clone();
                 }
             }
@@ -6717,8 +6734,11 @@ impl DigestCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let current_total = self.inner.total_bytes.load(Relaxed);
-        if let Some((existing_bytes, existing_digest)) = guard.by_id.get(id) {
-            if existing_bytes.as_slice() == bytes {
+        if let Some((existing_hash, existing_bytes, existing_digest)) = guard.by_id.get(id) {
+            if existing_bytes.len() == bytes.len()
+                && *existing_hash == fast_hash
+                && existing_bytes.as_slice() == bytes
+            {
                 return existing_digest.clone();
             }
             let old_bytes =
@@ -6733,7 +6753,7 @@ impl DigestCache {
                 {
                     guard
                         .by_id
-                        .insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
+                        .insert(id.to_owned(), (fast_hash, bytes.to_vec(), digest.clone()));
                     self.inner.total_bytes.store(next_total, Relaxed);
                 }
             }
@@ -6744,7 +6764,7 @@ impl DigestCache {
             if guard.reservation.resize(u64_from_index(next_total)) {
                 guard
                     .by_id
-                    .insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
+                    .insert(id.to_owned(), (fast_hash, bytes.to_vec(), digest.clone()));
                 self.inner.total_bytes.store(next_total, Relaxed);
             }
         }
@@ -7226,6 +7246,63 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
+const HEAVY_WS_BUDGET: u64 = 768 << 20;
+const MASSIVE_HEAVY_BLOB_BYTES: usize = 16 << 20;
+const EXTREME_HEAVY_BLOB_BYTES: usize = 128 << 20;
+
+fn heavy_concurrency_plan(
+    workers: usize,
+    heavy_count: usize,
+    max_heavy_blob: usize,
+) -> (usize, usize) {
+    if workers <= 1 || heavy_count < 2 {
+        return (1, 1);
+    }
+    let ws_cap = if max_heavy_blob >= EXTREME_HEAVY_BLOB_BYTES {
+        1
+    } else {
+        u64_from_index(max_heavy_blob)
+            .checked_mul(6)
+            .map(|ws| ws.max(64 << 20))
+            .and_then(|est_ws| usize::try_from(HEAVY_WS_BUDGET / est_ws).ok())
+            .map_or(1, |n| n.clamp(2, 8))
+    };
+    let heavy_concurrent = (workers / 2).clamp(2, 8).min(workers).min(ws_cap);
+    let heavy_wave_cap = heavy_concurrent.min(if max_heavy_blob >= MASSIVE_HEAVY_BLOB_BYTES {
+        2
+    } else {
+        4
+    });
+    (heavy_concurrent, heavy_wave_cap)
+}
+
+fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
+    (outer_workers / active_heavy.max(1)).clamp(1, 8)
+}
+
+fn release_unpinned_history_raw(source: HistorySource<'_>) {
+    let Some((pool, scope)) = crate::archive_pool::active_pool() else {
+        return;
+    };
+    match source {
+        HistorySource::Standalone(Ok(held)) => {
+            for entry in &held.entries {
+                let raw_key =
+                    crate::archive_pool::RawBufferKey::new(scope.as_str(), entry.stream.as_str());
+                pool.release_raw_if_unpinned(&raw_key);
+            }
+        }
+        HistorySource::Standalone(Err(_)) => {}
+        HistorySource::Member(scan) => {
+            for brep in crate::container::history_breps(scan) {
+                let raw_key =
+                    crate::archive_pool::RawBufferKey::new(scope.as_str(), brep.name.as_str());
+                pool.release_raw_if_unpinned(&raw_key);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum HistorySource<'a> {
     Member(&'a ContainerScan<'a>),
@@ -7236,7 +7313,7 @@ pub(crate) enum HistorySource<'a> {
 pub(crate) struct HistoryBreps<'a> {
     qualified: bool,
     entries: Vec<HistoryBrep<'a>>,
-    state_ids: HashMap<String, BTreeMap<i64, String>>,
+    state_ids: FastMap<String, BTreeMap<i64, String>>,
 }
 
 struct HistoryBrep<'a> {

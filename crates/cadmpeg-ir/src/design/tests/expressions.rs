@@ -472,7 +472,7 @@ fn a_run_of_one_level_is_one_node_and_an_if_in_last_place_is_a_further_case() {
 
 #[test]
 fn a_ladder_evaluates_the_value_of_its_first_true_condition_only() {
-    use crate::design::edit::{evaluate, EvalError, Value};
+    use crate::design::expr_eval::{evaluate, EvalError, Value};
 
     let ladder = read("if($0, 1, if($1, 2, 3 / 0))").unwrap();
     let run = |first: bool, second: bool| {

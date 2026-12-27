@@ -68,7 +68,7 @@ impl Nearness {
 }
 
 /// A sketch entity as the arrangement reads it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct ArrangedEntity<'a> {
     /// The entity's id.
     pub id: &'a SketchEntityId,

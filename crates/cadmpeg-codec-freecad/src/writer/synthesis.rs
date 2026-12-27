@@ -9,14 +9,15 @@ use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    lowering::lowering_report, output_empty, stale_current_geometry, without_faces_and_bodies,
-    without_partial_topology, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
-    ExportBody, NativeDispositions,
+    output_empty, stale_current_geometry, without_faces_and_bodies, without_partial_topology,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
+    NativeDispositions,
 };
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::ProperRigidTransform;
+use cadmpeg_lower::lowering::lowering_report;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
@@ -79,6 +80,73 @@ pub(super) fn group(
                 .iter()
                 .map(|name| FcstdPropertyValue::attribute("Link", "value", name))
                 .collect(),
+        )],
+    )?;
+    Ok(())
+}
+
+/// The name of the object `index` of its kind, as `FreeCAD` counts them.
+pub(super) fn numbered(prefix: &str, index: usize) -> String {
+    if index == 0 {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}{index:03}")
+    }
+}
+
+/// The coordinate system of the container `owner`. `FreeCAD` cannot recompute
+/// a Body or a Part without one.
+pub(super) fn origin(
+    builder: &mut FcstdDocumentBuilder,
+    owner: &str,
+    index: usize,
+) -> Result<(), CodecError> {
+    let origin = numbered("Origin", index);
+    builder
+        .add_object(&origin, "App::Origin")?
+        .add_dependency(owner, &origin)?
+        .add_property(
+            owner,
+            "Origin",
+            "App::PropertyLink",
+            vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
+        )?;
+    let x = [1.0, 0.0, 0.0, 0.0];
+    let y = [0.0, 1.0, 0.0, 0.0];
+    let z = [0.0, 0.0, 1.0, 0.0];
+    let neg_z = [0.0, 0.0, -1.0, 0.0];
+    let mut links = Vec::new();
+    for (role, kind, rows) in [
+        ("X_Axis", "App::Line", [x, y, z]),
+        ("Y_Axis", "App::Line", [z, x, y]),
+        ("Z_Axis", "App::Line", [[0.0, -1.0, 0.0, 0.0], neg_z, x]),
+        ("XY_Plane", "App::Plane", [x, y, z]),
+        ("XZ_Plane", "App::Plane", [x, neg_z, y]),
+        ("YZ_Plane", "App::Plane", [z, x, y]),
+    ] {
+        let name = numbered(role, index);
+        builder
+            .add_object(&name, kind)?
+            .add_dependency(&origin, &name)?
+            .add_property(
+                &name,
+                "Role",
+                "App::PropertyString",
+                vec![FcstdPropertyValue::attribute("String", "value", role)],
+            )?;
+        let frame = Transform::affine(rows)
+            .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
+        placement(builder, &name, "Placement", frame)?;
+        links.push(FcstdPropertyValue::attribute("Link", "value", name));
+    }
+    builder.add_property(
+        &origin,
+        "OriginFeatures",
+        "App::PropertyLinkList",
+        vec![value(
+            "LinkList",
+            &[("count", links.len().to_string())],
+            links,
         )],
     )?;
     Ok(())
@@ -252,7 +320,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         .iter()
         .enumerate()
         .filter(|(_, definition)| !absent.definitions.contains(&definition.id))
-        .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
+        .map(|(index, definition)| (definition.id.clone(), (index, format!("Product{index}"))))
         .collect::<BTreeMap<_, _>>();
     let refusal = |occurrence: &Occurrence| {
         if absent.occurrences.contains(&occurrence.id) {
@@ -280,20 +348,13 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
     for definition in &ir.model.product_definitions {
-        let Some(name) = definitions.get(&definition.id) else {
+        let Some((index, name)) = definitions.get(&definition.id) else {
             dropped(&mut losses, definition.id.as_str(), OUT_OF_PRODUCT);
             continue;
         };
         builder.add_object(name, "App::Part")?;
-        label(
-            &mut builder,
-            name,
-            definition
-                .label
-                .as_deref()
-                .or(definition.source_name.as_deref())
-                .unwrap_or(name),
-        )?;
+        origin(&mut builder, name, *index)?;
+        label(&mut builder, name, definition.name().unwrap_or(name))?;
         let children = definition
             .bodies
             .iter()
@@ -318,7 +379,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             continue;
         }
         let name = &occurrences[&occurrence.id];
-        let Some(prototype) = definitions.get(&occurrence.prototype) else {
+        let Some((_, prototype)) = definitions.get(&occurrence.prototype) else {
             return Err(CodecError::Malformed(
                 "occurrence prototype is absent".to_owned(),
             ));

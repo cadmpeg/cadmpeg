@@ -9,10 +9,10 @@ use std::cell::Cell;
 
 use super::super::dimensions::from_cache;
 use super::super::parameters::cache_in;
-use super::super::records::DesignRecords;
 use super::{error, warning, Site};
 use crate::design::configuration::DesignConfiguration;
 use crate::design::dimension::{Bound, Dimension};
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 
 pub(super) struct Values<'v, 'a> {

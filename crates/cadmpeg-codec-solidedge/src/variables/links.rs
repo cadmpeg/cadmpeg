@@ -25,7 +25,7 @@ use crate::dressup::{
     chamfer_first_offset, chamfer_set_count, round_radius_offset, round_set_count,
 };
 use crate::extents::extrude_profile_shift;
-use crate::features::{construction_function, feature_id, function_span};
+use crate::feature_list::{construction_function, feature_id, function_span};
 use crate::layout::{
     chamfer_slots, construction_extrude_slots, contour_slots, extent_slots, helix_options,
     hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
@@ -102,14 +102,14 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
-        function: crate::features::SHEET_CUTOUT_FUNCTION,
+        function: crate::feature_list::SHEET_CUTOUT_FUNCTION,
         offset: SlotOffset::ExtrudeProfileShifted(extent_slots::DEPTH),
         input: FeatureInput::ExtrudeDepth,
         input_name: "depth",
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Construction,
-        function: crate::construction_features::EXTRUDE_FUNCTION,
+        function: crate::feature_list::EXTRUDE_FUNCTION,
         offset: SlotOffset::Fixed(construction_extrude_slots::DEPTH),
         input: FeatureInput::ExtrudeDepth,
         input_name: "depth",
@@ -318,10 +318,10 @@ pub(super) fn link_feature_inputs(
 
     for (object, idx) in objects {
         let Some((class_kind, function, end)) = (match types.class_name(object.form, object.flags) {
-            Some(crate::features::PART_CLASS) => {
+            Some(crate::feature_list::PART_CLASS) => {
                 function_span(&object).map(|(name, end)| (FeatureClassKind::Part, name, end))
             }
-            Some(crate::features::CONSTRUCTION_CLASS) => construction_function(object.bytes)
+            Some(crate::feature_list::CONSTRUCTION_CLASS) => construction_function(object.bytes)
                 .map(|(name, end)| (FeatureClassKind::Construction, name, end)),
             _ => None,
         }) else {
@@ -820,7 +820,6 @@ mod tests {
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::edit::Literal;
     use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::design::ids::ContainerId;
@@ -843,6 +842,7 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::edit::Literal;
     use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::{
@@ -1349,7 +1349,7 @@ mod tests {
         ));
         let mut members = Vec::new();
         for (idx, operation) in ops.into_iter().enumerate() {
-            let fid = crate::features::feature_id(u32::try_from(idx + 100).unwrap());
+            let fid = crate::feature_list::feature_id(u32::try_from(idx + 100).unwrap());
             members.push(Member::Feature(fid.clone()));
             ir.design.features.push(Feature {
                 id: fid,

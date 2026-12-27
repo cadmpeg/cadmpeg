@@ -18,7 +18,8 @@ use super::dense::{RecordKind, RecordTableView, FLAG_HAS_BSPLINE_MARKER, FLAG_HA
 use super::geometry::{
     analytic_procedural_surface, procedural_surface_definition_is_exact_carrier,
 };
-use super::{Carriers, FastMap, FastSet};
+use super::Carriers;
+use crate::fast_hash::{FastMap, FastSet};
 use crate::nurbs;
 use crate::nurbs::proc_curve::{DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
