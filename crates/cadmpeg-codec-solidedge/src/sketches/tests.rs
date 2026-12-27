@@ -245,7 +245,7 @@ fn a_spline_member_states_its_poles_and_knots() {
     }
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(!report
         .findings
         .iter()

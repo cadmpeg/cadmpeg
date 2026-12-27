@@ -201,12 +201,20 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
             }))
         }
         SourceForm::Freeform | SourceForm::Deform => {
-            FeatureOperation::MoveFaces(Box::new(MoveFaces::new(
-                reader.unread_picks(if form == SourceForm::Deform {
+            let named = reader.context.read.deformed_faces(reader.record);
+            let named = named.unwrap_or_default();
+            let picked = named.iter().map(|face| reader.entity(face));
+            let faces = match picks::named(picked).filter(|_| !named.is_empty()) {
+                Some(faces) => reader.selection(faces),
+                None => reader.unread_picks(if form == SourceForm::Deform {
                     "the faces of a deform"
                 } else {
                     "the face of a freeform"
                 }),
+            };
+            reader.out.deformations.push(reader.feature.id.clone());
+            FeatureOperation::MoveFaces(Box::new(MoveFaces::new(
+                faces,
                 Transformation {
                     steps: vec![TransformStep::Native(name)],
                     ..Transformation::new()

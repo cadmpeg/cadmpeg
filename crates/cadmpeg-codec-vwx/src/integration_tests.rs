@@ -938,7 +938,7 @@ fn decodes_design_layer_shapes_and_modelling_steps_cleanly() {
         Some("5")
     );
     assert_eq!(ir.design.containers.len(), 1);
-    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validation runs");
+    let report = cadmpeg_check::validate::validate_neutral(ir).expect("validation runs");
     let errors: Vec<_> = report
         .findings
         .iter()
@@ -1620,7 +1620,7 @@ fn combine_with_two_pio_operands_assigns_distinct_native_names_and_validates() {
     assert!(target_name.starts_with("plug-in-object:"));
     assert!(tool_name.starts_with("plug-in-object:"));
 
-    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validation runs");
+    let report = cadmpeg_check::validate::validate_neutral(ir).expect("validation runs");
     let errors: Vec<_> = report
         .findings
         .iter()
@@ -1947,7 +1947,7 @@ fn symbol_definition_steps_get_per_definition_scopes_and_do_not_repeat_for_insta
         .iter()
         .any(|b| b.contains(&sym_b_ext)));
 
-    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validation runs");
+    let report = cadmpeg_check::validate::validate_neutral(ir).expect("validation runs");
     let errors: Vec<_> = report
         .findings
         .iter()

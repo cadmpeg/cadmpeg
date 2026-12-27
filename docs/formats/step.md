@@ -4274,7 +4274,31 @@ system or the property of a note is a semantic link of the presentation of each 
 a `DATUM_FEATURE` is a link to the datum it establishes, and one with another
 shape aspect or with a product is a set of targets of it. An association with a
 record that states neither leaves the members of the presentation unstated and
-remains a named opaque record. A draughting model is annotated model space and
-no sheet or view, so neither it nor a callout is a drawing record.
+remains a named opaque record. A callout is no drawing record, and a draughting
+model is one only where it states a saved view.
 Unsupported drawing graphics retain their source entity and references without
 becoming geometric carriers.
+
+### Saved views
+
+A saved view is a named view of the model that no sheet lists. It transfers as a
+drawing record of the kind view with no scale. `MODEL_GEOMETRIC_VIEW(name,
+description, item, rep)` states one: `item` is its camera and `rep` is its
+`DRAUGHTING_MODEL`. A draughting model that no such record names, and that lists a
+camera that no `CAMERA_USAGE` names, states one too. The cameras of a
+`CAMERA_USAGE` belong to the views of sheets. A complex instance states the name
+and the description in its `CHARACTERIZED_OBJECT` partial and the item and the
+representation in its `CHARACTERIZED_ITEM_WITHIN_REPRESENTATION` partial.
+
+- **Name:** The name is that of the `MODEL_GEOMETRIC_VIEW`, else that of the camera, else that of the draughting model. A name of blanks is no name. CADIR decision: the camera name `origin assumed` is made up by the writer and names no view.
+- **Camera:** The camera states the direction, the horizontal axis, the origin, the perspective and the section as it does for a view on a sheet. The origin is the model point under the centre of the view window, because no image box moves it. A camera that the `MODEL_GEOMETRIC_VIEW` names is that of the view where the draughting model lists it or lists no camera; each further listed camera that is of no other view is named in `drawing.fact-unstated`. Where the two records name different cameras, or where the view has no camera or several and none is named, the view keeps its name and what it shows, states no projection, and `drawing.fact-unstated` names the cameras. An origin or an eye distance that is not finite is absent and named in the same loss.
+- **Section:** A camera clipped by one `PLANE` states the plane. A camera clipped by several states a section with no plane, because a CADIR section holds one plane; `drawing.fact-unstated` names each clipping record.
+- **Shown shape:** A `MAPPED_ITEM` of the draughting model that maps a shape representation onto itself shows its product. One that maps it elsewhere shows the one occurrence of that product with this placement. A representation of no product shows its bodies, and so does a body, or a `STYLED_ITEM` of a body, that is an item. Where the map origin is a camera, the target is the placement. Any other item is named in `drawing.fact-unstated`.
+- **Shown annotations:** The annotations of a view are the callouts and annotation occurrences that the draughting model lists, directly or as elements of an `ANNOTATION_PLANE`. An occurrence of a callout counts as the callout. A CADIR view names an annotation only where it is a dimension. A view thus names each dimension that a listed presentation depicts. An annotation that is not the one presentation of exactly one dimension is not named, and `drawing.view-annotations-unnamed` gives the number of them, once for each view.
+- **Default view:** A `DEFAULT_MODEL_GEOMETRIC_VIEW` states the default view. A CADIR view has no member for it: the source setting `step:default_view` holds it, and `drawing.default-view-unstated` reports it.
+- **Order:** The order of instances in the exchange structure has no meaning, and no record that this reader reads states an order of saved views. The views have no order.
+- **Visibility:** `INVISIBILITY` on the draughting model sets `visible=false` on the view.
+- **Number of views:** The validation property `number of views` is compared with the number of saved views. Properties of different definitions add up. `drawing.view-count-differs` reports a difference, or two different numbers for one definition.
+
+The draughting model and the camera stay opaque where no other rule reads them,
+as the camera of a view on a sheet does.

@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Validator findings where an evaluator arm reports a non-finite value.
+
+use super::mapped_surface_curve_with_pcurve;
+use cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionConstruction;
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+#[test]
+fn a_support_side_whose_placed_support_overflows_misses_its_contract_by_inf() {
+    let mut ir = super::mapped_surface_curve([1.0e300, 2.0e300]);
+    let plane = ir.geometry.surfaces[0].geometry.clone();
+    let cadmpeg_ir::geometry::SurfaceGeometry::Solved(plane) = plane else {
+        panic!("the fixture support is solved");
+    };
+    ir.geometry.surfaces[0].geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedSurface::try_new(
+                Box::new(plane),
+                cadmpeg_ir::transform::Transform::affine([
+                    [1.0, 0.0, 0.0, f64::MAX],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ])
+                .unwrap(),
+            )
+            .unwrap(),
+        ),
+    );
+    let mut findings = Vec::new();
+    super::check_support(&ir, &mut findings);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        findings[0].message,
+        "procedural support side 0 misses its endpoint distance contract by inf"
+    );
+}
+
+fn parabola(vertex: Point3, focal: f64) -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Parabola(
+        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+            vertex,
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            focal,
+        )
+        .unwrap(),
+    )
+}
+
+fn messages(findings: &[cadmpeg_ir::report::check::Finding]) -> Vec<&str> {
+    findings
+        .iter()
+        .map(|finding| finding.message.as_str())
+        .collect()
+}
+
+#[test]
+fn a_surface_offset_whose_base_end_overflows_misses_its_contracts_by_nan() {
+    let mut ir = super::mapped_surface_offset();
+    ir.geometry.curves[1].geometry = CurveGeometry::Solved(parabola(
+        Point3::new(-f64::MAX / 2.0, -f64::MAX / 2.0, 0.0),
+        f64::MAX / 8.0,
+    ));
+    let mut findings = Vec::new();
+    super::check_support(&ir, &mut findings);
+    assert_eq!(
+        messages(&findings),
+        [
+            "surface-offset solved curve misses its base offset distance by NaN",
+            "procedural support side 0 misses its endpoint distance contract by NaN",
+        ]
+    );
+}
+
+#[test]
+fn a_charted_tolerant_intersection_whose_end_overflows_misses_its_witnesses_by_nan() {
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let supports = ["test:model:surface#first", "test:model:surface#second"]
+        .map(|id| cadmpeg_ir::ids::SurfaceId::mint(id).unwrap());
+    ir.geometry.surfaces.extend([
+        super::plane_surface(supports[0].clone(), Vector3::new(0.0, 0.0, 1.0)),
+        super::plane_surface(supports[1].clone(), Vector3::new(0.0, -1.0, 0.0)),
+    ]);
+    let pcurve = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(f64::MAX, 0.0),
+            Point2::new(f64::MAX, 0.0),
+        )
+        .unwrap(),
+    );
+    super::add_charted_intersection(
+        &mut ir,
+        TolerantIntersectionConstruction::try_new(
+            supports,
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            1.0e-9,
+        )
+        .unwrap(),
+        pcurve,
+        [-1.0, 1.0],
+    );
+    let mut findings = Vec::new();
+    super::check_support(&ir, &mut findings);
+    assert_eq!(
+        messages(&findings),
+        ["charted tolerant intersection misses its endpoint witnesses by NaN"]
+    );
+}
+
+/// Make `surface` the circular variable blend of radius 3 between the planes
+/// `z = 0` and `x = 0` along the contacts `(3, v, 0)` and `(0, v, 3)`, whose
+/// first support is the plane `z = 0` over `u` in `[0, 3]` with a ramp of
+/// `1e293` along `x` over the next representable `u`: at the contact `u = 3`
+/// the support's `u` partial overflows, so the section's support normal and
+/// every blend point between the contacts leave the finite range.
+fn make_steep_circular_blend(
+    ir: &mut cadmpeg_ir::document::CadIr,
+    surface: &cadmpeg_ir::ids::SurfaceId,
+) {
+    use cadmpeg_ir::geometry::blends::RollingBallSide;
+    use cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization;
+    use cadmpeg_ir::geometry::variable_blends::{
+        VariableBlendConstruction, VariableBlendConvexity, VariableBlendCrossSection,
+        VariableBlendRadii, VariableBlendRenderMode, VariableBlendSupportKind,
+        VariableBlendSurfaceSubtype, VariableBlendValue, VariableBlendValuePayload,
+    };
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    let mint = |name: &str| cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:surface#{name}"));
+    let first = mint("steep-support").expect("valid identity");
+    let second = mint("wall-support").expect("valid identity");
+    let slice =
+        cadmpeg_ir::ids::CurveId::mint("test:model:curve#blend-slice").expect("valid identity");
+    let construction =
+        cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:procedural#steep-blend")
+            .expect("valid identity");
+    let ramp_end = f64::from_bits(3.0_f64.to_bits() + 1);
+    ir.geometry.surfaces.extend([
+        Surface::new(
+            first.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
+                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                        1,
+                        vec![0.0, 0.0, 3.0, ramp_end, ramp_end],
+                        false,
+                    ),
+                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                        1,
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        false,
+                    ),
+                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                        [0.0, 3.0, 3.0 + 1.0e293]
+                            .map(|x| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)])
+                            .to_vec(),
+                        None,
+                    ),
+                    false,
+                )
+                .unwrap(),
+            )),
+        ),
+        Surface::new(
+            second.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        ),
+    ]);
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        slice.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap(),
+        )),
+    ));
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|candidate| candidate.id == *surface)
+        .expect("blend surface")
+        .geometry = SurfaceGeometry::Procedural {
+        construction: construction.clone(),
+        cache: None,
+    };
+    let side = |surface, origin: Point2, direction: Point2| RollingBallSide {
+        surface: Some(cadmpeg_ir::geometry::blends::RollingBallSupportSurface {
+            surface,
+            parameter_ranges: [[None, None], [None, None]],
+        }),
+        pcurve: Some(PcurveGeometry::Line(
+            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction).unwrap(),
+        )),
+        ..RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            Point3::new(0.0, 0.0, 0.0),
+        )
+    };
+    let radius = VariableBlendValue {
+        modern_flag: false,
+        calibrated: 0,
+        payload: VariableBlendValuePayload::TwoEnds {
+            discriminator: 0,
+            parameters: [0.0, 1.0],
+            radii: [3.0, 3.0],
+        },
+    };
+    let blend = VariableBlendConstruction {
+        subtype: VariableBlendSurfaceSubtype::VariableBlend,
+        revision: cadmpeg_ir::scalar::PositiveI64::new(23100).expect("positive revision"),
+        sides: [
+            side(first, Point2::new(3.0, 0.0), Point2::new(0.0, 1.0)),
+            side(second, Point2::new(0.0, 3.0), Point2::new(1.0, 0.0)),
+        ],
+        slice,
+        slice_range: [Some(0.0), Some(1.0)],
+        offsets: [0.0, 0.0],
+        radii: VariableBlendRadii::Single { value: radius },
+        cross_section: Some(VariableBlendCrossSection::Circular {}),
+        u_range: [0.0, 1.0],
+        v_lower: Some(0.0),
+        shape_parameter: 0.0,
+        shape_length: 0.0,
+        shape_tail: 0,
+        cache: cadmpeg_ir::geometry::revision_forms::VariableBlendCache::Parameterization {
+            shape_prefix: 1,
+            parameterization: RevisionSurfaceParameterization {
+                u_interval: [Some(0.0), Some(1.0)],
+                v_interval: [Some(0.0), Some(1.0)],
+                ..Default::default()
+            },
+        },
+        discontinuities: std::array::from_fn(|_| Vec::new()),
+        tail_flag: false,
+        tail_extensions: [0; 3],
+        secondary_curve: None,
+        convexity: VariableBlendConvexity::Convex,
+        render_mode: VariableBlendRenderMode::RollingBallEnvelope,
+        post_range: [None, None],
+        post_curve: None,
+        post_pcurve: None,
+    };
+    ir.geometry
+        .procedural_surfaces
+        .push(cadmpeg_ir::geometry::ProceduralSurface::new(
+            construction,
+            cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::VariableBlend(
+                cadmpeg_ir::geometry::surface_payloads::VariableBlendSurfacePayload::try_new(
+                    Box::new(blend),
+                )
+                .unwrap(),
+            ),
+            None,
+        ));
+}
+
+#[test]
+fn a_support_side_on_a_blend_whose_support_partial_overflows_misses_its_contract_by_nan() {
+    let mut ir = mapped_surface_curve_with_pcurve(
+        PcurveGeometry::Line(
+            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                Point2::new(0.25, 0.5),
+                Point2::new(0.5, 0.0),
+            )
+            .unwrap(),
+        ),
+        [0.0, 1.0],
+    );
+    let support = ir.geometry.surfaces[0].id.clone();
+    make_steep_circular_blend(&mut ir, &support);
+    let mut findings = Vec::new();
+    super::check_support(&ir, &mut findings);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        findings[0].message,
+        "procedural support side 0 misses its endpoint distance contract by NaN"
+    );
+}

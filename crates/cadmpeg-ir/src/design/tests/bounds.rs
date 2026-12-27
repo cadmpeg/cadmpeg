@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::expressions::{Choices, Operator};
-use super::fixtures::{self, container, feature, picked};
+use super::fixtures::{self, container};
 use crate::bounds::{text_depth, MAX_DOCUMENT_DEPTH, MAX_EXPRESSION_DEPTH};
 use crate::design::construction::{
     kinds, AnyConstruction, Construction, ConstructionInput, InputReference,
@@ -22,6 +22,7 @@ use crate::design::expr::{AddOp, BinaryOp, Function, MulOp, Neutral, NeutralWire
 use crate::design::names::TopoName;
 use crate::design::read;
 use crate::design::selection::{PickDomain, Picked};
+use crate::test_support::design_root::{feature, picked};
 
 fn read_expression(text: &str) -> Result<Neutral<ParameterRef>, CodecError> {
     read::from_str(text, &ResourceLimits::desktop())

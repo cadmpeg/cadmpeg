@@ -21,6 +21,7 @@ crc32fast.workspace = true
 roxmltree.workspace = true
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 # Test-only raw ZIP fixture assembly.
 cadmpeg-test-support = { workspace = true }
