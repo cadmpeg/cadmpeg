@@ -541,3 +541,23 @@ fn a_free_extrusion_of_an_uncached_directrix_leaves_the_other_free_curves() {
         .expect("the written file decodes");
     assert_eq!(read.ir().geometry.curves.len(), 1);
 }
+
+#[test]
+fn an_unjoined_face_copies_the_last_edge_record_of_an_identity() {
+    let mut ir = cube();
+    let mut last = ir.geometry.edges[0].clone();
+    last.tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.25);
+    assert_ne!(ir.geometry.edges[0].tolerance, last.tolerance);
+    ir.geometry.edges.push(last.clone());
+    let (unjoined, _, _) = crate::writer::unjoined::unjoined_open_shells(&ir, IgesVersion::V5_0)
+        .expect("version 5.0 defines no solid");
+    let copies: Vec<_> = (unjoined.geometry.edges.iter())
+        .filter(|edge| {
+            edge.id
+                .as_str()
+                .starts_with(&format!("{}:unjoined.", last.id))
+        })
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].tolerance, last.tolerance);
+}

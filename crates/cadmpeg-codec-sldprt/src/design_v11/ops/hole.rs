@@ -216,17 +216,15 @@ impl<'a> Reader<'a> {
             .filter(|entity| self.context.helper_points.contains_key(&entity.id))
             .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
             .collect::<HashSet<_>>();
-        let mut points = HashMap::new();
-        for (entity, _) in self.context.position_points(&sketch) {
-            if let Some(id) = entity.native_ref.as_ref() {
-                *points.entry(id.as_str()).or_insert(0usize) += 1;
-            }
-        }
+        let points = self.context.position_points(&sketch);
+        let repeated = cadmpeg_core::decode::repeated_keys(
+            points.filter_map(|(entity, _)| Some(entity.native_ref.as_ref()?.as_str())),
+        );
         for marker in markers {
             if marker.object_index().is_none() || helpers.contains(marker.id()) {
                 continue;
             }
-            if points.get(marker.id()).is_some_and(|count| *count != 1) {
+            if repeated.contains(marker.id()) {
                 return None;
             }
         }

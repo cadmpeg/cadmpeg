@@ -237,11 +237,9 @@ pub(in super::super) fn relation_incidences(
         return JoinedIncidences::default();
     };
     let mut incidences = JoinedIncidences::joined(relations, |triple| triple.relation_id);
-    let mut seen = BTreeSet::new();
-    for row in &relations.rows {
-        if !seen.insert(row.relation_id) {
-            incidences.0.remove(&row.relation_id);
-        }
+    for id in cadmpeg_core::decode::repeated_keys(relations.rows.iter().map(|row| row.relation_id))
+    {
+        incidences.0.remove(&id);
     }
     incidences
 }

@@ -23,9 +23,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::{
-    CodecName, GenerationRole, NameEntry, NameKind, NameTable, NativeName, TopoName,
-};
+use cadmpeg_ir::design::names::{CodecName, NameEntry, NameTable, NativeName, TopoName};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -1336,13 +1334,7 @@ impl ShapesDecoder<'_, '_, '_> {
             self.body_names
                 .entry(EntityRef::Body(id.clone()))
                 .or_insert_with(|| NameEntry {
-                    name: Some(TopoName::Generated {
-                        kind: NameKind::Body,
-                        feature: feat_id.clone(),
-                        role: Some(GenerationRole::Body),
-                        generator: None,
-                        index,
-                    }),
+                    name: Some(TopoName::made_body(feat_id.clone(), index)),
                     ..NameEntry::new()
                 });
         }

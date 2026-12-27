@@ -246,19 +246,15 @@ fn native_patch_falls_back_for_a_moved_point_with_no_source_position() {
     let id = point.id.as_str().to_owned();
     let stated = annotations.provenance[id.as_str()].clone();
     assert!(stated.offset.is_some());
-    assert!(
-        super::patch_partition(&moved, annotations, source, 0.001, &ctx)
-            .unwrap()
-            .is_some()
-    );
+    assert!(super::patch_partition(&moved, annotations, source, &ctx)
+        .unwrap()
+        .is_some());
 
     let mut unnoted = annotations.clone();
     unnoted.provenance.remove(id.as_str());
-    assert!(
-        super::patch_partition(&moved, &unnoted, source, 0.001, &ctx)
-            .unwrap()
-            .is_none()
-    );
+    assert!(super::patch_partition(&moved, &unnoted, source, &ctx)
+        .unwrap()
+        .is_none());
     let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations.clone());
     let stream = cadmpeg_ir::annotations::StreamHandle::new(
         cadmpeg_ir::StreamName::try_from(stated.stream().to_owned()).unwrap(),
@@ -271,11 +267,9 @@ fn native_patch_falls_back_for_a_moved_point_with_no_source_position() {
     );
     let unplaced = builder.build();
     assert_eq!(unplaced.provenance[id.as_str()].offset, None);
-    assert!(
-        super::patch_partition(&moved, &unplaced, source, 0.001, &ctx)
-            .unwrap()
-            .is_none()
-    );
+    assert!(super::patch_partition(&moved, &unplaced, source, &ctx)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -424,7 +418,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let brep_hash = crate::codec_digests::brep_local_sha256(&ctx, decoded.ir()).unwrap();
+    let brep_hash = crate::writer::digests::brep_local_sha256(&ctx, decoded.ir()).unwrap();
     let document_hash = crate::test_support::document_local_sha256(decoded.ir()).unwrap();
     update_sldprt_native(&mut decoded.ir_mut(), |native| {
         native.feature_histories[0].features[0]
@@ -439,7 +433,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
         source_fidelity.annotations = annotations.build();
     }
     assert_eq!(
-        crate::codec_digests::brep_local_sha256(&ctx, decoded.ir()).unwrap(),
+        crate::writer::digests::brep_local_sha256(&ctx, decoded.ir()).unwrap(),
         brep_hash
     );
     assert_ne!(
@@ -694,7 +688,7 @@ fn a_partition_patch_declines_an_edit_that_it_does_not_write() {
     let patched = |edit: &dyn Fn(&mut cadmpeg_ir::document::Topology)| {
         let mut ir = decoded.ir().clone();
         edit(&mut ir.geometry);
-        super::patch_partition(&ir, annotations, source, 0.001, &ctx)
+        super::patch_partition(&ir, annotations, source, &ctx)
             .unwrap()
             .is_some()
     };
@@ -743,17 +737,15 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
     let input = SourceInput::new(image);
     let source = Some((input.image(&ctx).unwrap(), decoded.ir()));
     assert!(
-        super::patch_partition(decoded.ir(), annotations, source, 0.001, &ctx)
+        super::patch_partition(decoded.ir(), annotations, source, &ctx)
             .unwrap()
             .is_some()
     );
     let mut changed = decoded.ir().clone();
     changed.geometry.faces[0].color =
         Some(cadmpeg_ir::topology::Color::new(0.2, 0.3, 0.4, 1.0).unwrap());
-    let error = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("cannot write changed face colours"));
+    let patched = super::patch_partition(&changed, annotations, source, &ctx).unwrap();
+    assert!(patched.is_none());
     changed = decoded.ir().clone();
     if let Some(pcurve) = changed.geometry.pcurves.first_mut() {
         pcurve.geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
@@ -779,10 +771,8 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
             });
     }
-    let error = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("cannot write changed pcurve geometry or metadata"));
+    let patched = super::patch_partition(&changed, annotations, source, &ctx).unwrap();
+    assert!(patched.is_none());
 }
 
 #[test]
@@ -824,7 +814,7 @@ fn every_pass_of_a_write_patches_against_one_partition_decode() {
             .map(|image| (image, decoded.ir()));
         (0..count)
             .map(|_| {
-                super::patch_partition(decoded.ir(), annotations, source, 0.001, &ctx)
+                super::patch_partition(decoded.ir(), annotations, source, &ctx)
                     .map(|patched| patched.is_some())
             })
             .collect::<Result<Vec<_>, _>>()
@@ -844,4 +834,23 @@ fn every_pass_of_a_write_patches_against_one_partition_decode() {
         Err(cadmpeg_core::CodecError::ResourceLimit(_))
     ));
     assert_eq!(passes(admitted, 3).unwrap(), [true; 3]);
+}
+
+#[test]
+fn a_changed_face_colour_keeps_the_stored_history() {
+    let mut bytes = sldprt_with_body(&untyped_triangle_body());
+    bytes.extend(crate::test_support::container::make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
+    ));
+    let bytes = crate::test_support::container::native_envelope_fixture(&bytes);
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let mut decoded = EditableDecodeResult::from(decoded);
+    decoded.ir_mut().geometry.faces[0].color =
+        Some(cadmpeg_ir::topology::Color::new(0.2, 0.3, 0.4, 1.0).unwrap());
+    let written = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    crate::test_support::design::feature(written.ir(), "Boss");
 }

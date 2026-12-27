@@ -343,6 +343,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dxf"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-edrawings"
 version = "0.7.17"
 dependencies = [
@@ -518,6 +529,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-pln"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
 name = "cadmpeg-codec-prc"
 version = "0.7.17"
 dependencies = [
@@ -587,6 +608,18 @@ dependencies = [
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-scdoc"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
 ]
 
 [[package]]
@@ -934,6 +967,7 @@ dependencies = [
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwg",
+ "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",
@@ -944,11 +978,13 @@ dependencies = [
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
  "cadmpeg-codec-plasticity",
+ "cadmpeg-codec-pln",
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
+ "cadmpeg-codec-scdoc",
  "cadmpeg-codec-shapr3d",
  "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
