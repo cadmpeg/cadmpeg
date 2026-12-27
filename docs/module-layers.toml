@@ -60,17 +60,6 @@ records = ["classification", "resolved_features"]
 resolved_features = ["native", "writer"]
 writer = ["decode", "writer_patch"]
 
-[cadmpeg-codec-solidcraft.backward]
-canvas = ["decode"]
-decode = ["writer"]
-notes = ["decode"]
-points = ["decode"]
-
-[cadmpeg-codec-usd.backward]
-color = ["schema"]
-schema = ["brep"]
-usdz = ["writer"]
-
 [cadmpeg-core.backward]
 decode = ["scan"]
 dialect = ["error"]

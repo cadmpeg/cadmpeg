@@ -24,7 +24,7 @@ Code:
 - For Solid Edge reader issues (#1862), follow [docs/agents/solid-edge.md](docs/agents/solid-edge.md).
 - A comment states only intent that the code cannot show. Do not use comments to hedge, justify, narrate history, or record invariants; enforce an invariant with code or a test.
 - When you move code, update callers to import from the owning module. Do not keep old paths through re-exports.
-- Build a CADIR record that has optional fields over its constructor: `Edge { tolerance, ..Edge::new(id, carrier) }`. A literal that names every field breaks when the record gains one. `python3 scripts/record_literals.py --fix PATH` rewrites such literals. After a merge conflict in one, take either side and run it again.
+- Build a CADIR record that has optional fields over its constructor: `Edge { tolerance, ..Edge::new(id, carrier) }`. A literal that names every field breaks when the record gains one. `python3 scripts/record_literals.py --fix PATH` rewrites such literals. After a merge conflict in one, take the other branch's whole file and run it again.
 - The top-level modules of a crate form layers (`module_layers` in [docs/source-policy.md](docs/source-policy.md)). When a lower module needs something from a higher one, move that thing down. Do not add an entry to `docs/module-layers.toml`.
 - `python3 scripts/check-codec-facade.py` checks codec facades; read-only codecs have no encoder.
 - Use `View` for reads and `View::counted` or `bounded_len` before `alloc_filled`; see `scripts/check-source-policy.py`.

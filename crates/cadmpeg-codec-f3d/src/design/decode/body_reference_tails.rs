@@ -182,12 +182,7 @@ fn references(
 }
 
 fn is_selection(kind: &SegmentTypeData, guid: &str) -> bool {
-    kind.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && kind
-            .base_type_guid
-            .value()
-            .is_some_and(|guid| guid.as_str().eq_ignore_ascii_case(BASE_GUID))
-        && kind.module == "Fusion"
+    kind.is_type(guid) && kind.has_base(BASE_GUID) && kind.module == "Fusion"
 }
 
 pub(super) fn is_selection_type(kind: &SegmentTypeData) -> bool {

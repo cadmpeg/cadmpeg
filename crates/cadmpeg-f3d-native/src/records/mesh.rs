@@ -2161,10 +2161,12 @@ pub struct DesignMeshFeature {
     scopes: Vec<DesignMeshScope>,
     /// Mesh collection and its nested base.
     collection: DesignMeshCollection,
-    /// Typed `ParaMesh` texture-table record owned by the collection.
-    pub texture_table: DesignMeshTextureTable,
-    /// Typed Design owner of the mesh-body collection.
-    pub collection_owner: DesignMeshCollectionOwner,
+    /// Typed `ParaMesh` texture-table record owned by the collection, when the
+    /// table and all its textures are read.
+    pub texture_table: Option<DesignMeshTextureTable>,
+    /// Typed Design owner of the mesh-body collection, when it is read and
+    /// names the collection back.
+    pub collection_owner: Option<DesignMeshCollectionOwner>,
     /// Joined mesh bodies in the source collection order.
     bodies: Vec<DesignMeshBody>,
     /// Bodies that the collection lists and whose records do not join.
@@ -2177,8 +2179,8 @@ impl DesignMeshFeature {
         id: String,
         scopes: Vec<DesignMeshScope>,
         collection: DesignMeshCollection,
-        texture_table: DesignMeshTextureTable,
-        collection_owner: DesignMeshCollectionOwner,
+        texture_table: Option<DesignMeshTextureTable>,
+        collection_owner: Option<DesignMeshCollectionOwner>,
         bodies: Vec<DesignMeshBody>,
         unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     ) -> Result<Self, String> {
@@ -2426,7 +2428,12 @@ struct DesignMeshFeatureWire {
     )]
     collection_received_count: Option<u32>,
     /// Typed `ParaMesh` texture-table record owned by the collection.
-    texture_table_record: DesignMeshRecordIdentity,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_texture_table_record"
+    )]
+    texture_table_record: Option<DesignMeshRecordIdentity>,
     body_count_offsets: [u64; 2],
     /// Ordered mesh-body record identities owned by the feature.
     body_record_indices: Vec<u32>,
@@ -2438,11 +2445,21 @@ struct DesignMeshFeatureWire {
     /// Byte offset of the collection's texture-table reference.
     texture_table_reference_offset: u64,
     /// Typed Design owner of the mesh-body collection.
-    collection_owner_record: DesignMeshRecordIdentity,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_collection_owner_record"
+    )]
+    collection_owner_record: Option<DesignMeshRecordIdentity>,
     /// Byte offset of the collection's owner reference.
     collection_owner_reference_offset: u64,
     /// Byte offset of the owner's reciprocal collection reference.
-    collection_owner_backlink_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_collection_owner_backlink_offset"
+    )]
+    collection_owner_backlink_offset: Option<u64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2456,9 +2473,19 @@ struct DesignMeshFeatureWire {
     )]
     collection_owner_native_frame: Option<NativeBytes>,
     /// Byte offset of the texture flags-map count.
-    texture_flags_count_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_texture_flags_count_offset"
+    )]
+    texture_flags_count_offset: Option<u64>,
     /// Byte offset of the texture filename-map count.
-    texture_filename_count_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_texture_filename_count_offset"
+    )]
+    texture_filename_count_offset: Option<u64>,
     /// Mesh bodies in the source collection order.
     bodies: Vec<DesignMeshBodyWire>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2483,6 +2510,31 @@ cadmpeg_core::named_optional_field!(
     deserialize_collection_owner_name_count,
     u32,
     "collection_owner_name_count"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_texture_table_record,
+    DesignMeshRecordIdentity,
+    "texture_table_record"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_collection_owner_record,
+    DesignMeshRecordIdentity,
+    "collection_owner_record"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_collection_owner_backlink_offset,
+    u64,
+    "collection_owner_backlink_offset"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_texture_flags_count_offset,
+    u64,
+    "texture_flags_count_offset"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_texture_filename_count_offset,
+    u64,
+    "texture_filename_count_offset"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_collection_owner_native_frame,
@@ -2553,26 +2605,31 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
                 .map(DesignMeshScope::try_from)
                 .collect::<Result<Vec<_>, _>>()?,
             collection,
-            DesignMeshTextureTable::from_wire(
+            match (
                 wire.texture_table_record,
                 wire.texture_flags_count_offset,
                 wire.texture_filename_count_offset,
-                wire.textures,
-            )?,
-            match wire.collection_owner_native_frame {
-                Some(frame) if wire.collection_owner_name_count.is_none() => {
-                    DesignMeshCollectionOwner::new_named(
-                        wire.collection_owner_record,
-                        wire.collection_owner_backlink_offset,
-                        frame,
-                    )?
+            ) {
+                (Some(record), Some(flags), Some(filenames)) => Some(
+                    DesignMeshTextureTable::from_wire(record, flags, filenames, wire.textures)?,
+                ),
+                (None, None, None) if wire.textures.is_empty() => None,
+                _ => return Err("texture table fields must be stated together".into()),
+            },
+            match (
+                wire.collection_owner_record,
+                wire.collection_owner_backlink_offset,
+                wire.collection_owner_native_frame,
+                wire.collection_owner_name_count,
+            ) {
+                (Some(record), Some(backlink), Some(frame), None) => Some(
+                    DesignMeshCollectionOwner::new_named(record, backlink, frame)?,
+                ),
+                (Some(record), Some(backlink), None, count) => {
+                    Some(DesignMeshCollectionOwner::new(record, backlink, count)?)
                 }
-                None => DesignMeshCollectionOwner::new(
-                    wire.collection_owner_record,
-                    wire.collection_owner_backlink_offset,
-                    wire.collection_owner_name_count,
-                )?,
-                Some(_) => return Err("collection owner frame and name count conflict".into()),
+                (None, None, None, None) => None,
+                _ => return Err("collection owner fields conflict".into()),
             },
             bodies,
             wire.unjoined_bodies,
@@ -2620,15 +2677,23 @@ impl From<DesignMeshFeature> for DesignMeshFeatureWire {
             body_record_indices.push(body.placement.record().record_index());
             bodies.push(body.into());
         }
-        let collection_owner_backlink_offset = value.collection_owner.backlink_offset();
-        let collection_owner_name_count = value.collection_owner.name_count();
-        let collection_owner_native_frame = value.collection_owner.native_frame().cloned();
+        let owner = value.collection_owner.as_ref();
+        let collection_owner_backlink_offset =
+            owner.map(DesignMeshCollectionOwner::backlink_offset);
+        let collection_owner_name_count = owner.and_then(DesignMeshCollectionOwner::name_count);
+        let collection_owner_native_frame = owner.and_then(|owner| owner.native_frame().cloned());
+        let table = value.texture_table.map(DesignMeshTextureTable::into_wire);
         let (
             texture_table_record,
             texture_flags_count_offset,
             texture_filename_count_offset,
             textures,
-        ) = value.texture_table.into_wire();
+        ) = match table {
+            Some((record, flags, filenames, rows)) => {
+                (Some(record), Some(flags), Some(filenames), rows)
+            }
+            None => (None, None, None, Vec::new()),
+        };
         Self {
             operation_bodies: value.operation_bodies,
             unjoined_bodies: value.unjoined_bodies,
@@ -2645,7 +2710,7 @@ impl From<DesignMeshFeature> for DesignMeshFeatureWire {
             texture_table_record,
             body_count_offsets,
             texture_table_reference_offset: value.collection.texture_table_reference_offset(),
-            collection_owner_record: value.collection_owner.record,
+            collection_owner_record: value.collection_owner.map(|owner| owner.record),
             collection_owner_reference_offset: value.collection.owner_reference_offset(),
             collection_owner_backlink_offset,
             collection_owner_name_count,

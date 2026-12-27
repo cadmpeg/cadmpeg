@@ -337,18 +337,18 @@ fn state_validation_rejects_an_unresolved_evaluation() {
     ir.design
         .evaluations
         .push(cadmpeg_ir::design::evaluation::Evaluation {
-            id: id.clone(),
-            scope,
-            configuration: None,
-            of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
-                mint::<FeatureId>("inventor:design:feature#extrude"),
-            ))),
-            status: EvaluationStatus::Current,
             content: Some(cadmpeg_ir::design::evaluation::StateContent {
-                base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(id),
+                base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(id.clone()),
                 delta: cadmpeg_ir::design::evaluation::StateDelta::default(),
             }),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::Evaluation::new(
+                id,
+                scope,
+                cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
+                    mint::<FeatureId>("inventor:design:feature#extrude"),
+                ))),
+                EvaluationStatus::Current,
+            )
         });
     assert_eq!(state_findings(&ir), 1);
 }
@@ -414,28 +414,23 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     assert!(losses[0].message.contains(body.as_str()));
     let mut stored = ir.ir.clone();
     let mut delta = cadmpeg_ir::design::evaluation::StateDelta::default();
-    delta.records.bodies.push(cadmpeg_ir::topology::Body {
-        id: body.clone(),
-        kind: cadmpeg_ir::topology::BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    delta.records.bodies.push(cadmpeg_ir::topology::Body::new(
+        body.clone(),
+        cadmpeg_ir::topology::BodyKind::Solid,
+    ));
     let start = cadmpeg_ir::design::evaluation::Evaluation {
-        id: mint("inventor:design:evaluation#start"),
-        scope: ir.model.product_definitions[0].id.clone(),
-        configuration: None,
-        of: cadmpeg_ir::design::refs::Evaluated::State(Position::Start(mint(
-            "inventor:design:container#timeline",
-        ))),
-        status: EvaluationStatus::Current,
         content: Some(cadmpeg_ir::design::evaluation::StateContent {
             base: cadmpeg_ir::design::evaluation::StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..cadmpeg_ir::design::evaluation::Evaluation::new(
+            mint("inventor:design:evaluation#start"),
+            ir.model.product_definitions[0].id.clone(),
+            cadmpeg_ir::design::refs::Evaluated::State(Position::Start(mint(
+                "inventor:design:container#timeline",
+            ))),
+            EvaluationStatus::Current,
+        )
     };
     let mut after = start.clone();
     after.id = mint("inventor:design:evaluation#result");

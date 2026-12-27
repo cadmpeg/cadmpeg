@@ -60,21 +60,19 @@ impl MiddleLists {
         scope: &DesignParameterScope,
         class_types: &HashMap<u32, &SegmentType>,
     ) -> Self {
-        let is_base = |guid: &str| guid.eq_ignore_ascii_case(COMBINE_BASE_TYPE_GUID);
         let derived = scope
             .class_tag
             .as_str()
             .parse()
             .ok()
             .and_then(|class_tag: u32| class_types.get(&class_tag))
-            .and_then(|row| row.base_type_guid.value())
-            .is_some_and(|base| is_base(base.as_str()));
+            .is_some_and(|row| row.has_base(COMBINE_BASE_TYPE_GUID));
         if !derived {
             return Self::Unstated;
         }
         let mut versions = class_types
             .values()
-            .filter(|row| is_base(row.type_guid.as_str()))
+            .filter(|row| row.is_type(COMBINE_BASE_TYPE_GUID))
             .map(|row| row.version);
         match (versions.next(), versions.next()) {
             (Some(1), None) => Self::Two,

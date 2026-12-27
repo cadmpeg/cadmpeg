@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cosmetic thread features (`JMThreadFunction`, `docs/formats/solidedge.md` §7.2).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -352,19 +350,14 @@ fn read_thread(
         standard: Some(standard),
         major_diameter: PositiveLength::new(parsed.thread.major_mm).map(Dimension::Literal),
         minor_diameter: PositiveLength::new(parsed.thread.minor_mm).map(Dimension::Literal),
-        pitch_diameter: None,
-        pitch: None,
-        hand: None,
         length,
-        modeled: None,
+        ..ThreadSpec::new()
     };
     Ok(ThreadRead {
         thread: Thread {
-            face,
             start,
-            spec,
             native_options,
-            source_settings: BTreeMap::new(),
+            ..Thread::new(face, spec)
         },
         selection_incomplete,
         standard_absent,
