@@ -6170,11 +6170,7 @@ pub(crate) fn depdb_cross_section_rows(
     }
     let mut rows = Vec::new();
     let mut boundaries = Vec::new();
-    for (marker, length) in [
-        (b"\xe1\xe3".as_slice(), 2),
-        (b"\xe1\xf5\x05\xf6\xe3", 5),
-        (b"\xe1\xe0", 1),
-    ] {
+    for (marker, length) in ROW_CLOSES.into_iter().chain([(b"\xe1\xe0".as_slice(), 1)]) {
         let mut search = cursor;
         while let Some(offset) = find(payload, marker, search) {
             boundaries.push((offset, length));
@@ -6359,19 +6355,25 @@ fn known_curve_face_ids(
     Some(known)
 }
 
-fn row_terminator(payload: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
-    const TERMINATORS: [(&[u8], usize); 5] = [
-        (b"\xe1\xe3", 2),
-        (b"\xe1\xf2\xe3", 3),
-        (b"\xe1\xf5\x05\xf6\xe3", 5),
-        (b"\xe1\xf5\x05\xf6\xf2\xe3", 6),
-        // The final row before a named field closes without its final `e3`.
-        (b"\xe1\xf5\x05\xf6\xe0\x00", 4),
-    ];
-    TERMINATORS
+/// The bytes that close a curve row, and how many of them belong to the row.
+type RowClose = (&'static [u8], usize);
+
+const ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xe3", 2), (b"\xe1\xf5\x05\xf6\xe3", 5)];
+/// The closes of a row whose successor omits the header of its point matrix.
+const MATRIX_ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xf2\xe3", 3), (b"\xe1\xf5\x05\xf6\xf2\xe3", 6)];
+/// The final row before a named field closes without its final `e3`.
+const LONG_FIELD_ROW_CLOSE: RowClose = (b"\xe1\xf5\x05\xf6\xe0\x00", 4);
+
+fn next_row_close(
+    payload: &[u8],
+    closes: impl IntoIterator<Item = RowClose>,
+    start: usize,
+    end: usize,
+) -> Option<(usize, usize)> {
+    closes
         .into_iter()
-        .filter_map(|(terminator, length)| {
-            find_in(payload, terminator, start, end).map(|offset| (offset, length))
+        .filter_map(|(close, length)| {
+            find_in(payload, close, start, end).map(|offset| (offset, length))
         })
         .min_by_key(|(offset, _)| *offset)
 }
@@ -6414,7 +6416,13 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
         let mut cursor = label + b"topol_ref_data\0".len();
         let mut boundary_anchored = false;
         let mut segments = Vec::new();
-        while let Some((terminator, length)) = row_terminator(payload, cursor, namespace_end) {
+        let closes = ROW_CLOSES
+            .into_iter()
+            .chain(MATRIX_ROW_CLOSES)
+            .chain([LONG_FIELD_ROW_CLOSE]);
+        while let Some((terminator, length)) =
+            next_row_close(payload, closes.clone(), cursor, namespace_end)
+        {
             segments.push((cursor, terminator, boundary_anchored));
             cursor = terminator + length;
             boundary_anchored = true;
@@ -6685,10 +6693,7 @@ fn named_curve_matrix_shape(
     .then_some(())?;
     let close = topology_label + b"topol_ref_data\0".len();
     (payload.get(close) == Some(&0xe3)).then_some(())?;
-    let entry_end = [b"\xe1\xf2\xe3".as_slice(), b"\xe1\xf5\x05\xf6\xf2\xe3"]
-        .into_iter()
-        .filter_map(|footer| find_in(payload, footer, close + 1, namespace_end))
-        .min()?;
+    let (entry_end, _) = next_row_close(payload, MATRIX_ROW_CLOSES, close + 1, namespace_end)?;
     let class = curve_parameter_class(payload.get(close + 1..entry_end)?)?;
     Some(((owner, 8, class), count))
 }
@@ -6735,8 +6740,9 @@ fn declared_bare_curve_frame(
     let mut result = None;
     for (row_start, _) in segment.iter().enumerate().filter(|(at, _)| {
         (boundary_anchored && *at == 0)
-            || (*at >= 3 && segment.get(at - 3..*at) == Some(&[0xe1, 0xf2, 0xe3]))
-            || (*at >= 6 && segment.get(at - 6..*at) == Some(&[0xe1, 0xf5, 0x05, 0xf6, 0xf2, 0xe3]))
+            || MATRIX_ROW_CLOSES
+                .iter()
+                .any(|(close, _)| segment[..*at].ends_with(close))
     }) {
         let Some(prefix) = topology_prefix_fields(segment, row_start) else {
             continue;
@@ -6939,7 +6945,7 @@ fn compact_link_len_at(bytes: &[u8], offset: usize) -> Option<usize> {
 
 fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
     let bytes = bytes
-        .strip_suffix(&[0xe1, 0xf5, 0x05, 0xf6, 0xe0, 0x00])
+        .strip_suffix(LONG_FIELD_ROW_CLOSE.0)
         .or_else(|| bytes.strip_suffix(&[0xe1, 0xe0, 0x00]))
         .unwrap_or(bytes);
     let mut cursor = 0;
