@@ -18,13 +18,16 @@ use crate::chunks::{
     checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, FramingError,
     TCODE_CLASS_END, TCODE_ENDOFTABLE,
 };
+use crate::class_wrapper::parse_userdata;
 use crate::container::{
-    give_up_retained, give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan,
-    TABLE_RECORD_PART, VIEW_RECORD_PART,
+    give_up_retained, give_up_table_record, NativeInstall, Scan, TABLE_RECORD_PART,
+    VIEW_RECORD_PART,
 };
-use crate::objects::parse_userdata;
-use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding};
-use crate::wire::{flag_i32, scaled_coordinate, uuid};
+use crate::records::{OpaqueRecord, Record};
+use crate::settings::{
+    plane, scaled_coordinate, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding,
+};
+use crate::wire::{flag_i32, uuid};
 
 pub(crate) mod layouts;
 
@@ -1855,7 +1858,7 @@ mod tests {
         ViewListKind, Viewport, NAMED_CPLANES, UNSET_POSITIVE_FLOAT,
     };
     use crate::chunks::{ArchiveVersion, FramingError};
-    use crate::container::Record;
+    use crate::records::Record;
     use crate::test_support::test_dump::{
         anonymous_chunk, class_userdata_v2_with_direct_payload, crc_chunk, crc_chunk_excluding,
         file_reference, long_chunk, point, short_chunk, utf16_bytes,

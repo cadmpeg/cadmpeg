@@ -3245,7 +3245,7 @@ fn check_knot_roundtrip(
         )));
     }
     crate::surfaces::reconstruct_knots(stored, order, count).map_err(|error| match error {
-        crate::curves::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
+        crate::geometry_error::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
             CodecError::ResourceLimit(limit)
         }
         error => CodecError::NotImplemented(format!("{direction} {id}: {error}")),

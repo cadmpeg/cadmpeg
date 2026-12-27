@@ -112,7 +112,7 @@ pub fn without_partial_topology(
 
 /// The topology that [`leave_out`] takes out of a geometry, and the owners
 /// that it opens.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, cadmpeg_derive::New)]
 pub struct LeftOut {
     /// The bodies left out.
     pub bodies: Vec<Body>,

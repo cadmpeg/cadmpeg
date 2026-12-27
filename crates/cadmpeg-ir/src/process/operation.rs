@@ -29,7 +29,7 @@ use crate::ids::Identity;
 
 /// One machining step with one tool, or a modifier of other operations'
 /// toolpaths.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -400,7 +400,7 @@ pub enum ToolAxisControl {
 }
 
 /// Geometry that an operation machines or avoids, by role.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -501,7 +501,7 @@ pub enum GeometrySource {
 }
 
 /// Planar profile geometry on one workpiece.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -520,7 +520,7 @@ pub struct ProfileGeometry {
 }
 
 /// A solved curve of an operation's profile.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

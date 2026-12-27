@@ -23,15 +23,19 @@ use crate::chunks::{
     checked_count_bytes, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader,
     FramingError,
 };
-use crate::container::{give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan};
+use crate::class_wrapper::{
+    parse_class_wrapper, parse_class_wrapper_with_userdata, AttributeUserdataDescriptor,
+    ClassDescriptor, ClassUserdata, UserdataDescriptor,
+};
+use crate::container::{give_up_table_record, NativeInstall, Scan};
 use crate::loss::RhinoLossCode;
 use crate::objects::{
-    apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_class_wrapper,
-    parse_class_wrapper_with_userdata, parse_user_string_list, AttributeUserdataDescriptor,
-    ClassDescriptor, ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
+    apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_user_string_list,
+    ObjectAttributes, USER_STRING_LIST,
 };
-use crate::settings::{self, MillimeterScale, StandardUnit, UnitBinding};
-use crate::wire::{read_finite, scaled_coordinate, uuid, Uuid};
+use crate::records::{OpaqueRecord, Record};
+use crate::settings::{self, scaled_coordinate, MillimeterScale, StandardUnit, UnitBinding};
+use crate::wire::{read_finite, uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
 const MODEL_ATTRIBUTES: u32 = 0x4000_8002;
@@ -1273,7 +1277,7 @@ fn first_user_string_records(
         "object user-string userdata",
         losses,
     )?;
-    let attributes_range = crate::objects::first_userdata(
+    let attributes_range = crate::class_wrapper::first_userdata(
         attribute_userdata,
         USER_STRING_LIST,
         USER_STRING_LIST,
@@ -2707,7 +2711,7 @@ fn parse_light(
     }
     let mut links = Vec::new();
     if let Some(order) = link_order {
-        let link = crate::container::object_record_id(order).to_string();
+        let link = crate::records::object_record_id(order).to_string();
 
         links.push(link);
     }

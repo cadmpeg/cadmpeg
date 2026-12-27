@@ -372,6 +372,9 @@ pub(super) fn roster_curve_endpoint_markers<'a>(
 ) -> Vec<&'a SketchInputEntity> {
     let source = markers;
     let markers = source.markers();
+    if let Some(ends) = source.stated_ends(payload, curve) {
+        return ends;
+    }
     let Some(offset) = usize::try_from(curve.offset()).ok() else {
         return Vec::new();
     };
@@ -1591,6 +1594,9 @@ pub(super) fn output_curve_endpoint_markers<'a>(
 ) -> Vec<&'a SketchInputEntity> {
     let source = markers;
     let markers = source.markers();
+    if let Some(ends) = source.stated_ends(payload, curve) {
+        return ends;
+    }
     if usize::try_from(curve.offset())
         .ok()
         .is_some_and(|offset| current_compact_roster_selected_axis(payload, offset))
@@ -1943,7 +1949,7 @@ fn point_distance_component_has_solution(
 pub(super) fn implicit_coordinate_roster_curve_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
-    markers: &[&SketchInputEntity],
+    markers: &coordinate_rosters::CoordinateRosters<'_, '_>,
     inferred: &HashMap<u32, [f64; 2]>,
 ) -> Option<[[f64; 2]; 2]> {
     let offset = (|| {
@@ -1962,21 +1968,21 @@ pub(super) fn implicit_coordinate_roster_curve_endpoints(
         endpoint_index(endpoint_offset + 2)?,
     ];
     let mut used_inferred = false;
-    let endpoints = indices.map(|index| {
-        if let Some(point) = coordinates
-            .get(usize::try_from(index).ok()?)
-            .and_then(|marker| {
-                marker
-                    .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
-            })
-        {
-            Some(point)
+    let points = markers.stated_points(payload, curve).unwrap_or_else(|| {
+        indices.map(|index| coordinates.get(usize::try_from(index).ok()?).copied())
+    });
+    let mut endpoint = |point: Option<&SketchInputEntity>, index| {
+        if let Some(point) = point.and_then(|marker| marker.coordinates_m) {
+            Some(point.get())
         } else {
             used_inferred = true;
             inferred.get(&index).copied()
         }
-    });
+    };
+    let endpoints = [
+        endpoint(points[0], indices[0]),
+        endpoint(points[1], indices[1]),
+    ];
     used_inferred.then_some([endpoints[0]?, endpoints[1]?])
 }
 

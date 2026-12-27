@@ -328,9 +328,9 @@ fn malformed(error: &FramingError) -> CodecError {
     CodecError::Malformed(error.to_string())
 }
 
-fn geometry_error(error: crate::curves::GeometryError) -> CodecError {
+fn geometry_error(error: crate::geometry_error::GeometryError) -> CodecError {
     match error {
-        crate::curves::GeometryError::Codec(error) => error,
+        crate::geometry_error::GeometryError::Codec(error) => error,
         other => CodecError::Malformed(other.to_string()),
     }
 }

@@ -11,8 +11,8 @@ pub(crate) fn class_userdata(
     class_uuid: crate::wire::Uuid,
     item_uuid: crate::wire::Uuid,
     application_uuid: Option<crate::wire::Uuid>,
-) -> crate::objects::ClassUserdata {
-    crate::objects::ClassUserdata {
+) -> crate::class_wrapper::ClassUserdata {
+    crate::class_wrapper::ClassUserdata {
         range: range.clone(),
         version: (2, 2),
         class_uuid,

@@ -18,10 +18,11 @@ use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
+use crate::class_wrapper::{parse_class_wrapper_with_userdata, UserdataDescriptor};
 use crate::curves::{
-    decode_embedded_curve_2d, error, exact_nurbs, points_coincident, DecodedCurve, GeometryError,
+    decode_embedded_curve_2d, error, exact_nurbs, points_coincident, DecodedCurve,
 };
-use crate::objects::{parse_class_wrapper_with_userdata, UserdataDescriptor};
+use crate::geometry_error::GeometryError;
 use crate::settings::{interval, point, vector, MillimeterScale};
 use crate::wire::Uuid;
 
@@ -119,12 +120,12 @@ pub(crate) fn decode(
     let profile_start = reader.position();
     let profile = decode_embedded_curve_2d(expand.ctx(), data, &mut reader, scale, archive, 1)?;
     let profile_range = profile_start..reader.position();
-    let path_from = crate::wire::scaled_point(point(&mut reader)?.0.get(), scale)
+    let path_from = crate::settings::scaled_point(point(&mut reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(reader.position(), "scaled extrusion path is invalid"))
         })?
         .get();
-    let path_to = crate::wire::scaled_point(point(&mut reader)?.0.get(), scale)
+    let path_to = crate::settings::scaled_point(point(&mut reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(reader.position(), "scaled extrusion path is invalid"))
         })?
@@ -947,14 +948,14 @@ pub(crate) mod tests {
         ExtrusionFormat, ANONYMOUS, ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
     };
     use crate::chunks::ArchiveVersion;
+    use crate::class_wrapper::UserdataDescriptor;
     use crate::curves::DecodedCurve;
-    use crate::curves::GeometryError;
     use crate::curves::COINCIDENCE_ABSOLUTE_TOLERANCE;
+    use crate::geometry_error::GeometryError;
     use crate::layout::anonymous_version_prefix as anon_ver;
     use crate::layout::long_chunk_header_wide as long_wide;
     use crate::layout::uuid_wire_form as uuid_wire;
     use crate::loss::Diagnostics;
-    use crate::objects::UserdataDescriptor;
     use crate::settings::MillimeterScale;
     use crate::test_support::class_userdata;
     use crate::test_support::test_dump::{
@@ -1391,7 +1392,7 @@ pub(crate) mod tests {
         assert!(
             matches!(
                 error,
-                crate::curves::GeometryError::Malformed(
+                crate::geometry_error::GeometryError::Malformed(
                     crate::chunks::FramingError::Structural { ref message, .. }
                 ) if message.contains("not a supported curve")
             ),
@@ -1432,7 +1433,7 @@ pub(crate) mod tests {
         assert!(
             matches!(
                 error,
-                crate::curves::GeometryError::Malformed(
+                crate::geometry_error::GeometryError::Malformed(
                     crate::chunks::FramingError::Structural { ref message, .. }
                 ) if message.contains("requires closed profile")
             ),
@@ -1444,7 +1445,7 @@ pub(crate) mod tests {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         curve: &DecodedCurve,
         offset: usize,
-    ) -> Result<i8, crate::curves::GeometryError> {
+    ) -> Result<i8, crate::geometry_error::GeometryError> {
         let curve = crate::curves::exact_nurbs(curve, offset)?.curve;
         exact_orientation(ctx, &curve, offset)
     }
@@ -1504,7 +1505,7 @@ pub(crate) mod tests {
         assert!(
             matches!(
                 error,
-                crate::curves::GeometryError::Malformed(
+                crate::geometry_error::GeometryError::Malformed(
                     crate::chunks::FramingError::Structural { ref message, .. }
                 ) if message.contains("not in the XY plane")
             ),
@@ -1571,7 +1572,7 @@ pub(crate) mod tests {
             assert!(
                 matches!(
                     error,
-                    crate::curves::GeometryError::Malformed(
+                    crate::geometry_error::GeometryError::Malformed(
                         crate::chunks::FramingError::Structural { ref message, .. }
                     ) if message.contains(cause)
                 ),

@@ -24,8 +24,9 @@ use sha1::{Digest, Sha1};
 use crate::chunks::{
     chunk_at, verify_checksum, ArchiveVersion, BoundedReader, ChecksumStatus, FramingError,
 };
-use crate::curves::{error, GeometryError};
-use crate::objects::{ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
+use crate::curves::error;
+use crate::geometry_error::GeometryError;
 use crate::settings::MillimeterScale;
 use crate::subd::MeshProxyFingerprint;
 use crate::wire::{uuid, Uuid};
@@ -485,13 +486,13 @@ pub(crate) fn decode(
     let mut vertices = Vec::new();
     let mut append = |point: [f64; 3]| -> Result<(), GeometryError> {
         vertices.push(FinitePoint3::from_coordinates(
-            crate::wire::scaled_coordinate(point[0], scale).map_err(|unscaled| {
+            crate::settings::scaled_coordinate(point[0], scale).map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
             })?,
-            crate::wire::scaled_coordinate(point[1], scale).map_err(|unscaled| {
+            crate::settings::scaled_coordinate(point[1], scale).map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
             })?,
-            crate::wire::scaled_coordinate(point[2], scale).map_err(|unscaled| {
+            crate::settings::scaled_coordinate(point[2], scale).map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
             })?,
         ));
@@ -1616,9 +1617,9 @@ mod tests {
         V4V5_MESH_NGON_USERDATA, V5_MESH_DOUBLE_VERTICES,
     };
     use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
-    use crate::curves::GeometryError;
+    use crate::class_wrapper::UserdataDescriptor;
+    use crate::geometry_error::GeometryError;
     use crate::loss::Diagnostics;
-    use crate::objects::UserdataDescriptor;
     use crate::settings::MillimeterScale;
     use crate::test_support::class_userdata;
     use cadmpeg_core::decode::DecodeContext;

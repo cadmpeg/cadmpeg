@@ -2,8 +2,8 @@
 //! XML-backed mesh modifier userdata attached to object attributes.
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
+use crate::class_wrapper::{first_userdata, AttributeUserdata, AttributeUserdataDescriptor};
 use crate::loss::Diagnostics;
-use crate::objects::{first_userdata, AttributeUserdata, AttributeUserdataDescriptor};
 use crate::settings;
 use crate::wire::Uuid;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -803,8 +803,8 @@ mod tests {
         XML_USERDATA_VERSION,
     };
     use crate::chunks::ArchiveVersion;
+    use crate::class_wrapper::{first_userdata, AttributeUserdata, AttributeUserdataDescriptor};
     use crate::loss::Diagnostics;
-    use crate::objects::{AttributeUserdata, AttributeUserdataDescriptor};
     use crate::wire::Uuid;
 
     fn parse_attribute_userdata(

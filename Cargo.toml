@@ -45,6 +45,7 @@ members = [
   "crates/cadmpeg-codec-dwg",
   "crates/cadmpeg-codec-zw3d",
   "crates/cadmpeg-codec-plasticity",
+  "crates/cadmpeg-codec-dgn",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
   "crates/cadmpeg-codec-jt",
@@ -111,6 +112,7 @@ cadmpeg-codec-jt = { path = "crates/cadmpeg-codec-jt", version = "=0.7.17" }
 cadmpeg-codec-dwg = { path = "crates/cadmpeg-codec-dwg", version = "=0.7.17" }
 cadmpeg-codec-zw3d = { path = "crates/cadmpeg-codec-zw3d", version = "=0.7.17" }
 cadmpeg-codec-plasticity = { path = "crates/cadmpeg-codec-plasticity", version = "=0.7.17" }
+cadmpeg-codec-dgn = { path = "crates/cadmpeg-codec-dgn", version = "=0.7.17" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
@@ -308,6 +310,10 @@ too_many_lines = "allow"
 similar_names = "allow"
 match_same_arms = "allow"
 single_match_else = "allow"
+
+# `..Record::new()` stays where a literal states every optional field that the
+# record has today, so that the next one does not break it.
+needless_update = "allow"
 
 must_use_candidate = "allow"
 missing_errors_doc = "allow"

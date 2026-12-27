@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::up_axis::UpAxis;
 use sha2::{Digest, Sha256};
 
@@ -93,8 +94,7 @@ impl Values {
             .and_then(|root| root.units.as_ref())
             .map(|units| units.length);
         let name = root
-            .and_then(|root| root.label.as_deref().or(root.source_name.as_deref()))
-            .filter(|name| !name.trim().is_empty())
+            .and_then(ProductDefinition::name)
             .unwrap_or("Component1")
             .to_owned();
         let (unit_system, unit_system_fallback) = match unit_system(length) {

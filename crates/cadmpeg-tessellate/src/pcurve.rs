@@ -13,8 +13,8 @@ use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::{Point2, Vector3};
 
 use crate::boundary::{Sampler, Traced};
-use crate::face::Refusal;
 use crate::plane::{distance, dot, midpoint, Uv};
+use crate::refusal::Refusal;
 use crate::surface::Carrier;
 
 const PCURVE_DEPTH: u32 = 24;
