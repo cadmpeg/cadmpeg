@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Redundant native configuration identities across Features and Keywords.
 
+use cadmpeg_core::decode::{insert_unique, insert_unique_with};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::decimal_number;
@@ -97,19 +98,16 @@ impl ConfigurationBindings {
 
     pub(super) fn finish(&mut self) {
         let mut keywords = BTreeMap::<&str, Vec<&Keyword>>::new();
-        let mut explicit_counts = BTreeMap::<usize, usize>::new();
         let mut explicit_names = BTreeMap::new();
         for keyword in &self.keywords {
             if let Some(index) = decimal(keyword.source_index.as_deref()) {
-                *explicit_counts.entry(index).or_default() += 1;
-                explicit_names.insert(index, keyword.name.as_deref());
+                insert_unique(&mut explicit_names, index, keyword.name.as_deref());
             }
             if let Some(name) = keyword.name.as_deref() {
                 keywords.entry(name).or_default().push(keyword);
             }
         }
         let mut rows = BTreeMap::<&str, Vec<(usize, &Configuration)>>::new();
-        let mut counts = BTreeMap::<usize, usize>::new();
         let mut row_names = BTreeMap::new();
         let mut models = Vec::new();
         for (document_index, document) in self.documents.iter().enumerate() {
@@ -125,8 +123,7 @@ impl ConfigurationBindings {
                     rows.entry(name).or_default().push((document_index, row));
                 }
                 if let Some(index) = decimal(row.index.as_deref()) {
-                    *counts.entry(index).or_default() += 1;
-                    row_names.insert(index, row.name.as_deref());
+                    insert_unique(&mut row_names, index, row.name.as_deref());
                 }
             }
         }
@@ -147,11 +144,10 @@ impl ConfigurationBindings {
                         return None;
                     };
                     let index = decimal(row.index.as_deref())?;
-                    if counts.get(&index) != Some(&1)
-                        || explicit_counts.get(&index).is_some_and(|count| *count > 1)
+                    if !matches!(row_names.get(&index), Some(Some(_)))
                         || explicit_names
                             .get(&index)
-                            .is_some_and(|other| *other != Some(name))
+                            .is_some_and(|held| *held != Some(Some(name)))
                     {
                         return None;
                     }
@@ -171,8 +167,8 @@ impl ConfigurationBindings {
                     return manifest_index;
                 };
                 let index = decimal(Some(raw_index))?;
-                if explicit_counts.get(&index) != Some(&1)
-                    || counts.get(&index).is_some_and(|count| *count > 1)
+                if !matches!(explicit_names.get(&index), Some(Some(_)))
+                    || row_names.get(&index) == Some(&None)
                     || rows.get(name).is_some_and(|rows| rows.len() > 1)
                     || row_names
                         .get(&index)
@@ -190,9 +186,7 @@ impl ConfigurationBindings {
         let mut names_by_index = BTreeMap::new();
         for (name, index) in &resolved {
             if let Some(index) = index {
-                cadmpeg_core::decode::insert_unique_with(&mut names_by_index, *index, || {
-                    Some(name.clone())
-                });
+                insert_unique_with(&mut names_by_index, *index, || Some(name.clone()));
             }
         }
         self.resolved = resolved;

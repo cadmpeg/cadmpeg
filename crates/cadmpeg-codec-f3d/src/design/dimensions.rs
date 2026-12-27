@@ -3049,15 +3049,9 @@ pub(crate) fn bind_offset_dimension_parameters(
             bindings.push((dimension_index, offset_index, parameter, parameter_value));
         }
     }
-    let mut offset_counts = HashMap::new();
-    for binding in &bindings {
-        if let Some(count) = offset_counts.get_mut(&binding.1) {
-            *count += 1;
-        } else {
-            offset_counts.insert(binding.1, 1usize);
-        }
-    }
-    bindings.retain(|binding| offset_counts.get(&binding.1) == Some(&1));
+    let unique_offsets =
+        cadmpeg_core::decode::unique_keys(bindings.iter().map(|binding| binding.1));
+    bindings.retain(|binding| unique_offsets.contains(&binding.1));
     let mut removed = HashSet::new();
     for (dimension_index, offset_index, parameter, parameter_value) in bindings {
         if let Definition::Offset {
@@ -3165,18 +3159,12 @@ pub(crate) fn project_spatial_dimension_constraints(
         &planar_ids_of_spatial_sketches(placements, spatial_sketches),
         linear_tolerance,
     );
-    let mut parameter_constraint_counts = HashMap::new();
-    for parameter in source_constraints
-        .iter()
-        .flat_map(|constraint| constraint_parameters(&constraint.definition))
-    {
-        if let Some(count) = parameter_constraint_counts.get_mut(parameter) {
-            *count += 1;
-        } else {
-            let id = parameter.clone();
-            parameter_constraint_counts.insert(id, 1usize);
-        }
-    }
+    let once_constrained = cadmpeg_core::decode::unique_keys(
+        source_constraints
+            .iter()
+            .flat_map(|constraint| constraint_parameters(&constraint.definition))
+            .cloned(),
+    );
     let mut source_parameters = HashSet::new();
     let mut projected = Vec::new();
     for constraint in source_constraints {
@@ -3308,7 +3296,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                             return None;
                         }
                         let parameter_id = parameter.as_ref()?;
-                        if parameter_constraint_counts.get(parameter_id) != Some(&1) {
+                        if !once_constrained.contains(parameter_id) {
                             return None;
                         }
                         let parameter = parameters_by_id.get(parameter_id)?;

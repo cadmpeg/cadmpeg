@@ -264,12 +264,8 @@ fn read_history_metadata(
     }
 
     // Detect non-unique made_of sets among live instances (split pieces sharing a name set).
-    let mut made_of_counts: HashMap<&BTreeSet<i64>, usize> = HashMap::new();
-    for inst in replay.instances.values() {
-        if !inst.made_of.is_empty() {
-            *made_of_counts.entry(&inst.made_of).or_insert(0) += 1;
-        }
-    }
+    let shared_names =
+        cadmpeg_core::decode::repeated_keys(replay.instances.values().map(|inst| &inst.made_of));
 
     for (&pid, tags) in &replay.instances_by_partition {
         if replay.deleted_partitions.contains(&pid) {
@@ -301,7 +297,7 @@ fn read_history_metadata(
             };
             if inst.made_of.is_empty() {
                 checked_inc(&mut items.unnamed_bodies)?;
-            } else if made_of_counts.get(&inst.made_of).copied().unwrap_or(0) > 1 {
+            } else if shared_names.contains(&inst.made_of) {
                 checked_inc(&mut items.split_ambiguous)?;
                 checked_inc(&mut items.unnamed_bodies)?;
             } else if let Some(meta_rows) = rows_by_body.get(&inst.made_of) {

@@ -3421,16 +3421,8 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
             .iter()
             .any(|(start, end)| row.offset >= *start && row.offset < *end)
     });
-    let mut id_counts = std::collections::BTreeMap::<u32, usize>::new();
-    for row in &result {
-        match id_counts.entry(row.id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
-    result.retain(|row| id_counts.get(&row.id) == Some(&1));
+    let unique_ids = cadmpeg_core::decode::unique_keys(result.iter().map(|row| row.id));
+    result.retain(|row| unique_ids.contains(&row.id));
     if !prototype_parameter_gap_spans.is_empty() {
         let mut retire = vec![false; result.len()];
         for frame in &frames {

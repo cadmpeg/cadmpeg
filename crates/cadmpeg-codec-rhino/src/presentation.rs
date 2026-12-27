@@ -4836,17 +4836,8 @@ pub(crate) fn install(
             });
         }
     }
-    let mut layer_id_counts = HashMap::<Uuid, usize>::new();
-
-    for layer in &scan.metadata.layers {
-        if let Some(id) = layer.id {
-            if let Some(count) = layer_id_counts.get_mut(&id) {
-                *count += 1;
-            } else {
-                layer_id_counts.insert(id, 1);
-            }
-        }
-    }
+    let unique_layer_ids =
+        cadmpeg_core::decode::unique_keys(scan.metadata.layers.iter().filter_map(|layer| layer.id));
     for layer in &scan.metadata.layers {
         let rendering = match rendering_attributes(layer.rendering.as_ref()) {
             Ok(rendering) => rendering,
@@ -4870,9 +4861,7 @@ pub(crate) fn install(
                 "rhino:presentation:layer#{}",
                 layer_record_key(
                     layer,
-                    layer
-                        .id
-                        .is_some_and(|id| layer_id_counts.get(&id).copied() == Some(1)),
+                    layer.id.is_some_and(|id| unique_layer_ids.contains(&id)),
                 )
             ),
             source_offset: cadmpeg_core::decode::u64_from_index(layer.source.range.start),

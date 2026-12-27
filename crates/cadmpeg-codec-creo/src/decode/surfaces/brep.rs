@@ -1550,21 +1550,14 @@ fn resolve_planar_loop_circle_ranges(
                 .map(|face| face.map_or(0, std::num::NonZeroU32::get)),
         );
     }
-    let mut loop_counts_by_face = BTreeMap::<u32, usize>::new();
-    for lp in &scan.topology.loops {
-        if let Some(face_id) = lp.face_id() {
-            *loop_counts_by_face.entry(face_id.get()).or_default() += 1;
-        }
-    }
+    let multi_loop_faces = cadmpeg_core::decode::repeated_keys(
+        scan.topology.loops.iter().filter_map(|lp| lp.face_id()),
+    );
     let mut candidate_curves = BTreeSet::new();
     for lp in &scan.topology.loops {
-        let is_multi_loop_face = lp.face_id().is_some_and(|face_id| {
-            loop_counts_by_face
-                .get(&face_id.get())
-                .copied()
-                .unwrap_or(0)
-                >= 2
-        });
+        let is_multi_loop_face = lp
+            .face_id()
+            .is_some_and(|face_id| multi_loop_faces.contains(&face_id));
         if lp.half_edges().len() != 2 && !is_multi_loop_face {
             continue;
         }

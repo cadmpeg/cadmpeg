@@ -848,12 +848,13 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             }
         }
     }
-    let mut pcurve_use_count: HashMap<cadmpeg_ir::ids::PcurveId, usize> = HashMap::new();
-    for coedge in &ir.geometry.coedges {
-        for usage in &coedge.pcurves {
-            *pcurve_use_count.entry(usage.pcurve.clone()).or_insert(0) += 1;
-        }
-    }
+    let once_used_pcurves = cadmpeg_core::decode::unique_keys(
+        ir.geometry
+            .coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .map(|usage| usage.pcurve.clone()),
+    );
 
     let mut applied = 0usize;
     let mut removed_pcurves = BTreeSet::new();
@@ -934,7 +935,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             let against = coedge.sense == Sense::Reversed;
             for usage in coedge.pcurves.drain(..) {
                 if let Some((ref geom, range, fit_tolerance, isoparametric)) = rebuilt {
-                    if pcurve_use_count.get(&usage.pcurve).copied() == Some(1) {
+                    if once_used_pcurves.contains(&usage.pcurve) {
                         if let Some(&pi) = places.pcurves.get(&usage.pcurve) {
                             let param_meta = cadmpeg_ir::units::FiniteVector::new(range)
                                 .ok_or(

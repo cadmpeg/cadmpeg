@@ -596,24 +596,12 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
         });
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    let mut display_counts = BTreeMap::<u32, usize>::new();
-    for operation in result
-        .iter()
-        .filter(|operation| operation.display_name_stored())
-    {
-        match display_counts.entry(operation.feature_id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-        }
-    }
-    let mut conflicting_display_features = BTreeSet::new();
-    for (feature_id, count) in display_counts {
-        if count > 1 {
-            conflicting_display_features.insert(feature_id);
-        }
-    }
+    let conflicting_display_features = cadmpeg_core::decode::repeated_keys(
+        result
+            .iter()
+            .filter(|operation| operation.display_name_stored())
+            .map(|operation| operation.feature_id),
+    );
     for operation in &mut result {
         operation.display_state_conflict =
             conflicting_display_features.contains(&operation.feature_id);

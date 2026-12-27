@@ -94,7 +94,7 @@ pub(crate) fn transfer_parameters<'a>(
     let mut readings = Readings::default();
     let mut drivers = Drivers {
         definitions: BTreeMap::new(),
-        output_counts: HashMap::new(),
+        outputs: HashMap::new(),
         relations: HashSet::new(),
     };
     for (relation_entity, relation) in native
@@ -150,7 +150,7 @@ pub(crate) fn transfer_parameters<'a>(
             continue;
         }
         if let Some(entity) = output_entity {
-            *drivers.output_counts.entry(entity.id.as_str()).or_default() += 1;
+            drivers.drive(entity);
         }
         let mut operands = relation.inputs.iter().chain([&relation.output_entity]);
         if operands.any(|operand| operand.reference.is_null()) {
@@ -198,8 +198,8 @@ pub(crate) fn transfer_parameters<'a>(
             .0
             .get(output)
             .and_then(|candidate| candidate.parameter.native_ref.as_deref())
-            .and_then(|entity| drivers.output_counts.get(entity))
-            == Some(&1)
+            .and_then(|entity| drivers.outputs.get(entity))
+            == Some(&Some(()))
     });
     let cycles = keyed_cycles(
         drivers
@@ -238,7 +238,7 @@ pub(crate) fn transfer_parameters<'a>(
     }
     for rule in rules {
         consumed.extend(rule.records.map(|entity| (entity.id.as_str(), entity)));
-        rule.assign(&drivers.output_counts, &mut candidates, &mut transfer);
+        rule.assign(&drivers.outputs, &mut candidates, &mut transfer);
     }
     knowledge.tables(&mut candidates, &drivers, &mut transfer)?;
     let object_records = native

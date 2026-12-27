@@ -5426,7 +5426,7 @@ struct SurfaceScaleIndex {
     surfaces: usize,
     definitions: usize,
     first_surfaces: HashMap<SurfaceId, usize>,
-    owners: HashMap<ProceduralSurfaceId, usize>,
+    owners: HashMap<ProceduralSurfaceId, Option<()>>,
     constructions: HashMap<SurfaceId, Vec<ProceduralSurfaceId>>,
     records: HashMap<ProceduralSurfaceId, Vec<usize>>,
 }
@@ -5439,7 +5439,7 @@ impl SurfaceScaleIndex {
                 .or_insert(self.surfaces);
             self.surfaces += 1;
             if let Some(id) = surface.geometry.procedural_construction() {
-                *self.owners.entry(id.clone()).or_default() += 1;
+                cadmpeg_core::decode::insert_unique(&mut self.owners, id.clone(), ());
                 self.constructions
                     .entry(surface.id.clone())
                     .or_default()
@@ -5460,7 +5460,7 @@ impl SurfaceScaleIndex {
             .constructions
             .get(surface)?
             .iter()
-            .filter(|id| self.owners.get(*id) == Some(&1))
+            .filter(|id| self.owners.get(*id) == Some(&Some(())))
             .filter_map(|id| self.records.get(id))
             .flatten();
         let first = *records.next()?;

@@ -839,10 +839,12 @@ pub(crate) fn revolution_inputs<'a>(
     lanes: &[FeatureInputLane],
     part_version: Option<u32>,
 ) -> RevolutionInputs<'a> {
-    let mut name_counts = HashMap::<String, usize>::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        *name_counts.entry(feature.name.clone()).or_default() += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .map(|feature| feature.name.clone()),
+    );
     let lane_names = lanes
         .iter()
         .map(|lane| FeatureObjectNames::new(&lane.names))
@@ -853,7 +855,7 @@ pub(crate) fn revolution_inputs<'a>(
         .flat_map(|history| &history.features)
         .filter(|feature| feature.source_id.is_none() && is_profile_feature_object(feature))
     {
-        if name_counts.get(feature.name.as_str()) != Some(&1) {
+        if !unique_names.contains(feature.name.as_str()) {
             continue;
         }
         let mut object_ids = Vec::new();

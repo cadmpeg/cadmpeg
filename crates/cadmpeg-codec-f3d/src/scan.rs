@@ -225,14 +225,14 @@ fn document(
         let bytes = archive.open(bulk.ordinal)?;
         let source = budget.view(&bytes)?;
         let mut previous = None;
-        let mut ids = BTreeMap::<u64, u64>::new();
+        let mut ids = BTreeMap::<u64, Option<()>>::new();
         for record in &parsed.records {
             budget.check()?;
             budget.retain(64)?;
             if previous.is_some_and(|at| at >= record.bulk_offset) {
                 return Err(malformed("Fusion primary record index order"));
             }
-            *ids.entry(record.entity_id).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut ids, record.entity_id, ());
             previous = Some(record.bulk_offset);
         }
         *unread |= meta.unregistered;
@@ -242,7 +242,7 @@ fn document(
             let Some(class) = meta.timelines.get(&id) else {
                 continue;
             };
-            if ids.get(&id) != Some(&1) {
+            if ids.get(&id) != Some(&Some(())) {
                 *unread = true;
                 continue;
             }

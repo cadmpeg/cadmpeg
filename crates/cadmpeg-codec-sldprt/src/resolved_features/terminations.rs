@@ -475,7 +475,7 @@ fn end_specs(
         } else {
             0
         };
-        let mut grouped_blind = HashMap::<String, usize>::new();
+        let mut grouped_blind = HashMap::<String, Option<()>>::new();
         let blind_header_tag: &[u8] = &[0, 0, 1, 0, 0, 0];
         let blind_offsets = if scan_end > 0 {
             &lane.native_payload[2..scan_end + 7]
@@ -523,7 +523,7 @@ fn end_specs(
             let [owner] = owners.as_slice() else {
                 continue;
             };
-            *grouped_blind.entry(owner.id.clone()).or_insert(0_usize) += 1;
+            cadmpeg_core::decode::insert_unique(&mut grouped_blind, owner.id.clone(), ());
         }
         let objects = FeatureObjects::new(histories, lane);
         let start_tokens =
@@ -808,7 +808,7 @@ fn end_specs(
                     }
                 }
             }
-            let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1)).then_some((
+            let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&Some(()))).then_some((
                 Termination::Blind { depth_m: None },
                 None,
                 None,

@@ -634,17 +634,9 @@ impl Walk<'_, '_> {
             });
         let constrained = constraints::point_operands(body);
         let on_endless = constraints::points_on(body, &loci.endless);
-        let mut placed_lines = BTreeMap::new();
-        for &(_, point) in &placing {
-            *placed_lines.entry(point).or_insert(0_usize) += 1;
-        }
-        let only_placing: BTreeSet<u64> = placed_lines
-            .iter()
-            .filter(|&(point, lines)| {
-                *lines == 1 && !roles.contains_key(point) && !constrained.contains(point)
-            })
-            .map(|(&point, _)| point)
-            .collect();
+        let mut only_placing =
+            cadmpeg_core::decode::unique_keys(placing.iter().map(|&(_, point)| point));
+        only_placing.retain(|point| !roles.contains_key(point) && !constrained.contains(point));
         let has_origin = points
             .first()
             .and_then(Option::as_ref)

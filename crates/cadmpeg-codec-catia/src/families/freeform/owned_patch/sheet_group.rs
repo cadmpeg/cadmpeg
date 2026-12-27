@@ -513,8 +513,7 @@ enum Journal {
 
 struct Allocations {
     starts: Vec<usize>,
-    end_index: BTreeMap<usize, usize>,
-    duplicate_ends: BTreeSet<usize>,
+    end_index: BTreeMap<usize, Option<usize>>,
     records: Vec<ConsolidatedRecord>,
     limit: usize,
     journal: Journal,
@@ -542,7 +541,6 @@ impl Allocations {
     fn read_journal(bytes: &[u8], start: usize, end: Option<usize>, journal: Journal) -> Self {
         let mut starts = Vec::new();
         let mut end_index = BTreeMap::new();
-        let mut duplicate_ends = BTreeSet::new();
         let mut records = Vec::new();
         let mut position = start;
         let mut limit = 0usize;
@@ -566,16 +564,13 @@ impl Allocations {
             };
             position = frame.source_range().end;
             starts.push(limit);
-            if end_index.insert(next, records.len()).is_some() {
-                duplicate_ends.insert(next);
-            }
+            cadmpeg_core::decode::insert_unique(&mut end_index, next, records.len());
             records.push(frame);
             limit = next;
         }
         Self {
             starts,
             end_index,
-            duplicate_ends,
             records,
             limit,
             journal,
@@ -691,10 +686,7 @@ impl Allocations {
     }
 
     fn ending_before(&self, end: usize) -> Option<usize> {
-        if self.duplicate_ends.contains(&end) {
-            return None;
-        }
-        self.end_index.get(&end).copied()
+        self.end_index.get(&end).copied().flatten()
     }
 
     fn after(&self, index: usize) -> usize {

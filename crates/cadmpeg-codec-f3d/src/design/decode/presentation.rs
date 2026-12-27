@@ -381,18 +381,18 @@ fn browser_node_suffixes_from_frames(
     bytes: &[u8],
     typed_frames: &[TypedPrimaryFrame<'_>],
 ) -> Result<HashMap<String, Option<u64>>, CodecError> {
-    let mut frames = HashMap::<String, usize>::new();
+    let mut frames = HashMap::<String, Option<()>>::new();
     for frame in typed_frames {
         let Some((guid, _)) = browser_node_guid(&bytes[frame.start..frame.end]) else {
             return Ok(HashMap::new());
         };
-        *frames.entry(guid.to_ascii_lowercase()).or_default() += 1;
+        cadmpeg_core::decode::insert_unique(&mut frames, guid.to_ascii_lowercase(), ());
     }
     Ok(browser_node_records_from_frames(bytes, typed_frames)?
         .into_iter()
         .map(|node| {
             let guid = node.guid.to_ascii_lowercase();
-            let suffix = (frames.get(&guid) == Some(&1)).then_some(node.entity_suffix);
+            let suffix = (frames.get(&guid) == Some(&Some(()))).then_some(node.entity_suffix);
             (guid, suffix)
         })
         .collect())

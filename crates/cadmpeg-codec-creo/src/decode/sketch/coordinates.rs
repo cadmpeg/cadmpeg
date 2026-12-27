@@ -285,14 +285,13 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
             ambiguous: BTreeSet::new(),
         },
     };
-    let mut segment_counts = BTreeMap::new();
-    for segment in definition
-        .segments
-        .iter()
-        .flat_map(|table| table.rows.ordinary())
-    {
-        *segment_counts.entry(segment.external_id).or_insert(0usize) += 1;
-    }
+    let unique_segments = cadmpeg_core::decode::unique_keys(
+        definition
+            .segments
+            .iter()
+            .flat_map(|table| table.rows.ordinary())
+            .map(|segment| segment.external_id),
+    );
     let saved_segment_points = saved_section_coordinate_witnesses(definition, &ambiguous_point_ids);
     let segments = definition
         .segments
@@ -304,7 +303,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
                 crate::feature::definitions::FeatureSegmentKind::Line(_)
             )
         })
-        .filter(|segment| segment_counts[&segment.external_id] == 1)
+        .filter(|segment| unique_segments.contains(&segment.external_id))
         .filter(|segment| {
             segment
                 .point_ids()

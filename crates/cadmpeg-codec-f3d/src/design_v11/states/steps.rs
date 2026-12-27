@@ -1899,21 +1899,12 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     if procedurals.is_empty() {
         return Ok(Vec::new());
     }
-    let stated = {
-        let mut owners = FastMap::<&str, bool>::default();
-        for edit in held {
-            let record = edit.resolve(global_held);
-            if let Some(c) = construction(record) {
-                owners
-                    .entry(c)
-                    .and_modify(|unique| *unique = false)
-                    .or_insert(true);
-            }
-        }
-        owners
-    };
+    let stated: FastMap<&str, ()> = cadmpeg_core::decode::unique_entries(
+        held.iter()
+            .filter_map(|edit| Some((construction(edit.resolve(global_held))?, ()))),
+    );
     if procedurals.iter().all(|procedural| {
-        stated.get(procedural.resolve(global_procedurals).record_identity()) == Some(&true)
+        stated.contains_key(procedural.resolve(global_procedurals).record_identity())
     }) {
         return Ok(Vec::new());
     }

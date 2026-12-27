@@ -179,7 +179,7 @@ pub(super) struct Names<'r, 'a> {
     cells: HashMap<u32, Option<Rc<Cell>>>,
     origins: BTreeMap<TopoName, usize>,
     origin_of: HashMap<u32, usize>,
-    makers: HashMap<usize, usize>,
+    makers: HashMap<usize, Option<()>>,
     whole: Option<bool>,
     room: usize,
     entering: HashMap<u32, u32>,
@@ -530,7 +530,7 @@ impl<'r, 'a> Names<'r, 'a> {
             return Ok(None);
         }
         let origin = self.origins.get(&label.origin).copied();
-        Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&1)))
+        Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&Some(()))))
     }
 
     fn named_member(&self, id: u32) -> Option<&TopoName> {
@@ -1003,7 +1003,7 @@ impl<'r, 'a> Names<'r, 'a> {
                     .flat_map(|member| &member.sources)
                     .any(|source| self.origin_of.get(source) == Some(&origin));
                 if !derived {
-                    *self.makers.entry(origin).or_default() += 1;
+                    cadmpeg_core::decode::insert_unique(&mut self.makers, origin, ());
                 }
                 self.origin_of.insert(top, origin);
             }

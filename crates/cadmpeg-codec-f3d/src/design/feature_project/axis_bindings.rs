@@ -11,7 +11,7 @@ pub(in crate::design) enum AxisBinding<'a> {
 
 pub(in crate::design) struct AxisBindings<'a> {
     owners: FastMap<(&'a str, u32), Option<&'a DesignParameterOwner>>,
-    parameters: FastMap<(&'a str, u32), usize>,
+    parameters: FastMap<(&'a str, u32), ()>,
     scopes: FastMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
 }
 impl<'a> AxisBindings<'a> {
@@ -52,13 +52,10 @@ impl<'a> AxisBindings<'a> {
                 }
             }
         }
-        let mut parameters = FastMap::default();
-        for parameter in native {
+        let parameters = cadmpeg_core::decode::unique_entries(native.iter().map(|parameter| {
             let stream = native_stream(&parameter.id).unwrap_or(ids::DEFAULT_STREAM);
-            *parameters
-                .entry((stream, parameter.record_index))
-                .or_insert(0usize) += 1;
-        }
+            ((stream, parameter.record_index), ())
+        }));
         Self {
             owners: unique,
             parameters,
@@ -77,7 +74,7 @@ impl<'a> AxisBindings<'a> {
         }
         match self.owners.get(&key).copied().flatten().filter(|owner| {
             owner.parameter_record_index() == parameter
-                && self.parameters.get(&(stream, parameter)) == Some(&1)
+                && self.parameters.contains_key(&(stream, parameter))
                 && self
                     .scopes
                     .get(&(stream, owner.scope_record_index()))

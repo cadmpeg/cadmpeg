@@ -148,16 +148,9 @@ fn presentation_layers(
     layers: &[LayerRecord],
     mut on_layer: BTreeMap<i32, Vec<PresentationItem>>,
 ) -> Result<Vec<PresentationLayer>, CodecError> {
-    let mut index_counts = HashMap::<i32, usize>::new();
-    let mut id_counts = HashMap::new();
-    for layer in layers {
-        *index_counts.entry(layer.index).or_default() += 1;
-        if let Some(id) = layer.id {
-            *id_counts.entry(id).or_insert(0_usize) += 1;
-        }
-    }
-    let unique_id =
-        |layer: &LayerRecord| layer.id.filter(|id| id_counts.get(id).copied() == Some(1));
+    let unique_indexes = cadmpeg_core::decode::unique_keys(layers.iter().map(|layer| layer.index));
+    let unique_ids = cadmpeg_core::decode::unique_keys(layers.iter().filter_map(|layer| layer.id));
+    let unique_id = |layer: &LayerRecord| layer.id.filter(|id| unique_ids.contains(id));
     let layer_id = |layer: &LayerRecord| {
         LayerId::from(cadmpeg_ir::ids::Identity::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "model", "layer"),
@@ -174,7 +167,7 @@ fn presentation_layers(
     let mut stated = Vec::new();
     for layer in layers {
         ctx.charge_entities(1, "rhino_object_presentation")?;
-        let items = if index_counts.get(&layer.index).copied() == Some(1) {
+        let items = if unique_indexes.contains(&layer.index) {
             on_layer.remove(&layer.index).unwrap_or_default()
         } else {
             Vec::new()

@@ -434,15 +434,9 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
         }
         associations.push((prototype, row, section, (adjacent_start, adjacent_end)));
     }
-    let mut association_counts = BTreeMap::<usize, usize>::new();
-    for (_, row, _, _) in &associations {
-        let count = match association_counts.entry(row.offset) {
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0),
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-        };
-        *count += 1;
-    }
-    associations.retain(|(_, row, _, _)| association_counts.get(&row.offset) == Some(&1));
+    let unique_rows =
+        cadmpeg_core::decode::unique_keys(associations.iter().map(|(_, row, _, _)| row.offset));
+    associations.retain(|(_, row, _, _)| unique_rows.contains(&row.offset));
     Ok(associations)
 }
 

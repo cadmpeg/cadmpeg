@@ -1030,15 +1030,15 @@ pub(crate) fn design_model_selection(
 fn select_model_streams<'a>(
     scan: &'a ContainerScan,
 ) -> Result<(ModelBodySelection, Vec<SelectedStream<'a>>), CodecError> {
-    let mut archive_counts = HashMap::<&str, usize>::new();
+    let mut archived = HashMap::<&str, Option<()>>::new();
     for entry in scan.entries.iter().filter(|entry| {
         scan.belongs_to_design_asset(&entry.name)
             && matches!(entry.role, ContainerRole::BrepSmb | ContainerRole::BrepSmbh)
     }) {
         let basename = entry.name.rsplit('/').next().unwrap_or(&entry.name);
-        *archive_counts.entry(basename).or_default() += 1;
+        cadmpeg_core::decode::insert_unique(&mut archived, basename, ());
     }
-    let mut carrier_counts = HashMap::<String, usize>::new();
+    let mut carried = HashMap::<String, Option<()>>::new();
     let mut zero_pair_names = HashSet::<String>::new();
     let mut saw_modern_map = false;
     let mut saw_snapshot_map = false;
@@ -1068,11 +1068,11 @@ fn select_model_streams<'a>(
         snapshots.retain(|record| {
             !record.bindings.is_empty()
                 || record.blob_name.is_empty()
-                || archive_counts.contains_key(record.blob_name.as_str())
+                || archived.contains_key(record.blob_name.as_str())
         });
         for record in modern.iter().chain(&snapshots) {
             if !record.blob_name.is_empty() {
-                *carrier_counts.entry(record.blob_name.clone()).or_default() += 1;
+                cadmpeg_core::decode::insert_unique(&mut carried, record.blob_name.clone(), ());
             }
         }
         let (maps, flagged) = choose_body_maps(bytes, &metadata, modern, snapshots)?;
@@ -1088,8 +1088,8 @@ fn select_model_streams<'a>(
         });
     }
 
-    if !saw_modern_map && !saw_snapshot_map && carrier_counts.is_empty() {
-        let mut blob_names: Vec<_> = archive_counts.into_keys().map(str::to_owned).collect();
+    if !saw_modern_map && !saw_snapshot_map && carried.is_empty() {
+        let mut blob_names: Vec<_> = archived.into_keys().map(str::to_owned).collect();
         blob_names.sort();
         return Ok((
             ModelBodySelection {
@@ -1102,14 +1102,14 @@ fn select_model_streams<'a>(
         ));
     }
     for name in zero_pair_names {
-        if archive_counts.contains_key(name.as_str()) {
-            carrier_counts.entry(name).or_insert(1);
+        if archived.contains_key(name.as_str()) {
+            carried.entry(name).or_insert(Some(()));
         }
     }
-    let each_carried_once = carrier_counts.len() == archive_counts.len()
-        && archive_counts
+    let each_carried_once = carried.len() == archived.len()
+        && archived
             .iter()
-            .all(|(name, count)| *count == 1 && carrier_counts.get(*name) == Some(&1));
+            .all(|(name, once)| once.is_some() && carried.get(*name) == Some(&Some(())));
     if !each_carried_once {
         return Err(CodecError::malformed(
             "Design body-map carriers do not classify every binary BREP entry exactly once",

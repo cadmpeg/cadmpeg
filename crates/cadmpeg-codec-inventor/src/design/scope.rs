@@ -340,21 +340,21 @@ pub(crate) fn resolve_scopes(
     segments: &[BrepSegmentName],
 ) -> Result<ParameterScopes, CodecError> {
     let mut by_root = HashMap::new();
-    let mut document_roots = HashMap::<&str, usize>::new();
+    let mut document_roots = HashMap::<&str, Option<()>>::new();
     for root in roots {
         let Some(role) = root_role(root, segments) else {
             continue;
         };
         let token = root.identity.segment_token.as_str();
         if role == BrepSegmentRole::Document {
-            *document_roots.entry(token).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut document_roots, token, ());
         }
         by_root.insert((token, root.identity.record_ordinal), (role, root));
     }
     let mut scopes = ParameterScopes::default();
     for table in tables {
         let token = table.identity.segment_token.as_str();
-        if document_roots.get(token) != Some(&1) {
+        if document_roots.get(token) != Some(&Some(())) {
             continue;
         }
         let Some(root_ordinal) = table.context.record_ordinal() else {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scopes that produce the bodies a feature names in its input state.
 
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::scope_graph::ScopeHistoryGraph;
@@ -62,8 +63,6 @@ impl<'a> BodyProducerIndex<'a> {
         let mut inserters_all: FastMap<i64, Option<(&'a str, i64)>> = FastMap::default();
         let mut inserters_in_history: FastMap<(&'a str, i64), Option<i64>> = FastMap::default();
         let mut writers_in_history: FastMap<(&'a str, i64), Vec<usize>> = FastMap::default();
-        let mut inserted_seen: FastMap<i64, usize> = FastMap::default();
-        let mut inserted_hist_seen: FastMap<(&'a str, i64), usize> = FastMap::default();
 
         for history in &native.asm_histories {
             let hid = history.id.as_str();
@@ -97,20 +96,8 @@ impl<'a> BodyProducerIndex<'a> {
                     continue;
                 };
                 for &slot in &transition.topology.bodies.inserted {
-                    let count = inserted_seen.entry(slot).or_insert(0);
-                    *count += 1;
-                    if *count == 1 {
-                        inserters_all.insert(slot, Some((hid, state.state_id)));
-                    } else {
-                        inserters_all.insert(slot, None);
-                    }
-                    let hcount = inserted_hist_seen.entry((hid, slot)).or_insert(0);
-                    *hcount += 1;
-                    if *hcount == 1 {
-                        inserters_in_history.insert((hid, slot), Some(state.state_id));
-                    } else {
-                        inserters_in_history.insert((hid, slot), None);
-                    }
+                    insert_unique(&mut inserters_all, slot, (hid, state.state_id));
+                    insert_unique(&mut inserters_in_history, (hid, slot), state.state_id);
                 }
             }
         }

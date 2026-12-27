@@ -755,12 +755,9 @@ where
     let key = |occurrence: &DesignComponentOccurrence| {
         occurrence.occurrence_guid.as_str().to_ascii_lowercase()
     };
-    let mut counts = std::collections::BTreeMap::<String, usize>::new();
-    for occurrence in occurrences.iter() {
-        *counts.entry(key(occurrence)).or_default() += 1;
-    }
+    let repeated = cadmpeg_core::decode::repeated_keys(occurrences.iter().map(key));
     let dropped = take_where(occurrences, |occurrence| {
-        counts.get(&key(occurrence)).is_some_and(|&count| count > 1)
+        repeated.contains(&key(occurrence))
     });
     out.give_up(&dropped, Cause::Undecoded, |ids| {
         format!(
