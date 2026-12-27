@@ -992,7 +992,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 history feature definition(s) retain only source-native semantics.",
+        "message": "Features retain only source-native semantics: creo:depdb:curve_expression_feature#7-102",
         "severity": "warning"
       }
     ],

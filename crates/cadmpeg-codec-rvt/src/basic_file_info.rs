@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded parser for the Revit `BasicFileInfo` CFB stream.
 
-use cadmpeg_core::decode::{ParseError, View};
+use cadmpeg_core::decode::{utf16le_lossy, ParseError, View};
 
 // resource-cap: MAX_BASIC_FILE_INFO_BYTES = 2
 pub(crate) const MAX_BASIC_FILE_INFO_BYTES: u64 = 256 * 1024;
@@ -153,12 +153,7 @@ fn decode_utf16_le_exact(bytes: &[u8]) -> Option<String> {
     if !bytes.len().is_multiple_of(2) {
         return None;
     }
-    let mut view = View::over_retained(bytes);
-    let mut units = Vec::with_capacity(bytes.len() / 2);
-    while !view.is_empty() {
-        units.push(view.u16_le()?);
-    }
-    Some(String::from_utf16_lossy(&units))
+    Some(utf16le_lossy(bytes))
 }
 
 fn find_text_section_start(bytes: &[u8]) -> Option<usize> {

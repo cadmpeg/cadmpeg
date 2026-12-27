@@ -488,17 +488,12 @@ fn a_ring_around_a_part_of_a_crossing_loop_is_not_the_loop() {
     assert!(selects_loop(&straight, &older_count));
 }
 
-type ScopeProfileBinder =
-    fn(
-        &cadmpeg_core::decode::DecodeContext<'_>,
-        &ProfileGeometryWork,
-        &[DesignParameterScope],
-        &[DesignConstructionOperandGroup],
-        &SketchProfileResolution<'_>,
-    ) -> Result<super::super::BoundSketchSelections, cadmpeg_core::CodecError>;
-
 #[track_caller]
-fn assert_trimmed_square_region(scope_index: usize, bind: ScopeProfileBinder, feature: &str) {
+fn assert_trimmed_square_region(
+    scope_index: usize,
+    features: super::super::ScopeProfile,
+    feature: &str,
+) {
     let placement = placement();
     let sketch_id = neutral_sketch_id(&placement);
     let curves = [
@@ -564,12 +559,12 @@ fn assert_trimmed_square_region(scope_index: usize, bind: ScopeProfileBinder, fe
             std::slice::from_ref(&source),
             &entities,
         );
-        let bound = bind(
+        let bound = super::super::bind_scope_sketch_profiles(
             ctx,
             &profile_work,
-            std::slice::from_ref(&scope),
-            &[],
+            (std::slice::from_ref(&scope), &[]),
             &resolution,
+            features,
         )
         .unwrap();
         assert!(bound.losses.is_empty(), "{:?}", bound.losses);
@@ -606,9 +601,5 @@ fn assert_trimmed_square_region(scope_index: usize, bind: ScopeProfileBinder, fe
 
 #[test]
 fn base_flange_profile_bounded_by_intersecting_lines_resolves_to_sketch_region() {
-    assert_trimmed_square_region(
-        1,
-        super::super::bind_sheet_metal_sketch_profiles,
-        "BaseFlange",
-    );
+    assert_trimmed_square_region(1, super::super::ScopeProfile::SheetMetal, "BaseFlange");
 }

@@ -43,6 +43,7 @@ fn expression_chain_reaches_the_feature_and_its_states() {
         parameters: BTreeSet::from([parameter_id(1), parameter_id(2)]),
         evaluations: BTreeSet::from([id("evaluation", 2), id("evaluation", 3)]),
         current_states: vec![(definition(), after(3))],
+        ..DependencyImpact::new()
     };
     assert_eq!(index.dependents([p(1), p(1)]), expected);
     expected.current_states.clear();
@@ -53,15 +54,10 @@ fn expression_chain_reaches_the_feature_and_its_states() {
 }
 
 fn measured(key: u32, at: Anchor) -> DesignParameter {
-    let measure = Measure {
-        kind: MeasureKind::Length,
-        of: MeasureTarget::Selection(Selection {
-            at,
-            picks: Picks::Unread,
-            native: None,
-        }),
-        cached: None,
-    };
+    let measure = Measure::new(
+        MeasureKind::Length,
+        MeasureTarget::Selection(Selection::new(at, Picks::Unread)),
+    );
     length(key, neutral("@0", &[], &[measure]), None)
 }
 
@@ -80,11 +76,7 @@ fn pinned_input_and_current_reads_follow_different_history_prefixes() {
             neutral(
                 "@0",
                 &[],
-                &[Measure {
-                    kind: MeasureKind::Volume,
-                    of: MeasureTarget::Model,
-                    cached: None,
-                }],
+                &[Measure::new(MeasureKind::Volume, MeasureTarget::Model)],
             ),
             None,
         ),
@@ -197,11 +189,7 @@ fn state_reads_keep_peers_and_prior_features_but_exclude_the_reader() {
                 marker: None,
                 native_options: NativeOptions::from([(
                     crate::codec_name!("test:inputs"),
-                    NativeOption::OrderedSelection(Selection {
-                        at,
-                        picks: Picks::Unread,
-                        native: None,
-                    }),
+                    NativeOption::OrderedSelection(Selection::new(at, Picks::Unread)),
                 )]),
                 source_settings: NativeOptions::new(),
             },
@@ -218,11 +206,10 @@ fn state_reads_keep_peers_and_prior_features_but_exclude_the_reader() {
 fn a_state_read_and_an_explicit_pick_of_the_same_feature_have_distinct_edges() {
     let mut document = timeline();
     let pick = Picked::new(PickTarget::Feature(feature(2)));
-    let selection = NativeOption::OrderedSelection(Selection {
-        at: Anchor::Pinned(after(2)),
-        picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-        native: None,
-    });
+    let selection = NativeOption::OrderedSelection(Selection::new(
+        Anchor::Pinned(after(2)),
+        Picks::Named(Members::new(vec![pick]).unwrap()),
+    ));
     let mut record = bound(3, 1);
     let FeatureOperation::Native { native_options, .. } = &mut record.definition.operation else {
         panic!("unexpected branch")
@@ -265,8 +252,8 @@ fn overrides_keep_their_source_even_when_the_base_reads_the_same_parameter() {
     overrides.features.insert(
         feature(2),
         FeatureStateOverride {
-            suppressed: None,
             definition: Some(bound(2, 3).definition),
+            ..FeatureStateOverride::new()
         },
     );
     document.design.arrangements.push(arrangement(
@@ -276,14 +263,11 @@ fn overrides_keep_their_source_even_when_the_base_reads_the_same_parameter() {
     document.design.scopes[0].occurrences.insert(
         id("occurrence", 1),
         OccurrenceDesign {
-            configuration: None,
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
             parameters: BTreeMap::from([(
                 parameter_id(2),
                 length_override("$0", &[reference(5)], 1.0),
             )]),
+            ..OccurrenceDesign::new()
         },
     );
     let index = document.design_dependencies().unwrap();
@@ -315,17 +299,14 @@ fn overrides_keep_their_source_even_when_the_base_reads_the_same_parameter() {
 #[test]
 fn assigned_parameter_reads_its_program() {
     let mut document = timeline();
-    let program = ParameterProgram {
-        id: id("parameter-program", 1),
-        scope: definition(),
-        owner: None,
-        stage: None,
-        name: None,
-        body: ProgramBody::Neutral(vec![Statement::Assign {
+    let program = ParameterProgram::new(
+        id("parameter-program", 1),
+        definition(),
+        ProgramBody::Neutral(vec![Statement::Assign {
             target: reference(2),
             value: Neutral(parse("$0 + @0", &[reference(1)], &[measure(after(1), 2.0)]).unwrap()),
         }]),
-    };
+    );
     document.design.parameters[1].definition = ParameterDefinition::Assigned(program.id.clone());
     document.design.programs.push(program);
     let index = document.design_dependencies().unwrap();
@@ -364,46 +345,34 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
         )])
     };
     document.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: id("sketch", 1),
-        owner: feature(2),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         native_options: options(1),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..Sketch::new(
+            id("sketch", 1),
+            feature(2),
+            SketchPlane::Block,
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     document.design.sketch_entities.push(SketchEntity {
-        id: id("sketch-entity", 1),
-        sketch: id("sketch", 1),
-        definition: EntityDefinition::Free(PlanarCurve::Point(FinitePoint2::from_coordinates(
-            real(0.0),
-            real(0.0),
-        ))),
-        roles: vec![],
-        construction: None,
-        centerline: None,
-        native: None,
         native_options: options(2),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..SketchEntity::new(
+            id("sketch-entity", 1),
+            id("sketch", 1),
+            EntityDefinition::Free(PlanarCurve::Point(FinitePoint2::from_coordinates(
+                real(0.0),
+                real(0.0),
+            ))),
+        )
     });
     document.design.sketch_constraints.push(SketchConstraint {
-        id: id("sketch-constraint", 1),
-        sketch: id("sketch", 1),
-        relation: SketchRelation::Fixed {
-            of: Operand::Entity(id("sketch-entity", 1)),
-        },
-        name: None,
-        active: None,
         native_options: options(3),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..SketchConstraint::new(
+            id("sketch-constraint", 1),
+            id("sketch", 1),
+            SketchRelation::Fixed {
+                of: Operand::Entity(id("sketch-entity", 1)),
+            },
+        )
     });
     for target in [
         PickTarget::Sketch(id("sketch", 1)),
@@ -417,11 +386,10 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
                 marker: None,
                 native_options: NativeOptions::from([(
                     crate::codec_name!("test:profile"),
-                    NativeOption::OrderedSelection(Selection {
-                        at: Anchor::Pinned(Position::Start(container(1))),
-                        picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-                        native: None,
-                    }),
+                    NativeOption::OrderedSelection(Selection::new(
+                        Anchor::Pinned(Position::Start(container(1))),
+                        Picks::Named(Members::new(vec![pick]).unwrap()),
+                    )),
                 )]),
                 source_settings: NativeOptions::new(),
             },
@@ -808,7 +776,7 @@ fn reference_state_and_delta_cycles_terminate() {
         features: BTreeSet::from([feature(1), feature(2)]),
         parameters: BTreeSet::from([parameter_id(1), parameter_id(2)]),
         evaluations: BTreeSet::from([id("evaluation", 1), id("evaluation", 2)]),
-        current_states: Vec::new(),
+        ..DependencyImpact::new()
     };
     assert_eq!(index.upstream([p(1)]), expected);
     assert_eq!(
