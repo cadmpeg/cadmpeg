@@ -86,7 +86,7 @@ fn native_parameter_loop_polygon_service(
                 incidence,
                 vertices: solved_vertices,
                 native_pcurves,
-                two_chart_pcurves: &[],
+                chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
                 curves: curve_evidence,
             },
         )
@@ -114,7 +114,7 @@ fn ordered_native_parameter_face_loops_service<'a>(
                 incidence,
                 vertices: solved_vertices,
                 native_pcurves,
-                two_chart_pcurves: &[],
+                chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
                 curves: curve_evidence,
             },
         )
@@ -1194,7 +1194,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                         incidence: &incidence,
                         vertices: &points,
                         native_pcurves: &BTreeMap::new(),
-                        two_chart_pcurves: &[],
+                        chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
                         curves: evidence
                     }
                 ),
@@ -1209,7 +1209,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     incidence: &incidence,
                     vertices: &points,
                     native_pcurves: &BTreeMap::new(),
-                    two_chart_pcurves: &[],
+                    chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
                     curves: evidence
                 }
             )
@@ -1224,7 +1224,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     incidence: &incidence,
                     vertices: &points,
                     native_pcurves: &native,
-                    two_chart_pcurves: &[],
+                    chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
                     curves: evidence
                 }
             )
@@ -1647,7 +1647,7 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
                 incidence: &incidence,
                 vertices: &solved_vertices,
                 native_pcurves: &native_pcurves,
-                two_chart_pcurves: &[],
+                chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
                 curves: NativeCurveEvidence {
                     model_curves: &model_curves,
                     curve_positions: &curve_positions,

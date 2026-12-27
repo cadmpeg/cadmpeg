@@ -129,35 +129,8 @@ fn coplanar_face_edge_line(
     .map(|line| CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
 }
 
-const EPS_SHARED_CYLINDER_AXIS_CROSS_SQUARED: f64 = 1.0e-18;
 const EPS_SHARED_CYLINDER_AGREEMENT: f64 = 1.0e-9;
 const EPS_GENERATOR_PATH_PARAMETER: f64 = 1.0e-9;
-
-fn one_cylinder([first, second]: [CylinderEquation; 2]) -> bool {
-    let (Some(first_axis), Some(second_axis)) = (
-        crate::vecmath::normalize(first.axis),
-        crate::vecmath::normalize(second.axis),
-    ) else {
-        return false;
-    };
-    let axis_cross = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_axis)
-            .cross(cadmpeg_ir::math::Vector3::from(second_axis)),
-    );
-    if crate::vecmath::dot(axis_cross, axis_cross) > EPS_SHARED_CYLINDER_AXIS_CROSS_SQUARED {
-        return false;
-    }
-    let scale = first
-        .origin
-        .into_iter()
-        .chain(second.origin)
-        .chain([first.radius, second.radius])
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    (first.radius - second.radius).abs() <= EPS_SHARED_CYLINDER_AGREEMENT * scale
-        && axis_line_distance(first.origin, first_axis, second.origin)
-            <= EPS_SHARED_CYLINDER_AGREEMENT * scale
-}
 
 fn axis_line_distance(origin: [f64; 3], axis: [f64; 3], point: [f64; 3]) -> f64 {
     let offset: [f64; 3] = std::array::from_fn(|index| point[index] - origin[index]);
@@ -172,8 +145,8 @@ fn shared_cylinder_generator_line(
     paths_supplied: bool,
     generator_paths: &[[[f64; 3]; 2]],
 ) -> Option<CurveGeometry> {
-    one_cylinder(faces).then_some(())?;
-    let [cylinder, _] = faces;
+    let [cylinder, other] = faces;
+    cylinder.is_same(&other).then_some(())?;
     let axis = crate::vecmath::normalize(cylinder.axis)?;
     let [Some(start), Some(end)] = points.map(finite_model_point) else {
         return None;
@@ -469,7 +442,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
                 (
                     Some(CarrierEquation::Cylinder(first)),
                     Some(CarrierEquation::Cylinder(second)),
-                ) if one_cylinder([first, second]) => SharedCarrier::Cylinder([first, second]),
+                ) if first.is_same(&second) => SharedCarrier::Cylinder([first, second]),
                 _ => continue,
             };
             let Some(points) = edge_vertices.get(&row.id).and_then(|vertices| {

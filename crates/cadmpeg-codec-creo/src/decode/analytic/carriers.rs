@@ -1136,14 +1136,61 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
+/// The loop that contains all others, where no other loop contains one: the
+/// boundary of one region.
 pub(in crate::decode) fn enclosing_loop(
     count: usize,
     contains: impl Fn(usize, usize) -> bool,
 ) -> Option<usize> {
-    exactly_one(
-        (0..count)
-            .filter(|outer| (0..count).all(|inner| inner == *outer || contains(*outer, inner))),
-    )
+    let holds_all = |outer: usize| (0..count).all(|inner| inner == outer || contains(outer, inner));
+    let outer = exactly_one((0..count).filter(|outer| holds_all(*outer)))?;
+    let hole = |index: &usize| *index != outer;
+    (0..count)
+        .filter(hole)
+        .all(|first| {
+            (0..count)
+                .filter(hole)
+                .all(|second| first == second || !contains(first, second))
+        })
+        .then_some(outer)
+}
+
+/// Moves each polygon by the whole periods that place it in another one, if it
+/// lies in one: a loop beside the seam and the loop around it can state their
+/// parameters on different turns.
+pub(in crate::decode) fn place_on_containing_turn(
+    polygons: &mut [Vec<[f64; 2]>],
+    periods: [Option<f64>; 2],
+) {
+    use cadmpeg_ir::math::planar::bounds;
+    if periods == [None; 2] || polygons.len() < 2 || polygons.iter().any(Vec::is_empty) {
+        return;
+    }
+    let extent = |polygon: &[[f64; 2]]| {
+        let [lower, upper] = bounds(polygon);
+        (upper[0] - lower[0]) * (upper[1] - lower[1])
+    };
+    let mut order: Vec<_> = (0..polygons.len()).collect();
+    order.sort_by(|first, second| extent(&polygons[*second]).total_cmp(&extent(&polygons[*first])));
+    for (rank, &index) in order.iter().enumerate().skip(1) {
+        let [lower, _] = bounds(&polygons[index]);
+        let moved = order[..rank].iter().find_map(|&outer| {
+            let [outer_lower, _] = bounds(&polygons[outer]);
+            let shift: [f64; 2] = std::array::from_fn(|axis| {
+                periods[axis].map_or(0.0, |period| {
+                    ((outer_lower[axis] - lower[axis]) / period).ceil() * period
+                })
+            });
+            let moved: Vec<_> = polygons[index]
+                .iter()
+                .map(|point| [point[0] + shift[0], point[1] + shift[1]])
+                .collect();
+            polygon_strictly_contains_polygon(&polygons[outer], &moved).then_some(moved)
+        });
+        if let Some(moved) = moved {
+            polygons[index] = moved;
+        }
+    }
 }
 
 fn ordered_contained_face_loops<'a>(

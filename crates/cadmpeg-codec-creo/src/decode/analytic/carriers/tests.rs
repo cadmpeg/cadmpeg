@@ -400,7 +400,7 @@ fn the_loop_around_all_others_comes_first() {
     let apart = [square(1.0, 2.0), square(0.0, 9.0), square(3.0, 4.0)];
     assert_eq!(ordered(&apart), Some(10));
     let island = [square(1.0, 6.0), square(0.0, 9.0), square(3.0, 4.0)];
-    assert_eq!(ordered(&island), Some(10));
+    assert_eq!(ordered(&island), None);
     let none = [square(1.0, 2.0), square(5.0, 9.0), square(3.0, 4.0)];
     assert_eq!(ordered(&none), None);
 }
