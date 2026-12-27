@@ -5237,7 +5237,7 @@ fn settled_blend_rail_start(
 }
 
 /// What [`state_blend_supports_in_rail_order`] changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RailOrders {
     /// The blends reordered.
     pub reordered: usize,
@@ -5510,7 +5510,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             })
             .collect();
         if proc_surfaces.is_empty() {
-            return Ok(0);
+            return Ok(RailOrders::default());
         }
         let faces: Lookup<_, _> = ir
             .geometry
@@ -5520,7 +5520,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             .map(|face| (&face.id, (&face.id, &face.surface)))
             .collect();
         if faces.is_empty() {
-            return Ok(0);
+            return Ok(RailOrders::default());
         }
         let loop_faces = loops_from_faces(&faces, &ir.geometry.loops);
         let mut needed_edges: Membership<&str> = Membership::default();
@@ -5636,7 +5636,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             });
         }
         if candidates.is_empty() {
-            return Ok(0);
+            return Ok(RailOrders::default());
         }
         let version = solves.and_then(ReplaySolves::version);
         let starts = ReplaySolves::rail_starts(
