@@ -2910,7 +2910,8 @@ impl PcurveGeneralForm {
         }
     }
 
-    pub(crate) fn try_new(
+    #[doc(hidden)]
+    pub fn try_new(
         wrapper_reversed: Option<bool>,
         parameter_range: Option<[f64; 2]>,
         fit_tolerance: Option<f64>,

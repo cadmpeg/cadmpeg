@@ -645,9 +645,9 @@ pub(crate) fn decode(
 mod tests {
     use super::*;
     use crate::test_support::container::{make_block, outer_header};
+    use cadmpeg_check::validate::validate_neutral;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::validate::validate_neutral;
     use std::io::Cursor;
 
     fn framed(text: &str) -> Vec<u8> {

@@ -321,7 +321,7 @@ fn curve_parameter_interval(
         })
 }
 
-pub(crate) fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
+pub fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
     curve_parameter_interval(None, curve, false).map(IncreasingParameterInterval::endpoints)
 }
 

@@ -71,7 +71,7 @@ Sh 1001000 +4 0 +3 0 +2 0 *
         for (loss, shape) in losses.iter().zip(lost) {
             assert!(loss.message.contains(shape), "{losses:?}");
         }
-        let errors: Vec<_> = cadmpeg_ir::validate_neutral(result.ir())
+        let errors: Vec<_> = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .findings
             .into_iter()

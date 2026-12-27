@@ -2,28 +2,10 @@
 //! What a give-up leaves of a definition's representations and factory, and
 //! of a feature's driver (§3.3, §5.10, §8.1).
 
-use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
-
-use super::{assert_closed, feature, lose, seed};
+use super::{lose, seed};
 use crate::document::CadIr;
 use crate::topology::Unstated;
-
-#[test]
-fn a_feature_whose_driver_is_lost_loses_it_and_is_marked() {
-    let operation = || json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}});
-    let mut ir = CadIr::empty();
-    let driver = feature("driver", operation());
-    let mut driven = feature("driven", operation());
-    driven.driven_by = Some(crate::design::feature::Driver::Feature(driver.id.clone()));
-    ir.design.features.extend([driver.clone(), driven.clone()]);
-    let outcome = lose(&mut ir, &seed("design", "features", driver.id.as_str()));
-    assert!(outcome.dropped.is_empty(), "{outcome:?}");
-    driven.driven_by = None;
-    driven.unstated = Some(Unstated::Members);
-    assert_eq!(ir.design.features, [driven]);
-    assert_closed(&ir, driver.id.as_str(), &outcome);
-}
+use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn a_definition_keeps_the_representation_and_the_row_that_name_a_lost_record() {
@@ -144,7 +126,7 @@ fn a_representation_whose_rule_names_a_lost_occurrence_keeps_its_name() {
 fn a_member_whose_row_is_lost_keeps_its_factory() {
     use crate::design::refs::ConfigurationRef;
     use crate::products::{GeneratedFrom, ProductDefinition, Storage};
-    use crate::validate::design::fixture;
+    use crate::test_support::design as fixture;
 
     let mut ir = fixture::document();
     let factory = ir.model.product_definitions[0].id.clone();
@@ -173,7 +155,7 @@ fn a_member_whose_row_is_lost_keeps_its_factory() {
 fn a_list_that_names_a_body_only_a_lost_state_held_is_lost() {
     use crate::design::evaluation::{StateBase, StateContent, StateDelta};
     use crate::products::{ListedContent, Representation, RepresentationContent};
-    use crate::validate::design::fixture;
+    use crate::test_support::design as fixture;
 
     let mut ir = fixture::document();
     let stored: crate::ids::BodyId = fixture::id("body", "stored");

@@ -9,7 +9,7 @@ use crate::test_support::design_facts::{feature, history_graph, operation, picks
 fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     let bytes = include_bytes!("../../../../corpus/f3d/mirror_remove.f3d");
     let result = crate::test_support::native_fixture::decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     let wire = wire(result.ir());

@@ -136,7 +136,7 @@ impl SpatialArc {
     }
 }
 
-const EPS_SPATIAL_LINE_LENGTH: f64 = 1.0e-12;
+pub(super) const EPS_SPATIAL_LINE_LENGTH: f64 = 1.0e-12;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketchGeometry(SpatialSketchGeometryDefinition<FinitePoint3>);
@@ -200,6 +200,7 @@ pub(crate) struct SpatialSketchConstraint {
     pub(crate) id: SpatialSketchConstraintId,
     pub(crate) sketch: SpatialSketchId,
     pub(crate) definition: SpatialSketchConstraintDefinition,
+    pub(crate) driving: Option<bool>,
     pub(crate) native_ref: Option<String>,
 }
 

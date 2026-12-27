@@ -19,6 +19,7 @@ use cadmpeg_ir::report::strictness::Strictness;
 use super::carriers::{history_value, scalar_number, write_scalar};
 use super::{Edit, Patcher, Unwritable};
 use crate::writer::patch_active_configuration_xml;
+use cadmpeg_check::edit::Editor;
 
 fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Option<ParameterValue> {
     own.value.clone().or_else(|| match &own.expression {
@@ -283,9 +284,7 @@ impl Patcher<'_> {
             .and_then(|configuration| configuration.name.as_deref())
             .ok_or("no stored history record states the configuration")?;
         self.document_names_active(name)?;
-        let replayed = self
-            .replayed
-            .edit(&Strictness::default())
+        let replayed = Editor::new(&mut self.replayed, &Strictness::default())
             .and_then(|mut editor| editor.set_active_configuration(scope, active));
         match replayed {
             Ok(()) => {}

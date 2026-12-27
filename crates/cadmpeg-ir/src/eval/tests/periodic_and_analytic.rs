@@ -1,105 +1,12 @@
-use crate::math::portable::Portable;
-use crate::test_support::edit;
-
-use crate::examples::unit_cube;
 use crate::geometry::sampled::PolylineSamples;
 use crate::geometry::sampled::PolylineVertex;
 use crate::geometry::CurveGeometry;
 use crate::geometry::SolvedCurveGeometry;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::geometry::SurfaceGeometry;
+use crate::math::portable::Portable;
 use crate::math::Point3;
 use crate::math::Vector3;
-use crate::report::check::Check;
-use crate::validate::validate_neutral;
-
-#[test]
-fn periodic_nurbs_parameters_preserve_phase_and_wrap_for_evaluation() {
-    let nurbs = crate::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 2.0, 2.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(0.0, 0.0, 0.0),
-        ],
-        None,
-        true,
-    )
-    .unwrap();
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.clone()));
-    assert_eq!(
-        crate::eval::decode::curve_point(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &geometry,
-            0.5
-        ),
-        crate::eval::decode::curve_point(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &geometry,
-            2.5
-        )
-    );
-
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();
-    ir.geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == curve_id)
-        .unwrap()
-        .geometry = geometry;
-    ir.geometry.edges[0].carrier =
-        crate::topology::EdgeCarrier::new(ir.geometry.edges[0].curve().cloned(), Some([0.5, 2.5]))
-            .unwrap();
-    assert!(!validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::ParameterDomain));
-
-    ir.geometry.edges[0].carrier = crate::topology::EdgeCarrier::new(
-        ir.geometry.edges[0].curve().cloned(),
-        Some([0.5, 2.500_001]),
-    )
-    .unwrap();
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::ParameterDomain));
-
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = &mut ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == curve_id)
-        .unwrap()
-        .geometry
-    else {
-        panic!("unexpected branch")
-    };
-    {
-        let replacement = false;
-        edit::replace(nurbs, |previous| {
-            crate::geometry::nurbs::NurbsCurve::new(
-                previous.degree(),
-                previous.knots().to_vec(),
-                previous.pole_rows().clone(),
-                replacement,
-            )
-        })
-        .unwrap();
-    };
-    ir.geometry.edges[0].carrier =
-        crate::topology::EdgeCarrier::new(ir.geometry.edges[0].curve().cloned(), Some([0.5, 2.5]))
-            .unwrap();
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::ParameterDomain));
-}
 
 #[test]
 fn rational_quadratic_arc_evaluates_on_the_circle() {

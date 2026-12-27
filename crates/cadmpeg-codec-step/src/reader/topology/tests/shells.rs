@@ -477,7 +477,7 @@ fn shared_edge_references_are_scoped_by_independent_roots_not_record_order() {
         .collect::<std::collections::BTreeSet<_>>();
     assert!(vertex_ids.contains("step:data:vertex#6-root-32-shell-31"));
     assert!(vertex_ids.contains("step:data:vertex#6-root-33-shell-30"));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 
@@ -592,7 +592,7 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
         sheet.report(),
         "VERTEX_POINT #6 has unresolved point carrier #3"
     ));
-    assert!(cadmpeg_ir::validate_neutral(sheet.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(sheet.ir())
         .expect("validate the neutral model")
         .is_ok());
 
@@ -609,7 +609,7 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
         cadmpeg_ir::unknown::part::record_undecoded_kind(),
         &[" rejected: "]
     ));
-    assert!(cadmpeg_ir::validate_neutral(solid.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(solid.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

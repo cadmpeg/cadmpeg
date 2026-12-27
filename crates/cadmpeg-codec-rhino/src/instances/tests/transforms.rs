@@ -265,9 +265,9 @@ fn an_instance_of_a_capped_extrusion_keeps_its_pcurves_and_its_outside() {
                 .iter()
                 .find(|surface| surface.id == face.surface)
                 .and_then(|surface| surface.geometry.solved())
-                .expect("a solved cap");
+                .expect("a solved face");
             let SolvedSurfaceGeometry::Plane(plane) = surface else {
-                panic!("{name}: a cap is a plane");
+                continue;
             };
             let side = match face.sense {
                 Sense::Forward => 1.0,

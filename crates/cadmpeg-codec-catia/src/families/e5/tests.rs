@@ -542,7 +542,7 @@ fn assert_unread_support_transfers(co_facet: Option<&[u8]>) {
         .iter()
         .any(|loss| loss.code == unread && loss.message.starts_with("4 curve supports")));
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -678,7 +678,7 @@ pub(super) fn two_sided_square_stream(
 
 fn assert_valid(result: &cadmpeg_ir::codec::DecodeResult) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
