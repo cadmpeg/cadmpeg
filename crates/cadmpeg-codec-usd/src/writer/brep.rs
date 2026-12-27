@@ -24,7 +24,7 @@ fn grow_ring(
     frame: &cadmpeg_ir::units::OrthonormalFrame3,
     major: f64,
     minor: f64,
-    grow: &mut impl FnMut(Point3),
+    grow: &mut dyn FnMut(Point3),
 ) {
     let u = frame.reference().as_raw();
     let w = frame.axis().as_raw();
@@ -127,7 +127,7 @@ fn grow_carrier(
     }
 }
 
-fn grow_curve(geometry: &SolvedCurveGeometry, grow: &mut impl FnMut(Point3)) {
+fn grow_curve(geometry: &SolvedCurveGeometry, grow: &mut dyn FnMut(Point3)) {
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) => {
             for point in nurbs.control_points() {
