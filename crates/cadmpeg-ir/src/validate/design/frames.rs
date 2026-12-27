@@ -17,7 +17,7 @@ use crate::topology::Body;
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, FiniteVector3};
 
-use super::records::{DesignRecords, MemberKey};
+use crate::queries::design::{DesignRecords, MemberKey};
 
 pub(super) type Placement = Option<Transform>;
 

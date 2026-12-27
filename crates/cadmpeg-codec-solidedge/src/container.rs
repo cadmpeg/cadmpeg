@@ -334,9 +334,10 @@ impl<'s, 'a> DocStreams<'s, 'a> {
 
 pub(crate) fn deviation_losses<'s>(
     snapshot: &'s CompoundSnapshot<'_>,
+    given_up: &'s [CompoundStreamId],
 ) -> impl Iterator<Item = LossNote> + 's {
     snapshot
-        .deviation_notes(|_| false)
+        .deviation_notes(|id| given_up.contains(&id))
         .map(|note| SolidEdgeLossCode::ContainerNoncanonical.note(note))
 }
 
@@ -345,7 +346,7 @@ pub(crate) fn summary(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let losses = deviation_losses(&snapshot).collect();
+    let losses = deviation_losses(&snapshot, &[]).collect();
     Ok(ContainerSummary::classified(
         dialect::layers(),
         ContainerKind::Cfb,

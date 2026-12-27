@@ -1452,10 +1452,10 @@ pub(super) fn resolve_symmetric_measures(
 
     use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_ir::design::container::Container;
-    use cadmpeg_ir::design::edit::SymmetricStartPolicy;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::Span;
     use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::edit::SymmetricStartPolicy;
     use cadmpeg_ir::index::FastBuildHasher;
     use cadmpeg_ir::Exactness;
 

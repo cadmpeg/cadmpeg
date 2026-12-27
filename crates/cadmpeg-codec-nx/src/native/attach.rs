@@ -442,6 +442,7 @@ fn attach_records(
             cadmpeg_jt::packets::MAX_ARITHMETIC_WORK
         )));
     }
+    losses.extend(model.display_jt.unread_documents.losses());
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     if model.is_empty() && !has_object_sections {

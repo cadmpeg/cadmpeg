@@ -98,13 +98,13 @@ impl Inputs<'_> {
                         content.delta.owners = StateDelta::entries_between(&state_owners, &owners);
                         owners = state_owners;
                         ir.design.evaluations.push(Evaluation {
-                            id: evaluation_id,
-                            scope: scope.clone(),
-                            configuration: None,
-                            of: Evaluated::State(previous.clone()),
-                            status: EvaluationStatus::Current,
                             content: Some(content),
-                            native_ref: None,
+                            ..Evaluation::new(
+                                evaluation_id,
+                                scope.clone(),
+                                Evaluated::State(previous.clone()),
+                                EvaluationStatus::Current,
+                            )
                         });
                         decoded_state = Some(previous.clone());
                     }
@@ -197,8 +197,8 @@ fn records(
     let mut name = |entity: EntityRef, native: &str| -> Result<(), String> {
         let native = NonBlankString::new(native).ok_or("a rollback entity id is blank")?;
         let entry = NameEntry {
-            name: None,
             native: Some(NativeName::text(codec.clone(), native)),
+            ..NameEntry::new()
         };
         names.insert(entity, entry);
         Ok(())
@@ -362,8 +362,8 @@ fn records(
     topology.finalize();
     Ok((
         HeldState {
-            records: topology,
             names,
+            ..HeldState::new(topology)
         },
         owners,
     ))

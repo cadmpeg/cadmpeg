@@ -103,7 +103,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
     let design = design_identities(ir);
     let mut state_targets: Vec<(String, String, String, crate::design::refs::StateRef)> =
         Vec::new();
-    crate::design::normalize::states::each_target_entity(&ir.model, |owner, entity, _, state| {
+    crate::normalize::states::each_target_entity(&ir.model, |owner, entity, _, state| {
         if let (Some((arena, id)), Some(state)) = (topology_target(entity), state) {
             state_targets.push((
                 owner.to_owned(),

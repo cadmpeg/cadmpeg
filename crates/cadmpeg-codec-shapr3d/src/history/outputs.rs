@@ -200,10 +200,7 @@ impl StepOutputs {
                 }
                 let entry = names
                     .entry(EntityRef::Body(body_id.clone()))
-                    .or_insert(NameEntry {
-                        name: None,
-                        native: None,
-                    });
+                    .or_insert(NameEntry::new());
                 if entry.name.is_none() {
                     entry.name = Some(TopoName::Generated {
                         kind: NameKind::Body,
@@ -222,11 +219,11 @@ impl StepOutputs {
             scope.current.clear();
             if !current_set.is_empty() {
                 scope.current.push(CurrentState {
-                    at: Position::After(Member::Container(timeline_container_id())),
                     bodies: current_set.into_iter().collect(),
-                    poses: BTreeMap::new(),
-                    status: EvaluationStatus::Current,
-                    native_ref: None,
+                    ..CurrentState::new(
+                        Position::After(Member::Container(timeline_container_id())),
+                        EvaluationStatus::Current,
+                    )
                 });
             }
         }
@@ -488,15 +485,7 @@ mod tests {
         use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
         use cadmpeg_ir::topology::{Body, BodyKind};
 
-        let make_body = |id: &BodyId| Body {
-            id: id.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        };
+        let make_body = |id: &BodyId| Body::new(id.clone(), BodyKind::Solid);
 
         let current_body = test_body_id("current");
         let pruned_body = test_body_id("pruned");
@@ -525,8 +514,8 @@ mod tests {
         ir.model.product_definitions[0]
             .instance_bodies
             .push(InstanceBodies {
-                occurrence: OccurrencePath::from_iter([occ_id]),
                 bodies: vec![instance_body.clone()],
+                ..InstanceBodies::new(OccurrencePath::from_iter([occ_id]))
             });
         ir.model.product_definitions.push(child_def);
 

@@ -1232,8 +1232,18 @@ fn read_user_string_records(
     let Some(payload_range) = payload_range else {
         return Ok(Vec::new());
     };
-    match parse_user_string_list(ctx, data, payload_range, archive) {
-        Ok(entries) => Ok(user_string_records(entries)),
+    let mut warnings = Diagnostics::new();
+    match parse_user_string_list(ctx, data, payload_range, archive, &mut warnings) {
+        Ok(entries) => {
+            for warning in warnings {
+                push_presentation_loss(
+                    losses,
+                    warning.code.unwrap_or(RhinoLossCode::IntegrityFailure),
+                    format_args!("{label} at offset {source_offset}: {}", warning.message),
+                );
+            }
+            Ok(user_string_records(entries))
+        }
         Err(FramingError::Resource(limit)) => Err(CodecError::ResourceLimit(limit)),
         Err(error) => {
             push_presentation_loss(
@@ -1909,8 +1919,23 @@ fn parse_light_record_attributes(
         let is_user_string =
             descriptor.class_uuid == USER_STRING_LIST && descriptor.item_uuid == USER_STRING_LIST;
         if is_user_string {
-            match parse_user_string_list(ctx, data, descriptor.payload_range.clone(), archive) {
-                Ok(_) => {}
+            let warnings_before = warnings.len();
+            match parse_user_string_list(
+                ctx,
+                data,
+                descriptor.payload_range.clone(),
+                archive,
+                &mut warnings,
+            ) {
+                Ok(_) => {
+                    if warnings[warnings_before..]
+                        .iter()
+                        .any(|warning| warning.code == Some(RhinoLossCode::IntegrityFailure))
+                    {
+                        userdata_requires_opaque = true;
+                        break;
+                    }
+                }
                 Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
                 Err(_) => {
                     userdata_requires_opaque = true;

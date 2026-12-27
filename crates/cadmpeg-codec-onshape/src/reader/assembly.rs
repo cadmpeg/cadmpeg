@@ -1210,12 +1210,11 @@ impl Structure<'_, '_> {
                             .representations
                             .get_or_insert_with(Vec::new)
                             .push(Representation {
-                                name: rep_name.clone(),
                                 content: Some(RepresentationContent::Listed(ListedContent {
                                     bodies: vec![body.clone()],
-                                    occurrences: Vec::new(),
-                                    features: Vec::new(),
+                                    ..ListedContent::new()
                                 })),
+                                ..Representation::new(rep_name.clone())
                             });
                         let rep = Some(RepresentationRef::Named(rep_name));
                         self.claimed

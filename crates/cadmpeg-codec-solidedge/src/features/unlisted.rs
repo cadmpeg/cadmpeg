@@ -8,17 +8,15 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{dummy_fast_carrier, OWNER_CLASS};
-use crate::feature_list::carrier_candidates;
-use crate::feature_list::{function_name, function_span, Kind, Listed, GROUP_CLASS, PART_CLASS};
+use crate::feature_list::{
+    carrier_candidates, function_name, function_span, Kind, Listed, GROUP_CLASS, PART_CLASS,
+};
 use crate::layout::{
     feature_predecessor, part_owner_body_entry, procedure_owner, section_view_owner,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::{mirror_copy_entries, smart_pattern_operands, smart_pattern_result_parts};
 use crate::psm::{Cluster, Object, TypeTable};
-
-/// The entries that one byte of the block before the entry table covers (§4.1).
-const ENTRIES_PER_BLOCK_BYTE: usize = 8;
 
 /// The object that the predecessor slot of `part` names (§4.2).
 pub(super) fn predecessor(part: &Object<'_>) -> Option<u32> {
@@ -101,58 +99,55 @@ fn smart_pattern_candidates(
     })
 }
 
-/// The entries of a part owner whose header ends at `block`, where the block
-/// before the entry table starts (§4.1).
-fn entries(bytes: &[u8], count_at: usize, block: usize) -> Option<std::slice::ChunksExact<'_, u8>> {
-    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let start = block.checked_add(count.div_ceil(ENTRIES_PER_BLOCK_BYTE))?;
-    let (rows, _) = crate::counted_rows(bytes, count_at, start, part_owner_body_entry::LEN)?;
-    Some(rows.chunks_exact(part_owner_body_entry::LEN))
-}
-
-/// The parts that a section view owner holds (§4.1). `None` where `owner` is
-/// another owner object or its entries do not fit.
-fn section_views(owner: &Object<'_>) -> Option<Vec<u32>> {
-    let name_end = section_view_owner::NAME.checked_add(section_view_owner::NAME_VALUE.len())?;
-    if View::u32_le_at(owner.bytes, section_view_owner::NAME_LENGTH)
-        != Some(section_view_owner::NAME_LENGTH_VALUE)
-        || owner.bytes.get(section_view_owner::NAME..name_end)
-            != Some(&section_view_owner::NAME_VALUE[..])
+/// The objects that `owner` lists in the entry table that starts at `count_at`
+/// and `block` (§4.1), when its counted name is `name`. An entry that does not
+/// name `owner` and repeat its object leaves the table unread.
+fn held(
+    owner: &Object<'_>,
+    (length_at, length): (usize, u32),
+    (name_at, name): (usize, &[u8]),
+    (count_at, block): (usize, usize),
+) -> Option<Vec<u32>> {
+    let bytes = owner.bytes;
+    if View::u32_le_at(bytes, length_at) != Some(length) || !bytes.get(name_at..)?.starts_with(name)
     {
         return None;
     }
-    entries(
-        owner.bytes,
-        section_view_owner::ENTRY_COUNT,
-        section_view_owner::LEN,
-    )?
-    .map(|entry| View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT))
-    .collect()
+    let (rows, _) = crate::body_records::owner_entries(bytes, count_at, block)?;
+    rows.chunks_exact(part_owner_body_entry::LEN)
+        .map(|entry| {
+            let feature = View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT)?;
+            let parent = View::u32_le_at(entry, part_owner_body_entry::OWNER_OBJECT)?;
+            let repeat = View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT_REPEAT)?;
+            (parent == owner.id && repeat == feature).then_some(feature)
+        })
+        .collect()
+}
+
+/// The parts that a section view owner holds (§4.1). `None` where `owner` is
+/// another owner object or its entries do not read.
+fn section_views(owner: &Object<'_>) -> Option<Vec<u32>> {
+    use section_view_owner as view;
+    held(
+        owner,
+        (view::NAME_LENGTH, view::NAME_LENGTH_VALUE),
+        (view::NAME, &view::NAME_VALUE),
+        (view::ENTRY_COUNT, view::LEN),
+    )
 }
 
 /// The objects that a `PROCEDURE` part owner holds (§4.1).
 fn procedure_entries(owner: &Object<'_>) -> Option<Vec<u32>> {
-    let name_end = procedure_owner::NAME.checked_add(procedure_owner::NAME_VALUE.len())?;
-    if View::u32_le_at(owner.bytes, procedure_owner::NAME_LENGTH)
-        != Some(procedure_owner::NAME_LENGTH_VALUE)
-        || owner.bytes.get(procedure_owner::NAME..name_end)
-            != Some(&procedure_owner::NAME_VALUE[..])
-        || owner.bytes.get(procedure_owner::FORM).copied() != Some(procedure_owner::FORM_VALUE)
-    {
+    use procedure_owner as procedure;
+    if owner.bytes.get(procedure::FORM) != Some(&procedure::FORM_VALUE) {
         return None;
     }
-    entries(
-        owner.bytes,
-        procedure_owner::ENTRY_COUNT,
-        procedure_owner::LEN,
-    )?
-    .map(|entry| {
-        let feature = View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT)?;
-        let parent = View::u32_le_at(entry, part_owner_body_entry::OWNER_OBJECT)?;
-        let repeat = View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT_REPEAT)?;
-        (parent == owner.id && repeat == feature).then_some(feature)
-    })
-    .collect()
+    held(
+        owner,
+        (procedure::NAME_LENGTH, procedure::NAME_LENGTH_VALUE),
+        (procedure::NAME, &procedure::NAME_VALUE),
+        (procedure::ENTRY_COUNT, procedure::LEN),
+    )
 }
 
 fn unlisted(

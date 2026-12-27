@@ -974,7 +974,18 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which JT major versions decode to tessellations, and which reject or yield nothing?
 
-**Known.** `jt.md` §1 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. Scene-graph nodes use the pre-10 framing below major 10 and the byte-wide version at major 10 and later. Tri-strip shape-LOD elements decode at major 9 with pre-10 partition and range-LOD nodes. Shape segments at other majors, and major 10 and later scene segments, pass through decode unhandled.
+**Known.** `jt.md` §1 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. The table records current support per stage in the NX `DisplayJT` path (`cadmpeg-jt` parses both pre-10 and major-10 headers, tables of contents, and base-node framing):
+
+| Stage | Major below 9 | 9 | 10 and later |
+|---|---|---|---|
+| Header | Yes (105 bytes) | Yes (105 bytes) | Parsed by `cadmpeg-jt` (109 bytes); skipped in NX `DisplayJT` |
+| Table of contents, segments | Yes (28-byte entries) | Yes (28-byte entries) | No (32-byte entries not admitted in NX `DisplayJT`) |
+| Common node data | Yes | Yes | No in NX `DisplayJT` (`cadmpeg-jt` has byte-wide version framing) |
+| Partition and range-LOD nodes | Yes | Yes | No |
+| Group, instance, transform, material, tri-strip nodes | No | Yes | No |
+| Meshes | No | Yes | No |
+
+A document with a non-9 major version, non-little-endian byte order, or a segment using an unsupported compression algorithm emits `nx/container.display-jt-unread` once per document naming the reason.
 
 **Need.** We must record the version envelope to distinguish an unsupported JT generation from a malformed document.
 

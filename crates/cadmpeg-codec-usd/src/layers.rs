@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::text::syntax::{Layer, MetaItem, MetaValue};
 use crate::usdz::Package;
@@ -39,6 +40,7 @@ pub(crate) struct Layers<'a> {
     packages: Vec<Package<'a>>,
     pub(crate) unavailable: BTreeMap<String, String>,
     pub(crate) losses: Vec<LossNote>,
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 impl<'a> Layers<'a> {
@@ -55,6 +57,7 @@ impl<'a> Layers<'a> {
             packages: Vec::new(),
             unavailable: BTreeMap::new(),
             losses: Vec::new(),
+            given_up: Vec::new(),
         }
     }
 
@@ -110,16 +113,17 @@ impl<'a> Layers<'a> {
     pub(crate) fn stack_is_whole(&self, index: usize) -> bool {
         self.stack(index)
             .into_iter()
-            .all(|layer| self.sublayers_open(layer))
+            .all(|layer| self.is_whole(layer))
     }
 
     pub(crate) fn stacks_are_whole(&self) -> bool {
-        (0..self.all.len()).all(|layer| self.sublayers_open(layer))
+        (0..self.all.len()).all(|layer| self.is_whole(layer))
     }
 
-    fn sublayers_open(&self, layer: usize) -> bool {
+    fn is_whole(&self, layer: usize) -> bool {
         self.all.get(layer).is_some_and(|loaded| {
-            sublayer_assets(&loaded.layer).all(|asset| loaded.assets.contains_key(asset))
+            !loaded.layer.cut
+                && sublayer_assets(&loaded.layer).all(|asset| loaded.assets.contains_key(asset))
         })
     }
 
@@ -297,7 +301,13 @@ pub(crate) fn load<'a>(
                     continue;
                 }
             };
-            let layer = match crate::usdz::source::parse(ctx, &mut source) {
+            let stream = match (&named.path, &named.member) {
+                (Some(path), Some((_, name))) => format!("{path}[{name}]"),
+                (Some(path), None) => path.clone(),
+                (None, Some((_, name))) => name.clone(),
+                (None, None) => asset.clone(),
+            };
+            let layer = match crate::usdz::source::parse(ctx, &mut source, Some(stream)) {
                 Ok(layer) => layer,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
@@ -315,6 +325,7 @@ pub(crate) fn load<'a>(
                 None => named.member,
             };
             layers.losses.extend(source.losses);
+            layers.given_up.extend(source.given_up);
             let index = layers.all.len();
             by_id.insert(named.id.clone(), index);
             resolved.insert(asset, index);
