@@ -633,7 +633,7 @@ mod tests {
             offset(&source, 1.0, [[one_ulp_below, 40.0], [0.0, 1.0]]).expect("sliver is snapped");
         let expected = offset_point(&source, 1.0, 39.5, 0.5).expect("offset midpoint");
         let actual =
-            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5)
+            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5, None)
                 .expect("evaluated fitted surface")
                 .point
                 .get();
