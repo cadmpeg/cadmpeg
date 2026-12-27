@@ -17,7 +17,10 @@ use crate::cached_values::Frame;
 use crate::cached_values::Rates;
 use std::sync::Arc;
 
-use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
+use cadmpeg_ir::eval::canal::{
+    canal_parameters, curve_follow, distance_hessian, plane_row, section_rates, section_turn,
+    surface_follow, Rows, SectionRates,
+};
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::Curve;
@@ -230,77 +233,6 @@ fn no_value(message: &str) -> MeasureFailure {
 
 fn bits<const N: usize>(values: [f64; N]) -> [u64; N] {
     values.map(f64::to_bits)
-}
-
-/// Inline `Σ factor·a·bᵀ` for a single surface foot Jacobian without slice
-/// overhead, keeping left-to-right IEEE-754 summation order.
-#[inline]
-fn surface_follow_rows(su: Vector3, sv: Vector3, c0: f64, c1: f64, c2: f64) -> Rows {
-    let row = |su_r: f64, sv_r: f64| {
-        let s0 = c0 * su_r;
-        let s1 = c1 * su_r;
-        let s2 = c1 * sv_r;
-        let s3 = c2 * sv_r;
-        let x = (((0.0 + su.x * s0) + sv.x * s1) + su.x * s2) + sv.x * s3;
-        let y = (((0.0 + su.y * s0) + sv.y * s1) + su.y * s2) + sv.y * s3;
-        let z = (((0.0 + su.z * s0) + sv.z * s1) + su.z * s2) + sv.z * s3;
-        Vector3::new(x, y, z)
-    };
-    [row(su.x, sv.x), row(su.y, sv.y), row(su.z, sv.z)]
-}
-
-/// Inline distance Hessian matrix `(I - dP/dC - g·gᵀ) / d` matching
-/// `combine(&[(1.0, axis_unit(row)), (-1.0, follow[row]), (-along[row], normal)]).scale(inv_distance)`.
-#[inline]
-fn distance_hessian_rows(follow: Rows, normal: Vector3, inv_distance: f64) -> Rows {
-    let (nx, ny, nz) = (normal.x, normal.y, normal.z);
-    let [f0, f1, f2] = follow;
-    [
-        Vector3::new(
-            (1.0 + -f0.x) + nx * -nx,
-            (0.0 + -f0.y) + ny * -nx,
-            (0.0 + -f0.z) + nz * -nx,
-        )
-        .scale(inv_distance),
-        Vector3::new(
-            (0.0 + -f1.x) + nx * -ny,
-            (1.0 + -f1.y) + ny * -ny,
-            (0.0 + -f1.z) + nz * -ny,
-        )
-        .scale(inv_distance),
-        Vector3::new(
-            (0.0 + -f2.x) + nx * -nz,
-            (0.0 + -f2.y) + ny * -nz,
-            (1.0 + -f2.z) + nz * -nz,
-        )
-        .scale(inv_distance),
-    ]
-}
-
-fn apply(rows: &[Vector3; 3], vector: Vector3) -> Vector3 {
-    Vector3::new(
-        rows[0].dot(vector),
-        rows[1].dot(vector),
-        rows[2].dot(vector),
-    )
-}
-
-type Rows = [Vector3; 3];
-
-fn plane_row(
-    offset: Vector3,
-    axis: Vector3,
-    scale: f64,
-    contacts: &NormalPair,
-    hessians: &[Rows; 2],
-) -> Vector3 {
-    let [g0, g1] = contacts.normals();
-    let lever = combine(&[(1.0, offset), (-offset.dot(axis), axis)]).scale(scale);
-    combine(&[
-        (1.0, axis),
-        (1.0, apply(&hessians[0], g1.cross(lever))),
-        (1.0, apply(&hessians[1], lever.cross(g0))),
-    ])
 }
 
 fn unless_skipped<T>(result: Measure<Option<T>>) -> Measure<Option<T>> {
@@ -949,36 +881,19 @@ impl<'ir> CanalChart<'ir> {
         };
         let [g0, g1] = normals;
         let contacts = NormalPair::new(normals);
-        let cross = contacts.cross();
-        let length = cross.norm();
-        if !length.is_finite() || length <= 0.0 {
-            return Ok(None);
-        }
         let axis = frame.axis;
-        let sign = if cross.dot(axis) < 0.0 { -1.0 } else { 1.0 };
-        let row = plane_row(
-            frame.centre.vector_from(cache.anchor),
-            axis,
-            sign / length,
-            &contacts,
-            &hessians,
-        );
-        let Some(centre_rate) = contacts
-            .step(
-                row,
-                [0.0, 0.0, cache.anchor_rate.dot(axis)],
-                f64::MIN_POSITIVE,
-            )
-            .map(|terms| combine(&terms))
-            .filter(Vector3::is_finite)
+        let offset = frame.centre.vector_from(cache.anchor);
+        let Some(SectionRates {
+            centre: centre_rate,
+            normals: turns,
+            cross: cross_rate,
+        }) = section_rates(&contacts, &hessians, offset, axis, cache.anchor_rate)
         else {
             return Ok(None);
         };
-        let turns = [
-            apply(&hessians[0], centre_rate),
-            apply(&hessians[1], centre_rate),
-        ];
-        let cross_rate = combine(&[(1.0, turns[0].cross(g1)), (1.0, g0.cross(turns[1]))]);
+        let cross = contacts.cross();
+        let length = cross.norm();
+        let sign = if cross.dot(axis) < 0.0 { -1.0 } else { 1.0 };
         let axis_rate =
             combine(&[(1.0, cross_rate), (-cross_rate.dot(axis), axis)]).scale(sign / length);
         // `β = atan2(y, x)` with `y = N·T`, `x = g0·g1`; `N·dT/dt = 0`.
@@ -1038,7 +953,7 @@ impl<'ir> CanalChart<'ir> {
             }
             let inv_distance = 1.0 / distance;
             let normal = away.scale(inv_distance);
-            hessians[index] = distance_hessian_rows(follow, normal, inv_distance);
+            hessians[index] = distance_hessian(follow, normal, inv_distance);
             normals[index] = normal;
         }
         Ok(Some((normals, hessians)))
@@ -1072,18 +987,8 @@ impl<'ir> CanalChart<'ir> {
                 let Some(bend) = unless_skipped(curve.second_derivative(eval, seed[0]))? else {
                     return Ok(None);
                 };
-                // The foot condition `(Q(τ) − C)·Q'(τ) = 0` differentiated.
-                let stiffness = tangent.dot(tangent) + point.vector_from(centre).dot(bend);
-                if !stiffness.is_finite() || stiffness <= 0.0 {
-                    return Ok(None);
-                }
-                let inv = 1.0 / stiffness;
-                let rows = [
-                    tangent.scale(inv * tangent.x),
-                    tangent.scale(inv * tangent.y),
-                    tangent.scale(inv * tangent.z),
-                ];
-                Ok(Some((point, rows)))
+                let rows = curve_follow(point.vector_from(centre), tangent, bend);
+                Ok(rows.map(|rows| (point, rows)))
             }
             CanalSupport::Surface(chart) => {
                 let chart = chart.as_chart();
@@ -1097,32 +1002,10 @@ impl<'ir> CanalChart<'ir> {
                         None => return Ok(None),
                     },
                 };
-                let SecondPartials {
-                    first,
-                    second: [uu, uv, vv],
-                } = second_partials;
-                // The foot conditions `(S − C)·S_u = (S − C)·S_v = 0`
-                // differentiated: `J·d(u, v) = [S_u, S_v]ᵀ·dC`.
+                let SecondPartials { first, second } = second_partials;
                 let reach = first.point.vector_from(centre);
-                let (su, sv) = (first.du, first.dv);
-                let dot_nonzero = |b: Vector3| {
-                    if b.x == 0.0 && b.y == 0.0 && b.z == 0.0 {
-                        0.0
-                    } else {
-                        reach.dot(b)
-                    }
-                };
-                let j = [
-                    su.dot(su) + dot_nonzero(uu),
-                    su.dot(sv) + dot_nonzero(uv),
-                    sv.dot(sv) + dot_nonzero(vv),
-                ];
-                let det = j[0] * j[2] - j[1] * j[1];
-                if !det.is_finite() || det <= 0.0 {
-                    return Ok(None);
-                }
-                let rows = surface_follow_rows(su, sv, j[2] / det, -j[1] / det, j[0] / det);
-                Ok(Some((first.point, rows)))
+                let rows = surface_follow(reach, [first.du, first.dv], second);
+                Ok(rows.map(|rows| (first.point, rows)))
             }
         }
     }

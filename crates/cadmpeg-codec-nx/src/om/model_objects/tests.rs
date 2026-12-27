@@ -5,6 +5,8 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::*;
 
+const OM_SECTION_PREFIX: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
+
 fn encode_om_f64(value: f64) -> Vec<u8> {
     if value == 0.0 {
         return vec![if value.is_sign_negative() { 0x80 } else { 0x00 }];
@@ -99,12 +101,28 @@ fn om_scalar_decodes_constants_four_byte_and_eight_byte_forms() {
         assert!((value - sample).abs() < 1e-12);
     }
 
-    for &sample in &[8.0, -16.5, 128.0, -0.75] {
+    // The third byte of these values is zero, and so are the bytes that repeat it.
+    for &sample in &[8.0, -16.0, 128.0, -0.75] {
         let buf = encode_om_f32_top(sample);
         let mut at = 0;
         let value = read_om_scalar(&buf, &mut at).unwrap();
         assert_eq!(at, 4);
-        assert!((value - sample).abs() < 1e-6);
+        assert_eq!(value.to_bits(), f64::to_bits(sample));
+    }
+
+    // Bytes two to six of the binary64 repeat the third byte of the atom.
+    for (bytes, expected) in [
+        ([0x4f, 0xf9, 0x99, 0x9a], 0.4),
+        ([0x4f, 0xf6, 0x66, 0x66], 0.35),
+        ([0x50, 0x13, 0x33, 0x33], 1.2),
+        ([0x4f, 0xb9, 0x99, 0x9a], 0.025),
+        ([0x50, 0x25, 0x33, 0x33], 2.65),
+        ([0xcf, 0xf9, 0x99, 0x9a], -0.4),
+    ] {
+        let mut at = 0;
+        let value = read_om_scalar(&bytes, &mut at).unwrap();
+        assert_eq!(at, 4);
+        assert_eq!(value.to_bits(), f64::to_bits(expected));
     }
 
     // Refusal cases: unknown lead byte, truncated 4-byte/8-byte, NaN/Inf.
@@ -118,6 +136,26 @@ fn om_scalar_decodes_constants_four_byte_and_eight_byte_forms() {
     ] {
         let mut at = 0;
         assert_eq!(read_om_scalar(&bad, &mut at), None);
+    }
+}
+
+/// A literal expression states its value as text and as a scalar.
+#[test]
+fn corpus_scalars_state_the_text_of_their_expressions() {
+    let part = include_bytes!("../../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt");
+    for (offset, text) in [
+        (719_602, ".4"),
+        (719_644, ".35"),
+        (721_915, "1.2"),
+        (722_604, ".025"),
+        (724_592, ".6"),
+        (724_942, "2.65"),
+    ] {
+        assert!(find(&part[offset - 28..offset], text.as_bytes()).is_some());
+        let mut at = offset;
+        let value = read_om_scalar(part, &mut at).expect("a scalar");
+        assert_eq!(at, offset + 4);
+        assert_eq!(value.to_bits(), text.parse::<f64>().unwrap().to_bits());
     }
 }
 
@@ -217,6 +255,63 @@ fn ext_link_table_parses_wide_oids_and_two_byte_timestamps() {
         })
     );
     assert_eq!(table.get(4), None);
+}
+
+#[test]
+fn ext_link_table_decodes_0x90_three_byte_word_object_id() {
+    let mut section = vec![0x99; 24];
+    section.extend_from_slice(&[0x05, 0x02, 0x90, 0x12, 0x34, 0x03, 0x04, 0x4e]);
+    section.extend_from_slice(&[0x05, 0x01, 0x05, 0x01, 0x02, 0x4e]);
+    section.extend_from_slice(&[0x00; 12]);
+    section.extend_from_slice(&OM_SECTION_TAIL_MAGIC);
+
+    let table = ExtLinkTable::parse(&section).expect("ext link table with 0x90 word oid");
+    assert_eq!(table.len(), 2);
+    assert_eq!(
+        table.get(0),
+        Some(ExtLink {
+            section_kind: 2,
+            object_id: 0x1234,
+        })
+    );
+    assert_eq!(
+        table.get(1),
+        Some(ExtLink {
+            section_kind: 1,
+            object_id: 5,
+        })
+    );
+}
+
+#[test]
+fn ext_link_table_rejects_section_kind_above_two() {
+    let mut section = vec![0x99; 24];
+    section.extend_from_slice(&[0x05, 0x03, 0x10, 0x01, 0x01, 0x4e]);
+    section.extend_from_slice(&[0x05, 0x01, 0x11, 0x01, 0x01, 0x4e]);
+    section.extend_from_slice(&[0x00; 12]);
+    section.extend_from_slice(&OM_SECTION_TAIL_MAGIC);
+
+    assert_eq!(ExtLinkTable::parse(&section), None);
+}
+
+#[test]
+fn scan_om_sections_accepts_compact_terminal_and_nonzero_header_word() {
+    let body = b"OM\x01\x01payload12345";
+    let mut nonzero = vec![0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0x00];
+    nonzero.extend_from_slice(&u32::try_from(body.len() - 4).unwrap().to_be_bytes());
+    nonzero.extend_from_slice(body);
+    let found_nonzero = scan_om_sections(&nonzero, 100);
+    assert_eq!(found_nonzero.len(), 1);
+    assert_eq!(found_nonzero[0].file_offset, 100);
+    assert_eq!(found_nonzero[0].bytes, nonzero.as_slice());
+
+    let mut compact = vec![0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
+    compact.extend_from_slice(&u32::try_from(body.len()).unwrap().to_be_bytes());
+    compact.extend_from_slice(body);
+    let found_compact = scan_om_sections(&compact, 200);
+    assert_eq!(found_compact.len(), 1);
+    assert_eq!(found_compact[0].file_offset, 200);
+    assert_eq!(found_compact[0].bytes, compact.as_slice());
 }
 
 #[test]

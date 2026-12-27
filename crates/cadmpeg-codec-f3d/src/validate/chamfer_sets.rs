@@ -119,13 +119,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                 && [set.group_record_index, set.face_group_record_index]
                     .into_iter()
                     .flatten()
-                    .all(|group| {
-                        groups.insert(group)
-                            && scope
-                                .reference_members()
-                                .values()
-                                .any(|member| *member == group)
-                    })
+                    .all(|group| groups.insert(group) && scope.names_record(group))
         }) && list
             .sets
             .iter()

@@ -437,12 +437,17 @@ members by Part 21 entity label (`#id`), `ANCHOR` name, or unique face name
 into the member's rescoped `FaceId` or `SurfaceId` (or `ProductDefinitionId`
 for part-level references). Unresolved, missing, unsafe, or ambiguous
 cross-file targets remain `PmiTarget::External` or `PmiTarget::Unresolved` and
-report `step/container.reference-unresolved` without guessing a face;
-unrecognized tolerance or size subtypes report
-`step/decode.opaque-record-preserved`, malformed or negative magnitudes report
-`step/pmi.tolerance-magnitude-unread`, unresolved datum systems report
-`step/pmi.datum-system-unresolved`, and unresolved unit references report
-`step/pmi.length-unit-unresolved`. The codec does not discover a same-stem XML
+report `step/container.reference-unresolved` without guessing a face; an
+explicit file qualifier that fails to resolve never falls back to searching
+other loaded members, and an ambiguous match in one member is never discarded
+when searching unqualified targets across members. Unrecognized tolerance or
+size subtypes report `step/decode.opaque-record-preserved`, malformed or
+negative magnitudes report `step/pmi.tolerance-magnitude-unread`, unresolved
+datum systems (including invalid explicit precedence ranks rather than falling
+back to document order) report `step/pmi.datum-system-unresolved`, and
+unresolved or non-length explicit unit references (without falling back to an
+enclosing unit or document default) report `step/pmi.length-unit-unresolved`.
+The codec does not discover a same-stem XML
 file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
 `Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
 composes separate documents outside a package must provide the explicit
@@ -1671,7 +1676,8 @@ multiplicity `degree + 1` between two poles at one place, or between two such
 rows or columns of poles, as the first pole and the multiplicity `degree`. Poles
 are at one place within 0.01 mm, and within `1e-9` in a parameter plane. Two
 such poles with weights in one ratio scale the weights of all poles after the
-join by that ratio. Weights that depart from one ratio
+join by that ratio. At an end knot the writer leaves out the poles that belong to
+no span. Weights that depart from one ratio
 by a share count as a distance of twice that share of the extent of the poles. A
 curve, a surface or a pcurve with an interior join of poles further apart, or
 with a weight that is not positive, has no STEP record: the writer leaves the

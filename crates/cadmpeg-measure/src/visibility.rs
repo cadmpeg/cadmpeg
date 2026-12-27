@@ -9,11 +9,12 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::products::{instance_bodies, owner, Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{owner, Occurrence, ProductDefinition};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::CadIr;
 
-use crate::Selection;
+use crate::instances::{owned_occurrences, path_cycles, resolve_shown_bodies};
+use crate::{fast_map_with_capacity, FastMap, Selection};
 
 pub(crate) fn body_instance(
     ir: &CadIr,
@@ -36,18 +37,16 @@ pub(crate) fn bodies<'ir>(
     selection: &Selection,
     ctx: &DecodeContext<'_>,
 ) -> Result<HashMap<&'ir str, Option<bool>>, CodecError> {
-    let definitions: HashMap<_, _> = ir
-        .model
-        .product_definitions
-        .iter()
-        .map(|definition| (&definition.id, definition))
-        .collect();
-    let occurrences: HashMap<_, _> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| (&occurrence.id, occurrence))
-        .collect();
+    let mut definitions: FastMap<&'ir str, &'ir ProductDefinition> =
+        fast_map_with_capacity(ir.model.product_definitions.len());
+    for definition in &ir.model.product_definitions {
+        definitions.insert(definition.id.as_str(), definition);
+    }
+    let mut occurrences: FastMap<&'ir str, &'ir Occurrence> =
+        fast_map_with_capacity(ir.model.occurrences.len());
+    for occurrence in &ir.model.occurrences {
+        occurrences.insert(occurrence.id.as_str(), occurrence);
+    }
     // Each entry: the definition that the path starts in, the definition
     // that the last instance of the path places, and the path.
     let mut pending: Vec<(&ProductDefinition, &ProductDefinition, Vec<&Occurrence>)> = Vec::new();
@@ -55,17 +54,17 @@ pub(crate) fn bodies<'ir>(
         let above = selection
             .occurrence_above
             .iter()
-            .map(|id| occurrences.get(id).copied())
+            .map(|id| occurrences.get(id.as_str()).copied())
             .collect::<Option<Vec<_>>>();
-        if let Some(path) = above
-            .and_then(|above| crate::occurrence::chain(ir, &above, occurrences.get(id).copied()?))
-        {
+        if let Some(path) = above.and_then(|above| {
+            crate::occurrence::chain(ir, &above, occurrences.get(id.as_str()).copied()?)
+        }) {
             let from = path
                 .first()
                 .and_then(|step| owner(&ir.model.product_definitions, &step.id));
             let definition = path
                 .last()
-                .and_then(|step| definitions.get(&step.prototype));
+                .and_then(|step| definitions.get(step.prototype.as_str()));
             if let (Some(from), Some(definition)) = (from, definition) {
                 pending.push((from, *definition, path));
             }
@@ -83,8 +82,7 @@ pub(crate) fn bodies<'ir>(
     let mut out = HashMap::new();
     while let Some((from, definition, path)) = pending.pop() {
         ctx.charge_entities(1, "measure visibility instance")?;
-        let shown = instance_bodies(from, &path, |id| definitions.get(id).copied())
-            .unwrap_or(&definition.bodies);
+        let shown = resolve_shown_bodies(from, definition, &path, &definitions);
         let steps = path
             .iter()
             .map(|step| step.id.clone())
@@ -108,18 +106,15 @@ pub(crate) fn bodies<'ir>(
                 .and_modify(|held| *held = either(*held, visible))
                 .or_insert(visible);
         }
-        for id in &definition.occurrences {
-            let Some(&occurrence) = occurrences.get(id) else {
+        for occurrence in owned_occurrences(definition, &occurrences) {
+            let Some(child) = definitions.get(occurrence.prototype.as_str()) else {
                 continue;
             };
-            let Some(child) = definitions.get(&occurrence.prototype) else {
-                continue;
-            };
-            if path.iter().any(|step| &step.id == id) {
-                continue;
-            }
             let mut next = path.clone();
             next.push(occurrence);
+            if path_cycles(&next) {
+                continue;
+            }
             pending.push((from, *child, next));
         }
     }

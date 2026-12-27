@@ -24,19 +24,16 @@ fn cube() -> Topology {
 }
 
 fn held(records: Topology) -> HeldState {
-    HeldState {
-        records,
-        names: BTreeMap::new(),
-    }
+    HeldState::new(records)
 }
 
 fn entry(value: i64) -> NameEntry {
     NameEntry {
-        name: None,
         native: Some(NativeName {
             codec: crate::codec_id!("test"),
             value: NativeNameValue::Integers(vec![value]),
         }),
+        ..NameEntry::new()
     }
 }
 
@@ -117,12 +114,10 @@ fn a_changed_procedural_construction_or_carrier_keeps_its_pair_on_the_wire() {
     });
     state.curves[1].parameter_range =
         Some(crate::topology::IncreasingParameterInterval::new([0.0, 1.0]).expect("increasing"));
-    state.surfaces[0].source_object = Some(crate::provenance::SourceObjectAssociation {
-        geometry_role: None,
-        format: crate::codec_id!("test"),
-        object_id: cadmpeg_core::text::NonBlankString::new("earlier surface").expect("nonempty"),
-        instance_path: Vec::new(),
-    });
+    state.surfaces[0].source_object = Some(crate::provenance::SourceObjectAssociation::new(
+        crate::codec_id!("test"),
+        cadmpeg_core::text::NonBlankString::new("earlier surface").expect("nonempty"),
+    ));
     let delta = StateDelta::between(&held(state.clone()), &held(base));
     assert_eq!(delta.records.curves, state.curves[..2]);
     assert_eq!(delta.records.surfaces, state.surfaces[..1]);
@@ -140,12 +135,12 @@ fn a_changed_procedural_construction_or_carrier_keeps_its_pair_on_the_wire() {
 #[test]
 fn between_sets_differing_names_and_clears_absent_ones() {
     let base = HeldState {
-        records: Topology::default(),
         names: BTreeMap::from([(face("a"), entry(1)), (face("b"), entry(2))]),
+        ..HeldState::new(Topology::default())
     };
     let state = HeldState {
-        records: Topology::default(),
         names: BTreeMap::from([(face("a"), entry(1)), (face("c"), entry(3))]),
+        ..HeldState::new(Topology::default())
     };
     assert_eq!(
         StateDelta::between(&state, &base).names,

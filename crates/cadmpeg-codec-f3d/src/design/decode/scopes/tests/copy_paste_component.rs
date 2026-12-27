@@ -6,10 +6,12 @@ use super::super::component_constructions::exact_copy_paste_component_operation;
 use crate::design::test_support::indexed_record_offsets_for_test;
 use crate::test_support::{indexed_header, push_marked_reference, translation};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
+use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -52,6 +54,13 @@ fn occurrence(record_index: u32, placement: Option<Rows>) -> DesignComponentOccu
     .unwrap()
 }
 
+fn push_placement(bytes: &mut Vec<u8>, rows: Rows) {
+    bytes.push(0);
+    for value in rows.iter().flatten() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+}
+
 /// The source and the copied record that a scope with the two stored
 /// placements names. The native validator admits each scope that is read.
 fn operands(
@@ -67,14 +76,24 @@ fn operands(
     push_marked_reference(&mut bytes, 81);
     bytes.push(0);
     push_marked_reference(&mut bytes, SCOPE);
+    indexed_header(&mut bytes, *b"258", RELATION);
     let start = bytes.len();
     indexed_header(&mut bytes, *b"256", SCOPE);
-    for (at, rows) in [(38, source), (194, copied)] {
-        bytes.resize(start + at, 0);
-        for value in rows.iter().flatten() {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.push(1);
+    bytes.extend_from_slice(&[0; 5]);
+    push_marked_reference(&mut bytes, BASE_SOURCE);
+    push_placement(&mut bytes, source);
+    push_marked_reference(&mut bytes, BASE_SOURCE);
+    bytes.extend_from_slice(&[0; 4]);
+    push_marked_reference(&mut bytes, RELATION);
+    bytes.push(1);
+    push_placement(&mut bytes, copied);
+    bytes.extend_from_slice(&lp_utf16_bytes(ZERO_GUID).unwrap());
+    bytes.extend_from_slice(&[0; 3]);
+    let reference_count_at = bytes.len();
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    push_marked_reference(&mut bytes, RELATION);
     bytes.resize(start + 529, 0);
     indexed_header(&mut bytes, *b"257", SCOPE);
     let mut scope = DesignParameterScope::try_empty(
@@ -87,7 +106,7 @@ fn operands(
         .try_edit(|draft| {
             draft.byte_offset = u64_from_index(start);
             draft.frame_length = 529;
-            draft.reference_count_offset = draft.byte_offset + 330;
+            draft.reference_count_offset = u64_from_index(reference_count_at);
             draft.reference_members = ReferenceRun::unlocated(vec![RELATION]);
             draft.layout_fixture_in_frame();
         })

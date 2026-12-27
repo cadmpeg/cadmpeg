@@ -22,9 +22,12 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::edits::dropped_edits;
 
-use super::{recover, write, Omissions};
+use super::parametric::edits::ParameterEdits;
+use super::{recover, write, Omissions, WriteOutcome};
 use crate::dialect::FcstdDialect;
 use crate::native::{DocumentFacts, EntryEncoding, EntryFacts, StoredEntry};
 use crate::persistence::Vocabulary;
@@ -73,6 +76,10 @@ impl<'a> Resolution<'a> {
         &self.schema_version
     }
 
+    fn declared(&self) -> DialectId {
+        FcstdDialect::from_schema_version(&self.schema_version).id()
+    }
+
     pub(super) const fn vocabulary(&self) -> Vocabulary {
         self.vocabulary
     }
@@ -115,7 +122,7 @@ const PATCH_DECLINED: &str =
 ///
 /// An input without a retained document is constructed. A retained document
 /// is patched, except where a record that the patch does not write is edited
-/// and the construction holds the complete document (§3.4, Paths items 3 and 4).
+/// and the construction holds the complete document (§3.4, Paths items 2 to 4).
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -146,6 +153,18 @@ pub(crate) fn plan(
         return construct(ctx, input);
     }
     let baseline = admit_unedited(ctx, &input)?;
+    let mut patched = None;
+    if baseline == Baseline::Edited(None) {
+        if let Some(resolution) = retained_baseline(ctx, token, ir, resolved.target_id())? {
+            if resolution.declared() == *resolved.target_id() {
+                let patch = patch_edits(ctx, token, input, &resolution)?;
+                if patch.holds_every_edit {
+                    return Ok(patch.body);
+                }
+                patched = Some(patch.body);
+            }
+        }
+    }
     let mut unconstructed = None;
     if matches!(baseline, Baseline::Edited(_))
         && *resolved.target_id() == FcstdDialect::Schema4.id()
@@ -166,9 +185,19 @@ pub(crate) fn plan(
             }
         }
     }
-    let (resolution, written_row) = resolve(ctx, token, input.ir, resolved)?;
-    let mut body = finish(ctx, &resolution, baseline)?;
-    body.written_row = written_row;
+    let mut body = match patched {
+        Some(body) => body,
+        None => {
+            let (resolution, written_row) = resolve(ctx, token, input.ir, resolved)?;
+            let mut body = if baseline == Baseline::Edited(None) {
+                patch_edits(ctx, token, input, &resolution)?.body
+            } else {
+                finish(ctx, &resolution, baseline)?
+            };
+            body.written_row = written_row;
+            body
+        }
+    };
     body.notes.extend(
         unconstructed
             .map(|reason| format!("schema-4 construction does not write this document: {reason}")),
@@ -189,11 +218,11 @@ fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBo
     if !super::parametric::has_history(ir) {
         return super::synthesis::plan(ctx, input);
     }
-    let reason = match super::parametric::plan(ir) {
+    let reason = match super::parametric::plan(ctx, ir) {
         Err(CodecError::NotImplemented(reason)) => reason,
         planned => return planned,
     };
-    if let Some((at, reason)) = super::parametric::refusal(ir) {
+    if let Some((at, reason)) = super::parametric::refusal(ctx, ir) {
         if let Some(body) = super::parametric::plan_over_stored(ctx, ir, at, &reason)? {
             return Ok(body);
         }
@@ -208,7 +237,7 @@ fn construct_complete(
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
     if super::parametric::has_history(input.ir) {
-        super::parametric::plan(input.ir)
+        super::parametric::plan(ctx, input.ir)
     } else {
         super::synthesis::plan_every_body(ctx, input)
     }
@@ -279,6 +308,70 @@ fn admit_unedited(
     })
 }
 
+struct Patch {
+    body: ExportBody,
+    holds_every_edit: bool,
+}
+
+/// Patches the retained document with the parameter edits of `input`, and
+/// charges `export:edit.dropped` for each other edit: naming the record where
+/// it is of the design, and the document where it is not or the retained
+/// document does not read (§3.4, Paths items 2 and 4).
+fn patch_edits(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    input: EncodeInput<'_>,
+    resolution: &Resolution<'_>,
+) -> Result<Patch, CodecError> {
+    let mut archive = Vec::new();
+    let edits = super::write_archive(
+        ctx,
+        &mut std::io::Cursor::new(&mut archive),
+        resolution.document_xml(),
+        resolution.entries(),
+        &[],
+    )
+    .and_then(|()| ParameterEdits::read(ctx, token, input.ir, &archive));
+    let edits = match edits {
+        Ok(edits) => edits,
+        Err(error) => {
+            recover(error)?;
+            return Ok(Patch {
+                body: finish(ctx, resolution, Baseline::Edited(None))?,
+                holds_every_edit: false,
+            });
+        }
+    };
+    let mut bytes = Vec::new();
+    let outcome = write(ctx, &mut bytes, resolution, Some(&edits))?;
+    let mut elsewhere = input.ir.clone();
+    elsewhere.design = edits.stored().design.clone();
+    let expected = input
+        .fidelity
+        .and_then(|fidelity| fidelity.codec_digests.get(UNCARRIED_DIGEST));
+    let mut losses = Vec::new();
+    if Some(&uncarried_digest(ctx, &elsewhere)?) != expected {
+        losses.extend(document_edit_dropped(resolution));
+    }
+    losses.extend(dropped_edits("FCStd", &edits.unwritten(&outcome.kept)?));
+    let holds_every_edit = losses.is_empty() && outcome.kept.is_empty();
+    Ok(Patch {
+        body: patched_body(bytes, outcome, losses),
+        holds_every_edit,
+    })
+}
+
+fn document_edit_dropped(resolution: &Resolution<'_>) -> Option<LossNote> {
+    edit_dropped(
+        EntityKind::DesignFeature,
+        "FCStd",
+        "patches the retained Document.xml with the carried native records and the parameter \
+         edits and holds the other records as the source stores them; the uncarried digest \
+         names no record, so the entry names the document",
+        [resolution.document().id.clone()],
+    )
+}
+
 /// Write the resolved export. The sealed encoder stamps the target identity
 /// and the fidelity resolution; this writer patches the retained document and
 /// consumes no sidecar. A [`Baseline::Unrecorded`] document charges
@@ -292,10 +385,7 @@ fn finish(
     baseline: Baseline,
 ) -> Result<ExportBody, CodecError> {
     let mut bytes = Vec::new();
-    let outcome = write(ctx, &mut bytes, resolution)?;
-    let write_path = WritePath::Patched {
-        consumption: PatchConsumption::Independent(Consumption::NotConsumed),
-    };
+    let outcome = write(ctx, &mut bytes, resolution, None)?;
     let mut losses = Vec::new();
     match baseline {
         Baseline::Unedited => {}
@@ -304,14 +394,7 @@ fn finish(
              since decode are not known; the file patches the retained Document.xml with the \
              carried native records and holds no other edit"
         ))),
-        Baseline::Edited(None) => losses.extend(edit_dropped(
-            EntityKind::DesignFeature,
-            "FCStd",
-            "patches the retained Document.xml with the carried native records and holds \
-             the other records as the source stores them; the uncarried digest names no \
-             record, so the entry names the document",
-            [resolution.document().id.clone()],
-        )),
+        Baseline::Edited(None) => losses.extend(document_edit_dropped(resolution)),
         Baseline::Edited(Some(reason)) => losses.extend(edit_dropped(
             EntityKind::DesignFeature,
             "FCStd",
@@ -324,22 +407,26 @@ fn finish(
             [resolution.document().id.clone()],
         )),
     }
+    Ok(patched_body(bytes, outcome, losses))
+}
+
+fn patched_body(bytes: Vec<u8>, outcome: WriteOutcome, mut losses: Vec<LossNote>) -> ExportBody {
     losses.extend(outcome.losses);
     let mut native = NativeDispositions::dropped("which the FCStd writer does not write");
     native.namespace("fcstd", NativeDisposition::Written);
     outcome.omitted.declare(&mut native);
-    Ok({
-        let mut body = ExportBody::new(
-            bytes,
-            outcome.census,
-            write_path,
-            ArenaCoverage::Complete,
-            native,
-        );
-        body.losses = losses;
-        body.notes = outcome.notes;
-        body
-    })
+    let mut body = ExportBody::new(
+        bytes,
+        outcome.census,
+        WritePath::Patched {
+            consumption: PatchConsumption::Independent(Consumption::NotConsumed),
+        },
+        ArenaCoverage::Complete,
+        native,
+    );
+    body.losses = losses;
+    body.notes = outcome.notes;
+    body
 }
 
 fn resolve<'a>(
@@ -350,7 +437,7 @@ fn resolve<'a>(
 ) -> Result<(Resolution<'a>, Option<WrittenRow>), CodecError> {
     let mut resolution = retained_baseline(ctx, token, ir, resolved.target_id())?
         .ok_or_else(|| resolved.unavailable(BASELINE_UNAVAILABLE))?;
-    let declared = FcstdDialect::from_schema_version(resolution.schema_version()).id();
+    let declared = resolution.declared();
     if declared == *resolved.target_id() {
         return Ok((resolution, None));
     }
