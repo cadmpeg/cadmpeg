@@ -329,13 +329,31 @@ enum PresentationOwner<'a> {
     Face(&'a cadmpeg_ir::topology::Face),
 }
 
+/// The presentation of an entity that is known by its name and colour alone.
+fn named_presentation(
+    name: Option<&str>,
+    (color, color_definition): (DirectoryColor, Option<ColorDefinition>),
+) -> Presentation {
+    let name = name.filter(|name| writable_name(name));
+    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
+    Presentation {
+        label: label.map(str::to_owned),
+        name: name.map(str::to_owned),
+        color,
+        color_definition,
+        visible: None,
+        body: None,
+        face: None,
+    }
+}
+
 fn presentation(
     token: NativeToken,
     ir: &CadIr,
     display: &DisplayIndex<'_>,
     owner: PresentationOwner<'_>,
 ) -> Presentation {
-    let (name, (color, color_definition), visible, body, face) = match owner {
+    let (name, color, visible, body, face) = match owner {
         PresentationOwner::Body(body) => (
             body.name.as_deref(),
             directory_color(token, ir, display, &body.id, body.color),
@@ -351,16 +369,11 @@ fn presentation(
             Some(face.id.clone()),
         ),
     };
-    let name = name.filter(|name| writable_name(name));
-    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
     Presentation {
-        label: label.map(str::to_owned),
-        name: name.map(str::to_owned),
-        color,
-        color_definition,
         visible,
         body,
         face,
+        ..named_presentation(name, color)
     }
 }
 
