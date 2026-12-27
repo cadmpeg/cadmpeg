@@ -20,6 +20,79 @@ pub(super) fn push_report_loss(
     losses.push(code.note(message));
 }
 
+/// Names the active curve equations that keep their source without values.
+pub(super) fn push_unevaluated_expression_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
+    let [mut prohibited, mut constructs, mut unsolved, mut controls, mut replaced] =
+        [const { Vec::new() }; 5];
+    for record in scan
+        .curves
+        .expressions
+        .iter()
+        .filter(|record| !record.backup)
+    {
+        let id = record.entity_id;
+        if !record.prohibited_constructs.is_empty() {
+            prohibited.push(id.to_string());
+        }
+        for construct in &record.prohibited_constructs {
+            constructs.push(format!("{id} ({construct})"));
+        }
+        for block in &record.solve_blocks {
+            if block
+                .unknowns
+                .iter()
+                .any(|unknown| unknown.solution.is_none())
+            {
+                let caps = block.work_caps.iter().map(|cap| format!(", {cap}"));
+                let caps = caps.collect::<String>();
+                unsolved.push(format!("{id} (byte {}{caps})", block.offset));
+            }
+        }
+        if record.unresolved_solve_control {
+            controls.push(id.to_string());
+        }
+        if record
+            .lines
+            .iter()
+            .any(|line| line.text.contains(char::REPLACEMENT_CHARACTER))
+        {
+            replaced.push(id.to_string());
+        }
+    }
+    for (code, text, names) in [
+        (
+            CreoLossCode::CurveExpressionProhibited,
+            "Curve equations with prohibited datum-curve constructs keep their source and \
+             dependencies without values or derived curves",
+            prohibited,
+        ),
+        (
+            CreoLossCode::CurveExpressionSolveUnresolved,
+            "Simultaneous-solve blocks of these curve equations keep their equations and unknowns \
+             without solved values or derived curves",
+            unsolved,
+        ),
+        (
+            CreoLossCode::CurveExpressionSolveControlUnresolved,
+            "Simultaneous-solve control of these curve equations is malformed or incomplete; its \
+             bounded source lines are not interpreted sequentially",
+            controls,
+        ),
+        (
+            CreoLossCode::CurveExpressionKindProhibited,
+            "Prohibited datum-curve constructs of these curve equations are not evaluated",
+            constructs,
+        ),
+        (
+            CreoLossCode::CurveExpressionTextNotUtf8,
+            "U+FFFD replaces the bytes that are not UTF-8 in the lines of these curve equations",
+            replaced,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
+    }
+}
+
 struct BrepRejectionDetails<'a>(&'a BrepTransferDiagnostics);
 
 impl std::fmt::Display for BrepRejectionDetails<'_> {
@@ -533,13 +606,15 @@ pub(super) fn push_brep_transfer_note(
     geometry: &cadmpeg_ir::document::Topology,
     geometry_section_count: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    for (body_id, reason) in &diagnostics.rejected_extrusion_bodies {
-        push_report_loss(
-            losses,
-            CreoLossCode::ExtrusionBodyRejected,
-            format_args!("Extrusion body {body_id} was not transferred: {reason}"),
-        );
-    }
+    let rejected = diagnostics
+        .rejected_extrusion_bodies
+        .iter()
+        .map(|(body, reason)| format!("{body} ({reason})"))
+        .collect::<Vec<_>>();
+    losses.extend(
+        CreoLossCode::ExtrusionBodyRejected
+            .notes_naming("Extrusion bodies were not transferred", &rejected),
+    );
     let rejected_face_count = diagnostics.face_rejection_diagnostics.len();
     let rejection_details = BrepRejectionDetails(diagnostics);
     let component_gate = ComponentGate(diagnostics);

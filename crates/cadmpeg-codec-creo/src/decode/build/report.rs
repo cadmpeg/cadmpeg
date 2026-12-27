@@ -17,7 +17,8 @@ use super::super::surfaces::brep::BrepTransferDiagnostics;
 use super::report_coverage::push_coverage_drop_losses;
 use super::report_losses::{
     push_brep_transfer_note, push_carrier_transfer_notes, push_legacy_value_losses,
-    push_report_loss, push_structural_layer_notes, push_unread_legacy_rows,
+    push_report_loss, push_structural_layer_notes, push_unevaluated_expression_losses,
+    push_unread_legacy_rows,
 };
 use cadmpeg_ir::codec::DecodeBody;
 
@@ -181,19 +182,10 @@ pub(in super::super) fn build_report(
 
     push_carrier_transfer_notes(&mut losses, scan, &coverage, container_only);
     push_structural_layer_notes(&mut losses, scan);
-    let mut solve_work_caps = Vec::new();
-    for bound in scan
-        .curves
-        .expressions
-        .iter()
-        .flat_map(|record| &record.solve_blocks)
-        .flat_map(|block| block.work_caps.iter().copied())
-    {
-        if !solve_work_caps.contains(&bound) {
-            solve_work_caps.push(bound);
-        }
+    push_coverage_drop_losses(&mut losses, &coverage)?;
+    if !container_only {
+        push_unevaluated_expression_losses(&mut losses, scan);
     }
-    push_coverage_drop_losses(&mut losses, &coverage, &solve_work_caps)?;
     let mut text_work_caps = std::collections::BTreeMap::<&str, usize>::new();
     for (bound, count) in scan
         .curves
@@ -213,23 +205,6 @@ pub(in super::super) fn build_report(
             ),
         );
     }
-    let replaced = scan
-        .curves
-        .expressions
-        .iter()
-        .filter(|record| {
-            record
-                .lines
-                .iter()
-                .any(|line| line.text.contains(char::REPLACEMENT_CHARACTER))
-        })
-        .map(|record| record.entity_id.to_string())
-        .collect::<Vec<_>>();
-    losses.extend(CreoLossCode::CurveExpressionTextNotUtf8.notes_naming(
-        "U+FFFD replaces the bytes that are not UTF-8 in the lines of these curve equations",
-        &replaced,
-    ));
-
     Ok({
         let mut body = DecodeBody::new(if container_only {
             cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}

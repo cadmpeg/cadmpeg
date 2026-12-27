@@ -2952,6 +2952,11 @@ parameter origins leave the native chart unresolved. This witness establishes
 the axis placement; the circle's angular parameter sign does not select the
 axial direction.
 
+A cap circle and a reference circle of the same curve can place one cylinder at
+two positions. The position that touches more adjacent planes is used. When the
+count is equal, the cap circle is used and the loss
+`geometry.cylinder-position-assumed` names the cylinder.
+
 In a support-triple body, the slots are:
 
 ```text
@@ -3791,9 +3796,10 @@ incident carriers do not provide a unique supported join, retain the complete
 face paths and require their mapped endpoint pairs to agree. Positional
 endpoint paths and analytic vertex-domain intersections agree at the stored
 positional sample precision of `1e-7` relative. In the analytic vertex solver,
-the fixed-point candidate, endpoint-ambiguity, and analytic-candidate dedupe
-gates keep the strict `1e-9` relative comparison, while the fixed-endpoint
-conflict gate uses `1e-7` relative.
+the fixed-point candidate and endpoint-ambiguity gates compare stored chart
+samples and use the `1e-5` relative tolerance of those samples (§4.2). The
+analytic-candidate dedupe gate keeps the strict `1e-9` relative comparison, and
+the fixed-endpoint conflict gate uses `1e-7` relative.
 
 ### 4.2 `fc` curve bodies
 

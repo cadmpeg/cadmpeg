@@ -724,6 +724,7 @@ pub(in super::super) fn build_ir(
         source_carriers.features(),
         geometry_generator_feature_count,
         &mut coverage,
+        &mut transfer_losses,
     );
     let definition = crate::decode::root_definition(ctx, &mut ir)?.id.clone();
     ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
