@@ -36,6 +36,7 @@ use super::planes::{
     agreed_plane, agreed_topology_bound_plane, analytic_boundary_line, analytic_curve_plane,
     placed_planes, topology_bound_plane, BoundaryLine,
 };
+use super::stored_samples::EPS_STORED_SAMPLE;
 use super::vertices::{solved_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
@@ -45,18 +46,38 @@ const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_TWIN_CONSTANT: f64 = 1.0e-9;
 
+/// Whether the boundary of a face denies its stored plane. A boundary point can come from the
+/// stored samples of a neighbor face, so it has their precision.
 pub(super) fn stored_plane_contradicts_boundary(
     stored: PlaneEquation,
     points: &[[f64; 3]],
     curve_planes: &[PlaneEquation],
     lines: &[BoundaryLine],
 ) -> bool {
-    agreed_topology_bound_plane(
-        points.iter().copied(),
-        curve_planes.iter().copied(),
-        lines.iter().copied(),
-    )
-    .is_some_and(|boundary| agreed_plane(&[stored, boundary]).is_none())
+    let Some(normal) = normalize(stored.normal) else {
+        return true;
+    };
+    let off_plane = |point: [f64; 3], tolerance: f64| {
+        let scale = point
+            .into_iter()
+            .chain(stored.origin)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        let height = dot(
+            normal,
+            std::array::from_fn(|axis| point[axis] - stored.origin[axis]),
+        );
+        height.is_nan() || height.abs() > tolerance * scale
+    };
+    points
+        .iter()
+        .any(|point| off_plane(*point, EPS_STORED_SAMPLE))
+        || curve_planes
+            .iter()
+            .any(|plane| agreed_plane(&[stored, *plane]).is_none())
+        || lines.iter().any(|line| {
+            off_plane(line.origin, EPS_AGREE) || dot(line.direction, normal).abs() > EPS_AGREE
+        })
 }
 
 pub(in crate::decode) fn transfer_topology_bound_planes(
