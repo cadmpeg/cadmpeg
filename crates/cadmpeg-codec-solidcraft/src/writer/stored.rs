@@ -11,9 +11,9 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::queries::carrier_use::reach_named_carriers;
+use cadmpeg_ir::queries::carrier_use::reach_bodies;
 use cadmpeg_ir::queries::state_view::CurrentResult;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
 
@@ -164,8 +164,6 @@ fn selected_bodies(
             return Err(refuse("stored feature repeats a body"));
         }
     }
-    let index = BodyIndex::new(topology);
-    let mut reached = ReachedIds::default();
     for id in ids {
         let body = topology
             .bodies
@@ -182,11 +180,8 @@ fn selected_bodies(
                 "stored body {id} must own exactly one region"
             )));
         }
-        index.walk(UsedRecord::Body(id), |record| {
-            reached.insert(record.as_str())
-        });
     }
-    reach_named_carriers(ctx, topology, &mut reached)?;
+    let reached = reach_bodies(ctx, &BodyIndex::new(topology), topology, ids)?;
     let mut subset = topology.subset(|id| reached.contains(id));
     let place = |body: &BodyId| order.get(body).copied();
     subset.bodies.sort_by_key(|body| place(&body.id));

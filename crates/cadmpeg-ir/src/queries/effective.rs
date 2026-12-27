@@ -28,10 +28,11 @@ use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::display::{item_record, target_record, DisplayIndex};
 use crate::document::{Design, Topology};
-use crate::ids::{BodyId, EdgeId, FaceId, Identity, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, VertexId};
 use crate::presentation::{hidden_layers, PresentationItem};
 use crate::products::{InstanceState, Occurrence, ProductDefinition};
 use crate::references::InstanceTarget;
+use crate::topology::owners::EntityOwners;
 use crate::topology::Color;
 use crate::transform::Transform;
 use crate::CadIr;
@@ -1336,43 +1337,51 @@ impl PathResolver<'_> {
     }
 }
 
-/// The body that holds `entity` in `topology`. An edge or a vertex that
-/// several bodies hold belongs to the first that names it: a shell before a
-/// face, and a free vertex before the end of an edge.
+/// The body that holds `entity` in `topology`: of an edge or a vertex that
+/// several bodies hold, the first of its [`EntityOwners`].
 fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId> {
-    if let AppearanceTarget::Body(body) = entity {
-        return Some(body.clone());
-    }
-    let owners = topology.body_owners();
-    let of_face = |id: &FaceId| {
-        let face = topology.faces.iter().find(|record| &record.id == id)?;
-        owners.of_face(face)
-    };
-    let of_edge = |id: &EdgeId| {
-        let mut shells = topology.shells.iter();
-        if let Some(shell) = shells.find(|shell| shell.wire_edges().any(|edge| edge == id)) {
-            return owners.of_shell(&shell.id);
+    let (edge, vertex) = match entity {
+        AppearanceTarget::Body(body) => return Some(body.clone()),
+        AppearanceTarget::Face(id) => {
+            let face = topology.faces.iter().rfind(|face| &face.id == id)?;
+            return topology.body_owners().of_face(face).cloned();
         }
-        let coedge = topology.coedges.iter().find(|record| &record.edge == id)?;
-        let mut loops = topology.loops.iter();
-        of_face(&loops.find(|record| record.id == coedge.owner_loop)?.face)
+        AppearanceTarget::Edge(edge) => (Some(edge), None),
+        AppearanceTarget::Vertex(vertex) => (None, Some(vertex)),
+        AppearanceTarget::Record { arena, .. } if arena.as_str() == "subds" => (None, None),
+        _ => return None,
     };
-    let mut shells = topology.shells.iter();
-    let body = match entity {
-        AppearanceTarget::Face(face) => of_face(face),
-        AppearanceTarget::Edge(edge) => of_edge(edge),
-        AppearanceTarget::Vertex(vertex) => shells
-            .find(|shell| shell.free_vertices().any(|id| id == vertex))
-            .and_then(|shell| owners.of_shell(&shell.id))
-            .or_else(|| {
-                (topology.edges.iter())
-                    .filter(|record| record.vertices().any(|end| end == vertex))
-                    .find_map(|record| of_edge(&record.id))
-            }),
-        AppearanceTarget::Record { arena, id } if arena.as_str() == "subds" => shells
-            .find(|shell| shell.subds().any(|subd| subd.as_ref() == id))
-            .and_then(|shell| owners.of_shell(&shell.id)),
-        _ => None,
+    let is_vertex = |id: &VertexId| Some(id) == vertex;
+    let edges: Vec<_> = (topology.edges.iter())
+        .filter(|record| record.vertices().any(is_vertex))
+        .collect();
+    let coedges: Vec<_> = (topology.coedges.iter())
+        .filter(|record| {
+            Some(&record.edge) == edge || edges.iter().any(|edge| edge.id == record.edge)
+        })
+        .collect();
+    let loops: Vec<_> = (topology.loops.iter())
+        .filter(|record| {
+            record.vertices().any(is_vertex)
+                || coedges.iter().any(|coedge| coedge.owner_loop == record.id)
+        })
+        .collect();
+    let faces =
+        (topology.faces.iter()).filter(|record| loops.iter().any(|ring| ring.face == record.id));
+    let (regions, shells) = (&topology.regions, &topology.shells);
+    let owners = EntityOwners::from_refs(
+        regions,
+        shells,
+        faces,
+        loops.iter().copied(),
+        coedges,
+        edges,
+    );
+    let bodies = match entity {
+        AppearanceTarget::Edge(edge) => owners.of_edge(edge.as_str()),
+        AppearanceTarget::Vertex(vertex) => owners.of_vertex(vertex.as_str()),
+        AppearanceTarget::Record { id, .. } => owners.of_subd(id.as_str()),
+        _ => return None,
     };
-    body.cloned()
+    BodyId::mint(*bodies.first()?).ok()
 }
