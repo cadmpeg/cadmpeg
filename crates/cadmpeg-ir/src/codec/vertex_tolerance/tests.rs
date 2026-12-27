@@ -566,11 +566,9 @@ fn single_edge_ir(
     ir.geometry.vertices.push(Vertex::new(v0.clone(), p0));
     ir.geometry.vertices.push(Vertex::new(v1.clone(), p1));
     ir.geometry.curves.push(Curve {
-        id: c0.clone(),
-        geometry: curve_geometry,
         parameter_range: curve_range
             .map(|r| crate::topology::IncreasingParameterInterval::new(r).unwrap()),
-        source_object: None,
+        ..Curve::new(c0.clone(), curve_geometry)
     });
     ir.geometry.edges.push(Edge {
         ends: Some(EdgeEnds { start: v0, end: v1 }),
@@ -707,12 +705,10 @@ fn nurbs_distance_handles_diagonal_cubic_rational_cubic_tiny_distance_and_many_s
     .unwrap();
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
-    let arc_curve = Curve {
-        id: CurveId::mint("test:model:curve#arc").unwrap(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(arc.clone())),
-        parameter_range: None,
-        source_object: None,
-    };
+    let arc_curve = Curve::new(
+        CurveId::mint("test:model:curve#arc").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(arc.clone())),
+    );
     for (query, expected) in [
         (Point3::new(0.0, 0.0, 0.0), 1.0),
         (Point3::new(0.3, 0.3, 0.0), 1.0 - (0.3_f64 * 2.0_f64.sqrt())),
@@ -818,12 +814,10 @@ fn parabola_distance_scales_when_discriminant_overflows() {
         1.0,
     )
     .unwrap();
-    let curve = Curve {
-        id: CurveId::mint("test:model:curve#parabola").unwrap(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola)),
-        parameter_range: None,
-        source_object: None,
-    };
+    let curve = Curve::new(
+        CurveId::mint("test:model:curve#parabola").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola)),
+    );
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
 
