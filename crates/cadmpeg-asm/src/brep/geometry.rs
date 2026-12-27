@@ -9,7 +9,7 @@ use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
 use crate::sab::{Record, Token};
-use crate::units::millimetres;
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
@@ -288,7 +288,7 @@ fn extended_use_curve_on_edge<'r>(
     }
     let Some(tolerance) = super::emit::edge_tolerance(edge)
         .filter(|value| value.is_finite() && *value >= 0.0)
-        .map(|value| value * crate::nurbs::reader::LEN_TO_MM)
+        .map(|value| value * LEN_TO_MM)
         .filter(|value| value.is_finite())
     else {
         return Ok(false);
