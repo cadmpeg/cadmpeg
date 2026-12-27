@@ -166,27 +166,15 @@ pub(crate) fn transfer(
 
 fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, CodecError> {
     let [_, former] = SUPPORT_NAMES;
-    let (list, item) = match property.type_name.as_str() {
-        "App::PropertyLinkSubList" => ("LinkSubList", "Link"),
-        "App::PropertyLinkSub" if property.name == former => ("LinkSub", "Sub"),
+    match property.type_name.as_str() {
+        "App::PropertyLinkSubList" => {}
+        "App::PropertyLinkSub" if property.name == former => {}
         _ => {
             return Err(CodecError::malformed(format_args!(
                 "attachment property {} has runtime type {}, expected App::PropertyLinkSubList",
                 property.id, property.type_name
             )))
         }
-    };
-    let is_list = property
-        .values()
-        .split_first()
-        .is_some_and(|(first, rest)| {
-            first.tag == list && rest.iter().all(|value| value.tag == item)
-        });
-    if !is_list {
-        return Err(CodecError::malformed(format_args!(
-            "attachment property {} requires one {list} value",
-            property.id
-        )));
     }
     Ok(property.links().to_vec())
 }
