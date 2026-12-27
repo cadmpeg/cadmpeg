@@ -1932,13 +1932,13 @@ fn rational_bspline_surface_primary_end(record: &ParameterRecord) -> usize {
 }
 
 fn bounded_surface_primary_end(record: &ParameterRecord) -> usize {
-    declared_count(record, 3)
+    declared_count(record, pointers::BOUNDED_COUNT)
         .and_then(|boundary_count| boundary_count.checked_add(pointers::BOUNDED_BOUNDARIES))
         .unwrap_or(record.tokens.len())
 }
 
 fn trimmed_surface_primary_end(record: &ParameterRecord) -> usize {
-    declared_count(record, 3)
+    declared_count(record, pointers::TRIMMED_INNER_COUNT)
         .and_then(|inner_count| inner_count.checked_add(pointers::TRIMMED_INNER_BOUNDARIES))
         .unwrap_or(record.tokens.len())
 }

@@ -832,18 +832,16 @@ fn written_part(
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
     let formed = unwritable_uses::omit_formless_uses(covered.as_ref(), brep);
-    let covered = covered_uses::pcurves_by_chart(formed.ir.as_ref(), |face| {
-        (&face.surface, !brep && face.sense == Sense::Reversed)
-    });
+    let dissimilar = placement::dissimilar_supports(formed.ir.as_ref());
+    let signed = signed_supports(formed.ir.as_ref());
+    let admitted =
+        |surface: &str| !brep || dissimilar.contains(surface) || signed.contains(surface);
+    let covered = covered_uses::pcurves_by_chart(formed.ir.as_ref(), admitted, !brep);
     let (covered, classification_losses) = if brep {
         (Cow::Borrowed(covered.as_ref()), Vec::new())
     } else {
         bounded_faces::classified_loops(ctx, covered.as_ref(), version)?
     };
-    let dissimilar = placement::dissimilar_supports(covered.as_ref());
-    let signed = signed_supports(covered.as_ref());
-    let admitted =
-        |surface: &str| !brep || dissimilar.contains(surface) || signed.contains(surface);
     let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
     let without_pcurve = stated
         .geometry
@@ -1131,18 +1129,7 @@ fn append_free_edge(
         version,
         ownership,
     } = request;
-    let curve_id = edge.curve().ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "IGES semantic writer does not encode carrier-less edge {}",
-            edge.id
-        ))
-    })?;
-    let curve = required(
-        &index.curves,
-        "curve",
-        curve_id,
-        format_args!("edge {}", edge.id),
-    )?;
+    let (curve_id, curve) = edge_curve(index, edge)?;
     if ownership
         .status(curve.source_object.as_ref())
         .is_physically_dependent()
@@ -1917,6 +1904,20 @@ impl UsedTopology {
         Ok(validate_brep_pcurve_uses(&orientation, &coedge.pcurves)?)
     }
 
+    /// Adds `unwritten` to `refused`, so that the check goes on. A record that
+    /// is used twice ends it: that fault can go away with the refused records,
+    /// so they are reported first.
+    fn refuse(&self, refused: &mut Vec<Unwritten>, unwritten: Unwritten) -> Result<(), Unwritten> {
+        if degrade::ends_the_write(&unwritten.error) {
+            return Err(unwritten);
+        }
+        if self.twice {
+            return Err(Unwritten::together(std::mem::take(refused)).unwrap_or(unwritten));
+        }
+        refused.push(unwritten);
+        Ok(())
+    }
+
     /// The records of `index` in use. Charges those that no written face uses,
     /// that `ignored` does not hold, and that no free point states.
     fn validated<'a>(
@@ -1935,9 +1936,13 @@ impl UsedTopology {
             &index
                 .ir
                 .geometry
-                .shells
+                .bodies
                 .iter()
-                .flat_map(cadmpeg_ir::topology::Shell::free_vertices)
+                .filter(|body| is_decoder_free_geometry_body(body))
+                .flat_map(|body| index.ir.geometry.stated_body_regions(&body.id))
+                .flat_map(cadmpeg_ir::topology::Region::stated_shells)
+                .filter_map(|shell| index.shells.get(shell.as_str()))
+                .flat_map(|shell| shell.free_vertices())
                 .map(|vertex| vertex.as_str().to_owned())
                 .chain(self.vertices.union(&ignored.vertices).cloned())
                 .collect(),
@@ -2205,20 +2210,14 @@ fn validate_brep_topology<'a>(
                         Ok(())
                     });
                     if let Err(unwritten) = checked {
-                        if used.twice || degrade::ends_the_write(&unwritten.error) {
-                            return Err(unwritten);
-                        }
-                        refused_faces.push(unwritten);
+                        used.refuse(&mut refused_faces, unwritten)?;
                     }
                 }
             }
             Ok(())
         });
         if let Err(unwritten) = checked {
-            if used.twice || degrade::ends_the_write(&unwritten.error) {
-                return Err(unwritten);
-            }
-            refused_bodies.push(unwritten);
+            used.refuse(&mut refused_bodies, unwritten)?;
         }
     }
     let refused = if refused_faces.is_empty() {
@@ -3703,11 +3702,10 @@ fn coedge_edge<'ir>(index: &TopologyIndex<'ir>, coedge: &Coedge) -> Result<&'ir 
     )
 }
 
-/// The curve of `edge` and its solved geometry in the frame of the file.
-fn edge_carrier<'a, 'ir>(
+fn edge_curve<'a, 'ir>(
     index: &TopologyIndex<'ir>,
     edge: &'a Edge,
-) -> Result<(&'a CurveId, &'ir cadmpeg_ir::geometry::Curve, CurveGeometry), CodecError> {
+) -> Result<(&'a CurveId, &'ir cadmpeg_ir::geometry::Curve), CodecError> {
     let curve_id = edge.curve().ok_or_else(|| {
         CodecError::NotImplemented(format!(
             "IGES writer does not encode carrier-less edge {}",
@@ -3720,6 +3718,15 @@ fn edge_carrier<'a, 'ir>(
         curve_id,
         format_args!("edge {}", edge.id),
     )?;
+    Ok((curve_id, curve))
+}
+
+/// The curve of `edge` and its solved geometry in the frame of the file.
+fn edge_carrier<'a, 'ir>(
+    index: &TopologyIndex<'ir>,
+    edge: &'a Edge,
+) -> Result<(&'a CurveId, &'ir cadmpeg_ir::geometry::Curve, CurveGeometry), CodecError> {
+    let (curve_id, curve) = edge_curve(index, edge)?;
     Ok((curve_id, curve, flatten_curve(solved_curve(curve)?)?))
 }
 
@@ -3756,6 +3763,10 @@ fn validate_trimmed_sheet_topology<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
     let ir = index.ir;
+    let unjoined = |unwritten: Unwritten| Unwritten {
+        unjoined: true,
+        ..unwritten
+    };
     if ir.geometry.faces.is_empty() {
         return Err(CodecError::NotImplemented(
             "IGES semantic writer requires at least one face for topology output".into(),
@@ -3968,20 +3979,12 @@ fn validate_trimmed_sheet_topology<'a>(
             Ok(())
         });
         if let Err(unwritten) = checked {
-            if degrade::ends_the_write(&unwritten.error) {
-                return Err(unwritten);
-            }
-            if !used.twice || refused_faces.is_empty() {
-                refused_faces.push(unwritten);
-            }
-            if used.twice {
-                break;
-            }
+            used.refuse(&mut refused_faces, unwritten)
+                .map_err(unjoined)?;
         }
     }
-    if let Some(mut unwritten) = Unwritten::together(refused_faces) {
-        unwritten.unjoined = true;
-        return Err(unwritten);
+    if let Some(unwritten) = Unwritten::together(refused_faces) {
+        return Err(unjoined(unwritten));
     }
     Ok(used.validated(index, ignored_carriers, version, losses))
 }
@@ -5313,12 +5316,14 @@ fn pcurve_chain_matches(
             .all(|pair| same_point(pair[0].1, pair[1].0, tolerance))
 }
 
-/// Whether two points are one point of the written file: they lie within
-/// `tolerance`, or within the rounding of coordinates of their size.
+/// Whether two points are one point of the written file: each coordinate
+/// agrees within `tolerance`, or within the rounding of coordinates of their
+/// size.
 fn same_point(left: Point3, right: Point3, tolerance: f64) -> bool {
     let scale = [left, right].map(point_coordinate_scale);
     let rounding = scale[0].max(scale[1]) * WRITER_ENDPOINT_RELATIVE_TOLERANCE;
-    left.distance(right) <= rounding.max(tolerance)
+    let agree = |left: f64, right: f64| (left - right).abs() <= rounding.max(tolerance);
+    agree(left.x, right.x) && agree(left.y, right.y) && agree(left.z, right.z)
 }
 
 fn generated_minimum_resolution(

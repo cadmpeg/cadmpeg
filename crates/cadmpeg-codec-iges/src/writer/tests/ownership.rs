@@ -392,6 +392,60 @@ fn a_free_point_beside_faces_is_written_as_a_point() {
 }
 
 #[test]
+fn a_free_vertex_of_a_shell_with_faces_is_reported() {
+    for file in [
+        crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file(),
+        crate::test_support::test_surface_fixtures::trimmed_plane_file(),
+    ] {
+        for own_shell in [true, false] {
+            let mut ir = decode(file.clone()).ir().clone();
+            ir.native = cadmpeg_ir::native::Native::default();
+            let free = decode(crate::test_support::test_curves_and_surfaces::point_file());
+            let mut point = free.ir().geometry.points[0].clone();
+            point.id = "test:model:point#free".try_into().unwrap();
+            let mut vertex = free.ir().geometry.vertices[0].clone();
+            vertex.id = "test:model:vertex#free".try_into().unwrap();
+            vertex.point = point.id.clone();
+            ir.geometry.points.push(point);
+            let faced = ir.geometry.faces[0].shell.clone();
+            let shell = ir
+                .geometry
+                .shells
+                .iter_mut()
+                .find(|shell| shell.id == faced)
+                .unwrap();
+            let mut holding = cadmpeg_ir::topology::Shell::with_members(
+                shell.id.clone(),
+                shell.region.clone(),
+                Vec::new(),
+                vec![vertex.id.clone()],
+            );
+            if own_shell {
+                *shell = holding;
+            } else {
+                holding.id = "test:model:shell#beside".try_into().unwrap();
+                ir.geometry.shells.push(holding);
+            }
+            ir.geometry.vertices.push(vertex);
+            let (report, _) = write_at(&ir, IgesVersion::V5_3);
+            let reported = |kind, name: &str| {
+                charged_kind(&report.losses, &kind)
+                    .iter()
+                    .any(|message| message.contains(name))
+            };
+            assert!(
+                reported(
+                    IgesLossCode::WriterUnownedTopologyOmitted.kind(),
+                    "vertex#free"
+                ) || reported(IgesLossCode::WriterBodyOmitted.kind(), "body"),
+                "{own_shell} {:#?}",
+                report.losses
+            );
+        }
+    }
+}
+
+#[test]
 fn duplicate_carriers_on_brep_and_trimmed_sheet_paths_have_export_losses() {
     test_ctx!(ctx);
     for (file, path) in [

@@ -13,7 +13,7 @@ use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-use cadmpeg_ir::geometry::pcurve::Pcurve;
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{
     ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction,
@@ -24,7 +24,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeRecord;
-use cadmpeg_ir::topology::{BodyKind, Face, Sense};
+use cadmpeg_ir::topology::{
+    AnchoredVertexUse, BodyKind, Face, LoopBoundary, LoopRing, PcurveUse, Sense,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::CadIr;
@@ -772,4 +774,129 @@ fn the_parameter_curves_of_a_solved_construction_stay_in_the_solved_chart() {
         assert_points_contain(&samples, &expected);
         assert_points_contain(&expected, &samples);
     }
+}
+
+#[test]
+fn faces_on_equal_planes_share_their_parameter_curves() {
+    let doubled = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ]);
+    assert!(doubled.is_some());
+    for version in [IgesVersion::V5_1, IgesVersion::V5_3] {
+        for transform in [None, doubled] {
+            let single = first_face_sheet(cube_with_pcurves(false));
+            let mut ir = shared_cubes(single, transform, transform, &TOPOLOGY_KINDS);
+            let mut plane = ir.geometry.surfaces[0].clone();
+            plane.id = "test:model:surface#second"
+                .try_into()
+                .expect("a surface id");
+            ir.geometry.faces[1].surface = plane.id.clone();
+            ir.geometry.surfaces.push(plane);
+            ir.finalize();
+            let (losses, bytes) = written(&ir, version);
+            assert!(
+                charged(&losses, "iges/writer.face-omitted").is_empty(),
+                "{losses:#?}"
+            );
+            let curves = directory(&bytes)
+                .into_iter()
+                .filter(|(entity_type, _)| *entity_type == 126)
+                .count();
+            assert_eq!(curves, 4, "{version:?} {transform:?}");
+            assert_eq!(decoded_with(&bytes, &[]).geometry.faces.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_face_that_shares_its_edges_with_a_refused_face_is_written() {
+    for version in [IgesVersion::V5_1, IgesVersion::V5_3] {
+        let single = first_face_sheet(cube_with_pcurves(false));
+        let mut ir = shared_cubes(
+            single,
+            None,
+            None,
+            &["body", "region", "shell", "face", "loop", "coedge"],
+        );
+        let mut stray = ir.geometry.pcurves[0].clone();
+        stray.id = "test:model:pcurve#stray".try_into().expect("a pcurve id");
+        stray.geometry = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(40.0, 40.0), Point2::new(1.0, 0.0))
+                .expect("a unit direction"),
+        );
+        stray.metadata = PcurveMetadata::general(None, FiniteVector::new([0.0, 1.0]), None);
+        let vertex = ir.geometry.vertices[0].id.clone();
+        let refused = ir.geometry.faces[0].id.clone();
+        let loop_ = ir
+            .geometry
+            .loops
+            .iter_mut()
+            .find(|loop_| loop_.face == refused)
+            .expect("a loop");
+        let coedges = loop_.coedges().to_vec();
+        let pole = AnchoredVertexUse {
+            vertex,
+            after: coedges[0].clone(),
+            pcurves: vec![PcurveUse {
+                pcurve: stray.id.clone(),
+                isoparametric: None,
+                parameter_range: None,
+            }],
+        };
+        loop_.boundary =
+            LoopBoundary::Ring(LoopRing::new(coedges, vec![pole]).expect("a ring of coedges"));
+        ir.geometry.pcurves.push(stray);
+        ir.finalize();
+        let (losses, bytes) = written(&ir, version);
+        // The trimmed surfaces of 5.1 state no vertex use, so both are written.
+        let (omitted, faces) = if version == IgesVersion::V5_3 {
+            (1, 1)
+        } else {
+            (0, 2)
+        };
+        let charges = charged(&losses, "iges/writer.face-omitted");
+        assert_eq!(charges.len(), omitted, "{version:?} {losses:#?}");
+        assert!(charges
+            .iter()
+            .all(|charge| charge.contains(refused.as_str())));
+        assert_eq!(decoded_with(&bytes, &[]).geometry.faces.len(), faces);
+    }
+}
+
+#[test]
+fn each_coordinate_of_an_edge_end_lies_within_the_tolerance_of_the_edge() {
+    let written_at = |offset: [f64; 3]| {
+        let mut ir = decoded(PARABOLA);
+        let edge = &mut ir.geometry.edges[0];
+        edge.tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.01);
+        let start = edge.start().expect("a start vertex").clone();
+        let vertices = &ir.geometry.vertices;
+        let point = &vertices
+            .iter()
+            .find(|vertex| vertex.id == start)
+            .expect("the start vertex")
+            .point;
+        let point = ir
+            .geometry
+            .points
+            .iter_mut()
+            .find(|record| record.id == *point)
+            .expect("the start point");
+        let at = point.position().get();
+        point.set_position(
+            FinitePoint3::new(Point3::new(
+                at.x + offset[0],
+                at.y + offset[1],
+                at.z + offset[2],
+            ))
+            .expect("a finite point"),
+        );
+        let (losses, _) = written(&ir, IgesVersion::V5_3);
+        charged(&losses, "iges/writer.free-geometry-omitted").is_empty()
+    };
+    assert!(written_at([0.0, 0.0, 0.0]));
+    assert!(written_at([0.009, 0.009, 0.0]));
+    assert!(!written_at([0.02, 0.0, 0.0]));
 }

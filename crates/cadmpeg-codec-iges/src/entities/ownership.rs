@@ -4,7 +4,11 @@
 use crate::{
     directory::{DirectoryEntry, SeqIndex},
     parameter::{
-        pointers::{CurveUses, ANALYTIC_LOCATION, CURVE_ON_SURFACE_PCURVE},
+        pointers::{
+            CurveUses, ANALYTIC_LOCATION, BOUNDARY_SUPPORT, BOUNDED_SUPPORT,
+            CURVE_ON_SURFACE_CURVE, CURVE_ON_SURFACE_PCURVE, CURVE_ON_SURFACE_SUPPORT,
+            TRIMMED_SUPPORT,
+        },
         ParameterRecord,
     },
 };
@@ -78,13 +82,14 @@ fn visit_support_fields(
     let fixed: &[usize] = match (owner.entity_type, owner.form) {
         (108, -1..=1) => &[5],
         (118, 0 | 1) | (120, 0) => &[1, 2],
-        (122 | 162 | 164 | 144, 0) | (162 | 510, 1) => &[1],
+        (122 | 162 | 164, 0) | (162 | 510, 1) => &[1],
+        (144, 0) => &[TRIMMED_SUPPORT],
         (130, 0) if record.integer(2) == Some(3) => &[1, 3],
         (130, 0) => &[1],
         (140, 0) => &[5],
-        (141, 0) => &[3],
-        (142, 0) => &[2, 4],
-        (143, 0) => &[2],
+        (141, 0) => &[BOUNDARY_SUPPORT],
+        (142, 0) => &[CURVE_ON_SURFACE_SUPPORT, CURVE_ON_SURFACE_CURVE],
+        (143, 0) => &[BOUNDED_SUPPORT],
         (190 | 192 | 194 | 196 | 198, 0 | 1) => &[ANALYTIC_LOCATION],
         _ => &[],
     };

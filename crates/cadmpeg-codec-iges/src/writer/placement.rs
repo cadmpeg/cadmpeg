@@ -4,14 +4,15 @@
 //! the writer places every other transformed body into its points, curves,
 //! parameter curves and surfaces (CADIR §3.4).
 
-use super::degrade::{face_users, naming, Unwritten};
-use super::records::use_allowance;
+use super::degrade::{face_users, named, naming, Unwritten};
+use super::records::required;
 use super::{
-    curve_reference_span, edge_span, flatten_curve, is_decoder_free_geometry_body,
-    reduced_constructions, rigid_placement, solved_curve, spline_pcurve, PcurveOrientationContext,
-    TopologyIndex, UseDirection,
+    coedge_edge, coedge_orientation, curve_reference_span, edge_carrier, edge_span, flatten_curve,
+    is_decoder_free_geometry_body, reduced_constructions, rigid_placement, solved_curve,
+    spline_pcurve, TopologyIndex, NAMED_CARRIERS,
 };
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
@@ -21,7 +22,7 @@ use cadmpeg_ir::geometry::placement::image::{
 };
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -30,7 +31,7 @@ use cadmpeg_ir::topology::body_placement::{
 };
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, IncreasingParameterInterval, LoopBoundary, ParameterInterval, PcurveUse, Sense,
+    Body, BodyKind, IncreasingParameterInterval, ParameterInterval, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
@@ -38,7 +39,7 @@ use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn placed_transform(body: &Body) -> Option<Transform> {
+pub(super) fn placed_transform(body: &Body) -> Option<Transform> {
     let transform = body
         .transform
         .filter(|transform| *transform != Transform::identity())?;
@@ -99,32 +100,19 @@ pub(super) fn placed_bodies<'ir>(
     ir: &'ir CadIr,
 ) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), Unwritten> {
     let separated = separated_bodies(ctx, ir)?;
-    if separated
-        .geometry
-        .bodies
-        .iter()
-        .all(|body| placed_transform(body).is_none())
-    {
+    let ir = separated.as_ref();
+    let moved = placed_records(&ir.geometry, placed_transform)
+        .into_iter()
+        .map(|(id, (transform, body))| (id.to_owned(), (transform, body.as_str().to_owned())))
+        .collect::<BTreeMap<_, _>>();
+    if moved.is_empty() {
         return Ok((separated, Vec::new()));
     }
-    let source = match &separated {
-        Cow::Borrowed(ir) => Cow::Borrowed(*ir),
-        Cow::Owned(separated) => {
-            let mut source = CadIr::empty();
-            source.tolerances = separated.tolerances;
-            source.geometry = separated.geometry.clone();
-            Cow::Owned(source)
-        }
-    };
-    let ir = source.as_ref();
-    let moved = placed_records(&ir.geometry, placed_transform);
-    let mut placed = separated.into_owned();
     let moved_by = |id: &str| {
         moved
             .get(id)
-            .map(|&(transform, body)| (transform, body.as_str()))
+            .map(|(transform, body)| (*transform, body.as_str()))
     };
-    let index = TopologyIndex::new(ir);
     if let Some(body) = ir.geometry.bodies.iter().map(|body| &body.id).find(|body| {
         moved_by(body.as_str()).is_some_and(|(transform, _)| Linear::of(transform).singular())
     }) {
@@ -146,21 +134,35 @@ pub(super) fn placed_bodies<'ir>(
             },
         )
     };
-    let mut losses = Vec::new();
+    let index = TopologyIndex::new(ir);
     let mut reduced = [BTreeSet::new(), BTreeSet::new()];
+    let mut reduced_bodies = BTreeSet::new();
 
-    let composite = |geometry: &CurveGeometry| {
-        matches!(
-            geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
-        )
+    let placed_range = |curve: &Curve, map: &ParameterMap, body: &str| {
+        curve
+            .parameter_range
+            .map(|range| {
+                IncreasingParameterInterval::new(map.interval(range.endpoints())).ok_or_else(|| {
+                    failure(
+                        curve.id.as_str(),
+                        body,
+                        format!("curve {} has no placed range", curve.id),
+                    )
+                })
+            })
+            .transpose()
     };
-    let mut curve_maps = BTreeMap::<String, (ParameterMap, &str)>::new();
-    for curve in &mut placed.geometry.curves {
+    let mut curves = Vec::new();
+    let mut curve_maps = BTreeMap::<&str, (ParameterMap, &str)>::new();
+    let mut pending = Vec::new();
+    for (position, curve) in ir.geometry.curves.iter().enumerate() {
         let Some((transform, body)) = moved_by(curve.id.as_str()) else {
             continue;
         };
-        if composite(&curve.geometry) {
+        if let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
+            &curve.geometry
+        {
+            pending.push((position, curve, segments, body));
             continue;
         }
         let (geometry, map, construction) =
@@ -171,48 +173,24 @@ pub(super) fn placed_bodies<'ir>(
                     format!("curve {} {reason}", curve.id),
                 )
             })?;
-        if let Some(range) = curve.parameter_range {
-            curve.parameter_range = Some(
-                IncreasingParameterInterval::new(map.interval(range.endpoints())).ok_or_else(
-                    || {
-                        failure(
-                            curve.id.as_str(),
-                            body,
-                            format!("curve {} has no placed range", curve.id),
-                        )
-                    },
-                )?,
-            );
-        }
-        curve.geometry = geometry;
+        let range = placed_range(curve, &map, body)?;
+        curves.push((position, Some(geometry), range));
         if let Some(construction) = construction {
             reduced[1].insert(construction);
+            reduced_bodies.insert(body);
         }
-        curve_maps.insert(curve.id.as_str().to_owned(), (map, body));
+        curve_maps.insert(curve.id.as_str(), (map, body));
     }
-    let mut pending = placed
-        .geometry
-        .curves
-        .iter()
-        .enumerate()
-        .filter(|(_, curve)| composite(&curve.geometry) && moved.contains_key(curve.id.as_str()))
-        .map(|(position, _)| position)
-        .collect::<Vec<_>>();
-    while let Some(&first) = pending.first() {
+    while let Some(&(_, first, _, body)) = pending.first() {
+        let before = pending.len();
         let mut waiting = Vec::new();
-        for &position in &pending {
-            let curve = &placed.geometry.curves[position];
-            let body = moved[curve.id.as_str()].1.as_str();
-            let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
-                &curve.geometry
-            else {
-                continue;
-            };
+        for composite in pending {
+            let (position, curve, segments, body) = composite;
             if segments
                 .iter()
                 .any(|segment| !curve_maps.contains_key(segment.curve.as_str()))
             {
-                waiting.push(position);
+                waiting.push(composite);
                 continue;
             }
             let map = composite_map(ctx, &index, segments, &curve_maps).map_err(|reason| {
@@ -222,43 +200,27 @@ pub(super) fn placed_bodies<'ir>(
                     format!("composite curve {} {reason}", curve.id),
                 )
             })?;
-            let range = curve
-                .parameter_range
-                .map(|range| {
-                    IncreasingParameterInterval::new(map.interval(range.endpoints())).ok_or_else(
-                        || {
-                            failure(
-                                curve.id.as_str(),
-                                body,
-                                format!("curve {} has no placed range", curve.id),
-                            )
-                        },
-                    )
-                })
-                .transpose()?;
-            let id = curve.id.as_str().to_owned();
-            placed.geometry.curves[position].parameter_range = range;
-            curve_maps.insert(id, (map, body));
+            curves.push((position, None, placed_range(curve, &map, body)?));
+            curve_maps.insert(curve.id.as_str(), (map, body));
         }
-        if waiting.len() == pending.len() {
-            let curve = &placed.geometry.curves[first];
-            let body = moved[curve.id.as_str()].1.as_str();
+        if waiting.len() == before {
             return Err(failure(
-                curve.id.as_str(),
+                first.id.as_str(),
                 body,
                 format!(
                     "composite curve {} has a child that the writer does not place",
-                    curve.id
+                    first.id
                 ),
             ));
         }
         pending = waiting;
     }
-    for point in &mut placed.geometry.points {
+    let mut points = Vec::new();
+    for (position, point) in ir.geometry.points.iter().enumerate() {
         let Some((transform, body)) = moved_by(point.id.as_str()) else {
             continue;
         };
-        let position = transform
+        let image = transform
             .apply_point(point.position().get())
             .ok_or_else(|| {
                 failure(
@@ -267,9 +229,10 @@ pub(super) fn placed_bodies<'ir>(
                     format!("point {} leaves the finite range", point.id),
                 )
             })?;
-        point.set_position(position);
+        points.push((position, image));
     }
-    for edge in &mut placed.geometry.edges {
+    let mut edges = Vec::new();
+    for (position, edge) in ir.geometry.edges.iter().enumerate() {
         let (Some(curve), Some(range)) = (edge.curve(), edge.param_range()) else {
             continue;
         };
@@ -283,9 +246,10 @@ pub(super) fn placed_bodies<'ir>(
                 format!("edge {} has no placed range", edge.id),
             )
         })?;
-        edge.set_param_range(Some(range));
+        edges.push((position, range));
     }
-    for coedge in &mut placed.geometry.coedges {
+    let mut use_curves = Vec::new();
+    for (position, coedge) in ir.geometry.coedges.iter().enumerate() {
         let Some(use_curve) = &coedge.use_curve else {
             continue;
         };
@@ -300,22 +264,12 @@ pub(super) fn placed_bodies<'ir>(
                     format!("coedge {} has no placed range", coedge.id),
                 )
             })?;
-        if let Some(use_curve) = &mut coedge.use_curve {
-            use_curve.parameter_range = range;
-        }
+        use_curves.push((position, range));
     }
 
-    losses.extend(value_unwritable(
-        "IGES",
-        "drops the tolerance of these records, which the body transform scales out of the finite \
-         range",
-        stretch_tolerances(&mut placed.geometry, |id| {
-            moved_by(id).map(|(transform, _)| transform)
-        }),
-    ));
-
+    let mut surfaces = Vec::new();
     let mut surface_maps = BTreeMap::new();
-    for surface in &mut placed.geometry.surfaces {
+    for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
         let Some((transform, body)) = moved_by(surface.id.as_str()) else {
             continue;
         };
@@ -327,74 +281,37 @@ pub(super) fn placed_bodies<'ir>(
                     format!("surface {} {reason}", surface.id),
                 )
             })?;
-        surface.geometry = geometry;
+        surfaces.push((position, geometry));
         if let Some(construction) = construction {
             reduced[0].insert(construction);
+            reduced_bodies.insert(body);
         }
-        surface_maps.insert(surface.id.as_str().to_owned(), (map, transform, body));
+        surface_maps.insert(surface.id.as_str(), (map, transform, body));
     }
-    let constructions = placed
-        .geometry
-        .curves
-        .iter()
-        .filter_map(|curve| match &curve.geometry {
-            CurveGeometry::Procedural { construction, .. } => Some(construction.as_str()),
-            CurveGeometry::Solved(_) => None,
-        })
-        .chain(
-            placed
-                .geometry
-                .surfaces
-                .iter()
-                .filter_map(|surface| match &surface.geometry {
-                    SurfaceGeometry::Procedural { construction, .. } => Some(construction.as_str()),
-                    SurfaceGeometry::Solved(_) => None,
-                }),
-        )
-        .map(str::to_owned)
-        .collect::<BTreeSet<_>>();
-    let [surfaces, curves] = &mut reduced;
-    losses.extend(reduced_constructions(
-        [
-            ("procedural surface", &*surfaces),
-            ("procedural curve", &*curves),
-        ],
-        "stated by the solved forms that the transforms of their bodies place",
-    ));
-    surfaces.retain(|construction| !constructions.contains(construction));
-    curves.retain(|construction| !constructions.contains(construction));
-    placed
-        .geometry
-        .procedural_curves
-        .retain(|procedural| !curves.contains(procedural.id.as_str()));
-    placed
-        .geometry
-        .procedural_surfaces
-        .retain(|procedural| !surfaces.contains(procedural.id.as_str()));
 
+    let mut turned_faces = Vec::new();
     let mut reflected_loops = BTreeMap::new();
-    let mut pcurve_maps = BTreeMap::<String, (UvMap, &str)>::new();
-    for face in &mut placed.geometry.faces {
+    let mut pcurve_maps = BTreeMap::<&str, (UvMap, &str)>::new();
+    for (position, face) in ir.geometry.faces.iter().enumerate() {
         if !moved.contains_key(face.id.as_str()) {
             continue;
         }
         let Some(&(map, transform, body)) = surface_maps.get(face.surface.as_str()) else {
             continue;
         };
-        let reflected = Linear::of(transform).reflects();
-        if reflected != (map.determinant() < 0.0) {
-            face.sense = face.sense.reversed();
+        if turns_sense(transform, map) {
+            turned_faces.push(position);
         }
         for loop_ in face
             .loops
             .stated()
             .filter_map(|id| index.loops.get(id.as_str()).copied())
         {
-            if reflected {
+            if Linear::of(transform).reflects() {
                 reflected_loops.insert(loop_.id.as_str(), body);
             }
-            for pcurve in loop_pcurves(&index, loop_) {
-                if let Some((other, _)) = pcurve_maps.insert(pcurve.to_owned(), (map, body)) {
+            for pcurve in index.loop_pcurves(loop_).map(|pcurve| pcurve.id.as_str()) {
+                if let Some((other, _)) = pcurve_maps.insert(pcurve, (map, body)) {
                     if other != map {
                         return Err(failure(
                             pcurve,
@@ -407,14 +324,6 @@ pub(super) fn placed_bodies<'ir>(
         }
     }
     let against = against_edge_chains(ctx, &index, &reflected_loops)?;
-    let unparametric = |use_: &mut PcurveUse| {
-        if pcurve_maps
-            .get(use_.pcurve.as_str())
-            .is_some_and(|(map, _)| !map.is_diagonal())
-        {
-            use_.isoparametric = None;
-        }
-    };
     let unstated = |use_: &PcurveUse| {
         let range = index
             .pcurves
@@ -426,79 +335,172 @@ pub(super) fn placed_bodies<'ir>(
             .map(Some)
             .map_err(|error| error.to_string())
     };
-    for loop_ in &mut placed.geometry.loops {
-        loop_.boundary.vertex_pcurves_mut().for_each(unparametric);
+    let mut boundaries = Vec::new();
+    for (position, loop_) in ir.geometry.loops.iter().enumerate() {
         if let Some(&body) = reflected_loops.get(loop_.id.as_str()) {
-            loop_.boundary.reverse(unstated).map_err(|reason| {
+            let mut boundary = loop_.boundary.clone();
+            boundary.reverse(unstated).map_err(|reason| {
                 let id = loop_.id.as_str();
                 failure(id, body, format!("reflected loop {id} {reason}"))
             })?;
+            boundaries.push((position, boundary));
         }
     }
-    for coedge in &mut placed.geometry.coedges {
-        coedge.pcurves.iter_mut().for_each(unparametric);
+    let mut turned_coedges = Vec::new();
+    for (position, coedge) in ir.geometry.coedges.iter().enumerate() {
         let Some(&body) = reflected_loops.get(coedge.owner_loop.as_str()) else {
             continue;
         };
-        coedge.sense = coedge.sense.reversed();
+        let mut uses = coedge.pcurves.clone();
         if against.contains(coedge.id.as_str()) {
-            reverse_uses(&mut coedge.pcurves, unstated).map_err(|reason| {
+            reverse_uses(&mut uses, unstated).map_err(|reason| {
                 let id = coedge.id.as_str();
                 failure(id, body, format!("reflected coedge {id} {reason}"))
             })?;
         }
+        turned_coedges.push((position, uses));
     }
-    for pcurve in &mut placed.geometry.pcurves {
+    let mut pcurves = Vec::new();
+    for (position, pcurve) in ir.geometry.pcurves.iter().enumerate() {
         let Some(&(map, body)) = pcurve_maps.get(pcurve.id.as_str()) else {
             continue;
         };
         if map == UvMap::IDENTITY {
             continue;
         }
-        *pcurve = mapped_pcurve(pcurve, map).map_err(|reason| {
+        let image = mapped_pcurve(pcurve, map).map_err(|reason| {
             failure(
                 pcurve.id.as_str(),
                 body,
                 format!("pcurve {} {reason}", pcurve.id),
             )
         })?;
+        pcurves.push((position, image));
     }
-    for body in &mut placed.geometry.bodies {
+    let slanted = pcurve_maps
+        .into_iter()
+        .filter(|(_, (map, _))| !map.is_diagonal())
+        .map(|(pcurve, _)| pcurve.to_owned())
+        .collect::<BTreeSet<_>>();
+
+    let mut placed = separated.into_owned();
+    let geometry = &mut placed.geometry;
+    for (position, image, range) in curves {
+        let curve = &mut geometry.curves[position];
+        curve.parameter_range = range;
+        if let Some(image) = image {
+            curve.geometry = image;
+        }
+    }
+    for (position, image) in points {
+        geometry.points[position].set_position(image);
+    }
+    for (position, range) in edges {
+        geometry.edges[position].set_param_range(Some(range));
+    }
+    for (position, range) in use_curves {
+        if let Some(use_curve) = &mut geometry.coedges[position].use_curve {
+            use_curve.parameter_range = range;
+        }
+    }
+    for (position, image) in surfaces {
+        geometry.surfaces[position].geometry = image;
+    }
+    for position in turned_faces {
+        let face = &mut geometry.faces[position];
+        face.sense = face.sense.reversed();
+    }
+    for (position, boundary) in boundaries {
+        geometry.loops[position].boundary = boundary;
+    }
+    for (position, uses) in turned_coedges {
+        let coedge = &mut geometry.coedges[position];
+        coedge.sense = coedge.sense.reversed();
+        coedge.pcurves = uses;
+    }
+    for (position, image) in pcurves {
+        geometry.pcurves[position] = image;
+    }
+    let unparametric = |use_: &mut PcurveUse| {
+        if slanted.contains(use_.pcurve.as_str()) {
+            use_.isoparametric = None;
+        }
+    };
+    for loop_ in &mut geometry.loops {
+        loop_.boundary.vertex_pcurves_mut().for_each(unparametric);
+    }
+    for coedge in &mut geometry.coedges {
+        coedge.pcurves.iter_mut().for_each(unparametric);
+    }
+    for body in &mut geometry.bodies {
         if moved.contains_key(body.id.as_str()) {
             body.transform = None;
         }
     }
+
+    let mut losses = value_unwritable(
+        "IGES",
+        "drops the tolerance of these records, which the body transform scales out of the finite \
+         range",
+        stretch_tolerances(geometry, |id| moved_by(id).map(|(transform, _)| transform)),
+    )
+    .into_iter()
+    .collect::<Vec<_>>();
+    let [reduced_surfaces, reduced_curves] = &mut reduced;
+    losses.extend(reduced_constructions(
+        [
+            ("procedural surface", &*reduced_surfaces),
+            ("procedural curve", &*reduced_curves),
+        ],
+        &format!(
+            "stated by the solved forms that the transforms of these bodies place: {}",
+            NamedCount::showing(NAMED_CARRIERS).with(&reduced_bodies)
+        ),
+    ));
+    for curve in &geometry.curves {
+        if let Some(kept) = curve.geometry.procedural_construction() {
+            reduced_curves.remove(kept.as_str());
+        }
+    }
+    for surface in &geometry.surfaces {
+        if let Some(kept) = surface.geometry.procedural_construction() {
+            reduced_surfaces.remove(kept.as_str());
+        }
+    }
+    geometry
+        .procedural_curves
+        .retain(|procedural| !reduced_curves.contains(procedural.id.as_str()));
+    geometry
+        .procedural_surfaces
+        .retain(|procedural| !reduced_surfaces.contains(procedural.id.as_str()));
     Ok((Cow::Owned(placed), losses))
 }
 
-fn loop_pcurves<'ir>(
-    index: &TopologyIndex<'ir>,
-    loop_: &'ir cadmpeg_ir::topology::Loop,
-) -> Vec<&'ir str> {
-    match &loop_.boundary {
-        LoopBoundary::Vertex { pcurves, .. } => {
-            pcurves.iter().map(|use_| use_.pcurve.as_str()).collect()
-        }
-        LoopBoundary::Ring(ring) => ring
-            .coedges()
-            .iter()
-            .filter_map(|id| index.coedges.get(id.as_str()).copied())
-            .flat_map(|coedge| coedge.pcurves.iter())
-            .chain(
-                ring.vertex_uses()
-                    .iter()
-                    .flat_map(|use_| use_.pcurves.iter()),
-            )
-            .map(|use_| use_.pcurve.as_str())
-            .collect(),
-    }
+/// Whether a face under `transform`, whose support takes its parameters
+/// through `map`, is on the other side of the placed support.
+fn turns_sense(transform: Transform, map: UvMap) -> bool {
+    Linear::of(transform).reflects() != (map.determinant() < 0.0)
+}
+
+/// The support of a face as [`placed_bodies`] states it: its geometry, the map
+/// of its parameters, and whether the sense of the face turns.
+pub(super) fn placed_support(
+    surface: &Surface,
+    transform: Option<Transform>,
+) -> (Cow<'_, SurfaceGeometry>, UvMap, bool) {
+    transform
+        .and_then(|transform| {
+            let (geometry, map, _) = surface_image(&surface.geometry, transform).ok()?;
+            Some((Cow::Owned(geometry), map, turns_sense(transform, map)))
+        })
+        .unwrap_or((Cow::Borrowed(&surface.geometry), UvMap::IDENTITY, false))
 }
 
 fn against_edge_chains<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
     loops: &BTreeMap<&str, &str>,
-) -> Result<BTreeSet<String>, Unwritten> {
+) -> Result<BTreeSet<&'a str>, Unwritten> {
     let mut against = BTreeSet::new();
     if loops.is_empty() {
         return Ok(against);
@@ -508,49 +510,19 @@ fn against_edge_chains<'a>(
             && coedge.sense == Sense::Reversed
             && !coedge.pcurves.is_empty()
     }) {
-        let missing = || {
-            naming(coedge.id.as_str())(CodecError::malformed(format_args!(
-                "IGES reflected coedge {} references a missing record",
-                coedge.id
-            )))
-        };
-        let surface = index
-            .loops
-            .get(coedge.owner_loop.as_str())
-            .and_then(|loop_| index.faces.get(loop_.face.as_str()))
-            .and_then(|face| index.surfaces.get(face.surface.as_str()))
-            .copied()
-            .ok_or_else(missing)?;
-        let edge = index
-            .edges
-            .get(coedge.edge.as_str())
-            .copied()
-            .ok_or_else(missing)?;
-        let curve = edge
-            .curve()
-            .and_then(|curve| index.curves.get(curve.as_str()))
-            .copied()
-            .ok_or_else(missing)?;
-        let orientation = solved_curve(curve)
-            .and_then(flatten_curve)
-            .and_then(|geometry| edge_span(ctx, index, edge, &geometry))
-            .and_then(|span| {
-                PcurveOrientationContext {
-                    ctx,
-                    index,
-                    surface: &surface.geometry,
-                    natural_start: span.start,
-                    natural_end: span.end,
-                    direction: UseDirection::traversed(coedge.sense),
-                    tolerance: use_allowance(index, coedge, edge),
-                    owner: coedge.id.as_str(),
-                    coedge: Some(coedge),
-                }
-                .orientation(&coedge.pcurves)
-            })
-            .map_err(naming(coedge.id.as_str()))?;
+        let orientation = named(coedge.id.as_str(), || {
+            let user = || format!("coedge {}", coedge.id);
+            let loop_ = required(&index.loops, "loop", &coedge.owner_loop, user())?;
+            let face = required(&index.faces, "face", &loop_.face, user())?;
+            let surface = required(&index.surfaces, "surface", &face.surface, user())?;
+            let edge = coedge_edge(index, coedge)?;
+            let (.., geometry) = edge_carrier(index, edge)?;
+            let span = edge_span(ctx, index, edge, &geometry)?;
+            let context = coedge_orientation(ctx, index, (face, surface), (coedge, edge), &span);
+            Ok(context.orientation(&coedge.pcurves)?)
+        })?;
         if orientation == Sense::Reversed {
-            against.insert(coedge.id.as_str().to_owned());
+            against.insert(coedge.id.as_str());
         }
     }
     Ok(against)
@@ -560,7 +532,7 @@ fn composite_map(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
     segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
-    maps: &BTreeMap<String, (ParameterMap, &str)>,
+    maps: &BTreeMap<&str, (ParameterMap, &str)>,
 ) -> Result<ParameterMap, String> {
     let mut breaks = vec![[0.0, 0.0]];
     for segment in segments {

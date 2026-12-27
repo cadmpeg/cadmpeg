@@ -2,10 +2,24 @@
 //! Parameter positions of the pointers in boundary, loop, and analytic surface
 //! records.
 
+/// The Type 141 support.
+pub(crate) const BOUNDARY_SUPPORT: usize = 3;
+/// The Type 142 support.
+pub(crate) const CURVE_ON_SURFACE_SUPPORT: usize = 2;
 /// The Type 142 parameter curve.
 pub(crate) const CURVE_ON_SURFACE_PCURVE: usize = 3;
+/// The Type 142 model curve.
+pub(crate) const CURVE_ON_SURFACE_CURVE: usize = 4;
+/// The Type 143 support.
+pub(crate) const BOUNDED_SUPPORT: usize = 2;
+/// The number of Type 143 boundaries.
+pub(crate) const BOUNDED_COUNT: usize = 3;
 /// The first Type 143 boundary.
 pub(crate) const BOUNDED_BOUNDARIES: usize = 4;
+/// The Type 144 support.
+pub(crate) const TRIMMED_SUPPORT: usize = 1;
+/// The number of Type 144 inner boundaries.
+pub(crate) const TRIMMED_INNER_COUNT: usize = 3;
 /// The Type 144 outer boundary.
 pub(crate) const TRIMMED_OUTER_BOUNDARY: usize = 4;
 /// The first Type 144 inner boundary.

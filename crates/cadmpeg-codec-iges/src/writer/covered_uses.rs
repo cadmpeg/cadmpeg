@@ -4,13 +4,17 @@
 //! references. The writer gives each such use a copy of its curve over the
 //! used interval only, and removes a curve that no reference then names.
 
+use super::placement::{placed_support, placed_transform};
 use super::records::{first_by_id, TopologyIndex};
-use super::same_range;
+use super::{is_analytic_surface, same_range};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeneralForm, PcurveMetadata};
+use cadmpeg_ir::geometry::placement::image::UvMap;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::ids::{LoopId, PcurveId};
-use cadmpeg_ir::topology::{Face, Loop, LoopBoundary, LoopRing, PcurveUse};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::{LoopId, PcurveId, SurfaceId};
+use cadmpeg_ir::topology::body_placement::placed_records;
+use cadmpeg_ir::topology::{Face, Loop, LoopBoundary, LoopRing, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -51,26 +55,71 @@ pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcu
     }
 }
 
-/// The first id `iges:writer:pcurve#{source}@{use_}{n}` that is not `taken`.
-fn copy_id(source: &str, use_: &str, taken: impl Fn(&str) -> bool) -> Option<PcurveId> {
+/// The first id `iges:writer:pcurve#{source}@{use_}{n}` that is neither
+/// `stated` nor in `made`, which then holds it.
+fn copy_id(
+    source: &str,
+    use_: &str,
+    stated: &BTreeMap<&str, &Pcurve>,
+    made: &mut BTreeSet<String>,
+) -> Option<PcurveId> {
     (0..=usize::MAX)
         .map(|ordinal| crate::ids::writer_id("pcurve", source, format_args!("@{use_}{ordinal}")))
-        .find(|id| !taken(id))
+        .find(|id| !stated.contains_key(id.as_str()) && made.insert(id.clone()))
         .and_then(|id| PcurveId::try_from(id).ok())
 }
 
+/// What the later steps of the writer do to the parameters of a face. Faces
+/// with equal charts can state one parameter curve.
+#[derive(Clone, PartialEq)]
+struct Chart<'ir> {
+    /// The support, where it is restated or written with parameters of its own.
+    support: Option<&'ir SurfaceId>,
+    /// The map of the parameters under the transform of the body.
+    placed: UvMap,
+    /// Whether the face is written on its support with exchanged parameters.
+    exchanged: bool,
+}
+
 /// The document with a copy of each parameter curve for each further chart
-/// whose faces use it. A later step restates the parameters of one support, or
-/// of the faces of one sense on it, and maps the curves in place.
-pub(super) fn pcurves_by_chart<'ir, C: PartialEq>(
-    ir: &'ir CadIr,
-    chart: impl Fn(&'ir Face) -> C,
-) -> Cow<'ir, CadIr> {
+/// whose faces use it. The later steps map the curves in place. `restated`
+/// tells which analytic supports become B-splines, and `trimmed` whether the
+/// faces are written as trimmed surfaces, which state no face sense.
+pub(super) fn pcurves_by_chart(
+    ir: &CadIr,
+    restated: impl Fn(&str) -> bool,
+    trimmed: bool,
+) -> Cow<'_, CadIr> {
     let index = TopologyIndex::new(ir);
-    let mut charts = BTreeMap::<&str, Vec<(C, PcurveId)>>::new();
+    let transforms = placed_records(&ir.geometry, placed_transform);
+    let chart = |face: &Face| {
+        let surface = index.surfaces.get(face.surface.as_str()).copied()?;
+        let analytic = is_analytic_surface(surface) && restated(surface.id.as_str());
+        let transform = transforms
+            .get(face.id.as_str())
+            .map(|(transform, _)| *transform);
+        let (geometry, placed, turned) = placed_support(surface, transform);
+        let (exchangeable, turned) = match geometry.as_ref() {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => (true, turned),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                (true, turned != nurbs.normal_reversed())
+            }
+            _ => (analytic, turned),
+        };
+        Some(Chart {
+            support: (analytic || surface.geometry.solved().is_none()).then_some(&surface.id),
+            placed,
+            exchanged: trimmed && exchangeable && (face.sense == Sense::Reversed) != turned,
+        })
+    };
+    let mut charts = BTreeMap::<&str, Vec<(Chart<'_>, PcurveId)>>::new();
     let mut moved = BTreeMap::<(LoopId, PcurveId), PcurveId>::new();
-    let mut added = BTreeMap::<PcurveId, &Pcurve>::new();
+    let mut made = BTreeSet::new();
+    let mut added = Vec::<(PcurveId, &Pcurve)>::new();
     for face in &ir.geometry.faces {
+        let Some(own) = chart(face) else {
+            continue;
+        };
         for loop_ in face
             .loops
             .stated()
@@ -78,23 +127,20 @@ pub(super) fn pcurves_by_chart<'ir, C: PartialEq>(
         {
             for pcurve in index.loop_pcurves(loop_) {
                 let owners = charts.entry(pcurve.id.as_str()).or_default();
-                let own = chart(face);
                 let copy = match owners.iter().position(|(chart, _)| *chart == own) {
                     Some(owner) => owners[owner].1.clone(),
                     None if owners.is_empty() => {
-                        owners.push((own, pcurve.id.clone()));
+                        owners.push((own.clone(), pcurve.id.clone()));
                         continue;
                     }
                     None => {
-                        let taken = |id: &str| {
-                            index.pcurves.contains_key(id)
-                                || added.keys().any(|copy: &PcurveId| copy.as_str() == id)
-                        };
-                        let Some(id) = copy_id(pcurve.id.as_str(), "chart", taken) else {
+                        let Some(id) =
+                            copy_id(pcurve.id.as_str(), "chart", &index.pcurves, &mut made)
+                        else {
                             continue;
                         };
-                        added.insert(id.clone(), pcurve);
-                        owners.push((own, id.clone()));
+                        added.push((id.clone(), pcurve));
+                        owners.push((own.clone(), id.clone()));
                         id
                     }
                 };
@@ -164,6 +210,7 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
     }
     let mut covered = ir.clone();
     let mut copies = BTreeMap::<(String, [u64; 2]), PcurveId>::new();
+    let mut made = BTreeSet::new();
     let mut added = Vec::new();
     let mut cover = |pcurve_use: &mut PcurveUse| {
         if !restricts(pcurve_use) {
@@ -180,9 +227,7 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
             pcurve_use.pcurve = copy.clone();
             return;
         }
-        let taken =
-            |id: &str| pcurves.contains_key(id) || copies.values().any(|copy| copy.as_str() == id);
-        let Some(id) = copy_id(source, "use", taken) else {
+        let Some(id) = copy_id(source, "use", &pcurves, &mut made) else {
             return;
         };
         let Some(range) = FiniteVector::new([low, high]) else {

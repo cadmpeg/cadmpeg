@@ -20,11 +20,11 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
-use super::records::{edge_allowance, first_by_id, required, TopologyIndex};
+use super::records::{edge_allowance, first_by_id, TopologyIndex};
 use super::{
-    complete_regions, complete_shells, curve_reference_span, degrade, edge_span, finite_or_refusal,
-    flatten_curve, is_decoder_free_geometry_body, ownership, point_position, reduced_constructions,
-    same_point, same_range, solved_curve, vertex_point_id,
+    complete_regions, complete_shells, curve_reference_span, degrade, edge_carrier, edge_span,
+    finite_or_refusal, flatten_curve, is_decoder_free_geometry_body, ownership, point_position,
+    reduced_constructions, same_point, same_range, solved_curve, vertex_point_id,
 };
 use crate::loss::IgesLossCode;
 
@@ -272,12 +272,7 @@ fn trimmed_carrier(
     index: &TopologyIndex<'_>,
     edge: &Edge,
 ) -> Result<Curve, CodecError> {
-    let id = edge
-        .curve()
-        .ok_or_else(|| CodecError::NotImplemented(format!("edge {} states no curve", edge.id)))?;
-    let curve = required(&index.curves, "curve", id, format_args!("edge {}", edge.id))?;
-    let solved = solved_curve(curve)?;
-    let geometry = flatten_curve(solved)?;
+    let (_, curve, geometry) = edge_carrier(index, edge)?;
     let range = if edge.ends.is_some() {
         edge_span(ctx, index, edge, &geometry)?.range
     } else {

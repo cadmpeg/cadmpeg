@@ -15,8 +15,9 @@ use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
 use crate::parameter::pointers::{
-    CurveUses, BOUNDED_BOUNDARIES, CURVE_ON_SURFACE_PCURVE, TRIMMED_INNER_BOUNDARIES,
-    TRIMMED_OUTER_BOUNDARY,
+    CurveUses, BOUNDARY_SUPPORT, BOUNDED_BOUNDARIES, BOUNDED_COUNT, BOUNDED_SUPPORT,
+    CURVE_ON_SURFACE_CURVE, CURVE_ON_SURFACE_PCURVE, CURVE_ON_SURFACE_SUPPORT,
+    TRIMMED_INNER_BOUNDARIES, TRIMMED_INNER_COUNT, TRIMMED_OUTER_BOUNDARY, TRIMMED_SUPPORT,
 };
 use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_core::decode::DecodeContext;
@@ -789,7 +790,7 @@ fn parameter_curve_carrier_id(
 ) -> Option<CurveId> {
     let entry = entries.get(&sequence).copied()?;
     let carrier_sequence = if entry.entity_type == 142 && entry.form == 0 {
-        pointer(records.get(&sequence)?, 3)?
+        pointer(records.get(&sequence)?, CURVE_ON_SURFACE_PCURVE)?
     } else {
         sequence
     };
@@ -2790,7 +2791,7 @@ fn stage_trimmed_entry_reading<'entry>(
         explicit_outer_sequence,
         mut valid,
     ) = if surface_kind == BoundarySurfaceKind::Trimmed {
-        let Some(surface) = pointer(record, 1) else {
+        let Some(surface) = pointer(record, TRIMMED_SUPPORT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2824,7 +2825,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 staged: None,
             });
         };
-        let Some(inner_count) = record.count(3) else {
+        let Some(inner_count) = record.count(TRIMMED_INNER_COUNT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2956,7 +2957,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 staged: None,
             });
         };
-        let Some(surface) = pointer(record, 2) else {
+        let Some(surface) = pointer(record, BOUNDED_SUPPORT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2971,7 +2972,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 staged: None,
             });
         };
-        let Some(count) = record.count(3).filter(|count| *count > 0) else {
+        let Some(count) = record.count(BOUNDED_COUNT).filter(|count| *count > 0) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -4241,7 +4242,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(surface) = pointer(record, 2) else {
+        let Some(surface) = pointer(record, CURVE_ON_SURFACE_SUPPORT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -4269,7 +4270,7 @@ pub(super) fn project(
             );
             continue;
         }
-        let raw_model_curve = record.integer(4);
+        let raw_model_curve = record.integer(CURVE_ON_SURFACE_CURVE);
         let model_curve = match raw_model_curve {
             Some(0) => None,
             Some(value) => u32::try_from(value)
@@ -4361,7 +4362,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(surface) = pointer(record, 3) else {
+        let Some(surface) = pointer(record, BOUNDARY_SUPPORT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
