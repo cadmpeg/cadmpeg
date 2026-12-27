@@ -3,7 +3,7 @@
 
 use super::discriminators::u8_discriminator;
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{checked_token_frame_end, PayloadIndexToken};
 
 u8_discriminator! {
     #[derive(PartialOrd, Ord)]
@@ -44,13 +44,12 @@ impl<B> DatumCsysFrame<B> {
         origin: u64,
         references: [(PayloadIndexToken, B); 8],
     ) -> Result<Self, &'static str> {
-        let width: u64 = references
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum();
-        origin
-            .checked_add(14 + width + cadmpeg_core::decode::u64_from_index(TRAILER.len()))
-            .ok_or("source_offsets: datum-CSYS frame end overflows")?;
+        checked_token_frame_end(
+            origin,
+            14 + cadmpeg_core::decode::u64_from_index(TRAILER.len()),
+            references.iter().map(|(token, _)| Some(token)),
+            "source_offsets: datum-CSYS frame end overflows",
+        )?;
         Ok(Self {
             control,
             origin,

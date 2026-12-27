@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
 
+use super::point_data::{point_data_places, PointDataVersion};
 use super::shared_frames::{marked_record_reference, rigid_transform_at};
 use crate::layout::{
     geometric_relationship_angular_relation as angular, geometric_relationship_group as group,
@@ -13,13 +14,16 @@ use crate::layout::{
     geometric_relationship_selection_prefix as selection,
 };
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::{f64s_at, finite_reals_at};
 use cadmpeg_f3d_native::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide, ANGULAR_RELATION_TYPE, COMPONENT_TYPE,
-    CONSTRAINT_COUNT_LIMIT, GROUP_TYPE, LINEAR_RELATION_TYPE, LOCATOR_TYPE, OWNER_TYPE, POINT_TYPE,
-    SCOPE_TYPE, SELECTION_TYPE, TABLE_TYPE, TIMESTAMP_TYPE,
+    CONSTRAINT_COUNT_LIMIT, GROUP_TYPE, LINEAR_RELATION_TYPE, LOCATOR_TYPE, OWNER_TYPE, SCOPE_TYPE,
+    SELECTION_TYPE, TABLE_TYPE, TIMESTAMP_TYPE,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
+use cadmpeg_ir::scalar::FiniteReal;
 
 const CONSTRAINT_RECORDS: usize = 10;
 const LINEAR_CODES: [u8; 3] = [3, 5, 6];
@@ -28,6 +32,7 @@ const FLIPPED_WORD: u32 = 1;
 const IDENTITY_FLAG: u8 = 1;
 const ENTRY_LEN: usize = 11 + 1 + 16 * size_of::<f64>();
 const UNSET_DIRECTION: f64 = -1.0;
+const POINT_VERSION: u32 = 3;
 
 struct RelationOffsets {
     owner: usize,
@@ -159,24 +164,18 @@ impl<'a> Reader<'a, '_> {
 
     fn point(&self, index: u32) -> Option<PointRead> {
         let bytes = self.frame(index)?;
-        if !self.has_type(index, POINT_TYPE, 3)
+        let version = PointDataVersion::new(POINT_VERSION)?;
+        let places = point_data_places(bytes, 0, bytes.len(), version)?;
+        if !self.has_type(index, POINT_DATA_TYPE_GUID, POINT_VERSION)
             || bytes.len() != point::LEN
-            || View::u32_le_at(bytes, point::SELECTION_COUNT)? != 1
+            || View::u32_le_at(bytes, places.input_count)? != 1
+            || f64s_at::<3>(bytes, places.tangent?)? != [UNSET_DIRECTION; 3]
         {
             return None;
         }
-        let mut position = [0.0; 3];
-        for (lane, value) in position.iter_mut().enumerate() {
-            *value = View::f64_le_at(bytes, point::POSITION + lane * size_of::<f64>())?;
-            if !value.is_finite()
-                || View::f64_le_at(bytes, point::DIRECTION + lane * size_of::<f64>())?
-                    != UNSET_DIRECTION
-            {
-                return None;
-            }
-        }
-        let rule = View::u32_le_at(bytes, point::REFERENCE_TYPE)?;
-        let selection = marked_record_reference(bytes, point::SELECTION)?;
+        let position = finite_reals_at(bytes, places.position)?.map(FiniteReal::get);
+        let rule = View::u32_le_at(bytes, places.reference_type)?;
+        let selection = marked_record_reference(bytes, places.input_count + 4)?;
         let tables = [
             self.locator_table(marked_record_reference(bytes, point::FIRST_LOCATOR)?)?,
             self.locator_table(marked_record_reference(bytes, point::SECOND_LOCATOR)?)?,

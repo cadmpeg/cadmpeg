@@ -75,7 +75,7 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     let mut selections = [first, second];
     let resolve = |sketches: &[Sketch], selections: &[DesignProfileCurveSelection]| {
         let mut resolution =
-            planar_resolution(&[], &placements, &curves, sketches, &entities).path_resolution();
+            planar_resolution(&[], &placements, &curves, sketches, &entities).paths;
         resolution.profile_curves = selections;
         resolve_entity_selection_profile(&group, &resolution)
     };
@@ -93,7 +93,7 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
         ))
     );
     let mut path_resolution =
-        planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
+        planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
     path_resolution.profile_curves = &selections;
     assert!(super::super::resolve_profile_curve_path(&group, "stream", &path_resolution).is_none());
     let mut repeated = selections.clone();
@@ -174,7 +174,7 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
             selection.scope_sketch_containers = containers.clone();
         }
         let mut resolution =
-            planar_resolution(&[], placements, &curves, &sketches, &entities).path_resolution();
+            planar_resolution(&[], placements, &curves, &sketches, &entities).paths;
         resolution.profile_curves = &selections;
         resolve_entity_selection_profile(&group, &resolution)
     };
@@ -255,7 +255,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     }
     let resolve = |selections: &[DesignProfileCurveSelection]| {
         let mut resolution =
-            planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
+            planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
         resolution.profile_curves = selections;
         super::super::compact_profile_loop_selection(&group, &resolution)
     };
@@ -276,7 +276,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     let mut selections = [first, second];
     assert_eq!(resolve(&selections), expected(vec![2, 0]));
     let mut path_resolution =
-        planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
+        planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
     path_resolution.profile_curves = &selections;
     assert!(resolve_entity_selection_profile(&group, &path_resolution).is_none());
     assert!(super::super::resolve_profile_curve_path(&group, "stream", &path_resolution).is_none());
@@ -304,6 +304,10 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
             &group,
             &arrangement_resolution,
             scoped,
+            super::super::ArrangementReading {
+                allow_assumptions: true,
+                unions: true,
+            },
         )
         .unwrap()
         .is_none());
@@ -399,8 +403,8 @@ fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
         loop_selection(11, 1, &[12], true),
     ];
     let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities[..1]);
-    resolution.profile_curves = &selections;
-    assert!(resolve_entity_selection_profile(&group, &resolution.path_resolution()).is_none());
+    resolution.paths.profile_curves = &selections;
+    assert!(resolve_entity_selection_profile(&group, &resolution.paths).is_none());
     let (sketch, named) = super::super::named_curves::named_curves(&group, &resolution).unwrap();
     assert_eq!(sketch, sketch_id);
     assert!(named.contains(entities[0].id()));
@@ -489,7 +493,8 @@ fn bind_changed_region(
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     use crate::design::profile_select::{
-        bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+        bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+        SketchCurveSelectionResolution,
     };
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
@@ -545,14 +550,16 @@ fn bind_changed_region(
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &placements,
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: EntitySelectionPathResolution {
+                        operands: &[],
+                        profile_curves: &[],
+                        placements: &placements,
+                        curve_identities: &curves,
+                        sketches: &sketches,
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &entities,

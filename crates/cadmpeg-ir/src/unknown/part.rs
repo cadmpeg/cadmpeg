@@ -731,10 +731,7 @@ impl GivenUpPart {
             name: None,
             stream: Some(stream),
             offset: 0,
-            stub: NativeUnknownRecord {
-                id: Self::record_id(codec, kind, path)?,
-                links: Vec::new(),
-            },
+            stub: NativeUnknownRecord::new(Self::record_id(codec, kind, path)?),
             retained,
             head: loss.message.clone(),
             tail: None,
@@ -1143,8 +1140,8 @@ impl GivenUpPart {
             piece.links.sort();
             piece.links.dedup();
             let stub = NativeUnknownRecord {
-                id,
                 links: piece.links,
+                ..NativeUnknownRecord::new(id)
             };
             let record = NativeRecord::from(&stub);
             ctx.retain_bytes(u64_from_index(record.text_len()), "given-up part stub")?;
@@ -1306,8 +1303,8 @@ pub fn link_committed(
         return Ok(false);
     };
     arena[at] = NativeRecord::from(&NativeUnknownRecord {
-        id: UnknownId::mint(id.to_owned()).map_err(CodecError::malformed)?,
         links: vec![record],
+        ..NativeUnknownRecord::new(UnknownId::mint(id.to_owned()).map_err(CodecError::malformed)?)
     });
     Ok(true)
 }
@@ -1459,7 +1456,10 @@ impl DecodeParts for DecodeContext<'_> {
             name: part.name,
             stream: part.stream,
             offset: part.offset,
-            stub: NativeUnknownRecord { id, links },
+            stub: NativeUnknownRecord {
+                links,
+                ..NativeUnknownRecord::new(id)
+            },
             retained,
             loss,
             head,

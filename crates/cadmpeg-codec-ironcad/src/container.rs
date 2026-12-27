@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `IronCAD` compound directory access.
 
-use cadmpeg_container::compound::ledger::StreamLedger;
+use cadmpeg_container::compound::ledger::{unopened, StreamLedger};
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
@@ -14,6 +14,7 @@ use cadmpeg_ir::unknown::part::{GivenUpPart, Part};
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect;
+use crate::frame::{self, Frame};
 use crate::loss::IronCadLossCode;
 
 pub(crate) const BREP_DATA: &str = "Brep Data";
@@ -97,37 +98,86 @@ pub(crate) fn reports<'a>(
     Ok((losses, streams.give_ups(ctx, true)?))
 }
 
+/// What the streams that the scene does not need cost: the losses, and the
+/// streams that do not open.
+#[derive(Default)]
+pub(crate) struct Spare {
+    pub(crate) losses: Vec<LossNote>,
+    pub(crate) given_up: Vec<GivenUpPart>,
+}
+
 /// What `state` makes of the stream `name`, which the scene does not need, in
-/// the budget that the scene leaves. A stream that does not open and one that
-/// `state` refuses are charged with the reason. An absent, empty or damaged
-/// stream is left to the stream inventory.
+/// the budget that the scene leaves. A stream that does not open is given up,
+/// and one that `state` refuses is charged with the reason. An absent, empty
+/// or damaged stream is left to the stream inventory.
 pub(crate) fn spare_stream<'a, T>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
     name: &str,
-    losses: &mut Vec<LossNote>,
+    spare: &mut Spare,
     state: impl FnOnce(View<'a>) -> Result<Result<T, String>, CodecError>,
 ) -> Result<Option<T>, CodecError> {
     let Some(entry) = snapshot.stream(name) else {
         return Ok(None);
     };
-    let length = entry.logical_size();
-    if length == 0 || entry.chain_error().is_some() {
+    if entry.logical_size() == 0 || entry.chain_error().is_some() {
         return Ok(None);
     }
-    let stated = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
-        Ok(stream) => state(stream)?,
-        Err(error) => Err(format!("the stream does not open ({error})")),
+    let stream = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
+        Ok(stream) => stream,
+        Err(error) => {
+            let outcome = unopened(snapshot, entry, |bytes| stream_part(entry, bytes), &error)?;
+            spare.given_up.extend(outcome.give_up(ctx, false)?);
+            return Ok(None);
+        }
     };
-    match stated {
+    match state(stream)? {
         Ok(stated) => Ok(Some(stated)),
         Err(reason) => {
-            losses.push(IronCadLossCode::SceneStreamsPending.note(format!(
-                "stream `{name}` of {length} bytes is not decoded: {reason}"
-            )));
+            spare
+                .losses
+                .push(pending(entry, format_args!("is not decoded: {reason}")));
             Ok(None)
         }
     }
+}
+
+/// [`spare_stream`] for a stream that `state` reads in part: the rest of it is
+/// charged also where `state` succeeds.
+pub(crate) fn partial_stream<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    name: &str,
+    spare: &mut Spare,
+    state: impl FnOnce(View<'a>) -> Result<Result<(), String>, CodecError>,
+) -> Result<(), CodecError> {
+    let stated = spare_stream(ctx, snapshot, name, spare, state)?;
+    if let Some(entry) = snapshot.stream(name).filter(|_| stated.is_some()) {
+        spare
+            .losses
+            .push(pending(entry, format_args!("is decoded in part")));
+    }
+    Ok(())
+}
+
+/// The loss that says the `state` of the stream `entry`.
+pub(crate) fn pending(entry: &CompoundStreamEntry, state: std::fmt::Arguments<'_>) -> LossNote {
+    IronCadLossCode::SceneStreamsPending.note(format!(
+        "stream `{}` of {} bytes {state}",
+        entry.path(),
+        entry.logical_size()
+    ))
+}
+
+/// The payload of the framed spare stream `stream`, or the reason that it does
+/// not read.
+pub(crate) fn unframed<'a>(
+    ctx: &DecodeContext<'a>,
+    stream: View<'a>,
+) -> Result<Result<Frame<'a>, String>, CodecError> {
+    Ok(ctx
+        .run_part(|| frame::payload(ctx, stream))?
+        .map_err(|error| format!("the frame does not read ({error})")))
 }
 
 /// The reason that `limit` keeps `what` of a spare stream out of the model.
