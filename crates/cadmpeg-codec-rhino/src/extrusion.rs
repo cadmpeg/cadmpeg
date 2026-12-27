@@ -300,9 +300,11 @@ pub(crate) fn decode(
             },
             version_offset,
         )?;
+        let mut start_warnings = Diagnostics::new();
+        source.append_warnings(expand.ctx(), &mut start_warnings, None::<&str>)?;
         let start_curve = DecodedCurve::leaf(
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(start_nurbs.clone())),
-            source.into_warnings(),
+            start_warnings,
         );
         let start_frame = cap_frame(xaxis.into(), up, tangent, active_miters[0], version_offset)?;
         let end_frame = cap_frame(xaxis.into(), up, tangent, active_miters[1], version_offset)?;

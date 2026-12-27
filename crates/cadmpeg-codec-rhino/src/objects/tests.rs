@@ -922,7 +922,7 @@ fn active_space_is_normalized_across_v1_and_v2_attributes() {
     assert!(v2_default_attrs.model_space);
 
     // V2 (archive V5) explicit tag 19 = 1 means model_space (canonical 1).
-    let v2_model = tagged_attributes(&[(19, &[1])], 0);
+    let v2_model = tagged_attributes(&[(19, vec![1])], 0);
     let v2_model_attrs = parse_whole(&v2_model, ArchiveVersion::V5, None).expect("v2 model");
     assert!(v2_model_attrs.model_space);
 

@@ -151,7 +151,7 @@ fn captive_ids(
         "captive UUID-list",
         16,
         MAX_CAPTIVES,
-        uuid,
+        |ids| Ok(uuid(ids)?),
     )
 }
 

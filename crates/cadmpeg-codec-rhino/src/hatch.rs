@@ -330,11 +330,11 @@ fn parse_gradient_userdata(
     let mut reader = crate::chunks::BoundedReader::new(data, outer.body().start, outer.body().end)?;
     let version_offset = reader.position();
     let major = reader.i32()?;
-    let _minor = reader.i32()?;
-    if major != 1 {
+    let minor = reader.i32()?;
+    if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: version_offset,
-            message: format!("unsupported gradient userdata version {major}"),
+            message: format!("unsupported gradient userdata version {major}.{minor}"),
         });
     }
     let gradient_type_offset = reader.position();
@@ -371,11 +371,13 @@ fn parse_gradient_userdata(
             crate::chunks::BoundedReader::new(data, stop.body().start, stop.body().end)?;
         let stop_version_offset = stop_reader.position();
         let stop_major = stop_reader.i32()?;
-        let _stop_minor = stop_reader.i32()?;
-        if stop_major != 1 {
+        let stop_minor = stop_reader.i32()?;
+        if stop_major != 1 || stop_minor < 0 {
             return Err(GeometryError::UnsupportedVersion {
                 offset: stop_version_offset,
-                message: format!("unsupported gradient color stop version {stop_major}"),
+                message: format!(
+                    "unsupported gradient color stop version {stop_major}.{stop_minor}"
+                ),
             });
         }
         let color = stop_reader.array::<4>()?;
@@ -443,10 +445,10 @@ fn parse_userdata(
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < 0 {
-        return Err(GeometryError::undecoded(
-            payload.body().start,
-            "unsupported V5 hatch-extra version",
-        ));
+        return Err(GeometryError::UnsupportedVersion {
+            offset: payload.body().start,
+            message: format!("unsupported V5 hatch-extra version {major}.{minor}"),
+        });
     }
     reader.take(16)?;
     let basepoint = [
@@ -1043,17 +1045,21 @@ pub(crate) mod tests {
             archive,
             GRADIENT_COLOR_DATA.to_wire(),
             GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
             &gradient_userdata_payload(1, &[]),
         );
         let second = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
             archive,
             GRADIENT_COLOR_DATA.to_wire(),
             GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
             &gradient_userdata_payload(2, &[]),
         );
         let mut userdata = first;
         userdata.extend(second);
-        let record = crate::test_support::test_dump::object_record_with_userdata(
+        let record = crate::test_support::test_dump::object_record_with_class_userdata(
             archive,
             1,
             super::CLASS.to_wire(),

@@ -125,7 +125,8 @@ fn projection_links_unique_prior_producers_and_preserves_native_parameters() {
             &records,
             &mut ir,
         )
-        .expect("history projection"),
+        .expect("history projection")
+        .dropped_dependencies,
         0
     );
     let records = ir
@@ -157,7 +158,8 @@ fn projection_counts_dependency_with_ambiguous_producers() {
             &records,
             &mut ir,
         )
-        .expect("history projection"),
+        .expect("history projection")
+        .dropped_dependencies,
         1
     );
 }
@@ -645,7 +647,8 @@ fn repeated_ambiguous_antecedent_counts_once() {
         &records,
         &mut ir,
     )
-    .expect("history projection");
+    .expect("history projection")
+    .dropped_dependencies;
     assert_eq!(dropped, 1);
 }
 

@@ -358,9 +358,10 @@ pub(crate) fn decode(
                     {
                         double_vertices = Some(finite);
                     } else {
-                        decoded.warnings.push(format_args!(
-                            "double vertices rejected; using float vertices"
-                        ));
+                        decoded.warnings.push_coded(
+                            crate::loss::RhinoLossCode::RedundantFieldRepaired,
+                            format_args!("double vertices rejected; using float vertices"),
+                        );
                     }
                 }
             } else {
@@ -505,7 +506,15 @@ pub(crate) fn decode(
         }
     }
     let quad_count = quad_face_count(&faces);
-    let triangles = triangulate_faces(&faces, &vertices, FinitePoint3::get)?;
+    let (triangles, dropped_faces) = triangulate_faces(&faces, &vertices, FinitePoint3::get)?;
+    if dropped_faces != 0 {
+        decoded.warnings.push_coded(
+            crate::loss::RhinoLossCode::ObjectDecodeDiagnostic,
+            format_args!(
+                "{dropped_faces} degenerate mesh face(s) with fewer than three distinct vertices dropped"
+            ),
+        );
+    }
     let id = id.into_tessellation_id()?;
     Ok(DecodedMesh {
         tessellation: Tessellation::from_parts(
@@ -665,10 +674,12 @@ pub(crate) fn triangulate_faces<P: Copy>(
     faces: &[[u32; 4]],
     vertices: &[P],
     point: impl Fn(P) -> Point3,
-) -> Result<Vec<[u32; 3]>, GeometryError> {
+) -> Result<(Vec<[u32; 3]>, usize), GeometryError> {
     let mut triangles = Vec::new();
+    let mut dropped = 0_usize;
     for face in faces {
-        if unique_face_vertices(face) == 3 {
+        let distinct = unique_face_vertices(face);
+        if distinct == 3 {
             let mut unique = [0_u32; 3];
             let mut count = 0;
             for index in face {
@@ -678,7 +689,7 @@ pub(crate) fn triangulate_faces<P: Copy>(
                 }
             }
             triangles.push([unique[0], unique[1], unique[2]]);
-        } else if unique_face_vertices(face) == 4 {
+        } else if distinct == 4 {
             let diagonal_02 = point(
                 vertices[usize::try_from(face[0]).map_err(|_| {
                     GeometryError::unpositioned("mesh count or index exceeds address space")
@@ -704,9 +715,11 @@ pub(crate) fn triangulate_faces<P: Copy>(
             } else {
                 triangles.extend([[face[0], face[1], face[3]], [face[1], face[2], face[3]]]);
             }
+        } else {
+            dropped += 1;
         }
     }
-    Ok(triangles)
+    Ok((triangles, dropped))
 }
 
 fn quad_face_count(faces: &[[u32; 4]]) -> usize {
@@ -1131,10 +1144,10 @@ fn read_ngons(
             let face_count = checked_u32(child, faces)?;
 
             for _ in 0..boundary {
-                checked_u32(child, vertices)?;
+                checked_index(child, vertices)?;
             }
             for _ in 0..face_count {
-                checked_u32(child, faces)?;
+                checked_index(child, faces)?;
             }
         }
         Ok(count)
@@ -1427,31 +1440,38 @@ fn consume_optional_chunk(
     Ok(())
 }
 
-fn parse_f32_points(bytes: &[u8]) -> Result<Vec<[FiniteBinary32; 3]>, GeometryError> {
-    if !bytes.len().is_multiple_of(12) {
-        return Err(GeometryError::unpositioned(
-            "invalid f32 point channel length",
-        ));
+fn parse_point_channel<T, const STRIDE: usize>(
+    bytes: &[u8],
+    label: &str,
+    mut read_coord: impl FnMut(&mut View<'_>) -> Result<T, GeometryError>,
+) -> Result<Vec<[T; 3]>, GeometryError> {
+    if !bytes.len().is_multiple_of(STRIDE) {
+        return Err(GeometryError::unpositioned(format!(
+            "invalid {label} point channel length"
+        )));
     }
     let mut view = View::over_retained(bytes);
-    let count = bytes.len() / 12;
+    let count = bytes.len() / STRIDE;
     let mut points = Vec::new();
     for _ in 0..count {
-        let point = [view.f32_le(), view.f32_le(), view.f32_le()];
-        let [Some(x), Some(y), Some(z)] = point else {
-            return Err(GeometryError::unpositioned(
-                "invalid f32 point channel length",
-            ));
-        };
-        let [x, y, z] = [x, y, z].map(FiniteBinary32::new);
-        let (Some(x), Some(y), Some(z)) = (x, y, z) else {
-            return Err(GeometryError::unpositioned(
-                "f32 point channel contains nonfinite values",
-            ));
-        };
-        points.push([x, y, z]);
+        points.push([
+            read_coord(&mut view)?,
+            read_coord(&mut view)?,
+            read_coord(&mut view)?,
+        ]);
     }
     Ok(points)
+}
+
+fn parse_f32_points(bytes: &[u8]) -> Result<Vec<[FiniteBinary32; 3]>, GeometryError> {
+    parse_point_channel::<FiniteBinary32, 12>(bytes, "f32", |view| {
+        let value = view
+            .f32_le()
+            .ok_or_else(|| GeometryError::unpositioned("invalid f32 point channel length"))?;
+        FiniteBinary32::new(value).ok_or_else(|| {
+            GeometryError::unpositioned("f32 point channel contains nonfinite values")
+        })
+    })
 }
 
 fn parse_f32_vectors(bytes: &[u8]) -> Result<Vec<FiniteVector3>, GeometryError> {
@@ -1466,24 +1486,10 @@ fn parse_f32_vectors(bytes: &[u8]) -> Result<Vec<FiniteVector3>, GeometryError> 
 }
 
 fn parse_f64_points(bytes: &[u8]) -> Result<Vec<[f64; 3]>, GeometryError> {
-    if !bytes.len().is_multiple_of(24) {
-        return Err(GeometryError::unpositioned(
-            "invalid f64 point channel length",
-        ));
-    }
-    let mut view = View::over_retained(bytes);
-    let count = bytes.len() / 24;
-    let mut points = Vec::new();
-    for _ in 0..count {
-        let point = [view.f64_le(), view.f64_le(), view.f64_le()];
-        let [Some(x), Some(y), Some(z)] = point else {
-            return Err(GeometryError::unpositioned(
-                "invalid f64 point channel length",
-            ));
-        };
-        points.push([x, y, z]);
-    }
-    Ok(points)
+    parse_point_channel::<f64, 24>(bytes, "f64", |view| {
+        view.f64_le()
+            .ok_or_else(|| GeometryError::unpositioned("invalid f64 point channel length"))
+    })
 }
 
 fn synchronization_ok(double: &[[f64; 3]], float: &[[FiniteBinary32; 3]]) -> bool {
@@ -1560,6 +1566,18 @@ fn count(reader: &mut BoundedReader<'_>, cap: usize) -> Result<usize, GeometryEr
         .map_err(|_| GeometryError::unpositioned("mesh count or index exceeds address space"))
 }
 
+fn checked_index(reader: &mut BoundedReader<'_>, count: usize) -> Result<usize, GeometryError> {
+    let value = usize::try_from(reader.u32()?)
+        .map_err(|_| GeometryError::unpositioned("mesh count or index exceeds address space"))?;
+    if value >= count {
+        return Err(GeometryError::undecoded(
+            reader.position() - 4,
+            "mesh index out of range",
+        ));
+    }
+    Ok(value)
+}
+
 fn checked_u32(reader: &mut BoundedReader<'_>, cap: usize) -> Result<usize, GeometryError> {
     let value = usize::try_from(reader.u32()?)
         .map_err(|_| GeometryError::unpositioned("mesh count or index exceeds address space"))?;
@@ -1595,7 +1613,7 @@ mod tests {
         assert_eq!(
             super::triangulate_faces(&[[0, 1, 2, 3]], &vertices, |point| point)
                 .expect("one quad triangulates"),
-            vec![[0, 1, 3], [1, 2, 3]]
+            (vec![[0, 1, 3], [1, 2, 3]], 0)
         );
     }
 
@@ -2533,7 +2551,7 @@ mod tests {
         assert_eq!(
             triangulate_faces(&[[0, 1, 2, 3], [0, 1, 2, 2]], &vertices, |point| point)
                 .expect("quad and triangle triangulate"),
-            vec![[0, 1, 3], [1, 2, 3], [0, 1, 2]]
+            (vec![[0, 1, 3], [1, 2, 3], [0, 1, 2]], 0)
         );
         assert_eq!(quad_face_count(&[[0, 1, 2, 3], [0, 1, 2, 2]]), 1);
     }
@@ -2565,8 +2583,8 @@ mod tests {
         bytes.extend([0_u8; 4]);
         bytes.extend(1_u32.to_le_bytes());
         bytes.extend([0_u8, 1, 2, 2, 0, 0, 1, 1]);
-        bytes.extend(0_u8);
-        bytes.extend(0_u8);
+        bytes.push(0_u8);
+        bytes.push(0_u8);
         for point in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
             for coord in point {
                 bytes.extend(coord.to_le_bytes());
@@ -2582,7 +2600,7 @@ mod tests {
             &[],
         )
         .expect("mesh decodes");
-        assert_eq!(decoded.tessellation.mesh.triangles().len(), 1);
+        assert_eq!(decoded.tessellation.mesh().triangles().len(), 1);
         assert!(
             decoded
                 .warnings

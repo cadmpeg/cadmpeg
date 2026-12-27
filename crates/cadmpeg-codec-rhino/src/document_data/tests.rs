@@ -255,7 +255,10 @@ fn render_userdata_uses_shared_header_grammar_and_outer_suffix_boundaries() {
     body.extend(short_chunk(archive, CLASS_END, 0));
     body.extend([0xfa, 0xce]);
     let (data, record) = metadata_record(0x2000_8136, body);
-    let descriptor = render_userdata(&data, &record, archive).expect("render userdata");
+    let mut checksum_warnings = crate::loss::Diagnostics::new();
+    let descriptor =
+        render_userdata(&data, &record, archive, &mut checksum_warnings).expect("render userdata");
+    assert!(checksum_warnings.is_empty());
 
     assert_eq!(descriptor.source, record.range);
     assert_eq!(descriptor.items.len(), 2);

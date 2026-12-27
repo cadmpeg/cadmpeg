@@ -282,7 +282,7 @@ pub(super) fn producers(records: &[HistoryRecord]) -> HashMap<&Uuid, Option<usiz
     producers
 }
 
-fn distinct(ids: &[Uuid]) -> impl Iterator<Item = &Uuid> {
+pub(super) fn distinct(ids: &[Uuid]) -> impl Iterator<Item = &Uuid> {
     let mut seen = HashSet::new();
     ids.iter()
         .filter(move |id| !id.is_nil() && seen.insert(**id))

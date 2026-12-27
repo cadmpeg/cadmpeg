@@ -2172,6 +2172,7 @@ fn legacy_mesh(
     range: std::ops::Range<usize>,
     id: String,
     scale: MillimeterScale,
+    diagnostics: &mut Vec<String>,
 ) -> Result<Tessellation, CodecError> {
     let geometry = child_with_type(data, range, TCODE_COMPRESSED_MESH_GEOMETRY)?
         .ok_or_else(|| CodecError::Malformed("V1 mesh has no compressed geometry".to_string()))?;
@@ -2290,8 +2291,13 @@ fn legacy_mesh(
         channels
             .push(crate::mesh::channel(crate::mesh::CHANNEL_UV, 8, uv).map_err(geometry_error)?);
     }
-    let triangles =
+    let (triangles, dropped_faces) =
         crate::mesh::triangulate_faces(&faces, &vertices, |point| point).map_err(geometry_error)?;
+    if dropped_faces != 0 {
+        diagnostics.push(format!(
+            "{dropped_faces} degenerate V1 mesh face(s) with fewer than three distinct vertices dropped"
+        ));
+    }
     Tessellation::new(
         cadmpeg_ir::tessellation::TessellationId::mint(id)
             .map_err(|error| CodecError::Malformed(error.to_string()))?,
@@ -2595,25 +2601,32 @@ pub(crate) fn decode_v1(
                 Err(error) => records.refuse(&chunk, "direct record", error)?,
             }
         } else if chunk.typecode == TCODE_LEGACY_CRV && !chunk.short() {
-            let wires =
-                legacy_curve_segments(data, chunk.body().clone(), scale).and_then(|segments| {
-                    segments
-                        .into_iter()
-                        .map(|curve| curve_ends(ctx, &curve).map(|ends| (curve, ends)))
-                        .collect::<Result<Vec<_>, _>>()
-                });
-            match wires {
-                Ok(wires) => {
-                    for wire in wires {
-                        push_wire_curve(
-                            ctx,
-                            &mut ir,
-                            &mut annotations,
-                            &format!("legacy-{decoded_curves:06}"),
-                            wire,
-                        )?;
-                        decoded_curves += 1;
+            let wire = legacy_curve_segments(data, chunk.body().clone(), scale).and_then(
+                |mut segments| {
+                    let (curve, warnings) = if segments.len() == 1 {
+                        (segments.pop().expect("len checked"), Diagnostics::new())
+                    } else {
+                        let joined =
+                            crate::nurbs_join::join_nurbs_segments(&segments, chunk.header_start)
+                                .map_err(geometry_error)?;
+                        (joined.curve, joined.warnings)
+                    };
+                    curve_ends(ctx, &curve).map(|ends| (curve, ends, warnings))
+                },
+            );
+            match wire {
+                Ok((curve, ends, warnings)) => {
+                    for warning in warnings {
+                        records.diagnostics.push(warning.message);
                     }
+                    push_wire_curve(
+                        ctx,
+                        &mut ir,
+                        &mut annotations,
+                        &format!("legacy-{decoded_curves:06}"),
+                        (curve, ends),
+                    )?;
+                    decoded_curves += 1;
                     records.keep_typed(&chunk)?;
                 }
                 Err(error) => records.refuse(&chunk, "curve", error)?,
@@ -2647,6 +2660,7 @@ pub(crate) fn decode_v1(
                 chunk.body().clone(),
                 format!("rhino:object:tessellation#legacy-{decoded_meshes:06}"),
                 scale,
+                &mut records.diagnostics,
             ) {
                 Ok(mesh) => {
                     ctx.charge_entities(1, "Rhino V1 mesh")?;
