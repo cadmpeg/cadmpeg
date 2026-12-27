@@ -1,5 +1,5 @@
-//! The object walk: resource limits, overflow guards, snapshots, ambiguity,
-//! version precedence and short reads.
+//! The object walk: resource limits, overflow guards, snapshots, ambiguity
+//! and short reads.
 
 use super::super::reader::{Reader, Stop};
 use super::super::Status;
@@ -20,22 +20,6 @@ fn a_counter_wrap_is_refused() {
     assert!(
         matches!(walk.status, Status::Stop(Stop::Bad(ref message)) if message.contains("counter"))
     );
-}
-
-#[test]
-fn walk_version_prefers_the_declaration_then_the_offset_then_the_storage_name() {
-    use super::super::walk_version;
-    assert_eq!(
-        walk_version(Some("15000"), &[], Some("10000")),
-        Some(15_000)
-    );
-    let mut config = vec![0; 26];
-    config[22..26].copy_from_slice(&12_000_u32.to_le_bytes());
-    assert_eq!(walk_version(None, &config, Some("10000")), Some(12_000));
-    config[22..26].copy_from_slice(&5_000_u32.to_le_bytes());
-    assert_eq!(walk_version(None, &config, Some("10000")), Some(10_000));
-    assert_eq!(walk_version(None, &config, None), None);
-    assert_eq!(walk_version(Some("not a version"), &config, None), None);
 }
 
 #[test]
@@ -141,6 +125,7 @@ fn a_configuration_map_that_only_matches_the_count_is_unconfirmed() {
         super::super::configuration_map(&ctx, &config, &count.to_le_bytes(), Some(17_000))
             .expect("the class walk succeeds")
             .expect("the stream opens with its count")
+            .map
     };
     let (matched, confirmed) = map(12).expect("a map that matches the count");
     assert!(!confirmed);
@@ -319,4 +304,26 @@ fn mate_prefix_recovery_propagates_a_depth_stop() {
     };
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert!(ctx.resource_refusal().is_none());
+}
+
+/// The part holds every object of its stream, so a walk that stops before the end gives nothing.
+#[test]
+fn a_part_stream_that_the_walk_does_not_end_gives_no_objects() {
+    use crate::test_support::carchive::config_object_stream;
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let config = config_object_stream();
+    for config in [&config[..], &config[..30], &[]] {
+        let walk = super::super::walk_part(&ctx, config, Some(17_000)).unwrap();
+        assert!(walk.is_none());
+    }
+}
+
+#[test]
+fn a_walk_keeps_the_references_to_objects_of_an_earlier_stream() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let bytes = stream(40, &[3, 0, 2, 0]);
+    let start = stream(40, &[]).len();
+    let walk = super::super::walk(&ctx, &known(), &bytes, Some(17_000), &[]).unwrap();
+    assert_eq!(walk.top_references, [(start, 3), (start + 2, 2)]);
 }

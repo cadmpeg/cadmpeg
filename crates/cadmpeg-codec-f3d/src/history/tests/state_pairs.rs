@@ -1432,7 +1432,11 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
                 }
             })
             .collect();
-        match historical_loop_boundary(coedges, &crate::history::loop_index::LoopIndex::new(topology), &crate::history::topology_cache::endpoint_index(topology)) {
+        match historical_loop_boundary(
+            coedges,
+            &cadmpeg_f3d_native::history_records::face_points::LazyFaceBoundaries::new(topology),
+            &crate::history::topology_cache::endpoint_index(topology),
+        ) {
             cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary::Vertices(rows) => Some(
                 rows.into_iter()
                     .map(|row| row.vertex_slot)
@@ -1630,7 +1634,7 @@ fn edge_recipe_scope_binding_with_peer(
     } else {
         vec![scope]
     };
-    let bindings = bind_scope_histories(
+    let read = crate::history::scope_histories::read_scope_histories(
         &scopes,
         &[],
         &[],
@@ -1643,7 +1647,8 @@ fn edge_recipe_scope_binding_with_peer(
         &[],
         &mut notes,
     );
-    (bindings, notes)
+    assert_eq!(read.inferred, read.bound.keys().cloned().collect());
+    (read.bound, notes)
 }
 
 #[test]

@@ -12,11 +12,13 @@ fn decoded_unknown_limit_error(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         "nx",
         &[cadmpeg_ir::NativeUnknownRecord {
-            id: mint::<cadmpeg_ir::ids::UnknownId>("test:model:entity#prior"),
             links: vec![
                 cadmpeg_ir::ids::Identity::new("test:model:entity#target".to_string())
                     .expect("identity grammar"),
             ],
+            ..cadmpeg_ir::NativeUnknownRecord::new(mint::<cadmpeg_ir::ids::UnknownId>(
+                "test:model:entity#prior",
+            ))
         }],
     )
     .expect("prior unknown record");
@@ -197,7 +199,7 @@ fn om_entry_charge(length: usize) -> String {
                 [cadmpeg_core::decode::ArenaClass::Model],
             );
             ctx.give_up_part(
-                crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+                crate::container::within_retained_ceiling(ctx, part, bytes.len()),
                 Cause::Undecoded,
                 cadmpeg_core::CodecError::NotImplemented("entry".into()),
             )

@@ -29,6 +29,7 @@ pub(super) struct PendingDetail {
     source_order: usize,
     key: IdentityKey,
     space: Space,
+    view_chunk: std::ops::Range<usize>,
     view: std::ops::Range<usize>,
     boundary: NurbsCurve,
     page_per_model_ratio: Option<PositiveReal>,
@@ -62,8 +63,8 @@ impl DecodeContext<'_> {
             scale,
         ) {
             Ok(detail) => detail,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
+            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
                 self.scan_warning(source_order, format_args!("detail retained: {error}"));
                 return Ok(());
             }
@@ -100,12 +101,16 @@ impl DecodeContext<'_> {
         });
         match result {
             Ok(curve) => {
+                for warning in detail.warnings {
+                    self.scan_diagnostic(source_order, &warning);
+                }
                 self.append_link(source_order, curve.as_str())?;
                 self.geometry_transferred = true;
                 self.pending_details.push(PendingDetail {
                     source_order,
                     key,
                     space,
+                    view_chunk: detail.view_chunk,
                     view: detail.view,
                     boundary: detail.boundary,
                     page_per_model_ratio: detail
@@ -199,7 +204,7 @@ impl DecodeContext<'_> {
         self.views.read_detail(
             self.expand.ctx(),
             self.scan.data,
-            pending.view.clone(),
+            (pending.view_chunk.clone(), pending.view.clone()),
             self.scan.archive,
             scale,
             pending.source_order,

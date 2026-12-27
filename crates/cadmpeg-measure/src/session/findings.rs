@@ -47,10 +47,11 @@ use super::{
     MeasureSession,
 };
 use crate::body::{closure, BodyInput};
+use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemKind, PassAllowance};
 use crate::canonical::placement::Placement;
 use crate::context::{Eval, Work};
-use crate::edges::{measure_edge, EdgeGeometry};
+use crate::edges::measure_edge;
 use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
 use crate::failure::Outcome;
 use crate::owners::Owners;
@@ -93,7 +94,7 @@ impl<'ir> MeasureSession<'_, 'ir> {
             .map(|(findings, _)| findings)
     }
 
-    pub(super) fn combined_findings_and_rows(
+    pub(crate) fn combined_findings_and_rows(
         &self,
         ctx: &DecodeContext<'_>,
         declared_scope: &BTreeSet<&'ir str>,

@@ -44,7 +44,7 @@ pub(super) fn is_settings_stream(
 
 pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bool {
     meta.types.iter().any(|row| {
-        row.type_guid.as_str().eq_ignore_ascii_case(SETTINGS_GUID)
+        row.is_type(SETTINGS_GUID)
             && SETTINGS_VERSIONS.contains(&row.version)
             && row.entities.values().len() != 0
     })
@@ -151,37 +151,6 @@ pub(crate) fn decode_settings(
     Ok(out)
 }
 
-fn rule_thickness(
-    mut view: View<'_>,
-    version: u32,
-    types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Option<(PositiveReal, u64)> {
-    use crate::layout::sheet_metal_rule_prefix as rule;
-    view.skip(rule::ZERO_RUN_11)?;
-    if view.take(rule::ENTRY_WORD - rule::ZERO_RUN_11)? != [0; 10] {
-        return None;
-    }
-    if version == 0 {
-        let count = view.u32_le()?;
-        let count = view.counted(u64::from(count), 11)?;
-        for _ in 0..count.get() {
-            let target = local(&mut view).ok()??;
-            let (guid, _) = types.get(target)?;
-            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) {
-                return None;
-            }
-        }
-    }
-    view.skip(rule::FIRST_ENTRY_NAME - rule::ENTRY_WORD)?;
-    let (name, width) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(view.unread(), 0, 1..=64)?;
-    if name != "Thickness" || width != rule::THICKNESS - rule::FIRST_ENTRY_NAME {
-        return None;
-    }
-    view.skip(width)?;
-    let offset = u64_from_index(view.position());
-    Some((PositiveReal::new(view.f64_le()?)?, offset))
-}
-
 struct SettingsFields {
     mask: u32,
     inputs: DesignSheetMetalSettingsInputs,
@@ -234,7 +203,7 @@ fn typed_local(
 
 #[derive(Clone, Default)]
 struct Rule {
-    thickness: Option<(PositiveReal, u64)>,
+    thickness: Option<Located<PositiveReal>>,
     bend_radius: Option<Located<NonNegativeReal>>,
     k_factor: Option<Located<FiniteReal>>,
     name: Option<String>,
@@ -263,10 +232,9 @@ impl SettingsStream<'_> {
         let values = sheet_metal_rule_record::read(view, version, self.by_entity, |index| {
             self.primary_view(u64::from(index))
         });
-        let thickness = rule_thickness(view, version, self.by_entity).or_else(|| {
-            let thickness = values.as_ref()?.thickness?;
-            Some((thickness.value, thickness.offset))
-        });
+        let thickness =
+            sheet_metal_rule_record::first_entry_thickness(view, version, self.by_entity)
+                .or_else(|| values.as_ref()?.thickness);
         let bend_radius = values.as_ref().and_then(|values| values.bend_radius);
         let k_factor = values.as_ref().and_then(|values| values.k_factor);
         let assumed = match version {
@@ -328,8 +296,8 @@ impl SettingsStream<'_> {
             presentation_record_index: fields.presentation,
             owner_record_index: fields.owner,
             context_record_index: fields.context,
-            rule_thickness: rule.thickness.map(|(thickness, _)| thickness),
-            rule_thickness_offset: rule.thickness.map(|(_, offset)| offset),
+            rule_thickness: rule.thickness.map(|thickness| thickness.value),
+            rule_thickness_offset: rule.thickness.map(|thickness| thickness.offset),
             rule_bend_radius: rule.bend_radius,
             rule_k_factor: rule.k_factor,
             rule_name: rule.name,
@@ -398,12 +366,7 @@ fn parse_order(
     let mut view = View::over_retained(bytes.get(frame.start..frame.end)?);
     let primary_class = header(&mut view, frame.entity_id)?;
     let registration = registrations.get(tagged_row(primary_class)?)?;
-    if !registration
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(SETTINGS_GUID)
-        || registration.version != version
-    {
+    if !registration.is_type(SETTINGS_GUID) || registration.version != version {
         return None;
     }
     if view.take(settings_prefix::OVERRIDE_MASK)? != [0; settings_prefix::OVERRIDE_MASK] {
@@ -502,9 +465,7 @@ fn parse_order(
     let paired_class = header(&mut view, frame.entity_id)?;
     if !registrations
         .get(tagged_row(paired_class)?)?
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(PAIRED_GUID)
+        .is_type(PAIRED_GUID)
     {
         return None;
     }

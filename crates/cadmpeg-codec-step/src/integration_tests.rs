@@ -166,6 +166,8 @@ mod tolerance_order;
 
 mod near_coincident_edges;
 mod reflected_and_visibility;
+mod scaled_bodies;
+mod scaled_occurrences;
 
 mod tolerant_edges;
 

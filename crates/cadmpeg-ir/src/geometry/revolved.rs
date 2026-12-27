@@ -108,7 +108,7 @@ impl RevolvedForm {
 }
 
 /// The spline surface that equals a [`RevolvedForm`] over a parameter box.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct RevolvedPatch {
     /// The surface. Its `u` is the spline parameter of the turn.
     pub surface: NurbsSurface,

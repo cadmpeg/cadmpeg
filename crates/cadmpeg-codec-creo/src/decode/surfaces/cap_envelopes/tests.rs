@@ -267,6 +267,7 @@ fn cap_envelope_withholding_blocks_feature_membership_circle_fallback() {
             &scan,
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
         .expect("bounded source identities");

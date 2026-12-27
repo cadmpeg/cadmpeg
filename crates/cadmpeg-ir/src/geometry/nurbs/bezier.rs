@@ -6,7 +6,7 @@ use crate::math::sum::ExactSignedSum;
 use crate::units::FinitePoint3;
 
 /// One nonempty knot span and its homogeneous Bezier control polygon.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, cadmpeg_derive::New)]
 pub struct HomogeneousBezierSpan<const DIMENSION: usize = 4> {
     /// The span's original parameter interval.
     pub domain: [f64; 2],

@@ -90,14 +90,14 @@ pub(crate) struct FaceProfileSetResolution<'a> {
     pub(crate) ctx: &'a DecodeContext<'a>,
 }
 
-struct CapSearch<'a> {
+struct CapSearch<'a, S: std::hash::BuildHasher = cadmpeg_ir::identity_hash::FastBuildHasher> {
     preceding: &'a AsmHistoricalTopology,
     topology: &'a AsmHistoricalTopology,
     inserted: &'a [i64],
     length: f64,
     members: usize,
     resolved: &'a [i64],
-    changed: &'a HashSet<i64>,
+    changed: &'a HashSet<i64, S>,
     new_body: bool,
     reversed: bool,
     tolerance: f64,
@@ -315,7 +315,7 @@ fn bind_one(
     };
     let tolerance = resolution.linear_tolerance;
     let changes = &transition.topology.faces;
-    let changed: HashSet<i64> = changes
+    let changed: FastSet<i64> = changes
         .deleted
         .iter()
         .chain(&changes.updated)
@@ -526,7 +526,7 @@ fn parallel(normal: Vector3, frame: &PlaneFrame) -> bool {
         .is_some_and(|normal| (normal.dot(frame.normal()).abs() - 1.0).abs() <= PARALLEL_CAP)
 }
 
-fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
+fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> CapReading {
     let &CapSearch {
         preceding,
         topology,

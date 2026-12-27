@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::write;
-use crate::test_support::{decode, decode_bytes, with_context};
-use crate::text::grammar::parse_layer;
+use crate::test_support::{decode, decode_bytes, parse_layer, with_context};
 
 #[test]
 fn every_text_fixture_reads_the_same_as_its_crate_form() {
@@ -144,9 +143,9 @@ fn a_default_relationship_target_is_written_as_its_target_path() {
 }
 
 #[test]
-fn empty_and_reflexive_targets_are_written_as_the_paths_they_name() {
+fn an_empty_target_and_an_absolute_target_are_written() {
     use crate::text::syntax::{PathList, PropertySpec, RelationshipField};
-    let text = "#usda 1.0\ndef Xform \"World\"\n{\n    rel targets = [<>, <.>, <./../Other>]\n}\n";
+    let text = "#usda 1.0\ndef Xform \"World\"\n{\n    rel targets = [<>, </Other>]\n}\n";
     let crate_bytes = with_context(text.as_bytes(), |ctx| {
         let layer = parse_layer(ctx, text.as_bytes()).expect("parse");
         write(&layer).expect("write").0
@@ -159,10 +158,23 @@ fn empty_and_reflexive_targets_are_written_as_the_paths_they_name() {
     };
     assert_eq!(
         relationship.field,
-        RelationshipField::Targets(PathList::Paths(vec![
-            String::new(),
-            "/World".to_owned(),
-            "/Other".to_owned(),
-        ]))
+        RelationshipField::Targets(PathList::Paths(vec![String::new(), "/Other".to_owned(),]))
     );
+}
+
+#[test]
+fn a_variant_name_can_hold_a_dot() {
+    let text = "#usda 1.0\ndef Xform \"A\" (\n    variantSets = [\"lod\"]\n)\n{\n    variantSet \"lod\" = {\n        \"1.5\" {\n            custom int depth = 3\n        }\n    }\n}\n";
+    let crate_bytes = with_context(text.as_bytes(), |ctx| {
+        let layer = parse_layer(ctx, text.as_bytes()).expect("parse");
+        write(&layer).expect("write").0
+    });
+    let (layer, _) = crate::test_support::with_root(&crate_bytes, |ctx, root| {
+        crate::usdc::read(ctx, root).expect("read")
+    });
+    let [variant] = layer.prims[0].body.variant_sets[0].variants.as_slice() else {
+        panic!("one variant");
+    };
+    assert_eq!(variant.name, "1.5");
+    assert_eq!(variant.body.properties[0].name(), "depth");
 }

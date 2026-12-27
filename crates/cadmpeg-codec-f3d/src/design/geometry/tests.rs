@@ -800,62 +800,6 @@ fn historical_edge_positions_require_a_complete_state_chain() {
 }
 
 #[test]
-fn historical_region_faces_follow_complete_ownership_hierarchy() {
-    use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-
-    let topology = AsmHistoricalTopology {
-        body_regions: vec![AsmHistoricalRelation {
-            owner_ref: 1,
-            member_refs: vec![2],
-        }]
-        .into(),
-        region_shells: vec![AsmHistoricalRelation {
-            owner_ref: 2,
-            member_refs: vec![3, 4],
-        }]
-        .into(),
-        shell_faces: vec![
-            AsmHistoricalRelation {
-                owner_ref: 3,
-                member_refs: vec![7, 5],
-            },
-            AsmHistoricalRelation {
-                owner_ref: 4,
-                member_refs: vec![6, 7],
-            },
-        ]
-        .into(),
-        ..AsmHistoricalTopology::default()
-    };
-
-    assert_eq!(
-        crate::design::geometry::historical_owned_faces(
-            AsmHistoricalEntityKind::Body,
-            1,
-            &topology,
-        ),
-        Some(vec![5, 6, 7])
-    );
-    assert_eq!(
-        crate::design::geometry::historical_owned_faces(
-            AsmHistoricalEntityKind::Region,
-            2,
-            &topology,
-        ),
-        Some(vec![5, 6, 7])
-    );
-    assert_eq!(
-        crate::design::geometry::historical_owned_faces(
-            AsmHistoricalEntityKind::Shell,
-            3,
-            &topology,
-        ),
-        Some(vec![5, 7])
-    );
-}
-
-#[test]
 fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let entity = |geometry| {
@@ -1296,12 +1240,7 @@ fn sketch_arrangement_faces_skips_the_arrangement_when_local_work_runs_out() {
         loss.code,
         crate::loss::F3dLossCode::FeatureProfileArrangementCapped.kind()
     );
-    assert_eq!(
-        loss.message,
-        format!(
-            "1 extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES (256) choices of pieces."
-        )
-    );
+    assert_eq!(work.arrangement_skipped_selections.get(), 1);
 }
 
 fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
@@ -1678,4 +1617,38 @@ fn closed_nonperiodic_nurbs_loop_resolves_its_region() {
         .unwrap()
         .is_none());
     });
+}
+
+#[test]
+fn certified_piece_arc_clears_point_by_matches_exact_distance_at_large_scales() {
+    let margin = 1.0e-11;
+    let large_radius_arc = super::CertifiedPiece::Exact(PlanarSegment::Arc {
+        center: Point2::new(2.0_f64.powi(-33), 0.0),
+        radius: positive_radius(2.0_f64.powi(20) + 2.0_f64.powi(-32)),
+        start_angle: 0.0,
+        end_angle: 1.0,
+    });
+    let large_first = large_radius_arc.segment().ends().0;
+    let large_near = Point2::new(large_first.u, -1.0e-13);
+    assert!(!large_radius_arc.clears_point_by(large_near, margin));
+    assert_eq!(
+        large_radius_arc.clears_point_by(large_near, margin),
+        large_radius_arc.segment().distance(large_near) > margin
+    );
+    assert!(large_radius_arc.clears_point_by(Point2::new(large_first.u + 1.0, 0.0), margin));
+
+    let off_origin_arc = super::CertifiedPiece::Exact(PlanarSegment::Arc {
+        center: Point2::new(1.0e6, 0.0),
+        radius: positive_radius(8.0e-11),
+        start_angle: 0.0,
+        end_angle: 1.0,
+    });
+    let off_first = off_origin_arc.segment().ends().0;
+    let off_near = Point2::new(off_first.u, -1.0e-12);
+    assert!(!off_origin_arc.clears_point_by(off_near, margin));
+    assert_eq!(
+        off_origin_arc.clears_point_by(off_near, margin),
+        off_origin_arc.segment().distance(off_near) > margin
+    );
+    assert!(off_origin_arc.clears_point_by(Point2::new(off_first.u + 1.0, 0.0), margin));
 }

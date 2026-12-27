@@ -28,7 +28,7 @@
 
 **Question.** What does a stated `scale` of a swept surface (type 67) do to the sweep parameter?
 
-**Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction. Under [`parasolid.md`](parasolid.md) §6.1 and open item "SWEPT_SURF scale" in [`parasolid-open-items.md`](parasolid-open-items.md), a finite `scale` reads as a linear sweep along `sweep` at unit parameter speed; the Solid Edge decoder applies that reading and charges `surface.swept-scale-assumed`.
+**Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction. Under [`parasolid.md`](parasolid.md) §6.1 and open item "SWEPT_SURF scale samples" in [`parasolid-open-items.md`](parasolid-open-items.md), a finite `scale` is the least curvature radius of the section and does not scale the sweep. The Solid Edge decoder does not compare the two values, and charges `surface.swept-scale-assumed`.
 
 **Need.** A Solid Edge part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
 
@@ -129,6 +129,14 @@ extrusion depths. A radius slot can name a `Double Value Object`. The decoder
 reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 **Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface. A round whose radius slot names a `Double Value Object`, with a copy that differs in the radius only.
+
+### DR-5238. Edges that a round continues along
+
+**Question.** Along which tangent edges does a round continue?
+
+**Known.** The table of §7.3 agrees with rounds next to one arc or one spline edge. A round of the middle one of three tangent arcs changes all three arcs and the straight edges next to them. In a run of a straight edge, three arcs of the radii `r`, `3r` and `r` and a straight edge, a round of the first arc also changes the first straight edge and the second arc, but not the third arc. The face of the round on the second arc does not leave the body there. The proxies of a straight edge and of an arc store the carrier and the ends of the edge. No read field states the side of the body.
+
+**Need.** Save the round of the first arc with other ratios of the radii and with other round radii, and compare where it ends.
 
 ### DR-1281. Side value 6
 
@@ -531,8 +539,8 @@ first listed member has a free end. The following cases agree with the walk:
 
 The decoder reads the other cases by the same rules and charges
 `feature.open-profile-side-assumed`. It states no side for chains that disagree.
-For the thickness side of a base contour flange it assumes the walk of section
-15.5 and charges `sheet-metal.contour-thickness-assumed`.
+For the thickness side of a base contour flange it uses the same walk (§15.5)
+and charges `sheet-metal.contour-thickness-assumed`.
 
 **Need.** Save a cutout whose first listed member lies inside the chain, and
 compare the trimmed walls with the walk. Save a protrusion with two open
@@ -898,3 +906,19 @@ bytes, operand entries and trailing value block.
 **Known.** Section 8.1 states the `JMFastMirrorFunction` seed list at function-name end `+ 88` and the `JMFastPatternFunction` seed list at `+ 116` (header `0x80000010`, `u32` count, mark `0x80000000` or `0x10` when count is zero, entries at stride `20`). When count is `0` with mark `0x10`, the wrapper group slot still names an earlier feature, while the carrier stores no seed and the feature leaves no surviving faces; the decoder refuses the empty list with `feature.pattern-unread`. For multi-seed `JMFastMirrorFunction` and `JMFastPatternFunction` carriers, `SolidEdge/MNKR_ATTR_CID` names only the carrier object and `MONIKER/MONIKER_DATA_ATTRIB` carries only the body GUID index and creation-order face index, so faces emit `TopoName::Generated` and the document charges `face.pattern-copy-unstated` (§12.1).
 
 **Need.** Save a part with a multi-seed fast mirror and a multi-seed fast pattern, then delete the sole mirrored seed in a copy (leaving an empty fast mirror if retained) and compare the carrier seed list, trailing carrier bytes, and `SolidEdge/MNKR_ATTR_CID` and `MONIKER/MONIKER_DATA_ATTRIB` face attributes.
+
+### DR-5237. Edge sets of a chamfer with two sizes
+
+**Question.** Where does a chamfer of type `42` or `43` with several edge sets store its reference faces, its second setback and its angle?
+
+**Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
+
+**Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
+
+### DR-5426. `Attachments` stream of a drawing
+
+**Question.** Does a drawing store the root stream `Attachments`, and does it hold the site records of an assembly?
+
+**Known.** An assembly stores the stream (§9.3). The decoder asks for the stream in each document type and accepts its absence, so a drawing view whose link does not read states a definition without a path when the stream is absent.
+
+**Need.** Save a drawing with views of two model documents and compare its root streams with those of an assembly of the same documents.

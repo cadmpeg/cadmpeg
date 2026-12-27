@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records of the read that the sketches of the part look up.
 
-use cadmpeg_core::decode::unique_index;
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -116,11 +115,4 @@ pub(super) fn first<K: Eq + Hash, V>(pairs: impl Iterator<Item = (K, V)>) -> Has
         values.entry(key).or_insert(value);
     }
     values
-}
-
-pub(super) fn only<K: Eq + Hash, V>(pairs: impl Iterator<Item = (K, V)>) -> HashMap<K, V> {
-    unique_index(pairs)
-        .into_iter()
-        .filter_map(|(key, value)| Some((key, value?)))
-        .collect()
 }

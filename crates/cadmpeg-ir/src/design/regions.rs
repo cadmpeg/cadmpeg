@@ -68,7 +68,7 @@ impl Nearness {
 }
 
 /// A sketch entity as the arrangement reads it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct ArrangedEntity<'a> {
     /// The entity's id.
     pub id: &'a SketchEntityId,
@@ -1104,6 +1104,24 @@ impl Arrangement {
             lost,
             touches,
         }
+    }
+
+    /// The start and the end of each piece of `entity`, in the entity's
+    /// direction. The one piece of an uncut closed curve ends where it starts.
+    ///
+    /// # Errors
+    ///
+    /// The entity is no curve of this arrangement that is read, or its cuts are
+    /// not all read.
+    pub fn piece_ends(&self, entity: &SketchEntityId) -> Projected<Vec<[Point2; 2]>> {
+        let index = self.slot(entity)?;
+        self.cuts(index)?;
+        let curve = &self.curves[index];
+        Ok(self
+            .pieces(index)?
+            .iter()
+            .map(|piece| [piece.from, piece.to].map(|parameter| curve.point_at(parameter)))
+            .collect())
     }
 
     fn pieces(&self, index: usize) -> Projected<Vec<Covered>> {

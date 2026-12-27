@@ -76,8 +76,11 @@ pub(super) struct Out {
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
     pub(super) conic_ratio: Vec<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: Vec<ParameterId>,
     fillet_radii: Vec<FeatureId>,
     unread: Vec<(FeatureId, &'static str)>,
+    table_pattern_unread: Vec<(FeatureId, &'static str)>,
     sketch_pattern_layouts: Vec<(FeatureId, usize)>,
     sketch_pattern_counts: Vec<(FeatureId, usize, Option<usize>)>,
     native: Vec<FeatureId>,
@@ -94,6 +97,8 @@ pub(super) struct Out {
     free_positions: Vec<FeatureId>,
     face_named_seeds: Vec<FeatureId>,
     copied_seeds: Vec<FeatureId>,
+    /// The fill patterns.
+    fill_patterns: Vec<FeatureId>,
     named_bodies: Vec<FeatureId>,
     partly_named_seeds: Vec<FeatureId>,
     contradicted_axes: Vec<FeatureId>,
@@ -106,6 +111,8 @@ pub(super) struct Out {
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
+    /// The helices whose axis and start follow from their words.
+    helix_frames: Vec<FeatureId>,
 }
 
 impl Out {
@@ -125,7 +132,15 @@ impl Out {
         self.extrudes.profiles.differs.clone()
     }
 
+    #[cfg(test)]
     pub(super) fn notes(&self) -> Vec<LossNote> {
+        self.notes_with_configured(&[])
+    }
+
+    pub(super) fn notes_with_configured(
+        &self,
+        configured_unread: &[(FeatureId, &'static str)],
+    ) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
         for (feature, points, instances) in &self.sketch_pattern_counts {
             let instances =
@@ -273,6 +288,16 @@ impl Out {
                  stored point and direction stay native options"
             )));
         }
+        if !self.helix_frames.is_empty() {
+            let features = self.helix_frames.iter();
+            notes.push(SldprtLossCode::DesignHelixFrameAssumed.note(format!(
+                "{} helices have no curve in the solid: {}. Their turn words and their circle \
+                 give the axis, the radius and the hand. Assumed: the start angle turns from the \
+                 x axis of the sketch about its normal.",
+                self.helix_frames.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.extension_methods.is_empty() {
             notes.push(SldprtLossCode::DesignExtensionMethodAssumed.note(format!(
                 "{} surface extensions store no method that the decoder reads: {}. Assumed: one \
@@ -286,7 +311,8 @@ impl Out {
             notes.push(
                 SldprtLossCode::DesignFilletDistanceSideAssumed.note(format!(
                     "{} fillets have two distances and do not tell which face each lies on: {}. \
-                 Assumed: the first distance lies on the face whose loop runs with the edge.",
+                 Assumed: the first distance lies on the face whose loop runs with the edge, or on \
+                 the first faces of a face fillet.",
                     self.fillet_distances.len(),
                     NamedCount::of(&self.fillet_distances),
                 )),
@@ -536,13 +562,39 @@ impl Out {
             };
             notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
         }
-        notes.extend(operand_note(&self.unread));
+        if !self.fill_patterns.is_empty() {
+            let features = self.fill_patterns.iter();
+            notes.push(SldprtLossCode::DesignPatternLayoutNative.note(format!(
+                "{} fill patterns keep their layout, and the seed that a pattern makes itself, as \
+                 native options: {}",
+                self.fill_patterns.len(),
+                NamedCount::of(features),
+            )));
+        }
+        notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
     }
 
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
         self.unread.clone()
     }
+
+    pub(super) fn table_pattern_unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
+        self.table_pattern_unread.clone()
+    }
+}
+
+pub(super) fn merge_unread(
+    base: &[(FeatureId, &'static str)],
+    extra: &[(FeatureId, &'static str)],
+) -> Vec<(FeatureId, &'static str)> {
+    let mut merged = base.to_vec();
+    for item in extra {
+        if !merged.contains(item) {
+            merged.push(item.clone());
+        }
+    }
+    merged
 }
 
 pub(super) fn adds_material(record: &records::Feature) -> bool {
@@ -589,6 +641,14 @@ impl Reader<'_> {
         let unread = (self.feature.id.clone(), operand);
         if self.out.unread.last() != Some(&unread) {
             self.out.unread.push(unread);
+        }
+    }
+
+    fn table_pattern_unread(&mut self, operand: &'static str) {
+        self.unread(operand);
+        let unread = (self.feature.id.clone(), operand);
+        if !self.out.table_pattern_unread.contains(&unread) {
+            self.out.table_pattern_unread.push(unread);
         }
     }
 
@@ -681,6 +741,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             let free = !shown
                 && names.any(|name| {
                     let parameter = context.entries.owned(&feature.id, name);
+                    let parameter = parameter.filter(|own| !context.entries.repeats(own));
                     parameter.is_some_and(|parameter| {
                         let mut held = out.bound[bound..].iter().map(|(held, _)| held);
                         !((offset && name == "D1") || held.any(|held| held == parameter))

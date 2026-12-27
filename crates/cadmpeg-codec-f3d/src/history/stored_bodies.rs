@@ -1,24 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind stored-body scopes.
 
+use crate::brep::Brep;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Body;
-use std::collections::HashMap;
 
 pub(super) struct ActiveBodies<'a> {
-    by_slot: HashMap<i64, Vec<&'a BodyId>>,
+    by_slot: FastMap<i64, Vec<&'a BodyId>>,
     unqualified_source: Option<&'a str>,
+    /// Whether the ids of the bodies name their BREP.
+    qualified: bool,
 }
 
 impl<'a> ActiveBodies<'a> {
     pub(super) fn new(bodies: &'a [Body], primary_brep: Option<&'a str>) -> Self {
-        let mut by_slot = HashMap::<i64, Vec<&BodyId>>::new();
+        let mut by_slot = FastMap::<i64, Vec<&BodyId>>::default();
         for body in bodies {
             if let Some(slot) = super::body_closures::stable_ref(body.id.as_str()) {
                 by_slot.entry(slot).or_default().push(&body.id);
             }
         }
         Self {
+            qualified: bodies
+                .iter()
+                .any(|body| body.id.as_str().starts_with("f3d:brep/")),
             by_slot,
             unqualified_source: primary_brep.and_then(crate::brep::brep_identity_namespace),
         }
@@ -54,6 +60,24 @@ impl<'a> ActiveBodies<'a> {
             && self
                 .unique_member(slot, source)
                 .is_some_and(cadmpeg_asm::brep::emit::is_saved_free_edge_body)
+    }
+
+    /// The id that a body at `slot` of `source` takes in a stored state, where
+    /// no active body has the slot.
+    pub(super) fn stored(&self, slot: i64, source: Option<&str>) -> Option<BodyId> {
+        let source = source?;
+        if self
+            .by_slot
+            .get(&slot)
+            .is_some_and(|held| held.iter().any(|body| self.in_source(body, Some(source))))
+        {
+            return None;
+        }
+        let body = BodyId::mint(cadmpeg_f3d_native::ids::brep_entity_id(slot)).ok()?;
+        if self.qualified {
+            return Brep::qualified_body(cadmpeg_f3d_native::ids::ID_FORMAT, source, &body).ok();
+        }
+        (self.unqualified_source == Some(source)).then_some(body)
     }
 
     pub(super) fn resolve(

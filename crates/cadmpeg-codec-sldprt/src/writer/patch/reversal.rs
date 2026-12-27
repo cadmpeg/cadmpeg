@@ -18,11 +18,10 @@ impl Patcher<'_> {
         let (history, at) = self.feature_record(feature)?;
         let record = &self.native.feature_histories[history].features[at];
         let anchors = reversed_end_specs(
-            self.ctx,
             &self.native.feature_histories,
             &self.native.feature_input_lanes,
             &self.source.walked_starts,
-        )?
+        )
         .remove(&record.id)
         .unwrap_or_default();
         if anchors.is_empty() && !record.properties.contains_key(REVERSE) {

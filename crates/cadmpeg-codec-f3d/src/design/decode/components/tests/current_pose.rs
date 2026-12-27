@@ -96,8 +96,9 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
         magic,
     )
     .unwrap();
-    let ambiguous = super::super::bind_current_poses(&mut occurrences, &[pose.clone(), other]);
-    assert_eq!(ambiguous, 0);
+    let mut ambiguous = crate::loss::named_records::NamedRecords::default();
+    super::super::bind_current_poses(&mut occurrences, &[pose.clone(), other], &mut ambiguous);
+    assert!(super::super::ambiguous_current_poses_loss(&ambiguous).is_none());
     let current = occurrences[0].current_pose.as_ref().expect("current pose");
     assert_eq!(current.carrier_record_index, 11);
     assert!(occurrences[1].current_pose.is_none());
@@ -118,9 +119,16 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
         magic,
     )
     .unwrap();
+    super::super::bind_current_poses(&mut twice, &[pose, second], &mut ambiguous);
     assert_eq!(
-        super::super::bind_current_poses(&mut twice, &[pose, second]),
-        1
+        ambiguous,
+        crate::loss::named_records::NamedRecords::from_iter([twice[0].id.as_str()])
+    );
+    assert_eq!(
+        super::super::ambiguous_current_poses_loss(&ambiguous)
+            .unwrap()
+            .code,
+        crate::loss::F3dLossCode::LocalOccurrenceCurrentPoseAmbiguous.kind()
     );
     assert!(twice[0].current_pose.is_none());
 }

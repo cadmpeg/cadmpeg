@@ -19,7 +19,7 @@ use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, Verte
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::presentation::carriers::CarrierRef;
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
@@ -159,16 +159,8 @@ pub(super) fn plane_coordinates(
     points: &[Point3],
     plane: (Point3, Vector3),
 ) -> Option<Vec<[f64; 2]>> {
-    let normal = plane.1.unit()?;
-    let reference = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if normal.y.abs() <= normal.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    let u_axis = normal.cross(reference).unit()?;
-    let v_axis = normal.cross(u_axis).unit()?;
+    let normal = UnitVector3::normalized(plane.1)?;
+    let [u_axis, v_axis] = normal.derived_basis().map(Vector3::from);
     let coordinates = points
         .iter()
         .map(|point| {

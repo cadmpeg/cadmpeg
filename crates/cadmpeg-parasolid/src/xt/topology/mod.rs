@@ -15,8 +15,8 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, CurveId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
@@ -882,8 +882,9 @@ pub struct SweptSurface {
     pub section: u32,
     /// Unit sweep direction.
     pub direction: SumSquaresUnitVector3,
-    /// Whether the record states a scale, which the sweep does not apply.
-    pub scale_stated: bool,
+    /// Stated scale in metres, which the sweep does not apply. `None` where
+    /// the record stores the null real.
+    pub scale: Option<f64>,
     /// Record type-tag offset in the inflated stream.
     pub pos: usize,
 }
@@ -1160,7 +1161,7 @@ impl Graph {
                     xmt: node.xmt(),
                     section,
                     direction,
-                    scale_stated: !is_null_real(scale),
+                    scale: (!is_null_real(scale)).then_some(scale),
                     pos: node.pos(),
                 })
             })
@@ -1300,10 +1301,7 @@ impl Graph {
                 continue;
             };
 
-            candidates
-                .entry((role, node.xmt()))
-                .and_modify(|candidate| *candidate = None)
-                .or_insert(Some(node));
+            cadmpeg_core::decode::insert_unique(&mut candidates, (role, node.xmt()), node);
         }
         let mut required = BTreeSet::new();
         for target in self
@@ -1391,10 +1389,11 @@ impl Graph {
                 .and_then(Node::edge_fields)
                 .and_then(|edge| edge.curve)
             {
-                self.edge_by_curve
-                    .entry(u32::from(curve))
-                    .and_modify(|edge| *edge = None)
-                    .or_insert(Some(key.1));
+                cadmpeg_core::decode::insert_unique(
+                    &mut self.edge_by_curve,
+                    u32::from(curve),
+                    key.1,
+                );
             }
         }
         self.vertex_xmts.clear();
@@ -1643,17 +1642,11 @@ impl Graph {
     }
 
     fn select_unique_candidates(mut candidates: Vec<NodeCandidate>) -> Vec<NodeCandidate> {
-        let mut by_key = BTreeMap::<(NodeKind, u32), Option<NodeCandidate>>::new();
-        for &node in &candidates {
-            match by_key.entry((node.kind, node.xmt())) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(node));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
-        }
+        let by_key = cadmpeg_core::decode::unique_btree_index(
+            candidates
+                .iter()
+                .map(|&node| ((node.kind, node.xmt()), node)),
+        );
         let mut selected = 0;
         for candidate in by_key.into_values().flatten() {
             candidates[selected] = candidate;

@@ -120,6 +120,8 @@ pub struct EntryRecord {
     pub compression: ZipCompression,
     /// Whether the declared payload is encrypted.
     pub encrypted: bool,
+    /// General-purpose bit flags from the central or recovered local header.
+    pub flags: u16,
     /// CRC-32 of the uncompressed payload.
     pub crc32: u32,
     /// Compressed payload size.
@@ -204,6 +206,30 @@ impl EntryRecord {
     /// Whether this entry is a folder: a folder name, and no content.
     pub fn is_folder(&self) -> bool {
         self.uncompressed_size == 0 && MemberPath::of(&self.name) == MemberPath::Folder
+    }
+
+    /// Whether `self` and `other` declare the same member: matching
+    /// compression, general-purpose flags, CRC-32, sizes, and
+    /// stored payload bytes in `archive`.
+    pub fn same_member_as(&self, other: &Self, archive: View<'_>) -> bool {
+        if self.compression != other.compression
+            || self.flags != other.flags
+            || self.crc32 != other.crc32
+            || self.compressed_size != other.compressed_size
+            || self.uncompressed_size != other.uncompressed_size
+        {
+            return false;
+        }
+        let (Ok(left_range), Ok(right_range)) = (self.stored_range(), other.stored_range()) else {
+            return false;
+        };
+        if left_range == right_range {
+            return true;
+        }
+        matches!(
+            (slice(archive, left_range), slice(archive, right_range)),
+            (Some(left), Some(right)) if left.window() == right.window()
+        )
     }
 
     fn verify(&self, bytes: &[u8]) -> Result<(), CodecError> {
@@ -454,6 +480,12 @@ impl<'a> ArchiveSnapshot<'a> {
         bytes.starts_with(&LocalHeader::SIGNATURE)
     }
 
+    /// Whether `bytes` start as a ZIP archive does: at a member or, in an archive
+    /// without members, at the end record.
+    pub fn starts_archive(bytes: &[u8]) -> bool {
+        Self::starts_with_member(bytes) || bytes.starts_with(b"PK\x05\x06")
+    }
+
     /// Whether `bytes`, a file of a format with a packaged and a bare form, are
     /// the package: they start at a member, or they end in a directory and
     /// `is_bare` does not recognize their start as the bare form.
@@ -529,6 +561,11 @@ impl<'a> ArchiveSnapshot<'a> {
     /// Returns declarations in directory order, or physical order during recovery.
     pub fn entries(&self) -> &[EntryRecord] {
         &self.entries
+    }
+
+    /// The member that stands first in the bytes.
+    pub fn first_member(&self) -> Option<&EntryRecord> {
+        self.entries.iter().min_by_key(|entry| entry.header_start)
     }
 
     /// Detection probe for bytes that do not start at a local header: whether

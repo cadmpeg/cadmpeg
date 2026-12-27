@@ -430,3 +430,41 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
         );
     }
 }
+
+#[test]
+fn supported_long_frame_cancels_large_translations_without_overflow() {
+    let (_, scope, _, _) = fixture();
+    let mut scope = version_twelve(scope, 578, vec![100, 41, 300, 301, 302, 303, 304, 305]);
+    let local = [
+        [1.0, 0.0, 0.0, 1.3e308],
+        [0.0, 1.0, 0.0, 1.3e308],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+        slot.get_or_insert_with(Default::default).transform = Some(DesignCoilTransform {
+            transform: local.try_into().unwrap(),
+            transform_offset: 77,
+        });
+    }
+    let mut placement = version_four_placement();
+    let support = [
+        [0.6, 0.8, 0.0, -1.7e307],
+        [-0.8, 0.6, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut matrix = placement.fields.matrix.unwrap();
+    matrix.value = support.try_into().unwrap();
+    placement.fields.matrix = Some(matrix);
+    assert!(super::super::checked_solved_frame(&placement).is_some());
+    let (placed, _) = supported_long_frame(&scope, std::slice::from_ref(&placement))
+        .expect("canceling translations must compose finitely");
+    let rows = placed.rows();
+    assert!(
+        (rows[0][3] - 1.65e308).abs() < 1.0e295,
+        "got {}",
+        rows[0][3]
+    );
+    assert!((rows[1][3] + 2.6e307).abs() < 1.0e294, "got {}", rows[1][3]);
+}

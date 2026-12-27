@@ -1,7 +1,7 @@
 //! The end of an extrusion whose end spec only the archive walk reads.
 
 use super::*;
-use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget};
+use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget, WalkedEntity};
 use crate::resolved_features::extrusion_start::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
@@ -100,16 +100,13 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
             foreign: None,
         };
         let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let lanes = std::slice::from_ref(&lane);
-        let spec = extrusion_end_specs(&ctx, &histories, lanes, &walked)
-            .unwrap()
+        let spec = extrusion_end_specs(&histories, lanes, &walked)
             .remove("extrusion")
             .unwrap();
         assert!(matches!(spec.termination, Some(Termination::Face { .. })));
         assert_eq!(spec.reversed, Some(true));
-        let anchors = reversed_end_specs(&ctx, &histories, lanes, &walked)
-            .unwrap()
+        let anchors = reversed_end_specs(&histories, lanes, &walked)
             .remove("extrusion")
             .unwrap();
         let [anchor] = anchors.as_slice() else {
@@ -117,8 +114,7 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
         };
         assert_eq!(anchor.offset + end_spec::REVERSAL, KIND_AT - 6);
         let unwalked = WalkedStartTags::default();
-        assert!(reversed_end_specs(&ctx, &histories, lanes, &unwalked)
-            .unwrap()
+        assert!(reversed_end_specs(&histories, lanes, &unwalked)
             .get("extrusion")
             .is_none_or(Vec::is_empty));
     }
@@ -150,8 +146,12 @@ fn two_walked_directions_take_their_references_in_order() {
             7,
             7,
             vec![
-                Some(WalkedEndTarget::Body(vec![74, 5, 7, 0, 1])),
-                Some(WalkedEndTarget::Body(vec![74, 6, 7, 0, 1])),
+                Some(WalkedEndTarget::Body(Box::new(WalkedEntity::Body(Some(
+                    vec![74, 5, 7, 0, 1],
+                ))))),
+                Some(WalkedEndTarget::Body(Box::new(WalkedEntity::Body(Some(
+                    vec![74, 6, 7, 0, 1],
+                ))))),
             ],
             "ToFace",
         ),
@@ -173,14 +173,11 @@ fn two_walked_directions_take_their_references_in_order() {
             direction: None,
         };
         exact.insert_end_specs(&lane.id, vec![spec]);
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let spec = extrusion_end_specs(
-            &ctx,
             &histories,
             std::slice::from_ref(&lane),
             &WalkedStartTags::of(&exact),
         )
-        .unwrap()
         .remove("extrusion")
         .expect("the extrusion's end spec");
         assert!(
@@ -190,7 +187,8 @@ fn two_walked_directions_take_their_references_in_order() {
                     if reference.ends_with(":120")
             ) || matches!(
                 &spec.termination,
-                Some(Termination::Body { list, .. }) if kind == 7 && list[1] == 5
+                Some(Termination::Body { body, .. })
+                    if kind == 7 && matches!(&**body, WalkedEntity::Body(Some(list)) if list[1] == 5)
             )
         );
         let stated = match &spec.second {

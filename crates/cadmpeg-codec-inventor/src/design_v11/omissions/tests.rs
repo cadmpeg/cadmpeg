@@ -10,6 +10,7 @@ use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
+use cadmpeg_ir::design::refs::{Evaluated, Member};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_test_support::ids::mint;
@@ -78,16 +79,16 @@ fn output_losses_keyed(
             delta.records.bodies.push(body.clone());
         }
         ir.design.evaluations.push(Evaluation {
-            id,
-            scope: ir.model.product_definitions[0].id.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: state_base,
                 delta,
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                id,
+                ir.model.product_definitions[0].id.clone(),
+                Evaluated::State(Position::After(Member::Feature(feature.clone()))),
+                EvaluationStatus::Current,
+            )
         });
     }
     let mut held = role

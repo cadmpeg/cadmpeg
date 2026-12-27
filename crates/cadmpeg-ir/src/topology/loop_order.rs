@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 // resource-cap: MAX_LOOP_ORDER_STEPS = 4
 const MAX_LOOP_ORDER_STEPS: usize = 1 << 16;

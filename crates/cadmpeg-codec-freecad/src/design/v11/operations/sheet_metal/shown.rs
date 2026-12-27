@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::ops::sheet_metal::{BendLineFace, BendZone, LineSide, RadiusSide};
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::index::records::TopologyRecords;
@@ -244,19 +245,16 @@ impl Sheet {
             })
             .ok_or("its stored body has no face in the plane of its bend line")?;
         let left = along.as_raw().cross(*outward.as_raw());
-        let [low, high] = carriers
+        let heights = carriers
             .iter()
             .flat_map(|(flat, _)| &flat.vertices)
-            .map(|vertex| vertex.vector_from(fold.start).dot(left))
-            .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], at| {
-                [low.min(at), high.max(at)]
-            });
-        let (fixed_side, moving) = if low >= -POSITION_TOLERANCE && high > POSITION_TOLERANCE {
-            (LineSide::Left, left.scale(-1.0))
-        } else if high <= POSITION_TOLERANCE && low < -POSITION_TOLERANCE {
-            (LineSide::Right, left)
-        } else {
-            return Err("its stored body does not show which side of its bend line stays put");
+            .map(|vertex| vertex.vector_from(fold.start).dot(left));
+        let (fixed_side, moving) = match Side::of_values(heights, POSITION_TOLERANCE) {
+            Side::Positive => (LineSide::Left, left.scale(-1.0)),
+            Side::Negative => (LineSide::Right, left),
+            Side::On | Side::Both => {
+                return Err("its stored body does not show which side of its bend line stays put");
+            }
         };
         let depths = self
             .flats

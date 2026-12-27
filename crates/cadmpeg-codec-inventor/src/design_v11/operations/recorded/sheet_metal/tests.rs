@@ -178,6 +178,64 @@ fn attached_history_preserves_order_states_and_distinct_lengths() {
 }
 
 #[test]
+fn an_unchanged_bend_names_its_wall_and_keeps_its_lengths() {
+    use crate::feature::operation::operands::{BendControls, UnattachedPlate};
+    use cadmpeg_ir::design::options::NativeOption;
+    let bend = Operation::UnchangedBend {
+        plate: UnattachedPlate {
+            plate: feature_id("plate"),
+            attachment: ATTACHMENT.to_owned(),
+        },
+        inside_radius: nonnegative(1.0),
+        controls: Some(BendControls {
+            relief: BendRelief {
+                width: positive(2.0),
+                depth: positive(3.0),
+                minimum_remnant: nonnegative(4.0),
+                seam_gap: nonnegative(0.5),
+            },
+            transition: nonnegative(6.0),
+        }),
+    };
+    let wall = Operation::Wall {
+        profile: plate_profile().0,
+        thickness: positive(2.0),
+        side: PlateSide::Reverse,
+    };
+    let lowered = |plate: Operation| {
+        let (nodes, operations) = history(vec![("plate", plate), ("bend", bend.clone())]);
+        kind(
+            &bend,
+            SketchData::default(),
+            Nodes {
+                nodes: &nodes,
+                operations: &operations,
+            },
+        )
+    };
+    assert_eq!(
+        lowered(wall),
+        Ok(sheet::SheetMetalKind::UnchangedBend {
+            plate: feature_id("plate")
+        })
+    );
+    assert!(lowered(plate(historical(), PlateSide::Forward)).is_err());
+    let options = native_options(&bend).expect("options");
+    for (key, value) in [
+        (cadmpeg_ir::codec_name!("inventor:inside_radius"), 1.0),
+        (cadmpeg_ir::codec_name!("inventor:relief_width"), 2.0),
+        (cadmpeg_ir::codec_name!("inventor:transition_radius"), 6.0),
+    ] {
+        assert_eq!(
+            options.get(&key),
+            Some(&NativeOption::Length(Dimension::Literal(
+                Length::new(value).expect("length")
+            )))
+        );
+    }
+}
+
+#[test]
 fn generated_attachments_keep_producer_and_local_name() {
     let producer = feature_id("base");
     let value = EdgeRead::Generated {

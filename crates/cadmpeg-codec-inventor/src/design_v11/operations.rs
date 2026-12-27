@@ -105,12 +105,7 @@ pub(super) fn project(
                 node.id
             )));
         }
-        let mut definition = FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        };
+        let mut definition = FeatureDefinition::new(operation);
         if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
             let named = |reference: crate::pmdc::PmDcReference| {
                 let ordinal = reference.record_ordinal()?;
@@ -249,7 +244,9 @@ pub(super) fn project(
             bind_operands(&mut definition.operation, recorded, &binding);
             if matches!(
                 recorded,
-                Operation::Bend(_) | Operation::BendWithUnreadLine { .. }
+                Operation::Bend(_)
+                    | Operation::BendWithUnreadLine { .. }
+                    | Operation::UnchangedBend { .. }
             ) {
                 bend_controls::bind(
                     &mut definition.operation,

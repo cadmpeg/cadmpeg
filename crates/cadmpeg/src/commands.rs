@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Command execution, artifact writing, and human-readable reports.
 
-pub(crate) mod reporting;
-
-use reporting::{
+use crate::reporting::admit_report_destination;
+use crate::reporting::report_destination_refused;
+use crate::reporting::report_failure;
+use crate::reporting::write_refusal;
+use crate::reporting::CommandResult;
+use crate::reporting::REPORT_ON_STDOUT_ADVICE;
+use crate::reporting::{
     command_report_json, fidelity_diff, fidelity_differs, listing::FullReport, print_check_report,
     print_decode_report, print_dry_run, print_export_emission, print_fidelity_summary,
     print_id_delta, print_source_diff, write_command_report, write_json_report, CommandReportBody,
@@ -16,7 +20,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, Context};
-use cadmpeg_core::decode::{DecodeDemand, InspectOptions};
+use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, InspectOptions};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
@@ -27,21 +31,19 @@ use cadmpeg_registry::{
 
 use crate::application::artifact_store::{self, PayloadSpool, ReportDestination};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
-use crate::application::transcoder::{
-    self, emit_cadir_stdout, emit_export_plan, export_target, ConversionPolicy, DestinationPolicy,
-    SourceRequest, StrictnessFlags, TargetSelection, Validation,
-};
 use crate::application::validators::validate_loaded;
 use crate::design_diff::{combine_verdicts, verdict_name, DesignDiff, DesignReport};
 use crate::edit::EditRequest;
 use crate::loader;
 use crate::measure::geometry_diff::{GeometryArgs, GeometryBody, GeometryDiff};
-use crate::measure::require_design;
+use crate::measure::require_depth;
+use crate::transcoder::{
+    self, emit_cadir_stdout, emit_export_plan, export_target, ConversionPolicy, DestinationPolicy,
+    SourceRequest, StrictnessFlags, TargetSelection, Validation,
+};
 use crate::DecodeArgs;
 use cadmpeg_measure::compare::Verdict;
 use cadmpeg_registry::GeometryFindings;
-
-type CommandResult<T> = std::result::Result<T, ApplicationError>;
 
 pub(crate) struct ConversionArgs {
     pub(crate) strictness: StrictnessFlags,
@@ -52,101 +54,6 @@ pub(crate) struct ConversionArgs {
     pub(crate) report: Option<ReportDestination>,
     pub(crate) forced_input: Option<ForcedInput>,
     pub(crate) dry_run: bool,
-}
-
-#[derive(Debug)]
-struct ReportDestinationRefused(String);
-
-impl std::fmt::Display for ReportDestinationRefused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ReportDestinationRefused {}
-
-pub(crate) fn report_destination_refused(error: &anyhow::Error) -> ApplicationError {
-    anyhow::Error::new(ReportDestinationRefused(format!("{error:#}"))).into()
-}
-
-fn write_refusal<P: reporting::ReportBody>(
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: &'static str,
-    payload: &Payload<'_, P>,
-    json: bool,
-) {
-    if let Err(error) = reporting::write_payload_report(input, output, command, payload) {
-        eprintln!("warning: could not write {command} refusal report: {error:#}; preserving the original refusal");
-    }
-    if json {
-        match reporting::payload_report_json(command, payload) {
-            Ok(report) => println!("{report}"),
-            Err(error) => eprintln!("warning: could not serialize {command} refusal report: {error:#}; preserving the original refusal"),
-        }
-    }
-}
-
-pub(crate) fn report_failure<T>(
-    result: CommandResult<T>,
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: &'static str,
-    json: bool,
-    dry_run: bool,
-) -> CommandResult<T> {
-    result.inspect_err(|error| {
-        let Some(refusal) = error.refusal() else {
-            if let ApplicationError::Operational(operational) = error {
-                if operational
-                    .downcast_ref::<ReportDestinationRefused>()
-                    .is_none()
-                {
-                    let message = format!("{operational:#}");
-                    write_refusal(
-                        input,
-                        output,
-                        command,
-                        &CommandReportBody::Failed(&message, dry_run).payload(),
-                        json,
-                    );
-                }
-            }
-            return;
-        };
-        let reports = refusal.evidence().reports;
-        if command == "convert" || command == "edit" {
-            let mut stderr = io::stderr();
-            let diagnostics = (|| -> io::Result<()> {
-                if let Some(report) = reports.decode {
-                    print_decode_report(&mut stderr, report, FullReport::of(output))?;
-                    writeln!(stderr)?;
-                }
-                if let Some(report) = reports.check {
-                    print_check_report(&mut stderr, report, FullReport::of(output))?;
-                }
-                Ok(())
-            })();
-            if let Err(error) = diagnostics {
-                eprintln!("warning: could not write command diagnostics: {error}");
-            }
-        } else if command == "check" && !json {
-            if let Some(report) = reports.check {
-                if let Err(error) =
-                    print_check_report(&mut io::stdout(), report, FullReport::of(output))
-                {
-                    eprintln!("warning: could not write check diagnostics: {error}");
-                }
-            }
-        }
-        write_refusal(
-            input,
-            output,
-            command,
-            &CommandReportBody::Refused(refusal, error.load_reports(), dry_run).payload(),
-            json,
-        );
-    })
 }
 
 #[derive(Clone, Copy)]
@@ -195,7 +102,7 @@ struct InspectPayload<'a> {
 
 struct DiffReportPayload<'a> {
     diff: &'a cadmpeg_ir::IrDiff,
-    source_fidelity: &'a reporting::FidelitySummary,
+    source_fidelity: &'a crate::reporting::FidelitySummary,
     geometry: Option<GeometryBody<'a>>,
     design: Option<&'a DesignReport>,
     verdict: Option<Verdict>,
@@ -317,7 +224,7 @@ pub(crate) fn inspect(
             summary.container_kind,
             summary.entries.len()
         );
-        for line in crate::registry_view::dialect_lines(summary.dialects())? {
+        for line in crate::reporting::dialect_lines(summary.dialects())? {
             println!("{line}");
         }
         println!();
@@ -392,22 +299,6 @@ fn inspect_io_error(path: &Path, max_input_bytes: u64, error: io::Error) -> anyh
     }
 }
 
-pub(crate) const REPORT_ON_STDOUT_ADVICE: &str =
-    "pass --json to write the report to standard output instead of the text";
-
-pub(crate) fn admit_report_destination(
-    report: Option<&ReportDestination>,
-    stdout_advice: Option<&str>,
-) -> Result<(), ApplicationError> {
-    if let (Some(advice), Some(ReportDestination::Stdout)) = (stdout_advice, report) {
-        return Err(report_destination_refused(&anyhow!(
-            "refusing --report -: standard output already receives this command's primary \
-             output; {advice}"
-        )));
-    }
-    Ok(())
-}
-
 pub(crate) fn dump(
     inputs: &InputCatalog,
     path: &Path,
@@ -454,10 +345,7 @@ pub(crate) fn dump(
             spool.as_ref(),
             readers,
         )?;
-        let emission = if matches!(
-            destination,
-            crate::application::transcoder::ResolvedDestination::Stdout
-        ) {
+        let emission = if matches!(destination, crate::transcoder::ResolvedDestination::Stdout) {
             let input = loaded
                 .encode_input()
                 .with_limits(args.options().policy.limits)
@@ -542,7 +430,7 @@ pub(crate) fn check_cmd(
             inputs,
             &loaded,
             &args.options().policy,
-            args.policy.limits.work_profile(),
+            args.policy.limits.profile.work_profile(),
             GeometryFindings::All,
         )
         .map_err(|error| error.with_load(&loaded))?;
@@ -566,7 +454,7 @@ pub(crate) fn check_cmd(
             writeln!(
                 stdout,
                 "{}",
-                reporting::payload_report_json("check", &body.payload())?
+                crate::reporting::payload_report_json("check", &body.payload())?
             )?;
         } else {
             print_check_report(&mut stdout, &report, FullReport::of(report_path))?;
@@ -639,7 +527,7 @@ pub(crate) fn convert(
                 strictness: conversion.strictness.decode(),
                 ..options
             },
-            work: args.policy.limits.work_profile(),
+            work: args.policy.limits.profile.work_profile(),
             geometry: if conversion.geometry_findings {
                 GeometryFindings::All
             } else {
@@ -804,8 +692,8 @@ pub(crate) fn diff(
             None => None,
         };
         let designed = if design {
-            require_design(&left, a.path)?;
-            require_design(&right, b.path)?;
+            require_depth(&left, a.path, DecodeDepth::Design)?;
+            require_depth(&right, b.path, DecodeDepth::Design)?;
             Some(DesignDiff::compare(&left.ir, &right.ir)?)
         } else {
             None
@@ -876,15 +764,15 @@ pub(crate) fn diff(
         if let Some((before, after)) = result.scope_change {
             println!(
                 "  scope: {} → {}",
-                reporting::render_scope(before),
-                reporting::render_scope(after)
+                crate::reporting::render_scope(before),
+                crate::reporting::render_scope(after)
             );
         }
         if let Some((before, after)) = &result.omitted_change {
             println!(
                 "  omitted: {} → {}",
-                reporting::render_omissions(before),
-                reporting::render_omissions(after)
+                crate::reporting::render_omissions(before),
+                crate::reporting::render_omissions(after)
             );
         }
         if let Some((before, after)) = result.fragment_change {
@@ -921,3 +809,6 @@ pub(crate) fn diff(
     })();
     report_failure(result, a.path, report_path, "diff", json, false)
 }
+
+impl crate::reporting::ReportBody for InspectPayload<'_> {}
+impl crate::reporting::ReportBody for DiffReportPayload<'_> {}

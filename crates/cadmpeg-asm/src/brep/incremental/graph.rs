@@ -17,7 +17,7 @@ use crate::brep::dense::{
     R_LOOP, R_POINT, R_VERTEX,
 };
 use crate::brep::geometry::{coedge_pcurve_ref, is_stream_delimiter, vertex_point_ref};
-use crate::brep::{FastMap, FastSet};
+use crate::fast_hash::{FastMap, FastSet};
 use crate::sab::{Record, Token};
 
 const TOKEN_MASK: u8 = FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER | FLAG_HAS_PAYLOAD_IDENT;

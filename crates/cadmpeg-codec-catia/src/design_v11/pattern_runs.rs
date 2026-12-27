@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::shared::{PatternRun, Spacing};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
@@ -64,13 +65,36 @@ pub(super) fn state(
                 pitch(&directed.run, parameters).and_then(|pitch| direction(copies, axis, pitch));
             directed.measured.is_some()
         };
-        let first = measure(0, first);
-        let second = second.as_mut().is_none_or(|second| measure(1, second));
+        let first = single_instance(&first.run, parameters) || measure(0, first);
+        let second = second
+            .as_mut()
+            .is_none_or(|second| single_instance(&second.run, parameters) || measure(1, second));
         if first && second {
             settled.insert(id.clone());
         }
     }
     settled
+}
+
+fn single_instance(run: &PatternRun<Length>, parameters: &[DesignParameter]) -> bool {
+    let count = match &run.spacing {
+        Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count, .. } => {
+            count.as_ref()
+        }
+        _ => return false,
+    };
+    match count {
+        Some(Dimension::Literal(1)) => true,
+        Some(Dimension::Parameter(id)) => parameters
+            .iter()
+            .find(|parameter| parameter.id == *id)
+            .is_some_and(|parameter| match parameter.value {
+                Some(ParameterValue::Integer(1)) => true,
+                Some(ParameterValue::Number(value)) => value.get() == 1.0,
+                _ => false,
+            }),
+        _ => false,
+    }
 }
 
 fn pitch(run: &PatternRun<Length>, parameters: &[DesignParameter]) -> Option<f64> {
@@ -224,11 +248,37 @@ fn direction(
 }
 
 /// The components of the translation from `from` to `to` that their shapes
-/// fix. A plane fixes the one along its normal, and a cylinder the two across
-/// its axis.
+/// fix. A plane fixes the one along its normal, a cylinder the two across its
+/// axis, and a sphere, torus, or circular cone all three from its center or apex.
 fn offsets(from: &SolvedSurfaceGeometry, to: &SolvedSurfaceGeometry) -> Vec<(Vector3, f64)> {
     let parallel = |a: UnitVector3, b: UnitVector3| {
         Vector3::from(a).cross(Vector3::from(b)).norm() <= PARALLEL_EPS
+    };
+    let shift_axes = |shift: Vector3| {
+        [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ]
+        .map(|normal| (normal, normal.dot(shift)))
+        .to_vec()
+    };
+    let cone_apex = |cone: &ConeSurface| {
+        let slope = cone.half_angle().get().tan();
+        if !slope.is_finite() || slope.abs() <= PARALLEL_EPS {
+            return None;
+        }
+        let axis = Vector3::from(*cone.frame().axis());
+        let apex = cone
+            .origin()
+            .get()
+            .translated(axis, -cone.radius().get() / slope);
+        let (axis, half_angle) = if slope < 0.0 {
+            (axis.scale(-1.0), -cone.half_angle().get())
+        } else {
+            (axis, cone.half_angle().get())
+        };
+        Some((apex, axis, half_angle))
     };
     match (from, to) {
         (SolvedSurfaceGeometry::Plane(from), SolvedSurfaceGeometry::Plane(to)) => {
@@ -250,6 +300,41 @@ fn offsets(from: &SolvedSurfaceGeometry, to: &SolvedSurfaceGeometry) -> Vec<(Vec
             [across, other]
                 .map(|normal| (normal, normal.dot(shift)))
                 .to_vec()
+        }
+        (SolvedSurfaceGeometry::Sphere(from), SolvedSurfaceGeometry::Sphere(to)) => {
+            if (from.radius().get().abs() - to.radius().get().abs()).abs() > PITCH_TOLERANCE_MM {
+                return Vec::new();
+            }
+            shift_axes(to.center().get().vector_from(from.center().get()))
+        }
+        (SolvedSurfaceGeometry::Torus(from), SolvedSurfaceGeometry::Torus(to)) => {
+            if !parallel(*from.frame().axis(), *to.frame().axis())
+                || (from.major_radius().get() - to.major_radius().get()).abs() > PITCH_TOLERANCE_MM
+                || (from.minor_radius().get().abs() - to.minor_radius().get().abs()).abs()
+                    > PITCH_TOLERANCE_MM
+            {
+                return Vec::new();
+            }
+            shift_axes(to.center().get().vector_from(from.center().get()))
+        }
+        (SolvedSurfaceGeometry::Cone(from), SolvedSurfaceGeometry::Cone(to)) => {
+            if (from.ratio().get() - 1.0).abs() > PARALLEL_EPS
+                || (to.ratio().get() - 1.0).abs() > PARALLEL_EPS
+            {
+                return Vec::new();
+            }
+            let (Some((from_apex, from_axis, from_angle)), Some((to_apex, to_axis, to_angle))) =
+                (cone_apex(from), cone_apex(to))
+            else {
+                return Vec::new();
+            };
+            if from_axis.dot(to_axis) <= 0.0
+                || from_axis.cross(to_axis).norm() > PARALLEL_EPS
+                || (from_angle - to_angle).abs() > PARALLEL_EPS
+            {
+                return Vec::new();
+            }
+            shift_axes(to_apex.vector_from(from_apex))
         }
         _ => Vec::new(),
     }

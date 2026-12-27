@@ -3,8 +3,8 @@
 
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::point_data::{exact_point_data_construction, POINT_DATA_TYPE_GUID};
-use super::shared_frames::zeros;
-use super::sheet_metal_rule::{local, typed};
+use super::shared_frames::{bind_typed_scope, zeros};
+use super::sheet_metal_rule::local;
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -133,12 +133,14 @@ pub(super) fn bind(
     types: &StreamTypes<'_>,
     scopes: &mut [DesignParameterScope],
 ) {
-    for scope in scopes.iter_mut().filter(|scope| {
-        scope.kind() == DesignFeatureKind::Rip && typed(types, scope.record_index, RIP_GUID, 1)
-    }) {
-        let value = operation(bytes, records, scope, types);
-        if let DesignScopePayloadMut::Rip(slot) = scope.payload_mut() {
-            *slot = value;
-        }
-    }
+    bind_typed_scope(
+        scopes,
+        types,
+        (DesignFeatureKind::Rip, RIP_GUID),
+        |scope| operation(bytes, records, scope, types),
+        |payload| match payload {
+            DesignScopePayloadMut::Rip(slot) => Some(slot),
+            _ => None,
+        },
+    );
 }

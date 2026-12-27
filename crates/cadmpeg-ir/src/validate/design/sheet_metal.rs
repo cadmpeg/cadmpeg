@@ -26,13 +26,41 @@ pub(super) fn check(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
             SheetMetalKind::AttachedBend {
                 plate, attachment, ..
             } => {
-                reference(index, holder, plate.as_str(), true, findings);
+                reference(index, holder, plate.as_str(), Role::Plate, findings);
                 attachment_selection(holder, attachment, findings);
             }
+            SheetMetalKind::UnchangedBend { plate } => {
+                reference(index, holder, plate.as_str(), Role::Wall, findings);
+            }
             SheetMetalKind::UnchangedCorner { bend } => {
-                reference(index, holder, bend.as_str(), false, findings);
+                reference(index, holder, bend.as_str(), Role::Bend, findings);
             }
             _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Role {
+    Plate,
+    Wall,
+    Bend,
+}
+
+impl Role {
+    fn holds(self, kind: &SheetMetalKind) -> bool {
+        match self {
+            Self::Plate => matches!(kind, SheetMetalKind::AttachedPlate { .. }),
+            Self::Wall => matches!(kind, SheetMetalKind::Wall { .. }),
+            Self::Bend => matches!(kind, SheetMetalKind::AttachedBend { .. }),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Plate => "attached plate",
+            Self::Wall => "wall",
+            Self::Bend => "attached bend",
         }
     }
 }
@@ -41,7 +69,7 @@ fn reference<'a>(
     index: &DesignIndex<'a>,
     holder: &'a str,
     target: &str,
-    plate: bool,
+    role: Role,
     findings: &mut Vec<Finding>,
 ) {
     let kind = index.records.features.get(target).and_then(|feature| {
@@ -71,26 +99,14 @@ fn reference<'a>(
         || index
             .state_features(StateAt::Entering(holder))
             .is_some_and(|features| features.contains(target));
-    if !same_scope
-        || !precedes
-        || !matches!(
-            (plate, kind),
-            (true, Some(SheetMetalKind::AttachedPlate { .. }))
-                | (false, Some(SheetMetalKind::AttachedBend { .. }))
-        )
-        || holder == target
-    {
+    if !same_scope || !precedes || !kind.is_some_and(|kind| role.holds(kind)) || holder == target {
         super::error(
             findings,
             holder,
             crate::rule!(
                 "design.attached-sheet-metal-reference-preceding",
                 "attached sheet-metal reference {target} requires a preceding {}",
-                if plate {
-                    "attached plate"
-                } else {
-                    "attached bend"
-                }
+                role.name()
             ),
         );
     }

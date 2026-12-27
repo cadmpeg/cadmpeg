@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
@@ -734,8 +734,16 @@ fn ordered_on_workers<I: Sync, T: Send>(
         .filter(|_| workers > 1)
         .map(|shared| shared.blend_workers(workers));
     let workers = permit.as_ref().map_or(workers, |lease| lease.count);
+    let schedule = if inputs.len() >= 8 {
+        Schedule::at_once(workers)
+    } else {
+        Schedule {
+            workers,
+            ..Schedule::default()
+        }
+    };
     let shared = Projections::current();
-    ctx.try_map_ordered_with(Schedule::at_once(workers), inputs, |ctx, input| {
+    ctx.try_map_ordered_with(schedule, inputs, |ctx, input| {
         Projections::scoped(shared.as_ref(), || evaluate(ctx, input))
     })
 }

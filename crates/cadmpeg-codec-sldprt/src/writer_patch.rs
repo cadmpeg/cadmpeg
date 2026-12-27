@@ -7,7 +7,6 @@ use std::mem::discriminant;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords};
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
@@ -16,6 +15,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId};
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::Annotations;
+use cadmpeg_lower::record_edits::{edited_records, EditedRecords};
 
 pub(crate) fn patch_partition(
     ir: &CadIr,

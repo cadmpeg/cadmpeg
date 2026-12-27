@@ -14,8 +14,8 @@ use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::Point3;
 
-use crate::face::Refusal;
 use crate::plane::{cross, length, signed_area, sub, Uv};
+use crate::refusal::Refusal;
 
 const CLOSURE_RATIO: f64 = 1e-6;
 const ONE_HEIGHT_RATIO: f64 = 1e-9;
