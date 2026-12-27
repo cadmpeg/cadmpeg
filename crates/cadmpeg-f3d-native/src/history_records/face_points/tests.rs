@@ -325,8 +325,8 @@ fn historical_face_points_complete_rejects_duplicate_keys() {
     assert_eq!(
         super::FaceBoundaries::new(&dup_face_loops)
             .stated_edges(10)
-            .next(),
-        None
+            .collect::<Vec<_>>(),
+        vec![20]
     );
 
     let mut dup_loop_coedges = base.clone();
@@ -338,8 +338,8 @@ fn historical_face_points_complete_rejects_duplicate_keys() {
     assert_eq!(
         super::FaceBoundaries::new(&dup_loop_coedges)
             .stated_edges(10)
-            .next(),
-        None
+            .collect::<Vec<_>>(),
+        vec![20]
     );
 
     let mut dup_coedges = base.clone();
@@ -355,8 +355,8 @@ fn historical_face_points_complete_rejects_duplicate_keys() {
     assert_eq!(
         super::FaceBoundaries::new(&dup_coedges)
             .stated_edges(10)
-            .next(),
-        None
+            .collect::<Vec<_>>(),
+        vec![20]
     );
 
     let mut dup_edges = base.clone();

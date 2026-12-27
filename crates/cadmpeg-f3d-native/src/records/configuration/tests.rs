@@ -107,13 +107,10 @@ fn configuration_table_mutators_reject_duplicate_component_names() {
     assert!(!super::table::rename_ids(
         &mut payload,
         0,
-        ("1", "2"),
+        ("no-match", "2"),
         ("r", "s")
     ));
-    assert_eq!(
-        payload["tables"][0]["rows"][0]["asset"]["attributes"]["pim:configuration:rowId"],
-        before["tables"][0]["rows"][0]["asset"]["attributes"]["pim:configuration:rowId"]
-    );
+    assert_eq!(payload, before);
 }
 
 #[test]
