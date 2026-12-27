@@ -386,26 +386,20 @@ fn parameter_index(record: &ParameterRecord, index: usize) -> Option<usize> {
 }
 
 fn clamped_spline_ends(record: &ParameterRecord) -> Option<CurveEnds> {
-    let upper = parameter_index(record, 1)?;
-    let degree = parameter_index(record, 2)?;
-    let knots = 7_usize;
-    let knot_count = upper.checked_add(degree)?.checked_add(2)?;
-    let first_knot = record.number(knots)?;
-    let last_knot = record.number(knots.checked_add(knot_count)?.checked_sub(1)?)?;
+    let layout = SplineLayout::<1>::declared(record)?;
+    let ([knots], [degree]) = (layout.knots, layout.degrees);
+    let first_knot = record.number(knots.start)?;
+    let last_knot = record.number(knots.end - 1)?;
     for offset in 0..=degree {
-        if record.number(knots + offset)? != first_knot
-            || record.number(knots + knot_count - 1 - offset)? != last_knot
+        if record.number(knots.start + offset)? != first_knot
+            || record.number(knots.end - 1 - offset)? != last_knot
         {
             return None;
         }
     }
-    let poles = knots
-        .checked_add(knot_count)?
-        .checked_add(upper.checked_add(1)?)?;
-    let last = poles.checked_add(upper.checked_mul(3)?)?;
     Some((
-        parameter_point(record, poles, None)?,
-        parameter_point(record, last, None)?,
+        parameter_point(record, layout.poles.start, None)?,
+        parameter_point(record, layout.poles.end - 3, None)?,
     ))
 }
 
