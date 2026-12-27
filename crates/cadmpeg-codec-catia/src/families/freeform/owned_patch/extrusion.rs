@@ -201,19 +201,11 @@ pub(super) fn identity_source(bytes: &[u8], from: [f64; 2]) -> Option<[Allocatio
     else {
         return None;
     };
-    if scale.get() != 1.0
-        || offset.get() != 0.0
-        || range.lower() > from[0]
-        || range.upper() < from[1]
-    {
-        return None;
-    }
-    Some(
-        [map.target_operand, map.source_operand].map(|operand| AllocationReference {
-            value: operand.value,
-            encoding: operand.encoding,
-        }),
-    )
+    (scale.get() == 1.0
+        && offset.get() == 0.0
+        && range.lower() <= from[0]
+        && range.upper() >= from[1])
+        .then_some([map.target_operand, map.source_operand])
 }
 
 fn direction(view: &mut View<'_>) -> Option<UnitVector3> {
@@ -317,19 +309,12 @@ impl DirectExtrusion {
                 }
             }
             0x82 => {
-                let map = match family {
-                    ConsolidatedFamily::A => class25::parse_a(bytes)?,
-                    ConsolidatedFamily::B => class25::parse(bytes)?,
-                };
-                let target = AllocationReference {
-                    value: map.target_operand.value,
-                    encoding: map.target_operand.encoding,
-                };
+                let map = class25::parse(bytes)?;
                 let range = match map.source {
                     Class25SourceRelation::Affine { .. } => Some(map.target_range.endpoints()),
                     Class25SourceRelation::Sampled { .. } | Class25SourceRelation::Absent => None,
                 };
-                Some((target, range))
+                Some((map.target_operand, range))
             }
             _ => None,
         }

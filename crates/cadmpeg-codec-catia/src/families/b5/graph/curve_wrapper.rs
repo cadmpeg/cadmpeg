@@ -4,13 +4,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
 use super::{
     pcurve_parameter, B5Edge, B5IncidenceLane, B5ParameterIncidence, B5Pcurve,
     B5PcurveParameterization, B5Record,
 };
-use crate::wire::bytes::{f64_le, read_f64_array};
+use crate::families::b5::parameter_map::{self, SampledParameterMap};
+use crate::families::parameter_map::{interpolated_image, site_image, AffineMap};
+use crate::wire::bytes::read_f64_array;
 use crate::wire::tokens::counted_refs;
 
 #[derive(Debug, PartialEq)]
@@ -28,7 +30,7 @@ struct SecondParameter {
 
 #[derive(Debug, PartialEq)]
 enum ParameterMap {
-    Affine { scale: f64, offset: f64 },
+    Affine(AffineMap),
     Sampled(Vec<[f64; 2]>),
 }
 
@@ -43,6 +45,13 @@ impl CurveWrapper {
             return None;
         }
         let form = *body.get(1)?;
+        if form == 0x15 {
+            let map = parameter_map::parse(&record.payload)?;
+            return Some(Self {
+                first: map.reference,
+                second: Some((map.co_curve, SecondParameter::sampled(&map))),
+            });
+        }
         let scalars = body.get(2..)?;
         match (pcurves.as_slice(), form, scalars.len()) {
             (&[first], 0x01, 25) => Some(Self {
@@ -62,62 +71,46 @@ impl SecondParameter {
     fn parse(form: u8, scalars: &[u8]) -> Option<Self> {
         let [lower, upper, tolerance, second_lower, second_upper] =
             read_f64_array::<5>(scalars, 0)?.map(FiniteReal::get);
-        let map = match (form, scalars.len()) {
-            (0x05, 49) => ParameterMap::Affine {
-                scale: 1.0,
-                offset: 0.0,
-            },
-            (0x09, 65) => ParameterMap::Affine {
-                scale: 1.0,
-                offset: lower - second_lower,
-            },
-            (0x0d, 81) => {
-                let [scale, offset] = read_f64_array::<2>(scalars, 40)?.map(FiniteReal::get);
-                ParameterMap::Affine { scale, offset }
-            }
-            (0x15, length) => {
-                let count = usize::from(scalars.get(40)?.checked_sub(0x80)?);
-                let lane = count.checked_mul(8)?;
-                (count >= 2 && length == lane.checked_mul(2)?.checked_add(66)?).then_some(())?;
-                let scalar = |at: usize| f64_le(scalars, at).map(FiniteReal::get);
-                let pairs = (0..count)
-                    .map(|index| Some([scalar(41 + 8 * index)?, scalar(41 + lane + 8 * index)?]))
-                    .collect::<Option<Vec<_>>>()?;
-                pairs
-                    .windows(2)
-                    .all(|pair| pair[0][0] < pair[1][0])
-                    .then_some(ParameterMap::Sampled(pairs))?
-            }
+        let (scale, offset) = match (form, scalars.len()) {
+            (0x05, 49) => (1.0, 0.0),
+            (0x09, 65) => (1.0, lower - second_lower),
+            (0x0d, 81) => read_f64_array::<2>(scalars, 40)?
+                .map(FiniteReal::get)
+                .into(),
             _ => return None,
         };
-        (lower < upper
-            && second_lower < second_upper
-            && !matches!(map, ParameterMap::Affine { scale: 0.0, .. }))
-        .then_some(Self {
-            map,
+        (lower < upper && second_lower < second_upper).then_some(Self {
+            map: ParameterMap::Affine(AffineMap {
+                scale: NonZeroReal::new(scale)?,
+                offset: FiniteReal::new(offset)?,
+            }),
             range: [second_lower, second_upper],
             tolerance: tolerance.abs(),
         })
     }
 
-    fn at(&self, parameter: f64) -> f64 {
+    fn sampled(map: &SampledParameterMap) -> Self {
+        let sites = map.reference_parameters.iter().zip(&map.co_parameters);
+        Self {
+            map: ParameterMap::Sampled(sites.map(|(from, to)| [from.get(), to.get()]).collect()),
+            range: map.co_domain.endpoints(),
+            tolerance: map.fit_tolerance.get(),
+        }
+    }
+
+    fn at(&self, parameter: f64) -> Option<f64> {
         let value = match &self.map {
-            ParameterMap::Affine { scale, offset } => (parameter - offset) / scale,
-            ParameterMap::Sampled(pairs) => {
-                let end = pairs
-                    .partition_point(|pair| pair[0] <= parameter)
-                    .clamp(1, pairs.len() - 1);
-                let [[from, start], [to, stop]] = [pairs[end - 1], pairs[end]];
-                start + (stop - start) * ((parameter - from) / (to - from))
-            }
+            ParameterMap::Affine(map) => map.preimage(parameter),
+            ParameterMap::Sampled(pairs) => site_image(pairs.iter().copied(), parameter)
+                .or_else(|| interpolated_image(pairs.iter().copied(), parameter))?,
         };
         let [lower, upper] = self.range;
         let nearest = value.clamp(lower, upper);
-        if (value - nearest).abs() <= self.tolerance {
+        Some(if (value - nearest).abs() <= self.tolerance {
             nearest
         } else {
             value
-        }
+        })
     }
 }
 
@@ -202,7 +195,7 @@ pub(super) fn complete_incidences(
                     first_arc_lane(
                         *second,
                         pcurves.get(second),
-                        FiniteReal::new(map.at(parameter.get()))?,
+                        FiniteReal::new(map.at(parameter.get())?)?,
                     )
                 });
             if first_lane.is_none() {
@@ -231,10 +224,10 @@ fn first_arc_lane(
 
 #[cfg(test)]
 mod tests {
-    use super::SecondParameter;
+    use super::{B5Record, CurveWrapper};
 
     fn sampled(co: [f64; 3], active: [f64; 2], repeated_fit: f64, terminal: u8) -> Vec<u8> {
-        let mut scalars = Vec::new();
+        let mut scalars = vec![0x82, 0x81, 0x82, 0x81, 0x15];
         for value in [0.0_f64, 2.0, 0.01, 0.0, 4.0] {
             scalars.extend(value.to_le_bytes());
         }
@@ -253,7 +246,16 @@ mod tests {
 
     #[test]
     fn a_sampled_map_that_contradicts_its_own_fields_is_refused() {
-        let admitted = |scalars: &[u8]| SecondParameter::parse(0x15, scalars).is_some();
+        let admitted = |payload: &[u8]| {
+            CurveWrapper::parse(&B5Record {
+                offset: 0,
+                family: 0xb5,
+                class: 0x25,
+                object_id: 1,
+                payload: payload.to_vec(),
+            })
+            .is_some()
+        };
         assert!(admitted(&sampled([0.0, 1.0, 4.0], [0.0, 2.0], 0.01, 1)));
         assert!(admitted(&sampled([4.0, 1.0, 0.0], [0.5, 1.5], 0.01, 1)));
         assert_eq!(

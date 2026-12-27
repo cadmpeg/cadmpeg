@@ -514,8 +514,7 @@ fn supports_with_one_pair_of_ends_and_different_paths_do_not_agree() {
     use crate::families::b5::transfer::edges::{b5_supports_agree, SupportLifts};
     use crate::families::b5::transfer::SurfacePlan;
     use crate::test_support::test_b5::finite_pair;
-    use cadmpeg_ir::geometry::nurbs::PcurveNurbs;
-    use cadmpeg_ir::geometry::PcurveGeometry;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
     use cadmpeg_ir::math::{Point2, Vector3};
 
     let surfaces = BTreeMap::from([(

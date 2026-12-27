@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete map productions and contradictory counts, bounds, and accuracy.
 
-use super::{parse, parse_a, Class25SamplePairs, Class25SourceRelation};
+use super::{parse, Class25SamplePairs, Class25SourceRelation};
 use cadmpeg_core::serde_erase::json;
 
 fn payload(selector: u16, lead: u8, n: usize, decreasing: bool) -> Vec<u8> {
@@ -93,11 +93,10 @@ fn class25_samples_keep_pairing_and_do_not_require_endpoint_samples() {
 }
 
 #[test]
-fn a_family_class25_admits_seventeen_sample_pairs() {
+fn class25_admits_seventeen_sample_pairs() {
     let bytes = payload(0x1587, 0x0a, 17, false);
     assert!(bytes.len() > usize::from(u8::MAX));
-    assert!(parse(&bytes).is_none());
-    let map = parse_a(&bytes).expect("A-family sampled map");
+    let map = parse(&bytes).expect("sampled map");
     let Class25SourceRelation::Sampled { samples, .. } = map.source else {
         panic!("sampled map");
     };
@@ -168,18 +167,18 @@ fn class25_allows_range_scaled_rounding_between_signed_and_fit_tolerance() {
         }
         bytes
     };
-    assert!(parse_a(&build(0.0, 40.0, 2.05e-13, 1.97e-13)).is_some());
-    assert!(parse_a(&build(-40.0, -1.0, 2.05e-13, 1.97e-13)).is_some());
-    assert!(parse_a(&build(-1.0e-12, 1.0e-12, 1.0e-15, 0.0)).is_none());
-    assert!(parse_a(&build(0.0, 40.0, 0.25, 0.1)).is_none());
-    assert!(parse_a(&build(0.0, 1.0, 1.0e-8, 0.0)).is_none());
+    assert!(parse(&build(0.0, 40.0, 2.05e-13, 1.97e-13)).is_some());
+    assert!(parse(&build(-40.0, -1.0, 2.05e-13, 1.97e-13)).is_some());
+    assert!(parse(&build(-1.0e-12, 1.0e-12, 1.0e-15, 0.0)).is_none());
+    assert!(parse(&build(0.0, 40.0, 0.25, 0.1)).is_none());
+    assert!(parse(&build(0.0, 1.0, 1.0e-8, 0.0)).is_none());
 
     let mut affine_large_source = vec![0x82, 0x06, 0x8b, 0x0a, 0xc1, 0x01, 0x0a];
     affine_large_source.extend_from_slice(&0x0d87_u16.to_le_bytes());
     for value in [-5.0_f64, 0.0, 2.0e-10, 0.0, 5.0e5, -1.0e-5, 0.0, 1.5e-10] {
         affine_large_source.extend_from_slice(&value.to_le_bytes());
     }
-    assert!(parse_a(&affine_large_source).is_some());
+    assert!(parse(&affine_large_source).is_some());
 }
 
 #[test]
