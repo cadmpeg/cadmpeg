@@ -735,7 +735,7 @@ mod tests {
 
     #[test]
     fn req_uleb128_reads_values_and_refuses_overflow() {
-        let mut read = |bytes: &[u8]| View::over_space(bytes, SpaceId::ROOT).req_uleb128();
+        let read = |bytes: &[u8]| View::over_space(bytes, SpaceId::ROOT).req_uleb128();
         assert_eq!(read(&[0x00]).unwrap(), 0);
         assert_eq!(read(&[0x7f]).unwrap(), 127);
         assert_eq!(read(&[0x80, 0x01]).unwrap(), 128);
