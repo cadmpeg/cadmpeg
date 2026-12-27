@@ -454,7 +454,8 @@ fn a_dimensions_witness_lines_have_colored_segments_on_their_levels() {
                 && binding.appearance == crate::ids::appearance_standard(&Stem::number(color))
         }));
     }
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

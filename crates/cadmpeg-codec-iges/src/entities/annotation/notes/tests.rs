@@ -1202,8 +1202,8 @@ fn centerlines_and_section_lines_draw_one_segment_for_each_point_pair() {
             "{:#?}",
             result.report().losses
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -1237,7 +1237,8 @@ fn a_symbol_draws_the_segments_of_its_centerline() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1381,7 +1382,8 @@ fn the_segments_of_a_line_display_lie_on_its_levels() {
             ),
         ]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1421,6 +1423,7 @@ fn the_segments_of_a_line_display_have_its_color() {
     assert_eq!(color_of("iges:model:curve#D1:1"), standard(2));
     assert_eq!(color_of("iges:model:curve#D5:3:1"), standard(4));
     assert_eq!(model.appearance_bindings.len(), 2);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
