@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn another_version_or_no_version_is_unknown_and_charged() {
+    fn an_unknown_version_is_charged_with_the_rules_that_read_its_stream() {
         let other = version("21.00");
         let borrowed = Admission::Unverified {
             using: cadmpeg_core::dialect::Grammar::of(&EDRAWINGS_HSF_19_10),
