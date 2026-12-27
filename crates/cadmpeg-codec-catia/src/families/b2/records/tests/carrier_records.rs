@@ -132,6 +132,51 @@ fn b2_cylinder_parser_admits_the_full_stored_pair_tolerance_band() {
 }
 
 #[test]
+fn a_cylinder_takes_its_frame_from_the_radial_directions_that_its_mask_leaves_out() {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use std::f64::consts::PI;
+    let read = |mask: u8, components: &[f64]| {
+        let mut payload = Vec::new();
+        for value in [1.0, 2.0, 3.0] {
+            payload.extend_from_slice(&f64::to_le_bytes(value));
+        }
+        payload.push(mask);
+        for value in components.iter().chain(&[2.0, 0.0, 4.0 * PI, -4.0, 5.0]) {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        payload.push(0x03);
+        payload.extend_from_slice(&0.0_f64.to_le_bytes());
+        let stream = crate::test_support::test_b2::b2_frame(0x28, 5, &payload);
+        let cylinders = crate::families::b2::records::b2_cylinders(&stream);
+        let [cylinder] = cylinders.as_slice() else {
+            panic!("mask {mask:#x} has no cylinder");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(surface)) =
+            cylinder.surface_geometry()
+        else {
+            panic!("a cylinder");
+        };
+        let frame = surface.frame();
+        [frame.axis(), frame.reference()].map(|axis| {
+            let axis = axis.as_raw();
+            [axis.x, axis.y, axis.z].map(|value| value + 0.0)
+        })
+    };
+    assert_eq!(
+        read(0x0e, &[-1.0, 0.0, 1.0]),
+        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]]
+    );
+    assert_eq!(
+        read(0x0e, &[1.0, 0.0, 1.0]),
+        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0]]
+    );
+    assert_eq!(
+        read(0x2a, &[0.6, 0.8, 1.0]),
+        [[-0.8, 0.0, 0.6], [0.6, 0.0, 0.8]]
+    );
+}
+
+#[test]
 fn b2_cone_parser_accepts_and_canonicalizes_an_apex_origin() {
     let mut stream = b2_cone_stream();
     stream[109..117].copy_from_slice(&0.0_f64.to_le_bytes());
