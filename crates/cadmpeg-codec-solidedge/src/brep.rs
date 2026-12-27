@@ -11,33 +11,42 @@ use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
 use cadmpeg_ir::eval::edge_range::{
     closure, directed_range, model_curve_period, vertex_parameters,
 };
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId, RegionId,
-    ShellId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
+    RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{Magnification, PositiveLength};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, RegionUnstated, Sense, Shell, Unstated, Vertex,
+    LoopRing, PcurveUse, Point, Region, RegionUnstated, Sense, Shell, Unstated, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
-use cadmpeg_parasolid::xt::project::ends_along_curve;
+use cadmpeg_parasolid::xt::carrier::geometry_work::{
+    GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK,
+};
+use cadmpeg_parasolid::xt::carrier::pcurves::pcurve_matches_edge_range_with_index_and_budget;
+use cadmpeg_parasolid::xt::driver::stored_body_kind;
+use cadmpeg_parasolid::xt::project::{
+    classify_body_kinds, ends_along_curve, snap_pcurve_use_range, traverses_closed_curve_once,
+};
 
 use crate::carrier;
 use crate::carrier::Nodes;
 use crate::geometry;
 use crate::loss::SolidEdgeLossCode;
+use crate::units::MM_PER_M;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
@@ -45,8 +54,6 @@ mod surface_carriers;
 use surface_carriers::{
     construction_surface, drop_unused_surfaces, spun_lineage, spun_surface, CarrierSource,
 };
-
-const MM_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 const UNSAMPLED: &str =
     "a tolerant edge's parameter-space curve does not sample to a model-space carrier";
@@ -62,7 +69,7 @@ macro_rules! ids {
 ids! { body_id: BodyId, "body"; region_id: RegionId, "region"; shell_id: ShellId, "shell";
 face_id: FaceId, "face"; loop_id: LoopId, "loop"; coedge_id: CoedgeId, "coedge";
 edge_id: EdgeId, "edge"; vertex_id: VertexId, "vertex"; point_id: PointId, "point";
-curve_id: CurveId, "curve"; construction_id: ProceduralCurveId, "curve-construction"; surface_id: SurfaceId, "surface"; }
+curve_id: CurveId, "curve"; pcurve_id: PcurveId, "pcurve"; construction_id: ProceduralCurveId, "curve-construction"; surface_id: SurfaceId, "surface"; }
 
 fn resolved_surface(nodes: &Nodes<'_>, stream: u32, mut index: u32) -> SurfaceId {
     if nodes
@@ -331,7 +338,7 @@ fn tolerance(node: Node<'_>, losses: &mut Vec<LossNote>) -> Option<PositiveLengt
     if raw == Some(0.0) {
         return None;
     }
-    let value = raw.and_then(|value| PositiveLength::new(value * MM_PER_METRE));
+    let value = raw.and_then(|value| PositiveLength::new(value * MM_PER_M));
     if value.is_none() {
         losses.push(
             SolidEdgeLossCode::TopologyToleranceInvalid
@@ -360,11 +367,7 @@ fn vertex_position(nodes: &Nodes<'_>, vertex: u32) -> Option<Point3> {
 fn vertex_point(nodes: &Nodes<'_>, vertex: u32) -> Option<FinitePoint3> {
     let point = nodes.get(&ptr(*nodes.get(&vertex)?, "point")?)?;
     let [x, y, z] = point.vector("pvec")?;
-    FinitePoint3::new(Point3::new(
-        x * MM_PER_METRE,
-        y * MM_PER_METRE,
-        z * MM_PER_METRE,
-    ))
+    FinitePoint3::new(Point3::new(x * MM_PER_M, y * MM_PER_M, z * MM_PER_M))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -445,6 +448,9 @@ struct EdgeRead {
     fin: u32,
     curve: Option<u32>,
     curve_unresolved: bool,
+    /// The limits, in ascending order, of the trim that bounds a vertexless
+    /// edge.
+    ring: Option<[f64; 2]>,
 }
 
 type EdgeReads = BTreeMap<u32, Result<EdgeRead, Unread>>;
@@ -557,12 +563,37 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
             }
         });
     }
+    let ring = match curve.and_then(|index| nodes.get(&index)) {
+        Some(curve) if endpoints.is_none() => ring_limits(nodes, *curve)?,
+        _ => None,
+    };
     Ok(EdgeRead {
+        ring,
         fin: first.index(),
         endpoints,
         curve,
         curve_unresolved: named.is_some() && curve.is_none(),
     })
+}
+
+fn ring_limits<'a>(nodes: &Nodes<'a>, curve: Node<'a>) -> Result<Option<[f64; 2]>, Unread> {
+    let Some(limits) = geometry::trim_limits(curve) else {
+        return Ok(None);
+    };
+    let basis = geometry::trim_basis(nodes, curve);
+    if !matches!(basis.kind(), kind::CIRCLE | kind::ELLIPSE | kind::B_CURVE) {
+        return Ok(None);
+    }
+    let once = geometry::curve(nodes, basis)
+        .as_ref()
+        .and_then(CurveGeometry::solved)
+        .and_then(|solved| traverses_closed_curve_once(solved, limits));
+    if once == Some(false) {
+        return Err(broken(
+            "vertexless edge has a range that does not traverse its closed curve once",
+        ));
+    }
+    Ok(once.map(|_| crate::sp_curve::ascending(limits)))
 }
 
 struct RingFin {
@@ -670,6 +701,7 @@ pub(crate) fn project(
     let mut ir = CadIr::empty();
     let mut selected_shells = BTreeMap::new();
     let mut stored_resolutions = BTreeMap::new();
+    let mut stated_kinds = Vec::new();
     let mut keys = BTreeMap::new();
     let mut design_bodies = Vec::new();
     let mut design = 0_usize;
@@ -698,19 +730,8 @@ pub(crate) fn project(
     {
         let current_body_id = body_id(stream, body.index());
         stored_resolutions.insert(current_body_id.clone(), body.real("res_linear"));
-        let body_kind = match body.byte("body_type") {
-            Some(1) => BodyKind::Solid,
-            Some(2) => BodyKind::Wire,
-            Some(3) => BodyKind::Sheet,
-            Some(6) => BodyKind::General,
-            _ => {
-                losses.push(
-                    SolidEdgeLossCode::BodyKindAssumed
-                        .note("unknown body kind uses general topology"),
-                );
-                BodyKind::General
-            }
-        };
+        let body_kind = body.byte("body_type").and_then(stored_body_kind);
+        stated_kinds.push(body_kind);
         if ptr(body, "ref_instance").is_some() {
             losses.push(SolidEdgeLossCode::BodyPlacementUnread.note(
                 "a body names an instance whose transform is not read; the body keeps the coordinates of its partition",
@@ -785,7 +806,7 @@ pub(crate) fn project(
         }
         ir.geometry.bodies.push(Body {
             id: current_body_id,
-            kind: body_kind,
+            kind: body_kind.unwrap_or(BodyKind::General),
             transform: None,
             name,
             color: None,
@@ -1144,7 +1165,7 @@ pub(crate) fn project(
             .chain(std::iter::once(&node))
             .filter_map(|node| node.real("tolerance"))
             .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| value * MM_PER_METRE)
+            .map(|value| value * MM_PER_M)
             .fold(document_linear, f64::max);
         emitted.ends.entry(index).or_insert((ends, tolerance));
     }
@@ -1357,6 +1378,7 @@ pub(crate) fn project(
                 &mut emitted,
                 (stream, edge),
                 &carrier,
+                read.ring,
                 document_linear,
             )?,
         };
@@ -1637,6 +1659,12 @@ pub(crate) fn project(
             use_curve: None,
         });
     }
+    if stated_kinds.contains(&None) {
+        classify_body_kinds(&mut ir);
+        for (body, stated) in ir.geometry.bodies.iter_mut().zip(stated_kinds) {
+            body.kind = stated.unwrap_or(body.kind);
+        }
+    }
     trim_edges(
         ctx,
         &mut ir,
@@ -1644,6 +1672,7 @@ pub(crate) fn project(
         document_linear,
         losses,
     )?;
+    attach_fin_pcurves(ctx, CarrierSource { nodes, stream }, &mut ir, &fins, losses)?;
     cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
         ctx,
         &mut ir,
@@ -1783,6 +1812,11 @@ fn emit_chart(
         emitted.departures.insert(owner.clone(), departure);
         losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
             "an intersection carrier departs from its support surfaces by more than the document tolerance; the edge states that departure as its tolerance",
+        ));
+    }
+    if chart.rows_past_count {
+        losses.push(SolidEdgeLossCode::IntersectionChartCountAssumed.note(
+            "an intersection chart stores more rows than its chart_count; the first chart_count rows are read as the chart",
         ));
     }
     losses.push(SolidEdgeLossCode::IntersectionChartReduced.note(
@@ -2101,6 +2135,7 @@ fn ring_vertex(
     emitted: &mut Emitted,
     (stream, edge): (u32, u32),
     carrier: &EdgeCarrier,
+    limits: Option<[f64; 2]>,
     document_linear: f64,
 ) -> Result<Option<EdgeEnds>, CodecError> {
     let Some(curve) = carrier.curve() else {
@@ -2115,8 +2150,9 @@ fn ring_vertex(
     let Some(traversal) = geometry.closed_traversal_range() else {
         return Ok(None);
     };
+    let traversed = limits.unwrap_or_else(|| traversal.endpoints());
     let Some((position, _)) =
-        closure(ctx, geometry, traversal.endpoints())?.filter(|(_, gap)| *gap <= document_linear)
+        closure(ctx, geometry, traversed)?.filter(|(_, gap)| *gap <= document_linear)
     else {
         return Ok(None);
     };
@@ -2176,7 +2212,7 @@ fn sampled_reaches_vertices(
     let stated = |node: Node<'_>| {
         node.real("tolerance")
             .filter(|value| value.is_finite() && *value > 0.0)
-            .map_or(0.0, |value| value * MM_PER_METRE)
+            .map_or(0.0, |value| value * MM_PER_M)
     };
     let allowances = ends.map(|id| {
         nodes
@@ -2309,6 +2345,109 @@ fn trim_edges(
     Ok(())
 }
 
+/// States the parameter curve of each fin whose curve lies on the surface of
+/// its face and reaches the ends of its edge.
+fn attach_fin_pcurves(
+    ctx: &DecodeContext<'_>,
+    CarrierSource { nodes, stream }: CarrierSource<'_, '_>,
+    ir: &mut CadIr,
+    fins: &BTreeMap<u32, (u32, u32)>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let checks = GeometryWorkBudget::from_context(ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+    let fit = Some(ir.tolerances.linear.get());
+    let mut pcurves = BTreeMap::new();
+    let mut uses = BTreeMap::new();
+    let mut unattached = 0_usize;
+    let mut unchecked = 0_usize;
+    for (fin, (loop_index, edge)) in fins {
+        let Some(stated) = nodes
+            .get(fin)
+            .and_then(|fin| nodes.get(&ptr(*fin, "curve")?).copied())
+        else {
+            continue;
+        };
+        let sp = geometry::trim_basis(nodes, stated);
+        if sp.kind() != kind::SP_CURVE {
+            continue;
+        }
+        let face_surface = index
+            .loops(loop_id(stream, *loop_index).as_str(), StandardIndex)
+            .and_then(|owner| index.faces(owner.face.as_str(), StandardIndex))
+            .map(|face| &face.surface);
+        let pcurve = face_surface
+            .filter(|surface| {
+                ptr(sp, "surface")
+                    .is_some_and(|support| resolved_surface(nodes, stream, support) == **surface)
+            })
+            .and_then(|surface| {
+                let nurbs = crate::sp_curve::model_pcurve(nodes, sp, &index, surface)?;
+                let geometry = PcurveGeometry::Nurbs { nurbs };
+                let range = if stated.kind() == kind::TRIMMED_CURVE {
+                    let limits = geometry::trim_limits(stated)?;
+                    Some(snap_pcurve_use_range(&geometry, limits)?)
+                } else {
+                    None
+                };
+                let parameter_range = range.map(DirectedParameterRange::new).transpose().ok()?;
+                Some((surface, geometry, range, parameter_range))
+            });
+        let check = checks.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+        let attached = match &pcurve {
+            Some((surface, geometry, range, _)) => pcurve_matches_edge_range_with_index_and_budget(
+                &index,
+                &edge_id(stream, *edge),
+                surface,
+                geometry,
+                range.map(crate::sp_curve::ascending),
+                fit,
+                &check,
+            )?,
+            None => false,
+        };
+        let Some((_, geometry, _, parameter_range)) = pcurve.filter(|_| attached) else {
+            if check.exhausted() {
+                unchecked += 1;
+            } else {
+                unattached += 1;
+            }
+            continue;
+        };
+        let id = pcurve_id(stream, stated.index());
+        pcurves.entry(id.clone()).or_insert(geometry);
+        uses.insert(
+            coedge_id(stream, *fin),
+            PcurveUse {
+                pcurve: id,
+                isoparametric: None,
+                parameter_range,
+            },
+        );
+    }
+    for (id, geometry) in pcurves {
+        ir.geometry.pcurves.push(Pcurve {
+            id,
+            geometry,
+            metadata: PcurveMetadata::default(),
+        });
+    }
+    for coedge in &mut ir.geometry.coedges {
+        coedge.pcurves.extend(uses.remove(&coedge.id));
+    }
+    if unattached > 0 {
+        losses.push(SolidEdgeLossCode::EdgePcurveUnattached.note(format!(
+            "partition {stream} has {unattached} fins whose parameter curve is not stated: it lies on another surface than their face, its surface has no parameter map, or its ends miss the edge"
+        )));
+    }
+    if unchecked > 0 {
+        losses.push(SolidEdgeLossCode::EdgePcurveUnchecked.note(format!(
+            "partition {stream} has {unchecked} fins whose parameter curve is not stated: the surface of their face costs more to evaluate than one check admits"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2328,6 +2467,50 @@ mod tests {
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
     use std::collections::BTreeMap;
     use std::ops::Range;
+
+    #[test]
+    fn a_costly_fin_check_takes_no_work_from_the_next_fin() {
+        const DEGREE: u16 = 1500;
+        let mut poles = Vec::new();
+        for column in 0..=DEGREE {
+            let x = f64::from(column) / f64::from(DEGREE);
+            poles.extend([[x, 0.0, 0.0], [x, 1.0, 0.0]]);
+        }
+        let ends: [f64; 2] = [0.0, 1.0];
+        let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
+        nodes
+            .nurbs_surface(
+                120,
+                130,
+                ([DEGREE, 1], [u32::from(DEGREE) + 1, 2]),
+                &poles,
+                [&ends, &ends],
+                [&[DEGREE + 1; 2], &[2, 2]],
+            )
+            .planar_nurbs_curve(101, 110, 1, &[[0.25, 0.0], [0.75, 0.0]], &ends, &[2, 2])
+            .sp_curve(100, 120, 101)
+            .planar_nurbs_curve(141, 150, 1, &[[0.0, 0.0], [0.002, 0.0]], &ends, &[2, 2])
+            .sp_curve(140, 11, 141);
+        let (ir, losses) = crate::test_support::project_partition(&crate::test_support::relinked(
+            crate::test_support::cube_partition(),
+            &[(4, "surface", 120), (62, "curve", 100), (66, "curve", 140)],
+            &nodes,
+        ));
+        let attached: Vec<_> = ir
+            .geometry
+            .coedges
+            .iter()
+            .filter(|coedge| !coedge.pcurves.is_empty())
+            .map(|coedge| coedge.id.clone())
+            .collect();
+        assert_eq!(attached, [super::coedge_id(0, 66)]);
+        let charged = |code: SolidEdgeLossCode| {
+            let code = code.note("").code;
+            losses.iter().filter(|loss| loss.code == code).count()
+        };
+        assert_eq!(charged(SolidEdgeLossCode::EdgePcurveUnchecked), 1);
+        assert_eq!(charged(SolidEdgeLossCode::EdgePcurveUnattached), 0);
+    }
 
     fn synthetic_polyline(points: &[[f64; 3]]) -> CurveGeometry {
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -2546,8 +2729,9 @@ mod tests {
                 synthetic_polyline(&[[2.0, 3.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], last]),
             );
             let carrier = EdgeCarrier::Curve(curve_id(0, 1));
-            let ends = super::ring_vertex(&ctx, &mut ir, &mut emitted, (0, 7), &carrier, 1.0e-6)
-                .expect("no resource limit");
+            let ends =
+                super::ring_vertex(&ctx, &mut ir, &mut emitted, (0, 7), &carrier, None, 1.0e-6)
+                    .expect("no resource limit");
             ctx.finish_session().expect("session");
             assert_eq!(
                 ends,
