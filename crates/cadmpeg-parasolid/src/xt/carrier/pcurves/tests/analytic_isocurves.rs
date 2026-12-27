@@ -28,17 +28,14 @@ fn a_meridian_has_a_chart_line_as_far_as_the_poles() {
     let circle = CircleCurve::try_new(origin, Vector3::new(0.0, -1.0, 0.0), reference, 2.0)
         .expect("great circle");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
     let index = ModelIndex::new_model_only(&ir);
     let line = |range| exact_analytic_isocurve_pcurve(&index, &curve, &surface, range, 1.0e-6);
     for range in [[-1.0, 1.0], [-FRAC_PI_2, FRAC_PI_2]] {
@@ -75,17 +72,14 @@ fn a_tilt_within_the_tolerance_keeps_the_chart_line_of_an_ellipse_on_a_cylinder(
     )
     .expect("ellipse");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
+    ));
     let index = ModelIndex::new_model_only(&ir);
     let image =
         |tolerance| exact_analytic_isocurve_pcurve(&index, &curve, &surface, [0.0, 1.0], tolerance);
