@@ -177,20 +177,16 @@ impl<T> DistinctMembers<T> {
 impl<T: Eq + Hash> Extend<T> for DistinctMembers<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
         let mut iter = iter.into_iter();
-        let (lower, _) = iter.size_hint();
-        if self
-            .0
-            .len()
-            .checked_add(lower)
-            .is_some_and(|total| total <= PAIRWISE_DISTINCT_MAX)
-        {
-            while self.0.len() < PAIRWISE_DISTINCT_MAX {
-                let Some(member) = iter.next() else {
-                    return;
-                };
-                insert(&mut self.0, member);
-            }
+        while self.0.len() < PAIRWISE_DISTINCT_MAX {
+            let Some(member) = iter.next() else {
+                return;
+            };
+            insert(&mut self.0, member);
         }
+        let Some(next) = iter.next() else {
+            return;
+        };
+        let (lower, _) = iter.size_hint();
         let capacity = self.0.len().checked_add(lower).unwrap_or(self.0.len());
         let mut seen: std::collections::HashMap<T, usize, crate::identity_hash::FastBuildHasher> =
             std::collections::HashMap::with_capacity_and_hasher(capacity, Default::default());
@@ -198,7 +194,7 @@ impl<T: Eq + Hash> Extend<T> for DistinctMembers<T> {
             let order = seen.len();
             seen.entry(member).or_insert(order);
         }
-        for member in iter {
+        for member in std::iter::once(next).chain(iter) {
             let order = seen.len();
             seen.entry(member).or_insert(order);
         }

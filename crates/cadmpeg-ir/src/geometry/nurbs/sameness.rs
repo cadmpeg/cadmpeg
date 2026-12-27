@@ -85,9 +85,11 @@ impl NurbsCurve {
     /// and the poles of this curve.
     ///
     /// Weights agree up to one common factor. `tolerance` bounds the
-    /// difference of two knots and of two weights relative to one and to the
-    /// larger of the two; `same_point` decides for a pole of this curve and
-    /// one of `other`, so it can also map the one onto the other.
+    /// difference of two knots relative to one and to the larger of the two,
+    /// and the difference of two weights relative to the larger of the two,
+    /// however small both are beside the weight of the first pole.
+    /// `same_point` decides for a pole of this curve and one of `other`, so it
+    /// can also map the one onto the other.
     #[must_use]
     pub fn is_same_curve(
         &self,
