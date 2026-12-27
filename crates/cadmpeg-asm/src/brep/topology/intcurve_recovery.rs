@@ -1105,7 +1105,7 @@ fn point_surface_distance(
 
 #[cfg(test)]
 mod tests {
-    use super::{plane_plane_intersection, CurveSpan};
+    use super::{build_cubic_hermite_nurbs, plane_plane_intersection, CurveSpan};
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::math::{Point3, Vector3};
 
