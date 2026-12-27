@@ -22,7 +22,7 @@ fn ring_names(entities: &[SketchEntity], named: &[&str], omitted: &[&str]) -> Ri
         entities
             .iter()
             .filter(|entity| is_one_of(entity, named))
-            .map(|entity| entity.geometry.segment().unwrap())
+            .map(|entity| (entity.id().clone(), entity.geometry.segment().unwrap()))
             .collect(),
         entities
             .iter()
@@ -175,4 +175,29 @@ fn a_line_inside_a_separate_part_rules_out_no_region_around_it() {
     };
     assert_eq!(shown(&["second"]), None);
     assert_eq!(shown(&["left"]), Some((vec![cell(picked)], 1)));
+}
+
+/// Two separate squares. The Cut takes the first one, and the second one lies
+/// over air. A ring that names one side of it can have picked a part of it that
+/// a lost curve bounded.
+#[test]
+fn a_region_with_a_named_side_of_its_own_is_not_ruled_out() {
+    let entities = lines(&[
+        ("bottom", (0.0, 0.0), (1.0, 0.0)),
+        ("right", (1.0, 0.0), (1.0, 1.0)),
+        ("top", (1.0, 1.0), (0.0, 1.0)),
+        ("left", (0.0, 1.0), (0.0, 0.0)),
+        ("other-bottom", (3.0, 2.0), (4.0, 2.0)),
+        ("other-right", (4.0, 2.0), (4.0, 3.0)),
+        ("other-top", (4.0, 3.0), (3.0, 3.0)),
+        ("other-left", (3.0, 3.0), (3.0, 2.0)),
+    ]);
+    let first = ["bottom", "left", "right", "top"];
+    let shown = |named: &[&str]| {
+        let states = [body(&[block(10, [0.0, 1.0], -1.0, 2.0)]), body(&[])];
+        cut_between(&entities, states, Some((named, &["other-right"])))
+    };
+    assert_eq!(shown(&first), Some((vec![cell(first)], 1)));
+    let named = ["bottom", "left", "right", "top", "other-bottom"];
+    assert_eq!(shown(&named), None);
 }

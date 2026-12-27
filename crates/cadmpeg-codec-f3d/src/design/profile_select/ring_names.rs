@@ -10,19 +10,22 @@ use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
 
 use super::stored_rings::member_selections;
-use super::transition_check::profile_groups;
+use super::transition_check::{lies_on, profile_groups};
 use super::{ScopedExtrudeProfileResolution, SketchCurveSelectionResolution};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 pub(super) struct RingNames {
-    named: Vec<PlanarSegment>,
+    named: Vec<(SketchEntityId, PlanarSegment)>,
     omitted: FastSet<SketchEntityId>,
 }
 
 impl RingNames {
     #[cfg(test)]
-    pub(super) fn new(named: Vec<PlanarSegment>, omitted: FastSet<SketchEntityId>) -> Self {
+    pub(super) fn new(
+        named: Vec<(SketchEntityId, PlanarSegment)>,
+        omitted: FastSet<SketchEntityId>,
+    ) -> Self {
         Self { named, omitted }
     }
 
@@ -55,7 +58,7 @@ impl RingNames {
                 continue;
             };
             if names.contains(&primary) {
-                named.push(whole_segment(entity)?);
+                named.push((id, whole_segment(entity)?));
             } else if primary < highest && curve.tail_marker != Some(1) {
                 omitted.insert(id);
             }
@@ -69,7 +72,22 @@ impl RingNames {
             && self
                 .named
                 .iter()
-                .all(|named| named.distance(point) > tolerance)
+                .all(|(_, named)| named.distance(point) > tolerance)
+    }
+
+    /// Whether a named curve lies on a curve of `idle` and on none of `picked`.
+    /// The rings then name a side of a region that is not picked, as when a
+    /// lost curve divided that region.
+    pub(super) fn claim(
+        &self,
+        idle: &FastSet<&SketchEntityId>,
+        picked: &FastSet<&SketchEntityId>,
+        resolution: ScopedExtrudeProfileResolution<'_>,
+    ) -> bool {
+        self.named.iter().any(|(curve, _)| {
+            lies_on(curve, idle.iter().copied(), resolution)
+                && !lies_on(curve, picked.iter().copied(), resolution)
+        })
     }
 }
 

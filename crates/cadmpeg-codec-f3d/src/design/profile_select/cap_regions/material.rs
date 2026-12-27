@@ -970,8 +970,21 @@ fn rules_out(
     true
 }
 
-/// The regions that the step changes, and how many regions without work for the
-/// step the stored rings rule out.
+/// The curves around `regions` and around the parts inside them.
+fn curves_around<'a>(
+    sampled: &'a [Sampled<'_>],
+    regions: impl IntoIterator<Item = usize>,
+) -> FastSet<&'a SketchEntityId> {
+    regions
+        .into_iter()
+        .flat_map(|region| std::iter::once(region).chain(sampled[region].nested.iter().copied()))
+        .flat_map(|ring| &sampled[ring].region.boundary)
+        .map(|use_| &use_.entity)
+        .collect()
+}
+
+/// The regions that the step changes, and the regions without work for the step
+/// that the stored rings rule out.
 fn picked(
     change: &Change,
     travel: &ExtrudeTravel,
@@ -980,7 +993,7 @@ fn picked(
     work: &ProfileGeometryWork,
     tolerance: f64,
     names: Option<&RingNames>,
-) -> Option<(Vec<Picked>, usize)> {
+) -> Option<(Vec<Picked>, Vec<usize>)> {
     let outlines = outlines(sampled, entities, work)?;
     let mut uses = HashMap::new();
     for (key, _) in outlines.iter().flat_map(|outline| &outline.pieces) {
@@ -1067,7 +1080,7 @@ fn picked(
                 .values()
                 .any(|(piece, count)| count % 2 == 1 && piece.distance(*corner) <= tolerance)
         })
-        .then_some((selected, idle.len()))
+        .then_some((selected, idle))
 }
 
 /// The pieces that an odd number of `rings` hold: the outline of the area that
@@ -1154,7 +1167,7 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
         return Ok(None);
     };
-    let Some((shown, ruled_out)) = picked(
+    let Some((shown, idle)) = picked(
         &change,
         travel,
         &sampled,
@@ -1165,6 +1178,18 @@ pub(in crate::design::profile_select) fn changed_regions(
     ) else {
         return Ok(None);
     };
+    let claimed = !idle.is_empty()
+        && names.is_some_and(|names| {
+            let picked = shown.iter().map(|picked| picked.region);
+            names.claim(
+                &curves_around(&sampled, idle.iter().copied()),
+                &curves_around(&sampled, picked),
+                resolution,
+            )
+        });
+    if claimed {
+        return Ok(None);
+    }
     if travel.operation == DesignExtrudeOperation::Join
         && copies_another_body(&State::new(&frame, &before, tolerance), &shown, tolerance)
     {
@@ -1181,7 +1206,10 @@ pub(in crate::design::profile_select) fn changed_regions(
     };
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
         .ok()
-        .map(|profile| ChangedRegions { profile, ruled_out }))
+        .map(|profile| ChangedRegions {
+            profile,
+            ruled_out: idle.len(),
+        }))
 }
 
 #[cfg(test)]
