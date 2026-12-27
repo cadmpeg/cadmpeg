@@ -18,18 +18,17 @@ mod periodic;
 pub(crate) use finite::FiniteContext;
 pub(crate) use membership::Indicator;
 
-use cadmpeg_ir::math::planar::{bounds, ray_crosses};
+use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use crate::boundary::{LoopKind, LoopResolution, ResolvedFace, ResolvedLoop};
-use crate::canonical::surface::{Chart, FaceSpanBases};
+use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure, Outcome};
-use crate::geom::Aabb;
 use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, RegionRule, Winding};
-use crate::tolerance::{LOOP_DEGENERATE_RELATIVE_AREA, NESTING_SAMPLE_RELATIVE_DEVIATION};
+use crate::tolerance::LOOP_DEGENERATE_RELATIVE_AREA;
 
 pub(crate) struct LoopShape {
     pub(crate) points: Vec<[f64; 2]>,
@@ -43,64 +42,6 @@ pub(crate) struct LoopIntegral {
     pub(crate) value: f64,
     pub(crate) error: f64,
     pub(crate) base: f64,
-}
-
-pub(crate) fn loop_shape_with_bases(
-    eval: &Eval<'_, '_>,
-    chart: &Chart,
-    resolved: &ResolvedLoop<'_>,
-    exact_integral: bool,
-    face_bases: Option<&FaceSpanBases>,
-) -> Measure<LoopShape> {
-    let mut coarse: Vec<[f64; 2]> = Vec::new();
-    for piece in &resolved.pieces {
-        coarse.extend(piece.polyline(eval, chart, f64::INFINITY)?);
-    }
-    let [low, high] = bounds(&coarse);
-    let size = (high[0] - low[0]).hypot(high[1] - low[1]);
-    let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * size;
-    let mut points: Vec<[f64; 2]> = Vec::new();
-    for piece in &resolved.pieces {
-        for point in piece.polyline(eval, chart, deviation)? {
-            if points.last() != Some(&point) {
-                points.push(point);
-            }
-        }
-    }
-    if points.len() > 1 && points.first() == points.last() {
-        points.pop();
-    }
-    let mut aabb: Option<Aabb> = None;
-    for point in &points {
-        let surface = chart.point(eval, point[0], point[1])?;
-        match aabb.as_mut() {
-            Some(aabb) => aabb.include(surface),
-            None => aabb = Some(Aabb::of_point(surface)),
-        }
-    }
-    let diagonal = aabb.map_or(0.0, |aabb| aabb.diagonal());
-    let base = points
-        .iter()
-        .map(|point| point[1])
-        .fold(f64::INFINITY, f64::min);
-    let (integral, integral_exact) = if exact_integral {
-        (
-            crate::area::loop_integral_with_bases(
-                eval, chart, resolved, base, diagonal, face_bases,
-            )?,
-            true,
-        )
-    } else {
-        crate::area::loop_integral_for_classification_with_bases(
-            eval, chart, resolved, base, diagonal, face_bases,
-        )?
-    };
-    Ok(LoopShape {
-        points,
-        diagonal,
-        integral,
-        integral_exact,
-    })
 }
 
 pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Analytic pcurve carrier transfer and native pcurve helpers.
 
+use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
@@ -10,14 +11,14 @@ use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 
@@ -33,11 +34,12 @@ use super::edges::{
     periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
     point_pair_alignments,
 };
-use super::equations::{CarrierEquation, PlaneEquation};
+use super::equations::CarrierEquation;
 use super::pcurve_geometry::revolved_curve_pcurve;
 use super::planes::point_on_carrier;
 use super::stored_samples::{chart_point, paired_points, EPS_STORED_SAMPLE};
 use super::vertices::{finite_model_point, model_points_agree, model_points_agree_within};
+use crate::plane::PlaneEquation;
 use crate::vecmath::{dot, points_agree_within};
 
 macro_rules! require_some {
@@ -71,17 +73,10 @@ fn unique_model_surface(surfaces: &[Surface], face_id: u32) -> Option<&Surface> 
 }
 
 fn unique_model_surface_position(surfaces: &[Surface], face_id: u32) -> Option<usize> {
-    for prefix in MODEL_SURFACE_PREFIXES {
-        let mut matches = surfaces.iter().enumerate().filter_map(|(index, surface)| {
-            crate::identity::matches_numbered_identity(surface.id.as_str(), prefix, face_id)
-                .then_some(index)
-        });
-        let Some(index) = matches.next() else {
-            continue;
-        };
-        return matches.next().is_none().then_some(index);
-    }
-    None
+    MODEL_SURFACE_PREFIXES
+        .into_iter()
+        .find_map(|prefix| NamedSurfaces::find(surfaces, prefix, face_id))?
+        .unique()
 }
 
 pub(in crate::decode) struct ModelSurfaceIndex<'a> {
@@ -178,6 +173,21 @@ pub(in crate::decode) enum NamedSurfaces<T> {
     Duplicate,
 }
 
+impl NamedSurfaces<usize> {
+    /// The position of the surface that `prefix` and `number` name, by one
+    /// search. [`ModelSurfacePositions`] answers many such questions.
+    pub(in crate::decode) fn find(surfaces: &[Surface], prefix: &str, number: u32) -> Option<Self> {
+        let mut matches = surfaces.iter().enumerate().filter(|(_, surface)| {
+            crate::identity::matches_numbered_identity(surface.id.as_str(), prefix, number)
+        });
+        let (position, _) = matches.next()?;
+        Some(match matches.next() {
+            None => Self::Unique(position),
+            Some(_) => Self::Duplicate,
+        })
+    }
+}
+
 impl<T> NamedSurfaces<T> {
     pub(in crate::decode) fn unique(self) -> Option<T> {
         match self {
@@ -186,7 +196,7 @@ impl<T> NamedSurfaces<T> {
         }
     }
 
-    fn map<U>(self, f: impl FnOnce(T) -> U) -> NamedSurfaces<U> {
+    pub(in crate::decode) fn map<U>(self, f: impl FnOnce(T) -> U) -> NamedSurfaces<U> {
         match self {
             Self::Unique(surface) => NamedSurfaces::Unique(f(surface)),
             Self::Duplicate => NamedSurfaces::Duplicate,
@@ -1702,7 +1712,7 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
         return Ok(());
     }
     let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-    let model_curves = crate::decode::uniqueness::NumberedIdentityPositions::new_with_prefixes(
+    let model_curves = crate::uniqueness::NumberedIdentityPositions::new_with_prefixes(
         ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
         &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
@@ -2078,12 +2088,6 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         }
     }
     let mut transferred = BTreeSet::new();
-    let mut curve_ids: BTreeSet<CurveId> = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| curve.id.clone())
-        .collect();
     for (curve_id, candidates) in candidates {
         if evaluable_path_counts.get(&curve_id).copied() != Some(candidates.len()) {
             continue;
@@ -2144,36 +2148,21 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             &crate::identity::VISIBGEOM_CURVE,
             curve_id,
         )?;
-        if !curve_ids.insert(id.clone()) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(offset),
-            "analytic_pcurve_carrier",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+        if source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: geometry.clone(),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{curve_id}"
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id.clone(),
+            geometry.clone(),
+            CarrierRecord {
+                section: "VisibGeom",
+                offset,
+                tag: "analytic_pcurve_carrier",
+                object: format_args!("VisibGeom:{curve_id}"),
             },
-        )?;
-        transferred.insert(id);
+        )? {
+            transferred.insert(id);
+        }
     }
     transferred.extend(crate::decode::sweep::surfaces::transfer_hole_generators(
         ctx,

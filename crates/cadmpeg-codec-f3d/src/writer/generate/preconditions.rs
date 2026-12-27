@@ -1050,10 +1050,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
         if let Some(owner) = point.owner_reference {
             geometry_owners.insert(point.record_index, owner);
             let containers = registrations(owner, &|design_type: &SegmentType| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID)
+                design_type.is_type(crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID)
             });
             if containers != 1 {
                 owner_types.insert(id);

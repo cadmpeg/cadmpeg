@@ -9,7 +9,7 @@
 //! and memory whatever the claimed count.
 
 use super::super::{ArchivedIds, DeltaStateView, StateChain, VersionMap};
-use crate::brep::FastMap;
+use crate::fast_hash::FastMap;
 
 /// Slot-to-revision map that is the identity on `0..active_count` except for
 /// the slots it overrides.

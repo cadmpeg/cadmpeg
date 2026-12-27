@@ -12,10 +12,11 @@ use crate::nurbs::proc_surface::{
     ellipse_over, ellipse_to_nurbs, law_formula, nullable_embedded_pcurve,
     DecodedProceduralSurface, DecodedProceduralSurfaceDefinition, EmbeddedLawFormula,
 };
-use crate::nurbs::reader::{normalized, Nullable, LEN_TO_MM};
+use crate::nurbs::reader::{normalized, Nullable};
 use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::geometry::helix::HelixSurfaceConstruction;
 use cadmpeg_ir::geometry::isoline::Isoline;
@@ -938,8 +939,8 @@ fn procedural_curve_recursive(
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM procedural curve reference"));
     let owned = toks::OwnedDefs::collect(toks)?;
     let mut present = 0_u32;
-    for &(_, name) in owned.as_slice() {
-        present |= match name {
+    for def in owned.as_slice() {
+        present |= match def.name {
             "offset_int_cur" | "offsetintcur" => B_VEC_OFFSET,
             "subset_int_cur" | "subsetintcur" => B_SUBSET,
             "comp_int_cur" => B_COMPOUND,

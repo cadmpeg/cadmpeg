@@ -12,12 +12,12 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 
-use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
+use crate::unresolved::count_unresolved;
 
 const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,

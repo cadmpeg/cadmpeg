@@ -4,6 +4,7 @@
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
 use crate::design::decode::dimension_frames::RecipeTags;
 use crate::design::decode::own_reference::joining_faces;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::{
     indexed_design_record_header as indexed_header, sketch_profile_text_selection as text_selection,
 };
@@ -195,7 +196,7 @@ fn sketch_profile_text_target(bytes: &[u8], selection_at: usize) -> Option<u32> 
     let zeros_at = selection_at.checked_add(text_selection::ZERO_RUN_10)?;
     let text_at = selection_at.checked_add(text_selection::TEXT_RECORD_INDEX)?;
     let end = selection_at.checked_add(text_selection::LEN)?;
-    if bytes.get(zeros_at..text_at)?.iter().any(|&byte| byte != 0) {
+    if !zeros_in(bytes, zeros_at..text_at) {
         return None;
     }
     let text_record = View::u64_le_at(bytes, text_at)?;

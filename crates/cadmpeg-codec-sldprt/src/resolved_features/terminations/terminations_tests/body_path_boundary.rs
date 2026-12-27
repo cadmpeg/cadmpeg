@@ -1,7 +1,8 @@
 use super::{
     enrich_history_combine_selections, Feature, FeatureInputLane, FeatureInputName, FeatureSource,
-    ObjectId, COMPACT_EDGE_VECTOR_MARKER,
+    ObjectId,
 };
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
 use crate::test_support::records::feature_lane;
@@ -13,7 +14,7 @@ fn ambiguous_combine_owner_does_not_substitute_inner_paths_or_count_repeated_lan
     for (marker, local_id) in [(100usize, 1u32), (200, 2)] {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
-        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        payload[marker..marker + 16].copy_from_slice(&MARKER_VALUE);
         payload[marker + 18..marker + 20].copy_from_slice(&0x8032u16.to_le_bytes());
         payload[marker + 22..marker + 34].copy_from_slice(&[1; 12]);
         payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());

@@ -23,15 +23,19 @@ use crate::chunks::{
     checked_count_bytes, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader,
     FramingError,
 };
-use crate::container::{give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan};
+use crate::class_wrapper::{
+    parse_class_wrapper, parse_class_wrapper_with_userdata, AttributeUserdataDescriptor,
+    ClassDescriptor, ClassUserdata, UserdataDescriptor,
+};
+use crate::container::{give_up_table_record, NativeInstall, Scan};
 use crate::loss::RhinoLossCode;
 use crate::objects::{
-    apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_class_wrapper,
-    parse_class_wrapper_with_userdata, parse_user_string_list, AttributeUserdataDescriptor,
-    ClassDescriptor, ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
+    apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_user_string_list,
+    ObjectAttributes, USER_STRING_LIST,
 };
-use crate::settings::{self, MillimeterScale, StandardUnit, UnitBinding};
-use crate::wire::{read_finite, scaled_coordinate, uuid, Uuid};
+use crate::records::{OpaqueRecord, Record};
+use crate::settings::{self, scaled_coordinate, MillimeterScale, StandardUnit, UnitBinding};
+use crate::wire::{read_finite, uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
 const MODEL_ATTRIBUTES: u32 = 0x4000_8002;
@@ -1228,8 +1232,18 @@ fn read_user_string_records(
     let Some(payload_range) = payload_range else {
         return Ok(Vec::new());
     };
-    match parse_user_string_list(ctx, data, payload_range, archive) {
-        Ok(entries) => Ok(user_string_records(entries)),
+    let mut warnings = Diagnostics::new();
+    match parse_user_string_list(ctx, data, payload_range, archive, &mut warnings) {
+        Ok(entries) => {
+            for warning in warnings {
+                push_presentation_loss(
+                    losses,
+                    warning.code.unwrap_or(RhinoLossCode::IntegrityFailure),
+                    format_args!("{label} at offset {source_offset}: {}", warning.message),
+                );
+            }
+            Ok(user_string_records(entries))
+        }
         Err(FramingError::Resource(limit)) => Err(CodecError::ResourceLimit(limit)),
         Err(error) => {
             push_presentation_loss(
@@ -1905,8 +1919,23 @@ fn parse_light_record_attributes(
         let is_user_string =
             descriptor.class_uuid == USER_STRING_LIST && descriptor.item_uuid == USER_STRING_LIST;
         if is_user_string {
-            match parse_user_string_list(ctx, data, descriptor.payload_range.clone(), archive) {
-                Ok(_) => {}
+            let warnings_before = warnings.len();
+            match parse_user_string_list(
+                ctx,
+                data,
+                descriptor.payload_range.clone(),
+                archive,
+                &mut warnings,
+            ) {
+                Ok(_) => {
+                    if warnings[warnings_before..]
+                        .iter()
+                        .any(|warning| warning.code == Some(RhinoLossCode::IntegrityFailure))
+                    {
+                        userdata_requires_opaque = true;
+                        break;
+                    }
+                }
                 Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
                 Err(_) => {
                     userdata_requires_opaque = true;
@@ -2689,7 +2718,7 @@ fn parse_light(
     }
     let mut links = Vec::new();
     if let Some(order) = link_order {
-        let link = crate::container::object_record_id(order).to_string();
+        let link = crate::records::object_record_id(order).to_string();
 
         links.push(link);
     }

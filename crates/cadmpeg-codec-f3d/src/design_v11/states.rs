@@ -102,8 +102,6 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-#[cfg(test)]
-use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -123,6 +121,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::{native_record_id, NativeToken};
+#[cfg(test)]
+use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -518,7 +518,7 @@ struct PackedIdSet {
     bytes: Vec<u8>,
     starts: Vec<usize>,
     slots: Vec<usize>,
-    hasher: cadmpeg_ir::index::FastBuildHasher,
+    hasher: cadmpeg_ir::identity_hash::FastBuildHasher,
 }
 
 impl PackedIdSet {
@@ -537,7 +537,7 @@ impl PackedIdSet {
             .map_or(16, |n| n.max(16));
         let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
         let mask = cap - 1;
-        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        let hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default();
         for idx in 0..count {
             let entry = &bytes[starts[idx]..starts[idx + 1]];
             let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
@@ -1334,7 +1334,7 @@ fn current_base_deferred(
     scope: &Scope,
     items: &mut Vec<DeferredItem>,
 ) -> Result<(), CodecError> {
-    let Position::After(Member::Feature(feature)) = &scope.at else {
+    let Some(feature) = scope.at.feature() else {
         return Ok(());
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
@@ -1381,7 +1381,7 @@ fn current_base(
     scope: &Scope,
     out: &mut Vec<Evaluation>,
 ) -> Result<(), CodecError> {
-    let Position::After(Member::Feature(feature)) = &scope.at else {
+    let Some(feature) = scope.at.feature() else {
         return Ok(());
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
@@ -1723,8 +1723,8 @@ impl Entry<'_> {
 fn linking_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-) -> HashMap<(&'t str, u64), u64> {
-    let mut linking = HashMap::new();
+) -> FastMap<(&'t str, u64), u64> {
+    let mut linking = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
@@ -1739,9 +1739,9 @@ fn linking_items<'t>(
     linking
 }
 
-fn part_holder(
+fn part_holder<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
-    linking: &HashMap<(&str, u64), u64>,
+    linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
     (stream, item): (&str, u64),
     record: u64,
@@ -1782,10 +1782,10 @@ fn part_holder(
 fn part_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-    linking: &HashMap<(&'t str, u64), u64>,
+    linking: &FastMap<(&'t str, u64), u64>,
     histories: &[History<'_>],
-) -> HashMap<(&'t str, u64), u64> {
-    let mut parts = HashMap::new();
+) -> FastMap<(&'t str, u64), u64> {
+    let mut parts = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
@@ -1801,11 +1801,11 @@ fn part_items<'t>(
     parts
 }
 
-fn linked(
+fn linked<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
     items: &FastSet<(&str, u64)>,
-    linking: &HashMap<(&str, u64), u64>,
+    linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
 ) -> Result<Vec<(u64, Kind)>, String> {
     if entry.stateless {
@@ -2626,14 +2626,14 @@ fn design_null_keys(
     out
 }
 
-fn history_links(
+fn history_links<S: std::hash::BuildHasher>(
     bindings: &[DesignBodyBinding],
     prefix: &str,
     names: &[&str],
     entries: &[Entry<'_>],
-    parts: &HashMap<(&str, u64), u64>,
+    parts: &HashMap<(&str, u64), u64, S>,
 ) -> Vec<BTreeSet<usize>> {
-    let mut items = HashMap::<_, BTreeSet<usize>>::new();
+    let mut items = FastMap::<_, BTreeSet<usize>>::default();
     for entry in entries {
         let mut parts = entry.kind.parts().map(|part| part.history).peekable();
         let deleted = entry.deleted_in.filter(|_| parts.peek().is_none());
@@ -2824,12 +2824,9 @@ fn unstated(
 }
 
 fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
-    let emitted: HashSet<&FeatureId> = out
+    let emitted: FastSet<&FeatureId> = out
         .iter()
-        .filter_map(|evaluation| match &evaluation.of {
-            Evaluated::State(Position::After(Member::Feature(feature))) => Some(feature),
-            _ => None,
-        })
+        .filter_map(|evaluation| evaluation.of.state()?.feature())
         .collect();
     planned
         .iter()
@@ -3181,7 +3178,7 @@ fn earlier_states<'a>(
             let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
             held.extend(inserted.filter(counted));
         }
-        let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
+        let Some(feature) = evaluation.of.state().and_then(Position::feature) else {
             continue;
         };
         if earlier.contains(feature) {
@@ -3237,7 +3234,7 @@ fn earlier_states_deferred<'a>(
     };
     let mut stated = false;
     let mut observe = |of: &'a Evaluated, held: &BTreeSet<&'a BodyId>| {
-        let Evaluated::State(Position::After(Member::Feature(feature))) = of else {
+        let Some(feature) = of.state().and_then(Position::feature) else {
             return;
         };
         if earlier.contains(feature) {
@@ -3288,25 +3285,15 @@ fn emitted_planned_deferred(
     entries: &[Entry<'_>],
     items: &[DeferredItem],
 ) -> usize {
-    let mut emitted = HashSet::<&FeatureId>::new();
+    let mut emitted = FastSet::<&FeatureId>::default();
     for item in items {
         match item {
             DeferredItem::Stepped(step) => {
-                if let Evaluated::State(Position::After(Member::Feature(feature))) = &step.first.of
-                {
-                    emitted.insert(feature);
-                }
-                for header in &step.rest {
-                    if let Evaluated::State(Position::After(Member::Feature(feature))) = &header.of
-                    {
-                        emitted.insert(feature);
-                    }
-                }
+                let steps = std::iter::once(&step.first).chain(&step.rest);
+                emitted.extend(steps.filter_map(|header| header.of.state()?.feature()));
             }
             DeferredItem::Empty(header) => {
-                if let Evaluated::State(Position::After(Member::Feature(feature))) = &header.of {
-                    emitted.insert(feature);
-                }
+                emitted.extend(header.of.state().and_then(Position::feature));
             }
         }
     }
@@ -4633,11 +4620,11 @@ impl<'r> Reader<'r, '_> {
         }))
     }
 
-    fn consumed(
+    fn consumed<S: std::hash::BuildHasher>(
         &self,
         histories: &[History<'_>],
         owners: &[Option<ProductDefinitionId>],
-        parts: &HashMap<(&str, u64), u64>,
+        parts: &HashMap<(&str, u64), u64, S>,
         current_owners: &BTreeMap<BodyId, ProductDefinitionId>,
     ) -> Vec<Consumed> {
         let mut out = histories
@@ -6387,7 +6374,7 @@ impl<'r> Reader<'r, '_> {
         if noted.is_empty() {
             return Ok(());
         }
-        let mut stated_ids = HashSet::<String>::new();
+        let mut stated_ids = FastSet::<String>::default();
         if rewrites.is_empty() {
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
@@ -6639,7 +6626,7 @@ type DigestMap = FastMap<String, (u64, Vec<u8>, String)>;
 fn fast_payload_hash(bytes: &[u8]) -> u64 {
     use std::hash::{BuildHasher, Hasher};
 
-    let mut hasher = cadmpeg_ir::index::FastBuildHasher::default().build_hasher();
+    let mut hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default().build_hasher();
     hasher.write_usize(bytes.len());
     if bytes.len() <= 64 {
         hasher.write(bytes);
@@ -7326,7 +7313,7 @@ pub(crate) enum HistorySource<'a> {
 pub(crate) struct HistoryBreps<'a> {
     qualified: bool,
     entries: Vec<HistoryBrep<'a>>,
-    state_ids: HashMap<String, BTreeMap<i64, String>>,
+    state_ids: FastMap<String, BTreeMap<i64, String>>,
 }
 
 struct HistoryBrep<'a> {

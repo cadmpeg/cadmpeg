@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind component-local construction history to neutral product definitions.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::CadIr;
@@ -123,14 +124,14 @@ fn changed_histories(
     {
         return BTreeMap::new();
     }
-    let mut holders = HashMap::<&BodyId, Option<&ProductDefinitionId>>::new();
+    let mut holders = FastMap::<&BodyId, Option<&ProductDefinitionId>>::default();
     for definition in definitions {
         for body in &definition.bodies {
             insert_consistent(&mut holders, body, &definition.id);
         }
     }
     let document = cadmpeg_f3d_native::ids::archive_product_definition_id();
-    let mut blobs = HashMap::<(&str, &str), BlobOwner<'_>>::new();
+    let mut blobs = FastMap::<(&str, &str), BlobOwner<'_>>::default();
     for binding in &native.design_body_bindings {
         let (Some(stream), Some(blob)) = (
             native_stream(binding.id()),
@@ -263,12 +264,12 @@ pub(crate) fn attach(
     let owned_ids = owned
         .iter()
         .map(|feature| &feature.id)
-        .collect::<HashSet<_>>();
-    let mut records = HashMap::new();
+        .collect::<FastSet<_>>();
+    let mut records = FastMap::default();
     for record in &native.design_parameters {
         records.entry(record.id.as_str()).or_insert(record);
     }
-    let mut owners = HashMap::new();
+    let mut owners = FastMap::default();
     for owner in &native.design_parameter_owners {
         owners
             .entry((native_stream(owner.id()), owner.record_index()))
@@ -325,17 +326,17 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     )
     .into_iter()
     .filter_map(|feature| Some((feature.scope.id.as_str(), feature.sketch?.0)))
-    .collect::<HashMap<_, _>>();
+    .collect::<FastMap<_, _>>();
     let planar = sketches
         .planar
         .iter()
         .map(|sketch| &sketch.id)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let positions = scopes
         .iter()
         .enumerate()
         .map(|(position, scope)| (scope.id.as_str(), position))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let rows = BodyRows::new(&native.design_body_bindings);
     let mut features = stored_results::read(scopes, timelines, &ordinals, &rows)
         .into_iter()
@@ -470,7 +471,7 @@ fn read(
             );
             (position, owner)
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let history_moved =
         follow_body_histories(native, sources.components, scope_histories, &mut owners);
     let member_root = cadmpeg_f3d_native::ids::archive_product_definition_id();
@@ -478,7 +479,7 @@ fn read(
         .definitions
         .iter()
         .flat_map(|definition| &definition.bodies)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let unowned = sources
         .bodies
         .iter()
@@ -495,7 +496,7 @@ fn read(
                 .is_some_and(|owner| owner.roster.is_some())
         })
         .filter_map(|binding| binding.body.as_ref())
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let unadmitted = native
         .design_body_bindings
         .iter()
@@ -508,9 +509,9 @@ fn read(
         .filter_map(|binding| binding.body.as_ref())
         .collect::<BTreeSet<_>>();
     let mut moved = Vec::new();
-    let mut claimed = HashMap::new();
-    let mut bodies_by_owner = HashMap::new();
-    let mut owners_by_body: HashMap<&BodyId, Option<&ProductDefinitionId>> = HashMap::new();
+    let mut claimed = FastMap::default();
+    let mut bodies_by_owner = FastMap::default();
+    let mut owners_by_body: FastMap<&BodyId, Option<&ProductDefinitionId>> = FastMap::default();
     for definition in sources.definitions {
         bodies_by_owner
             .entry(&definition.id)
@@ -839,7 +840,7 @@ fn stored_frame_groups<'a>(
     native: &F3dNative,
     sources: &Sources<'a>,
     features: &[Owned],
-) -> HashMap<usize, &'a ProductDefinitionId> {
+) -> FastMap<usize, &'a ProductDefinitionId> {
     let record = |feature: &Owned| {
         let scope = &native.design_parameter_scopes[feature.scope];
         match sources.components.get(&scope.id) {
@@ -847,8 +848,8 @@ fn stored_frame_groups<'a>(
             _ => None,
         }
     };
-    let mut groups = HashMap::new();
-    let mut by_record = HashMap::new();
+    let mut groups = FastMap::default();
+    let mut by_record = FastMap::default();
     for feature in features {
         let Some(group) = stored_frame_group(native, sources, feature) else {
             continue;
@@ -946,7 +947,7 @@ fn follow_body_histories(
     native: &F3dNative,
     stored: &HashMap<String, StoredOwner>,
     bound: &HashMap<String, String>,
-    owners: &mut HashMap<usize, Option<ProductDefinitionId>>,
+    owners: &mut FastMap<usize, Option<ProductDefinitionId>>,
 ) -> BTreeSet<usize> {
     let mut moved = BTreeSet::new();
     if bound.is_empty() {

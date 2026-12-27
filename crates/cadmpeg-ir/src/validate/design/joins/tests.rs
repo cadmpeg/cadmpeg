@@ -107,8 +107,8 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
     use std::collections::{BTreeMap, HashMap, HashSet};
 
     use crate::document::Topology;
+    use crate::identity_hash::FastBuildHasher;
     use crate::ids::BodyId;
-    use crate::index::FastBuildHasher;
     use crate::topology::{Body, BodyKind};
 
     fn naive_bottom_up<'a>(

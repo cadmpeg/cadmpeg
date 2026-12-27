@@ -803,3 +803,41 @@ fn node_metadata_text_slots_are_extracted() {
     assert_eq!(node.full_description_slot, Some(3));
     assert_eq!(node.component_description_slot, Some(4));
 }
+
+#[test]
+fn a_nested_matrix_whose_product_overflows_is_ignored_and_canceling_terms_stay_exact() {
+    let mut overflow = Stream::new();
+    overflow
+        .open("assempart0")
+        .modelling_matrix(&translation([3.0e38_f32, 0.0, 0.0]))
+        .open("part")
+        .modelling_matrix(&translation([3.0e38_f32, 0.0, 0.0]))
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(overflow.bytes(), Grammar::new(19, 10));
+    assert_eq!(
+        structure.nodes[0].matrix,
+        Some(translation([3.0e38_f32, 0.0, 0.0]))
+    );
+    assert_eq!(structure.ignored_matrices, 1);
+
+    let big = 32_768.0_f32 * 32_768.0;
+    let big_sq = big * big;
+    let outer = [
+        big, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, -big_sq, 0.0, 0.0,
+    ];
+    let inner = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, big, 1.0, 0.0];
+    let mut cancel = Stream::new();
+    cancel
+        .open("assempart0")
+        .modelling_matrix(&outer)
+        .open("part")
+        .modelling_matrix(&inner)
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(cancel.bytes(), Grammar::new(19, 10));
+    let composed = structure.nodes[0].matrix.expect("finite composed matrix");
+    assert_eq!(composed[9], 1.0_f32);
+}

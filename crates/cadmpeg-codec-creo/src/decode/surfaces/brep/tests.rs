@@ -31,6 +31,8 @@ mod disjoint_regions;
 mod eligible_index;
 mod face_references;
 mod loop_ring;
+mod planar_face_transfer;
+mod polar_paths;
 mod semicircle;
 mod split_shells;
 
@@ -78,14 +80,19 @@ fn native_parameter_loop_polygon_service(
         native_parameter_loop_polygon(
             ctx,
             lp,
-            (face_id, surface),
-            incidence,
-            solved_vertices,
-            native_pcurves,
-            curve_evidence,
+            &super::FaceBoundary {
+                face_id,
+                surface,
+                incidence,
+                vertices: solved_vertices,
+                native_pcurves,
+                two_chart_pcurves: &[],
+                curves: curve_evidence,
+            },
         )
     })
     .expect("build the native parameter loop polygon")
+    .map(|stored| stored.polygon)
 }
 
 fn ordered_native_parameter_face_loops_service<'a>(
@@ -101,11 +108,15 @@ fn ordered_native_parameter_face_loops_service<'a>(
         ordered_native_parameter_face_loops(
             ctx,
             loops,
-            (face_id, surface),
-            incidence,
-            solved_vertices,
-            native_pcurves,
-            curve_evidence,
+            &super::FaceBoundary {
+                face_id,
+                surface,
+                incidence,
+                vertices: solved_vertices,
+                native_pcurves,
+                two_chart_pcurves: &[],
+                curves: curve_evidence,
+            },
         )
     })
     .expect("order the native parameter face loops")
@@ -513,13 +524,12 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
         .map(|binding| (binding.half_edge, binding))
         .collect::<BTreeMap<_, _>>();
 
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         std::iter::empty::<&str>(),
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let curve_evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &BTreeSet::new(),
         model_curves: &[],
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,
@@ -582,14 +592,12 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         z_circle_curve(20, 1.0),
         z_circle_curve(21, 1.0),
     ];
-    let typed_nonlinear_curve_ids = BTreeSet::from([10, 11, 20, 21]);
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let curve_evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
         model_curves: &model_curves,
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,
@@ -607,7 +615,10 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         ),
         Some(vec![[2.0, 0.0], [-2.0, 0.0]])
     );
-    let empty_typed = BTreeSet::new();
+    let no_curves = crate::uniqueness::NumberedIdentityPositions::new(
+        std::iter::empty::<&str>(),
+        "creo:visibgeom:curve#",
+    );
     assert!(native_parameter_loop_polygon_service(
         &outer,
         5,
@@ -616,7 +627,7 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         &solved_vertices,
         &native_pcurves,
         NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &empty_typed,
+            curve_positions: &no_curves,
             ..curve_evidence
         },
     )
@@ -977,11 +988,10 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
             &surface,
             NativeCurveEvidence {
                 model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
-                typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
             },
         );
@@ -1141,11 +1151,10 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             &surface,
             NativeCurveEvidence {
                 model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
-                typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
             },
         );
@@ -1170,43 +1179,54 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
             let evidence = NativeCurveEvidence {
                 model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
-                typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &carriers,
             };
             assert_eq!(
                 super::projected_circle_loop_polygon(
                     &first_hole,
-                    (5, &surface),
-                    &incidence,
-                    &points,
-                    &BTreeMap::new(),
-                    evidence
+                    &super::FaceBoundary {
+                        face_id: 5,
+                        surface: &surface,
+                        incidence: &incidence,
+                        vertices: &points,
+                        native_pcurves: &BTreeMap::new(),
+                        two_chart_pcurves: &[],
+                        curves: evidence
+                    }
                 ),
                 Some(vec![[-1.0, 0.0], [-3.0, 0.0]])
             );
             points.insert(1, [-1.0, 0.0, 1.0]);
             assert!(super::projected_circle_loop_polygon(
                 &first_hole,
-                (5, &surface),
-                &incidence,
-                &points,
-                &BTreeMap::new(),
-                evidence
+                &super::FaceBoundary {
+                    face_id: 5,
+                    surface: &surface,
+                    incidence: &incidence,
+                    vertices: &points,
+                    native_pcurves: &BTreeMap::new(),
+                    two_chart_pcurves: &[],
+                    curves: evidence
+                }
             )
             .is_none());
             points.insert(1, [-1.0, 0.0, 0.0]);
             let native = BTreeMap::from([((5, 5), vec![([[99.0, 99.0], [99.0, 99.0]], 0)])]);
             assert!(super::projected_circle_loop_polygon(
                 &first_hole,
-                (5, &surface),
-                &incidence,
-                &points,
-                &native,
-                evidence
+                &super::FaceBoundary {
+                    face_id: 5,
+                    surface: &surface,
+                    incidence: &incidence,
+                    vertices: &points,
+                    native_pcurves: &native,
+                    two_chart_pcurves: &[],
+                    curves: evidence
+                }
             )
             .is_none());
         }
@@ -1611,8 +1631,7 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
         ((11, 5), vec![([[-5.0, 0.0], [5.0, 0.0]], 0)]),
     ]);
     let model_curves = vec![z_circle_curve(10, 5.0), z_circle_curve(11, 5.0)];
-    let typed_nonlinear_curve_ids = BTreeSet::from([10, 11]);
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
@@ -1622,15 +1641,18 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
         super::ordered_chart_polygon_hole_loops(
             ctx,
             &loops,
-            (5, &surface),
-            &incidence,
-            &solved_vertices,
-            &native_pcurves,
-            NativeCurveEvidence {
-                typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
-                model_curves: &model_curves,
-                curve_positions: &curve_positions,
-                source_carriers: &source_carriers,
+            &super::FaceBoundary {
+                face_id: 5,
+                surface: &surface,
+                incidence: &incidence,
+                vertices: &solved_vertices,
+                native_pcurves: &native_pcurves,
+                two_chart_pcurves: &[],
+                curves: NativeCurveEvidence {
+                    model_curves: &model_curves,
+                    curve_positions: &curve_positions,
+                    source_carriers: &source_carriers,
+                },
             },
         )
     })
@@ -1639,4 +1661,107 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
     assert_eq!(ordered.len(), 2);
     assert_eq!(ordered[0].half_edges().len(), 2);
     assert_eq!(ordered[1].half_edges().len(), 4);
+}
+
+#[test]
+fn cap_edges_whose_values_form_no_carrier_are_charged() {
+    use crate::loss::CreoLossCode;
+    let mut scan = crate::test_support::empty_container_scan();
+    for (id, kind) in [
+        (1, crate::surface::SurfaceKind::Plane),
+        (2, crate::surface::SurfaceKind::Plane),
+        (7, crate::surface::SurfaceKind::Cylinder),
+    ] {
+        let row = crate::test_support::surface_row(id, kind, 4, 0);
+        scan.surfaces.rows.push(row);
+    }
+    let heights = [(11, 1, 0.0), (12, 2, 38.0)];
+    scan.planes.outlines = heights
+        .map(|(_, plane, height)| crate::surface::OutlinePlane {
+            surface_id: plane,
+            origin: [0.0, height, 0.0],
+            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            offset: 0,
+        })
+        .to_vec();
+    scan.curves.topology_rows = heights
+        .map(|(curve, plane, _)| crate::curve::CurveTopologyRow {
+            id: curve,
+            type_byte: 5,
+            feature_id: 4,
+            directions: [0; 2],
+            faces: [
+                std::num::NonZeroU32::new(7),
+                std::num::NonZeroU32::new(plane),
+            ],
+            next_edges: [0; 2],
+            offset: 0,
+        })
+        .to_vec();
+    scan.curves.fc05_circles = heights
+        .map(|(curve_id, _, height)| crate::curve::Fc05Circle {
+            curve_id,
+            center_row_frame: [2.0, 3.0],
+            radius_mm: 0.0,
+            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
+                [1.0, 0.0],
+            )
+            .expect("unit sample direction")
+            .0,
+            angle_parameter: crate::curve::Fc05AngleParameterRelation::Inconsistent,
+            cap_ordinate_row_frame: Some(height),
+            point_count: 8,
+            max_residual: 0.0,
+            offset: 0,
+        })
+        .to_vec();
+    scan.curves
+        .fc05_cylinder_cap_pairs
+        .push(crate::curve::Fc05CylinderCapPair {
+            surface_id: 7,
+            cap_edges: heights
+                .map(
+                    |(curve_id, cap_plane_id, height)| crate::curve::Fc05CapEdge {
+                        curve_id,
+                        cap_plane_id,
+                        cap_ordinate_row_frame: height,
+                    },
+                )
+                .to_vec(),
+            center_row_frame: [2.0, 3.0],
+            radius_mm: 0.0,
+            reference_direction_row_frame: [1.0, 0.0],
+            parameter_sense: crate::curve::ParameterSense::Increasing,
+            cap_ordinates_row_frame: vec![0.0, 38.0],
+            offset: 0,
+        });
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        let annotations = &mut AnnotationBuilder::new();
+        let carriers = &mut crate::decode::source_carriers::SourceUnitCarriers::default();
+        crate::decode::surfaces::transfer_fc05_cap_circles(
+            ctx,
+            &scan,
+            &mut ir,
+            annotations,
+            &mut losses,
+            carriers,
+        )?;
+        super::transfer_cap_pair_cylinders(ctx, &scan, &mut ir, annotations, &mut losses, carriers)
+    })
+    .expect("transfer cap edges");
+    assert!(ir.geometry.surfaces.is_empty() && ir.geometry.curves.is_empty());
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [
+            CreoLossCode::VisibGeomCurveUntransferred.kind(),
+            CreoLossCode::VisibGeomCurveUntransferred.kind(),
+            CreoLossCode::VisibGeomSurfaceUntransferred.kind(),
+        ]
+    );
 }

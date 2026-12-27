@@ -43,7 +43,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
@@ -138,7 +138,7 @@ pub(crate) fn coverage(
     let mut reconciled = 0_usize;
     let mut declarations = 0_usize;
     for (name, payload) in &streams {
-        if !is_configuration_object_stream(name) {
+        if !crate::container::is_configuration(name) {
             continue;
         }
         let Some(features) = streams.get(&format!("{name}-resolvedfeatures")).copied() else {
@@ -178,11 +178,6 @@ pub(crate) fn compound_opening(resolved: &[u8]) -> bool {
 
 fn declaration_at(stream: &[u8], at: usize) -> bool {
     stream.get(at..at + NEW_CLASS_TAG.len()) == Some(&NEW_CLASS_TAG[..])
-}
-
-fn is_configuration_object_stream(name: &str) -> bool {
-    name.strip_prefix("contents/config-")
-        .is_some_and(|slot| !slot.is_empty() && slot.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn count_overflow() -> CodecError {

@@ -644,8 +644,8 @@ pub(in crate::decode) fn trim_segment_id(
     };
     let segment_ids = ordinary().collect::<std::collections::BTreeSet<_>>();
     let unmatched_segment =
-        crate::decode::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
-    let unmatched_row = crate::decode::uniqueness::exactly_one(
+        crate::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
+    let unmatched_row = crate::uniqueness::exactly_one(
         trim_rows
             .iter()
             .filter(|trim| !segment_ids.contains(&trim.external_id)),

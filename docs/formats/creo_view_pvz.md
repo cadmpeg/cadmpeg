@@ -203,7 +203,7 @@ These elements occur in the structure stream. Their framing follows §3.4. The o
 | Family | Descriptor | Parent | Payload |
 | -----: | ---------: | ------ | ------- |
 | `0x2e` | `0x80` | structure root | Child list of `0x2f` elements. |
-| `0x2f` | `0x12` | `0x2e` | Type `0x15`: ten `f32`. Type `0x05`: six `f32`. |
+| `0x2f` | `0x12` | `0x2e` | Type `0x04`: three `f32`. Type `0x05`: six `f32`. Type `0x15`: ten `f32`. |
 | `0x3b` | `0x12` type `0x01` | type-`0x01` definition | Two atoms: a `.pvi` member name, then an illustration display name. |
 | `0x44` | `0x80` | type-`0x01` definition | Child list of `0x45` elements. |
 | `0x45` | `0x02` | `0x44` | One string atom. |
@@ -368,7 +368,7 @@ Tag `0x0100000d`:
 | 9 | 4 | `ref_count` | `u32`. |
 | 13 | 4 × `ref_count` | `refs` | `u32` values. |
 
-The payload length is `13 + 4 × ref_count`. The meaning of `face_ref`, `flag`, and `refs` is an open item.
+The payload length is `13 + 4 × ref_count`. A header with `face_ref` `0xffffffff`, `flag` 0, and `ref_count` 0 carries no face reference, flag, or references. The meaning of `face_ref`, `flag`, and `refs` when present is an open item.
 
 ### 6.3 Vertex block
 
@@ -408,11 +408,11 @@ A primitive record holds `u32` vertex indexes; its length is a multiple of 4. Ea
 | `0x0100000c` | 4 or 8 | `u32` values. |
 | `0x0a` | 12, 16, 20, or 24 | `u32` values. |
 | `0x01000017` | 10 or 22 | Contains an `f32` at offset 4. |
-| `0x01000018` | 11 | `u32`, `u32`, three bytes. |
+| `0x01000018` | 11 | `u32`, `u32` (can equal the patch ordinal), three bytes. |
 | `0x1c`, `0x1d` | variable | Line primitives (§7.2). |
 | 0 | 0 | Scope terminator. |
 
-These records, and the records with tags `0x26`, `0x01000021`, and `0x01000027`, are open items. The records of §6.2 to §6.4 define the shaded geometry.
+In a stream of shaded patches, records `0x01000002`, `0x0100000b`, `0x0100000c`, `0x0100000d`, `0x01000016`, `0x01000017`, and `0x01000018` each open a scope closed by one terminator, and `0x1b` is a leaf inside `0x01000018`. These records, and the records with tags `0x26`, `0x01000021`, and `0x01000027`, are open items. The records of §6.2 to §6.4 define the shaded geometry.
 
 ## 7. Edge tessellation stream
 

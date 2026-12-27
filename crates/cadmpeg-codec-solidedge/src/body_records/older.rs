@@ -3,10 +3,11 @@
 
 use cadmpeg_core::decode::View;
 
-use super::{table_end, DesignBody, END, KIND_DESIGN, OWNER_CLASS};
+use super::{owner_entries, DesignBody, END, KIND_DESIGN, OWNER_CLASS};
 use crate::layout::{
-    part_owner_function_end as function_end, part_owner_older_body_ones as ones,
-    part_owner_older_body_record as record, part_owner_older_body_start as start,
+    part_owner_bodies as owner, part_owner_function_end as function_end,
+    part_owner_older_body_ones as ones, part_owner_older_body_record as record,
+    part_owner_older_body_start as start,
 };
 use crate::psm::{Cluster, TypeTable};
 
@@ -16,7 +17,7 @@ const MARKER_CONSTRUCTION: u8 = 0x05;
 const LAST_FUNCTION: &[u8] = b"JMPartOwnerTransFunction\0";
 
 pub(super) fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
-    let end = table_end(bytes)?;
+    let (_, end) = owner_entries(bytes, owner::ENTRY_COUNT, owner::LEN)?;
     let first = end.checked_add(start::LEN)?;
     if bytes.get(end.checked_add(start::PREFIX)?..first)? != start::PREFIX_VALUE {
         return None;

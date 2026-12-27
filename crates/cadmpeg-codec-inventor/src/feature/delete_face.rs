@@ -6,9 +6,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashSet;
 
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 

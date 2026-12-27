@@ -4,8 +4,8 @@ use crate::classification::PrincipalPlane;
 use crate::design_read::nodes::{self, Plane as NodePlane, PlaneReference, Role};
 use crate::records::FeatureInputLane;
 use crate::resolved_features::curves::lane_sketch_plane_frames;
+use crate::resolved_features::datums::same_plane;
 use crate::resolved_features::datums::{Plane, PlaneFace, PlaneFaceIdentity};
-use crate::resolved_features::holes::coplanar_plane_frames;
 use crate::test_support::datums::{frame, placed, plane_record};
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
@@ -54,8 +54,8 @@ fn front_offset_pair(distance: f64) {
         assert_eq!(front.1.dot(offset.1), 1.0);
         let translated_front = (front.0.translated(front.1, distance), front.1, front.2);
         let opposite = (Point3::new(0.0, 0.0, -distance), front.1, front.2);
-        assert!(coplanar_plane_frames(translated_front, offset));
-        assert!(!coplanar_plane_frames(opposite, offset));
+        assert!(same_plane(translated_front, offset));
+        assert!(!same_plane(opposite, offset));
     }
 }
 
@@ -112,12 +112,12 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
             Vector3::new(1.0, 0.0, 0.0),
         );
         assert_eq!(result, expected);
-        assert!(coplanar_plane_frames(result, expected));
+        assert!(same_plane(result, expected));
         let front = frames.get(&2).expect("Front frame").as_tuple();
         let front_offset = (front.0.translated(front.1, distance), front.1, front.2);
-        assert!(!coplanar_plane_frames(result, front_offset));
+        assert!(!same_plane(result, front_offset));
         let mirrored = (Point3::new(0.0, -distance, 0.0), result.1, result.2);
-        assert!(!coplanar_plane_frames(result, mirrored));
+        assert!(!same_plane(result, mirrored));
     }
 }
 

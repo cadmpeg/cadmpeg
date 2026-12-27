@@ -20,7 +20,7 @@ use super::{
     presentation::GeneratedDesignRegistry,
 };
 use crate::writer::primitives::native_bool;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_f3d_native::native::F3dNative;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -365,10 +365,7 @@ pub(super) fn encode_design_bulkstream(
             .iter()
             .enumerate()
             .filter(|(_, design_type)| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(expected.0)
+                design_type.is_type(expected.0)
                     && design_type.version == expected.1
                     && design_type.module == expected.2
                     && design_type
@@ -869,7 +866,7 @@ fn encode_sketch_text(out: &mut Vec<u8>, text: &SketchText) -> Result<(), CodecE
         text.class_version,
         text.record_index,
         0,
-    )?
+    )
     .ok_or_else(|| {
         CodecError::malformed(format_args!("invalid raw sketch-text record {}", text.id))
     })?;
@@ -1121,6 +1118,7 @@ fn encode_browser_nodes(
         out.push(u8::from(!node.visible));
         out.extend_from_slice(&[0x01, 0x01]);
         out.extend_from_slice(&node.entity_suffix.to_le_bytes());
+        out.extend_from_slice(&[0x00, 0x00]);
     }
     Ok(())
 }
@@ -1188,6 +1186,37 @@ mod tests {
             matches!(error, cadmpeg_core::CodecError::Malformed(ref message)
             if message == "generated Design next entity id overflows")
         );
+    }
+
+    #[test]
+    fn encode_browser_nodes_writes_full_local_reference_tail() {
+        let guid = "11111111-2222-8333-A444-555555555555";
+        let mut registry = registry_with_entity(100);
+        registry.browser_nodes = Some(super::super::presentation::GeneratedBrowserNodes {
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "257".to_owned(),
+            )
+            .unwrap(),
+            nodes: vec![super::super::presentation::GeneratedBrowserNode {
+                body: cadmpeg_ir::ids::BodyId::mint("f3d:brep:body#1").unwrap(),
+                entity_suffix: 42,
+                node_guid: guid.to_owned(),
+                record_index: 100,
+                visible: true,
+            }],
+        });
+        let mut out = Vec::new();
+        let mut primary_records = Vec::new();
+        super::encode_browser_nodes(&mut out, &mut primary_records, &registry)
+            .expect("encode browser node");
+        let (_, after_guid) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(&out, 21, 36..=36)
+            .expect("GUID at offset 21");
+        let mut cursor = after_guid + 2;
+        let (target, _) = cadmpeg_f3d_native::bytes::take_reference(&out, &mut cursor)
+            .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
+            .expect("browser node writes complete local reference");
+        assert_eq!(target, 42);
+        assert_eq!(cursor, out.len());
     }
 }
 

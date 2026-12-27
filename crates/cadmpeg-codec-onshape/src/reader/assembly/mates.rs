@@ -579,10 +579,7 @@ fn bind<Q>(
     minimum: bool,
     parameter: &ParameterId,
 ) {
-    let bound = entry.or_insert(Bounds {
-        min: None,
-        max: None,
-    });
+    let bound = entry.or_insert(Bounds::new());
     let binding = Some(Dimension::Parameter(parameter.clone()));
     if minimum {
         bound.min = binding;

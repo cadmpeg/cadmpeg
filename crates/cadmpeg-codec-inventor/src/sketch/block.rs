@@ -21,7 +21,7 @@ use super::{
     block_curve_id, entity_id, PmDcSketchConstraintKind, PmDcSketchEntity, PmDcSketchEntityKind,
     SketchInventory, SketchProjection,
 };
-use crate::feature::PmDcFeatureLabel;
+use crate::label::PmDcFeatureLabel;
 use crate::pmdc::{
     reference_list, state_content_header, PmDcContentHeader, PmDcReference, PmDcReferenceList,
 };

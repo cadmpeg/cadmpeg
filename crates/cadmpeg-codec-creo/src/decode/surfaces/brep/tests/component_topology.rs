@@ -122,7 +122,7 @@ fn unresolved_boundary_excludes_its_faces_and_keeps_other_faces() {
             &mut faces,
             (
                 &ir,
-                &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                &crate::uniqueness::NumberedIdentityPositions::new(
                     ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),

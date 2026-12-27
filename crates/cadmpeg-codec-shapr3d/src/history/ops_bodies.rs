@@ -79,14 +79,15 @@ pub(crate) fn read_align(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     };
     let mut outcome = StepOutcome::new(FeatureOperation::TransformBodies(Box::new(
         TransformBodies {
-            bodies,
-            transformation: Transformation {
-                steps: vec![step_item],
-                resolved: None,
-            },
             mode: Some(TransformMode::Move),
             native_options,
-            source_settings: NativeOptions::new(),
+            ..TransformBodies::new(
+                bodies,
+                Transformation {
+                    steps: vec![step_item],
+                    ..Transformation::new()
+                },
+            )
         },
     )))
     .with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
@@ -180,13 +181,14 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         }
         (
             FeatureOperation::MoveFaces(Box::new(MoveFaces {
-                faces,
-                transformation: Transformation {
-                    steps: vec![rotate_step],
-                    resolved: None,
-                },
                 native_options,
-                source_settings: NativeOptions::new(),
+                ..MoveFaces::new(
+                    faces,
+                    Transformation {
+                        steps: vec![rotate_step],
+                        ..Transformation::new()
+                    },
+                )
             })),
             u,
         )
@@ -210,14 +212,15 @@ pub(crate) fn read_rotate(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         }
         (
             FeatureOperation::TransformBodies(Box::new(TransformBodies {
-                bodies,
-                transformation: Transformation {
-                    steps: vec![rotate_step],
-                    resolved: None,
-                },
                 mode: Some(mode),
                 native_options,
-                source_settings: NativeOptions::new(),
+                ..TransformBodies::new(
+                    bodies,
+                    Transformation {
+                        steps: vec![rotate_step],
+                        ..Transformation::new()
+                    },
+                )
             })),
             u,
         )
@@ -258,14 +261,7 @@ pub(crate) fn read_loft(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOu
             .refs
             .build_ordered_selection(ctx.names, &[pid], TargetKind::Any);
         unresolved += u;
-        sections.push(Section {
-            form: SectionForm::Profile(sel),
-            flip: None,
-            seam: None,
-            condition: None,
-            trim_support: None,
-            spine_point: None,
-        });
+        sections.push(Section::new(SectionForm::Profile(sel)));
     }
     let mut native_options = NativeOptions::new();
     retain_non_unset(ctx, step, 1, "loft_closed", &mut native_options);
@@ -277,33 +273,18 @@ pub(crate) fn read_loft(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOu
     retain_non_unset(ctx, step, 7, "loft_end_weight", &mut native_options);
 
     let mut outcome = StepOutcome::new(FeatureOperation::Loft(Box::new(Loft {
-        start: None,
         sections,
-        end: None,
-        cross: Vec::new(),
-        spine: None,
-        guides: Vec::new(),
-        correspondence: None,
-        shape: LoftShape {
-            style: None,
-            max_degree: None,
-            rebuild: None,
-            ruled: None,
-            closed: ctx
-                .param_literal(step, 1)
-                .and_then(TypedValue::as_bool)
-                .map(Dimension::Literal),
-            relimit: None,
-            smoothing: None,
-            merge_tangent_faces: None,
-            section_law: None,
-        },
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Loft::new(
+            LoftShape {
+                closed: ctx
+                    .param_literal(step, 1)
+                    .and_then(TypedValue::as_bool)
+                    .map(Dimension::Literal),
+                ..LoftShape::new()
+            },
+            SolidOutput::new(),
+        )
     })))
     .with_loss(low_sample_loss("Loft", step.id));
     if unresolved > 0 {
@@ -371,12 +352,10 @@ pub(crate) fn read_boolean(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
 
     let mut outcome = StepOutcome::new(FeatureOperation::Combine(Box::new(Combine {
         target: (!target_ids.is_empty()).then_some(target),
-        tools,
         op: Some(op),
         tools_after,
-        new_component: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Combine::new(tools)
     })));
     if mode_loss {
         outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
@@ -436,12 +415,10 @@ pub(crate) fn read_union(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
 
     let mut outcome = StepOutcome::new(FeatureOperation::Combine(Box::new(Combine {
         target: (!target_ids.is_empty()).then_some(target),
-        tools,
         op: Some(BooleanOp::Join),
         tools_after: Some(ToolDisposition::Consumed),
-        new_component: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Combine::new(tools)
     })))
     .with_loss(low_sample_loss("Union", step.id));
     let unresolved = u_t + u_tools;
@@ -492,12 +469,10 @@ pub(crate) fn read_subtract(ctx: &mut HistoryContext<'_>, step: &StepNode) -> St
     }
     let mut outcome = StepOutcome::new(FeatureOperation::Combine(Box::new(Combine {
         target: (!target_ids.is_empty()).then_some(target),
-        tools,
         op: Some(BooleanOp::Cut),
         tools_after: Some(ToolDisposition::Consumed),
-        new_component: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Combine::new(tools)
     })))
     .with_loss(low_sample_loss("Subtract", step.id));
     let unresolved = u_t + u_tools;
@@ -536,7 +511,8 @@ pub(crate) fn read_split(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     let mut native_options = NativeOptions::new();
     retain_non_unset(ctx, step, 2, "split_keep_tools", &mut native_options);
     let mut outcome = StepOutcome::new(FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
+        native_options,
+        ..Split::new(SplitMode::ByTools {
             targets: (!target_ids.is_empty()).then_some(targets),
             tools: SplitTool::Geometry {
                 tools,
@@ -544,9 +520,7 @@ pub(crate) fn read_split(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
             },
             method: None,
             kept: None,
-        },
-        native_options,
-        source_settings: NativeOptions::new(),
+        })
     })))
     .with_loss(low_sample_loss("Split", step.id));
     let unresolved = u_t + u_tools;
@@ -590,21 +564,14 @@ pub(crate) fn read_revolve(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     retain_non_unset(ctx, step, 3, "revolve_offset", &mut native_options);
     let span = Angle::new(angle_rad).map(|a| Span::one_side(Limit::Amount(Dimension::Literal(a))));
     let mut outcome = StepOutcome::new(FeatureOperation::Revolve(Box::new(Revolve {
-        profile,
-        loops: None,
         axis: Some(Construction::on_pick(
             Some(Relation::Coincident),
             axis_sel,
             None,
         )),
         span,
-        fit: None,
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(profile, SolidOutput::new())
     })))
     .with_loss(low_sample_loss("Revolve", step.id));
     let unresolved = u_p + u_a;
@@ -698,17 +665,18 @@ pub(crate) fn read_scale(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     };
     let mut outcome = StepOutcome::new(FeatureOperation::TransformBodies(Box::new(
         TransformBodies {
-            bodies,
-            transformation: Transformation {
-                steps: vec![TransformStep::Scale {
-                    center: Some(Locus::Centroid),
-                    factors,
-                }],
-                resolved: None,
-            },
             mode: Some(mode),
             native_options,
-            source_settings: NativeOptions::new(),
+            ..TransformBodies::new(
+                bodies,
+                Transformation {
+                    steps: vec![TransformStep::Scale {
+                        center: Some(Locus::Centroid),
+                        factors,
+                    }],
+                    ..Transformation::new()
+                },
+            )
         },
     )))
     .with_loss(low_sample_loss("Scale", step.id));
@@ -795,18 +763,13 @@ pub(crate) fn read_linear_pattern(ctx: &mut HistoryContext<'_>, step: &StepNode)
         }
     }
     let layout = match active_runs.len() {
-        1 => PatternLayout::Linear(LinearLayout {
-            first: active_runs.remove(0),
-            second: None,
-            seed_only: None,
-        }),
+        1 => PatternLayout::Linear(LinearLayout::new(active_runs.remove(0))),
         2 => {
             let second = active_runs.remove(1);
             let first = active_runs.remove(0);
             PatternLayout::Linear(LinearLayout {
-                first,
                 second: Some(second),
-                seed_only: None,
+                ..LinearLayout::new(first)
             })
         }
         3 => {
@@ -815,15 +778,10 @@ pub(crate) fn read_linear_pattern(ctx: &mut HistoryContext<'_>, step: &StepNode)
             let first = active_runs.remove(0);
             PatternLayout::Composite(vec![
                 CompositeStage::Linear(LinearLayout {
-                    first,
                     second: Some(second),
-                    seed_only: None,
+                    ..LinearLayout::new(first)
                 }),
-                CompositeStage::Linear(LinearLayout {
-                    first: third,
-                    second: None,
-                    seed_only: None,
-                }),
+                CompositeStage::Linear(LinearLayout::new(third)),
             ])
         }
         _ => return emit_native_step(ctx, step, "LinearPattern has no active axis run"),
@@ -878,11 +836,8 @@ pub(crate) fn read_linear_pattern(ctx: &mut HistoryContext<'_>, step: &StepNode)
     }
     retain_non_unset(ctx, step, 2, "pattern_center", &mut native_options);
     let mut outcome = StepOutcome::new(FeatureOperation::Pattern(Box::new(Pattern {
-        seeds,
-        layout,
-        instances: PatternInstances::Implicit(Vec::new()),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Pattern::new(seeds, layout, PatternInstances::Implicit(Vec::new()))
     })))
     .with_loss(low_sample_loss("LinearPattern", step.id));
     for note in extra_losses {
@@ -920,29 +875,13 @@ pub(crate) fn read_sweep(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     let (path, u_path) = ctx
         .refs
         .build_ordered_selection(ctx.names, &path_ids, TargetKind::Edge);
-    let mut outcome = StepOutcome::new(FeatureOperation::Sweep(Box::new(Sweep {
-        section: SweepSection::Profile(profile),
+    let mut outcome = StepOutcome::new(FeatureOperation::Sweep(Box::new(Sweep::new(
+        SweepSection::Profile(profile),
         path,
-        controls: SweepControls {
-            orientation: None,
-            twist: None,
-            scaling: None,
-        },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+        SweepControls::new(),
+        SpineLimits::new(),
+        SolidOutput::new(),
+    ))))
     .with_loss(low_sample_loss("Sweep", step.id));
     let unresolved = u_p + u_path;
     if unresolved > 0 {
@@ -993,8 +932,7 @@ pub(crate) fn read_mirror(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
             relation: Relation::Coincident,
         }),
         reference: Some(InputReference::Picks(plane_sel)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let mut native_options = NativeOptions::new();
     let mut dropped_faces = false;
@@ -1016,14 +954,15 @@ pub(crate) fn read_mirror(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
     retain_non_unset(ctx, step, 3, "mirror_keep_original", &mut native_options);
     retain_non_unset(ctx, step, 4, "mirror_p4", &mut native_options);
     let mut outcome = StepOutcome::new(FeatureOperation::Pattern(Box::new(Pattern {
-        seeds,
-        layout: PatternLayout::Mirror(MirrorLayout {
-            plane: Construction::new(vec![plane_input], resolved_plane),
-            stitch_tolerance: None,
-        }),
-        instances: PatternInstances::Implicit(Vec::new()),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Pattern::new(
+            seeds,
+            PatternLayout::Mirror(MirrorLayout::new(Construction::new(
+                vec![plane_input],
+                resolved_plane,
+            ))),
+            PatternInstances::Implicit(Vec::new()),
+        )
     })))
     .with_loss(low_sample_loss("Mirror", step.id));
     if dropped_faces {
@@ -1068,15 +1007,13 @@ pub(crate) fn read_project_edge(ctx: &mut HistoryContext<'_>, step: &StepNode) -
     let (onto, u_o) = ctx
         .refs
         .build_set_selection(ctx.names, &onto_ids, TargetKind::Any);
-    let mut outcome = StepOutcome::new(FeatureOperation::Curve(Box::new(CurveFeature {
-        definition: CurveDefinition::Projection {
+    let mut outcome = StepOutcome::new(FeatureOperation::Curve(Box::new(CurveFeature::new(
+        CurveDefinition::Projection {
             source,
             onto,
             direction: None,
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    ))))
     .with_loss(low_sample_loss("ProjectEdge", step.id));
     let unresolved = u_s + u_o;
     if unresolved > 0 {

@@ -215,41 +215,36 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
         FeatureKind::Chamfer => OperationFamily::Chamfer,
     };
     Ok(Feature {
-        id: FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
-            key,
-        ),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family,
-                native_options: NativeOptions::from([
-                    (
-                        cadmpeg_ir::codec_name!("inventor:feature-item-flags"),
-                        NativeOption::Integer(Dimension::Literal(i64::from(joined.flags))),
-                    ),
-                    (
-                        cadmpeg_ir::codec_name!("inventor:feature-item-number"),
-                        NativeOption::Integer(Dimension::Literal(i64::from(joined.number))),
-                    ),
-                ]),
-                source_settings: NativeOptions::new(),
-            },
-            assembly: Some(AssemblyContext {
-                participants: context,
-            }),
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: native_record_id(format!(
             "inventor:pmdc:assembly-feature-item#{}-{}",
             joined.identity.segment_token, joined.identity.record_ordinal
         )),
-        unstated: None,
+        ..Feature::new(
+            FeatureId::compose(
+                &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
+                key,
+            ),
+            FeatureDefinition {
+                assembly: Some(AssemblyContext {
+                    participants: context,
+                    ..AssemblyContext::new()
+                }),
+                ..FeatureDefinition::new(FeatureOperation::Unresolved {
+                    family,
+                    native_options: NativeOptions::from([
+                        (
+                            cadmpeg_ir::codec_name!("inventor:feature-item-flags"),
+                            NativeOption::Integer(Dimension::Literal(i64::from(joined.flags))),
+                        ),
+                        (
+                            cadmpeg_ir::codec_name!("inventor:feature-item-number"),
+                            NativeOption::Integer(Dimension::Literal(i64::from(joined.number))),
+                        ),
+                    ]),
+                    source_settings: NativeOptions::new(),
+                })
+            },
+        )
     })
 }
 
