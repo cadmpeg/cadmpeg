@@ -409,7 +409,7 @@ mod tests {
         bytes.extend(named("mv_p_NxNyNzxyz", &tuple, 18));
 
         let scan = triangle_strips(&bytes);
-        assert_eq!(scan.conflicting, []);
+        assert!(scan.conflicting.is_empty());
         let strips = scan.strips;
         assert_eq!(strips.len(), 1);
         assert_eq!(

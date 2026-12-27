@@ -10,7 +10,7 @@ use crate::loss::CreoLossCode;
 use super::super::feature_history::dimensions::feature_relation_table_expected_rows;
 use super::super::sketch_ids::{feature_definition_has_sketch_design, model_sketch_id};
 use super::super::sketch_transfer::transfer::expected_segment_rows;
-use super::report_losses::{coverage_count, push_report_loss};
+use super::report_losses::push_report_loss;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -329,7 +329,6 @@ mod tests {
         DefinitionIdentity, FeatureDefinition, FeatureRelationTable, FeatureSolverTableHeader,
         FeatureVariableTable, SolverSubtable,
     };
-    use cadmpeg_core::CodecError;
 
     fn solver_table<T>(declared_count: u32, offset: usize) -> SolverSubtable<T> {
         SolverSubtable::Declared {

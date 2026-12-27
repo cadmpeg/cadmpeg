@@ -34,6 +34,12 @@ impl DrawingScan {
     pub(crate) fn is_empty(&self) -> bool {
         self.referenced_models.is_empty() && self.sheets.is_empty() && self.view_arrays.is_empty()
     }
+
+    pub(crate) fn total_declared_views(&self) -> Option<usize> {
+        self.view_arrays
+            .iter()
+            .try_fold(0_usize, |sum, array| sum.checked_add(array.declared))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

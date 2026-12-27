@@ -350,7 +350,7 @@ impl std::fmt::Display for CarrierRejectionEvidence<'_> {
     }
 }
 
-pub(super) fn coverage_count(coverage: &cadmpeg_ir::report::decode::Coverage, key: &str) -> usize {
+fn coverage_count(coverage: &cadmpeg_ir::report::decode::Coverage, key: &str) -> usize {
     coverage.get(key).copied().unwrap_or(0)
 }
 
