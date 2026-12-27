@@ -33,6 +33,7 @@ const ABSORBS: u8 = 0x02;
 const HAS_IDENTIFIER_FUNCTION: u8 = 0x08;
 /// A marker bit that adds no field.
 const NO_FIELD: u8 = 0x10;
+const COPY_MARKER: u8 = 0x9c;
 const END: u32 = 15;
 /// The value that follows the last record of some synchronous owners.
 const END_EXTENDED: u32 = 31;
@@ -41,6 +42,43 @@ const END_EXTENDED: u32 = 31;
 pub(crate) struct DesignBody {
     pub(crate) creator: u32,
     pub(crate) features: BTreeSet<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecordedBody {
+    pub(crate) copied: bool,
+    pub(crate) body_id: u32,
+    pub(crate) creator: Option<u32>,
+    pub(crate) features: BTreeSet<u32>,
+}
+
+#[derive(Default)]
+pub(crate) struct BodyRecords {
+    pub(crate) design: Vec<RecordedBody>,
+}
+
+pub(crate) fn body_records(cluster: &Cluster<'_>, types: &TypeTable) -> Option<BodyRecords> {
+    let mut sets = cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+        .filter_map(|object| records(object.bytes))
+        .filter(|records| records.iter().any(|record| record.kind == KIND_DESIGN));
+    let records = sets.next()?;
+    if sets.next().is_some() {
+        return None;
+    }
+    Some(BodyRecords {
+        design: records
+            .into_iter()
+            .filter(|record| record.kind == KIND_DESIGN)
+            .map(|record| RecordedBody {
+                copied: record.copied,
+                body_id: record.body_id,
+                creator: record.creator,
+                features: record.features,
+            })
+            .collect(),
+    })
 }
 
 /// What the owner record of one body states about the body (§12.3).
@@ -181,6 +219,7 @@ fn absorbed_by_groups(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)>
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Record {
     kind: u8,
+    copied: bool,
     body_id: u32,
     style: u32,
     /// The feature object that created the body. A record can state a name or
@@ -236,14 +275,18 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
     let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
     let start = at.checked_add(record::LEN)?.checked_add(skip)?;
     let origin_at = start.checked_add(tail::FEATURE)?;
-    let (creator, mut next) = match *bytes.get(start.checked_add(tail::ONE)?)? {
+    let (mut creator, text, mut next) = match *bytes.get(start.checked_add(tail::ONE)?)? {
         tail::ONE_VALUE => (
             Some(View::u32_le_at(bytes, origin_at)?),
+            None,
             start.checked_add(tail::FEATURE_COUNT)?,
         ),
-        BODY_ORIGIN => (None, start.checked_add(tail::FEATURE_COUNT)?),
-        NAMED_ORIGIN if kind == KIND_CONSTRUCTION => {
-            (None, crate::counted_span(bytes, origin_at, 1)?.1)
+        BODY_ORIGIN => (None, None, start.checked_add(tail::FEATURE_COUNT)?),
+        NAMED_ORIGIN
+            if kind == KIND_CONSTRUCTION || (kind == KIND_DESIGN && marker == COPY_MARKER) =>
+        {
+            let (text, end) = crate::counted_span(bytes, origin_at, 1)?;
+            (None, Some(text), end)
         }
         _ => return None,
     };
@@ -253,7 +296,13 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
         absorbed = Some(bodies);
         next = end;
     }
-    let (features, end) = crate::counted_words(bytes, next)?;
+    let (features, end) = crate::counted_words::<BTreeSet<_>>(bytes, next)?;
+    if kind == KIND_DESIGN && marker == COPY_MARKER {
+        creator = creator.or_else(|| {
+            text.and_then(text_creator)
+                .filter(|object| features.contains(object))
+        });
+    }
     next = end;
     if marker & HAS_IDENTIFIER_FUNCTION != 0 {
         next = crate::counted_span(bytes, next, 1)?.1;
@@ -275,6 +324,7 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
     }
     let record = Record {
         kind,
+        copied: marker == COPY_MARKER,
         body_id: View::u32_le_at(bytes, start.checked_add(tail::BODY_ID)?)?,
         style: View::u32_le_at(bytes, start.checked_add(tail::STYLE)?)?,
         creator,
@@ -283,6 +333,12 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
         ordinal,
     };
     Some((record, next))
+}
+
+fn text_creator(text: &[u8]) -> Option<u32> {
+    let (object, number) = std::str::from_utf8(text).ok()?.split_once('+')?;
+    decimal_number::<u32>(number)?;
+    decimal_number(object)
 }
 
 #[cfg(test)]

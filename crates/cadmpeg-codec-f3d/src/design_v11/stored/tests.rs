@@ -633,15 +633,16 @@ fn moving(suffixes: &[u64], sources: &[(u64, Option<[[f64; 4]; 4]>)]) -> Documen
     };
     *moved_bodies = sources
         .iter()
-        .map(|(suffix, map)| DesignMovedBody {
-            source: Located {
+        .map(|(suffix, map)| {
+            let source = Located {
                 value: *suffix,
                 offset: 0,
-            },
-            transform: map.map(|map| Located {
+            };
+            let transform = map.map(|map| Located {
                 value: map.try_into().unwrap(),
                 offset: 0,
-            }),
+            });
+            DesignMovedBody::placed(source, transform)
         })
         .collect();
     document
@@ -695,6 +696,41 @@ fn bodies_that_move_by_different_maps_leave_the_placement_unstated() {
     else {
         panic!("expected linked bodies")
     };
+    assert_eq!(link.transform, None);
+    assert!(stated.lost("the placement of the moved bodies"));
+}
+
+#[test]
+fn a_moved_body_without_a_placement_keeps_its_source() {
+    let mut document = moving(&[8], &[(7, None)]);
+    let DesignScopePayloadMut::BaseFeature(Some(
+        DesignBaseFeatureConstruction::TimelineOwnedBodies { moved_bodies, .. },
+    )) = document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("expected an owned base feature")
+    };
+    let source = moved_bodies[0].source;
+    moved_bodies[0] = DesignMovedBody::unplaced(source);
+    let unbound = document.stated();
+    let FeatureOperation::Native { native_options, .. } = &unbound.operation else {
+        panic!("expected a native feature")
+    };
+    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:moved_body_suffixes")));
+    assert!(!native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:moved_body_transforms_cm")));
+    assert!(unbound.lost("the placement of the moved bodies"));
+
+    let stated = bound(document, &["b"], &[(8, "b")]).stated();
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &stated.operation
+    else {
+        panic!("expected linked bodies")
+    };
+    assert_eq!(
+        picks(link.source.as_ref().expect("a source")),
+        [read::named(PickTarget::Native { within: None }, 7)]
+    );
     assert_eq!(link.transform, None);
     assert!(stated.lost("the placement of the moved bodies"));
 }

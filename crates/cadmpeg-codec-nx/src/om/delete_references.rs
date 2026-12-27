@@ -43,9 +43,6 @@ impl<B> DeleteReferences<B> {
     pub(crate) fn slots(&self) -> &[Option<(PayloadIndexToken, B)>] {
         self.slots.as_slice()
     }
-    pub(crate) fn names_no_object(&self) -> bool {
-        self.slots.as_slice().iter().all(Option::is_none)
-    }
     pub(crate) fn reference_offsets(&self) -> impl Iterator<Item = u64> + Clone + '_ {
         token_offsets(self.slots.as_slice(), self.offset + 7, |slot| {
             slot.as_ref().map_or(1, |(token, _)| token.raw().len())
