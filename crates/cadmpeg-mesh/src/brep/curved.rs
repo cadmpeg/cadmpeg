@@ -737,6 +737,19 @@ impl<'a> Curved<'a> {
             (None, Shape::Sphere { center, .. }) => (center, axis),
             _ => return Ok(None),
         };
+        let toward = self.toward(origin, triangles)?;
+        let axis = match (axis, unit(toward)) {
+            (Some(axis), _) => axis,
+            (None, Some(toward)) => perpendicular(toward),
+            (None, None) => [0.0, 0.0, 1.0],
+        };
+        let reference = unit(about(toward, [0.0; 3], axis).1)
+            .map_or_else(|| perpendicular(axis), |v| v.map(|c| -c));
+        Ok(Some((axis, reference)))
+    }
+
+    /// The sum of the directions from `origin` to `triangles`, by area.
+    fn toward(&self, origin: V3, triangles: &[u32]) -> Result<V3, MeshBrepError> {
         let mut toward = [0.0; 3];
         for &t in triangles {
             let t = to_usize(t)?;
@@ -748,14 +761,24 @@ impl<'a> Curved<'a> {
                 }
             }
         }
-        let axis = match (axis, unit(toward)) {
-            (Some(axis), _) => axis,
-            (None, Some(toward)) => perpendicular(toward),
-            (None, None) => [0.0, 0.0, 1.0],
+        Ok(toward)
+    }
+
+    /// Whether `triangles` are a cap of the sphere about `center` that stays
+    /// clear of the poles of each axis across its direction.
+    fn is_cap(&self, center: V3, triangles: &[u32]) -> Result<bool, MeshBrepError> {
+        let Some(toward) = unit(self.toward(center, triangles)?) else {
+            return Ok(false);
         };
-        let reference = unit(about(toward, [0.0; 3], axis).1)
-            .map_or_else(|| perpendicular(axis), |v| v.map(|c| -c));
-        Ok(Some((axis, reference)))
+        for &t in triangles {
+            for &v in self.mesh.tris.slot(to_usize(t)?)? {
+                let offset = unit(sub(*self.mesh.pos.slot(to_usize(v)?)?, center));
+                if offset.is_none_or(|offset| dot(offset, toward) < CAP_COSINE) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Returns the triangles of the regions `undone`, in ascending order, to
@@ -775,6 +798,9 @@ impl<'a> Curved<'a> {
                 let Shape::Sphere { center, .. } = *shape else {
                     return Ok(Turn::Open);
                 };
+                if self.is_cap(center, triangles)? {
+                    return Ok(Turn::Open);
+                }
                 [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]
                     .map(|axis| (center, axis))
                     .to_vec()
@@ -897,6 +923,9 @@ impl<'a> Curved<'a> {
 }
 
 const NEAREST_AXES: usize = 8;
+/// The least cosine of the angle between the direction of a sphere cap and its
+/// points. A cap within it needs no seam.
+const CAP_COSINE: f64 = 0.2;
 
 enum Turn {
     /// The patch leaves a gap around its axis.

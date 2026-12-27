@@ -223,6 +223,47 @@ fn a_triangle_over_the_tip_of_a_cone_needs_a_corner_there() {
 }
 
 #[test]
+fn a_shallow_cap_of_a_sphere_is_one_face_without_a_seam() {
+    let cap = (0..=8).rev().map(|k| {
+        let (sin, cos) = (PI / 4.0 * step(k, 8)).sin_cos();
+        [if k == 0 { 0.0 } else { 6.0 * sin }, 6.0 * cos]
+    });
+    let rim = 6.0 * (PI / 4.0).sin();
+    // On a plane, and at the end of a cylinder.
+    for (base, faces) in [(rim, 2), (0.0, 4)] {
+        let mut section = vec![[0.0, base]];
+        if base < rim {
+            section.push([rim, base]);
+        }
+        section.extend(cap.clone());
+        let (ir, summary) = recognized(&turned(&section, 48));
+        assert_eq!((summary.faces, summary.curved_faces), (faces, faces - 1));
+        let spheres = surfaces(&ir)
+            .iter()
+            .filter(|surface| matches!(surface, SolvedSurfaceGeometry::Sphere(_)))
+            .count();
+        assert_eq!(spheres, 1);
+    }
+}
+
+#[test]
+fn a_hole_that_touches_the_outline_is_a_loop_of_its_own() {
+    let positions = [
+        [0.0, 0.0],
+        [4.0, 0.0],
+        [4.0, 4.0],
+        [0.0, 4.0],
+        [3.0, 1.0],
+        [1.0, 3.0],
+    ];
+    let positions = positions.map(|[x, y]| [x, y, 0.0]).to_vec();
+    let triangles = vec![[0, 1, 4], [1, 2, 4], [2, 5, 4], [2, 3, 5], [3, 0, 5]];
+    let (ir, summary) = recognized(&(positions, triangles));
+    assert_eq!((summary.faces, ir.geometry.loops.len()), (1, 2));
+    assert_eq!(ir.geometry.coedges.len(), 7);
+}
+
+#[test]
 fn a_prism_and_a_shape_of_no_known_surface_stay_plane() {
     let (_, prism) = recognized(&turned(&CYLINDER, 8));
     assert_eq!((prism.faces, prism.curved_faces), (10, 0));
