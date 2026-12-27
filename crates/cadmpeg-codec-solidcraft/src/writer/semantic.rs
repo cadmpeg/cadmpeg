@@ -669,15 +669,14 @@ mod tests {
             .plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(TargetRequest::Inherit))
             .unwrap();
         let mut out = Vec::new();
-        clean.write_to(&mut out).unwrap();
+        let report = clean.write_to(&mut out).unwrap();
         assert!(
-            clean
-                .report()
+            report
                 .losses
                 .iter()
                 .all(|l| l.code.to_string() != "export/edit.dropped"),
             "unexpected dropped edit: {:?}",
-            clean.report().losses
+            report.losses
         );
 
         let mut edited = ir.clone();
