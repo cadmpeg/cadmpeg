@@ -16,11 +16,11 @@ use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense, Vertex};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::weighted_edges::FileEdgeTables;
+use crate::admission::FamilyEntityAdmission;
 use crate::families::b2::records::{b2_sphere_geometry, b2_spheres_from_records};
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::edge_identity::{endpoint_address, source_tag};
 use crate::families::consolidated::owner_closure::OwnerClosureIndex;
-use crate::families::FamilyEntityAdmission;
 use crate::wire::records::{family_pcurves_from_records, ConsolidatedFamily, ConsolidatedRecord};
 
 const OPERATION: &str = "transfer source-owned spherical pcurves";
@@ -446,7 +446,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 };
                 let Some(geometry) = super::consolidated_jet_pcurve(
                     &jet,
-                    &super::ConsolidatedCarrierChart::Sphere { sphere: &sphere },
+                    &super::ConsolidatedCarrierChart::Scaled(sphere.chart()),
                     refusal,
                 ) else {
                     result.unresolved_source_uses += 1;

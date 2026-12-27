@@ -375,7 +375,7 @@ pub(super) fn emit_surfaces(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     graph: &B5Graph,
     plan: &mut TransferPlan,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<HashMap<u32, SurfaceId>, cadmpeg_core::CodecError> {
     let surface_plan: BTreeMap<u32, SurfacePlan> = std::mem::take(&mut plan.surface_plan);
     let namespace = cadmpeg_ir::identity_namespace!("catia", "b5", "surface");
@@ -552,7 +552,7 @@ fn emit_extrusion_procedure(
     surface_id: &SurfaceId,
     surface_object_id: u32,
     extrusion: super::ResolvedExtrusionSurface,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let directrix_id = crate::resource::compose_u32_id(
         &cadmpeg_ir::identity_namespace!("catia", "b5", "extrusion-directrix"),
