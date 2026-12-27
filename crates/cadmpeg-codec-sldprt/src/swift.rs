@@ -139,9 +139,9 @@ impl TopologyIdentityIndex {
     pub(crate) fn from_model(topology: PrimaryTopology<'_>, sequences: &Sequences) -> Self {
         let PrimaryTopology {
             bodies,
-            faces,
             edges,
             vertices,
+            ..
         } = topology;
         let mut index = Self::default();
         for body in bodies {
