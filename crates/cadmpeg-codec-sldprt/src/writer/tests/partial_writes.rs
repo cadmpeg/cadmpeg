@@ -400,12 +400,10 @@ fn a_generated_partition_reports_its_omissions_beside_an_opaque_curve() {
     let mut ir = decoded.unwrap().ir().clone();
     let omitted = "writer.coedge-pcurve-uses-omitted";
     assert!(loss(&plan_losses(&ir), omitted).is_some());
-    ir.geometry.curves.push(Curve {
-        id: mint::<CurveId>("other:model:curve#opaque"),
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        mint::<CurveId>("other:model:curve#opaque"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
     ir.finalize();
     assert!(loss(&plan_losses(&ir), omitted).is_some());
 }
