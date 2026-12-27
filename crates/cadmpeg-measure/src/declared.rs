@@ -287,7 +287,14 @@ fn member_bodies<'ir>(
     definitions_by_id: &FastMap<&'ir str, &'ir cadmpeg_ir::products::ProductDefinition>,
     measure: &DeclaredMeasure,
 ) -> Result<Vec<&'ir Body>, Unmeasured> {
-    let body = |id: &BodyId| bodies_by_id.get(id.as_str()).copied();
+    let lookup = |id: &BodyId| {
+        bodies_by_id.get(id.as_str()).copied().ok_or_else(|| {
+            Unmeasured::gap(
+                Gap::TargetUnresolved,
+                format!("the target body {id} is not in the document"),
+            )
+        })
+    };
     match &measure.target {
         DeclaredTarget::Unresolved => Err(Unmeasured::gap(
             Gap::TargetUnresolved,
@@ -308,14 +315,7 @@ fn member_bodies<'ir>(
                 .iter()
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .map(|id| {
-                    body(id).ok_or_else(|| {
-                        Unmeasured::gap(
-                            Gap::TargetUnresolved,
-                            format!("the target body {id} is not in the document"),
-                        )
-                    })
-                })
+                .map(lookup)
                 .collect()
         }
         DeclaredTarget::Definition { definition } => {
@@ -340,12 +340,15 @@ fn member_bodies<'ir>(
                     BodyKind::Sheet
                 }
             };
-            Ok(found
+            let resolved: Vec<&'ir Body> = found
                 .bodies
                 .iter()
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .filter_map(body)
+                .map(lookup)
+                .collect::<Result<_, _>>()?;
+            Ok(resolved
+                .into_iter()
                 .filter(|body| body.kind == class && body.visible != Some(false))
                 .collect())
         }

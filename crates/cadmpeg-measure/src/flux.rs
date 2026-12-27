@@ -14,10 +14,11 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::ahead::{integrate_piece, Node};
+use crate::ahead::integrate_piece;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::{Column, SpanBasis};
@@ -264,6 +265,155 @@ pub(crate) struct FluxFrame<'a, 'ir> {
     pub(crate) span_bases: Option<&'a crate::canonical::surface::FaceSpanBases>,
 }
 
+pub(crate) struct Bridge {
+    ends: Option<[([f64; 2], [f64; 2]); 2]>,
+}
+
+impl Bridge {
+    pub(crate) fn of(
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        pieces: &[Piece<'_>],
+        position: usize,
+    ) -> Measure<Self> {
+        let piece = &pieces[position];
+        if !piece.synthesized() || pieces.len() < 2 {
+            return Ok(Self { ends: None });
+        }
+        let before = &pieces[(position + pieces.len() - 1) % pieces.len()];
+        let after = &pieces[(position + 1) % pieces.len()];
+        let steps = [
+            before.inversion_step(eval, chart, before.t1)?,
+            after.inversion_step(eval, chart, after.t0)?,
+        ];
+        if steps.iter().flatten().all(|step| *step == 0.0) {
+            return Ok(Self { ends: None });
+        }
+        let ends = [
+            (piece.sample(eval, chart, piece.t0)?.uv, steps[0]),
+            (piece.sample(eval, chart, piece.t1)?.uv, steps[1]),
+        ];
+        Ok(Self { ends: Some(ends) })
+    }
+
+    pub(crate) fn swept(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        t: f64,
+        uv: [f64; 2],
+        swept: f64,
+    ) -> Measure<f64> {
+        let Some([(from, start), (to, end)]) = self.ends else {
+            return Ok(swept);
+        };
+        let partials = chart.partials(eval, uv[0], uv[1])?;
+        let across =
+            |step: [f64; 2]| step[0] * (to[1] - from[1]).abs() + step[1] * (to[0] - from[0]).abs();
+        Ok(swept
+            + partials.du.cross(partials.dv).norm() * ((1.0 - t) * across(start) + t * across(end)))
+    }
+
+    pub(crate) fn ends<const C: usize>(
+        &self,
+        axis: usize,
+        inner: impl Fn([f64; 2]) -> Measure<[f64; C]>,
+    ) -> Measure<[f64; C]> {
+        let Some(ends) = self.ends else {
+            return Ok([0.0; C]);
+        };
+        let mut moved = [0.0; C];
+        for (uv, step) in ends {
+            if step[axis] != 0.0 {
+                let values = inner(uv)?;
+                for k in 0..C {
+                    moved[k] += values[k].abs() * step[axis];
+                }
+            }
+        }
+        Ok(moved)
+    }
+}
+
+/// The quantity by which the breaks at a piece's crease crossings may stand off
+/// the exact crossings. Across a knot line where a NURBS surface is only C0
+/// the integrand jumps, and the break found there is off the line by its
+/// own distance to it plus the remaining inversion step: over the piece
+/// parameter that covers, the quadrature integrates the wrong side's
+/// values, so the jump times that parameter span.
+pub(crate) fn crease_shift<const C: usize>(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    piece: &Piece<'_>,
+    density: impl Fn(f64) -> Measure<[f64; C]>,
+) -> Measure<[f64; C]> {
+    let Chart::Nurbs(nurbs) = chart else {
+        return Ok([0.0; C]);
+    };
+    let (low, high) = (piece.t0.min(piece.t1), piece.t0.max(piece.t1));
+    let mut shift = [0.0; C];
+    for axis in 0..2 {
+        let creases = nurbs.creases(axis);
+        if creases.is_empty() {
+            continue;
+        }
+        let knots = if axis == 0 {
+            nurbs.u_breaks()
+        } else {
+            nurbs.v_breaks()
+        };
+        let period = nurbs.periods[axis];
+        let distance = |values: &[f64], x: f64| {
+            let values = if period.is_none() {
+                let mid = values.partition_point(|&v| v < x);
+                &values[mid.max(1) - 1..(mid + 1).min(values.len())]
+            } else {
+                values
+            };
+            values
+                .iter()
+                .map(|value| {
+                    let offset = x - value;
+                    nearest_lift(offset, 0.0, period).abs()
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        for t in piece.knot_crossings(eval, chart, axis)? {
+            let sample = piece.sample(eval, chart, t)?;
+            let off = distance(&creases, sample.uv[axis]);
+            if off > distance(knots, sample.uv[axis]) {
+                continue;
+            }
+            let offset = off + sample.uncertainty[axis];
+            if !offset.is_finite() {
+                return Ok([f64::INFINITY; C]);
+            }
+            if offset == 0.0 {
+                continue;
+            }
+            let span = (offset / sample.duv[axis].abs()).min(high - low);
+            let right = density((t + span).min(high))?;
+            let left = density((t - span).max(low))?;
+            for k in 0..C {
+                shift[k] += (right[k] - left[k]).abs() * span;
+            }
+        }
+    }
+    Ok(shift)
+}
+
+pub(crate) fn settled(swept: f64) -> Measure<f64> {
+    if swept.is_finite() {
+        Ok(swept)
+    } else {
+        Err(MeasureFailure::unavailable(
+            UnavailableReason::EvaluationNoValue,
+            None,
+            "a boundary point's remaining inversion step is not determined",
+        ))
+    }
+}
+
 pub(crate) fn outer_breaks(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -328,14 +478,17 @@ fn orientation_from_tracked(
 
 fn outer_sample<const C: usize, const T: usize>(
     sample: Sample,
+    swept: f64,
     along_u: Option<f64>,
     (base, cut): (f64, Option<LoopCut<'_>>),
     across: impl FnOnce(f64, [f64; 2]) -> Measure<([f64; C], [f64; C])>,
     inner: impl FnOnce(f64, [f64; 2]) -> Measure<([f64; C], [f64; C])>,
 ) -> Measure<[f64; T]> {
+    let mut out = [0.0; T];
+    out[T - 1] = swept;
     let ((value, error), speed, sign) = if let Some(u0) = along_u {
         if sample.duv[1] == 0.0 {
-            return Ok([0.0; T]);
+            return Ok(out);
         }
         (
             across(sample.uv[1], [u0, sample.uv[0]])?,
@@ -344,18 +497,16 @@ fn outer_sample<const C: usize, const T: usize>(
         )
     } else {
         if sample.duv[0] == 0.0 {
-            return Ok([0.0; T]);
+            return Ok(out);
         }
         let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
         (inner(sample.uv[0], [base, v])?, sample.duv[0], -1.0)
     };
-    Ok(std::array::from_fn(|k| {
-        if k < C {
-            sign * value[k] * speed
-        } else {
-            error[k - C] * speed.abs()
-        }
-    }))
+    for k in 0..C {
+        out[k] = sign * value[k] * speed;
+        out[C + k] = error[k] * speed.abs();
+    }
+    Ok(out)
 }
 
 /// Exact polynomial inner integral along `v` for `Plane`, `Cylinder`, and
@@ -1000,9 +1151,110 @@ impl FluxFrame<'_, '_> {
         base: f64,
         cut: Option<LoopCut<'_>>,
     ) -> Measure<Flux> {
+        let distance = self.reach.max(self.scale);
         if self.is_orientation_only() {
-            return self.loop_orientation_flux(eval, resolved, base, cut);
+            return self.loop_flux_tracked::<ORIENTATION_FLUX, { ORIENTATION_TRACKED + 1 }>(
+                eval,
+                resolved,
+                base,
+                cut,
+                {
+                    let base = orientation_scales(self.scale, self.reach);
+                    let scales = std::array::from_fn(|k| {
+                        if k < ORIENTATION_TRACKED {
+                            base[k]
+                        } else {
+                            self.scale * self.scale
+                        }
+                    });
+                    let mut active = [true; ORIENTATION_TRACKED + 1];
+                    active[ORIENTATION_TRACKED] = false;
+                    Target::outer(scales).with_active(active)
+                },
+                |eval, v, u, bases| self.inner_orientation_across(eval, v, u, bases),
+                |eval, u, v, bases| self.inner_orientation(eval, u, v, bases),
+                |value, error, boundary_err, swept| {
+                    let mut flux = orientation_from_tracked(
+                        std::array::from_fn(|k| value[k]),
+                        std::array::from_fn(|k| error[k]),
+                    );
+                    flux.error[VOLUME] += boundary_err[0] + swept * distance / 3.0;
+                    for axis in 0..3 {
+                        flux.error[CLOSURE + axis] += boundary_err[1 + axis] + swept;
+                    }
+                    flux
+                },
+            );
         }
+        let base_scales = scales(self.scale, self.reach);
+        let full_scales = std::array::from_fn(|k| {
+            if k < TRACKED {
+                base_scales[k]
+            } else {
+                self.scale * self.scale
+            }
+        });
+        let tracked = self.tracked();
+        let active = std::array::from_fn(|k| if k < TRACKED { tracked[k] } else { false });
+        let swept_factor = [
+            distance / 3.0,
+            distance * distance / 2.0,
+            distance * distance / 2.0,
+            distance * distance / 2.0,
+            1.0,
+            1.0,
+            1.0,
+            distance.powi(3) / 2.0,
+            distance.powi(3) / 2.0,
+            distance.powi(3) / 2.0,
+            distance.powi(3) / 2.0,
+            distance.powi(3) / 2.0,
+            distance.powi(3) / 2.0,
+            distance,
+            distance,
+            distance,
+        ];
+        self.loop_flux_tracked::<FLUX, { TRACKED + 1 }>(
+            eval,
+            resolved,
+            base,
+            cut,
+            Target::outer(full_scales).with_active(active),
+            |eval, v, u, bases| self.inner_across(eval, v, u, bases),
+            |eval, u, v, bases| self.inner(eval, u, v, bases),
+            |value, error, boundary_err, swept| Flux {
+                value: std::array::from_fn(|k| value[k]),
+                error: std::array::from_fn(|k| {
+                    error[k] + value[k + FLUX].abs() + boundary_err[k] + swept * swept_factor[k]
+                }),
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn loop_flux_tracked<const C: usize, const T: usize>(
+        &self,
+        eval: &Eval<'_, '_>,
+        resolved: &ResolvedLoop<'_>,
+        base: f64,
+        cut: Option<LoopCut<'_>>,
+        target: Target<T>,
+        inner_across: impl Fn(
+                &Eval<'_, '_>,
+                f64,
+                [f64; 2],
+                Option<&[Option<SpanBasis>]>,
+            ) -> Measure<([f64; C], [f64; C])>
+            + Sync,
+        inner: impl Fn(
+                &Eval<'_, '_>,
+                f64,
+                [f64; 2],
+                Option<&[Option<SpanBasis>]>,
+            ) -> Measure<([f64; C], [f64; C])>
+            + Sync,
+        flux_of: impl Fn([f64; T], [f64; T], [f64; C], f64) -> Flux,
+    ) -> Measure<Flux> {
         let along_u = self.along_u();
         let owned_bases;
         let bases = match self.span_bases {
@@ -1012,39 +1264,22 @@ impl FluxFrame<'_, '_> {
                 owned_bases.as_deref()
             }
         };
-        let node = |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; TRACKED]> {
-            outer_sample(
-                sample,
-                along_u,
-                (base, cut),
-                |v, u| self.inner_across(eval, v, u, bases),
-                |u, v| self.inner(eval, u, v, bases),
-            )
-        };
-        self.sum_pieces(
-            eval,
-            resolved,
-            cut,
-            Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
-            &node,
-            |value, error| Flux {
-                value: std::array::from_fn(|k| value[k]),
-                error: std::array::from_fn(|k| error[k] + value[k + FLUX].abs()),
-            },
-        )
-    }
-
-    fn sum_pieces<const N: usize>(
-        &self,
-        eval: &Eval<'_, '_>,
-        resolved: &ResolvedLoop<'_>,
-        cut: Option<LoopCut<'_>>,
-        target: Target<N>,
-        node: &Node<'_, N>,
-        flux_of: impl Fn([f64; N], [f64; N]) -> Flux,
-    ) -> Measure<Flux> {
         let mut flux = Flux::ZERO;
+        let mut swept_total = 0.0_f64;
+        let mut boundary_err = [0.0_f64; C];
         for (position, piece) in resolved.pieces.iter().enumerate() {
+            let bridge = Bridge::of(eval, self.chart, &resolved.pieces, position)?;
+            let node = |eval: &Eval<'_, '_>, t: f64, sample: Sample| -> Measure<[f64; T]> {
+                let swept = bridge.swept(eval, self.chart, t, sample.uv, sample.swept)?;
+                outer_sample(
+                    sample,
+                    swept,
+                    along_u,
+                    (base, cut),
+                    |v, u| inner_across(eval, v, u, bases),
+                    |u, v| inner(eval, u, v, bases),
+                )
+            };
             let integral = integrate_piece(
                 eval,
                 self.chart,
@@ -1055,14 +1290,32 @@ impl FluxFrame<'_, '_> {
                     outer_breaks(eval, self.chart, piece)?,
                 ),
                 target,
-                node,
+                &node,
             )?;
             if !integral.converged {
                 return Err(not_converged());
             }
-            flux = flux.add(flux_of(integral.value, integral.error), 1.0);
+            let shift: [f64; C] = crease_shift(eval, self.chart, piece, |t| {
+                node(eval, t, piece.sample(eval, self.chart, t)?)
+                    .map(|vals| std::array::from_fn(|k| vals[k]))
+            })?;
+            let ends = match along_u {
+                Some(u0) => bridge.ends(1, |[u, v]| {
+                    inner_across(eval, v, [u0, u], bases).map(|(row, _)| row)
+                })?,
+                None => bridge.ends(0, |[u, v]| {
+                    let v = cut.map_or(v, |cut| cut.wrap(base, v));
+                    inner(eval, u, [base, v], bases).map(|(col, _)| col)
+                })?,
+            };
+            for k in 0..C {
+                boundary_err[k] += settled(shift[k] + ends[k])?;
+            }
+            swept_total += integral.value[T - 1].abs();
+            flux = flux.add(flux_of(integral.value, integral.error, [0.0; C], 0.0), 1.0);
         }
-        Ok(flux)
+        let swept = settled(swept_total)?;
+        Ok(flux.add(flux_of([0.0; T], [0.0; T], boundary_err, swept), 1.0))
     }
 
     pub(crate) fn domain_flux(&self, eval: &Eval<'_, '_>, region: &Region) -> Measure<Flux> {
@@ -1083,42 +1336,6 @@ impl FluxFrame<'_, '_> {
             },
         };
         self.strip_flux(eval, u, v, u_breaks)
-    }
-
-    fn loop_orientation_flux(
-        &self,
-        eval: &Eval<'_, '_>,
-        resolved: &ResolvedLoop<'_>,
-        base: f64,
-        cut: Option<LoopCut<'_>>,
-    ) -> Measure<Flux> {
-        let along_u = self.along_u();
-        let owned_bases;
-        let bases = match self.span_bases {
-            Some(fb) => fb.get(self.chart, along_u.is_some()),
-            None => {
-                owned_bases = self.chart.span_bases(along_u.is_some());
-                owned_bases.as_deref()
-            }
-        };
-        let node =
-            |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; ORIENTATION_TRACKED]> {
-                outer_sample(
-                    sample,
-                    along_u,
-                    (base, cut),
-                    |v, u| self.inner_orientation_across(eval, v, u, bases),
-                    |u, v| self.inner_orientation(eval, u, v, bases),
-                )
-            };
-        self.sum_pieces(
-            eval,
-            resolved,
-            cut,
-            Target::outer(orientation_scales(self.scale, self.reach)),
-            &node,
-            orientation_from_tracked,
-        )
     }
 
     fn strip_flux(
@@ -1599,5 +1816,107 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn loop_flux_error_counts_boundary_swept_error() {
+        use super::{FluxFrame, FLUX};
+        use crate::budget::{PassAllowance, WorkProfile};
+        use crate::canonical::placement::Placement;
+        use crate::context::Eval;
+        use crate::test_support::builders::{service_context, Builder, Frame};
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+
+        let mut builder = Builder::new();
+        let v0 = builder.vertex([1.0, 0.0, 0.0]);
+        let v1 = builder.vertex([1.0, 0.0, 1.0]);
+        let line_id = builder.line(&v0, &v1);
+        let cyl_id = builder.cylinder(Frame::z_up([0.0, 0.0, 0.0]), 1.0);
+        builder.face(
+            &cyl_id,
+            Sense::Forward,
+            &[vec![(line_id.clone(), Sense::Forward)]],
+            false,
+        );
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let curve_id = ir.geometry.edges[0].carrier.curve().cloned().unwrap();
+        let curve = ir
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|c| c.id == curve_id)
+            .unwrap();
+        // Line standing off the unit cylinder so Gauss-Newton inversion leaves a nonzero step.
+        curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(0.99, 0.1, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        ));
+        let owners = crate::owners::Owners::new(&ir);
+        let ctx = service_context();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice,
+        };
+        let surface = owners.surface(cyl_id.as_str()).unwrap();
+        let carrier =
+            crate::canonical::Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+        let chart = carrier.chart().unwrap();
+        let edge = crate::edges::measure_edge(
+            &eval,
+            &owners,
+            owners.edge(line_id.as_str()).unwrap(),
+            &Ok(Placement::identity()),
+            crate::context::Work::Row,
+        )
+        .unwrap();
+        let curve_chart = std::sync::Arc::new(edge.curve.as_ref().unwrap().clone());
+        let pieces = crate::boundary::piece::Piece::inverted(
+            &eval,
+            chart,
+            &curve_chart,
+            [0.0, 1.0],
+            crate::boundary::piece::CoedgeUse {
+                coedge: &ir.geometry.coedges[0],
+                uv_source: crate::report::UvSource::InvertedEdgeCurve,
+                alpha: 0.05,
+            },
+        )
+        .unwrap();
+        let resolved = crate::boundary::ResolvedLoop {
+            kind: crate::boundary::LoopKind::Ring,
+            pieces,
+            net_shift: [0, 0],
+            max_gap: 0.0,
+            off_surface: 0.01,
+            deviations: Vec::new(),
+            directed: true,
+            pcurve_order: Vec::new(),
+        };
+        let integrator = FluxFrame {
+            chart,
+            origin: Point3::new(0.0, 0.0, 0.0),
+            scale: 1.0,
+            reach: 2.0,
+            active: [true; FLUX],
+            exact_orientation: false,
+            span_bases: None,
+        };
+        let area = crate::area::loop_integral(&eval, chart, &resolved, 0.0, 1.0).unwrap();
+        let flux = integrator.loop_flux(&eval, &resolved, 0.0, None).unwrap();
+        assert!(
+            flux.error[VOLUME] > 0.0 && flux.error[VOLUME] >= area.error * (2.0 / 3.0),
+            "expected boundary swept error in flux volume error, got {} (area error {})",
+            flux.error[VOLUME],
+            area.error
+        );
     }
 }

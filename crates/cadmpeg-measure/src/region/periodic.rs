@@ -29,8 +29,6 @@ use crate::failure::{Measure, MeasureFailure, Outcome};
 use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, RegionRule};
 
-const STRIP_LIFTS: [f64; 5] = [-2.0, -1.0, 0.0, 1.0, 2.0];
-
 struct Ring<'a> {
     index: usize,
     points: Cow<'a, [[f64; 2]]>,
@@ -85,9 +83,21 @@ pub(super) fn crossings_below(
 }
 
 fn encloses(points: &[[f64; 2]], point: [f64; 2], period: f64) -> bool {
-    STRIP_LIFTS
-        .iter()
-        .any(|k| winding_number(points, [point[0] + k * period, point[1]]) != 0)
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for p in points {
+        low = low.min(p[0]);
+        high = high.max(p[0]);
+    }
+    if !(low < high) {
+        return false;
+    }
+    let Ok(lifts) = Lifts::periodic(point[0], [low, high], period) else {
+        return false;
+    };
+    lifts
+        .into_iter()
+        .any(|x| winding_number(points, [x, point[1]]) != 0)
 }
 
 fn above(ring: &Ring<'_>, point: [f64; 2], period: f64) -> Outcome<bool> {
@@ -390,5 +400,14 @@ mod tests {
             UnavailableReason::BoundaryPeriodUnresolved
         );
         assert!(started.elapsed() < PROMPT);
+    }
+
+    #[test]
+    fn encloses_handles_points_more_than_two_periods_away() {
+        let tau = std::f64::consts::TAU;
+        let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        assert!(super::encloses(&square, [3.0 * tau + 0.5, 0.5], tau));
+        assert!(super::encloses(&square, [-3.0 * tau + 0.5, 0.5], tau));
+        assert!(!super::encloses(&square, [3.0 * tau + 2.0, 0.5], tau));
     }
 }

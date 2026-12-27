@@ -506,12 +506,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
                 return None;
             };
             let sigma = handedness * sign(result.row.orientation.declared_normal);
-            let area = result
-                .row
-                .measures
-                .area
-                .measured()
-                .map_or(0.0, |area| area.value().value.get());
+            let area = result.row.measures.area.measured()?.value().value.get();
             error += flux.declared.volume_error() + area * result.tau_b;
             if result.verdict == Verdict::Unconfirmed {
                 if unconfirmed.is_some() {
@@ -698,5 +693,99 @@ mod tests {
                 "{allowance}"
             );
         }
+    }
+
+    #[test]
+    fn shell_sign_refuses_to_settle_when_a_face_area_is_missing() {
+        use crate::face::{FaceFlux, FaceInput};
+        use crate::reason::UnavailableReason;
+        use crate::value::{Quantity, Unavailable};
+
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let owners = Owners::new(&ir);
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 30);
+        let identity = Placement::identity();
+        let mut edges = fast_map();
+        for edge in &ir.geometry.edges {
+            let slice = pass.edge_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            };
+            edges.insert(
+                edge.id.as_str(),
+                measure_edge(&eval, &owners, edge, &Ok(identity), Work::Row).unwrap(),
+            );
+        }
+        let mut faces = fast_map();
+        let body = &ir.geometry.bodies[0];
+        let shell = &ir.geometry.shells[0];
+        for face in &ir.geometry.faces {
+            let slice = pass.face_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            };
+            let input = FaceInput {
+                work: Work::Body,
+                owners: &owners,
+                edges: &edges,
+                fidelity: None,
+                body: Some(body.id.as_str()),
+                placement: Ok(identity),
+                flux_origin: Some(cadmpeg_ir::math::Point3::new(-5.0, -5.0, -5.0)),
+            };
+            let mut result = input.measure(&eval, face).unwrap();
+            result.verdict = super::Verdict::Confirmed;
+            faces.insert(face.id.as_str(), result);
+        }
+        let first_id = ir.geometry.faces[0].id.as_str();
+        let second_id = ir.geometry.faces[1].id.as_str();
+        for face in &ir.geometry.faces {
+            let entry = faces.get_mut(face.id.as_str()).unwrap();
+            entry.flux = Some(Ok(FaceFlux {
+                declared: crate::flux::Flux::ZERO,
+                complement: None,
+            }));
+        }
+        let target = faces.get_mut(first_id).unwrap();
+        target.verdict = super::Verdict::Unconfirmed;
+        let sigma = super::sign(target.row.orientation.declared_normal);
+        let mut decl = crate::flux::Flux::ZERO;
+        decl.value[0] = 10.0 * sigma;
+        let mut comp = crate::flux::Flux::ZERO;
+        comp.value[0] = 10.0 * sigma;
+        target.flux = Some(Ok(FaceFlux {
+            declared: decl,
+            complement: Some(comp),
+        }));
+        let established_missing_area = faces.get_mut(second_id).unwrap();
+        established_missing_area.row.measures.area = Quantity::Unavailable(Unavailable::new(
+            UnavailableReason::QuadratureNotConverged,
+            Some(second_id),
+            "missing area",
+        ));
+        established_missing_area.tau_b = 100.0;
+
+        let slice = pass.face_slice();
+        let placements = fast_map();
+        let input = WitnessInput {
+            owners: &owners,
+            edges: &edges,
+            pass: &pass,
+            eval: Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            },
+            placements: &placements,
+        };
+        assert_eq!(
+            input.shell_sign(&faces, shell, body.id.as_str(), true),
+            None
+        );
     }
 }

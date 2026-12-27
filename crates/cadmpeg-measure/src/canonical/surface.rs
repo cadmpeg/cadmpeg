@@ -135,12 +135,12 @@ impl TorusChart {
     }
 
     fn standard_sheet_domain(&self) -> Option<[f64; 2]> {
-        if self.minor <= self.major {
+        if self.minor.abs() <= self.major {
             return None;
         }
         let angle = (-self.major / self.minor).acos();
         self.sheet.map(|outer| {
-            if outer {
+            if outer == (self.minor > 0.0) {
                 [-angle, angle]
             } else {
                 [angle, std::f64::consts::TAU - angle]
@@ -227,10 +227,7 @@ impl<'ir> NurbsChart<'ir> {
             .map_or(0.0, |hull| hull.min_point().distance(hull.max_point()));
         chart.control_hull = base_hull.ok();
         for axis in 0..2 {
-            if chart.periods[axis].is_none()
-                && chart.clamped(axis)
-                && chart.seam(axis, NURBS_SEAM_RATIO * size)
-            {
+            if chart.periods[axis].is_none() && chart.seam(axis, NURBS_SEAM_RATIO * size) {
                 let [low, high] = chart.domain[axis];
                 chart.periods[axis] = Some(high - low);
             }
@@ -241,10 +238,10 @@ impl<'ir> NurbsChart<'ir> {
     pub(crate) fn closed_domain(&self, tolerance: f64) -> bool {
         (0..2).all(|axis| {
             self.periods[axis].is_some()
+                || self.seam(axis, tolerance)
                 || self.clamped(axis)
-                    && (self.seam(axis, tolerance)
-                        || self.collapsed(axis, 0, tolerance)
-                            && self.collapsed(axis, self.counts()[axis] - 1, tolerance))
+                    && self.collapsed(axis, 0, tolerance)
+                    && self.collapsed(axis, self.counts()[axis] - 1, tolerance)
         })
     }
 
@@ -286,8 +283,39 @@ impl<'ir> NurbsChart<'ir> {
     }
 
     fn seam(&self, axis: usize, tolerance: f64) -> bool {
-        let last = self.counts()[axis] - 1;
-        side_gap(self.side(axis, 0), self.side(axis, last)).is_some_and(|gap| gap <= tolerance)
+        if self.clamped(axis) {
+            let last = self.counts()[axis] - 1;
+            return side_gap(self.side(axis, 0), self.side(axis, last))
+                .is_some_and(|gap| gap <= tolerance);
+        }
+        let fixed = if axis == 0 {
+            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U
+        } else {
+            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V
+        };
+        let end = |at: f64| {
+            cadmpeg_ir::eval::nurbs_surface_isocurve(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                self.surface,
+                fixed,
+                at,
+            )
+            .ok()
+            .flatten()
+        };
+        let [low, high] = self.domain[axis];
+        let (Some(first), Some(last)) = (end(low), end(high)) else {
+            return false;
+        };
+        let placement = self.placement;
+        side_gap(
+            first
+                .weighted_poles()
+                .map(|(point, weight)| (placement.point(point), weight)),
+            last.weighted_poles()
+                .map(|(point, weight)| (placement.point(point), weight)),
+        )
+        .is_some_and(|gap| gap <= tolerance)
     }
 
     fn collapsed(&self, axis: usize, side: usize, tolerance: f64) -> bool {
@@ -1515,18 +1543,16 @@ impl Chart<'_> {
                         let (sine, cosine) = u.sin_cos();
                         let v_star = d3.atan2(cosine * d1 + sine * d2);
                         for v in [v_star, v_star + std::f64::consts::PI] {
-                            let v = match torus.sheet {
-                                Some(false) => v.rem_euclid(std::f64::consts::TAU),
-                                Some(true) => {
+                            let sheet_domain = torus.standard_sheet_domain();
+                            let v = match sheet_domain {
+                                Some([low, _]) if low < 0.0 => {
                                     (v + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
                                         - std::f64::consts::PI
                                 }
+                                Some(_) => v.rem_euclid(std::f64::consts::TAU),
                                 None => v,
                             };
-                            if torus
-                                .standard_sheet_domain()
-                                .is_some_and(|[low, high]| v < low || v > high)
-                            {
+                            if sheet_domain.is_some_and(|[low, high]| v < low || v > high) {
                                 continue;
                             }
                             let [u, v] = torus.source([u, v]);
@@ -1979,6 +2005,23 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn a_spindle_torus_with_negative_minor_radius_and_selected_sheet_is_not_self_intersecting() {
+        let torus = TorusChart {
+            center: Point3::new(0.0, 0.0, 0.0),
+            e1: x(),
+            e2: y(),
+            axis: z(),
+            major: 2.0,
+            minor: -5.0,
+            sheet: Some(true),
+            reversed: false,
+            horn: false,
+        };
+        let chart = Chart::Torus(torus);
+        assert!(torus.sheet_domain().is_some());
+        assert!(!chart.self_intersecting());
     }
 }
 

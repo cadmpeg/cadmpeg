@@ -408,7 +408,13 @@ fn interval(
             let t = parameter(start, seed)?;
             return Ok([t, t + period]);
         }
-        return closed_domain(domain);
+        let [lower, upper] = closed_domain(domain)?;
+        if chart.point(eval, lower)?.distance(start) > alpha {
+            return Err(unresolved(
+                "a closed edge's vertex does not lie at the curve's closing point",
+            ));
+        }
+        return Ok([lower, upper]);
     }
     let t_start = parameter(start, seed)?;
     let t_end = parameter(end, domain.map_or(t_start, |[_, upper]| upper))?;
