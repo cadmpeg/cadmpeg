@@ -1,8 +1,8 @@
 //! Where a sketch's record list, a dimension's parameter and a plane's trailer end.
 
-use super::super::{list_trailer, planetrailer, pntpntdist};
+use super::super::{dimension_groups, list_trailer, planetrailer, pntpntdist};
 use crate::carchive::reader::V;
-use crate::test_support::carchive::{read_with, read_with_classes};
+use crate::test_support::carchive::{inline_declaration, read_with, read_with_classes};
 use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
@@ -88,5 +88,25 @@ fn a_plane_trailer_reads_two_lists_of_32768_null_pointers() {
     read_with_classes(&bytes, classes, 2, None, |reader| {
         planetrailer(reader, false).expect("the trailer");
         assert_eq!(reader.p, end);
+    });
+}
+
+/// A dimension's tag names the index one above its declaration, because the walk passed an object without a rule.
+#[test]
+fn a_dimension_group_reads_a_dimension_whose_class_took_a_later_index() {
+    let dimension = "00*4 05 00 00 00 00*22 u16:2 00*8 06 00 06 00 11*34";
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "u16:1");
+    bytes.extend(inline_declaration("sgPntPntDist"));
+    push_fields(
+        &mut bytes,
+        &format!("{dimension} u16:1 0a 80 {dimension} u16:0"),
+    );
+    read_with_classes(&bytes, HashMap::new(), 9, Some(9000), |reader| {
+        reader.objs.insert(5, "moLengthParameter_c".into());
+        reader.objs.insert(6, "sgPointHandle".into());
+        assert_eq!(dimension_groups(reader), Ok(2));
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(reader.layout_assumptions.len(), 1);
     });
 }

@@ -1431,6 +1431,37 @@ pub(crate) fn list_trailer(reader: &Reader<'_>, lines: &[V]) -> Res<usize> {
     Err(bad(format!("sketch list trailer at +{}", reader.p)))
 }
 
+/// The three dimension groups of a sketch, each a u16 count and its dimensions; returns the number of dimensions.
+fn dimension_groups(reader: &mut Reader<'_>) -> Res<usize> {
+    let mut ndims = 0_usize;
+    for gi in 0..3 {
+        let found_ = reader.u16()?;
+        for i in 0..found_ {
+            // The pointer read finds the class of a tag that names no class of the map.
+            let unknown = reader
+                .class_tag_at(reader.p)
+                .is_some_and(|index| !reader.known.contains_key(&index));
+            if !unknown && !isdim(reader, reader.p)? {
+                if reader.zeros(reader.p, 8) && reader.ffs(reader.p + 8, 4) {
+                    core(reader, gi)?;
+                    ndims += 1;
+                    continue;
+                }
+                return Err(bad(format!(
+                    "dimension group: not a dimension at +{}",
+                    reader.p
+                )));
+            }
+            reader.st.sk.set_dimlast(i + 1 == found_);
+            let res = reader.ptr(None);
+            reader.st.sk.set_dimlast(false);
+            res?;
+            ndims += 1;
+        }
+    }
+    Ok(ndims)
+}
+
 fn okat(r: &Reader<'_>, q: usize) -> Res<bool> {
     let nd = r.pu16(q)?;
     if nd != 0 {
@@ -1897,28 +1928,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     let zeros_ = list_trailer(reader, &lines)?;
     reader.skip(zeros_);
     let mut rels: Vec<(usize, Rel)> = Vec::new();
-    let mut ndims = 0_usize;
-    for gi in 0..3 {
-        let found_ = reader.u16()?;
-        for i in 0..found_ {
-            if !isdim(reader, reader.p)? {
-                if reader.zeros(reader.p, 8) && reader.ffs(reader.p + 8, 4) {
-                    core(reader, gi)?;
-                    ndims += 1;
-                    continue;
-                }
-                return Err(bad(format!(
-                    "dimension group: not a dimension at +{}",
-                    reader.p
-                )));
-            }
-            reader.st.sk.set_dimlast(i + 1 == found_);
-            let res = reader.ptr(None);
-            reader.st.sk.set_dimlast(false);
-            res?;
-            ndims += 1;
-        }
-    }
+    let ndims = dimension_groups(reader)?;
     for gi in 0..RELATION_GROUPS {
         let word = reader.pu16(reader.p)?;
         if gi >= 1 && tagword(word) {
