@@ -261,6 +261,41 @@ fn a_ring_of_coincident_circles_names_the_profile_of_its_first_member() {
 }
 
 #[test]
+fn profiles_are_one_only_when_their_curves_follow_each_other_alike() {
+    let (mut sketch, entities, identities) = fixture();
+    let boundary = |primaries: &[u64]| {
+        SpatialSketchProfile::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            primaries
+                .iter()
+                .map(|primary| SpatialSketchEntityUse {
+                    entity: neutral_spatial_sketch_curve_id(&sketch.id, *primary, 0),
+                    reversed: false,
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let profiles = [
+        boundary(&[1, 1, 2]),
+        boundary(&[1, 2, 2]),
+        boundary(&[1, 2, 3, 4]),
+        boundary(&[3, 4, 1, 2]),
+        boundary(&[2, 1, 4, 3]),
+        boundary(&[1, 3, 2, 4]),
+    ];
+    sketch.profiles = profiles.to_vec();
+    let operand = operand(&[]);
+    let frame = frame(&operand, &sketch, &entities, &identities);
+    assert_eq!(
+        distinct_profiles(&frame, &[0, 1, 2, 3, 4, 5]),
+        Some(vec![0, 1, 2, 5])
+    );
+}
+
+#[test]
 fn stored_groups_without_a_transition_are_stated_as_assumed() {
     let (sketch, entities, identities) = fixture();
     let mut operand = operand(&[]);

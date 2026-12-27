@@ -11,6 +11,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
+mod certified;
+
 #[test]
 fn an_unlisted_corner_arc_closes_the_selected_region() {
     let id = SketchId::mint("synthetic:test:sketch#rounded").unwrap();

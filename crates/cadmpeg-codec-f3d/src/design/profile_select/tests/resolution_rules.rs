@@ -1382,3 +1382,102 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
     }
     assert!(!outer_boundary.iter().any(|use_| bounds(use_, 106)));
 }
+
+/// The profile that a transition to or from `faces` selects in a Sketch of one
+/// circle of radius 2 about each of `centers`.
+fn circles_of_faces(
+    centers: &[(f64, f64)],
+    faces: AsmHistoricalTopology,
+    deleted: bool,
+) -> Option<ResolvedProfileSelection> {
+    let name = "f3d:model:sketch#touched_circles";
+    let sk_id = SketchId::mint(name).unwrap();
+    let circles: Vec<SketchEntity> = centers
+        .iter()
+        .enumerate()
+        .map(|(i, &(u, v))| circle_entity(&sk_id, &format!("c{i}"), Point2::new(u, v), 2.0))
+        .collect();
+    let sketch = make_sketch(
+        name,
+        circles
+            .iter()
+            .map(|circle| vec![circle.id().clone()])
+            .collect(),
+    );
+    let mut states = [AsmHistoricalTopology::default(), faces];
+    if deleted {
+        states.reverse();
+    }
+    walk_selection(&sketch, &circles, &history_with_topologies(&states), 1, 0)
+}
+
+/// Two faces on one plane at the Sketch, with the corners `rings`.
+fn faces_on_one_plane(rings: [&[(f64, f64)]; 2]) -> AsmHistoricalTopology {
+    let faces = [1, 2].map(|face: i64| {
+        let ring = rings[usize::try_from(face - 1).unwrap()];
+        (face, 0.0, vec![ring.to_vec()])
+    });
+    let mut topology = crate::test_support::history::plane_faces(&faces);
+    topology.face_surfaces[1].carrier = topology.face_surfaces[0].carrier;
+    topology
+}
+
+#[test]
+fn one_corner_on_a_circle_does_not_select_it() {
+    let face = |corners: &[(f64, f64)]| {
+        crate::test_support::history::plane_faces(&[(1, 0.0, vec![corners.to_vec()])])
+    };
+    let corner = face(&[(2.0, 0.0), (5.0, 0.0), (5.0, 3.0), (2.5, 3.0)]);
+    assert_eq!(circles_of_faces(&[(0.0, 0.0)], corner, false), None);
+}
+
+#[test]
+fn circles_beside_points_on_no_circle_stay_unselected() {
+    let centers = [(0.0, 0.0), (10.0, 0.0)];
+    let touching = || {
+        faces_on_one_plane([
+            &[(2.0, 0.0), (0.0, 2.0), (-5.0, 7.0), (4.0, 7.0)],
+            &[(8.0, 0.0), (10.0, 2.0), (10.0, 7.0), (6.0, 7.0)],
+        ])
+    };
+    let bounding = || {
+        faces_on_one_plane([
+            &[(2.0, 0.0), (0.0, 2.0), (-2.0, 0.0)],
+            &[(8.0, 0.0), (10.0, 2.0), (12.0, 0.0)],
+        ])
+    };
+    for deleted in [false, true] {
+        assert_eq!(circles_of_faces(&centers, touching(), deleted), None);
+        assert_eq!(
+            circles_of_faces(&centers, bounding(), deleted),
+            Some(ResolvedProfileSelection::Loops(vec![0, 1]))
+        );
+    }
+}
+
+#[test]
+fn deleted_faces_on_an_oblique_plane_select_no_circle() {
+    let mut oblique = faces_on_one_plane([
+        &[(2.0, 0.0), (0.0, 2.0), (6.0, 7.0)],
+        &[(-2.0, 0.0), (0.0, -2.0), (-6.0, -7.0)],
+    ]);
+    for row in &mut oblique.point_positions {
+        row.position.z = 50.0 + row.position.x;
+    }
+    for row in &mut oblique.surface_planes {
+        row.origin.z = 50.0;
+        row.normal = Vector3::new(-1.0, 0.0, 1.0);
+    }
+    assert_eq!(circles_of_faces(&[(0.0, 0.0)], oblique, true), None);
+}
+
+#[test]
+fn deleted_faces_of_one_cylinder_select_its_circle_at_any_height() {
+    let mut cylinder = cylinder_face_topology(0, 2.0, 5.0);
+    append_cylinder_face(&mut cylinder, 100, 2.0, 9.0);
+    cylinder.face_surfaces[1].carrier = cylinder.face_surfaces[0].carrier;
+    assert_eq!(
+        circles_of_faces(&[(0.0, 0.0)], cylinder, true),
+        Some(ResolvedProfileSelection::Loops(vec![0]))
+    );
+}

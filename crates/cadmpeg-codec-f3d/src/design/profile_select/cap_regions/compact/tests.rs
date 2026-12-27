@@ -395,6 +395,23 @@ fn lateral_face_beyond_the_sweep_continues_a_deleted_face_on_its_carrier() {
     let mut parallel = prism_moved(Vector3::new(0.0, 0.0, 1.0));
     parallel.face_surfaces[2].carrier = parallel.face_surfaces[0].carrier;
     assert!(!agrees(&parallel, 1.0));
+
+    let mut two_carriers = after.clone();
+    two_carriers
+        .face_surfaces
+        .push(AsmHistoricalCarrierBinding {
+            entity: 2,
+            carrier: 100,
+        });
+    assert!(!super::inserted_sides_agree(
+        &two_carriers,
+        &[2],
+        &[],
+        &frame,
+        &outline,
+        (0.0, 2.0),
+        TOLERANCE,
+    ));
 }
 
 fn concentric_circles() -> (

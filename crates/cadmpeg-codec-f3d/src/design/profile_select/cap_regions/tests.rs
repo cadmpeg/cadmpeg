@@ -1262,3 +1262,99 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
 }
 
 mod arrangement;
+
+/// The halves of the unit square on both sides of a line at u = 0.5, which the
+/// second half traces over `range`, against it when `opposite`.
+fn halves_agree_with_the_square(range: [f64; 2], opposite: bool) -> bool {
+    let entities = [
+        line("bottom", (0.0, 0.0), (1.0, 0.0)),
+        line("right", (1.0, 0.0), (1.0, 1.0)),
+        line("top", (1.0, 1.0), (0.0, 1.0)),
+        line("left", (0.0, 1.0), (0.0, 0.0)),
+        line("middle", (0.5, 0.0), (0.5, 1.0)),
+    ];
+    let use_ = |index: usize, range, reversed| SketchProfileBoundaryUse {
+        reversed,
+        ..boundary_use(&entities[index], range)
+    };
+    let half = |boundary| AtomicSketchRegion {
+        boundary,
+        ..region(&[], &[])
+    };
+    let regions = [
+        half(vec![
+            use_(0, [0.0, 0.5], false),
+            use_(4, [0.0, 1.0], false),
+            use_(2, [0.5, 1.0], false),
+            use_(3, [0.0, 1.0], false),
+        ]),
+        half(vec![
+            use_(0, [0.5, 1.0], false),
+            use_(1, [0.0, 1.0], false),
+            use_(2, [0.0, 0.5], false),
+            use_(4, range, opposite),
+        ]),
+    ];
+    let cap = face_cap_reading(
+        &xy_frame(),
+        &square_with_unproven_edge(None),
+        CAP,
+        TOLERANCE,
+    )
+    .unwrap();
+    let mut halves = sampled(&regions[0], (0.25, 0.5));
+    halves.extend(sampled(&regions[1], (0.75, 0.5)));
+    super::sampled_cap_outline_agrees(&cap, &halves, &[0, 1], &entities, TOLERANCE, &ctx()).unwrap()
+}
+
+#[test]
+fn a_shared_edge_cancels_at_a_signed_zero_and_within_the_tolerance() {
+    for range in [[0.0, 1.0], [-0.0, 1.0], [1.0e-15, 1.0]] {
+        assert!(halves_agree_with_the_square(range, true), "{range:?}");
+    }
+    assert!(halves_agree_with_the_square([1.0, -0.0], false));
+}
+
+#[test]
+fn two_uses_of_an_edge_in_one_direction_stay_on_the_outline() {
+    assert!(!halves_agree_with_the_square([0.0, 1.0], false));
+    assert!(!halves_agree_with_the_square([1.0, 0.0], true));
+}
+
+#[test]
+fn a_region_without_an_interior_point_leaves_the_other_regions_sampled() {
+    let ring = |corners: &[(f64, f64)]| AtomicSketchRegion {
+        polyline: corners.iter().map(|&(u, v)| Point2::new(u, v)).collect(),
+        ..region(&[], &[])
+    };
+    let regions = [
+        ring(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]),
+        ring(&[(20.0, 0.0), (30.0, 0.0), (30.0, 0.5 * TOLERANCE)]),
+    ];
+    assert!(sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new()).is_some());
+}
+
+#[test]
+fn an_overlap_between_two_heights_of_many_is_found() {
+    let levels = 0..=600;
+    let point = |u, level: i32| Point2::new(u, f64::from(level));
+    let mut left = vec![point(-1.0, 600), point(-1.0, 0)];
+    left.extend(levels.clone().map(|level| point(0.0, level)));
+    let right = |bump: Option<i32>| {
+        let mut ring = vec![point(1.0, 0), point(1.0, 600)];
+        for level in levels.clone().rev() {
+            if bump == Some(level) {
+                ring.extend([point(-0.5, level + 1), point(-0.5, level)]);
+            }
+            ring.push(point(0.0, level));
+        }
+        ring
+    };
+    let disjoint = |right: &[Point2]| {
+        super::overlap::interiors_are_disjoint(&[vec![&left], vec![right]], &[], TOLERANCE)
+    };
+    assert!(disjoint(&right(None)));
+    for bump in [300, 301] {
+        assert!(!disjoint(&right(Some(bump))), "{bump}");
+    }
+}

@@ -520,3 +520,6 @@ fn region_curves<'a>(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
