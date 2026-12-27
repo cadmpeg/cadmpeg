@@ -111,6 +111,35 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     })
 }
 
+const EPS_DIAMETER_M: f64 = 1e-6;
+
+/// The diameter of a diameter dimension (§5.5), in metres.
+pub(crate) enum Diameter {
+    Stated(f64),
+    /// The header value of a dimension with no trailing value and no circle of
+    /// that radius or diameter.
+    Assumed(f64),
+}
+
+/// The diameter that the trailing value states, else the diameter of `circle`
+/// where the header value is its radius or its diameter, else the header value.
+pub(crate) fn diameter(
+    header: Option<f64>,
+    tail: Option<f64>,
+    circle: Option<f64>,
+) -> Option<Diameter> {
+    if let Some(tail) = tail {
+        return Some(Diameter::Stated(tail));
+    }
+    let header = header?;
+    let read = circle.and_then(|circle| {
+        [2.0 * header, header]
+            .into_iter()
+            .find(|diameter| (diameter - circle).abs() <= EPS_DIAMETER_M)
+    });
+    Some(read.map_or(Diameter::Assumed(header), Diameter::Stated))
+}
+
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
 const JDIM_TAIL_KIND_PLAIN: u8 = 0x01;
 const JDIM_TAIL_KIND_ALT: u8 = 0x0F;
@@ -130,16 +159,17 @@ pub(crate) fn parse_jdim_tail(
     bytes: &[u8],
 ) -> Option<(f64, Option<String>)> {
     let len = bytes.len();
-    if len >= 12 {
-        let mpos = len - 4;
-        if bytes[mpos..mpos + 2] == JDIM_MARKER
-            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some((value, None));
-            }
-        }
+    // A mark without strings, and the value before it.
+    let plain = |end: usize| {
+        let mark = end.checked_sub(4)?;
+        let bare = bytes[mark..mark + 2] == JDIM_MARKER
+            && matches!(bytes[mark + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
+            && bytes[mark + 3] == 0;
+        let value = View::f64_le_at(bytes, mark.checked_sub(8)?)?;
+        (bare && value.is_finite()).then_some((value, None))
+    };
+    if let Some(tail) = plain(len) {
+        return Some(tail);
     }
     for tlen in (JDIM_TAIL_MIN_ZERO_LEN..=JDIM_TAIL_MAX_ZERO_LEN).step_by(2) {
         let Some(end) = len.checked_sub(tlen) else {
@@ -154,14 +184,8 @@ pub(crate) fn parse_jdim_tail(
         {
             continue;
         }
-        let mpos = end - 4;
-        if bytes[mpos..mpos + 2] == JDIM_MARKER
-            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some((value, None));
-            }
+        if let Some(tail) = plain(end) {
+            return Some(tail);
         }
         let floor = end
             .checked_sub(JDIM_TAIL_MAX_BACKSCAN)

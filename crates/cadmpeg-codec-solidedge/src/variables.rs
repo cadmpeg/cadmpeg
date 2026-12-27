@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::dimension::parse_jdim_tail;
+use crate::dimension::{diameter, parse_jdim_tail, Diameter};
 use crate::feature_list::feature_id;
 use crate::layout::{
     assoc_relation_header, assoc_relation_port, double_value_object, jdim_kind_header,
@@ -400,7 +400,17 @@ fn filter_entries(
         let read = if is_double {
             read_double_value(object.bytes)
         } else {
-            read_dimension_value(ctx, object.bytes, diameters.get(&entry.object_id))
+            let circle = diameters.get(&entry.object_id);
+            read_dimension_value(ctx, object.bytes, circle).map(|(read, assumed)| {
+                if assumed {
+                    losses.push(SolidEdgeLossCode::ParameterDiameterAssumed.note(format!(
+                        "the diameter dimension {:#x} has no trailing value and no sketch circle; \
+                         its header value is assumed to be the diameter and not the radius",
+                        entry.object_id
+                    )));
+                }
+                read
+            })
         };
         if read.is_none() {
             losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
@@ -440,25 +450,24 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     })
 }
 
-/// The value of a `CLSID_JDim` object. The header value of a diameter can be
-/// the radius, so without a trailing value the object has the `diameter` in
-/// millimetres that its sketch dimension agrees on with the circle, and only
-/// without that one its header value.
+/// The value of a `CLSID_JDim` object, where `circle` is the diameter in
+/// millimetres that its sketch dimension states, and whether that value is an
+/// assumed diameter.
 fn read_dimension_value(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-    diameter: Option<&f64>,
-) -> Option<ReadValue> {
+    circle: Option<&f64>,
+) -> Option<(ReadValue, bool)> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
-    let raw = match kind_byte {
-        4 | 5 => tail
-            .as_ref()
-            .map(|(value, _)| *value)
-            .or_else(|| diameter.map(|diameter| diameter / MM_PER_M))
-            .or(primary)?,
-        _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
+    let trailing = tail.as_ref().map(|(value, _)| *value);
+    let (raw, assumed) = match kind_byte {
+        4 | 5 => match diameter(primary, trailing, circle.map(|circle| circle / MM_PER_M))? {
+            Diameter::Stated(value) => (value, false),
+            Diameter::Assumed(value) => (value, true),
+        },
+        _ => (primary.or(trailing)?, false),
     };
     if !raw.is_finite() {
         return None;
@@ -469,11 +478,12 @@ fn read_dimension_value(
         3 | 7 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
         _ => (None, raw),
     };
-    Some(ReadValue {
+    let read = ReadValue {
         kind,
         value,
         comment,
-    })
+    };
+    Some((read, assumed))
 }
 
 fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {

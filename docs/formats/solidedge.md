@@ -1339,7 +1339,8 @@ Sixteen bytes separate the last operand entry from the stored `f64` value at
 radians for angular dimensions. For diameter kinds `4` and `5`, that field can
 hold either the radius or the diameter; the trailing `f64` immediately before
 the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
-present. Driving and driven status remain open (DR-1099).
+present. Without a trailing value, the header value states the diameter of the
+circle that has it as its radius or as its diameter. Driving and driven status remain open (DR-1099).
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
@@ -5243,8 +5244,8 @@ Their trailing value is the diameter, and their header value is the radius or
 the diameter (§5.5). Without a trailing value, the variable has the diameter
 that the sketch dimension of the same object states, where the header value
 agrees with its circle. Without such a dimension, the decoder takes the header
-value as the diameter. No field that tells a radius from a diameter there is
-known.
+value as the diameter and charges `parameters.diameter-assumed` (DR-4524). No
+field that tells a radius from a diameter there is known.
 
 ### 17.3 Relation formulas
 
