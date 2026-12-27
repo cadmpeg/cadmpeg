@@ -78,7 +78,7 @@ fn options(
                                 .map(|step| {
                                     let length = match &step.occurrence {
                                         StepRef::Occurrence(id) => id.as_str().len(),
-                                        StepRef::Native(name) => name.as_str().len(),
+                                        StepRef::Native(_) => 0,
                                     };
                                     u64_from_index(std::mem::size_of::<PathStep>() + length)
                                 })
