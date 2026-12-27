@@ -996,9 +996,12 @@ impl FaceRecipeIndex {
         (leaving_by(edge).count() == departures && visited.len() == corners.len()).then_some(faces)
     }
 
+    /// Whether a clause walks through every corner at `vertex`, where one edge
+    /// has four face uses and every other edge has two. The walk starts and
+    /// ends at `edge`, which has `uses` face uses.
     fn branching_fan_matches(
         &self,
-        edge: i64,
+        (edge, uses): (i64, usize),
         vertex: i64,
         first_face: i64,
         ordinals: &[i32],
@@ -1021,7 +1024,7 @@ impl FaceRecipeIndex {
                 incidence.entry(incident).or_default().push(index);
             }
         }
-        if incidence.get(&edge).is_none_or(|uses| uses.len() != 2)
+        if incidence.get(&edge).is_none_or(|held| held.len() != uses)
             || incidence.values().filter(|uses| uses.len() == 4).count() != 1
             || incidence.values().any(|uses| !matches!(uses.len(), 2 | 4))
         {
@@ -1127,7 +1130,7 @@ impl FaceRecipeIndex {
                     fan_matches_in(&ordinals, &fan.faces, lanes, reversed)
                 }
                 Some(None) => {
-                    self.branching_fan_matches(edge, vertices[end], left, &ordinals, lanes)
+                    self.branching_fan_matches((edge, 2), vertices[end], left, &ordinals, lanes)
                 }
             })
         });
@@ -1594,7 +1597,7 @@ fn corner_walk_matches(
         } else {
             corner.edges[0]
         };
-        if (following == edge) != (path.len() + 1 == corners.len()) {
+        if following != edge && path.len() + 1 == corners.len() {
             continue;
         }
         visited.insert(index);

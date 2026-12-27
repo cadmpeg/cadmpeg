@@ -7,6 +7,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 mod feature_side;
+mod four_face_nodes;
 mod one_face_nodes;
 mod own_name;
 mod profile_cap;
@@ -215,7 +216,7 @@ fn a_branching_fan_refuses_a_second_four_use_edge() {
     let index = FaceRecipeIndex::new(&topology);
     let ordinals = [0, 3, 4, 6, 7, 5, 1];
     assert!(corner_walk_without_gates(&index, 1, &ordinals));
-    assert!(!index.branching_fan_matches(10, 1, 100, &ordinals, &singleton_lanes()));
+    assert!(!index.branching_fan_matches((10, 2), 1, 100, &ordinals, &singleton_lanes()));
 }
 #[test]
 fn endpoint_fans_retain_multiplicity_and_cyclic_adjacency() {
