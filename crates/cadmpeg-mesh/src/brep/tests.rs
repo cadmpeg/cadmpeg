@@ -23,6 +23,7 @@ fn convert(
 ) -> Result<(CadIr, MeshBrepSummary), MeshBrepError> {
     let mut ir = CadIr::empty();
     let input = MeshInput {
+        namespace: ["mesh", "facet"],
         scope: "body/0",
         name: Some("test body"),
         color: None,
@@ -367,6 +368,7 @@ fn hostile_inputs_are_refused_without_panic() {
     let mut ir = CadIr::empty();
     for tolerance in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let input = MeshInput {
+            namespace: ["mesh", "facet"],
             scope: "x",
             name: None,
             color: None,
@@ -376,6 +378,7 @@ fn hostile_inputs_are_refused_without_panic() {
         };
         let options = MeshBrepOptions {
             weld_tolerance_mm: tolerance,
+            ..MeshBrepOptions::default()
         };
         assert_eq!(
             add_mesh_body(&mut ir, &input, options).unwrap_err(),
@@ -440,6 +443,7 @@ fn triangle_groups_stop_planar_merging_and_survive_split_and_reversal() {
     groups[3] = 2;
     let mut ir = CadIr::empty();
     let input = MeshInput {
+        namespace: ["mesh", "facet"],
         scope: "grouped",
         name: Some("grouped"),
         color: None,
@@ -468,6 +472,7 @@ fn triangle_groups_stop_planar_merging_and_survive_split_and_reversal() {
     let split_groups = vec![7_u32, 9_u32];
     let mut ir2 = CadIr::empty();
     let input2 = MeshInput {
+        namespace: ["mesh", "facet"],
         scope: "split-grouped",
         name: Some("split-grouped"),
         color: None,

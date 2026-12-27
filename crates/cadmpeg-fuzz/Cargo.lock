@@ -158,6 +158,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-mesh",
 ]
 
 [[package]]
@@ -637,6 +638,15 @@ dependencies = [
  "cadmpeg-ir",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-mesh"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-tessellate",
 ]
 
 [[package]]

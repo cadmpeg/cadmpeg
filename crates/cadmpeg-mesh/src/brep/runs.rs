@@ -172,20 +172,12 @@ impl RunSet {
         Ok(collapsed)
     }
 
-    pub(super) fn has_flat_closed_shell(
+    /// For each component, whether it is closed and has fewer than four faces.
+    pub(super) fn flat_closed_shells(
         &self,
         component_of_region: &[u32],
-    ) -> Result<bool, MeshBrepError> {
-        let mut components = 0_usize;
-        for &c in component_of_region {
-            if c == NONE {
-                continue;
-            }
-            let next = to_usize(c)?
-                .checked_add(1)
-                .ok_or(MeshBrepError::Internal("component count overflow"))?;
-            components = components.max(next);
-        }
+        components: usize,
+    ) -> Result<Vec<bool>, MeshBrepError> {
         let mut faces: Vec<usize> = (0..components).map(|_| 0).collect();
         let mut open: Vec<bool> = (0..components).map(|_| false).collect();
         for (region, region_rings) in self.rings.iter().enumerate() {
@@ -207,6 +199,7 @@ impl RunSet {
         Ok(faces
             .iter()
             .zip(&open)
-            .any(|(&count, &is_open)| count > 0 && count < 4 && !is_open))
+            .map(|(&count, &is_open)| count > 0 && count < 4 && !is_open)
+            .collect())
     }
 }

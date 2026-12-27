@@ -8,8 +8,8 @@ use cadmpeg_ir::geometry::{
     Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityNamespace, LoopId, PointId,
+    RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::array::{norm, sub};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -26,29 +26,59 @@ use super::regions::Regions;
 use super::runs::RunSet;
 use super::MeshBrepError;
 
-macro_rules! mesh_id {
-    ($type:ident, $kind:literal, $key:expr) => {
-        $type::compose(
-            &cadmpeg_ir::identity_namespace!("edrawings", "model", $kind),
-            $key,
-        )
-    };
+/// The identity namespaces of the entities of one mesh.
+struct Names {
+    point: IdentityNamespace,
+    vertex: IdentityNamespace,
+    curve: IdentityNamespace,
+    edge: IdentityNamespace,
+    surface: IdentityNamespace,
+    coedge: IdentityNamespace,
+    loops: IdentityNamespace,
+    face: IdentityNamespace,
+    shell: IdentityNamespace,
+    region: IdentityNamespace,
+    body: IdentityNamespace,
+}
+
+impl Names {
+    fn new([format, scope]: [&str; 2]) -> Result<Self, MeshBrepError> {
+        let of = |kind: &str| IdentityNamespace::new(format, scope, kind).map_err(model_error);
+        Ok(Self {
+            point: of("point")?,
+            vertex: of("vertex")?,
+            curve: of("curve")?,
+            edge: of("edge")?,
+            surface: of("surface")?,
+            coedge: of("coedge")?,
+            loops: of("loop")?,
+            face: of("face")?,
+            shell: of("shell")?,
+            region: of("region")?,
+            body: of("body")?,
+        })
+    }
 }
 
 pub(super) struct Naming<'a> {
+    pub(super) namespace: [&'a str; 2],
     pub(super) scope: &'a IdentityKey,
     pub(super) name: Option<&'a str>,
     pub(super) color: Option<Color>,
     pub(super) closed: bool,
+    pub(super) separate_bodies: bool,
 }
 
 pub(super) struct Shells<'a> {
+    /// For each component, whether it bounds a solid.
+    pub(super) bounds_solid: &'a [bool],
     pub(super) component_of: &'a [u32],
     pub(super) void_parent: &'a [Option<usize>],
 }
 
 pub(super) struct EmittedCounts {
     pub(super) body: BodyId,
+    pub(super) further_bodies: Vec<BodyId>,
     pub(super) faces: usize,
     pub(super) edges: usize,
     pub(super) vertices: usize,
@@ -140,6 +170,7 @@ fn emit_inner(
     shells: &Shells<'_>,
     naming: &Naming<'_>,
 ) -> Result<EmittedCounts, MeshBrepError> {
+    let names = Names::new(naming.namespace)?;
     let scope = naming.scope;
     let key = |index: usize| scope.clone().colon(index);
 
@@ -167,8 +198,8 @@ fn emit_inner(
         }
         let position = FinitePoint3::new(point(*mesh.pos.slot(index)?))
             .ok_or_else(|| model_error(Point::NON_FINITE_POSITION))?;
-        let point_id = mesh_id!(PointId, "point", key(index));
-        let vertex_id = mesh_id!(VertexId, "vertex", key(index));
+        let point_id = PointId::compose(&names.point, key(index));
+        let vertex_id = VertexId::compose(&names.vertex, key(index));
         geometry
             .points
             .push(Point::new(point_id.clone(), position, None));
@@ -198,8 +229,8 @@ fn emit_inner(
         let line = LineCurve::try_new(point(from), vector(unit)).map_err(model_error)?;
         let edge_index = edge_ids.len();
         let edge_key = key(edge_index);
-        let curve_id = mesh_id!(CurveId, "curve", edge_key.clone());
-        let edge_id = mesh_id!(EdgeId, "edge", edge_key);
+        let curve_id = CurveId::compose(&names.curve, edge_key.clone());
+        let edge_id = EdgeId::compose(&names.edge, edge_key);
         let start_id = vertex_ids
             .slot(start_idx)?
             .as_ref()
@@ -231,7 +262,7 @@ fn emit_inner(
     let mut coedge_ids: Vec<Option<CoedgeId>> = (0..run_set.runs.len()).map(|_| None).collect();
     for (index, run) in run_set.runs.iter().enumerate() {
         if run.live {
-            *coedge_ids.slot_mut(index)? = Some(mesh_id!(CoedgeId, "coedge", key(index)));
+            *coedge_ids.slot_mut(index)? = Some(CoedgeId::compose(&names.coedge, key(index)));
         }
     }
 
@@ -278,7 +309,7 @@ fn emit_inner(
     drop(first_triangle);
     let shell_count = shell_component.len();
     let shell_ids: Vec<ShellId> = (0..shell_count)
-        .map(|shell_index| mesh_id!(ShellId, "shell", key(shell_index)))
+        .map(|shell_index| ShellId::compose(&names.shell, key(shell_index)))
         .collect();
 
     let mut loop_count = 0_usize;
@@ -286,7 +317,7 @@ fn emit_inner(
         let region = regions.list.slot(region_index)?;
         let region_rings = run_set.rings.slot(region_index)?;
         let region_loops = loops.regions.slot(region_index)?;
-        let surface_id = mesh_id!(SurfaceId, "surface", key(face_index));
+        let surface_id = SurfaceId::compose(&names.surface, key(face_index));
         let frame_normal = vector(region.normal);
         let plane = PlaneSurface::try_new(
             point(region.origin),
@@ -298,10 +329,10 @@ fn emit_inner(
             surface_id.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
         ));
-        let face_id = mesh_id!(FaceId, "face", key(face_index));
+        let face_id = FaceId::compose(&names.face, key(face_index));
         let mut loop_ids = Vec::with_capacity(region_rings.len());
         for ring in region_rings {
-            let loop_id = mesh_id!(LoopId, "loop", key(loop_count));
+            let loop_id = LoopId::compose(&names.loops, key(loop_count));
             loop_count += 1;
             let mut ring_coedge_ids = Vec::with_capacity(ring.len());
             for &run_u32 in ring {
@@ -393,9 +424,16 @@ fn emit_inner(
         }
     }
     let region_ids: Vec<RegionId> = (0..region_shells.len())
-        .map(|region_index| mesh_id!(RegionId, "region", key(region_index)))
+        .map(|region_index| RegionId::compose(&names.region, key(region_index)))
         .collect();
-    let body_id = mesh_id!(BodyId, "body", scope.clone());
+    let body_id = BodyId::compose(&names.body, scope.clone());
+    let body_ids: Vec<BodyId> = if naming.separate_bodies {
+        (0..region_ids.len())
+            .map(|region_index| BodyId::compose(&names.body, key(region_index)))
+            .collect()
+    } else {
+        vec![body_id]
+    };
     geometry.shells.reserve(shell_count);
     for (shell_index, shell_id) in shell_ids.iter().enumerate() {
         let region_id = region_ids
@@ -412,24 +450,47 @@ fn emit_inner(
             .iter()
             .map(|&shell| shell_ids.slot(shell).cloned())
             .collect::<Result<_, _>>()?;
-        geometry
-            .regions
-            .push(Region::new(region_id, body_id.clone(), member_ids));
+        geometry.regions.push(Region::new(
+            region_id,
+            body_ids
+                .slot(if naming.separate_bodies {
+                    region_index
+                } else {
+                    0
+                })?
+                .clone(),
+            member_ids,
+        ));
     }
-    geometry.bodies.push(Body {
-        name: naming.name.map(str::to_owned),
-        color: naming.color,
-        ..Body::new(
-            body_id.clone(),
-            if naming.closed {
-                BodyKind::Solid
-            } else {
-                BodyKind::Sheet
-            },
-        )
-    });
+    for (body_index, body_id) in body_ids.iter().enumerate() {
+        let closed = if naming.separate_bodies {
+            let mut closed = true;
+            for &shell in region_shells.slot(body_index)? {
+                closed &= *shells.bounds_solid.slot(*shell_component.slot(shell)?)?;
+            }
+            closed
+        } else {
+            naming.closed
+        };
+        geometry.bodies.push(Body {
+            name: naming.name.map(str::to_owned),
+            color: naming.color,
+            ..Body::new(
+                body_id.clone(),
+                if closed {
+                    BodyKind::Solid
+                } else {
+                    BodyKind::Sheet
+                },
+            )
+        });
+    }
+    let mut body_ids = body_ids.into_iter();
     Ok(EmittedCounts {
-        body: body_id,
+        body: body_ids
+            .next()
+            .ok_or(MeshBrepError::Internal("a mesh without a body"))?,
+        further_bodies: body_ids.collect(),
         faces: face_regions.len(),
         edges: edge_count_est,
         vertices: used_count,

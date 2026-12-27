@@ -48,7 +48,8 @@
 //! 10. The faces of one component form one shell. Each outer component bounds
 //!     its own region, and a void component is a further shell of the region
 //!     of the component that contains it. Disjoint solids are therefore
-//!     several regions of a body.
+//!     several regions of a body, or bodies of their own with
+//!     [`MeshBrepOptions::separate_bodies`].
 //! 11. A face whose only loop shrank to two coedges has no area and is
 //!     removed, its two neighbours sharing the edge instead. Importers that
 //!     triangulate a face from its loop mis-measure a two-coedge face, so none
@@ -58,8 +59,8 @@
 //! Faces whose triangles are not planar (curved surfaces) come out as many
 //! small planar faces; no attempt is made to recover analytic surfaces.
 //!
-//! Ids are `edrawings:model:<kind>#<scope>:<n>`, with `scope` the encoded
-//! [`MeshInput::scope`] and `<n>` a deterministic counter. Distinct bodies of
+//! Ids are `<namespace>:<kind>#<scope>:<n>`, with [`MeshInput::namespace`],
+//! `scope` the encoded [`MeshInput::scope`], and `<n>` a deterministic counter. Distinct bodies of
 //! one model need distinct scopes. Entities are appended to the arenas in
 //! creation order; the caller runs [`CadIr::finalize`] afterwards.
 
@@ -84,18 +85,24 @@ mod simplify;
 mod tests;
 mod weld;
 
-pub(crate) const WELD_TOLERANCE_MM: f64 = 0.001;
+/// The weld distance of the default options.
 
-pub(crate) const FINE_WELD_TOLERANCE_MM: f64 = 1.0e-6;
+pub const WELD_TOLERANCE_MM: f64 = 0.001;
 
+/// The weld distance of the second try on a mesh that does not close.
+
+pub const FINE_WELD_TOLERANCE_MM: f64 = 1.0e-6;
+
+/// Most triangles of one mesh.
 // resource-cap: MAX_TRIANGLES = 2
-pub(crate) const MAX_TRIANGLES: usize = 5_000_000;
+pub const MAX_TRIANGLES: usize = 5_000_000;
 
 // resource-cap: MAX_COORDINATE_MM = 2
 const MAX_COORDINATE_MM: f64 = 1.0e9;
 
+/// Most points of one mesh.
 // resource-cap: MAX_POSITIONS = 2
-pub(crate) const MAX_POSITIONS: usize = 15_000_000;
+pub const MAX_POSITIONS: usize = 15_000_000;
 
 const PLANE_DISTANCE_TOLERANCE_MM: f64 = 0.001;
 
@@ -134,18 +141,37 @@ const CRACK_TOLERANCE_MM: f64 = 0.025;
 
 const MIN_WEDGE_ANGLE_RAD: f64 = 1.0e-6;
 
+/// Why a mesh gives no body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub(crate) enum MeshBrepError {
+pub enum MeshBrepError {
+    /// The mesh has no triangle.
     Empty,
+    /// No triangle has an area.
     AllDegenerate,
+    /// No triangle is left after the weld and the repairs.
     Collapsed,
+    /// The mesh exceeds a limit.
     TooLarge,
+    /// The weld distance is not positive and finite.
     InvalidTolerance,
-    IndexOutOfRange { triangle: usize, index: u32 },
-    NonFinitePosition { index: usize },
+    /// A triangle names an absent point.
+    IndexOutOfRange {
+        /// The triangle.
+        triangle: usize,
+        /// The point that it names.
+        index: u32,
+    },
+    /// A point has a coordinate that is not finite.
+    NonFinitePosition {
+        /// The point.
+        index: usize,
+    },
+    /// A coordinate exceeds the limit.
     CoordinateTooLarge,
+    /// An entity is not valid.
     Model(String),
+    /// The conversion broke a rule of its own.
     Internal(&'static str),
 }
 
@@ -178,7 +204,8 @@ impl std::fmt::Display for MeshBrepError {
 impl std::error::Error for MeshBrepError {}
 
 impl MeshBrepError {
-    pub(crate) const fn cause(&self) -> Cause {
+    /// Whether the source or the conversion is the cause.
+    pub const fn cause(&self) -> Cause {
         match self {
             Self::AllDegenerate | Self::IndexOutOfRange { .. } | Self::NonFinitePosition { .. } => {
                 Cause::Unreadable
@@ -200,52 +227,89 @@ impl From<MeshBrepError> for CodecError {
     }
 }
 
+/// One mesh and the names of the entities that state it.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct MeshInput<'a> {
-    pub(crate) scope: &'a str,
-    pub(crate) name: Option<&'a str>,
-    pub(crate) color: Option<Color>,
-    pub(crate) positions: &'a [[f64; 3]],
+pub struct MeshInput<'a> {
+    /// Format and scope of the identity namespaces of the entities.
+    pub namespace: [&'static str; 2],
+    /// Scope of the entity keys, unique in the document.
+    pub scope: &'a str,
+    /// Name of the bodies.
+    pub name: Option<&'a str>,
+    /// Color of the bodies and faces.
+    pub color: Option<Color>,
+    /// Points in millimetres.
+    pub positions: &'a [[f64; 3]],
     /// Triangles, counter-clockwise seen from outside.
-    pub(crate) triangles: &'a [[u32; 3]],
-    pub(crate) groups: Option<&'a [u32]>,
+    /// Triangles that the faces cover.
+    pub triangles: &'a [[u32; 3]],
+    /// A group for each triangle. A face does not cross groups.
+    pub groups: Option<&'a [u32]>,
 }
 
+/// How a mesh becomes faces.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct MeshBrepOptions {
-    pub(crate) weld_tolerance_mm: f64,
+pub struct MeshBrepOptions {
+    /// Points nearer than this distance are one vertex.
+    pub weld_tolerance_mm: f64,
+    /// Whether each solid and each open component is a body of its own.
+    pub separate_bodies: bool,
 }
 
 impl Default for MeshBrepOptions {
     fn default() -> Self {
         Self {
             weld_tolerance_mm: WELD_TOLERANCE_MM,
+            separate_bodies: false,
         }
     }
 }
 
+/// What the conversion of one mesh did.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MeshBrepSummary {
-    pub(crate) body: BodyId,
-    pub(crate) faces: usize,
-    pub(crate) edges: usize,
-    pub(crate) vertices: usize,
-    pub(crate) shells: usize,
-    pub(crate) open_edges: usize,
-    pub(crate) non_manifold_edges: usize,
-    pub(crate) dropped_degenerate_triangles: usize,
-    pub(crate) deduped_double_sided_triangles: usize,
-    pub(crate) collapsed_faces: usize,
-    pub(crate) t_junction_splits: usize,
-    pub(crate) crack_merged_points: usize,
-    pub(crate) reversed: bool,
-    pub(crate) reversed_components: usize,
-    pub(crate) welded_points: usize,
-    pub(crate) triangles: usize,
-    pub(crate) closed: bool,
-    pub(crate) signed_volume_mm3: f64,
-    pub(crate) fine_weld: bool,
-    pub(crate) face_groups: Vec<u32>,
+pub struct MeshBrepSummary {
+    /// The first body.
+    pub body: BodyId,
+    /// The other bodies, where [`MeshBrepOptions::separate_bodies`] is set.
+    pub further_bodies: Vec<BodyId>,
+    /// Faces added.
+    pub faces: usize,
+    /// Edges added.
+    pub edges: usize,
+    /// Vertices added.
+    pub vertices: usize,
+    /// Shells added.
+    pub shells: usize,
+    /// Edges with one face.
+    pub open_edges: usize,
+    /// Edges whose faces do not pair.
+    pub non_manifold_edges: usize,
+    /// Triangles without an area.
+    pub dropped_degenerate_triangles: usize,
+    /// Back sides removed from double-sided surfaces.
+    pub deduped_double_sided_triangles: usize,
+    /// Faces without an area that were removed.
+    pub collapsed_faces: usize,
+    /// Edges split at a vertex of a neighbour.
+    pub t_junction_splits: usize,
+    /// Points joined to close a crack.
+    pub crack_merged_points: usize,
+    /// Whether a component was turned inside out.
+    pub reversed: bool,
+    /// Components turned inside out.
+    pub reversed_components: usize,
+    /// Points joined with another one.
+    pub welded_points: usize,
+    /// Triangles that the faces cover.
+    pub triangles: usize,
+    /// Whether every body is a solid.
+    pub closed: bool,
+    /// Volume of the mesh.
+    pub signed_volume_mm3: f64,
+    /// Whether the second weld distance was used.
+    pub fine_weld: bool,
+    /// The group of each face, in the order of the faces.
+    pub face_groups: Vec<u32>,
 }
 
 fn check_input(input: &MeshInput<'_>, options: MeshBrepOptions) -> Result<f64, MeshBrepError> {
@@ -311,7 +375,12 @@ fn degenerate_as_stored(positions: &[[f64; 3]], [a, b, c]: [u32; 3]) -> bool {
     }
 }
 
-pub(crate) fn add_mesh_body(
+/// Adds the bodies of one mesh to `ir`.
+///
+/// # Errors
+///
+/// Returns why the mesh gives no body. `ir` is then unchanged.
+pub fn add_mesh_body(
     ir: &mut CadIr,
     input: &MeshInput<'_>,
     options: MeshBrepOptions,
@@ -328,14 +397,14 @@ pub(crate) fn add_mesh_body(
             if let Ok(prepared_fine) = prepare_mesh(input, fine_tol) {
                 if prepared_fine.closed {
                     drop(coarse);
-                    let mut summary = finish_mesh(ir, prepared_fine, input)?;
+                    let mut summary = finish_mesh(ir, prepared_fine, input, options)?;
                     summary.fine_weld = true;
                     return Ok(summary);
                 }
             }
         }
     }
-    finish_mesh(ir, coarse, input)
+    finish_mesh(ir, coarse, input, options)
 }
 
 struct PreparedMesh {
@@ -472,6 +541,7 @@ fn finish_mesh(
     ir: &mut CadIr,
     prepared: PreparedMesh,
     input: &MeshInput<'_>,
+    options: MeshBrepOptions,
 ) -> Result<MeshBrepSummary, MeshBrepError> {
     use geom::{to_usize, Slot};
 
@@ -542,7 +612,13 @@ fn finish_mesh(
     for (t, &region) in regions.region_of.iter().enumerate() {
         *component_of_region.slot_mut(to_usize(region)?)? = *current.component_of.slot(t)?;
     }
-    let has_flat_closed = run_set.has_flat_closed_shell(&component_of_region)?;
+    let flat = run_set.flat_closed_shells(&component_of_region, current.components.len())?;
+    let bounds_solid: Vec<bool> = current
+        .components
+        .iter()
+        .zip(&flat)
+        .map(|(component, &flat)| component.closed && !component.zero_volume() && !flat)
+        .collect();
     drop(component_of_region);
     if collapsed_faces > 0 && run_set.rings.iter().all(Vec::is_empty) {
         return Err(MeshBrepError::Collapsed);
@@ -550,15 +626,18 @@ fn finish_mesh(
     let closed = adjacency.open_edges == 0
         && adjacency.non_manifold_edges == 0
         && !has_zero_volume
-        && !has_flat_closed;
+        && !flat.contains(&true);
     let scope = IdentityKey::encode_segment(input.scope);
     let naming = emit::Naming {
+        namespace: input.namespace,
         scope: &scope,
         name: input.name,
         color: input.color,
         closed,
+        separate_bodies: options.separate_bodies,
     };
     let shells = emit::Shells {
+        bounds_solid: &bounds_solid,
         component_of: &current.component_of,
         void_parent: &void_parent,
     };
@@ -573,6 +652,7 @@ fn finish_mesh(
     )?;
     Ok(MeshBrepSummary {
         body: emitted.body,
+        further_bodies: emitted.further_bodies,
         faces: emitted.faces,
         edges: emitted.edges,
         vertices: emitted.vertices,

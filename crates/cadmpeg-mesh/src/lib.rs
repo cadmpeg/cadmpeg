@@ -7,6 +7,7 @@
 //! joins the face meshes at their shared edges. [`faceted`] states the meshes
 //! of a document as plane faces.
 
+pub mod brep;
 mod collect;
 mod decode;
 mod encode;

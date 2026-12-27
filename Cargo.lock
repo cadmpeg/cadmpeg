@@ -382,6 +382,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-mesh",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde_json",

@@ -16,7 +16,8 @@ fn needs_faces(format: Format) -> bool {
     )
 }
 
-/// The document with one plane face for each triangle, where `ir` holds meshes
+/// The document with plane faces, each for a connected set of triangles in one
+/// plane, where `ir` holds meshes
 /// and no body and `target` states exact faces. `None` where the document is
 /// written as it is.
 ///
