@@ -381,14 +381,23 @@ fn drop_corner_coefficients(level: &mut RawLevel, warnings: &mut Diagnostics) {
     }
 }
 
+pub(crate) struct SubdDecodeOptions {
+    pub(crate) writer_version: Option<i64>,
+    pub(crate) scale: MillimeterScale,
+    pub(crate) id: cadmpeg_ir::ids::SubdId,
+}
+
 pub(crate) fn decode(
     data: &[u8],
     range: Range<usize>,
     archive: ArchiveVersion,
-    writer_version: Option<i64>,
-    scale: MillimeterScale,
-    id: cadmpeg_ir::ids::SubdId,
+    options: SubdDecodeOptions,
 ) -> Result<Option<DecodedSubd>, SubdError> {
+    let SubdDecodeOptions {
+        writer_version,
+        scale,
+        id,
+    } = options;
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let mut warnings = Diagnostics::new();
     let has_subdimple = reader.u8()?;
@@ -453,9 +462,7 @@ pub(crate) fn decode_mesh_proxy(
     data: &[u8],
     extra: &ClassUserdata,
     archive: ArchiveVersion,
-    writer_version: Option<i64>,
-    scale: MillimeterScale,
-    id: cadmpeg_ir::ids::SubdId,
+    options: SubdDecodeOptions,
     fingerprint: MeshProxyFingerprint,
     warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
@@ -488,14 +495,7 @@ pub(crate) fn decode_mesh_proxy(
 
     let embedded_start = reader.position();
     let embedded_end = embedded_subd_end(&reader, archive)?;
-    let decoded = decode(
-        data,
-        embedded_start..embedded_end,
-        archive,
-        writer_version,
-        scale,
-        id,
-    )?;
+    let decoded = decode(data, embedded_start..embedded_end, archive, options)?;
     reader.skip(embedded_end - reader.position())?;
     let face_count = reader.i32()?;
     let vertex_count = reader.i32()?;

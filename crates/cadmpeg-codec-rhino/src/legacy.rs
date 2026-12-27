@@ -1695,7 +1695,7 @@ impl LegacyBrepReader<'_, '_> {
         let tolerance_2d = reader.f64().map_err(|error| malformed(&error))?;
         let [tolerance_2d, tolerance_3d] = [tolerance_2d, tolerance_3d].map(stated_tolerance);
         let wrapper = nested_chunk(self.data, reader, TCODE_LEGACY_CRV)?;
-        let edge = if flags % 2 != 0 {
+        let edge = if flags & 1 != 0 {
             let wrapper = nested_chunk(self.data, reader, TCODE_LEGACY_CRV)?;
             let joined = legacy_curve(self.data, wrapper.body(), self.scale)?;
             let edge_curve = LegacyEdgeCurve {

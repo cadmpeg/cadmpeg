@@ -820,9 +820,11 @@ impl<'a> DecodeContext<'a> {
                             self.scan.data,
                             &extra,
                             self.archive(),
-                            self.scan.metadata.properties.writer_version,
-                            scale,
-                            subd_id,
+                            crate::subd::SubdDecodeOptions {
+                                writer_version: self.scan.metadata.properties.writer_version,
+                                scale,
+                                id: subd_id,
+                            },
                             fingerprint,
                             &mut proxy_warnings,
                         );
@@ -1973,9 +1975,11 @@ impl<'a> DecodeContext<'a> {
             self.scan.data,
             object.class_data_range.clone(),
             self.archive(),
-            self.scan.metadata.properties.writer_version,
-            scale,
-            id,
+            crate::subd::SubdDecodeOptions {
+                writer_version: self.scan.metadata.properties.writer_version,
+                scale,
+                id,
+            },
         ) {
             Ok(None) => {
                 self.mark_decoded(source_order);

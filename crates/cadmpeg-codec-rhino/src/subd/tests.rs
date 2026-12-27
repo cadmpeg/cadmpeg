@@ -6,7 +6,7 @@ use cadmpeg_ir::subd;
 use cadmpeg_test_support::wire;
 
 use super::{
-    decode, decode_mesh_proxy, read_symmetry, DecodedSubd, MeshProxyFingerprint,
+    decode, decode_mesh_proxy, read_symmetry, DecodedSubd, MeshProxyFingerprint, SubdDecodeOptions,
     SubdEnumDiagnostic, SubdError, ANONYMOUS, EMPTY_CONTENT_SHA1, SUBD_MESH_PROXY_USERDATA,
 };
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
@@ -413,6 +413,14 @@ pub(crate) fn quad_payload(archive: ArchiveVersion) -> Vec<u8> {
     })
 }
 
+fn options(writer_version: Option<i64>, scale: MillimeterScale) -> SubdDecodeOptions {
+    SubdDecodeOptions {
+        writer_version,
+        scale,
+        id: "rhino:test:subd#0".try_into().expect("valid identity"),
+    }
+}
+
 fn decode_fixture(
     fixture: Fixture,
     scale: crate::settings::MillimeterScale,
@@ -422,9 +430,7 @@ fn decode_fixture(
         &bytes,
         0..bytes.len(),
         fixture.archive,
-        None,
-        scale,
-        "rhino:test:subd#0".try_into().expect("valid identity"),
+        options(None, scale),
     )
 }
 
@@ -521,11 +527,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         &bytes,
         &descriptor,
         ArchiveVersion::V5,
-        None,
-        MillimeterScale::IDENTITY,
-        "rhino:test:proxy-subd#0"
-            .try_into()
-            .expect("valid identity"),
+        options(None, MillimeterScale::IDENTITY),
         fingerprint,
         &mut warnings,
     )
@@ -541,11 +543,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         &bytes,
         &descriptor,
         ArchiveVersion::V5,
-        None,
-        MillimeterScale::IDENTITY,
-        "rhino:test:proxy-subd#0"
-            .try_into()
-            .expect("valid identity"),
+        options(None, MillimeterScale::IDENTITY),
         wrong_hash,
         &mut warnings,
     )
@@ -564,11 +562,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         &bytes,
         &descriptor,
         ArchiveVersion::V5,
-        None,
-        MillimeterScale::IDENTITY,
-        "rhino:test:proxy-subd#0"
-            .try_into()
-            .expect("valid identity"),
+        options(None, MillimeterScale::IDENTITY),
         empty_parent,
         &mut warnings,
     )
@@ -581,11 +575,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         &bytes,
         &descriptor,
         ArchiveVersion::V5,
-        None,
-        MillimeterScale::IDENTITY,
-        "rhino:test:proxy-subd#0"
-            .try_into()
-            .expect("valid identity"),
+        options(None, MillimeterScale::IDENTITY),
         fingerprint,
         &mut warnings,
     )
@@ -610,10 +600,7 @@ fn mesh_proxy_checks_nested_anonymous_checksums() {
         &bad_sha1,
         &descriptor,
         ArchiveVersion::V5,
-        MillimeterScale::IDENTITY,
-        "rhino:test:proxy-subd#0"
-            .try_into()
-            .expect("valid identity"),
+        options(None, MillimeterScale::IDENTITY),
         fingerprint,
         &mut warnings,
     )
@@ -634,10 +621,7 @@ fn mesh_proxy_checks_nested_anonymous_checksums() {
         &bad_outer,
         &descriptor,
         ArchiveVersion::V5,
-        MillimeterScale::IDENTITY,
-        "rhino:test:proxy-subd#0"
-            .try_into()
-            .expect("valid identity"),
+        options(None, MillimeterScale::IDENTITY),
         fingerprint,
         &mut warnings,
     )
@@ -661,9 +645,7 @@ fn nested_crc_mismatch_warns_without_discarding_subd() {
         &bytes,
         0..bytes.len(),
         fixture.archive,
-        None,
-        MillimeterScale::IDENTITY,
-        "rhino:test:subd#0".try_into().expect("valid identity"),
+        options(None, MillimeterScale::IDENTITY),
     )
     .expect("recoverable checksum mismatch");
     let Some(DecodedSubd { warnings, .. }) = decoded else {
@@ -839,9 +821,7 @@ fn coefficients_at_a_corner_are_not_kept_from_writers_before_7_17() {
             &bytes,
             0..bytes.len(),
             fixture.archive,
-            writer_version,
-            MillimeterScale::IDENTITY,
-            "rhino:test:subd#0".try_into().expect("valid identity"),
+            options(writer_version, MillimeterScale::IDENTITY),
         )
         .expect("the payload decodes")
         .expect("a SubDimple");
@@ -905,9 +885,7 @@ fn rejects_noncontiguous_partitions_and_future_versions() {
         &bytes,
         0..bytes.len(),
         ArchiveVersion::V5,
-        None,
-        MillimeterScale::IDENTITY,
-        "rhino:test:subd#0".try_into().expect("valid identity"),
+        options(None, MillimeterScale::IDENTITY),
     )
     .expect_err("noncontiguous partitions");
     assert!(
@@ -926,9 +904,7 @@ fn rejects_noncontiguous_partitions_and_future_versions() {
             &future,
             0..future.len(),
             ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            "rhino:test:subd#0".try_into().expect("valid identity")
+            options(None, MillimeterScale::IDENTITY),
         ),
         Err(SubdError::UnsupportedVersion { .. })
     ));
@@ -1143,9 +1119,7 @@ fn with_symmetry(symmetry: &[u8], scale: MillimeterScale) -> DecodedSubd {
         &bytes,
         0..bytes.len(),
         fixture.archive,
-        None,
-        scale,
-        "rhino:test:subd#0".try_into().expect("valid identity"),
+        options(None, scale),
     )
     .expect("the payload decodes")
     .expect("a SubDimple")
