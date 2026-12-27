@@ -115,3 +115,7 @@ impl From<cadmpeg_core::decode::ParseError> for GeometryError {
         }
     }
 }
+
+pub(crate) fn error(offset: usize, message: impl Into<String>) -> GeometryError {
+    GeometryError::malformed(offset, message)
+}

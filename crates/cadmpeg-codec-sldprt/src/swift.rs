@@ -1380,10 +1380,7 @@ fn tolerance_zones(class: &str, entity: &Entity) -> Vec<ToleranceZone> {
     if class != "GdtPosition" || entity.integers.get("ZoneType") != Some(&2) {
         return Vec::new();
     }
-    vec![ToleranceZone {
-        form: ToleranceZoneForm::Spherical,
-        projections: Vec::new(),
-    }]
+    vec![ToleranceZone::new(ToleranceZoneForm::Spherical)]
 }
 
 fn project_tolerance(
@@ -3135,8 +3132,6 @@ fn datum_references(
                 return Ok(None);
             };
             result.push(DatumReference {
-                datum: id.clone(),
-                precedence,
                 modifiers: integer_word(datum.entity.integers.get("Modifier").copied(), |word| {
                     match word {
                         MaterialWord::Maximum => DatumModifier::MaximumMaterialRequirement,
@@ -3144,6 +3139,7 @@ fn datum_references(
                         MaterialWord::Native(name) => DatumModifier::Native(name),
                     }
                 }),
+                ..DatumReference::new(id.clone(), precedence)
             });
         }
     }

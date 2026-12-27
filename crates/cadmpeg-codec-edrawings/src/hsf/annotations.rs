@@ -712,15 +712,9 @@ impl Projector<'_, '_> {
                     &cadmpeg_ir::identity_namespace!("edrawings", "model", "layer"),
                     pos,
                 ));
-                ir.model.presentation_layers.push(PresentationLayer {
-                    id,
-                    name: layer_name,
-                    parent: None,
-                    description: None,
-                    visible: None,
-                    items: BTreeSet::new(),
-                    native_ref: None,
-                });
+                ir.model
+                    .presentation_layers
+                    .push(PresentationLayer::new(id, layer_name));
                 pos
             };
             for polyline in polylines {
@@ -730,12 +724,10 @@ impl Projector<'_, '_> {
                     .ok_or_else(|| CodecError::malformed("annotation curve size overflow"))?;
                 self.ctx.retain_bytes(bytes, RETAIN_ANNOT_CURVE)?;
                 let curve_id = self.next_curve_id();
-                ir.geometry.curves.push(Curve {
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
-                    parameter_range: None,
-                    source_object: None,
-                });
+                ir.geometry.curves.push(Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+                ));
                 if let Some(layer) = ir.model.presentation_layers.get_mut(layer_pos) {
                     layer.items.insert(
                         PresentationItem::Curve {

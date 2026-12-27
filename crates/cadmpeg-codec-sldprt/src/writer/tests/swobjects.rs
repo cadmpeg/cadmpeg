@@ -260,10 +260,12 @@ fn retained_part_edits_require_root_ownership_and_preserve_scalar_form() {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let id = "sldprt:metadata:part_record#0:6";
         ir.model.attributes.push(SourceAttribute {
-            id: cadmpeg_ir::ids::AttributeId::mint(id).unwrap(),
-            target: AttributeTarget::Document.into(),
-            name: "part_record".into(),
             values: values.into_iter().map(Some).collect(),
+            ..SourceAttribute::new(
+                cadmpeg_ir::ids::AttributeId::mint(id).unwrap(),
+                AttributeTarget::Document.into(),
+                "part_record".into(),
+            )
         });
         let mut annotations = cadmpeg_ir::annotations::Annotations::default();
         crate::annotations::note(
@@ -305,11 +307,13 @@ fn reference_plane_record() -> Vec<u8> {
 fn generated_metadata_skips_each_record_it_cannot_hold() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     let attribute = |name: &str, offset: u32, values: Vec<AttributeValue>| SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint(format!("sldprt:metadata:{name}#0:{offset}"))
-            .unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: name.into(),
         values: values.into_iter().map(Some).collect(),
+        ..SourceAttribute::new(
+            cadmpeg_ir::ids::AttributeId::mint(format!("sldprt:metadata:{name}#0:{offset}"))
+                .unwrap(),
+            AttributeTarget::Document.into(),
+            name.into(),
+        )
     };
     let mut on_body = attribute(
         "default_reference_plane",
@@ -567,10 +571,12 @@ fn an_unknown_or_removed_metadata_attribute_is_written_around_and_named() {
     let (mut ir, fidelity, original) = retained_metadata_part();
     let added = "sldprt:metadata:surface_finish#0:0";
     ir.model.attributes.push(SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint(added).unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: "surface_finish".into(),
         values: vec![Some(AttributeValue::Integer(3))],
+        ..SourceAttribute::new(
+            cadmpeg_ir::ids::AttributeId::mint(added).unwrap(),
+            AttributeTarget::Document.into(),
+            "surface_finish".into(),
+        )
     });
     let bbox = ir
         .model
@@ -596,10 +602,12 @@ fn a_part_record_word_wider_than_32_bits_is_a_value_unwritable() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     let id = "sldprt:metadata:part_record#0:6";
     let attribute = SourceAttribute {
-        id: cadmpeg_ir::ids::AttributeId::mint(id).unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: "part_record".into(),
         values: vec![Some(AttributeValue::Integer(1 << 32))],
+        ..SourceAttribute::new(
+            cadmpeg_ir::ids::AttributeId::mint(id).unwrap(),
+            AttributeTarget::Document.into(),
+            "part_record".into(),
+        )
     };
     assert!(matches!(
         crate::writer::MetadataRecord::project(&attribute, |_| Ok(())),

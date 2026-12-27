@@ -87,24 +87,19 @@ pub(super) fn configurations(
             .as_deref()
             .filter(|material| Some(*material) != base_material)
             .and_then(|material| NonBlankString::new(material.to_owned()))
-            .map(|material| MaterialOverride {
-                target: None,
-                material: MaterialRef::Named(material),
-            })
+            .map(|material| MaterialOverride::new(MaterialRef::Named(material)))
             .into_iter()
             .collect();
         records.push(DesignConfiguration {
-            id: neutral_configuration_id(&configuration.id)?,
-            scope: scope.clone(),
             name: NonBlankString::new(configuration.name.clone()),
             position: listed.then_some(configuration.ordinal),
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
             materials,
             native_ref: native_record_id(configuration.id.clone()),
-            unstated: None,
+            ..DesignConfiguration::new(
+                neutral_configuration_id(&configuration.id)?,
+                scope.clone(),
+                Overrides::default(),
+            )
         });
     }
     let active = records.get(active).map(|record| record.id.clone());

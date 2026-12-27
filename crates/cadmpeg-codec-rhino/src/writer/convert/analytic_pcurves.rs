@@ -466,9 +466,9 @@ pub(super) fn state(
         };
         let coedge = &mut ir.geometry.coedges[position];
         coedge.pcurves = vec![PcurveUse {
-            pcurve: id.clone(),
             isoparametric: Some(true),
             parameter_range,
+            ..PcurveUse::new(id.clone())
         }];
         pcurves.insert(id.clone());
         ir.geometry.pcurves.push(Pcurve {

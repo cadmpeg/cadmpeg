@@ -979,11 +979,7 @@ mod tests {
 
         let square = ir.design.sketch_entities[..4]
             .iter()
-            .map(|entity| BoundaryUse {
-                entity: entity.id.clone(),
-                fragment: None,
-                reversed: None,
-            })
+            .map(|entity| BoundaryUse::new(entity.id.clone()))
             .collect();
         let boss = ir
             .design
@@ -998,7 +994,7 @@ mod tests {
             sketch: sketch_id("Profile"),
             region: SketchRegion {
                 outer: square,
-                holes: Vec::new(),
+                ..SketchRegion::new()
             },
         })])
         .expect("one pick");
