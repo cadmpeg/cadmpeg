@@ -26,6 +26,7 @@ default = [
   "3dxml",
   "alibre",
   "catia",
+  "catiav4",
   "creo",
   "dgn",
   "dwg",
@@ -64,6 +65,7 @@ default = [
 3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
+catiav4 = ["cadmpeg-registry/catiav4"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwg = ["cadmpeg-registry/dwg"]
