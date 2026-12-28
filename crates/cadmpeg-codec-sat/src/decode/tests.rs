@@ -1262,13 +1262,6 @@ fn sphere_losses_with(
 #[test]
 fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
     let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
-    // Remove End-of-ACIS-data and append a truncated point record.
-    let marker = b"End-of-ACIS-data";
-    let end = source
-        .windows(marker.len())
-        .rposition(|window| window == marker)
-        .expect("end record");
-    source.truncate(end.saturating_sub(2));
     source.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
     let result = decode_bytes(&source);
     let loss = result

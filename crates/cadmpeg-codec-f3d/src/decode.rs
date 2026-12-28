@@ -7515,7 +7515,7 @@ mod bulk_provenance_tests {
 
     #[test]
     fn decode_asm_stream_records_unread_tail_loss_on_truncated_sab() {
-        let mut bytes = Vec::from(cadmpeg_asm::asm_header::MAGIC.as_slice());
+        let mut bytes = Vec::from(b"ASM BinaryFile4".as_slice());
         for value in [21_800_u32, 0, 2, 0] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }

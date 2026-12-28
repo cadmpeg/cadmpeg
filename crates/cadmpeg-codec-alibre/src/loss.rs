@@ -383,6 +383,7 @@ mod tests {
                 "topology.faces-not-emitted",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
+                "source.records-unread",
                 "source.kernel-dialect-unverified",
                 "source.streams-undecoded",
                 "history.operation-unmapped",

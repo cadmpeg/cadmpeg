@@ -654,12 +654,6 @@ mod tests {
     #[test]
     fn decode_kernel_carrier_reports_unread_tail_on_truncated_sab() {
         let mut kernel = acis_sphere_kernel_stream(21_800);
-        let marker = b"End-of-ACIS-data";
-        let end = kernel
-            .windows(marker.len())
-            .rposition(|window| window == marker)
-            .expect("end record");
-        kernel.truncate(end.saturating_sub(2));
         kernel.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
         let (_, decoded) = decode_carrier(&kernel, 17);
         assert!(

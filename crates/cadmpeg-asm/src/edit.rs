@@ -2630,7 +2630,7 @@ mod tests {
 
     #[test]
     fn frame_refuses_truncated_sab_stream() {
-        let mut bytes = Vec::from(crate::asm_header::MAGIC.as_slice());
+        let mut bytes = Vec::from(b"ASM BinaryFile4".as_slice());
         for value in [21_800_u32, 0, 2, 0] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
@@ -2647,9 +2647,11 @@ mod tests {
         bytes.extend_from_slice(&(-1_i32).to_le_bytes());
         bytes.push(0x11);
         bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
-        let err = super::AsmEditSet::frame(&bytes).expect_err("edit must refuse truncated stream");
+        let Err(err) = super::AsmEditSet::frame(&bytes) else {
+            panic!("edit must refuse truncated stream");
+        };
         assert!(
-            matches!(err, CodecError::Malformed(ref msg) if msg.contains("truncated")),
+            matches!(err, cadmpeg_core::CodecError::Malformed(ref msg) if msg.contains("truncated")),
             "{err:?}"
         );
     }

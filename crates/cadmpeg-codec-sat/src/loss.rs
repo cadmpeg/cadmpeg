@@ -248,6 +248,7 @@ mod tests {
                 "geometry.helix-axis-assumed",
                 "geometry.intersection-way-assumed",
                 "geometry.support-chart-unresolved",
+                "geometry.shared-pcurve-unit-conflict",
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
                 "topology.face-boundary-unstated",
