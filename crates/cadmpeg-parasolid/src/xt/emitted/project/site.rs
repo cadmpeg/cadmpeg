@@ -4244,11 +4244,12 @@ pub(crate) fn continued_straight(
     let (mut before, low) = piece(0, 1, knots[degree + 1] - first)?;
     let (after, high) = piece(count - 1, count - 2, last - knots[count - 1])?;
     before.reverse();
-    let mut long_knots = vec![first - low; degree + 1];
-    long_knots.extend(std::iter::repeat_n(first, degree));
-    long_knots.extend_from_slice(&knots[degree + 1..count]);
-    long_knots.extend(std::iter::repeat_n(last, degree));
-    long_knots.extend(std::iter::repeat_n(last + high, degree + 1));
+    let long_knots = knots[..=degree]
+        .iter()
+        .map(|knot| knot - low)
+        .chain(knots[1..count + degree].iter().copied())
+        .chain(knots[count..].iter().map(|knot| knot + high))
+        .collect();
     let long_points = [before, points, after].concat();
     let poles = match weights {
         None => NurbsPoles3::Polynomial {
