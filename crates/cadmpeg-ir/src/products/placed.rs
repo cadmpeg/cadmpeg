@@ -23,10 +23,10 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 use crate::CadIr;
 
-// resource-cap: MAX_PLACED_INSTANCES = N
 /// The most occurrence paths and the most placed bodies that a walk of an
 /// assembly visits. A few definitions that each place the next one twice have
 /// more paths than any walk can finish.
+// resource-cap: MAX_PLACED_INSTANCES = N
 pub const MAX_PLACED_INSTANCES: usize = 1 << 20;
 
 /// One instance of a body.

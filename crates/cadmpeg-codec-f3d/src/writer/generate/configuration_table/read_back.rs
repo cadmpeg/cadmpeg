@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -283,7 +283,7 @@ impl<'a> Destination<'a> {
             .flat_map(|row| row.parameters.keys())
             .chain(&self.configured_parameters)
             .collect::<BTreeSet<_>>();
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these configuration parameters from Design with a different name, own expression or value",
             named.into_iter().filter_map(|id| {
@@ -471,13 +471,14 @@ impl<'a> Destination<'a> {
         }
         NativeComparison {
             matches_plan,
-            losses: value_unwritable(
-                "F3D",
-                "reads different configuration facts from the written archive",
-                changes,
-            )
-            .into_iter()
-            .collect(),
+            losses: ListedExportLoss::ValueUnwritable
+                .note(
+                    "F3D",
+                    "reads different configuration facts from the written archive",
+                    changes,
+                )
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -626,7 +627,7 @@ impl<'a> Destination<'a> {
                 }
             }
         }
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these configuration values differently in CADIR v11",
             missing,

@@ -1035,12 +1035,14 @@ fn detect_large_file(path: &Path, len: u64) -> Result<Artifact> {
 /// [`MAX_QUERY_INPUT_BYTES`] where the caller states no limit.
 fn read_input(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>> {
     let limit = max_bytes.unwrap_or(MAX_QUERY_INPUT_BYTES);
+    // One byte more shows that the input goes on. No input passes `u64::MAX`.
+    let past_limit = limit.checked_add(1).unwrap_or(limit);
     let mut bytes = Vec::new();
     let mut stated = 0;
     if path == Path::new("-") {
         let input = std::io::stdin().lock();
         input
-            .take(limit.saturating_add(1))
+            .take(past_limit)
             .read_to_end(&mut bytes)
             .context("reading standard input")?;
     } else {
@@ -1048,7 +1050,7 @@ fn read_input(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>> {
         let file = std::fs::File::open(path).with_context(reading)?;
         stated = file.metadata().with_context(reading)?.len();
         if stated <= limit {
-            file.take(limit.saturating_add(1))
+            file.take(past_limit)
                 .read_to_end(&mut bytes)
                 .with_context(reading)?;
         }

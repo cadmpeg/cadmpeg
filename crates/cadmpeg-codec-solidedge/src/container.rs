@@ -344,7 +344,7 @@ pub(crate) fn summary(
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
     let losses = deviation_losses(&snapshot, &[]).collect();
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(),
         ContainerKind::Cfb,
         snapshot.container_entries(|entry| match entry {
