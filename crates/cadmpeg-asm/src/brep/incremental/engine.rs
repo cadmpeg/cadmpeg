@@ -5667,10 +5667,12 @@ fn apply_raw_pcurve_stats(stats: &mut Stats, unit: &RawPcurveUnitResult, add: bo
     } else {
         stats.pcurve_interval_fallbacks = stats
             .pcurve_interval_fallbacks
-            .saturating_sub(unit.interval_fallbacks);
+            .checked_sub(unit.interval_fallbacks)
+            .unwrap_or(0);
         stats.pcurve_tail_flags_dropped = stats
             .pcurve_tail_flags_dropped
-            .saturating_sub(unit.tail_flags_dropped);
+            .checked_sub(unit.tail_flags_dropped)
+            .unwrap_or(0);
     }
 }
 
