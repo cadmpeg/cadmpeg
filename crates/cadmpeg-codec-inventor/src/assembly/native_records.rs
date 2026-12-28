@@ -144,25 +144,46 @@ impl AssemblyPlacementRecordWire {
     }
 }
 
+fn digest_view(view: View<'_>) -> (u64, cadmpeg_ir::hash::digest::Sha256Digest) {
+    let bytes = view.window();
+    (
+        cadmpeg_core::decode::u64_from_index(bytes.len()),
+        cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
+    )
+}
+
+fn admit_record_id(
+    ctx: &DecodeContext<'_>,
+    operation: &'static str,
+    prefix: &str,
+    segment_token: &str,
+    record_ordinal: u32,
+) -> Result<String, CodecError> {
+    ctx.charge_entities(1, operation)?;
+    Ok(format!("{prefix}#{segment_token}-{record_ordinal}"))
+}
+
 impl DesignViewRepresentationRecord {
     pub(crate) fn from_representation(
         ctx: &DecodeContext<'_>,
         representation: &super::DesignViewRepresentation<'_>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor design-view representation")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor design-view representation",
+            "inventor:design-view:representation",
+            &representation.segment_token,
+            representation.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(representation.suffix);
         Ok(Self {
-            id: format!(
-                "inventor:design-view:representation#{}-{}",
-                representation.segment_token, representation.record_ordinal
-            ),
+            id,
             segment_token: representation.segment_token.clone(),
             record_ordinal: representation.record_ordinal,
             name: representation.name.clone(),
             member_references: representation.member_references.clone(),
-            suffix_len: cadmpeg_core::decode::u64_from_index(representation.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                representation.suffix.window(),
-            ),
+            suffix_len,
+            suffix_sha256,
         })
     }
 }
@@ -172,22 +193,25 @@ impl DesignViewVisibilityOffRecord {
         ctx: &DecodeContext<'_>,
         state: &super::DesignViewVisibilityOff<'_>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor design-view visibility state")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor design-view visibility state",
+            "inventor:design-view:visibility",
+            &state.segment_token,
+            state.record_ordinal,
+        )?;
+        let (path_tail_len, path_tail_sha256) = digest_view(state.path_tail);
+        let (suffix_len, suffix_sha256) = digest_view(state.suffix);
         Ok(Self {
-            id: format!(
-                "inventor:design-view:visibility#{}-{}",
-                state.segment_token, state.record_ordinal
-            ),
+            id,
             segment_token: state.segment_token.clone(),
             record_ordinal: state.record_ordinal,
             occurrence_path: state.occurrence_path.clone(),
             value: state.value,
-            path_tail_len: cadmpeg_core::decode::u64_from_index(state.path_tail.window().len()),
-            path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                state.path_tail.window(),
-            ),
-            suffix_len: cadmpeg_core::decode::u64_from_index(state.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(state.suffix.window()),
+            path_tail_len,
+            path_tail_sha256,
+            suffix_len,
+            suffix_sha256,
         })
     }
 }
@@ -197,12 +221,16 @@ impl AssemblyGroundingRecord {
         ctx: &DecodeContext<'_>,
         grounding: &super::OccurrenceGrounding<'_>,
     ) -> Result<Self, CodecError> {
-        ctx.charge_entities(1, "admit Inventor assembly grounding")?;
+        let id = admit_record_id(
+            ctx,
+            "admit Inventor assembly grounding",
+            "inventor:assembly:grounding",
+            &grounding.segment_token,
+            grounding.record_ordinal,
+        )?;
+        let (suffix_len, suffix_sha256) = digest_view(grounding.suffix);
         Ok(Self {
-            id: format!(
-                "inventor:assembly:grounding#{}-{}",
-                grounding.segment_token, grounding.record_ordinal
-            ),
+            id,
             segment_token: grounding.segment_token.clone(),
             record_ordinal: grounding.record_ordinal,
             placement_key: grounding.placement_key,
@@ -210,10 +238,8 @@ impl AssemblyGroundingRecord {
             header_id: grounding.header_id,
             next_reference: grounding.next_reference,
             flags: grounding.flags,
-            suffix_len: cadmpeg_core::decode::u64_from_index(grounding.suffix.window().len()),
-            suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                grounding.suffix.window(),
-            ),
+            suffix_len,
+            suffix_sha256,
         })
     }
 }

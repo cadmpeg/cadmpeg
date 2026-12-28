@@ -121,8 +121,8 @@ pub(crate) struct PmAppDefaultStyle<'a> {
     pub(crate) suffix: View<'a>,
 }
 
-#[derive(Debug)]
-pub(crate) struct PmAppRenderingStyle<'a> {
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RenderingStyleCore {
     pub(crate) segment_version_major: u8,
     pub(crate) header_value: u32,
     pub(crate) header_id: u16,
@@ -135,6 +135,11 @@ pub(crate) struct PmAppRenderingStyle<'a> {
     pub(crate) name: String,
     pub(crate) comment: String,
     pub(crate) long_name: String,
+}
+
+#[derive(Debug)]
+pub(crate) struct PmAppRenderingStyle<'a> {
+    pub(crate) core: RenderingStyleCore,
     pub(crate) extension: Option<RenderingStyleExtension>,
     pub(crate) colors: Option<[[cadmpeg_ir::scalar::FiniteBinary32; 4]; 4]>,
     pub(crate) suffix: View<'a>,
@@ -322,7 +327,7 @@ fn project_default_bindings(
                 style.identity.key()?,
             );
             projection.appearances.push(Appearance {
-                name: Some(style.name.clone()),
+                name: Some(style.core.name.clone()),
                 ..Appearance::of_color(id.clone(), "InventorRenderingStyle", color)
             });
             id
@@ -1141,18 +1146,20 @@ fn parse_rendering_style<'a>(
         None
     };
     Ok(PmAppRenderingStyle {
-        segment_version_major: version,
-        header_value,
-        header_id,
-        state,
-        flags,
-        values,
-        default_state,
-        value,
-        name_reference,
-        name,
-        comment,
-        long_name,
+        core: RenderingStyleCore {
+            segment_version_major: version,
+            header_value,
+            header_id,
+            state,
+            flags,
+            values,
+            default_state,
+            value,
+            name_reference,
+            name,
+            comment,
+            long_name,
+        },
         extension,
         colors,
         suffix,
