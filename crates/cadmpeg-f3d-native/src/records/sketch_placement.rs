@@ -10,6 +10,7 @@ use crate::ids::native_stream;
 use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
+use crate::layout::sketch_short_explicit_member_head as short_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use cadmpeg_ir::math::Vector3;
@@ -249,6 +250,10 @@ pub enum DesignSketchFrameForm {
         paired_byte_offset: u64,
         transform: SketchPlacementMatrix,
     },
+    MemberShortExplicit {
+        paired_byte_offset: u64,
+        transform: SketchPlacementMatrix,
+    },
     MemberExplicit {
         paired_byte_offset: u64,
         transform: SketchPlacementMatrix,
@@ -291,6 +296,9 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::MemberNullExplicit { .. } => {
                 cadmpeg_core::decode::u64_from_index(null_head::LEN)
             }
+            DesignSketchFrameForm::MemberShortExplicit { .. } => {
+                cadmpeg_core::decode::u64_from_index(short_head::LEN)
+            }
             DesignSketchFrameForm::MemberExplicit {
                 typed_reference, ..
             } => {
@@ -316,6 +324,9 @@ impl DesignSketchFrame {
             | DesignSketchFrameForm::MemberNullExplicit {
                 transform: matrix, ..
             }
+            | DesignSketchFrameForm::MemberShortExplicit {
+                transform: matrix, ..
+            }
             | DesignSketchFrameForm::MemberExplicit {
                 transform: matrix, ..
             } => &matrix.0,
@@ -336,6 +347,9 @@ impl DesignSketchFrame {
             DesignSketchFrameForm::MemberNullExplicit { .. } => {
                 cadmpeg_core::decode::u64_from_index(null_head::TRANSFORM)
             }
+            DesignSketchFrameForm::MemberShortExplicit { .. } => {
+                cadmpeg_core::decode::u64_from_index(short_head::TRANSFORM)
+            }
             DesignSketchFrameForm::MemberExplicit {
                 typed_reference, ..
             } => cadmpeg_core::decode::u64_from_index(if typed_reference {
@@ -352,6 +366,9 @@ impl DesignSketchFrame {
             | DesignSketchFrameForm::MemberTypedCompact { paired_byte_offset }
             | DesignSketchFrameForm::MemberNullCompact { paired_byte_offset }
             | DesignSketchFrameForm::MemberNullExplicit {
+                paired_byte_offset, ..
+            }
+            | DesignSketchFrameForm::MemberShortExplicit {
                 paired_byte_offset, ..
             }
             | DesignSketchFrameForm::MemberExplicit {
@@ -426,6 +443,7 @@ impl DesignSketchPlacement {
                 | DesignSketchFrameForm::MemberTypedCompact { .. }
                 | DesignSketchFrameForm::MemberNullCompact { .. }
                 | DesignSketchFrameForm::MemberNullExplicit { .. }
+                | DesignSketchFrameForm::MemberShortExplicit { .. }
                 | DesignSketchFrameForm::MemberExplicit { .. }
         )
     }
@@ -573,6 +591,12 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
             }
             (true, length) if length == cadmpeg_core::decode::u64_from_index(null_head::LEN) => {
                 Form::MemberNullExplicit {
+                    paired_byte_offset: wire.paired_byte_offset,
+                    transform: wire.transform.try_into()?,
+                }
+            }
+            (true, length) if length == cadmpeg_core::decode::u64_from_index(short_head::LEN) => {
+                Form::MemberShortExplicit {
                     paired_byte_offset: wire.paired_byte_offset,
                     transform: wire.transform.try_into()?,
                 }

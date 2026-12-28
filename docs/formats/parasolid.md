@@ -211,10 +211,12 @@ directly on the next line without inserting a separator. In `**PART1;`, `FORMAT=
 the binary form and `FORMAT=text` names the text form. A line that
 starts with `**END_OF_HEADER` and continues with `*` ends the preamble.
 
-In the binary form (`.x_b`), the stream of §1 and §2 starts at the byte after
-the end-of-header line and continues to the end of the file. The stream is
-neutral binary (§1) or bare binary (§1.1). In the text form
-(`.x_t`), the text stream of §3.2 starts at the same byte.
+In the binary form (`.x_b`, `.xmt_bin`), the stream of §1 and §2 starts at the
+byte after the end-of-header line and continues to the end of the file. The
+stream is neutral binary (§1) or bare binary (§1.1). In the text form
+(`.x_t`, `.xmt_txt`), the text stream of §3.2 starts at the same byte. The long
+companion extensions `.xmt_bin` and `.xmt_txt` use the same preamble and stream
+grammar as `.x_b` and `.x_t`, respectively.
 
 ### 3.2 Text transmit stream
 
@@ -1577,6 +1579,10 @@ vertices and edge points of the blend FACE, one ball diameter past each end of
 them, and its profile and direction state it without a FACE. A support
 construction of another kind that no FACE carries states no ruling extent, and
 the blend then has no solved surface.
+
+**Turns of a closed spine.** On a blend whose spine closes, the spine parameter
+repeats after one turn. The B-curve of an SP_CURVE can state it in any turn, also
+in a turn other than the one of the interval that a solved surface covers.
 
 A solved cache of the blend surface is fitted to these sections. Several
 FACEs can lie on one BLEND_SURF, for example the two images of a mirrored

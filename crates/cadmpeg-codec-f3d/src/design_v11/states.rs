@@ -113,6 +113,7 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::shared::JointKind;
+use cadmpeg_ir::design::ops::surface::MeshKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
@@ -1148,7 +1149,7 @@ fn attempt_with<B: WalkBackend>(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, tails, &pairs);
+    let unbound = output_states::unbound(records, scope, tails, &pairs, walk.scope_histories);
     let read = match read {
         Ok(Ok(())) => backend
             .finish_current_base(&local, ir, scope)
@@ -1315,7 +1316,8 @@ pub(crate) fn commit_projection(
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
-            let restated = stored_consumed::restate(ctx, ir, scope, &pairs, losses)?;
+            let restated =
+                stored_consumed::restate(ctx, ir, scope, (&pairs, &unbound, &inferred), losses)?;
             let stated_outputs = StatedOutputs::read(ctx, ir, scope, &unbound, &inferred);
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
@@ -1518,6 +1520,9 @@ fn role(operation: &FeatureOperation) -> Role {
             tessellations,
             ..
         } if bodies.is_empty() && !tessellations.is_empty() => Role::Outside,
+        FeatureOperation::Mesh(mesh) if !matches!(mesh.kind, MeshKind::Convert { .. }) => {
+            Role::Outside
+        }
         // Only the item of a derive record that names no scope is a link
         // without a body list.
         FeatureOperation::Stored {
@@ -1534,6 +1539,7 @@ fn role(operation: &FeatureOperation) -> Role {
             | OperationFamily::MirrorComponents => Role::Assembly,
             OperationFamily::TransformBodies => Role::Move,
             OperationFamily::DeleteBodies => Role::Delete,
+            OperationFamily::Mesh => Role::Outside,
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
@@ -1548,7 +1554,11 @@ fn role(operation: &FeatureOperation) -> Role {
                 | "Position"
                 | "GeometricRelationship",
             ) => Role::Assembly,
-            Some("Base Mesh Feature") => Role::Outside,
+            Some(
+                "Base Mesh Feature" | "MeshCombine" | "MeshPlaneCut" | "MeshReduce" | "MeshRemesh"
+                | "MeshRemove" | "MeshRepair" | "MeshReverseNormals" | "MeshSection"
+                | "MeshSeparate" | "MeshShell" | "MeshSmooth",
+            ) => Role::Outside,
             Some(kind) if kind.eq_ignore_ascii_case(COMPONENT_REMOVE_TYPE) => Role::Removal,
             Some(kind) if kind.eq_ignore_ascii_case(derived_base::CONTEXT_TYPE_GUID) => {
                 Role::Context

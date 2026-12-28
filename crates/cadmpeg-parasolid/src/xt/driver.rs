@@ -2085,16 +2085,17 @@ fn scan_intersections(
         uncharted_intersections.insert(curve.xmt, curve);
     }
     let intersection_support_uv = {
-        let solves = pass.host.hooks.replay_solves();
-        let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
-            &ir.geometry.surfaces,
-        );
-        let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         type PendingSupportUvMemo = (
             crate::xt::emitted::replay_solves::CompactInputKey,
             (SupportUv, usize),
             cadmpeg_core::decode::DecodeTrace,
         );
+
+        let solves = pass.host.hooks.replay_solves();
+        let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
+            &ir.geometry.surfaces,
+        );
+        let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let eval_one = |construction: &crate::xt::topology::CompositeCurve,
                         geometry_budget: &GeometryWorkBudget<'_>|
          -> Result<
@@ -2173,13 +2174,13 @@ fn scan_intersections(
                 let before = geometry_budget.consumed();
                 let (result, trace) = geometry_budget.ctx.record_trace(eval_uncached);
                 let (support_uv, exhausted) = result?;
-                let memo = if !exhausted {
+                let memo = if exhausted {
+                    None
+                } else {
                     geometry_budget
                         .consumed()
                         .checked_sub(before)
                         .map(|work_used| (key, (support_uv.clone(), work_used), trace))
-                } else {
-                    None
                 };
                 (support_uv, memo)
             } else {
@@ -2244,13 +2245,13 @@ fn scan_intersections(
             let budget = serialized_support_uv_geometry_budget;
             let slice = budget.isolated_slice(budget.remaining());
             let value = eval_one(construction, &slice)?;
-            budget.absorb_section_orders_assumed(&slice);
+            let touched_section_orders = budget.absorb_section_orders_assumed(&slice);
             let child_ok = budget.consume_child(&slice).is_ok();
             if child_ok && slice.exhausted() {
                 budget.exhaust();
             }
             if let Some((xmt, support_uv, memo)) = value {
-                if child_ok && !slice.exhausted() {
+                if child_ok && !slice.exhausted() && !touched_section_orders {
                     if let (Some(solves), Some((key, result, trace))) = (solves, memo) {
                         solves.store_intersection_support_uv(budget.ctx, key, result, trace);
                     }

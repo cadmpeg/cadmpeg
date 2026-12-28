@@ -3,6 +3,7 @@
 
 pub(super) mod absent_limit;
 mod at_target;
+pub(super) mod cap_sketch;
 pub(super) mod chain;
 mod face_extend;
 mod limit_point;
@@ -558,6 +559,10 @@ fn wall_beside_members(
 }
 
 pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
+    if let Some(profile) = cap_sketch::profile(source.scope) {
+        source.mark("value.profile", cadmpeg_ir::Exactness::Inferred);
+        return profile;
+    }
     if let Some((profile, shown)) = source.read.shown_profile(source.scope) {
         if let Some(exactness) = shown {
             source.mark("value.profile", exactness);

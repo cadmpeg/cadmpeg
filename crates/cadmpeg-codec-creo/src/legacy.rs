@@ -335,6 +335,7 @@ impl<K: LegacyCode> Eq for ValueRecord<K> where K::Payload: Eq {}
 pub(crate) type RealRun = NumericRun<Real>;
 #[cfg(test)]
 pub(crate) type RealPayload = NumericPayload<Real>;
+pub(crate) type ObjectRecord = ValueRecord<ObjectCode>;
 pub(crate) type RealRecord = ValueRecord<RealCode>;
 #[cfg(test)]
 pub(crate) type IntegerPayload = NumericPayload<i32>;
@@ -415,17 +416,6 @@ impl Serialize for ObjectPayload {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ObjectRecord {
-    pub(crate) name: String,
-    pub(crate) attribute_id: u32,
-    pub(crate) scope_offset: usize,
-    pub(crate) parent: Option<usize>,
-    pub(crate) depth: u32,
-    pub(crate) payload: ObjectPayload,
-    pub(crate) offset: usize,
-}
-
 /// One legacy byte string or null element.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "form", rename_all = "snake_case")]
@@ -474,6 +464,15 @@ pub(crate) enum StringPayload {
         values: Vec<Result<StringValue, Continuation>>,
         continuation: Option<Continuation>,
     },
+}
+
+impl StringPayload {
+    pub(crate) fn scalar(&self) -> Option<&StringValue> {
+        match self {
+            Self::Scalar { value } => Some(value),
+            Self::Array { .. } => None,
+        }
+    }
 }
 
 impl Serialize for StringPayload {
@@ -918,10 +917,7 @@ impl Persistence {
             .filter(|record| record.parent == Some(parent) && record.name == name);
         let record = matches.next()?;
         matches.next().is_none().then_some(())?;
-        match &record.payload {
-            StringPayload::Scalar { value } => value.text(),
-            StringPayload::Array { .. } => None,
-        }
+        record.payload.scalar()?.text()
     }
 }
 
@@ -1750,27 +1746,6 @@ where
     }
 }
 
-impl ObjectRecord {
-    pub(crate) fn id(&self) -> SerializedOffsetId {
-        serialized_object_node_id(self.offset)
-    }
-}
-
-impl Serialize for ObjectRecord {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_struct("ObjectRecord", 8)?;
-        wire.serialize_field("id", &self.id())?;
-        wire.serialize_field("name", &self.name)?;
-        wire.serialize_field("attribute_id", &self.attribute_id)?;
-        wire.serialize_field("scope_offset", &self.scope_offset)?;
-        wire.serialize_field("parent", &self.parent.map(serialized_object_node_id))?;
-        wire.serialize_field("depth", &self.depth)?;
-        wire.serialize_field("payload", &self.payload)?;
-        wire.serialize_field("offset", &self.offset)?;
-        wire.end()
-    }
-}
-
 pub(crate) trait LegacyCode: Copy + Eq + std::fmt::Debug {
     /// The declaration code whose value rows carry this identity.
     const CODE: LegacyTypeCode;
@@ -1791,6 +1766,10 @@ macro_rules! legacy_code {
     };
 }
 
+legacy_code!(
+    /// The type-0 object declaration code.
+    ObjectCode, Object, ObjectPayload
+);
 legacy_code!(
     /// The type-1 signed-integer declaration code.
     IntegerCode, Integer, NumericPayload<i32>

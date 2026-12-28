@@ -89,7 +89,7 @@ fn a_named_ancestor_limits_the_hidden_instances_to_its_descendants() {
         occurrence("inside", &carriers[0]),
         occurrence("beside", &carriers[0]),
     ];
-    apply_hidden_occurrences(
+    let binding = apply_hidden_occurrences(
         &mut occurrences,
         &parents(&[("inside", "outer")]),
         &carriers,
@@ -100,6 +100,83 @@ fn a_named_ancestor_limits_the_hidden_instances_to_its_descendants() {
     assert_eq!(occurrences[0].visible, None);
     assert_eq!(occurrences[1].visible, Some(false));
     assert_eq!(occurrences[2].visible, None);
+    assert!(binding.losses().is_empty());
+}
+
+#[test]
+fn a_path_in_any_order_hides_the_occurrence_inside_all_the_others() {
+    let carriers = [carrier(30), carrier(40), carrier(50)];
+    for (target, ancestors) in [
+        (50, [30, 40]),
+        (50, [40, 30]),
+        (40, [30, 50]),
+        (40, [50, 30]),
+        (30, [40, 50]),
+        (30, [50, 40]),
+    ] {
+        let mut occurrences = vec![
+            occurrence("outer", &carriers[2]),
+            occurrence("middle", &carriers[1]),
+            occurrence("inside", &carriers[0]),
+            occurrence("beside", &carriers[0]),
+        ];
+        let entry = hidden(target, &ancestors);
+        let binding = apply_hidden_occurrences(
+            &mut occurrences,
+            &parents(&[("inside", "middle"), ("middle", "outer")]),
+            &carriers,
+            &[],
+            std::slice::from_ref(&entry),
+            &std::collections::BTreeMap::new(),
+        );
+        assert_eq!(
+            occurrences
+                .iter()
+                .map(|occurrence| occurrence.visible)
+                .collect::<Vec<_>>(),
+            [None, None, Some(false), None],
+            "{target} {ancestors:?}"
+        );
+        let codes = binding
+            .losses()
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        if target == 30 {
+            assert!(codes.is_empty(), "{ancestors:?}");
+        } else {
+            assert_eq!(
+                codes,
+                [crate::loss::F3dLossCode::OccurrenceVisibilityOrderAssumed.kind()]
+            );
+            assert_eq!(
+                binding.order_assumed,
+                crate::loss::named_records::NamedRecords::from_iter([entry.id.as_str()])
+            );
+        }
+    }
+}
+
+#[test]
+fn occurrences_that_do_not_contain_each_other_hide_nothing() {
+    let carriers = [carrier(30), carrier(40)];
+    let mut occurrences = vec![
+        occurrence("one", &carriers[0]),
+        occurrence("two", &carriers[1]),
+    ];
+    let binding = apply_hidden_occurrences(
+        &mut occurrences,
+        &parents(&[]),
+        &carriers,
+        &[],
+        &[hidden(30, &[40])],
+        &std::collections::BTreeMap::new(),
+    );
+    assert!(occurrences
+        .iter()
+        .all(|occurrence| occurrence.visible.is_none()));
+    assert_eq!(binding.native.count(), 1);
+    assert!(binding.order_assumed.is_empty());
 }
 
 #[test]
@@ -121,6 +198,7 @@ fn an_equal_ancestor_index_in_another_stream_keeps_the_path_native() {
             &[hidden(30, &[40])],
             &std::collections::BTreeMap::new(),
         )
+        .native
         .count(),
         1
     );
@@ -233,6 +311,7 @@ fn an_unbound_root_carrier_retains_its_hidden_path_as_native_data() {
             &restored,
             &std::collections::BTreeMap::new(),
         )
+        .native
         .count(),
         1
     );
@@ -273,11 +352,46 @@ fn a_root_instance_hides_its_existing_neutral_root_occurrence() {
             &[hidden(60, &[])],
             &components,
         )
+        .native
         .count(),
         0
     );
     assert_eq!(occurrences[0].visible, Some(false));
     assert_eq!(occurrences[1].visible, None);
+
+    for (target, ancestor) in [(30, 60), (60, 30)] {
+        occurrences[0].visible = None;
+        occurrences[1].visible = None;
+        let parents = std::collections::BTreeMap::from([(
+            occurrences[1].id.clone(),
+            occurrences[0].id.clone(),
+        )]);
+        let binding = apply_hidden_occurrences(
+            &mut occurrences,
+            &parents,
+            &carriers,
+            &[],
+            &[hidden(target, &[ancestor])],
+            &components,
+        );
+        assert_eq!(occurrences[0].visible, None, "the root contains the child");
+        assert_eq!(occurrences[1].visible, Some(false));
+        assert_eq!(binding.order_assumed.is_empty(), target == 30);
+    }
+
+    occurrences[1].visible = None;
+    let binding = apply_hidden_occurrences(
+        &mut occurrences,
+        &parents(&[]),
+        &carriers,
+        &[],
+        &[hidden(60, &[50])],
+        &components,
+    );
+    assert!(occurrences
+        .iter()
+        .all(|occurrence| occurrence.visible.is_none()));
+    assert_eq!(binding.native.count(), 1, "a root is not inside itself");
 }
 
 #[test]
@@ -287,7 +401,7 @@ fn a_hidden_record_without_an_occurrence_reports_its_id() {
     let bound = hidden(30, &[]);
     let mut unbound = hidden(99, &[]);
     unbound.id = format!("{STREAM}:design-hidden-occurrence#2");
-    let native = apply_hidden_occurrences(
+    let binding = apply_hidden_occurrences(
         &mut occurrences,
         &parents(&[]),
         &carriers,
@@ -297,15 +411,16 @@ fn a_hidden_record_without_an_occurrence_reports_its_id() {
     );
     assert_eq!(occurrences[0].visible, Some(false));
     assert_eq!(
-        native,
+        binding.native,
         crate::loss::named_records::NamedRecords::from_iter([unbound.id.as_str()])
     );
     assert_eq!(
-        super::native_visibility_loss(&native).unwrap().code,
-        crate::loss::F3dLossCode::OccurrenceVisibilityNative.kind()
+        binding
+            .losses()
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [crate::loss::F3dLossCode::OccurrenceVisibilityNative.kind()]
     );
-    assert!(
-        super::native_visibility_loss(&crate::loss::named_records::NamedRecords::default())
-            .is_none()
-    );
+    assert!(super::HiddenBinding::default().losses().is_empty());
 }
