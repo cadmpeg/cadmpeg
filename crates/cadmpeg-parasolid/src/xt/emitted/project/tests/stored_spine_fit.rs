@@ -299,7 +299,7 @@ fn ruled_floor(transpose: bool) -> SurfaceGeometry {
 }
 
 #[test]
-fn a_ball_touches_the_continued_rulings_at_both_ends_of_a_support() {
+fn a_ball_touches_a_wall_past_both_of_its_ends() {
     for transpose in [false, true] {
         let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
         brep.surfaces[0].geometry = ruled_floor(transpose);
@@ -341,7 +341,7 @@ fn a_ball_touches_the_continued_rulings_at_both_ends_of_a_support() {
 }
 
 #[test]
-fn continuing_a_ruled_support_does_not_admit_a_wrong_blend_surface() {
+fn a_longer_wall_does_not_admit_a_wrong_blend_surface() {
     use crate::xt::emitted::project::site::BlendUnsolved;
 
     let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
@@ -366,7 +366,7 @@ fn continuing_a_ruled_support_does_not_admit_a_wrong_blend_surface() {
 }
 
 #[test]
-fn a_ruled_support_without_proven_continuation_keeps_its_construction_and_note() {
+fn a_wall_that_cannot_go_on_keeps_the_construction_and_the_note() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 
     let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
@@ -376,7 +376,10 @@ fn a_ruled_support_without_proven_continuation_keeps_its_construction_and_note()
     let rational = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(floor.u_degree(), floor.u_knots().as_slice().to_vec(), false),
         NurbsSurfaceAxis::new(floor.v_degree(), floor.v_knots().as_slice().to_vec(), false),
-        NurbsSurfaceLanes::new(floor.control_grid(), Some(vec![vec![1.0; 3], vec![2.0; 3]])),
+        NurbsSurfaceLanes::new(
+            floor.control_grid(),
+            Some(vec![vec![1.0; 3], vec![2.0, 3.0, 4.0]]),
+        ),
         false,
     )
     .unwrap();

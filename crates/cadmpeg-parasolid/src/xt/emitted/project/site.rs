@@ -2645,7 +2645,7 @@ where
                     .and_then(|&position| surfaces.get(position));
                 if let Some(SurfaceGeometry::Solved(stored)) = stored.map(|row| &row.geometry) {
                     continued[slot] =
-                        continued_ruled_support(stored, 2.0 * radius).map(SurfaceGeometry::Solved);
+                        continued_wall(stored, 2.0 * radius).map(SurfaceGeometry::Solved);
                 }
             }
             for (support, continued) in supports.iter_mut().zip(&continued) {
@@ -4197,91 +4197,151 @@ fn largest_ball(surfaces: &[cadmpeg_ir::geometry::ProceduralSurface]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Continue a polynomial ruled support along its degree-one axis for ball
-/// contacts beyond the stored patch. The stored surface and its parameters stay.
-fn continued_ruled_support(
+/// The least speed of a border against its fastest point, below which the wall
+/// has no common way to go on there.
+const LEAST_BORDER_SPEED: f64 = 0.1;
+
+/// The B-spline wall `surface` with a straight piece of at least `length` past
+/// each open border, along the tangents that cross the border. The stored part
+/// keeps its shape and its parameters. `None` where no border goes on.
+fn continued_wall(
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     length: f64,
 ) -> Option<cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+
+    let SolvedSurfaceGeometry::Nurbs(stored) = surface else {
+        return None;
+    };
+    let mut wall = stored.clone();
+    let mut goes_on = false;
+    for _ in 0..2 {
+        if let Some(longer) = continued_columns(&wall, length) {
+            wall = longer;
+            goes_on = true;
+        }
+        wall.transpose_parameter_axes();
+    }
+    goes_on.then_some(SolvedSurfaceGeometry::Nurbs(wall))
+}
+
+/// [`continued_wall`] past the two ends of v. The weights across a border must
+/// have one ratio: only then is the tangent plane there a B-spline again.
+fn continued_columns(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    length: f64,
+) -> Option<cadmpeg_ir::geometry::nurbs::NurbsSurface> {
     use cadmpeg_ir::geometry::nurbs::{
         NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
     };
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::math::Point3;
 
-    let SolvedSurfaceGeometry::Nurbs(surface) = surface else {
-        return None;
-    };
-    let NurbsPoleGrid::Polynomial { rows } = surface.pole_grid() else {
-        return None;
-    };
-    if !(length > 0.0 && length.is_finite()) {
+    let degree = usize::try_from(surface.v_degree()).ok()?;
+    let knots = surface.v_knots().as_slice();
+    let count = surface.v_count();
+    if surface.v_periodic() || !(length > 0.0 && length.is_finite()) || count <= degree {
         return None;
     }
-    let along_u = surface.u_degree() == 1 && surface.u_count() == 2 && !surface.u_periodic();
-    let along_v = surface.v_degree() == 1 && surface.v_count() == 2 && !surface.v_periodic();
-    if !along_u && !along_v {
-        return None;
-    }
-    let knots = if along_u {
-        surface.u_knots().as_slice()
-    } else {
-        surface.v_knots().as_slice()
-    };
-    let &[first, first_repeat, last, last_repeat] = knots else {
-        return None;
-    };
-    if first != first_repeat || last != last_repeat || first >= last {
-        return None;
-    }
-    let pairs: Vec<_> = if along_u {
-        rows.first()?.iter().zip(rows.get(1)?).collect()
-    } else {
-        rows.iter()
-            .map(|row| Some((row.first()?, row.get(1)?)))
-            .collect::<Option<_>>()?
-    };
-    let longest = pairs
+    let (first, last) = (*knots.first()?, *knots.last()?);
+    let clamped = knots.len() == count + degree + 1
+        && knots[..=degree].iter().all(|&knot| knot == first)
+        && knots[count..].iter().all(|&knot| knot == last);
+    let points: Vec<Vec<Point3>> = surface
+        .control_grid()
         .iter()
-        .map(|(start, end)| start.get().distance(end.get()))
-        .fold(0.0, f64::max);
-    if !(longest > 0.0 && longest.is_finite()) {
+        .map(|row| row.iter().map(|point| point.get()).collect())
+        .collect();
+    if !clamped || points.iter().all(|row| row[0] == row[count - 1]) {
         return None;
     }
-    let share = length / longest;
-    let continued_pairs: Vec<_> = pairs
-        .into_iter()
-        .map(|(start, end)| {
-            let (start, end) = (start.get(), end.get());
-            let direction = end.vector_from(start);
-            [
-                start.translated(direction, -share),
-                end.translated(direction, share),
-            ]
-        })
-        .collect();
-    let poles = if along_u {
-        vec![
-            continued_pairs.iter().map(|pair| pair[0]).collect(),
-            continued_pairs.iter().map(|pair| pair[1]).collect(),
-        ]
-    } else {
-        continued_pairs.into_iter().map(Vec::from).collect()
+    let weights: Option<Vec<Vec<f64>>> = match surface.pole_grid() {
+        NurbsPoleGrid::Polynomial { .. } => None,
+        NurbsPoleGrid::Rational { rows } => Some(
+            rows.iter()
+                .map(|row| row.iter().map(|pole| pole.weight.get()).collect())
+                .collect(),
+        ),
     };
-    let margin = share * (last - first);
-    let extended = vec![first - margin, first - margin, last + margin, last + margin];
-    let (u_knots, v_knots) = if along_u {
-        (extended, surface.v_knots().as_slice().to_vec())
-    } else {
-        (surface.u_knots().as_slice().to_vec(), extended)
+    let steps = surface.v_degree();
+    // The poles of each row after `end` on the straight piece, nearest first,
+    // and the span of the piece.
+    let piece = |end: usize, inner: usize, span: f64| -> Option<(Vec<Vec<Point3>>, f64)> {
+        let ratios: Vec<f64> = match &weights {
+            None => vec![1.0],
+            Some(weights) => weights.iter().map(|row| row[inner] / row[end]).collect(),
+        };
+        let ratio = *ratios.first()?;
+        if ratios
+            .iter()
+            .any(|other| (other - ratio).abs() > 1.0e-12 * ratio.abs())
+        {
+            return None;
+        }
+        let speeds = points
+            .iter()
+            .map(|row| f64::from(steps) * row[end].distance(row[inner]) * ratio / span);
+        let (slowest, fastest) = speeds.fold((f64::INFINITY, 0.0_f64), |(low, high), speed| {
+            (low.min(speed), high.max(speed))
+        });
+        if !(fastest > 0.0 && fastest.is_finite() && slowest >= LEAST_BORDER_SPEED * fastest) {
+            return None;
+        }
+        let long = length / slowest;
+        let rows = points
+            .iter()
+            .map(|row| {
+                let out = row[end].vector_from(row[inner]);
+                (1..=steps)
+                    .map(|step| row[end].translated(out, ratio * long * f64::from(step) / span))
+                    .collect()
+            })
+            .collect();
+        Some((rows, long))
     };
+    let before = piece(0, 1, knots[degree + 1] - first);
+    let after = piece(count - 1, count - 2, last - knots[count - 1]);
+    if before.is_none() && after.is_none() {
+        return None;
+    }
+    let mut long_knots = knots.to_vec();
+    let mut long_points = points;
+    let mut long_weights = weights;
+    if let Some((rows, long)) = before {
+        for (row, mut piece) in long_points.iter_mut().zip(rows) {
+            piece.reverse();
+            piece.append(row);
+            *row = piece;
+        }
+        for row in long_weights.iter_mut().flatten() {
+            let ends = std::iter::repeat_n(row[0], degree);
+            *row = ends.chain(row.iter().copied()).collect();
+        }
+        long_knots = std::iter::repeat_n(first - long, degree + 1)
+            .chain(knots[1..].iter().copied())
+            .collect();
+    }
+    if let Some((rows, long)) = after {
+        for (row, piece) in long_points.iter_mut().zip(rows) {
+            row.extend(piece);
+        }
+        for row in long_weights.iter_mut().flatten() {
+            let end = *row.last()?;
+            row.extend(std::iter::repeat_n(end, degree));
+        }
+        long_knots.pop();
+        long_knots.extend(std::iter::repeat_n(last + long, degree + 1));
+    }
     NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(surface.u_degree(), u_knots, surface.u_periodic()),
-        NurbsSurfaceAxis::new(surface.v_degree(), v_knots, surface.v_periodic()),
-        NurbsSurfaceLanes::new(poles, None),
+        NurbsSurfaceAxis::new(
+            surface.u_degree(),
+            surface.u_knots().as_slice().to_vec(),
+            surface.u_periodic(),
+        ),
+        NurbsSurfaceAxis::new(steps, long_knots, false),
+        NurbsSurfaceLanes::new(long_points, long_weights),
         surface.normal_reversed(),
     )
     .ok()
-    .map(SolvedSurfaceGeometry::Nurbs)
 }
 
 /// The directrix of a linear sweep that a ball of `radius` rolls on. An open
@@ -5220,7 +5280,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
-    fn ruled_continuation_preserves_a_nonplanar_surface_and_its_parameters() {
+    fn a_ruled_wall_goes_on_with_its_shape_and_its_parameters() {
         use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
         use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
         use cadmpeg_ir::math::Point3;
@@ -5254,8 +5314,7 @@ mod tests {
                 surface.transpose_parameter_axes();
             }
             let extended =
-                continued_ruled_support(&SolvedSurfaceGeometry::Nurbs(surface.clone()), 2.0)
-                    .unwrap();
+                continued_wall(&SolvedSurfaceGeometry::Nurbs(surface.clone()), 2.0).unwrap();
             let SolvedSurfaceGeometry::Nurbs(extended) = extended else {
                 panic!("a ruled NURBS support");
             };
@@ -5280,7 +5339,74 @@ mod tests {
     }
 
     #[test]
-    fn the_rolling_fit_uses_contacts_on_continued_rulings() {
+    fn a_round_wall_goes_on_straight_along_its_end_tangents() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+        use cadmpeg_ir::math::Point3;
+
+        // A quarter of a tube of radius 2 about x, from (y, z) = (2, 0) to (0, 2).
+        let wall = |weights: [[f64; 3]; 2]| {
+            let row = |x: f64| {
+                vec![
+                    Point3::new(x, 2.0, 0.0),
+                    Point3::new(x, 2.0, 2.0),
+                    Point3::new(x, 0.0, 2.0),
+                ]
+            };
+            SolvedSurfaceGeometry::Nurbs(
+                NurbsSurface::from_lanes(
+                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                    NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+                    NurbsSurfaceLanes::new(
+                        vec![row(0.0), row(5.0)],
+                        Some(weights.map(Vec::from).to_vec()),
+                    ),
+                    false,
+                )
+                .unwrap(),
+            )
+        };
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let arc = [1.0, half, 1.0];
+        let stored = wall([arc; 2]);
+        let SolvedSurfaceGeometry::Nurbs(long) = continued_wall(&stored, 0.5).unwrap() else {
+            panic!("a NURBS wall");
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let at = |u: f64, v: f64| {
+            finite(decode::nurbs_surface_point(&ctx, &long, u, v))
+                .unwrap()
+                .unwrap()
+                .get()
+        };
+        // The end speed of the arc is 2 * sqrt(1/2) * 2 per unit of v.
+        let speed = 4.0 * half;
+        let reach = 0.5 / speed;
+        for u in [0.0, 0.4, 1.0] {
+            let x = 5.0 * u;
+            for share in [0.25, 0.5, 1.0] {
+                let past = share * reach;
+                assert!(at(u, -past).distance(Point3::new(x, 2.0, -0.5 * share)) < 1.0e-12);
+                assert!(at(u, 1.0 + past).distance(Point3::new(x, -0.5 * share, 2.0)) < 1.0e-12);
+            }
+            for v in [0.0, 0.3, 1.0] {
+                let point = at(u, v);
+                assert!((point.y.hypot(point.z) - 2.0).abs() < 1.0e-12);
+            }
+        }
+        for v in [0.0, 0.5, 1.0] {
+            let (inside, outside) = (at(0.0, v), at(-0.1, v));
+            assert!(outside.distance(Point3::new(-0.5, inside.y, inside.z)) < 1.0e-12);
+        }
+
+        // Weights without one ratio across a border leave no B-spline tangent.
+        assert!(continued_wall(&wall([[1.0, 1.0, 1.0], [2.0, 3.0, 4.0]]), 0.5).is_none());
+    }
+
+    #[test]
+    fn the_rolling_fit_touches_a_wall_past_its_end() {
         use crate::xt::emitted::blend_fit::{fit, FitFailure, Side, SolvedSpines};
         use crate::xt::emitted::blend_surface::{vertex_miss, BlendCache};
         use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
@@ -5305,7 +5431,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let extended = SurfaceGeometry::Solved(continued_ruled_support(&floor, 2.0).unwrap());
+        let extended = SurfaceGeometry::Solved(continued_wall(&floor, 2.0).unwrap());
         let floor = SurfaceGeometry::Solved(floor);
         let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
