@@ -24,7 +24,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::check::Finding;
 
 use super::super::names::sketch_layout_coordinates;
-use super::super::sketch_shape::{stated_shape, Shape, Shaped};
+use super::super::sketch_shape::{stated_shape, EntityShape, Shape, Shaped};
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 
 /// The ids and curves of one sketch space.
@@ -154,7 +154,9 @@ impl<'a, S: Space> Entities<'a, S> {
     }
 
     fn point(&self, id: &str) -> bool {
-        self.shape(id).is_none_or(|shape| shape == Shape::Point)
+        self.by_id
+            .get(id)
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_point())
     }
 
     fn curve(&self, id: &str) -> bool {
@@ -208,7 +210,14 @@ pub(super) fn picks_point(index: &DesignRecords<'_>, target: &PickTarget) -> boo
 }
 
 pub(super) fn picks_no_point(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
-    picked_shape(index, target).is_some_and(|shape| shape != Shape::Point)
+    let shape = match target {
+        PickTarget::SketchEntity(id) => Planar::entity_by_id(index, id.as_str())
+            .map(|entity| EntityShape::of(&entity.definition)),
+        PickTarget::SpatialSketchEntity(id) => Spatial::entity_by_id(index, id.as_str())
+            .map(|entity| EntityShape::of(&entity.definition)),
+        _ => None,
+    };
+    shape.is_some_and(|shape| !shape.may_be_point())
 }
 
 pub(super) fn picks_no_circle(index: &DesignRecords<'_>, target: &PickTarget) -> bool {
@@ -735,10 +744,6 @@ fn check_role<S: Space>(
         return;
     }
     let holder_shape = stated_shape(&holder.definition);
-    let derived_unsolved = matches!(
-        &holder.definition,
-        EntityDefinition::Defined { form, solved: None } if matches!(**form, EntityForm::Derived(_))
-    );
     let point_role = matches!(
         role,
         DefiningRole::Start
@@ -751,7 +756,7 @@ fn check_role<S: Space>(
             | DefiningRole::Insertion
     );
     let mut refuse = |message: Ruled<'_>| error(findings, id, message);
-    if point_role && !derived_unsolved && holder_shape.is_some_and(|shape| shape != Shape::Point) {
+    if point_role && !EntityShape::of(&holder.definition).may_be_point() {
         refuse(cadmpeg_ir::rule!(
             "design.entity-holds-point-role-no-point",
             "the entity holds the point role {role:?} but is no point"
@@ -1123,9 +1128,11 @@ fn check_relation<S: Space>(
                 None => ops.shape(a).is_none_or(line),
                 Some(b) => {
                     ops.operand(b, findings);
-                    [a, b]
-                        .iter()
-                        .all(|operand| ops.shape(operand).is_none_or(|shape| shape == Shape::Point))
+                    [a, b].iter().all(|operand| match operand {
+                        Operand::Entity(entity) => ops.point(entity),
+                        Operand::Frame(PrincipalEntity::Origin) | Operand::Model(_) => true,
+                        Operand::Frame(_) => false,
+                    })
                 }
             };
             if !fits {
