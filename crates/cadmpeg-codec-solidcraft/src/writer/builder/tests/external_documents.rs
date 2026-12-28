@@ -358,8 +358,8 @@ fn assert_whole_import(ir: &CadIr, built: &BuiltDocument) {
 }
 
 /// A feature behind a cut can make the body that the writer does not count, but
-/// no state shows it. The import of all bodies stays, also behind a second cut
-/// and beside a body pattern.
+/// no state shows it. The import of all bodies stays, also where a later state
+/// allows a second cut and beside a body pattern.
 #[test]
 fn a_cut_of_a_part_without_a_counted_body_keeps_the_whole_import_beside_an_external_document() {
     let mut last = unsupported_and_a_square();
@@ -379,6 +379,52 @@ fn a_cut_of_a_part_without_a_counted_body_keeps_the_whole_import_beside_an_exter
         let ir = state_current(ir);
         assert_whole_import(&ir, &build(&with_source(&ir)).unwrap());
     }
+}
+
+/// A rolled-back feature makes no body, and a join can leave fewer bodies than
+/// the writer counts. Neither count hides a body that no feature makes.
+#[test]
+fn a_count_above_the_bodies_of_a_cut_hides_no_body_beside_an_external_document() {
+    let import = || {
+        let mut ir = design::cube();
+        let first = ir.geometry.clone();
+        super::assembly_unlock::add_native(&mut ir, "Unsupported", None);
+        (ir, first)
+    };
+    let (mut ir, first) = import();
+    remember_records(&mut ir, "Unsupported", first);
+    append_body(&mut ir, second_box());
+    let mut ir = with_later(ir, Some(Boolean::NewBody));
+    roll_back_before(&mut ir, "Later");
+    let rolled = state_after(ir, design::feature_id("Small"), EvaluationStatus::Current);
+    let Err(CodecError::NotImplemented(reason)) = build(&with_source(&rolled)) else {
+        panic!("a rolled-back feature makes no body");
+    };
+    assert_eq!(reason, "assembly STEP import cannot preserve rollback");
+
+    let join = Boolean::Apply {
+        op: BooleanOp::Join,
+        targets: Some(Targets::All),
+    };
+    let (mut ir, mut before) = import();
+    let mut other = box_with_ids("other", 5.0);
+    before.bodies.append(&mut other.bodies);
+    before.regions.append(&mut other.regions);
+    before.shells.append(&mut other.shells);
+    before.faces.append(&mut other.faces);
+    before.loops.append(&mut other.loops);
+    before.coedges.append(&mut other.coedges);
+    before.edges.append(&mut other.edges);
+    before.vertices.append(&mut other.vertices);
+    before.points.append(&mut other.points);
+    before.curves.append(&mut other.curves);
+    before.surfaces.append(&mut other.surfaces);
+    remember_records(&mut ir, "Unsupported", before);
+    append_body(&mut ir, second_box());
+    let joined = state_current(with_later(ir, Some(join)));
+    let plain = build(&joined).unwrap();
+    assert_eq!(plain.document["features"].as_array().unwrap().len(), 3);
+    assert_whole_import(&joined, &build(&with_source(&joined)).unwrap());
 }
 
 /// An import of all bodies cannot state a rollback. A cut that leaves a body

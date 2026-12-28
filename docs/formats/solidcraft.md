@@ -404,7 +404,9 @@ certain and cause no report where no other feature changes a body and no
 `new_body` comes before the import; suppressed features do not count there. The
 writer counts no copy that a pattern or a move makes, and gives no such report
 where it writes one before the rollback position, unless it also reports
-`solidcraft/writer.feature-bodies-assumed`.
+`solidcraft/writer.feature-bodies-assumed`. It reports that code for a part
+beside an external document that no occurrence places, where the part has more
+bodies than the writer counts and a feature can make the others.
 
 ### 3.9 Presentation and application data
 

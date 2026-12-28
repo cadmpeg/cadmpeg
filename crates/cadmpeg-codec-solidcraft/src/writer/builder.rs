@@ -27,7 +27,9 @@ use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
-use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, TimelineMarker};
+use cadmpeg_ir::design::feature::{
+    BesideOperation, BooleanField, Feature, FeatureOperation, TimelineMarker,
+};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::Retention;
@@ -670,7 +672,10 @@ fn omit_marker(
             TimelineMarker::Grounding if !assembly.has_grounded_occurrence => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
                 "The writer omits feature {id} ({kind}). Every grounded occurrence is left out.{options}"
             )),
-            TimelineMarker::ComponentCreation | TimelineMarker::Grounding => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
+            TimelineMarker::Grounding => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
+                "The writer omits feature {id} ({kind}). The assembly records state each occurrence that the design grounds.{options}"
+            )),
+            TimelineMarker::ComponentCreation => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
                 "The assembly records replace feature {id} ({kind}).{options}"
             )),
             TimelineMarker::Weldment => SolidcraftLossCode::WriterProductMarkerOmitted.note(format!(
@@ -730,13 +735,22 @@ struct BodyCount {
     /// Whether the feature is of a kind that the writer lets make more bodies
     /// than it counts.
     several: bool,
+    /// Whether the feature can leave fewer bodies than the writer counts, as a
+    /// join of two bodies can.
+    can_lose: bool,
     /// Whether a later record states a feature that can make or change a body.
     followed: bool,
 }
 
 impl BodyCount {
     fn after(feature: &Feature, bodies: usize) -> Self {
+        let operation = &feature.definition.operation;
+        let keeps_bodies = matches!(
+            operation,
+            FeatureOperation::Fillet(_) | FeatureOperation::Chamfer(_)
+        ) || operation.boolean() == BooleanField::Stated(&Boolean::NewBody);
         Self {
+            can_lose: bodies > 1 && !keeps_bodies,
             feature: feature.id.clone(),
             bodies,
             several: matches!(
@@ -1488,35 +1502,21 @@ fn assembly_body_groups<'a>(
     Ok(groups)
 }
 
-/// The number of bodies in the stated state after a feature.
-type StatedBodies<'a> = dyn Fn(&LoweredDesign, &FeatureId) -> Option<usize> + 'a;
-
-fn stated_bodies(
-    ir: &CadIr,
-    lowered: &LoweredDesign,
-    feature: &FeatureId,
-    limits: &cadmpeg_core::decode::ResourceLimits,
-) -> Option<usize> {
-    let configuration = lowered.configuration.as_ref();
-    let after = Position::After(Member::Feature(feature.clone()));
-    let state = ir.usable_state_at(lowered.scope.as_ref()?, configuration, &[after], limits);
-    let (_, state) = state.ok().flatten()?;
-    Some(state.records().bodies.len())
-}
-
 /// Whether the features of `counts` can make more bodies than the writer
 /// counts. The design is one part, the stated state after each earlier feature
 /// holds the bodies that the writer counts and those that such a feature adds,
-/// and the current state after the last feature holds each body. The last
-/// feature can make bodies that no state states only where `last_adds`.
+/// and the current state after the last feature holds each body.
+///
+/// Behind a cut (`is_cut`) the features must make each body: the last one makes
+/// no body that the writer does not count, and one that can leave fewer bodies
+/// than the writer counts needs a stated state.
 fn features_make_several_bodies(
     ir: &CadIr,
     assembly: &AssemblyPlan,
     lowered: &LoweredDesign,
     counts: &[BodyCount],
     limits: &cadmpeg_core::decode::ResourceLimits,
-    stated_bodies: &StatedBodies<'_>,
-    last_adds: bool,
+    is_cut: bool,
 ) -> bool {
     let (Some(definition), Some((last, earlier))) = (&lowered.scope, counts.split_last()) else {
         return false;
@@ -1551,8 +1551,7 @@ fn features_make_several_bodies(
             && earlier.iter().all(|count| index(&count.feature).is_some())
     });
     let bodies = &ir.geometry.bodies;
-    if last.followed
-        || !in_one_container
+    if !in_one_container
         || !assembly.is_part(ir)
         || !bodies.iter().all(|body| current.bodies.contains(&body.id))
     {
@@ -1560,8 +1559,13 @@ fn features_make_several_bodies(
     }
     // The bodies after each earlier feature that the writer does not count.
     let uncounted = earlier.iter().try_fold(0, |before, count| {
-        let stated = stated_bodies(lowered, &count.feature)?;
-        let more = stated.checked_sub(count.bodies)?;
+        let after = Position::After(Member::Feature(count.feature.clone()));
+        let state = ir.usable_state_at(definition, configuration, &[after], limits);
+        let Some((_, state)) = state.ok().flatten() else {
+            let is_known = is_cut && !count.can_lose && (before == 0 || !count.followed);
+            return is_known.then_some(before);
+        };
+        let more = state.records().bodies.len().checked_sub(count.bodies)?;
         (more == 0 && before == 0
             || !count.followed && (more == before || (more > before && count.several)))
             .then_some(more)
@@ -1570,12 +1574,16 @@ fn features_make_several_bodies(
         return false;
     };
     let known = last.bodies + uncounted;
-    if known != bodies.len() && !(last_adds && last.several && known < bodies.len()) {
+    let is_counted = known == bodies.len();
+    let is_assumed = !is_cut && last.several && known < bodies.len();
+    if !is_counted && !is_assumed || last.followed && (!is_cut || uncounted > 0) {
         return false;
     }
     let after = Position::After(Member::Feature(last.feature.clone()));
     let stated = super::lower::identity_state(ir, definition, configuration, &after, limits);
-    stated.is_none_or(|state| state.records().bodies.len() == bodies.len())
+    stated.map_or(!is_cut || !last.can_lose, |state| {
+        state.records().bodies.len() == bodies.len()
+    })
 }
 
 fn written_body_groups<'a>(
@@ -2404,11 +2412,8 @@ fn build_document(
                         &body_components,
                         || {
                             let limits = &ctx.policy().limits;
-                            let stated = |lowered: &LoweredDesign, feature: &FeatureId| {
-                                stated_bodies(ir, lowered, feature, limits)
-                            };
                             features_make_several_bodies(
-                                ir, &assembly, &lowered, counts, limits, &stated, true,
+                                ir, &assembly, &lowered, counts, limits, false,
                             )
                         },
                     )?;
@@ -2783,8 +2788,8 @@ fn live_timeline(
     })
 }
 
-/// Whether the features behind a cut and its import make each body, and the
-/// loss of a count that is assumed.
+/// The loss of an assumed count of bodies behind a cut and its import, or the
+/// refusal of a cut that does not make each body.
 type HoldsBodies<'a> = dyn Fn(
         &LoweredDesign,
         &SerializedFeatures,
@@ -2794,6 +2799,7 @@ type HoldsBodies<'a> = dyn Fn(
 
 /// The [`prefix_cut`] of a design that is one part beside external documents,
 /// where the writer counts each body of the part or a stated state holds it.
+/// Only the first cut with a record for each feature behind it can hold them.
 fn part_cut(
     ir: &CadIr,
     lowered: &LoweredDesign,
@@ -2806,13 +2812,6 @@ fn part_cut(
         return Ok(None);
     };
     let limits = &write.ctx.policy().limits;
-    let known = std::cell::RefCell::new(BTreeMap::new());
-    let stated = |lowered: &LoweredDesign, feature: &FeatureId| {
-        let mut known = known.borrow_mut();
-        *known
-            .entry(feature.clone())
-            .or_insert_with(|| stated_bodies(ir, lowered, feature, limits))
-    };
     write.failed_at.set(at);
     let cut = prefix_cut(
         ir,
@@ -2822,10 +2821,18 @@ fn part_cut(
         body_components,
         CodecError::NotImplemented(reason.clone()),
         &|trial, done, components| {
-            require_owned_bodies(ir, assembly, &trial.lineage, components, || {
-                let counts = &done.body_counts;
-                features_make_several_bodies(ir, assembly, trial, counts, limits, &stated, false)
-            })
+            let counts = &done.body_counts;
+            let holds_each = if counts.is_empty() {
+                let lineage = &trial.lineage;
+                let total = lineage.live_total.unwrap_or_else(|| lineage.body_total());
+                !total.has_copies && total.count == ir.geometry.bodies.len()
+            } else {
+                features_make_several_bodies(ir, assembly, trial, counts, limits, true)
+            };
+            if !holds_each {
+                return Err(refuse("a cut leaves out a body"));
+            }
+            require_owned_bodies(ir, assembly, &trial.lineage, components, || true)
         },
     );
     match cut {
@@ -2890,11 +2897,7 @@ fn prefix_cut(
                     continue;
                 }
             };
-            let assumed = match holds_bodies(&trial, &downstream, body_components) {
-                Ok(assumed) => assumed,
-                Err(CodecError::NotImplemented(_)) => continue,
-                Err(error) => return Err(error),
-            };
+            let assumed = holds_bodies(&trial, &downstream, body_components)?;
             let imported = super::import::boundary_ir(ir, topology, scope);
             let Ok((import, blob)) = super::import::record(
                 &imported,
