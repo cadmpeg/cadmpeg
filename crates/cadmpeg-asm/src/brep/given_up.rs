@@ -343,7 +343,7 @@ pub(super) fn face_children<'g>(
             super::topology::FaceLink::Loop(loop_index, lp) => {
                 Ok(children.first_reach(loop_index, lp))
             }
-            super::topology::FaceLink::MismatchedCoedge(..) => Ok(false),
+            super::topology::FaceLink::MismatchedCoedge(_) => Ok(false),
             super::topology::FaceLink::Coedge(coedge_index, coedge) => {
                 if !children.first_reach(coedge_index, coedge) {
                     return Ok(false);
