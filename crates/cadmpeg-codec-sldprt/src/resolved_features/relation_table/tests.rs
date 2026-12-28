@@ -467,7 +467,7 @@ fn the_class_of_a_handle_tag_gives_the_array_ahead_of_the_votes() {
     let operand = |tag| RowOperand { tag, slot: 0 };
     let tag = HandleTag::Class(LINE_TAG);
     let votes = HashMap::from([(tag.clone(), ArrayKind::Arc)]);
-    let class = |name: &str| HashMap::from([(LINE_TAG & !REFERENCE_BIT, name.to_owned())]);
+    let class = |name: &str| HashMap::from([(LINE_TAG & !CLASS_TAG_BIT, name.to_owned())]);
     let kind = |classes: Option<&HashMap<u16, String>>| {
         operand_kind(&operand(tag.clone()), &votes, classes)
     };
