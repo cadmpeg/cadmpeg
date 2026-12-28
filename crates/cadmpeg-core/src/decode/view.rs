@@ -380,6 +380,33 @@ impl<'a> View<'a> {
     pub fn req_u8(&mut self) -> Result<u8, ParseError> {
         self.required(1, View::u8)
     }
+
+    /// Reads an unsigned LEB128 integer of at most 64 bits (seven bits per
+    /// byte, least-significant group first, bit 7 continuing). Refuses an
+    /// eleventh byte or a tenth byte above `1`.
+    pub fn req_uleb128(&mut self) -> Result<u64, ParseError> {
+        let location = self.location();
+        let mut value = 0_u64;
+        for shift in [0_u32, 7, 14, 21, 28, 35, 42, 49, 56, 63] {
+            let byte = self.req_u8()?;
+            if shift == 63 && byte > 1 {
+                return Err(ParseError {
+                    location,
+                    kind: ParseErrorKind::InvalidValue,
+                    operation: "uleb128",
+                });
+            }
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err(ParseError {
+            location,
+            kind: ParseErrorKind::InvalidValue,
+            operation: "uleb128",
+        })
+    }
 }
 
 const fn decode_i16_le(bytes: [u8; 2]) -> i16 {
@@ -695,5 +722,33 @@ mod tests {
         assert_eq!(view.u16_be(), Some(0x0304));
         assert_eq!(view.i16_be(), Some(-5));
         assert_eq!(view.f32_le(), Some(1.5));
+    }
+
+    #[test]
+    fn req_uleb128_reads_values_and_refuses_overflow() {
+        let read = |bytes: &[u8]| View::over_space(bytes, SpaceId::ROOT).req_uleb128();
+        assert_eq!(read(&[0x00]).unwrap(), 0);
+        assert_eq!(read(&[0x7f]).unwrap(), 127);
+        assert_eq!(read(&[0x80, 0x01]).unwrap(), 128);
+        assert_eq!(
+            read(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]).unwrap(),
+            u64::MAX
+        );
+        assert_eq!(
+            read(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02])
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidValue
+        );
+        assert_eq!(
+            read(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00])
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidValue
+        );
+        assert!(matches!(
+            read(&[0x80]).unwrap_err().kind,
+            ParseErrorKind::UnexpectedEof { needed: 1 }
+        ));
     }
 }
