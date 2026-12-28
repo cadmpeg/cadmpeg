@@ -4,15 +4,15 @@
 use super::super::fillet_set::{fillet_set_list, FilletSetNotes};
 use crate::design::decode::meta::StreamTypes;
 use crate::design::test_support::{indexed_record_offsets_for_test, parameter_owner_wire};
-use crate::test_support::extrusion::parameter;
 use crate::test_support::indexed_header;
 use cadmpeg_f3d_native::records::feature::fillet_set::{
     DesignFilletSetLaw, DesignFilletSetList, DesignFilletSetListForm,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::identity::{RecordedValue, ReferenceRun};
 use cadmpeg_f3d_native::records::parameters::{
-    DesignParameter, DesignParameterOwner, DesignParameterOwnerWire,
+    DesignParameter, DesignParameterDraft, DesignParameterOwner, DesignParameterOwnerWire,
+    DesignParameterSource,
 };
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -162,14 +162,32 @@ fn scope(flag_run: &[u8]) -> (Vec<u8>, DesignParameterScope) {
 
 fn parameters() -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
     let kinds = RADII
-        .map(|record| (record, "Radius", "mm"))
+        .map(|record| (record, "Radius", Some("mm")))
         .into_iter()
-        .chain(WEIGHTS.map(|record| (record, "TangencyWeight", "")));
+        .chain(WEIGHTS.map(|record| (record, "TangencyWeight", None)));
     (0..)
         .zip(kinds)
         .map(|(local_ordinal, (record, kind, unit))| {
-            let mut stated = parameter(record + 1, kind, unit, 1.0);
-            stated.id = format!("{STREAM}:parameter#{record}");
+            let stated = DesignParameter::try_from(DesignParameterDraft {
+                id: format!("{STREAM}:parameter#{record}"),
+                byte_offset: 0,
+                class_tag: "293".to_owned().try_into().unwrap(),
+                record_index: record + 1,
+                source_ordinal: local_ordinal,
+                source: DesignParameterSource::new(kind.into(), Some(record), None).unwrap(),
+                expression: "1".into(),
+                expression_offset: 40,
+                source_kind_offset: 60,
+                unit: unit.map(|unit: &str| RecordedValue {
+                    value: unit.into(),
+                    offset: 70,
+                }),
+                name: format!("d{local_ordinal}"),
+                name_offset: 80,
+                evaluated_value: 1.0,
+                evaluated_value_offset: 90,
+            })
+            .unwrap();
             let owner = DesignParameterOwner::try_from(DesignParameterOwnerWire {
                 local_ordinal,
                 ..parameter_owner_wire(STREAM, SCOPE, record)
@@ -183,7 +201,7 @@ fn parameters() -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
 fn read(
     version: impl Into<Option<u32>>,
     flag_run: &[u8],
-    sets: [Vec<u8>; 2],
+    sets: &[Vec<u8>; 2],
 ) -> Option<(DesignFilletSetList, FilletSetNotes)> {
     let version = version.into();
     let (mut bytes, scope) = scope(flag_run);
@@ -207,7 +225,7 @@ const RUN: [u8; 11] = [1, 1, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a];
 fn the_type_version_of_a_set_selects_its_layout() {
     for version in &VERSIONS {
         let number = version.number;
-        let (list, notes) = read(number, &RUN, [version.set(0, 0), version.set(1, 1)])
+        let (list, notes) = read(number, &RUN, &[version.set(0, 0), version.set(1, 1)])
             .unwrap_or_else(|| panic!("version {number}"));
         assert_eq!(notes.earlier_form_assumed, version.assumed, "{number}");
         assert_eq!(list.form, DesignFilletSetListForm::Compact);
@@ -240,7 +258,7 @@ fn a_set_is_not_read_in_the_layout_of_another_version() {
         for read_as in &VERSIONS {
             let sets = [stored.set(0, 0), stored.set(1, 0)];
             assert_eq!(
-                read(read_as.number, &RUN, sets).is_some(),
+                read(read_as.number, &RUN, &sets).is_some(),
                 stored.number == read_as.number,
                 "stored {}, read as {}",
                 stored.number,
@@ -264,7 +282,7 @@ fn a_reference_with_an_inline_type_moves_the_fields_after_it() {
             frame
         });
         let (list, _) =
-            read(version.number, &RUN, sets).unwrap_or_else(|| panic!("{}", version.number));
+            read(version.number, &RUN, &sets).unwrap_or_else(|| panic!("{}", version.number));
         for (place, set) in list.sets.iter().enumerate() {
             assert_eq!(set.group_record_index, GROUPS[place]);
             assert_eq!(
@@ -284,7 +302,7 @@ fn both_bytes_of_a_compact_flag_run_are_read_and_reported() {
         run[0] = corner;
         run[1] = flag;
         let (list, notes) =
-            read(9, &run, [version.set(0, 0), version.set(1, 0)]).expect("a list of two sets");
+            read(9, &run, &[version.set(0, 0), version.set(1, 0)]).expect("a list of two sets");
         assert_eq!(list.form, DesignFilletSetListForm::Compact);
         assert_eq!(list.rolling_ball_corner, corner == 1);
         assert_eq!(notes.earlier_form_assumed, corner == 0);
@@ -293,7 +311,7 @@ fn both_bytes_of_a_compact_flag_run_are_read_and_reported() {
     }
     let mut run = RUN;
     run[0] = 2;
-    assert!(read(9, &run, [version.set(0, 0), version.set(1, 0)]).is_none());
+    assert!(read(9, &run, &[version.set(0, 0), version.set(1, 0)]).is_none());
 }
 
 #[test]
@@ -301,7 +319,7 @@ fn a_set_without_a_known_version_takes_the_one_layout_that_fits() {
     for stored in &VERSIONS {
         for version in [None, Some(5), Some(8)] {
             let sets = [stored.set(0, 0), stored.set(1, 0)];
-            let (list, notes) = read(version, &RUN, sets)
+            let (list, notes) = read(version, &RUN, &sets)
                 .unwrap_or_else(|| panic!("stored {}, version {version:?}", stored.number));
             assert!(notes.earlier_form_assumed);
             for (place, set) in list.sets.iter().enumerate() {
@@ -320,7 +338,7 @@ fn unweighted_sets_that_store_only_zero_ordinals_keep_the_list_order() {
             put(&mut frame, version.ordinal, &[0; 4]);
             frame
         });
-        let list = read(version.number, &RUN, sets);
+        let list = read(version.number, &RUN, &sets);
         assert_eq!(
             list.is_some(),
             version.weight.is_none(),
@@ -361,7 +379,7 @@ fn current_set(place: usize) -> Vec<u8> {
 fn the_current_forms_are_read_under_an_earlier_version() {
     let current_run = [1, 0, 1, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a];
     for version in [3, 4, 6, 7, 9, 10] {
-        let (list, notes) = read(version, &current_run, [current_set(0), current_set(1)])
+        let (list, notes) = read(version, &current_run, &[current_set(0), current_set(1)])
             .unwrap_or_else(|| panic!("version {version}"));
         assert_eq!(list.form, DesignFilletSetListForm::Current);
         assert!(!notes.earlier_form_assumed && !notes.run_flag_clear);
