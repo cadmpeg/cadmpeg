@@ -379,21 +379,35 @@ pub(super) fn fast_load_component_object_groups(
     occurrences: &[FastLoadComponentOccurrence],
     object_uuid_values: &[ObjectUuidValue],
 ) -> Result<Vec<FastLoadComponentObjectGroup>, cadmpeg_core::CodecError> {
+    let mut uses_by_component: std::collections::HashMap<&str, Vec<&str>> =
+        std::collections::HashMap::new();
+    for occurrence in occurrences {
+        uses_by_component
+            .entry(occurrence.component_uuid.as_str())
+            .or_default()
+            .push(occurrence.id.as_str());
+    }
+    let mut values_by_uuid: std::collections::HashMap<&str, Vec<&str>> =
+        std::collections::HashMap::new();
+    for value in object_uuid_values {
+        values_by_uuid
+            .entry(value.uuid.as_str())
+            .or_default()
+            .push(value.id.as_str());
+    }
     let mut groups = Vec::new();
     for uuid in uuids {
-        let uses = occurrences
-            .iter()
-            .filter(|occurrence| occurrence.component_uuid == uuid.id)
-            .map(|occurrence| occurrence.id.clone())
-            .collect::<Vec<_>>();
         let Some(canonical) = uuid.uuid.canonical_uuid() else {
             continue;
         };
-        let values = object_uuid_values
-            .iter()
-            .filter(|value| value.uuid == *canonical)
-            .map(|value| value.id.clone())
-            .collect::<Vec<_>>();
+        let uses = uses_by_component
+            .get(uuid.id.as_str())
+            .map(|ids| ids.iter().copied().map(str::to_owned).collect())
+            .unwrap_or_default();
+        let values = values_by_uuid
+            .get(canonical.as_str())
+            .map(|ids| ids.iter().copied().map(str::to_owned).collect())
+            .unwrap_or_default();
         let Ok(members) = UuidGroupMembers::from_admitted_lists(uses, values) else {
             continue;
         };
