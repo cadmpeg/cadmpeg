@@ -67,7 +67,7 @@ fn an_edited_pcurve_moves_into_the_chart_of_its_retained_plane() {
     let points = retained
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
         .collect::<Vec<_>>();
     assert_eq!(points, [Point2::new(2.0, -4.0), Point2::new(-6.0, -1.0)]);
     for (unit_point, retained_point) in unit.control_points().into_iter().zip(&points) {

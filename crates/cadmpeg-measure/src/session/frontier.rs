@@ -191,7 +191,7 @@ pub(super) fn run_frontier<T: Send>(
                         state.peak_active = state.peak_active.max(state.active);
                         break work;
                     }
-                    if state.active == 0 {
+                    if state.active == 0 || state.next == total {
                         cvar.notify_all();
                         return;
                     }

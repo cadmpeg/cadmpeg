@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::axis_line::{self, Edges, ReadAxis};
 use super::operand::{Links, ReadLinePick, ReadSelection};

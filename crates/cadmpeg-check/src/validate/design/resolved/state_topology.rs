@@ -21,8 +21,8 @@ use cadmpeg_core::CodecError;
 
 use crate::validate::nested_finding;
 use crate::validate::topology::nested;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::document::native_view::NativeView;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::queries::states::state::{Applied, RegionRecords, State};
 use cadmpeg_ir::report::check::{Check, Finding};
 

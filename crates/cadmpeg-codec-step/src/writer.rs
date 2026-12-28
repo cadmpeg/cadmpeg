@@ -408,7 +408,7 @@ impl Emitter {
 
     pub(crate) fn reserve_for_document(
         &mut self,
-        geom: &cadmpeg_ir::document::Topology,
+        geom: &cadmpeg_ir::brep::Topology,
         deferred_parallel: bool,
     ) {
         let est_lines = geom

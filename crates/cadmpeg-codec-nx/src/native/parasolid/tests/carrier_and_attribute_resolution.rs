@@ -386,7 +386,8 @@ fn decode_resolves_trimmed_edge_to_its_basis_curve_and_range() {
     let edge = result.ir().geometry.edges.first().expect("edge");
     assert_eq!(edge.curve(), Some(&result.ir().geometry.curves[0].id));
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.25, 0.75])
     );
     let records = nx_arena::<super::super::ParasolidTrimmedCurveRecord>(

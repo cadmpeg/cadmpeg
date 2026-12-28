@@ -3,8 +3,8 @@
 //! terms they were formed from, which is what states the degree of the problem
 //! and the sign of its discriminant.
 
-use cadmpeg_ir::math::{multiply_divide, power_of_two_bound, scale_power_of_two};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{multiply_divide, power_of_two_bound, scale_power_of_two};
 use std::ops::{Deref, DerefMut};
 
 /// The relative band inside which a sum of products states zero.

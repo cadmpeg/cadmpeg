@@ -3,8 +3,8 @@ use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::ProceduralSurface;
 use crate::ids::{CurveId, ProceduralSurfaceId};
 use crate::math::{Point3, Vector3};
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
 use cadmpeg_core::serde_erase::json;
 
 fn id() -> ProceduralSurfaceId {

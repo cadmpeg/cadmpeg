@@ -2,7 +2,7 @@ use super::{departure, refine, refine_on_model, Traced, MAX_MODEL_CHART_WORK};
 use crate::chart::Chart;
 use crate::polyline::MAX_POINTS;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
-use cadmpeg_ir::document::procedural::ProceduralIndex;
+use cadmpeg_ir::brep::procedural::ProceduralIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
@@ -369,7 +369,7 @@ fn points_of(traced: &Traced) -> Vec<Point3> {
         .curve
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect()
 }
 

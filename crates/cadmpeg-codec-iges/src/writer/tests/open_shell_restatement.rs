@@ -12,11 +12,10 @@ use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, Su
 use cadmpeg_ir::ids::{LoopId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{
-    BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, ParameterInterval, PcurveUse,
-};
+use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::appearance::shown_color;
 use cadmpeg_test_support::losses::charged_kind;
@@ -178,7 +177,7 @@ fn a_body_colour_is_charged_unless_an_uncharged_binding_carries_it() {
     );
 
     ir.model.appearance_bindings[0].precedence =
-        Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer);
+        Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer);
     let (losses, _) = written(&ir, IgesVersion::V5_0);
     let charges = charged_kind(&losses, &IgesLossCode::WriterBodyColorNotRepresented.kind());
     assert_eq!(charges.len(), 1, "{losses:#?}");
@@ -690,7 +689,7 @@ fn seam_pcurves_without_an_interval_run_with_their_edge() {
 fn inline_pcurves_with_use_intervals_preserve_a_seamed_cylinder() {
     use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
     use cadmpeg_ir::geometry::pcurve::PcurveInlineForm;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let mut ir = open_cylinder(isoparametric_side());
     let mut sources = Vec::new();

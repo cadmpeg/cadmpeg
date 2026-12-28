@@ -2,7 +2,7 @@
 //! Semantic writer tests.
 
 use crate::test_support::write_with_moved_point;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -35,7 +35,7 @@ const EPS_COORD: f64 = 1.0e-9;
 
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
 
-fn strip_names(topology: &mut cadmpeg_ir::document::Topology) {
+fn strip_names(topology: &mut cadmpeg_ir::brep::Topology) {
     topology.bodies.iter_mut().for_each(|body| body.name = None);
     topology.faces.iter_mut().for_each(|face| face.name = None);
 }
