@@ -547,10 +547,7 @@ fn finish_plan_output<E: EncoderBackend>(
         write_path => write_path,
     };
     let write_path = write_path.into_report(input.fidelity.is_some());
-    let mut report = match identity {
-        None => ExportReport::cadir(census, write_path, losses, notes),
-        Some(target) => ExportReport::native(target, census, write_path, losses, notes),
-    };
+    let mut report = ExportReport::new(identity, census, write_path, losses, notes);
     report.synthesis_cause = synthesis_cause;
     report.lowering = lowering;
     (report, coverage, payload, plan_annotations)
@@ -2235,7 +2232,8 @@ fn without_unwritable_records(
     let native_codec = native_record_codecs(ir);
     let mut ir = ir.clone();
     let seeds = unwritable.keys().cloned().collect();
-    let removed = crate::give_up::drop_records(ctx, &mut ir, seeds)?;
+    let removed =
+        crate::give_up::release_records(ctx, &mut ir, seeds, crate::give_up::ReleaseMode::Drop)?;
     let losses = removed
         .into_iter()
         .filter_map(|(seed, released)| {
@@ -2454,7 +2452,12 @@ fn drop_records_past_the_bounds(
         .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
         .collect();
     let native_codec = native_record_codecs(ir);
-    let removed = crate::give_up::unstate_records(ctx, ir, bounds.keys().cloned().collect())?;
+    let removed = crate::give_up::release_records(
+        ctx,
+        ir,
+        bounds.keys().cloned().collect(),
+        crate::give_up::ReleaseMode::Unstate,
+    )?;
     let mut losses = Vec::new();
     for (seed, released) in removed {
         let bound = bounds

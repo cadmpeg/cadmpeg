@@ -203,7 +203,7 @@
         "materials": [],
         "object_presentation": [
           {
-            "active_space": 0,
+            "active_space": 1,
             "clipping_plane_label_style": 0,
             "clipping_plane_uuids": [],
             "clipping_proof": false,
