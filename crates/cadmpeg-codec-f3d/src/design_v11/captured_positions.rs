@@ -313,7 +313,11 @@ mod tests {
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
         policy.limits.max_retained_bytes = 64;
         crate::test_support::with_decode_policy(&policy, |ctx| {
-            assert!(admitted(ctx, &[(&positions, Vec::new())])[0].is_err());
+            let stated = admitted(ctx, &[(&positions, Vec::new())]);
+            assert_eq!(
+                stated[0].as_ref().map_err(|limit| limit.dimension),
+                Err(cadmpeg_core::decode::ResourceDimension::RetainedBytes)
+            );
             assert!(ctx.resource_refusal().is_none());
         });
     }
