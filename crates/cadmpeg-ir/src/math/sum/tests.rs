@@ -506,7 +506,7 @@ proptest! {
     fn a_plain_ratio_product_states_the_extended_range_bits(
         operands in [any_factor(), any_factor(), any_factor(), any_factor()],
     ) {
-        let Some([value, denominator, first, second]) = FiniteReal::array(operands) else {
+        let Some([value, denominator, first, second]) = FiniteReal::admit(operands) else {
             return Ok(());
         };
         let bits = |products: Option<[FiniteReal; 2]>| {

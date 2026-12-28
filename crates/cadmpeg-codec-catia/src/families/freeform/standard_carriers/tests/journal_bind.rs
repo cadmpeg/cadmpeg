@@ -386,3 +386,98 @@ fn an_offset_cone_has_the_parameters_of_its_support() {
         SurfaceGeometry::Procedural { cache: None, .. }
     ));
 }
+
+#[test]
+fn b2_3d_rigid_copy_moves_nurbs_surface_and_reports_assumed() {
+    let mut copy_payload = vec![0x05];
+    for v in [0.0_f64, 0.0, 1.0, 1.0] {
+        copy_payload.extend_from_slice(&v.to_le_bytes());
+    }
+    for ord in [1_u32, 1, 1, 1] {
+        copy_payload.extend_from_slice(&ord.to_le_bytes());
+    }
+    // Identity basis + translation (10, -2, 3).
+    for v in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, -2.0, 3.0,
+    ] {
+        copy_payload.extend_from_slice(&v.to_le_bytes());
+    }
+    let stream = face_stream(
+        &[
+            b2_frame(0x16, 0x05, &line_curve_payload()),
+            b2_frame(
+                0x2d,
+                0x05,
+                &quarter_revolution_payload([0.0, 1.0], &[0x05, 0x05]),
+            ),
+            b2_frame(0x3d, 0x05, &copy_payload),
+        ],
+        &[0x05],
+    );
+    let bound = bind_face(&stream, 4);
+    assert_eq!(bound.count, 1);
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) = bound.geometry else {
+        panic!("expected copied NURBS surface, got {:?}", bound.geometry);
+    };
+    let [start, _] = nurbs_corners(&bound);
+    assert!(
+        near(start, [10.0, -2.0, 3.0]),
+        "expected base corner moved by (10, -2, 3), got {start:?}"
+    );
+    assert!(
+        bound.notes.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometrySurfaceCopyAssumed.kind()
+        }),
+        "expected surface-copy-assumed note, got {:?}",
+        bound.notes
+    );
+}
+
+#[test]
+fn revolution_of_sloped_pcurve_on_cylinder_reports_directrix_curve_fitted() {
+    // 0x52 layout cylinder centered at origin, axis X, reference Y, radius 10.
+    let mut cylinder = Vec::new();
+    for v in [0.0_f64, 0.0, 0.0] {
+        cylinder.extend_from_slice(&v.to_le_bytes());
+    }
+    cylinder.push(0x1d);
+    for v in [
+        1.0_f64,
+        1.0,
+        10.0,
+        0.0,
+        10.0 * std::f64::consts::TAU,
+        0.0,
+        10.0,
+    ] {
+        cylinder.extend_from_slice(&v.to_le_bytes());
+    }
+    cylinder.push(0x07);
+    assert_eq!(cylinder.len(), 0x52);
+    // Sloped line in (u, v) on cylinder: control 0x00, [first, last, u, v, du, dv].
+    let mut sloped = vec![0x05, 0x00];
+    for v in [0.0_f64, 1.0, 0.0, 0.0, 0.6, 0.8] {
+        sloped.extend_from_slice(&v.to_le_bytes());
+    }
+    let stream = face_stream(
+        &[
+            b2_frame(0x28, 0x05, &cylinder),
+            b2_frame(0x18, 0x05, &sloped),
+            b2_frame(
+                0x2d,
+                0x05,
+                &quarter_revolution_payload([0.0, 1.0], &[0x05, 0x05]),
+            ),
+        ],
+        &[0x05],
+    );
+    let bound = bind_face(&stream, 4);
+    assert_eq!(bound.count, 1);
+    assert!(
+        bound.notes.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometryDirectrixCurveFitted.kind()
+        }),
+        "expected geometry.directrix-curve-fitted note for sloped curved-carrier profile, got {:?}",
+        bound.notes
+    );
+}

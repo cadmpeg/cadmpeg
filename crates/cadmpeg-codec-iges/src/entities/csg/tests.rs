@@ -7,11 +7,11 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::codec::DecodeOptions;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
     nested_brep_boolean_file, procedural_and_boolean_solids_file,
 };
+use crate::test_support::{decode, mentions};
 
 fn assert_csg_refusal(bytes: &[u8], operation: &str, dimension: ResourceDimension) {
     cadmpeg_test_support::decode::resource_refusal_at(
@@ -116,11 +116,7 @@ fn decode_applies_declared_real_significance_to_solid_sweep_axes() {
         ]);
         let result = decode(bytes);
 
-        let sweep_loss = result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("solid sweep axis is invalid"));
+        let sweep_loss = mentions(result.report(), "solid sweep axis is invalid");
         assert_eq!(!sweep_loss, decoded, "{axis}");
     }
 }
@@ -143,10 +139,7 @@ fn decode_brackets_solid_profile_closure_at_the_global_resolution() {
         ]);
         let result = decode(bytes);
 
-        let closure_loss = result.report().losses.iter().any(|loss| {
-            loss.message
-                .contains("sweep form disagrees with profile closure")
-        });
+        let closure_loss = mentions(result.report(), "sweep form disagrees with profile closure");
         assert_eq!(!closure_loss, decoded, "{end}");
     }
 }
@@ -303,5 +296,36 @@ fn an_unreadable_boolean_term_keeps_its_place_in_the_postfix_order() {
             {"kind": "unreadable"},
             {"kind": "operation", "operation": 1},
         ])
+    );
+}
+
+#[test]
+fn extrusion_length_has_no_default_while_revolution_fraction_defaults_to_one() {
+    let is_d3_unprojected = |loss: &cadmpeg_ir::report::loss::LossNote| {
+        loss.code == crate::loss::IgesLossCode::GeometryNotProjected.kind()
+            && loss
+                .provenance
+                .as_ref()
+                .and_then(|provenance| provenance.tag.as_deref())
+                == Some("directory_entry:D3")
+    };
+    let extrude = decode(owned_test_file(&[
+        OwnedTestEntity::new(100, 0, "PROFILE", "00010000", "100,0,0,0,1,0,1,0;"),
+        OwnedTestEntity::new(164, 0, "EXTRUDE", "00000000", "164,1,,0,0,1;"),
+    ]));
+    assert!(
+        extrude.report().losses.iter().any(is_d3_unprojected),
+        "{:#?}",
+        extrude.report().losses
+    );
+
+    let revolve = decode(owned_test_file(&[
+        OwnedTestEntity::new(100, 0, "PROFILE", "00010000", "100,0,0,0,1,0,1,0;"),
+        OwnedTestEntity::new(162, 1, "REVOLVE", "00000000", "162,1,,0,0,0,0,1,0;"),
+    ]));
+    assert!(
+        !revolve.report().losses.iter().any(is_d3_unprojected),
+        "{:#?}",
+        revolve.report().losses
     );
 }
