@@ -267,13 +267,14 @@ fn array<T: Copy + Default>(
     let mut filled = 0;
     while filled < ENTRIES {
         let repeats = match *view.unread().first()? {
-            head @ 0xe4..=0xe6 => {
-                view.skip(1)?;
-                usize::from(head - 0xe3)
-            }
-            0xe7 => {
-                view.skip(1)?;
-                usize::from(view.u8()?)
+            0xe4..=0xe7 => {
+                let at = view.read_len();
+                let (count, end) = crate::psb::repeat_run(view.window(), at, |data, offset| {
+                    let count = usize::from(*data.get(offset)?);
+                    Some((count, offset.checked_add(1)?))
+                })?;
+                view.seek(view.start().checked_add(end)?)?;
+                count
             }
             _ => {
                 *values.get_mut(filled)? = element(view)?;
@@ -300,9 +301,8 @@ fn real(view: &mut View<'_>) -> Option<f64> {
 fn digits(view: &mut View<'_>) -> Option<()> {
     let length = match view.unread().first()? {
         0xf6 => 1,
-        _ => crate::psb::compact_int(view.unread(), 0).1,
+        _ => crate::psb::compact_int(view.unread(), 0)?.1,
     };
-    (length > 0).then_some(())?;
     view.skip(length)
 }
 
