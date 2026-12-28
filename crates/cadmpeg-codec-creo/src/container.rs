@@ -1275,15 +1275,14 @@ fn unit_system_from_length_scale_mm(
 }
 
 fn binary_principal_unit_in_sections(sections: &[ScannedSection<'_>]) -> BinaryUnitSelection {
-    let mut selector = None;
-    let mut conflicting = false;
+    let mut known = (None, false, false);
+    let mut opaque = (None, false, false);
     for section in sections {
-        if matches!(
-            section.section.role(),
-            SectionRole::Thumbnail | SectionRole::Opaque
-        ) {
-            continue;
-        }
+        let state = match section.section.role() {
+            SectionRole::Thumbnail => continue,
+            SectionRole::Opaque => &mut opaque,
+            _ => &mut known,
+        };
         let body_start = section
             .section
             .raw_name
@@ -1302,15 +1301,24 @@ fn binary_principal_unit_in_sections(sections: &[ScannedSection<'_>]) -> BinaryU
             let Some((value, end)) =
                 psb::complete_compact_int(body, found + PRINCIPAL_UNIT_ID.len())
             else {
-                return BinaryUnitSelection::Unsupported;
+                state.2 = true;
+                break;
             };
-            if let Some(previous) = selector {
-                conflicting |= previous != value;
+            if let Some(previous) = state.0 {
+                state.1 |= previous != value;
             } else {
-                selector = Some(value);
+                state.0 = Some(value);
             }
             from = end;
         }
+    }
+    let (selector, conflicting, incomplete) = if known.0.is_some() || known.1 || known.2 {
+        known
+    } else {
+        opaque
+    };
+    if incomplete {
+        return BinaryUnitSelection::Unsupported;
     }
     if conflicting {
         return BinaryUnitSelection::Conflicting;

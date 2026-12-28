@@ -27,6 +27,32 @@ fn binary_units_ignore_opaque_section_stray_bytes() {
 }
 
 #[test]
+fn binary_units_opaque_section_alone_selects_unit() {
+    let bytes = crate::test_support::build_prt(
+        "test",
+        &[("Auxiliary", b"_principal_sys_units_id\0\x36".to_vec())],
+    );
+    let scan = super::super::scan_bytes_ok(bytes);
+    assert_eq!(
+        scan.framing.principal_unit,
+        Some(crate::legacy::PrincipalUnitSystem::InchPoundMassSecond)
+    );
+}
+
+#[test]
+fn binary_units_disagreeing_opaque_sections_select_no_unit() {
+    let bytes = crate::test_support::build_prt(
+        "test",
+        &[
+            ("AuxiliaryA", b"_principal_sys_units_id\0\x33".to_vec()),
+            ("AuxiliaryB", b"_principal_sys_units_id\0\x36".to_vec()),
+        ],
+    );
+    let scan = super::super::scan_bytes_ok(bytes);
+    assert_eq!(scan.framing.principal_unit, None);
+}
+
+#[test]
 fn binary_units_reject_conflicting_non_opaque_declarations() {
     let bytes = crate::test_support::build_prt(
         "test",
