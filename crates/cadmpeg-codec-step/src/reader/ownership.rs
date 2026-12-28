@@ -22,7 +22,7 @@ pub(super) fn mark_supports(
         for partial in &record.partials {
             if construction(&partial.name) || (definition && partial.name == "REPRESENTATION") {
                 for value in &partial.parameters {
-                    super::for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+                    super::reference::each_entity(value, ctx, "step_reference_walk", |id| {
                         supports.insert(id);
                     })?;
                 }

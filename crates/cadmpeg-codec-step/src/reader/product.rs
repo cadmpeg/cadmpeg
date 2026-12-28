@@ -837,7 +837,7 @@ fn drawing_owned_items(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                super::for_each_reference(value, ctx, "step_drawing_reference_walk", &mut |id| {
+                super::reference::each_entity(value, ctx, "step_drawing_reference_walk", |id| {
                     pending.push(id);
                 })?;
             }
@@ -875,7 +875,7 @@ fn drawing_owned_items(
                 continue;
             };
             for value in values {
-                super::for_each_reference(value, ctx, "step_drawing_reference_walk", &mut |id| {
+                super::reference::each_entity(value, ctx, "step_drawing_reference_walk", |id| {
                     pending.push(id);
                 })?;
             }

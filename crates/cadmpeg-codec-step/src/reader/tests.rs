@@ -101,6 +101,32 @@ fn an_anchor_whose_name_holds_a_space_drops_with_its_bounded_part() {
 }
 
 #[test]
+fn a_record_that_needs_two_unreadable_records_drops_with_the_earlier_one() {
+    let source = "ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
+         #1=ITEM(#9);#2=ITEM(#8);#3=ITEM(#1,#2);ENDSEC;END-ISO-10303-21;";
+    let decoded = decode_source(source);
+    let charges = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    let earlier = charges
+        .iter()
+        .find(|charge| charge.contains("#1=ITEM(#9);"))
+        .expect("the earlier record is given up");
+    let later = charges
+        .iter()
+        .find(|charge| charge.contains("#2=ITEM(#8);"))
+        .expect("the later record is given up");
+    let dependent = source.find("#3=ITEM(#1,#2);").expect("the dependent");
+    let dropped = format!("step:file:omitted#{dependent}");
+    assert!(earlier.contains(&dropped), "{earlier}");
+    assert!(later.contains("dropped=[]"), "{later}");
+}
+
+#[test]
 fn orphan_point_keeps_its_exact_record_when_no_carrier_owns_it() {
     let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CARTESIAN_POINT('',(1.,2.,3.));ENDSEC;END-ISO-10303-21;";
     let decoded = EditableDecodeResult::from(decode_source(source));

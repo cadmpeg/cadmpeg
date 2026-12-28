@@ -216,6 +216,20 @@ impl DataRecords {
     }
 }
 
+fn removed_at(removed: &[bool], position: usize) -> bool {
+    removed.get(position).copied().unwrap_or(false)
+}
+
+fn live_entries<'a, R: 'a>(
+    removed: &'a [bool],
+    entries: impl Iterator<Item = (u64, R)> + 'a,
+) -> impl Iterator<Item = (u64, R)> + 'a {
+    entries
+        .enumerate()
+        .filter(move |(position, _)| !removed_at(removed, *position))
+        .map(|(_, entry)| entry)
+}
+
 #[derive(Debug)]
 pub(super) struct RecordTable {
     records: Records,
@@ -224,7 +238,7 @@ pub(super) struct RecordTable {
 
 impl RecordTable {
     fn is_removed(&self, position: usize) -> bool {
-        self.removed.get(position).copied().unwrap_or(false)
+        removed_at(&self.removed, position)
     }
 
     fn position(&self, id: u64) -> Option<usize> {
@@ -252,22 +266,23 @@ impl RecordTable {
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (u64, &RawRecord)> {
-        self.records
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(position, _)| !self.is_removed(*position))
-            .map(|(_, (id, record))| (*id, record))
+        live_entries(
+            &self.removed,
+            self.records
+                .entries
+                .iter()
+                .map(|(id, record)| (*id, record)),
+        )
     }
 
     pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (u64, &mut RawRecord)> {
-        let removed = &self.removed;
-        self.records
-            .entries
-            .iter_mut()
-            .enumerate()
-            .filter(|(position, _)| !removed.get(*position).copied().unwrap_or(false))
-            .map(|(_, (id, record))| (*id, record))
+        live_entries(
+            &self.removed,
+            self.records
+                .entries
+                .iter_mut()
+                .map(|(id, record)| (*id, record)),
+        )
     }
 
     pub(super) fn values(&self) -> impl Iterator<Item = &RawRecord> {

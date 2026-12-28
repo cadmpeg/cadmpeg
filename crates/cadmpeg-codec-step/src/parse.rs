@@ -33,6 +33,7 @@ mod parallel;
 mod parameters;
 mod records;
 mod recovery;
+pub(crate) mod reference;
 pub(crate) mod schema_identifier;
 mod short_names;
 mod signature;
@@ -1053,9 +1054,10 @@ impl Parser<'_, '_, '_> {
         ) {
             Ok(references) => references,
             Err(ValidationError::Invalid(message)) => {
-                push_header_metadata_diagnostic(
+                push_diagnostic(
                     &mut self.diagnostics,
                     header.first().map_or(0, |record| record.offset),
+                    ParseDiagnosticKind::HeaderMetadataNoncanonical,
                     format_args!("{message}"),
                 );
                 Vec::new()
@@ -1144,9 +1146,10 @@ impl Parser<'_, '_, '_> {
         if let Err(message) =
             validate_header_data_references(&header_data_references, &data_section_names)
         {
-            push_header_metadata_diagnostic(
+            push_diagnostic(
                 &mut self.diagnostics,
                 header.first().map_or(0, |record| record.offset),
+                ParseDiagnosticKind::HeaderMetadataNoncanonical,
                 format_args!("{message}"),
             );
         }
@@ -1226,21 +1229,25 @@ impl Parser<'_, '_, '_> {
             implementation_level
                 .class3_occurrence_restriction()
                 .filter(|_| {
-                    header
-                        .iter()
-                        .any(|record| record.parameters.iter().any(contains_class3_occurrence))
-                        || anchors.iter().any(|anchor| {
-                            contains_class3_occurrence(&anchor.value)
-                                || anchor
-                                    .tags
-                                    .iter()
-                                    .any(|tag| contains_class3_occurrence(&tag.value))
+                    header.iter().any(|record| {
+                        record
+                            .parameters
+                            .iter()
+                            .any(|value| value_contains(value, is_class3_occurrence))
+                    }) || anchors.iter().any(|anchor| {
+                        value_contains(&anchor.value, is_class3_occurrence)
+                            || anchor
+                                .tags
+                                .iter()
+                                .any(|tag| value_contains(&tag.value, is_class3_occurrence))
+                    }) || records.values().any(|record| {
+                        record.partials.iter().any(|partial| {
+                            partial
+                                .parameters
+                                .iter()
+                                .any(|value| value_contains(value, is_class3_occurrence))
                         })
-                        || records.values().any(|record| {
-                            record.partials.iter().any(|partial| {
-                                partial.parameters.iter().any(contains_class3_occurrence)
-                            })
-                        })
+                    })
                 });
         if let Some(restriction) = class3_restriction {
             self.diagnostic(
@@ -1779,14 +1786,15 @@ fn invalid<T>(message: &'static str) -> Result<T, ValidationError> {
     Err(ValidationError::Invalid(message))
 }
 
-fn push_header_metadata_diagnostic(
+pub(super) fn push_diagnostic(
     diagnostics: &mut Vec<ParseDiagnostic>,
     offset: usize,
+    kind: ParseDiagnosticKind,
     message: std::fmt::Arguments<'_>,
 ) {
     diagnostics.push(ParseDiagnostic {
         offset,
-        kind: ParseDiagnosticKind::HeaderMetadataNoncanonical,
+        kind,
         message: message.to_string(),
     });
 }
@@ -1810,7 +1818,7 @@ fn validate_header(
             .zip(REQUIRED)
             .any(|(record, expected)| record.name != expected)
     {
-        push_header_metadata_diagnostic(&mut diagnostics, offset, format_args!("HEADER does not begin with FILE_DESCRIPTION, FILE_NAME, and FILE_SCHEMA; records read by name"));
+        push_diagnostic(&mut diagnostics, offset, ParseDiagnosticKind::HeaderMetadataNoncanonical, format_args!("HEADER does not begin with FILE_DESCRIPTION, FILE_NAME, and FILE_SCHEMA; records read by name"));
     }
     let mut descriptions = header
         .iter()
@@ -1838,9 +1846,10 @@ fn validate_header(
     for name in ["FILE_DESCRIPTION", "FILE_NAME"] {
         let count = header.iter().filter(|record| record.name == name).count();
         if count != 1 {
-            push_header_metadata_diagnostic(
+            push_diagnostic(
                 &mut diagnostics,
                 offset,
+                ParseDiagnosticKind::HeaderMetadataNoncanonical,
                 format_args!("HEADER contains {count} {name} records; expected one"),
             );
         }
@@ -1855,9 +1864,10 @@ fn validate_header(
         };
         match result {
             Ok(()) => {}
-            Err(ValidationError::Invalid(message)) => push_header_metadata_diagnostic(
+            Err(ValidationError::Invalid(message)) => push_diagnostic(
                 &mut diagnostics,
                 record.offset,
+                ParseDiagnosticKind::HeaderMetadataNoncanonical,
                 format_args!("{message}"),
             ),
             Err(error @ ValidationError::Resource(_)) => return Err(error),
@@ -1878,16 +1888,17 @@ fn validate_header(
             _ => None,
         };
         let Some(identifier) = identifier.and_then(AdmittedSchemaIdentifier::admit) else {
-            push_header_metadata_diagnostic(&mut diagnostics, schema_record.offset, format_args!("FILE_SCHEMA contains an unusable identifier; schema selected from the readable identifiers"));
+            push_diagnostic(&mut diagnostics, schema_record.offset, ParseDiagnosticKind::HeaderMetadataNoncanonical, format_args!("FILE_SCHEMA contains an unusable identifier; schema selected from the readable identifiers"));
             continue;
         };
         let trimmed = identifier.text().trim();
 
         let normalized = trimmed.to_ascii_uppercase();
         if !normalized_identifiers.insert(normalized) {
-            push_header_metadata_diagnostic(
+            push_diagnostic(
                 &mut diagnostics,
                 schema_record.offset,
+                ParseDiagnosticKind::HeaderMetadataNoncanonical,
                 format_args!(
                     "FILE_SCHEMA repeats an identifier; duplicate excluded from schema selection"
                 ),
@@ -2117,8 +2128,10 @@ fn valid_schema_population(
             return false;
         };
         if decoded_bytes(address, implementation_level).is_none()
-            || !valid_optional_timestamp(time_stamp, implementation_level)
-            || !valid_optional_base64(digest, implementation_level)
+            || !valid_optional_string(time_stamp, implementation_level, valid_timestamp_text)
+            || !valid_optional_string(digest, implementation_level, |text| {
+                valid_base64_text(text.as_bytes())
+            })
         {
             return false;
         }
@@ -2264,11 +2277,16 @@ fn string_or_omitted_within_limit(
     string_within_limit(value, implementation_level, limit)
 }
 
-fn valid_optional_timestamp(value: &Value, implementation_level: ImplementationLevel) -> bool {
+fn valid_optional_string(
+    value: &Value,
+    implementation_level: ImplementationLevel,
+    check: impl FnOnce(&str) -> bool,
+) -> bool {
     match value {
         Value::Omitted => true,
-        Value::String(_) => decoded_string(value, implementation_level)
-            .is_some_and(|value| valid_timestamp_text(&value)),
+        Value::String(_) => {
+            decoded_string(value, implementation_level).is_some_and(|value| check(&value))
+        }
         _ => false,
     }
 }
@@ -2302,7 +2320,7 @@ fn valid_timestamp_text(value: &str) -> bool {
     if day == 0
         || day > days
         || minute > 59
-        || second > 60
+        || second > 59
         || hour > 24
         || (hour == 24 && (minute != 0 || second != 0))
     {
@@ -2313,10 +2331,12 @@ fn valid_timestamp_text(value: &str) -> bool {
     if matches!(bytes.get(at), Some(b'.' | b',')) {
         at += 1;
         let fraction_start = at;
+        let mut nonzero_fraction = false;
         while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            nonzero_fraction |= bytes[at] != b'0';
             at += 1;
         }
-        if at == fraction_start {
+        if at == fraction_start || (hour == 24 && nonzero_fraction) {
             return false;
         }
     }
@@ -2357,15 +2377,6 @@ fn parse_ascii_digits(bytes: &[u8]) -> usize {
     bytes
         .iter()
         .fold(0, |value, byte| value * 10 + usize::from(byte - b'0'))
-}
-
-fn valid_optional_base64(value: &Value, implementation_level: ImplementationLevel) -> bool {
-    match value {
-        Value::Omitted => true,
-        Value::String(_) => decoded_string(value, implementation_level)
-            .is_some_and(|value| valid_base64_text(value.as_bytes())),
-        _ => false,
-    }
 }
 
 fn valid_base64_text(bytes: &[u8]) -> bool {
@@ -2522,13 +2533,20 @@ fn is_anchor_item(value: &Value) -> bool {
     }
 }
 
-fn contains_class3_occurrence(value: &Value) -> bool {
+fn is_class3_occurrence(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::ExternalReference(_) | Value::ConstantEntity(_) | Value::ExpressValueConstant(_)
+    )
+}
+
+fn value_contains(value: &Value, matches: fn(&Value) -> bool) -> bool {
+    if matches(value) {
+        return true;
+    }
     match value {
-        Value::ExternalReference(_) | Value::ConstantEntity(_) | Value::ExpressValueConstant(_) => {
-            true
-        }
-        Value::List(values) => values.iter().any(contains_class3_occurrence),
-        Value::Typed(_, value) => contains_class3_occurrence(value),
+        Value::List(values) => values.iter().any(|value| value_contains(value, matches)),
+        Value::Typed(_, value) => value_contains(value, matches),
         _ => false,
     }
 }
@@ -2540,18 +2558,13 @@ fn holds_resource_value(record: &RawRecord) -> bool {
             let name_slot = index == 0
                 && (record.partials.len() == 1 || partial.name == "REPRESENTATION_ITEM")
                 && named_carrier_arities(&partial.name).contains(&partial.parameters.len());
-            !name_slot && contains_resource_value(value)
+            !name_slot && value_contains(value, is_resource_value)
         })
     })
 }
 
-fn contains_resource_value(value: &Value) -> bool {
-    match value {
-        Value::Resource(_) => true,
-        Value::List(values) => values.iter().any(contains_resource_value),
-        Value::Typed(_, value) => contains_resource_value(value),
-        _ => false,
-    }
+fn is_resource_value(value: &Value) -> bool {
+    matches!(value, Value::Resource(_))
 }
 
 #[cfg(test)]

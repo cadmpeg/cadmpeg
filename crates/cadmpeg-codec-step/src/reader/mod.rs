@@ -722,7 +722,9 @@ fn decode_exchange_mode(
             let mut links = BTreeSet::new();
             for partial in &record.partials {
                 for value in &partial.parameters {
-                    collect_references(value, &mut links, session.ctx)?;
+                    reference::each_entity(value, session.ctx, "step_reference_walk", |id| {
+                        links.insert(id);
+                    })?;
                 }
             }
             let unknown_id = &opaque_ids[&id];
@@ -1006,7 +1008,9 @@ fn drop_with_lost_reference(
         .iter()
         .flat_map(|partial| &partial.parameters)
     {
-        collect_references(value, &mut references, ctx)?;
+        reference::each_entity(value, ctx, "step_reference_walk", |id| {
+            references.insert(id);
+        })?;
     }
     Ok(drop_with_lost(exchange, id, references))
 }
@@ -1414,7 +1418,7 @@ fn record_closure(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+                reference::each_entity(value, ctx, "step_reference_walk", |id| {
                     if closure.insert(id) {
                         pending.push(id);
                     }
@@ -1531,7 +1535,7 @@ fn referenced_record_ids<'a>(
             .iter()
             .flat_map(|partial| partial.parameters.iter())
         {
-            for_each_reference(parameter, ctx, "step_reference_walk", &mut |id| {
+            reference::each_entity(parameter, ctx, "step_reference_walk", |id| {
                 note(id, typed_source);
             })?;
         }
@@ -1859,36 +1863,6 @@ fn string_text(
         .decode_string(bytes)
         .map(Some)
         .map_err(|error| format!("STEP record #{record_id} has an invalid {field} string: {error}"))
-}
-
-fn for_each_reference(
-    value: &Value,
-    ctx: &DecodeContext<'_>,
-    operation: &'static str,
-    visit: &mut impl FnMut(u64),
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested(operation)?;
-    match value {
-        Value::Reference(id) => visit(*id),
-        Value::List(values) => {
-            for value in values {
-                for_each_reference(value, ctx, operation, visit)?;
-            }
-        }
-        Value::Typed(_, value) => for_each_reference(value, ctx, operation, visit)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-fn collect_references(
-    value: &Value,
-    output: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
-        output.insert(id);
-    })
 }
 
 /// Record accessors shared by the reader submodules.

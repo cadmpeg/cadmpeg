@@ -906,7 +906,9 @@ supplies no attribute.
 effective length of at most 256 characters. A non-empty `FILE_NAME` timestamp
 uses the complete extended calendar-date and time-of-day form
 `YYYY-MM-DDTHH:MM:SS`, with an optional fractional second and an optional `Z`
-or signed `HH:MM` time-zone offset. Each `FILE_SCHEMA` identifier has an
+or signed `HH:MM` time-zone offset. A second is `00` through `59`. Hour `24`
+is valid only when the minute and the second are `00`, and a fractional
+second on that hour is valid only when every fraction digit is `0`. Each `FILE_SCHEMA` identifier has an
 effective length of at most 1024 characters. Its schema name is an EXPRESS
 `simple_id`: an ASCII letter followed by ASCII letters, digits, or underscores.
 ASCII lowercase schema-name letters are converted to uppercase for schema

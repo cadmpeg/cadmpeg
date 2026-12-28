@@ -503,11 +503,11 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
             e.emit_entity("TRIMMED_CURVE", |out| {
                 out.push_str("'',");
                 push_ref(out, basis);
-                out.push_str(",(");
+                out.push_str(",(PARAMETER_VALUE(");
                 Emitter::push_real(out, start);
-                out.push_str("),(");
+                out.push_str(")),(PARAMETER_VALUE(");
                 Emitter::push_real(out, end);
-                out.push_str("),");
+                out.push_str(")),");
                 out.push_str(sense);
                 out.push_str(",.PARAMETER.");
             })
