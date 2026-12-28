@@ -289,9 +289,11 @@ impl TargetAndIndicesWire {
             target_index: target.atom.value(),
             raw_target_index: target.atom.raw().to_vec().into(),
             target_index_source_offset: target.offset,
-            indices: indices.map(|index| index.atom.value()),
-            raw_indices: indices.map(|index| index.atom.raw().to_vec().into()),
-            index_source_offsets: indices.map(|index| index.offset),
+            indices: indices.each_ref().map(|index| index.atom.value()),
+            raw_indices: indices
+                .each_ref()
+                .map(|index| index.atom.raw().to_vec().into()),
+            index_source_offsets: indices.each_ref().map(|index| index.offset),
             data_blocks: [
                 target.target.clone(),
                 indices[0].target.clone(),

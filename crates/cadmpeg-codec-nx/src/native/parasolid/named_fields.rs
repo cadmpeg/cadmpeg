@@ -22,7 +22,7 @@ pub(super) struct FieldNamesWire {
 
 struct FieldColumn<'a, F>(&'a [NamedField], F);
 
-impl<T: Serialize, F: Fn(&NamedField) -> &T> Serialize for FieldColumn<'_, F> {
+impl<'a, T: Serialize + 'a, F: Fn(&'a NamedField) -> &'a T> Serialize for FieldColumn<'a, F> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(self.0.iter().map(|field| (self.1)(field)))
     }
