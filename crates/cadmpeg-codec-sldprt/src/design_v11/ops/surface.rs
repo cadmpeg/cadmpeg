@@ -217,11 +217,16 @@ fn contact_condition(word: u32) -> Option<SectionCondition> {
 fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
     let read = reader.context.read;
     let last = read.curve_contacts(reader.record).last()?;
-    let lists = read.reference_lists(reader.record).iter();
-    let mut lists = lists.filter(|list| list.at > last.end);
-    let list = lists.next()?;
-    let picks = list.items.iter().filter(|_| lists.next().is_none());
-    let picks = picks.flatten().map(|item| reader.entity(item.as_ref()?));
+    let list = sole(
+        read.reference_lists(reader.record)
+            .iter()
+            .filter(|list| list.at > last.end),
+    )?;
+    let picks = list
+        .items
+        .iter()
+        .flatten()
+        .map(|item| reader.entity(item.as_ref()?));
     Some(match picks::named(picks) {
         Some(picks) => reader.selection(picks),
         None => reader.unread_picks("the constraint curves of a patch"),
