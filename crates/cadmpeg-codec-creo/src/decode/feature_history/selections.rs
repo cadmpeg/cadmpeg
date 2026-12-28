@@ -188,7 +188,7 @@ pub(in super::super) fn generated_entity_refs(
     }
     let holder = IrFeatureId::mint(format!("creo:model:feature#{holder_feature_id}"))
         .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
-    let holder_position = feature_order.get(&holder).copied().unwrap_or(usize::MAX);
+    let holder_position = feature_order.get(&holder).copied();
     let producers = ProducerIndex::among(scan, |id| wanted.contains(&id));
     let mut generated = Vec::new();
     for &id in ids {
@@ -199,7 +199,7 @@ pub(in super::super) fn generated_entity_refs(
             .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
         if feature_order
             .get(&feature)
-            .is_none_or(|&position| position >= holder_position)
+            .is_none_or(|&position| holder_position.is_some_and(|holder| position >= holder))
             || !result_ids
                 .get(&feature_id)
                 .is_some_and(|ids| ids.contains(&id))
