@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 /// Every chamfer set names reference-table members of its scope as its edge
 /// and face groups, the scope itself, and owners of its scope whose parameters belong to
-/// the namespace of its specification, or, in a scope with fixed scalars, records that are no owners. A set
+/// the namespace of its specification, or records that are no decoded owners. A set
 /// with both groups names a role-`0x08` edge group and a role-`0x10` face group;
 /// a set with two distances or an angle, or in another frame than the one that
 /// `f3d.md` states, names them in either order.
@@ -70,8 +70,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         let valid = list.sets.iter().all(|set| {
             let named_lanes = spec_owners(set.spec).into_iter().flatten().all(|record| {
                 lanes.contains(&Some(record))
-                    || lanes[0].is_some()
-                        && !ctx.owners_by_index.contains_key(&(native_stream, record))
+                    || !ctx.owners_by_index.contains_key(&(native_stream, record))
             });
             let spec = named_lanes
                 || match set.spec {
