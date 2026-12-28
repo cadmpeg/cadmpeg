@@ -64,7 +64,6 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes};
 use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use std::fmt::Write as _;
@@ -6303,7 +6302,7 @@ fn revolution_surface_entities(
     ))
     .then(|| {
         revolution_axis_curve(
-            &lookup.construction().support_curves,
+            &lookup.construction.support_curves,
             axis_origin.get(),
             *axis_direction.as_raw(),
             None,
@@ -6790,10 +6789,9 @@ struct CurveEntityRequest<'a> {
 }
 
 struct CurveLookup<'ir> {
-    ir: &'ir CadIr,
     curves: BTreeMap<&'ir str, &'ir cadmpeg_ir::geometry::Curve>,
     edges_by_curve: BTreeMap<&'ir str, Vec<&'ir Edge>>,
-    construction: OnceCell<ConstructionCurveIndex<'ir>>,
+    construction: ConstructionCurveIndex<'ir>,
 }
 
 impl<'ir> CurveLookup<'ir> {
@@ -6811,16 +6809,10 @@ impl<'ir> CurveLookup<'ir> {
             }
         }
         Self {
-            ir,
             curves,
             edges_by_curve,
-            construction: OnceCell::new(),
+            construction: ConstructionCurveIndex::build(ir),
         }
-    }
-
-    fn construction(&self) -> &ConstructionCurveIndex<'ir> {
-        self.construction
-            .get_or_init(|| ConstructionCurveIndex::build(self.ir))
     }
 
     fn curve(&self, id: &CurveId) -> Option<&'ir cadmpeg_ir::geometry::Curve> {
@@ -7328,9 +7320,7 @@ fn mark_native_construction_curves<'ir>(
     consumed: &mut BTreeSet<String>,
 ) -> Result<(), CodecError> {
     for surface in surfaces {
-        lookup
-            .construction()
-            .mark_curves(lookup, surface, consumed)?;
+        lookup.construction.mark_curves(lookup, surface, consumed)?;
     }
     Ok(())
 }
@@ -7345,7 +7335,7 @@ fn native_construction_curves(
         SurfaceGeometry::Procedural { cache: None, .. }
     ) {
         lookup
-            .construction()
+            .construction
             .mark_curves(lookup, surface, &mut found)?;
     }
     Ok(found)
