@@ -746,7 +746,7 @@ fn kernel_stats_report_reduced_surfaces_and_unread_records() {
 
 #[test]
 fn each_kind_of_retained_kernel_record_has_its_own_loss() {
-    use cadmpeg_asm::brep::RetainedKind;
+    use cadmpeg_asm::brep::loss::RetainedKind;
     let mut brep = cadmpeg_asm::brep::AsmBrep::default();
     let cases = [
         (
