@@ -345,7 +345,10 @@ fn the_name_of_an_import_that_a_feature_changes_is_reported() {
         push(&mut ir, "Tool", square(15.0), apply(op, base()));
         assert_eq!(written(&ir, ASSUMED).1, 1);
         design::feature(&mut ir, "Tool").suppressed = Some(Dimension::Literal(true));
-        assert_eq!(written(&ir, ASSUMED).1, 0);
+        let (document, assumed) = written(&ir, ASSUMED);
+        assert_eq!(document["features"][3]["suppressed"], true);
+        assert_eq!(document["features"][3]["targets"], json!(["Body1"]));
+        assert_eq!(assumed, 0);
     }
     let targets = Targets::Selected(design::picked(base()));
     design::push_feature(&mut ir, "Hole", hole(None, Some(targets)));
