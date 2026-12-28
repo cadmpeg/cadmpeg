@@ -113,6 +113,7 @@ fn a_key_that_yields_requires_a_key() {
             "carrier_record_index": 1,
             "neutron_role": "11111111-1111-1111-1111-111111111111",
             "neutron_role_offset": 40,
+            "transform": crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             "key_yields": yields
         });
         if let Some(key) = key {
