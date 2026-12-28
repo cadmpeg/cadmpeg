@@ -327,7 +327,11 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
     let walk = super::super::walk(&ctx, &classes, &bytes, Some(17000), &[]).unwrap();
     assert_eq!(walk.status, Status::Stop(Stop::DepthLimit));
     assert_eq!(walk.tops, 0);
-    assert_eq!(walk.macro_meshes, [(1, 1)]);
+    let counts = walk
+        .macro_meshes
+        .iter()
+        .map(|mesh| (mesh.vertices.1, mesh.faces.1));
+    assert_eq!(counts.collect::<Vec<_>>(), [(1, 1)]);
     assert_eq!(
         walk.trace
             .iter()

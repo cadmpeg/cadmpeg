@@ -5853,6 +5853,26 @@ pub(crate) mod macro_curve_component_tail {
     pub(crate) const ZEROS: usize = 9;
 }
 
+/// Byte offsets for the `macro_mesh_vertex` record.
+///
+/// Spec §2.3. Record length 28 B.
+pub(crate) mod macro_mesh_vertex {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 28;
+    /// Offset of `coordinates` (`f64[3]`, little-endian). Spec §2.3.
+    pub(crate) const COORDINATES: usize = 4;
+}
+
+/// Byte offsets for the `macro_mesh_face` record.
+///
+/// Spec §2.3. Record length 16 B.
+pub(crate) mod macro_mesh_face {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `vertices` (`u32[3]`, little-endian). Spec §2.3.
+    pub(crate) const VERTICES: usize = 4;
+}
+
 /// Byte offsets for the `held_line` record.
 ///
 /// Spec §Extrusion feature objects. Record length 100 B.

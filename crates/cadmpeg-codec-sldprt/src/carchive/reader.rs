@@ -919,6 +919,14 @@ const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
 const PROFILE_CLASS: &str = "moCompProfile_c";
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
+/// The tables of the mesh of a macro feature: the offset of the first record of each and the
+/// count of its records.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct MacroMesh {
+    pub(crate) vertices: (usize, u32),
+    pub(crate) faces: (usize, u32),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeshSource {
     Held,
@@ -1213,7 +1221,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     pub(crate) block_flags: Vec<(u32, usize)>,
     pub(crate) scale_tails: Vec<ScaleTail>,
-    pub(crate) macro_meshes: Vec<(u32, u32)>,
+    pub(crate) macro_meshes: Vec<MacroMesh>,
     pub(crate) texts: Vec<WalkedText>,
     pub(crate) char_formats: Vec<WalkedCharFormat>,
     pub(crate) layout_assumptions: Vec<String>,
