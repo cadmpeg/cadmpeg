@@ -210,8 +210,15 @@ impl PassAllowance {
         )
     }
 
+    /// A face slice for a node evaluated ahead. It does not count as a live
+    /// item in `idle_threads`: it runs inside an item that already counts.
     pub(crate) fn ahead_slice<'a>(&'a self, memo: &'a Memo, clears: usize) -> ItemBudget<'a> {
-        let mut slice = self.face_slice();
+        let mut slice = ItemBudget::new(
+            self,
+            self.work.charging_slice(self.face_limit),
+            self.work.remaining() < self.face_limit,
+            false,
+        );
         slice.ahead = Some(Ahead {
             memo,
             clears,
