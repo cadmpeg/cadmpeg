@@ -271,6 +271,41 @@ fn write_family<T: Clone>(
     }
 }
 
+/// Visit contiguous page slices covering `rows[start..end]`. Stops early if
+/// `visit` returns `false`, returning whether every slice was accepted.
+#[inline]
+fn for_each_shared_chunk<T>(
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    start: usize,
+    end: usize,
+    mut visit: impl FnMut(&[T]) -> bool,
+) -> bool {
+    if start == end {
+        return true;
+    }
+    let pages = rows.pages();
+    if let [flat] = pages {
+        return visit(&flat[start..end]);
+    }
+    let prefix = rows.page_prefix();
+    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        return false;
+    };
+    let mut offset = start - prefix[page_idx];
+    let mut remaining = end - start;
+    while remaining > 0 {
+        let page = &pages[page_idx];
+        let take = (page.len() - offset).min(remaining);
+        if !visit(&page[offset..offset + take]) {
+            return false;
+        }
+        remaining -= take;
+        page_idx += 1;
+        offset = 0;
+    }
+    true
+}
+
 /// Compare `existing` against `rows[start..end]` without cloning or allocating.
 #[inline]
 fn eq_shared_range<T: PartialEq>(
@@ -279,34 +314,15 @@ fn eq_shared_range<T: PartialEq>(
     start: usize,
     end: usize,
 ) -> bool {
-    let len = end - start;
-    if existing.len() != len {
+    if existing.len() != end - start {
         return false;
     }
-    if len == 0 {
-        return true;
-    }
-    let pages = rows.pages();
-    if let [flat] = pages {
-        return existing == &flat[start..end];
-    }
-    let prefix = rows.page_prefix();
-    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
-        return false;
-    };
-    let mut offset = start - prefix[page_idx];
     let mut pos = 0_usize;
-    while pos < len {
-        let page = &pages[page_idx];
-        let take = (page.len() - offset).min(len - pos);
-        if existing[pos..pos + take] != page[offset..offset + take] {
-            return false;
-        }
-        pos += take;
-        page_idx += 1;
-        offset = 0;
-    }
-    true
+    for_each_shared_chunk(rows, start, end, |chunk| {
+        let ok = existing[pos..pos + chunk.len()] == *chunk;
+        pos += chunk.len();
+        ok
+    })
 }
 
 /// Extend `dst` with clones of `rows[start..end]` without an intermediate `Vec`.
@@ -317,28 +333,10 @@ fn extend_shared_range<T: Clone>(
     start: usize,
     end: usize,
 ) {
-    if start == end {
-        return;
-    }
-    let pages = rows.pages();
-    if let [flat] = pages {
-        dst.extend_from_slice(&flat[start..end]);
-        return;
-    }
-    let prefix = rows.page_prefix();
-    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
-        return;
-    };
-    let mut offset = start - prefix[page_idx];
-    let mut remaining = end - start;
-    while remaining > 0 {
-        let page = &pages[page_idx];
-        let take = (page.len() - offset).min(remaining);
-        dst.extend_from_slice(&page[offset..offset + take]);
-        remaining -= take;
-        page_idx += 1;
-        offset = 0;
-    }
+    for_each_shared_chunk(rows, start, end, |chunk| {
+        dst.extend_from_slice(chunk);
+        true
+    });
 }
 
 macro_rules! indexed_topology {

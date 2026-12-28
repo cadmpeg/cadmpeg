@@ -513,3 +513,25 @@ fn an_arena_without_identity_fields_renames_its_record_alone() {
     assert_eq!(renamed.id(), member(ID).unwrap());
     assert_eq!(Value::Object(renamed.fields().unwrap()), fields);
 }
+
+#[test]
+fn cam_operation_renames_setup_and_tool_identities() {
+    let fields = cadmpeg_core::json!({
+        "setup": "f3d:cam:setup#1",
+        "tool": "f3d:cam:tool#2",
+        "name": "f3d:cam:setup#1",
+        "strategy": "adaptive"
+    });
+    let renamed = rescoped("cam_operations", &fields);
+    let out = renamed.fields().unwrap();
+    assert_eq!(
+        out["setup"],
+        Value::String(member("f3d:cam:setup#1").unwrap())
+    );
+    assert_eq!(
+        out["tool"],
+        Value::String(member("f3d:cam:tool#2").unwrap())
+    );
+    assert_eq!(out["name"], "f3d:cam:setup#1");
+    assert_eq!(out["strategy"], "adaptive");
+}

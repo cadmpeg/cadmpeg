@@ -64,14 +64,6 @@ impl<T: Clone> RowEdit<T> {
             Self::Current(handle) => global_arena[handle.global_index()].clone(),
         }
     }
-
-    #[inline]
-    pub(crate) fn clone_owned(&self, global_arena: &[T]) -> T {
-        match self {
-            Self::Historical(arc) => (**arc).clone(),
-            Self::Current(handle) => global_arena[handle.global_index()].clone(),
-        }
-    }
 }
 
 /// Compact per-arena list of [`RowEdit`]s for all 15 `Topology` record families.
@@ -126,33 +118,43 @@ impl CompactTopologyEdits {
     /// and cloning multiply-referenced rows and `RowEdit::Current` handles from
     /// `global_geometry`.
     pub(crate) fn materialize_into(self, global_geometry: &Topology, out: &mut Topology) {
-        macro_rules! emit {
-            ($($field:ident $arm:ident),*) => {
-                $(
-                    if !self.$field.is_empty() {
-                        out.$field.reserve(self.$field.len());
-                        for edit in self.$field {
-                            out.$field.push(edit.into_owned(&global_geometry.$field));
-                        }
-                    }
-                )*
-            };
-        }
-        topology_arenas!(emit);
+        Self::write_into(std::borrow::Cow::Owned(self), global_geometry, out);
     }
 
     /// Clones edits into `out` when the owning `CompactChangeDelta` is shared.
     pub(crate) fn clone_into(&self, global_geometry: &Topology, out: &mut Topology) {
+        Self::write_into(std::borrow::Cow::Borrowed(self), global_geometry, out);
+    }
+
+    fn write_into(
+        edits: std::borrow::Cow<'_, Self>,
+        global_geometry: &Topology,
+        out: &mut Topology,
+    ) {
         macro_rules! emit {
             ($($field:ident $arm:ident),*) => {
-                $(
-                    if !self.$field.is_empty() {
-                        out.$field.reserve(self.$field.len());
-                        for edit in &self.$field {
-                            out.$field.push(edit.clone_owned(&global_geometry.$field));
-                        }
+                match edits {
+                    std::borrow::Cow::Owned(owned) => {
+                        $(
+                            if !owned.$field.is_empty() {
+                                out.$field.reserve(owned.$field.len());
+                                for edit in owned.$field {
+                                    out.$field.push(edit.into_owned(&global_geometry.$field));
+                                }
+                            }
+                        )*
                     }
-                )*
+                    std::borrow::Cow::Borrowed(borrowed) => {
+                        $(
+                            if !borrowed.$field.is_empty() {
+                                out.$field.reserve(borrowed.$field.len());
+                                for edit in &borrowed.$field {
+                                    out.$field.push(edit.resolve(&global_geometry.$field).clone());
+                                }
+                            }
+                        )*
+                    }
+                }
             };
         }
         topology_arenas!(emit);

@@ -418,7 +418,7 @@ impl<'a> F3zSession<'a> {
         }
         let weights: Vec<u64> = reachable
             .iter()
-            .map(|&id| self.member_working_bytes(id))
+            .map(|&id| self.member_working_bytes(id, MEMBER_INFLIGHT_WEIGHT_BUDGET))
             .collect();
         let inflight = std::sync::Mutex::new((0_u64, 0_usize));
         let slot_free = std::sync::Condvar::new();
@@ -464,7 +464,7 @@ impl<'a> F3zSession<'a> {
             },
             |member| {
                 member.as_ref().map_or(0, |m| {
-                    let raw = self.member_working_bytes(&m.id);
+                    let raw = self.member_working_bytes(&m.id, MEMBER_INFLIGHT_WEIGHT_BUDGET);
                     usize::try_from(raw).unwrap_or(MEMBER_INFLIGHT_WEIGHT_WINDOW)
                 })
             },
@@ -478,7 +478,7 @@ impl<'a> F3zSession<'a> {
         decoded
     }
 
-    fn member_working_bytes(&self, id: &str) -> u64 {
+    pub(super) fn member_working_bytes(&self, id: &str, fallback: u64) -> u64 {
         if let Some(ClassifiedMember::Scanned {
             working_bytes: Some(bytes),
             ..
@@ -490,7 +490,7 @@ impl<'a> F3zSession<'a> {
             .iter()
             .find(|m| m.id == id)
             .and_then(|m| m.bytes.checked_mul(8))
-            .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET)
+            .unwrap_or(fallback)
     }
 
     fn reachable_members(&self) -> Vec<&str> {
