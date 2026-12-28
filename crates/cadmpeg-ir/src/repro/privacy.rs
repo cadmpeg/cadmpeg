@@ -306,7 +306,7 @@ fn sanitize(
                 return;
             }
             if is_guid_hyphenated(text) {
-                let ordinal = replacements.len();
+                let ordinal = replacements.len() + 1;
                 *text = replacements
                     .entry(text.clone())
                     .or_insert_with(|| format!("00000000-0000-0000-0000-{ordinal:012x}"))

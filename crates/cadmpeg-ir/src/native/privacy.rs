@@ -23,6 +23,8 @@ pub struct RecordFields {
 pub type NativeFields = BTreeMap<String, RecordFields>;
 
 const PROBE: &str = "__cadmpeg_repro_probe__";
+const PROBE_GUID: &str = "11111111-1111-1111-1111-111111111111";
+const PROBE_GUID_ALT: &str = "22222222-2222-2222-2222-222222222222";
 /// A number that neither a byte nor a UTF-16 code unit holds.
 const WIDE_NUMBER: u64 = 1 << 16;
 
@@ -165,7 +167,19 @@ pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
         }
     }
     for (path, text) in string_paths {
-        match refusal::<T>(&mut value, &path, PROBE.into(), json.len()) {
+        let first = refusal::<T>(&mut value, &path, PROBE.into(), json.len());
+        let result = match first {
+            Some(Refusal::Value) if cadmpeg_core::text::is_guid_hyphenated(&text) => {
+                let probe = if text.eq_ignore_ascii_case(PROBE_GUID) {
+                    PROBE_GUID_ALT
+                } else {
+                    PROBE_GUID
+                };
+                refusal::<T>(&mut value, &path, probe.into(), json.len())
+            }
+            other => other,
+        };
+        match result {
             None => return,
             Some(Refusal::None) => {}
             Some(Refusal::Value) => {
