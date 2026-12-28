@@ -16,7 +16,7 @@ use cadmpeg_ir::Annotations;
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::{Carriers, FaceCarrier};
-use crate::mesh_index::{corner_reach, MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
+use crate::mesh_index::{mesh_points, MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
 use crate::surface_distance::point_box;
 use crate::surfacic_mesh::group_vertices;
 
@@ -163,11 +163,7 @@ fn shown_bodies<'a>(
     tessellation: &Tessellation,
     outlines: &[Outline<'a>],
 ) -> Result<Vec<ShownBody>, ResourceLimit> {
-    let vertices = tessellation
-        .vertices()
-        .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .collect::<Vec<_>>();
+    let vertices = mesh_points(tessellation);
     let Some(bounds) = point_box(&vertices) else {
         return Ok(Vec::new());
     };
@@ -220,7 +216,7 @@ fn sites(outline: &Outline<'_>, index: &MeshIndex<'_>) -> Option<Vec<Vec<usize>>
         .points
         .iter()
         .map(|&point| {
-            let sites = index.within(point, corner_reach(point));
+            let sites = index.corner_sites(point);
             (!sites.is_empty()).then_some(sites)
         })
         .collect()

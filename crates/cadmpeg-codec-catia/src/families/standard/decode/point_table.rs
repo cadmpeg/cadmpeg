@@ -39,7 +39,7 @@ impl SpineRows {
         };
         Ok((|| {
             let tables = fbb::parse_edge_tables(spine, run.after_faces())?;
-            let vertex_points = fbb::parse_vertex_table(spine, tables.vertex_table)?;
+            let vertex_points = tables.vertices(spine)?;
             let trims = fbb::parse_trim_chain(
                 spine,
                 run.face_start(),

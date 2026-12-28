@@ -32,7 +32,9 @@ use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::stream_descriptor_header as stream_desc;
 use crate::wire::bytes::parse_count;
-use crate::wire::records::{LogicalExtents, SourceExtent};
+use crate::wire::records::{
+    vertex_table, LogicalExtents, SourceExtent, VERTEX_ROW, VERTEX_ROW_BYTES, VERTEX_TABLE,
+};
 
 mod declared_contents;
 pub(crate) mod nested_store;
@@ -715,15 +717,14 @@ fn e5_marker_at(data: &[u8], position: usize) -> bool {
 }
 
 fn vertex_row_at(data: &[u8], position: usize) -> bool {
-    let Some(row_end) = position.checked_add(15) else {
+    let Some(row_end) = position.checked_add(VERTEX_ROW_BYTES) else {
         return false;
     };
     data.get(position..row_end)
-        .is_some_and(|row| row[..3] == [0x05, 0x08, 0x01])
+        .is_some_and(|row| row.starts_with(&VERTEX_ROW))
 }
 
 const EDGE_DELIMITER: &[u8; 8] = &[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
-const VERTEX_MARKER: &[u8; 3] = &[0x05, 0x08, 0x01];
 pub(crate) const E5_MARKER: &[u8; 3] = &[0xe5, 0x0d, 0x03];
 
 #[derive(Debug, Clone)]
@@ -1328,8 +1329,6 @@ pub(crate) fn is_fbb_row(bytes: &[u8]) -> bool {
 }
 
 const ANALYTIC_MARKER_KINDS: [u8; 8] = [0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38];
-const VERTEX_TABLE_HEADER: [u8; 2] = [0x01, 0x06];
-const VERTEX_RECORD_BYTES: usize = 15;
 const UTF16_MAIN_DATA_STREAM: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
 
 pub(crate) fn has_fbb_face_run(data: &[u8]) -> bool {
@@ -1339,25 +1338,11 @@ pub(crate) fn has_fbb_face_run(data: &[u8]) -> bool {
 }
 
 pub(crate) fn has_counted_vertex_table(data: &[u8]) -> bool {
-    let mut search = 0;
-    while search + VERTEX_TABLE_HEADER.len() <= data.len() {
-        let Some(relative) = find(&data[search..], &VERTEX_TABLE_HEADER) else {
-            return false;
-        };
-        let header = search + relative;
-        let mut position = header + VERTEX_TABLE_HEADER.len();
-        if parse_count(data, &mut position).is_some_and(|count| {
-            count >= 1
-                && data
-                    .get(position..position + 3)
-                    .is_some_and(|marker| marker == VERTEX_MARKER)
-                && position + VERTEX_RECORD_BYTES <= data.len()
-        }) {
-            return true;
-        }
-        search = header + 1;
-    }
-    false
+    memchr::memmem::find_iter(data, &VERTEX_TABLE).any(|header| {
+        let mut position = header + VERTEX_TABLE.len();
+        parse_count(data, &mut position).is_some_and(|count| count >= 1)
+            && vertex_row_at(data, position)
+    })
 }
 
 pub(crate) fn has_framed_analytic_marker(data: &[u8]) -> bool {
@@ -1387,33 +1372,15 @@ pub(crate) fn counted_vertex_tables(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
     let mut search = 0;
     while let Some(relative) = data
         .get(search..)
-        .and_then(|rest| memchr::memmem::find(rest, &VERTEX_TABLE_HEADER))
+        .and_then(|rest| memchr::memmem::find(rest, &VERTEX_TABLE))
     {
         let header = search + relative;
         search = header + 1;
-        let mut position = header + VERTEX_TABLE_HEADER.len();
-        let Some(rows) = parse_count(data, &mut position)
-            .filter(|count| *count > 0)
-            .and_then(|count| {
-                let end = count
-                    .checked_mul(VERTEX_RECORD_BYTES)?
-                    .checked_add(position)?;
-                Some((count, data.get(position..end)?))
-            })
-        else {
-            continue;
-        };
-        let (count, rows) = rows;
-        if !rows
-            .chunks_exact(VERTEX_RECORD_BYTES)
-            .all(|row| row.starts_with(VERTEX_MARKER))
-        {
-            continue;
-        }
-        let points: Vec<FinitePoint3> = crate::wire::records::scan_vertex_records(rows).collect();
-        if points.len() == count {
-            search = position + rows.len();
-            tables.push(points);
+        if let Some((points, end)) = vertex_table(data, header) {
+            if !points.is_empty() {
+                search = end;
+                tables.push(points);
+            }
         }
     }
     tables
@@ -1989,7 +1956,7 @@ pub(crate) fn scan_bytes<'a>(
             .map(|range| (range.end - range.start) / fbb_row::LEN)
             .sum();
         census.edge_delimiters = count_subslice(b, EDGE_DELIMITER);
-        census.vertex_markers = count_subslice(b, VERTEX_MARKER);
+        census.vertex_markers = count_subslice(b, &VERTEX_ROW);
     }
 
     let document_kind = classify_v5_with_outer(

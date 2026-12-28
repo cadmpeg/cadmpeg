@@ -29,8 +29,8 @@ use cadmpeg_ir::CadIr;
 use super::mesh::circle_form;
 use super::{
     centroid, cross, distance, endpoint_box_matches, fit_plane, parse_count, parse_point_row,
-    parse_vertices, point_bounds, point_run_id, polygon_normal, sub, unit, vertex_index,
-    DisplaySpine, PointRunModel, MIN_ROW_BYTES,
+    point_bounds, point_run_id, polygon_normal, sub, unit, vertex_index, DisplaySpine,
+    PointRunModel, MIN_ROW_BYTES,
 };
 use crate::boundary_roles::{outer_boundary, project_source_point, OuterBoundary};
 use crate::face_family::FaceFamilies;
@@ -41,6 +41,7 @@ use crate::families::standard::records::{
     StandardSurfaceRecord,
 };
 use crate::nurbs::LaneRefusals;
+use crate::wire::records::vertex_table;
 
 pub(super) const CARRIER_TOL: f64 = 2.0e-3;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
@@ -176,10 +177,7 @@ pub(super) fn parse_tables_with_mode(
     if !valid_kinds {
         return None;
     }
-    if main.get(position..position.checked_add(2)?) != Some(&[0x01, 0x06]) {
-        return None;
-    }
-    let (vertices, next) = parse_vertices(main, position)?;
+    let (vertices, next) = vertex_table(main, position)?;
     if vertices.is_empty() {
         return None;
     }
@@ -193,7 +191,7 @@ pub(super) fn parse_tables_with_mode(
         face_start: run.face_start(),
         face_count,
         rows,
-        vertices,
+        vertices: vertices.into_iter().map(|at| at.get().into()).collect(),
     })
 }
 

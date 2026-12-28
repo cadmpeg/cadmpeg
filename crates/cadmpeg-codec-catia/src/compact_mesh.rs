@@ -20,7 +20,7 @@ use crate::layout::{
     compact_face_mesh_prefix as mesh_prefix, compact_face_record_header as record_header,
 };
 use crate::loss::CatiaLossCode;
-use crate::mesh_index::{corner_reach, MeshIndex};
+use crate::mesh_index::{mesh_points, MeshIndex};
 use crate::surface_distance::{box_holds, point_box, vertex_rounding};
 use crate::surfacic_mesh::vertex_boxes;
 use crate::visualization_table::{
@@ -594,11 +594,7 @@ fn mesh_agrees(
     node: &CompactNode,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let sag = f64::from(node.sag);
-    let vertices: Vec<Point3> = tessellation
-        .vertices()
-        .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .collect();
+    let vertices = mesh_points(tessellation);
     if vertices.is_empty() {
         return Ok(false);
     }
@@ -629,10 +625,9 @@ fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
         .collect();
     let index = MeshIndex::new(&positions);
     !stored.is_empty()
-        && stored.iter().all(|&point| {
-            let reach = corner_reach(point);
-            !index.within(point, reach).is_empty()
-        })
+        && stored
+            .iter()
+            .all(|&point| !index.corner_sites(point).is_empty())
 }
 
 fn boxes_agree(vertices: &[Point3], stored: &[[f64; 6]], sag: f64) -> bool {

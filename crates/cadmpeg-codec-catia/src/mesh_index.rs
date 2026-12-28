@@ -4,6 +4,8 @@
 use std::borrow::Cow;
 
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::surface_distance::vertex_rounding;
 
@@ -14,6 +16,11 @@ pub(crate) const INDEX_CELL_MM: f64 = 1.0;
 /// incidence tolerance, and the rounding of display coordinates to binary32.
 pub(crate) fn corner_reach(point: Point3) -> f64 {
     (INCIDENCE_MM + vertex_rounding(point)).min(INDEX_CELL_MM)
+}
+
+pub(crate) fn mesh_points(mesh: &Tessellation) -> Vec<Point3> {
+    let vertices = mesh.vertices().into_iter();
+    vertices.map(FinitePoint3::get).collect()
 }
 
 pub(crate) struct MeshIndex<'a> {
@@ -37,7 +44,12 @@ impl<'a> MeshIndex<'a> {
         self.points[at]
     }
 
-    pub(crate) fn within(&self, query: Point3, radius: f64) -> Vec<usize> {
+    /// The display vertices that can show the stored corner `point`.
+    pub(crate) fn corner_sites(&self, point: Point3) -> Vec<usize> {
+        self.within(point, corner_reach(point))
+    }
+
+    fn within(&self, query: Point3, radius: f64) -> Vec<usize> {
         self.around(query, radius)
             .filter(|&at| self.points[at].distance(query) <= radius)
             .collect()

@@ -1,9 +1,8 @@
 //! Byte-level parsing for standard nested CATIA V5 B-rep (`FBB`) streams:
 //! edge/vertex tables, trim records, packet triangles, and face parsers.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -14,6 +13,7 @@ use crate::mesh_boundary::boundary_cycles;
 use crate::trim_packet::TrimRecord;
 use crate::trim_packet::{chain_budget, read_handle, trim_record, trim_record_layout, TRIM_KINDS};
 use crate::wire::bytes::parse_count;
+use crate::wire::records::{vertex_table, VERTEX_TABLE};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
@@ -31,7 +31,6 @@ fn edge_delimiter_family(bytes: &[u8], position: usize) -> Option<u8> {
 
 const STANDARD_DELIMITER_FAMILY: u8 = 2;
 const COMPACT_DELIMITER_FAMILY: u8 = 1;
-const VERTEX_RECORD_BYTES: usize = 3 + 3 * size_of::<f32>();
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct EdgeTables {
@@ -212,15 +211,14 @@ pub(super) fn standard_vertex_points(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<Vec<FinitePoint3>>, CodecError> {
-    Ok(selected_standard_edge_tables(ctx, bytes)?
-        .and_then(|tables| parse_vertex_table(bytes, tables.vertex_table)))
+    Ok(selected_standard_edge_tables(ctx, bytes)?.and_then(|tables| tables.vertices(bytes)))
 }
 
 pub(super) fn fbb_only_vertex_points(bytes: &[u8]) -> Option<Vec<FinitePoint3>> {
     let face_run = largest_fbb_run(bytes)?;
     let after_faces = face_run.after_faces();
     let tables = parse_fbb_edge_tables(bytes, after_faces)?;
-    parse_vertex_table(bytes, tables.vertex_table)
+    tables.vertices(bytes)
 }
 
 pub(crate) fn has_compact_second_kind_table(bytes: &[u8]) -> bool {
@@ -247,7 +245,7 @@ pub(crate) fn stored_nested_spine_points(
             let table = layout
                 .edge_table_form
                 .parse(bytes, layout.face_run.after_faces())
-                .and_then(|tables| parse_vertex_table(bytes, tables.vertex_table));
+                .and_then(|tables| tables.vertices(bytes));
             if let Some(table) = table {
                 points.extend(table);
             }
@@ -282,7 +280,7 @@ fn tables_of_one_width(
     let mut solutions = [1, 2, 3]
         .into_iter()
         .filter_map(parse)
-        .filter(|tables| vertex_table_end(bytes, tables.vertex_table).is_some());
+        .filter(|tables| vertex_table(bytes, tables.vertex_table).is_some());
     let solution = solutions.next()?;
     solutions.next().is_none().then_some(solution)
 }
@@ -351,7 +349,7 @@ pub(super) fn parse_fbb_edge_tables_width(
             return None;
         }
         position += EDGE_DELIMITER.len();
-        if bytes.get(position..position + 2) == Some(&[0x01, 0x06]) {
+        if bytes.get(position..position + 2) == Some(&VERTEX_TABLE) {
             break;
         }
     }
@@ -510,24 +508,11 @@ pub(crate) struct FbbPopulationLayout {
     pub(crate) edge_table_form: EdgeTableForm,
 }
 
-fn vertex_table_end(bytes: &[u8], position: usize) -> Option<usize> {
-    if bytes.get(position..position + 2) != Some(&[0x01, 0x06]) {
-        return None;
+impl EdgeTables {
+    /// The points of the vertex table that follows the edge tables.
+    pub(crate) fn vertices(&self, bytes: &[u8]) -> Option<Vec<FinitePoint3>> {
+        vertex_table(bytes, self.vertex_table).map(|(points, _)| points)
     }
-    let mut cursor = position + 2;
-    let count = parse_count(bytes, &mut cursor)?;
-    let end = cursor.checked_add(count.checked_mul(VERTEX_RECORD_BYTES)?)?;
-    let records = bytes.get(cursor..end)?;
-    for record in records.chunks_exact(VERTEX_RECORD_BYTES) {
-        if record.get(..3) != Some(&[0x05, 0x08, 0x01][..]) {
-            return None;
-        }
-        for offset in [3, 7, 11] {
-            let value = View::f32_le_at(record, offset)?;
-            FiniteReal::new(f64::from(value))?;
-        }
-    }
-    Some(end)
 }
 
 pub(super) fn population_spine<'a>(
@@ -543,7 +528,7 @@ pub(super) fn population_spine<'a>(
         layout.face_run.face_count(),
         tables.handle_width,
     )?;
-    let end = vertex_table_end(bytes, tables.vertex_table)?;
+    let (_, end) = vertex_table(bytes, tables.vertex_table)?;
     bytes.get(trim_start..end)
 }
 
@@ -698,7 +683,7 @@ pub(crate) fn parse_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTab
 
 pub(super) fn parse_standard_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTables> {
     if let Some(tables) = parse_standard_edge_tables_width(bytes, position, 2) {
-        if vertex_table_end(bytes, tables.vertex_table).is_some() {
+        if vertex_table(bytes, tables.vertex_table).is_some() {
             return Some(tables);
         }
     }
@@ -730,7 +715,7 @@ fn parse_standard_edge_tables_width(
         let first_table_rows = *first_table_rows.get_or_insert(rows.len());
         if family == COMPACT_DELIMITER_FAMILY && compact {
             position += edge_delimiter::LEN;
-            vertex_table_end(bytes, position)?;
+            vertex_table(bytes, position)?;
             return Some(EdgeTables {
                 rows,
                 first_table_rows,
@@ -744,7 +729,7 @@ fn parse_standard_edge_tables_width(
         while edge_delimiter_family(bytes, position) == Some(STANDARD_DELIMITER_FAMILY) {
             position += edge_delimiter::LEN;
         }
-        if bytes.get(position..position + 2) == Some(&[0x01, 0x06]) {
+        if bytes.get(position..position + 2) == Some(&VERTEX_TABLE) {
             return Some(EdgeTables {
                 rows,
                 first_table_rows,
@@ -753,38 +738,6 @@ fn parse_standard_edge_tables_width(
             });
         }
     }
-}
-
-/// The counted `05 08 01` vertex table at `position`, every coordinate
-/// admitted finite.
-pub(crate) fn parse_vertex_table(bytes: &[u8], mut position: usize) -> Option<Vec<FinitePoint3>> {
-    let rest = bytes.get(position..)?;
-    if !rest.starts_with(&[0x01, 0x06]) {
-        return None;
-    }
-    position += 2;
-    let count = parse_count(bytes, &mut position)?;
-    if count > bytes.get(position..).map_or(0, <[u8]>::len) / VERTEX_RECORD_BYTES {
-        return None;
-    }
-    let mut points = Vec::new();
-
-    for _ in 0..count {
-        if bytes.get(position..position + 3) != Some(&[0x05, 0x08, 0x01][..]) {
-            return None;
-        }
-        position += 3;
-        let mut coordinates = [FiniteReal::ZERO; 3];
-        for coordinate in &mut coordinates {
-            let value = View::f32_le_at(bytes, position)?;
-            let finite = FiniteReal::new(f64::from(value))?;
-            *coordinate = finite;
-            position += 4;
-        }
-        let [x, y, z] = coordinates;
-        points.push(FinitePoint3::from_coordinates(x, y, z));
-    }
-    Some(points)
 }
 
 pub(crate) fn parse_trim_chain(
