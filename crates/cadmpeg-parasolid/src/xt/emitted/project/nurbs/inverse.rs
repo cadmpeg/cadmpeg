@@ -366,10 +366,9 @@ fn nurbs_curve_surface_deviation(
     let Some(mut parameters) = nurbs_curve_sample_parameters(curve, range) else {
         return Ok(None);
     };
-    let count = parameters.len();
-    for index in 0..count.saturating_sub(1) {
+    for index in 1..parameters.len() {
         if let Some(mid) =
-            cadmpeg_ir::math::interpolate(parameters[index], parameters[index + 1], 0.5)
+            cadmpeg_ir::math::interpolate(parameters[index - 1], parameters[index], 0.5)
         {
             parameters.push(mid.get());
         }
