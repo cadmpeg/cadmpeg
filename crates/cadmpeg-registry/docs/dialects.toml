@@ -1772,7 +1772,7 @@ witness = "code:crates/cadmpeg-asm/src/dialect.rs"
 # its carrier: SLDPRT uses the 64-byte region after its u16-length description;
 # NX uses the first 512 inflated bytes. No complete token value causes refusal.
 #
-# A standalone transmit file (.x_b/.x_t) is the `xt` format below; its binary
+# A standalone transmit file (.x_b/.x_t/.xmt_bin/.xmt_txt) is the `xt` format below; its binary
 # stream classifies against these rows as an extra layer.
 #
 # The schema token selects one shared identity row. Admission remains a host
@@ -1893,7 +1893,7 @@ title = "Onshape bundle with another schema"
 discriminants = { schema = "other" }
 witness = "code:crates/cadmpeg-codec-onshape/src/dialect.rs"
 # --------------------------------------------------------------------------
-# Standalone Parasolid transmit files (.x_b/.x_t)
+# Standalone Parasolid transmit files (.x_b/.x_t/.xmt_bin/.xmt_txt)
 # --------------------------------------------------------------------------
 # A transmit file opens with two fixed banner lines and a `**PART<n>;`
 # preamble that ends at a `**END_OF_HEADER` line (`parasolid.md` §3.1). The

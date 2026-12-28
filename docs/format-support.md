@@ -811,6 +811,7 @@ Feature history (L4), design completeness (L6), and assemblies (L7) are inapplic
 ### Read profile
 
 - **Preamble and streams (Partial):**
+  - Recognizes standalone Parasolid binary (`.x_b`, `.xmt_bin`) and text (`.x_t`, `.xmt_txt`) transmit files by content banner.
   - Frames preambles under `LF` and `CR LF` line endings, transferring entries as source attributes keyed `preamble.<n>.<KEY>` (where `<n>` is the `**PART<n>;` section number); repeated keys in one section preserve each subsequent value as `preamble.<n>.<KEY>#<k>`.
   - Decodes neutral-binary streams, bare-binary streams converted to neutral-binary ([`formats/parasolid.md`](formats/parasolid.md#11-bare-binary-encoding) §1.1), and text streams (`xt:transmit-text`) parsed into neutral-binary through the shared Parasolid driver into bodies, shells, faces, loops, coedges, edges, vertices, analytic and NURBS carriers, attributes, and groups.
   - Streams whose schema lacks its own field lists frame using a nearby schema's field lists ([`formats/parasolid.md`](formats/parasolid.md#2-schema-self-description) §2).
@@ -841,7 +842,7 @@ Feature history (L4), design completeness (L6), and assemblies (L7) are inapplic
 
 ### Write and round trip
 
-- **Native write (Partial — `--to xt` synthesizes `xt:transmit-binary`):** Emits a `FORMAT=binary` preamble followed by one neutral-binary transmit stream containing all bodies in one partition via the shared Parasolid transmit writer.
+- **Native write (Partial — `--to xt` or `.x_b`/`.xmt_bin` output synthesizes `xt:transmit-binary`):** Emits a `FORMAT=binary` preamble followed by one neutral-binary transmit stream containing all bodies in one partition via the shared Parasolid transmit writer.
   - **Occurrence tree synthesis:** Encodes `ASSEMBLY`, `INSTANCE`, and `TRANSFORM` records that re-decode as the same tree: unreferenced `ASSEMBLY` for a root occurrence, `INSTANCE` placing `BODY` or `ASSEMBLY` for a child occurrence, and shared `ASSEMBLY` for equal subtrees. Root occurrences with bodies and no children emit an `ASSEMBLY` with identity `INSTANCE`s; placed root occurrences emit an `ASSEMBLY` with one `INSTANCE`; empty-part occurrences emit an `INSTANCE` of an empty `ASSEMBLY`; identity root occurrences without bodies whose sole child is a placed part or identity one-body part emit an `ASSEMBLY` with one identity `INSTANCE`. A root part referencing one body twice reads back with a different tree shape (`xt:writer.occurrence-assumed`).
   - **Curves, pcurves, and procedural carriers:**
     - Parameter-space line, conic, or harmonic curve uses without a range receive the interval reaching their edge vertices within the reader's endpoint allowance (edge, vertex, and pcurve fit tolerances, and at least the modeler linear resolution); uses missing beyond that allowance are omitted.

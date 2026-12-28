@@ -257,9 +257,9 @@ writable!(
     XT,
     XT_OUTPUT,
     cadmpeg_ir::format_id!("xt"),
-    &["x_b", "x_t"],
+    &["x_b", "x_t", "xmt_bin", "xmt_txt"],
     || Box::new(cadmpeg_codec_xt::XtCodec),
-    &["x_b"],
+    &["x_b", "xmt_bin"],
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_xt::XtCodec)
 );

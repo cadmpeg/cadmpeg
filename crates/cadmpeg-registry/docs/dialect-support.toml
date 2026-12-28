@@ -1540,17 +1540,19 @@ dialect = "xt:transmit-binary"
 read = "detected"
 write = "emitted"
 reason = """
-the shared Parasolid driver decodes the stream after the preamble. The golden
-that pins the row is code-built. The writer synthesizes the preamble and one
-neutral-binary transmit stream from neutral IR (encode.rs)"""
+the shared Parasolid driver decodes the binary transmit stream (.x_b, .xmt_bin)
+after the preamble. The golden that pins the row is code-built. The writer
+synthesizes the preamble and one neutral-binary transmit stream from neutral IR
+(encode.rs)"""
 
 [[support]]
 dialect = "xt:transmit-text"
 read = "detected"
 write = "none"
 reason = """
-the text tokens are read into the neutral-binary stream they state, and the
-shared Parasolid driver decodes that stream as for `xt:transmit-binary`"""
+the text tokens (.x_t, .xmt_txt) are read into the neutral-binary stream they
+state, and the shared Parasolid driver decodes that stream as for
+`xt:transmit-binary`"""
 
 [[support]]
 dialect = "xt:unknown"
