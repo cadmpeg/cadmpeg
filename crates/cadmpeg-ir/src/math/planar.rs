@@ -716,6 +716,181 @@ pub fn circle_intersections(
     Some(points)
 }
 
+/// Whether `point` lies strictly inside `polygon`, excluding edges within `tolerance`.
+#[must_use]
+pub fn strictly_inside_polygon(point: Point2, polygon: &[Point2], tolerance: f64) -> bool {
+    let within = |at: f64, a: f64, b: f64| at >= a.min(b) - tolerance && at <= a.max(b) + tolerance;
+    let mut inside = false;
+    for (left, right) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
+        if within(point.u, left.u, right.u)
+            && within(point.v, left.v, right.v)
+            && matches!(
+                [point, *left, *right].map(FinitePoint2::new),
+                [Some(p), Some(a), Some(b)] if point_segment_distance(p, a, b) <= tolerance
+            )
+        {
+            return false;
+        }
+        inside ^= ray_crosses(point, *left, *right);
+    }
+    inside
+}
+
+/// Axis-aligned bounding box `[low, high]` of `polygon`.
+#[must_use]
+pub fn polygon_box(polygon: &[Point2]) -> [Point2; 2] {
+    let empty = [f64::INFINITY, f64::NEG_INFINITY].map(|at| Point2::new(at, at));
+    polygon.iter().fold(empty, |[low, high], point| {
+        [
+            Point2::new(low.u.min(point.u), low.v.min(point.v)),
+            Point2::new(high.u.max(point.u), high.v.max(point.v)),
+        ]
+    })
+}
+
+struct PolygonSegment {
+    index: usize,
+    start: Point2,
+    end: Point2,
+    min_u: f64,
+    max_u: f64,
+    min_v: f64,
+    max_v: f64,
+}
+
+fn sorted_polygon_segments(
+    polygon: &[Point2],
+    clip: [Point2; 2],
+    tolerance: f64,
+) -> Vec<PolygonSegment> {
+    let [low, high] = clip;
+    let mut segments = polygon
+        .iter()
+        .zip(polygon.iter().cycle().skip(1))
+        .take(polygon.len())
+        .enumerate()
+        .filter_map(|(index, (&start, &end))| {
+            let min_u = start.u.min(end.u);
+            let max_u = start.u.max(end.u);
+            let min_v = start.v.min(end.v);
+            let max_v = start.v.max(end.v);
+            (max_u >= low.u - tolerance
+                && min_u <= high.u + tolerance
+                && max_v >= low.v - tolerance
+                && min_v <= high.v + tolerance)
+                .then_some(PolygonSegment {
+                    index,
+                    start,
+                    end,
+                    min_u,
+                    max_u,
+                    min_v,
+                    max_v,
+                })
+        })
+        .collect::<Vec<_>>();
+    segments.sort_unstable_by(|left, right| left.min_u.total_cmp(&right.min_u));
+    segments
+}
+
+/// Whether the boundaries of `left` and `right` intersect within `tolerance`.
+/// When `same_polygon` is true, shared and adjacent edges are skipped.
+#[must_use]
+pub fn polygon_boundaries_intersect(
+    left: &[Point2],
+    right: &[Point2],
+    tolerance: f64,
+    same_polygon: bool,
+) -> bool {
+    let [left_box, right_box] = [left, right].map(polygon_box);
+    let left_segments = sorted_polygon_segments(left, right_box, tolerance);
+    let right_segments = sorted_polygon_segments(right, left_box, tolerance);
+    let mut first_right = 0usize;
+    for left_seg in &left_segments {
+        while first_right < right_segments.len()
+            && right_segments[first_right].max_u < left_seg.min_u - tolerance
+        {
+            first_right += 1;
+        }
+        for right_seg in &right_segments[first_right..] {
+            if right_seg.min_u > left_seg.max_u + tolerance {
+                break;
+            }
+            if right_seg.max_v < left_seg.min_v - tolerance
+                || right_seg.min_v > left_seg.max_v + tolerance
+            {
+                continue;
+            }
+            if same_polygon
+                && (left_seg.index == right_seg.index
+                    || (left_seg.index + 1) % left.len() == right_seg.index
+                    || (right_seg.index + 1) % right.len() == left_seg.index)
+            {
+                continue;
+            }
+            if segments_intersect(
+                left_seg.start,
+                left_seg.end,
+                right_seg.start,
+                right_seg.end,
+                tolerance,
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Shifts each polygon by whole multiples of `periods` so its box center is
+/// nearest to the box center of `polygons[outer]`.
+pub fn align_polygons_periodic(
+    polygons: &mut [Vec<Point2>],
+    outer: usize,
+    [u, v]: [Option<f64>; 2],
+) {
+    let middle = |polygon: &[Point2]| {
+        let [low, high] = polygon_box(polygon);
+        Point2::new(low.u.midpoint(high.u), low.v.midpoint(high.v))
+    };
+    let shift = |value: f64, target: f64, period: Option<f64>| {
+        period.map_or(0.0, |period| {
+            super::period::nearest_turn(value, target, period) - value
+        })
+    };
+    let target = middle(&polygons[outer]);
+    for polygon in polygons {
+        let from = middle(polygon);
+        let [du, dv] = [shift(from.u, target.u, u), shift(from.v, target.v, v)];
+        for point in polygon {
+            *point = Point2::new(point.u + du, point.v + dv);
+        }
+    }
+}
+
+/// Whether all polygons other than `polygons[outer]` are pairwise disjoint
+/// and lie strictly inside `polygons[outer]` without nesting inside one another.
+#[must_use]
+pub fn holes_nest_once(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -> bool {
+    let apart = polygons.iter().enumerate().all(|(index, polygon)| {
+        !polygons[index + 1..]
+            .iter()
+            .any(|other| polygon_boundaries_intersect(polygon, other, tolerance, false))
+    });
+    let inside = |hole: &[Point2], of: &[Point2]| {
+        hole.first()
+            .is_some_and(|point| strictly_inside_polygon(*point, of, tolerance))
+    };
+    apart
+        && polygons.iter().enumerate().all(|(index, hole)| {
+            index == outer
+                || polygons
+                    .iter()
+                    .enumerate()
+                    .all(|(of, polygon)| of == index || inside(hole, polygon) == (of == outer))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::cmp::Ordering;
@@ -1219,5 +1394,32 @@ mod tests {
             let expected = exact.finite_sum();
             assert_eq!(super::polygon_area_twice(poly), expected);
         }
+    }
+
+    #[test]
+    fn holes_nest_once_checks_disjointness_and_single_level_nesting() {
+        let square = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![
+                Point2::new(x0, y0),
+                Point2::new(x1, y0),
+                Point2::new(x1, y1),
+                Point2::new(x0, y1),
+            ]
+        };
+        let outer = square(0.0, 0.0, 10.0, 10.0);
+        let hole = square(1.0, 1.0, 8.0, 8.0);
+        let island = square(2.0, 2.0, 4.0, 4.0);
+        let disjoint = square(20.0, 0.0, 22.0, 2.0);
+        assert!(super::holes_nest_once(
+            &[outer.clone(), hole.clone()],
+            0,
+            1e-10
+        ));
+        assert!(!super::holes_nest_once(
+            &[outer.clone(), disjoint],
+            0,
+            1e-10
+        ));
+        assert!(!super::holes_nest_once(&[outer, hole, island], 0, 1e-10));
     }
 }

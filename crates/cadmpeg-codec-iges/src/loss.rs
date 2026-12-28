@@ -37,6 +37,7 @@ cadmpeg_ir::loss_codes! {
     EntityNotProjected => "entity.not-projected",
     GeometryNotProjected => "geometry.not-projected",
     ParameterLiteralUnusable => "parameter.literal-unusable",
+    ParameterNumericSyntaxRecovered => "parameter.numeric-syntax-recovered",
     SplineClaimRecovered => "geometry.spline-claim-recovered",
     /// A Type 126 or Type 128 active range leaves its knot domain, and the end
     /// spans are extended to it.
@@ -137,6 +138,7 @@ cadmpeg_ir::loss_codes! {
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
     WriterPcurveOmitted => "writer.pcurve-omitted",
+    WriterPcurveDirectionAssumed => "writer.pcurve-direction-assumed",
     WriterUnownedTopologyOmitted => "writer.unowned-topology-omitted",
     WriterPcurveMetadataNotRepresented => "writer.pcurve-metadata-not-represented",
     /// A face whose outer and inner loops have no Type 142 form was written
@@ -179,6 +181,7 @@ impl IgesLossCode {
             | Self::GeometryNotProjected
             | Self::CsgSolidUnsynthesized
             | Self::ParameterLiteralUnusable
+            | Self::ParameterNumericSyntaxRecovered
             | Self::SplineClaimRecovered
             | Self::SplineDomainExtended
             | Self::BoundaryPcurveOutsideSupportDomain
@@ -255,6 +258,7 @@ impl IgesLossCode {
             | Self::WriterAppearanceNotRepresented
             | Self::WriterEdgeRangeAssumed
             | Self::WriterPcurveOmitted
+            | Self::WriterPcurveDirectionAssumed
             | Self::WriterPcurveMetadataNotRepresented
             | Self::WriterUnownedTopologyOmitted
             | Self::WriterVertexLoopOmitted
@@ -291,6 +295,7 @@ impl IgesLossCode {
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::WriterEdgeRangeAssumed
             | Self::WriterLoopClassificationAssumed
+            | Self::WriterPcurveDirectionAssumed
             | Self::WriterSplineClaimAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
@@ -369,6 +374,7 @@ impl IgesLossCode {
             | Self::AttributeTableCountUnstatable
             | Self::ParameterDataQuarantined
             | Self::ParameterLiteralUnusable
+            | Self::ParameterNumericSyntaxRecovered
             | Self::CardFramingRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified | Self::SourceVersionFlagInvalid => {
                 LossTaxonomy::SourceDialectUnverified
@@ -412,6 +418,7 @@ impl IgesLossCode {
             | Self::GlobalLengthUnitUnresolved
             | Self::GlobalNoncanonicalFraming
             | Self::ParameterLiteralUnusable
+            | Self::ParameterNumericSyntaxRecovered
             | Self::ParameterCountOverdeclared
             | Self::CardFramingRecovered => Some(Severity::Warning),
             _ => None,
@@ -457,6 +464,7 @@ mod tests {
                 "entity.not-projected",
                 "geometry.not-projected",
                 "parameter.literal-unusable",
+                "parameter.numeric-syntax-recovered",
                 "geometry.spline-claim-recovered",
                 "geometry.spline-domain-extended",
                 "topology.boundary-pcurve-outside-support-domain",
@@ -543,6 +551,7 @@ mod tests {
                 "writer.face-loops-unchained",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
+                "writer.pcurve-direction-assumed",
                 "writer.unowned-topology-omitted",
                 "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
@@ -582,6 +591,7 @@ mod tests {
             [
                 "directory.metadata-noncanonical",
                 "parameter.literal-unusable",
+                "parameter.numeric-syntax-recovered",
                 "geometry.spline-domain-extended",
                 "topology.edge-vertex-disagrees",
                 "topology.boundary-curves-apart",

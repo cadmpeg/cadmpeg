@@ -20,7 +20,7 @@ use super::Builder;
 use crate::geometry;
 use crate::loss::{told, StepLossCode};
 use crate::pmi_words;
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::writer::{refs, string, Ref};
 
 mod aspects;
 mod dimensions;
@@ -516,17 +516,9 @@ impl<'a> Writer<'_, 'a> {
     }
 
     fn direction(&mut self, name: &str, direction: &NonzeroVector<3>) -> Ref {
-        let [x, y, z] = *direction.as_raw();
-        self.b.emitter.emit(
-            "DIRECTION",
-            &format!(
-                "{},({},{},{})",
-                string(name),
-                Emitter::real(x),
-                Emitter::real(y),
-                Emitter::real(z)
-            ),
-        )
+        self.b
+            .emitter
+            .named_coordinates("DIRECTION", name, *direction.as_raw())
     }
 
     fn datum_system(&mut self, annotation: &'a PmiAnnotation, references: &'a [DatumReference]) {

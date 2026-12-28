@@ -18,6 +18,18 @@ use std::ops::Range;
 
 pub(crate) const CARD_WIDTH: usize = 80;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CardWidth(usize);
+
+impl CardWidth {
+    pub(crate) const GLOBAL: Self = Self(72);
+    pub(crate) const PARAMETER: Self = Self(64);
+
+    pub(crate) const fn crosses(self, span: Range<usize>) -> bool {
+        span.end > span.start && span.start / self.0 != (span.end - 1) / self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Section {
