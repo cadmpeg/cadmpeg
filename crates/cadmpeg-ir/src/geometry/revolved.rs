@@ -231,7 +231,7 @@ impl RevolvedForm {
             RevolvedProfile::Ruled { slope, ratio, .. } => {
                 let [low, high] = v.map(|v| self.radius_at(v).abs());
                 let ratio = ratio.max(1.0);
-                [low.max(high) * ratio, (slope * ratio).hypot(1.0)]
+                [low.max(high) * ratio, (slope * ratio).portable_hypot(1.0)]
             }
             RevolvedProfile::Circular { offset, radius } => {
                 [offset.abs() + radius.abs(), radius.abs()]

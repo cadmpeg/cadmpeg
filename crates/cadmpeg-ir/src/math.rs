@@ -518,6 +518,15 @@ pub fn interpolate(start: f64, end: f64, fraction: f64) -> Option<FiniteReal> {
     sum::finite_dot([1.0 - fraction, fraction], [start, end]).ok()
 }
 
+/// The decimal of `number` with the fewest digits that `accepted` takes, and
+/// `number` where it takes none with up to 17 digits.
+pub fn shortest_decimal(number: f64, accepted: impl Fn(f64) -> bool) -> f64 {
+    (0..17)
+        .filter_map(|places| format!("{number:.places$e}").parse::<f64>().ok())
+        .find(|decimal| accepted(*decimal))
+        .unwrap_or(number)
+}
+
 /// The finite fraction `(parameter - start) / (end - start)`.
 /// Exact differences retain finite quotients across overflowing widths. Fractions
 /// outside `[0, 1]` are retained for exterior knots of unclamped curves.

@@ -23,7 +23,7 @@ pub enum RuledError {
     #[error("the two curves state no finite surface with positive weights")]
     NotFinite,
     /// The surface has more than [`MAX_RULED_POLES`] poles.
-    #[error("the surface has {0} poles, which exceeds MAX_RULED_POLES")]
+    #[error("the surface has two rows of {0} poles, which exceeds MAX_RULED_POLES")]
     Poles(usize),
     /// Multiplying the spans of the curves exceeds [`MAX_BEZIER_BLENDS`].
     #[error("degree {degree} over {spans} aligned Bézier spans exceeds MAX_BEZIER_BLENDS")]
@@ -89,10 +89,9 @@ impl NurbsSurface {
 type Row = [WeightedPole<FinitePoint3>; 2];
 
 fn require_poles(rows: usize) -> Result<(), RuledError> {
-    match rows.checked_mul(2) {
-        Some(poles) if poles <= MAX_RULED_POLES => Ok(()),
-        poles => Err(RuledError::Poles(poles.unwrap_or(usize::MAX))),
-    }
+    (rows <= MAX_RULED_POLES / 2)
+        .then_some(())
+        .ok_or(RuledError::Poles(rows))
 }
 
 /// The rows of two curves with one degree and knot vector whose weights differ
@@ -153,10 +152,10 @@ fn product_rows(
                 .skip(joined)
                 .map(|(first, second)| [first, second]),
         );
-        knots.extend(vec![first.domain[0]; order + 1 - joined]);
+        knots.extend(std::iter::repeat_n(first.domain[0], order + 1 - joined));
     }
     if let Some([last, _]) = aligned.last() {
-        knots.extend(vec![last.domain[1]; order + 1]);
+        knots.extend(std::iter::repeat_n(last.domain[1], order + 1));
     }
     Ok((degree, knots, rows))
 }
