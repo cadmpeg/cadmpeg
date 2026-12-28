@@ -2739,10 +2739,13 @@ one archive index, component registration keeps the original index on the
 first record and assigns a distinct unused index to each later record.
 References to the original index therefore resolve to the first record.
 
-CADIR decision: duplicate archive layer indexes preserve their raw indexes and
-withhold object bindings for the colliding index, matching duplicate group
-indexes in §20.2. Duplicate non-nil layer UUIDs are ambiguous: neither record
-owns the UUID and both fall back to index/offset keys.
+CADIR decision: matching openNURBS (`opennurbs_extensions.cpp:583-660, 1474-1504,
+1854-1955, 2412, 3046`), the first record holding a non-nil UUID owns that
+UUID across objects, history, presentation tables (including groups), and
+layers; later records with the same UUID receive a fallback key and a
+`container.duplicate-record-resolved` diagnostic. Likewise, duplicate layer
+archive indexes preserve their raw indexes and resolve references to the first
+record with a diagnostic naming the assumption.
 
 ### 8.4 Rendering attributes
 
@@ -6389,14 +6392,16 @@ The writer emits packed version 1.1. The reader requires major 1 and skips
 fields after its known prefix at the class-data boundary. The group record has
 no record-end child; its CRC-bearing long-chunk boundary contains the class
 wrapper. Group membership is stored on object attributes as archive group
-indexes, not in the group class data. CADIR links an object to the unique group
-with each listed index. Duplicate group indexes produce no links for that index
-and a `presentation.record-dropped` loss. A missing or nil serialized group ID
+indexes, not in the group class data. CADIR links an object to the first group
+with each listed index, matching openNURBS (`opennurbs_extensions.cpp:1854-1955,
+2412`). Duplicate group indexes emit a `container.duplicate-record-resolved`
+diagnostic naming that assumption. A missing or nil serialized group ID
 is not a source identity; CADIR keys that record by its archive index and leaves
 `source_uuid` unset.
 
-CADIR decision: where several records of one presentation table give the same
-identity key, no record owns that key. Each of these records gets the suffix
+CADIR decision: matching openNURBS (`opennurbs_extensions.cpp:583-660,
+2412`), where several records of one presentation table give the same identity
+key, the first record owns that key. Each later colliding record gets the suffix
 `-source-offset-<offset>-record-<position>`, with the offset in 16 hexadecimal
 digits and the position in the table in 6 decimal digits, and keeps the stored
 key in `source_uuid` and `archive_index`. CADIR records one

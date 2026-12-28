@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino appearance, grouping, and lighting presentation records.
 
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
 use crate::loss::Diagnostics;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::ops::Range;
 
@@ -874,18 +873,9 @@ struct LayerHierarchyPresentation {
     expanded: Option<bool>,
 }
 
-#[derive(Debug)]
-struct LayerPlotColor(settings::LayerPlot);
-
-impl Serialize for LayerPlotColor {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.color.serialize(serializer)
-    }
-}
-
 #[derive(Debug, Default, Serialize)]
 struct LayerPlotPresentation {
-    plot_color: Option<LayerPlotColor>,
+    plot_color: Option<[u32; 4]>,
     plot_weight_mm: Option<FiniteReal>,
 }
 
@@ -2455,33 +2445,21 @@ fn parse_group(
     })
 }
 
-fn separate_repeated_ids(
-    losses: &mut Vec<LossNote>,
-    kind: &str,
-    mut rows: Vec<(&mut String, u64)>,
-) {
-    let ids = unique_index(rows.iter().map(|(id, _)| (id.as_str(), ())));
-    let repeated = rows
-        .iter()
-        .map(|(id, _)| ids.get(id.as_str()) == Some(&None))
-        .collect::<Vec<_>>();
-    drop(ids);
+fn separate_repeated_ids(losses: &mut Vec<LossNote>, kind: &str, rows: Vec<(&mut String, u64)>) {
+    let mut seen = HashSet::new();
     let mut separated = 0_usize;
-    for (order, ((id, source_offset), _)) in rows
-        .iter_mut()
-        .zip(repeated)
-        .enumerate()
-        .filter(|(_, (_, repeated))| *repeated)
-    {
-        **id = format!("{id}-source-offset-{source_offset:016x}-record-{order:06}");
-        separated += 1;
+    for (order, (id, source_offset)) in rows.into_iter().enumerate() {
+        if !seen.insert(id.clone()) {
+            *id = format!("{id}-source-offset-{source_offset:016x}-record-{order:06}");
+            separated += 1;
+        }
     }
     if separated != 0 {
         push_presentation_loss(
             losses,
             RhinoLossCode::DuplicateRecordResolved,
             format_args!(
-                "{separated} {kind} source identities were disambiguated by source offset"
+                "{separated} repeated {kind} source identities were disambiguated by source offset; first record owns the identity key"
             ),
         );
     }
@@ -3028,6 +3006,18 @@ fn parse_dimstyle_length_value(
     }
     let length = read_finite(&mut body, "length value")?;
     let unit_chunk = chunk_at(data, body.position(), body.end(), archive, false)?;
+    let (_, mut unit_reader, unit_version) = anonymous(data, unit_chunk.range(), archive)?;
+    if unit_version.0 != 1 || unit_version.1 < 0 {
+        return Err(FramingError::unsupported(
+            unit_reader.position(),
+            "unit-system version is unsupported",
+        ));
+    }
+    let unit_system = unit_reader.u32()?;
+    let meters_per_unit = read_finite(&mut unit_reader, "length-value meters per unit")?;
+    let custom_unit_name =
+        crate::settings::utf16_retained(ctx, &mut unit_reader, "Rhino length-value unit name")?;
+    unit_reader.skip_remaining()?;
     body.skip(unit_chunk.next_offset() - body.position())?;
     let context_angle_unit = body.i32()?;
     let context_locale_id = body.i32()?;
@@ -3038,10 +3028,15 @@ fn parse_dimstyle_length_value(
     reader.skip(chunk.next_offset() - reader.position())?;
     let mut value = cadmpeg_core::json!({
         "length": length,
+        "unit_system": unit_system,
         "context_angle_unit": context_angle_unit,
         "context_locale_id": context_locale_id,
         "text": length_as_string,
     });
+    if unit_system == 11 {
+        value["meters_per_unit"] = cadmpeg_core::json!(meters_per_unit);
+        value["custom_unit_name"] = cadmpeg_core::json!(custom_unit_name);
+    }
     if let Some(fmt) = string_format {
         value["string_format"] = cadmpeg_core::json!(fmt);
     }
@@ -3960,7 +3955,7 @@ fn bitmap_buffer(
     warnings: &mut Diagnostics,
 ) -> Result<(Range<usize>, usize), FramingError> {
     let start = reader.position();
-    let uncompressed_byte_len = match crate::mesh::read_compressed_buffer(
+    let uncompressed_byte_len = crate::mesh::read_compressed_buffer(
         expand,
         reader,
         "Windows bitmap",
@@ -3977,10 +3972,8 @@ fn bitmap_buffer(
             other => FramingError::structural(start, other.to_string()),
         },
         crate::geometry_error::GeometryError::Malformed(error) => error,
-    })? {
-        Some((_, len)) => len,
-        None => 0,
-    };
+    })?
+    .map_or(0, |bytes| bytes.len());
     Ok((start..reader.position(), uncompressed_byte_len))
 }
 
@@ -4550,16 +4543,21 @@ impl LayerKey {
 }
 
 pub(crate) fn layer_keys(layers: &[settings::LayerRecord]) -> Vec<LayerKey> {
-    let unique = cadmpeg_core::decode::unique_keys(layers.iter().filter_map(|layer| layer.id));
+    let mut seen = HashSet::new();
     layers
         .iter()
         .map(|layer| {
-            let uuid = layer.id.filter(|id| unique.contains(id));
-            let key = uuid.map_or_else(
-                || format!("index-{}-offset-{}", layer.index, layer.source.range.start),
-                |id| id.to_string(),
+            let id = layer.id.unwrap_or_else(Uuid::nil);
+            let had_id = !id.is_nil() && !seen.contains(&id);
+            let key = crate::wire::record_key(
+                &mut seen,
+                id,
+                format_args!("index-{}-offset-{}", layer.index, layer.source.range.start),
             );
-            LayerKey { uuid, key }
+            LayerKey {
+                uuid: had_id.then_some(id),
+                key,
+            }
         })
         .collect()
 }
@@ -5307,7 +5305,7 @@ pub(crate) fn install(
                 .plot
                 .map_or_else(LayerPlotPresentation::default, |value| {
                     LayerPlotPresentation {
-                        plot_color: Some(LayerPlotColor(value)),
+                        plot_color: Some(value.color.map(u32::from)),
                         plot_weight_mm: Some(value.weight_mm),
                     }
                 }),
@@ -5329,9 +5327,9 @@ pub(crate) fn install(
         if *count > 1 {
             push_presentation_loss(
                 &mut losses,
-                RhinoLossCode::PresentationRecordDropped,
+                RhinoLossCode::DuplicateRecordResolved,
                 format_args!(
-                    "group index {index} occurs {count} times; ambiguous member links were dropped"
+                    "group index {index} occurs {count} times; member links resolve to the first group record"
                 ),
             );
         }
@@ -5360,13 +5358,9 @@ pub(crate) fn install(
         "text style": text_styles,
     );
     for group in &mut groups {
-        group.links = if group_index_counts.get(&group.archive_index) == Some(&1) {
-            group_members
-                .remove(&group.archive_index)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        group.links = group_members
+            .remove(&group.archive_index)
+            .unwrap_or_default();
         group.links.sort();
     }
     let mut undefined_groups = group_members

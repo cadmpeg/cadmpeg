@@ -1123,25 +1123,21 @@ fn resolve_identity(
     let object_id = attributes.map_or(Uuid::nil(), |value| value.object_id);
     let record_id = crate::records::object_record_id(source_order);
     let layer_index = attributes.map_or(-1, |value| value.layer_index);
-    let layer = match layers.resolve(layer_index) {
-        LayerMatch::Unique(layer) => Some(layer),
-        LayerMatch::Ambiguous => {
-            if attributes.is_some() {
-                warnings.push_coded(crate::loss::RhinoLossCode::DuplicateRecordResolved, format_args!(
-                    "object {record_id} ({object_id}) references ambiguous layer index {layer_index}; layer binding withheld"
-                ));
-            }
-            None
+    let layer = layers.resolve(layer_index);
+    if attributes.is_some() {
+        if layer.is_none() {
+            warnings.push(format_args!(
+                "object {record_id} ({object_id}) references missing layer index {layer_index}"
+            ));
+        } else if layers.is_repeated(layer_index) {
+            warnings.push_coded(
+                crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                format_args!(
+                    "object {record_id} ({object_id}) references repeated layer index {layer_index}; binding resolves to the first layer record per openNURBS"
+                ),
+            );
         }
-        LayerMatch::Missing => {
-            if attributes.is_some() {
-                warnings.push(format_args!(
-                    "object {record_id} ({object_id}) references missing layer index {layer_index}"
-                ));
-            }
-            None
-        }
-    };
+    }
     let object_color = attributes.map(|value| value.color);
     let object_visible = attributes.is_none_or(|value| value.visible);
     let visible = object_visible && layer.is_none_or(|value| value.visible);
@@ -1507,10 +1503,7 @@ pub(crate) fn resolve_material_colors(
         if attributes.color_source != ColorSource::Material {
             continue;
         }
-        let layer = match layers.resolve(attributes.layer_index) {
-            LayerMatch::Unique(layer) => Some(layer),
-            LayerMatch::Ambiguous | LayerMatch::Missing => None,
-        };
+        let layer = layers.resolve(attributes.layer_index);
         let definition_member = attributes.object_mode & 0x0f == IDEF_OBJECT_MODE;
         let material_index = match attributes.material_source {
             0 => layer.map(|value| value.render_material_index),
@@ -1563,32 +1556,32 @@ pub(crate) fn resolve_identities_with_materials(
 }
 
 struct LayerLookup<'a> {
-    entries: HashMap<i32, Option<&'a crate::settings::LayerRecord>>,
-}
-
-enum LayerMatch<'a> {
-    Unique(&'a crate::settings::LayerRecord),
-    Ambiguous,
-    Missing,
+    entries: HashMap<i32, &'a crate::settings::LayerRecord>,
+    repeated: HashSet<i32>,
 }
 
 impl<'a> LayerLookup<'a> {
     fn new() -> Self {
         Self {
             entries: HashMap::new(),
+            repeated: HashSet::new(),
         }
     }
 
     fn insert(&mut self, layer: &'a crate::settings::LayerRecord) {
-        cadmpeg_core::decode::insert_unique(&mut self.entries, layer.index, layer);
+        if self.entries.contains_key(&layer.index) {
+            self.repeated.insert(layer.index);
+        } else {
+            self.entries.insert(layer.index, layer);
+        }
     }
 
-    fn resolve(&self, index: i32) -> LayerMatch<'a> {
-        match self.entries.get(&index) {
-            None => LayerMatch::Missing,
-            Some(Some(layer)) => LayerMatch::Unique(layer),
-            Some(None) => LayerMatch::Ambiguous,
-        }
+    fn resolve(&self, index: i32) -> Option<&'a crate::settings::LayerRecord> {
+        self.entries.get(&index).copied()
+    }
+
+    fn is_repeated(&self, index: i32) -> bool {
+        self.repeated.contains(&index)
     }
 }
 

@@ -624,9 +624,6 @@ pub(crate) struct EarthAnchor {
     pub(crate) latitude: f64,
     pub(crate) longitude: f64,
     pub(crate) elevation: f64,
-    pub(crate) model_basepoint: [f64; 3],
-    pub(crate) model_north: [f64; 3],
-    pub(crate) model_east: [f64; 3],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1484,20 +1481,30 @@ fn parse_plugin_list(
     Ok(())
 }
 
+/// Parses and validates the earth-anchor chunk, applying the unset-zero reset
+/// from `opennurbs_3dm_settings.cpp:4535-4546`.
 fn parse_earth_anchor<'a>(
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
     warnings: &mut Diagnostics,
-) -> Result<EarthAnchor, FramingError> {
+) -> Result<Option<EarthAnchor>, FramingError> {
     let (mut payload, _) = anonymous_payload(data, reader, archive, "earth anchor", warnings)?;
     let version = anonymous_version(&mut payload, "earth anchor")?;
+    let coord_offset = payload.position();
     let latitude = payload.f64()?;
     let longitude = payload.f64()?;
     let elevation = payload.f64()?;
-    let model_basepoint = point(&mut payload)?.0.get();
-    let model_north = vector(&mut payload)?.0.get();
-    let model_east = vector(&mut payload)?.0.get();
+    if !latitude.is_finite() || !longitude.is_finite() || !elevation.is_finite() {
+        return Err(FramingError::structural(
+            coord_offset,
+            "earth anchor coordinates are not finite",
+        ));
+    }
+    point(&mut payload)?;
+    vector(&mut payload)?;
+    vector(&mut payload)?;
     skip_fields(
         &mut payload,
         version.1,
@@ -1509,14 +1516,28 @@ fn parse_earth_anchor<'a>(
         ],
     )?;
     payload.skip_remaining()?;
-    Ok(EarthAnchor {
+    let legacy_zero = version.1 < 2 && latitude == 0.0 && longitude == 0.0 && elevation == 0.0;
+    if legacy_zero && writer_version.is_none() {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::SourceWriterStampUnverified,
+            format_args!(
+                "earth anchor (0, 0, 0) on minor < 2 treated as unset because archive has no writer-version stamp"
+            ),
+        );
+        return Ok(None);
+    }
+    if (legacy_zero && writer_version.is_some_and(|version| version <= 2_348_834_428))
+        || crate::wire::is_unset(latitude)
+        || crate::wire::is_unset(longitude)
+        || crate::wire::is_unset(elevation)
+    {
+        return Ok(None);
+    }
+    Ok(Some(EarthAnchor {
         latitude,
         longitude,
         elevation,
-        model_basepoint,
-        model_north,
-        model_east,
-    })
+    }))
 }
 
 fn parse_io_settings<'a>(
@@ -1671,6 +1692,7 @@ fn parse_settings_attributes(
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
     warnings: &mut Diagnostics,
 ) -> Result<ParsedSettingsAttributes, FramingError> {
     let parsed = read_record_body(data, record, |reader| {
@@ -1705,7 +1727,7 @@ fn parse_settings_attributes(
         }
         if version.1 >= 3 {
             model_basepoint = Some(point(reader)?.0.get());
-            earth_anchor = Some(parse_earth_anchor(data, reader, archive, warnings)?);
+            earth_anchor = parse_earth_anchor(data, reader, archive, writer_version, warnings)?;
         }
         if version.1 >= 4 {
             reader.bool()?;
@@ -2649,7 +2671,15 @@ pub(crate) fn parse_metadata(
                     _ => Ok(()),
                 }
             } else if table_type == SETTINGS {
-                parse_setting(ctx, data, record, &mut metadata.settings, archive, warnings)
+                parse_setting(
+                    ctx,
+                    data,
+                    record,
+                    &mut metadata.settings,
+                    archive,
+                    metadata.properties.writer_version,
+                    warnings,
+                )
             } else if table_type == LAYER && record.typecode == LAYER_RECORD {
                 let writer_version = metadata.properties.writer_version;
                 match parse_layer(
@@ -2667,7 +2697,7 @@ pub(crate) fn parse_metadata(
                                 warnings.push_coded(
                                     crate::loss::RhinoLossCode::DuplicateRecordResolved,
                                     format_args!(
-                                        "duplicate layer UUID {id}; neither record owns archive identity and both fall back to index/offset keys"
+                                        "duplicate layer UUID {id}; first record owns archive identity"
                                     ),
                                 );
                             } else {
@@ -2733,7 +2763,7 @@ pub(crate) fn parse_metadata(
     for (index, count) in layer_index_counts {
         if count > 1 {
             warnings.push_coded(crate::loss::RhinoLossCode::DuplicateRecordResolved, format_args!(
-                "duplicate layer index {index} occurs {count} times; raw indexes preserved and object bindings withheld"
+                "duplicate layer index {index} occurs {count} times; raw indexes preserved and references resolve to the first record"
             ));
         }
     }
@@ -2769,7 +2799,7 @@ fn report_layer_parent_references(layers: &[LayerRecord], warnings: &mut Diagnos
             )),
             Some(1) => {}
             Some(count) => warnings.push_coded(crate::loss::RhinoLossCode::DuplicateRecordResolved, format_args!(
-                "layer {} references ambiguous parent UUID {parent}; {count} layer records carry that UUID",
+                "layer {} references repeated parent UUID {parent}; {count} layer records carry that UUID and reference resolves to the first record",
                 layer.index
             )),
         }
@@ -2793,6 +2823,7 @@ fn parse_setting(
     record: &Record,
     settings: &mut DocumentSettings,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
     warnings: &mut Diagnostics,
 ) -> Result<(), FramingError> {
     match record.typecode {
@@ -2800,18 +2831,19 @@ fn parse_setting(
         UNITS => parse_units(ctx, data, record, warnings).map(|value| settings.units = Some(value)),
         RENDER_MESH | ANALYSIS_MESH => parse_mesh_record(data, record, archive, warnings),
         ATTRIBUTES => {
-            parse_settings_attributes(ctx, data, record, archive, warnings).map(|parsed| {
-                settings.page_units = parsed.page_units;
-                settings.model_basepoint = parsed.model_basepoint;
-                settings.earth_anchor = parsed.earth_anchor;
-            })
+            parse_settings_attributes(ctx, data, record, archive, writer_version, warnings).map(
+                |parsed| {
+                    settings.page_units = parsed.page_units;
+                    settings.model_basepoint = parsed.model_basepoint;
+                    settings.earth_anchor = parsed.earth_anchor;
+                },
+            )
         }
         CURRENT_LAYER => {
             settings.current_layer = Some(short_index(record, "current layer")?);
             Ok(())
         }
-        CURRENT_MATERIAL => {
-            let mut body = BoundedReader::new(data, record.body().start, record.body().end)?;
+        CURRENT_MATERIAL => read_record_body(data, record, |body| {
             let (Ok(value), Ok(source)) = (body.i32(), body.i32()) else {
                 return Err(FramingError::Structural {
                     offset: record.range.start,
@@ -2821,9 +2853,8 @@ fn parse_setting(
             };
             settings.current_material = Some(SettingSelection { value, source });
             Ok(())
-        }
-        CURRENT_COLOR => {
-            let mut body = BoundedReader::new(data, record.body().start, record.body().end)?;
+        }),
+        CURRENT_COLOR => read_record_body(data, record, |body| {
             let (Ok(value), Ok(source)) = (body.array::<4>(), body.i32()) else {
                 return Err(FramingError::Structural {
                     offset: record.range.start,
@@ -2832,7 +2863,7 @@ fn parse_setting(
             };
             settings.current_color = Some(SettingSelection { value, source });
             Ok(())
-        }
+        }),
         CURRENT_WIRE_DENSITY => {
             let value = record
                 .short_value()

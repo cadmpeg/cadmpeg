@@ -539,25 +539,29 @@ fn embedded_subd_end(
     }
 }
 
+enum ChunkFinish {
+    Direct,
+    ChecksumOnly,
+}
+
 fn read_versioned_chunk<T>(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     chunk_label: &str,
     version_label: &str,
-    direct_warnings: bool,
+    finish: ChunkFinish,
     warnings: &mut Diagnostics,
     parse: impl FnOnce(&mut BoundedReader<'_>, i32) -> Result<T, SubdError>,
 ) -> Result<(T, Range<usize>), SubdError> {
     let (chunk, mut reader, minor) =
         versioned_chunk(parent, archive, chunk_label, version_label, 0)?;
-    if !direct_warnings {
+    if matches!(finish, ChunkFinish::ChecksumOnly) {
         warn_checksum(parent.backing_bytes(), &chunk, chunk_label, warnings)?;
     }
     let value = parse(&mut reader, minor)?;
-    if direct_warnings {
-        finish_direct_chunk(parent, &chunk, reader, warnings)?;
-    } else {
-        parent.skip(chunk.next_offset() - parent.position())?;
+    match finish {
+        ChunkFinish::Direct => finish_direct_chunk(parent, &chunk, reader, warnings)?,
+        ChunkFinish::ChecksumOnly => parent.skip(chunk.next_offset() - parent.position())?,
     }
     Ok((value, chunk.range()))
 }
@@ -572,7 +576,7 @@ fn read_proxy_sha1(
         archive,
         "SubD mesh proxy SHA-1",
         "SubD mesh proxy SHA-1",
-        false,
+        ChunkFinish::ChecksumOnly,
         warnings,
         |reader, _| Ok(reader.array()?),
     )
@@ -1583,7 +1587,7 @@ fn read_mapping_tag(
         archive,
         "SubD texture mapping tag",
         "SubD mapping-tag",
-        true,
+        ChunkFinish::Direct,
         warnings,
         |reader, minor| {
             let id = reader.array()?;

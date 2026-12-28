@@ -846,12 +846,22 @@ fn duplicate_group_source_ids_are_disambiguated_without_rewriting_source_fields(
             .collect(),
     );
     assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.starts_with("2 group source identities"));
+    assert!(
+        losses[0]
+            .message
+            .starts_with("1 repeated group source identities"),
+        "{}",
+        losses[0].message
+    );
     assert_ne!(groups[0].id, groups[1].id);
     assert_eq!(groups[0].archive_index, 7);
     assert_eq!(groups[1].archive_index, 7);
     assert_eq!(groups[0].source_uuid, groups[1].source_uuid);
-    assert!(groups[0].id.contains("source-offset-0000000000000078"));
+    assert!(
+        !groups[0].id.contains("source-offset-"),
+        "first holder should keep the identity key: {}",
+        groups[0].id
+    );
     assert!(groups[1].id.contains("source-offset-00000000000000f0"));
 }
 
@@ -1780,30 +1790,12 @@ fn inch_texture_mapping_scales_primitive_transform_to_millimeters() {
 
 #[test]
 fn dimstyle_controls_decode_scale_font_and_mask_children() {
-    let mut mask_body = vec![1_u8]; // draw_mask = true
-    mask_body.extend(1_i32.to_le_bytes()); // mask_type = solid
-    mask_body.extend([10, 20, 30, 0]); // mask_color
-    mask_body.extend(2.5_f64.to_le_bytes()); // mask_border
-    mask_body.extend(1_i32.to_le_bytes()); // mask_frame
-    let mask_chunk = anonymous(1, &mask_body);
-    let mask_json = crate::presentation::parse_dimstyle_text_mask(
-        &mask_chunk,
-        0..mask_chunk.len(),
-        ArchiveVersion::V8,
-    )
-    .expect("parse text_mask")
-    .expect("decoded text_mask");
-    assert_eq!(mask_json["draw_mask"], cadmpeg_core::json!(true));
-    assert_eq!(mask_json["mask_type"], cadmpeg_core::json!(1));
-    assert_eq!(
-        mask_json["mask_color"],
-        cadmpeg_core::json!([10, 20, 30, 0])
-    );
-    assert_eq!(mask_json["mask_border"], cadmpeg_core::json!(2.5));
-    assert_eq!(mask_json["mask_frame"], cadmpeg_core::json!(1));
-
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let unit_chunk = anonymous(0, &[]);
+    // 1. Real ON_UnitSystem custom-unit chunk inside scale_value.
+    let mut unit_body = 11_u32.to_le_bytes().to_vec(); // CustomUnits
+    unit_body.extend(0.5_f64.to_le_bytes()); // meters_per_unit
+    unit_body.extend(utf16_bytes("cubit")); // custom_unit_name
+    let unit_chunk =
+        crate::test_support::test_dump::anonymous_chunk(ArchiveVersion::V8, 0, &unit_body);
     let mut left_body = 1.0_f64.to_le_bytes().to_vec();
     left_body.extend(&unit_chunk);
     left_body.extend(1_i32.to_le_bytes()); // angle unit
@@ -1821,18 +1813,144 @@ fn dimstyle_controls_decode_scale_font_and_mask_children() {
     scale_body.extend(&length_chunk);
     scale_body.extend(1_i32.to_le_bytes());
     let scale_chunk = anonymous(1, &scale_body);
-    let scale_json = crate::presentation::parse_dimstyle_scale_value(
-        &ctx,
-        &scale_chunk,
-        0..scale_chunk.len(),
+
+    // 2. Real font_characteristics chunk (minor 6) decoded via parse_font.
+    let wide = crc_chunk(
         ArchiveVersion::V8,
+        crate::presentation::UTF8_STRING_CHUNK,
+        &[1, b'A', b'r', b'i', b'a', b'l'],
+    );
+    let panose = crc_chunk(
+        ArchiveVersion::V8,
+        0x4000_8000,
+        &[0x10, 2, 0, 5, 3, 0, 0, 0, 0, 0, 0],
+    );
+    let mut font_body = 0_u32.to_le_bytes().to_vec();
+    let wide_start = font_body.len();
+    font_body.extend(&wide);
+    let wide_range = wide_start..font_body.len();
+    font_body.extend(utf16_bytes("Arial"));
+    font_body.extend(utf16_bytes("Arial desc"));
+    font_body.extend(400_i32.to_le_bytes());
+    font_body.extend(0.0_f64.to_le_bytes());
+    font_body.extend(12.0_f64.to_le_bytes());
+    font_body.push(0);
+    for _ in 0..10 {
+        font_body.extend(utf16_bytes(""));
+    }
+    let panose_start = font_body.len();
+    font_body.extend(&panose);
+    let panose_range = panose_start..font_body.len();
+    font_body.push(0);
+    let font_chunk = crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V8,
+        6,
+        &font_body,
+        &[wide_range, panose_range],
+    );
+
+    // 3. Real text_mask chunk.
+    let mut mask_body = vec![1_u8]; // draw_mask = true
+    mask_body.extend(1_i32.to_le_bytes()); // mask_type = solid
+    mask_body.extend([10, 20, 30, 0]); // mask_color
+    mask_body.extend(2.5_f64.to_le_bytes()); // mask_border
+    mask_body.extend(1_i32.to_le_bytes()); // mask_frame
+    let mask_chunk = anonymous(1, &mask_body);
+
+    // Splice all three chunks into a full dimension style and decode end-to-end.
+    let attr = model_attributes_status_chunk([1, 1, 1, 1, 1], "dim", &[]);
+    let attr_len = attr.len();
+    let raw = dimension_style_with_attributes(attr, 11, &[]);
+    let outer_raw = crate::chunks::chunk_at(&raw, 0, raw.len(), ArchiveVersion::V8, false)
+        .expect("outer dimstyle");
+    let old_body = &raw[outer_raw.body().start + 8..outer_raw.body().end];
+    let marker = anonymous(0, &[]);
+    let mut positions = Vec::new();
+    let mut cursor = attr_len;
+    for _ in 0..3 {
+        let pos = old_body[cursor..]
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .expect("placeholder child chunk");
+        let start = cursor + pos;
+        let end = start + marker.len();
+        positions.push(start..end);
+        cursor = end;
+    }
+    let mut body = old_body[..positions[0].start].to_vec();
+    let mut excluded = vec![0..attr_len];
+    for (index, replacement) in [scale_chunk, font_chunk, mask_chunk]
+        .into_iter()
+        .enumerate()
+    {
+        let start = body.len();
+        body.extend(&replacement);
+        excluded.push(start..body.len());
+        let gap_end = positions
+            .get(index + 1)
+            .map_or(old_body.len(), |next| next.start);
+        body.extend(&old_body[positions[index].end..gap_end]);
+    }
+    let dimstyle = crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V8,
+        11,
+        &body,
+        &excluded,
+    );
+    let mut warnings = crate::loss::Diagnostics::new();
+    let parsed = parse_dimension_style(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &dimstyle,
+        0..dimstyle.len(),
+        DimensionStyleStamp {
+            archive: ArchiveVersion::V8,
+            writer_version: Some(202_608_010),
+        },
+        crate::settings::MillimeterScale::IDENTITY,
+        0,
+        &mut warnings,
     )
-    .expect("parse scale_value")
-    .expect("decoded scale_value");
-    assert_eq!(scale_json["left_to_right_scale"], cadmpeg_core::json!(2.0));
-    assert_eq!(scale_json["text"], cadmpeg_core::json!("2:1"));
+    .expect("parse dimension style end-to-end");
+    let json = cadmpeg_core::serde_erase::json::to_value(&parsed).expect("serialize dimstyle");
+    let controls = &json["details"]["controls"];
     assert_eq!(
-        scale_json["left_length"]["length"],
+        controls["scale_value"]["left_to_right_scale"],
+        cadmpeg_core::json!(2.0)
+    );
+    assert_eq!(controls["scale_value"]["text"], cadmpeg_core::json!("2:1"));
+    assert_eq!(
+        controls["scale_value"]["left_length"]["length"],
         cadmpeg_core::json!(1.0)
     );
+    assert_eq!(
+        controls["scale_value"]["left_length"]["unit_system"],
+        cadmpeg_core::json!(11)
+    );
+    assert_eq!(
+        controls["scale_value"]["left_length"]["meters_per_unit"],
+        cadmpeg_core::json!(0.5)
+    );
+    assert_eq!(
+        controls["scale_value"]["left_length"]["custom_unit_name"],
+        cadmpeg_core::json!("cubit")
+    );
+    assert_eq!(
+        controls["font_characteristics"]["windows_logfont_name"],
+        cadmpeg_core::json!("Arial")
+    );
+    assert_eq!(
+        controls["text_mask"]["draw_mask"],
+        cadmpeg_core::json!(true)
+    );
+    assert_eq!(controls["text_mask"]["mask_type"], cadmpeg_core::json!(1));
+    assert_eq!(
+        controls["text_mask"]["mask_color"],
+        cadmpeg_core::json!([10, 20, 30, 0])
+    );
+    assert_eq!(
+        controls["text_mask"]["mask_border"],
+        cadmpeg_core::json!(2.5)
+    );
+    assert_eq!(controls["text_mask"]["mask_frame"], cadmpeg_core::json!(1));
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

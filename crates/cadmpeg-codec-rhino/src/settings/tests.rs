@@ -409,7 +409,7 @@ fn duplicate_layer_indexes_are_preserved_and_reported() {
     assert!(
         warnings.iter().any(|warning| {
             warning.contains(
-                "duplicate layer index 7 occurs 2 times; raw indexes preserved and object bindings withheld",
+                "duplicate layer index 7 occurs 2 times; raw indexes preserved and references resolve to the first record",
             )
         }),
         "{warnings:?}"
@@ -460,8 +460,9 @@ fn duplicate_layer_parent_uuid_is_reported_as_ambiguous() {
     assert!(
         warnings.iter().any(|warning| {
             warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
-                && warning.contains("ambiguous parent UUID")
+                && warning.contains("repeated parent UUID")
                 && warning.contains("2 layer records")
+                && warning.contains("first record")
         }),
         "{warnings:?}"
     );
@@ -703,17 +704,95 @@ fn units_with_zero_tolerance_preserves_valid_unit_scale() {
 }
 
 #[test]
-fn duplicate_layer_uuid_diagnostic_matches_ambiguous_ownership() {
+fn duplicate_layer_uuid_diagnostic_matches_first_holder_ownership() {
     let id = [0x44; 16];
-    let (_metadata, warnings) = layer_metadata_with_record_count_and_id(&[0], None, 2, id);
+    let (metadata, warnings) = layer_metadata_with_record_count_and_id(&[0], None, 2, id);
     let msg = warnings
         .messages()
         .find(|message| message.contains("duplicate layer UUID"))
         .expect("duplicate layer UUID warning");
     assert!(
-        !msg.contains("first record owns archive identity"),
-        "diagnostic contradicts ambiguous layer UUID ownership: {msg}"
+        msg.contains("first record owns archive identity"),
+        "diagnostic should match openNURBS first-holder ownership: {msg}"
     );
+    let keys = crate::presentation::layer_keys(&metadata.layers);
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[0].uuid, Some(Uuid::from_canonical(id)));
+    assert_eq!(keys[1].uuid, None);
+    assert!(keys[1].key.starts_with("index-7-offset-"));
+}
+
+#[test]
+fn earth_anchor_applies_legacy_zero_reset_unset_and_finiteness_checks() {
+    use crate::test_support::test_dump as support;
+
+    let chunk_for = |minor: i32, coords: [f64; 3]| {
+        let mut body = Vec::new();
+        for val in coords {
+            body.extend(val.to_le_bytes());
+        }
+        for val in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+            body.extend(val.to_le_bytes());
+        }
+        if minor >= 1 {
+            body.extend(0_i32.to_le_bytes());
+            body.extend([0_u8; 16]);
+            for _ in 0..4 {
+                body.extend(utf16_bytes(""));
+            }
+        }
+        if minor >= 2 {
+            body.extend(0_i32.to_le_bytes());
+        }
+        support::anonymous_chunk(ArchiveVersion::V8, minor, &body)
+    };
+    let run = |bytes: &[u8], writer_version: Option<i64>| {
+        let mut reader = BoundedReader::new(bytes, 0, bytes.len()).expect("reader");
+        let mut warnings = Diagnostics::new();
+        let result = super::parse_earth_anchor(
+            bytes,
+            &mut reader,
+            ArchiveVersion::V8,
+            writer_version,
+            &mut warnings,
+        );
+        (result, warnings)
+    };
+
+    let zero_v1 = chunk_for(1, [0.0, 0.0, 0.0]);
+    let (res, warn) = run(&zero_v1, Some(2_348_834_428));
+    assert_eq!(res.expect("old writer zero"), None);
+    assert!(warn.is_empty(), "{warn:?}");
+
+    let (res, warn) = run(&zero_v1, Some(2_348_834_429));
+    assert_eq!(
+        res.expect("new writer zero"),
+        Some(super::EarthAnchor {
+            latitude: 0.0,
+            longitude: 0.0,
+            elevation: 0.0,
+        })
+    );
+    assert!(warn.is_empty(), "{warn:?}");
+
+    let (res, warn) = run(&zero_v1, None);
+    assert_eq!(res.expect("unstamped zero"), None);
+    assert!(warn
+        .iter()
+        .any(|w| { w.code == Some(crate::loss::RhinoLossCode::SourceWriterStampUnverified) }));
+
+    let zero_v2 = chunk_for(2, [0.0, 0.0, 0.0]);
+    let (res, _) = run(&zero_v2, Some(2_348_834_428));
+    assert!(res.expect("minor 2 zero").is_some());
+
+    let unset = chunk_for(2, [-1.234_321_012_343_21e308, 0.0, 0.0]);
+    assert_eq!(run(&unset, Some(2_348_834_429)).0.expect("unset"), None);
+
+    let nan = chunk_for(2, [f64::NAN, 0.0, 0.0]);
+    assert!(run(&nan, Some(2_348_834_429)).0.is_err());
+
+    let inf = chunk_for(2, [0.0, f64::INFINITY, 0.0]);
+    assert!(run(&inf, Some(2_348_834_429)).0.is_err());
 }
 
 #[test]
