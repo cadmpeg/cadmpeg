@@ -806,7 +806,7 @@ fn a_plant_orientation_without_a_point_stays_unplaced() {
             "#30=BLOCK('block',#31,2.,3.,4.);\n\
              #31=AXIS2_PLACEMENT_3D('',#32,#21,#22);\n\
              #32=CARTESIAN_POINT('',(1.,0.,0.));\n\
-             #40=AXIS2_PLACEMENT_3D('plant item orientation',#99,#21,#23);\n",
+             #40=AXIS2_PLACEMENT_3D('plant item orientation',$,#21,#23);\n",
         )
         .replace(
             "#20=CSG_SHAPE_REPRESENTATION",
