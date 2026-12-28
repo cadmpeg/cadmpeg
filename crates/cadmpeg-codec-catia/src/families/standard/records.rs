@@ -1181,9 +1181,6 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             let signed_major = NonZeroLength::new(f64::from(major))?;
             let major_radius = signed_major.abs();
             let minor_radius = PositiveLength::new(f64::from(minor))?;
-            if ax * ax + ay * ay > 1.0 + 1e-4 {
-                return None;
-            }
             let axis = axis_from_xy(ax, ay, signed_major.get())?;
             let frame = OrthonormalFrame3::new(
                 *axis.as_raw(),
@@ -1210,9 +1207,6 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             );
             let origin = pt(px, py, pz)?;
             let signed_radius = NonZeroLength::new(f64::from(radius))?;
-            if ax * ax + ay * ay > 1.0 + 1e-4 {
-                return None;
-            }
             let axis = axis_from_xy(ax, ay, signed_radius.get())?;
             let frame = OrthonormalFrame3::new(
                 *axis.as_raw(),
@@ -1302,6 +1296,11 @@ fn pt(x: f32, y: f32, z: f32) -> Option<FinitePoint3> {
 /// The unit axis that a standard surface record states by two components and
 /// the sign of the third one.
 pub(super) fn axis_from_xy(ax: f32, ay: f32, signed: f64) -> Option<UnitVector3> {
+    // Cylinder, cone and torus state the same planar pair. A pair this far
+    // above a unit circle is not binary32 roundoff of a unit axis.
+    if ax * ax + ay * ay > 1.0 + 1e-4 {
+        return None;
+    }
     let norm2 = f64::from(ax).mul_add(f64::from(ax), f64::from(ay) * f64::from(ay));
     let residual = 1.0 - norm2;
     let az = if residual > F32_UNIT_NORM2_ROUNDING_TOLERANCE {
