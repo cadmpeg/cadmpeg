@@ -7,7 +7,7 @@
 //! (`render_pretty_at`, at the indentation the walk writes them at) and the
 //! walk writes each chunk as raw text: the bytes the walk writes itself.
 //!
-//! The walk passes each chunk to [`crate::bounds::Measure`] as whole records
+//! The walk passes each chunk to [`crate::past_bounds::Measure`] as whole records
 //! (`note_records`), which it reads only where a record could pass a bound.
 //!
 //! The walk writes a chunk's records itself, at the chunk's position, where
@@ -21,6 +21,7 @@ use cadmpeg_core::parallelism::{stream, Window};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::Serialize;
 
+pub(crate) mod probe;
 #[cfg(test)]
 mod tests;
 
@@ -336,12 +337,12 @@ where
     let Some(walk) = walk else {
         if records.len() >= cfg.parallel
             && workers > 1
-            && crate::bounds::probe::can_parallel_arena()
+            && crate::arena_records::probe::can_parallel_arena()
         {
             let size =
                 (records.len() / (CHUNKS_PER_WORKER * workers)).clamp(cfg.min_chunk, cfg.chunk);
             if let Some(first_err) =
-                crate::bounds::probe::probe_arena_chunks(records, workers, size)
+                crate::arena_records::probe::probe_arena_chunks(records, workers, size)
             {
                 let mut seq = serializer.serialize_seq(Some(records.len()))?;
                 for record in &records[first_err..] {
@@ -450,7 +451,7 @@ fn write<Q: SerializeSeq, T: Serialize>(
         Some(rendered) if rendered.nesting >= 2 && walk.admits(rendered.nesting) => {
             walk.charge_next(rendered.nesting - 1);
             crate::bounds::note_records(rendered.text.len(), rendered.nesting, records.len());
-            let written = seq.serialize_element(&crate::hash::RawJsonChunk(&rendered.text));
+            let written = seq.serialize_element(&crate::json_text::RawJsonChunk(&rendered.text));
             crate::bounds::clear_balanced();
             (written, Some(rendered.text))
         }

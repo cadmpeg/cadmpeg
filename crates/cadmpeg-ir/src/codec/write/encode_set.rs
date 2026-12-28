@@ -8,13 +8,14 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::{NamedOutside, OutputNames};
+use crate::arenas::{Arena, Seed};
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::SpreadsheetId;
 use crate::design::ids::{ContainerId, FeatureId};
 use crate::design::ids::{SketchId, SpatialSketchId};
 use crate::design::timeline::Timelines;
 use crate::document::{CadIr, Design};
-use crate::give_up::{Arena, Released, Seed};
+use crate::give_up::Released;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{ExternalDocument, ProductDefinition, Storage};
 use crate::report::loss::LossNote;

@@ -3107,15 +3107,8 @@ fn fit_ring(
             points.push([u, v]);
         }
     }
-    let center = points[0];
-    let area = points
-        .iter()
-        .zip(points.iter().cycle().skip(1))
-        .map(|(a, b)| {
-            (a[0] - center[0]) * (b[1] - center[1]) - (a[1] - center[1]) * (b[0] - center[0])
-        })
-        .sum::<f64>();
-    if area.abs() <= UV_AREA || !area.is_finite() || u_min >= u_max {
+    let area = cadmpeg_ir::math::planar::polygon_area_twice(&points)?.get();
+    if area.abs() <= UV_AREA || u_min >= u_max {
         return None;
     }
     let [[u_lo, u_hi], [v_lo, v_hi]] = carrier.bounds()?;

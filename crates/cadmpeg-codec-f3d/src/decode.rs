@@ -1887,6 +1887,7 @@ impl<'a> F3dDecodeSession<'a> {
             withheld: _,
             undecoded_procedural_curve_edges: _,
             approximated_procedural_curve_edges: _,
+            retained_kinds: _,
         } = asm_remainder;
         let (subds, subd_losses) = crate::tsm::decode(ctx, scan, &mut given_up)?;
         // No v11 form states a `cage` yet (its forms are unresolved), so each
@@ -4864,7 +4865,7 @@ pub(crate) fn document_local_sha256(
 ) -> Result<String, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     ctx.with_arena(&arena, |ctx| {
-        cadmpeg_ir::hash::document_local_sha256(
+        cadmpeg_ir::document_digest::document_local_sha256(
             ctx,
             ir,
             ir.source.as_ref(),
@@ -6559,7 +6560,10 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
         | AsmLoss::UseCurveIntervalInvalid { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread(_) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
+        | AsmLoss::RecordsUnread(_)
+        | AsmLoss::DuplicateRecordIndices { .. }
+        | AsmLoss::PcurveTailFlagsDropped { .. }
+        | AsmLoss::PcurveIntervalFallback { .. } => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
         AsmLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),

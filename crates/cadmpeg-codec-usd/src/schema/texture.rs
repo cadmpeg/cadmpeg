@@ -71,19 +71,14 @@ impl Transform2d {
             )
         } else {
             let (sin, cos) = inner.rotation.to_radians().portable_sin_cos();
-            let first = [outer[0] * cos, outer[1] * sin];
-            let stretch = first[0].portable_hypot(first[1]);
-            let area = outer[0] * outer[1];
+            let ([stretch, perp], angle, _) = cadmpeg_ir::appearance::decompose_uv_linear(
+                [outer[0] * cos, outer[1] * sin],
+                [-outer[0] * sin, outer[1] * cos],
+                0.0,
+            );
             (
-                self.rotation + first[1].portable_atan2(first[0]).to_degrees(),
-                [
-                    stretch * scale[0],
-                    if stretch == 0.0 {
-                        0.0
-                    } else {
-                        area / stretch * scale[1]
-                    },
-                ],
+                self.rotation + angle.to_degrees(),
+                [stretch * scale[0], perp * scale[1]],
                 false,
             )
         };

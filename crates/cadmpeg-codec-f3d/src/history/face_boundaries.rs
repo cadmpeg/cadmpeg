@@ -7,27 +7,85 @@ use super::topology_rows::surface_of_face;
 use crate::design::face_resolve::effective_faces;
 use cadmpeg_f3d_native::history_records::face_points::LazyFaceBoundaries;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
-use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalEntityDelta, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
+    AsmHistory,
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+pub(super) fn fold_family_deltas<R: Default>(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
+    previous_state_id: i64,
+    reverse: bool,
+    select: impl Fn(&AsmHistoricalTopologyDelta) -> &AsmHistoricalEntityDelta,
+    mut fold: impl FnMut(&mut R, &AsmHistoricalEntityDelta),
+) -> Option<R> {
+    let mut acc = R::default();
+    let interval = history.interval(state, previous_state_id)?;
+    if reverse {
+        for transition in interval.transitions().rev() {
+            fold(&mut acc, select(&transition.topology));
+        }
+    } else {
+        for transition in interval.transitions() {
+            fold(&mut acc, select(&transition.topology));
+        }
+    }
+    Some(acc)
+}
+
+#[derive(Default)]
+pub(super) struct FaceDeltaSummary {
+    pub(super) updated: BTreeSet<i64>,
+    pub(super) deleted: BTreeSet<i64>,
+    pub(super) inserted: BTreeSet<i64>,
+}
+
+#[cfg(test)]
+impl FaceDeltaSummary {
+    pub(super) fn updated(updated: &BTreeSet<i64>) -> Self {
+        Self {
+            updated: updated.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+pub(super) fn face_delta_across_state_chain(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
+    previous_state_id: i64,
+) -> Option<FaceDeltaSummary> {
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        false,
+        |delta| &delta.faces,
+        |summary: &mut FaceDeltaSummary, faces| {
+            summary.updated.extend(faces.updated.iter().copied());
+            summary.deleted.extend(faces.deleted.iter().copied());
+            summary.inserted.extend(faces.inserted.iter().copied());
+        },
+    )
+}
 
 pub(super) fn face_changes_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<FastSet<i64>> {
-    let mut changed = FastSet::default();
-    for transition in history.interval(state, previous_state_id)?.transitions() {
-        for face in transition
-            .topology
-            .faces
-            .deleted
-            .iter()
-            .chain(&transition.topology.faces.updated)
-        {
-            changed.insert(*face);
-        }
-    }
-    Some(changed)
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        false,
+        |delta| &delta.faces,
+        |changed: &mut FastSet<i64>, faces| {
+            changed.extend(faces.deleted.iter().chain(&faces.updated).copied());
+        },
+    )
 }
 
 pub(super) fn leaves_face_unchanged<'a>(
@@ -79,18 +137,22 @@ pub(super) fn face_deletions_across_state_chain(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<FastSet<i64>> {
-    let mut deleted = FastSet::default();
-    let interval = history.interval(state, previous_state_id)?;
-    for transition in interval.transitions().rev() {
-        let faces = &transition.topology.faces;
-        deleted.extend(faces.deleted.iter().copied());
-        for face in &faces.inserted {
-            deleted.remove(face);
-        }
-    }
-    Some(deleted)
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        true,
+        |delta| &delta.faces,
+        |deleted: &mut FastSet<i64>, faces| {
+            deleted.extend(faces.deleted.iter().copied());
+            for face in &faces.inserted {
+                deleted.remove(face);
+            }
+        },
+    )
 }
 
+#[derive(Default)]
 pub(super) struct FaceTurnover {
     pub(super) deleted: BTreeSet<i64>,
     pub(super) inserted: BTreeSet<i64>,
@@ -101,17 +163,20 @@ pub(super) fn face_turnover_across_state_chain(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<FaceTurnover> {
-    let mut deleted = BTreeSet::new();
-    let mut inserted = BTreeSet::new();
-    for transition in history.interval(state, previous_state_id)?.transitions() {
-        let faces = &transition.topology.faces;
-        deleted.extend(faces.deleted.iter().copied());
-        inserted.extend(faces.inserted.iter().copied());
-    }
-    Some(FaceTurnover { deleted, inserted })
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        false,
+        |delta| &delta.faces,
+        |turnover: &mut FaceTurnover, faces| {
+            turnover.deleted.extend(faces.deleted.iter().copied());
+            turnover.inserted.extend(faces.inserted.iter().copied());
+        },
+    )
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct EdgeChanges {
     pub(super) deleted: FastSet<i64>,
     pub(super) updated: FastSet<i64>,
@@ -122,17 +187,17 @@ pub(super) fn edge_changes_across_state_chain(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<EdgeChanges> {
-    let mut deleted = FastSet::default();
-    let mut updated = FastSet::default();
-    for transition in history.interval(state, previous_state_id)?.transitions() {
-        for edge in &transition.topology.edges.deleted {
-            deleted.insert(*edge);
-        }
-        for edge in &transition.topology.edges.updated {
-            updated.insert(*edge);
-        }
-    }
-    Some(EdgeChanges { deleted, updated })
+    fold_family_deltas(
+        history,
+        state,
+        previous_state_id,
+        false,
+        |delta| &delta.edges,
+        |changes: &mut EdgeChanges, edges| {
+            changes.deleted.extend(edges.deleted.iter().copied());
+            changes.updated.extend(edges.updated.iter().copied());
+        },
+    )
 }
 
 pub(super) fn face_operand_support_candidates<'a>(
