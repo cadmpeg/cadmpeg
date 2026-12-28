@@ -171,10 +171,8 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
 }
 
 impl<'a> KeyedRows<'a, AsmHistoricalRelation> {
-    /// Member ids of the one row for `owner`. Nothing when that key is missing
-    /// or stored again.
     pub fn members(&self, owner: i64) -> Option<&'a [i64]> {
-        self.sole(owner)
+        self.get(owner)
             .map(|relation| relation.member_refs.as_slice())
     }
 }
