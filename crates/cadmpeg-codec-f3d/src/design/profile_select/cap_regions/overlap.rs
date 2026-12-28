@@ -143,7 +143,7 @@ fn interior_margin(
     work: &ProfileGeometryWork,
     tolerance: f64,
 ) -> f64 {
-    let mut error = 0.0;
+    let mut error = 0.0f64;
     for use_ in region.trimmed_uses() {
         let Some(piece) = work
             .find_entity(entities, &use_.entity)
