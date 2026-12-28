@@ -74,23 +74,20 @@ pub(super) fn thicken(
     }
     let boolean = stored.map(|stored| match stored.boolean {
         None => Boolean::NewBody,
-        Some(boolean) => Boolean::Apply {
-            op: super::body::boolean_op(match boolean.operation {
-                DesignThickenBooleanOperation::Join => {
-                    cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Join
-                }
-                DesignThickenBooleanOperation::Cut => {
-                    cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Cut
-                }
-                DesignThickenBooleanOperation::Intersect => {
-                    cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Intersect
-                }
+        Some(boolean) => {
+            use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+            let op = match boolean.operation {
+                DesignThickenBooleanOperation::Join => DesignExtrudeOperation::Join,
+                DesignThickenBooleanOperation::Cut => DesignExtrudeOperation::Cut,
+                DesignThickenBooleanOperation::Intersect => DesignExtrudeOperation::Intersect,
+            };
+            super::body::boolean_op(op).map_or(Boolean::NewBody, |op| Boolean::Apply {
+                op,
+                targets: Some(Targets::Selected(
+                    source.listed([boolean.target_group_record_index], "the target bodies"),
+                )),
             })
-            .expect("apply operation"),
-            targets: Some(Targets::Selected(
-                source.listed([boolean.target_group_record_index], "the target bodies"),
-            )),
-        },
+        }
     });
     FeatureOperation::Thicken(Box::new(Thicken {
         thickness,

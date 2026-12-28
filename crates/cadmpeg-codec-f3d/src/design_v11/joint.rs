@@ -377,19 +377,6 @@ impl<'a> Places<'a> {
         (below, ambiguous)
     }
 
-    pub(super) fn below(
-        &self,
-        start: &'a Occurrence,
-        keys: &[impl AsRef<str>],
-    ) -> Vec<&'a Occurrence> {
-        self.below_with_mode(
-            start,
-            keys,
-            crate::tree::operand_keys::KeyMode::NativeAndSegment,
-        )
-        .0
-    }
-
     fn member_path(
         &self,
         connector: &Connector,

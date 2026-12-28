@@ -1311,7 +1311,7 @@ fn split_tool(
                 "feature {}: tool group {}: {reason}",
                 source.feature, group.record_index
             ))
-            .about(&source.feature);
+            .about(source.feature);
         source.assumed.push(note);
     }
     SplitTool::Geometry {

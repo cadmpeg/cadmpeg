@@ -106,7 +106,7 @@ fn target_of_refuses_ambiguous_key_and_neutral_only_continuation() {
     ];
     assert!(Target::of(&paths, &places, Some(&root_id), STREAM, &dup_chain).is_none());
 
-    let neutral_chain = vec![
+    let neutral_chain = [
         "22222222-2222-4222-8222-000000000001".to_owned(),
         "alpha".to_owned(),
     ];
