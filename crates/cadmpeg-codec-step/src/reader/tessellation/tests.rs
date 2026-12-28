@@ -20,7 +20,7 @@ use crate::test_support::exchange::{
 use crate::test_support::has_loss;
 use crate::test_support::retains_record_number;
 use crate::test_support::with_service_context;
-use crate::test_support::{assert_valid, reports_loss, retains_record};
+use crate::test_support::{assert_surface_source, assert_valid, reports_loss, retains_record};
 
 mod normals;
 mod shared_walks;
@@ -216,20 +216,7 @@ fn complex_tessellated_face_retains_its_surface_carrier() {
         "#90=PLANE('',#34);",
     );
 
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#90")
-        .expect("tessellated face surface");
-    assert_eq!(
-        surface
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#7")
-    );
+    assert_surface_source(decoded.ir(), "step:data:surface#90", "#7");
     assert_valid(decoded.ir());
 }
 
@@ -356,16 +343,13 @@ fn product_tessellation_admission_follows_relationship_kind() {
 
 #[test]
 fn accuracy_parameter_representation_uses_inherited_items_and_context() {
-    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
-    .replace(
-        "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
-        "#8=TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS('complex mesh',(#7),#2,(CHORDAL_DEVIATION(0.1)));",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#90=SHAPE_REPRESENTATION_RELATIONSHIP('', '', #39, #8);\nENDSEC;\nEND-ISO-10303-21;",
+    let decoded = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS('complex mesh',(#7),#2,(CHORDAL_DEVIATION(0.1)));",
+        )],
+        "#90=SHAPE_REPRESENTATION_RELATIONSHIP('', '', #39, #8);",
     );
-    let decoded = decode_source(source);
 
     let mesh = decoded
         .ir()
@@ -391,12 +375,10 @@ fn accuracy_parameter_representation_uses_inherited_items_and_context() {
 
 #[test]
 fn repositioned_annotation_mesh_transfers_one_placement() {
-    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#80=CARTESIAN_POINT('',(100.,200.,300.));\n#81=DIRECTION('',(0.,0.,1.));\n#82=DIRECTION('',(1.,0.,0.));\n#83=AXIS2_PLACEMENT_3D('annotation placement',#80,#81,#82);\n#84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('repositioned mesh') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n#85=TESSELLATED_ANNOTATION_OCCURRENCE('repositioned mesh',(),#84);\n#86=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('repositioned exact mesh') TESSELLATED_GEOMETRIC_SET((#4)) TESSELLATED_ITEM());\n#87=TESSELLATED_ANNOTATION_OCCURRENCE('repositioned exact mesh',(),#86);\nENDSEC;\nEND-ISO-10303-21;",
+    let decoded = decode_tessellation(
+        &[],
+        "#80=CARTESIAN_POINT('',(100.,200.,300.));\n#81=DIRECTION('',(0.,0.,1.));\n#82=DIRECTION('',(1.,0.,0.));\n#83=AXIS2_PLACEMENT_3D('annotation placement',#80,#81,#82);\n#84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('repositioned mesh') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n#85=TESSELLATED_ANNOTATION_OCCURRENCE('repositioned mesh',(),#84);\n#86=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('repositioned exact mesh') TESSELLATED_GEOMETRIC_SET((#4)) TESSELLATED_ITEM());\n#87=TESSELLATED_ANNOTATION_OCCURRENCE('repositioned exact mesh',(),#86);",
     );
-    let decoded = decode_source(source);
     let mesh = decoded
         .ir()
         .model
@@ -804,4 +786,55 @@ fn non_finite_tessellation_coordinates_omit_dependents_and_retain_source() {
             b"#2=TRIANGULATED_SURFACE_SET('',#1,1,$,$,((1,1,1)));",
         ],
     );
+}
+
+#[test]
+fn nested_repositioned_tessellation_overflow_drops_item_not_file() {
+    let extra = format!(
+        "#80=CARTESIAN_POINT('',(1.0E308,0.,0.));\n\
+         #81=DIRECTION('',(0.,0.,1.));\n\
+         #82=DIRECTION('',(1.,0.,0.));\n\
+         #83=AXIS2_PLACEMENT_3D('',#80,#81,#82);\n\
+         #90=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('outer') TESSELLATED_GEOMETRIC_SET((#91)) TESSELLATED_ITEM());\n\
+         #91=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('inner') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n{}",
+        crate::test_support::exchange::product_chain(95, "nested", 8),
+    );
+    let result = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#90),#2);",
+        )],
+        &extra,
+    );
+    assert!(!result.ir().geometry.bodies.is_empty());
+    assert!(
+        has_loss(
+            &result.report().losses,
+            StepLossCode::TessellationPlacementUnresolved.kind(),
+            &["#91"],
+        ),
+        "losses={:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn tessellated_geometric_set_mesh_is_owned_by_product_definition() {
+    let owner = crate::test_support::exchange::product_chain(80, "Part", 8);
+    let direct = decode_tessellation(&[], &owner);
+    let wrapped = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#90),#2);\n\
+             #90=TESSELLATED_GEOMETRIC_SET('set',(#7));",
+        )],
+        &owner,
+    );
+    let direct_mesh = mesh_by_id(&direct, "step:tessellation:mesh#7");
+    let wrapped_mesh = mesh_by_id(&wrapped, "step:tessellation:mesh#7");
+    assert_eq!(wrapped_mesh.of, direct_mesh.of);
+    assert!(matches!(
+        wrapped_mesh.of,
+        cadmpeg_ir::tessellation::Meshed::Definition { .. }
+    ));
 }
