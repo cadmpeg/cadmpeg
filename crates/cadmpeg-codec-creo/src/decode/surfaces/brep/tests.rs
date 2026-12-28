@@ -1778,15 +1778,14 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
     crate::decode::with_service_context(|ctx| {
         let annotations = &mut AnnotationBuilder::new();
         let carriers = &mut crate::decode::source_carriers::SourceUnitCarriers::default();
-        crate::decode::surfaces::transfer_fc05_cap_circles(
+        crate::decode::surfaces::fc05::transfer_fc05_cap_cylinders(
             ctx,
             &scan,
             &mut ir,
             annotations,
             &mut losses,
             carriers,
-        )?;
-        super::transfer_cap_pair_cylinders(ctx, &scan, &mut ir, annotations, &mut losses, carriers)
+        )
     })
     .expect("transfer cap edges");
     assert!(ir.geometry.surfaces.is_empty() && ir.geometry.curves.is_empty());
@@ -1927,7 +1926,14 @@ fn cap_pair_cylinder_reconciles_origin_against_resolved_tangent_plane() {
     crate::decode::with_service_context(|ctx| {
         let annotations = &mut AnnotationBuilder::new();
         let carriers = &mut crate::decode::source_carriers::SourceUnitCarriers::default();
-        super::transfer_cap_pair_cylinders(ctx, &scan, &mut ir, annotations, &mut losses, carriers)
+        crate::decode::surfaces::fc05::transfer_fc05_cap_cylinders(
+            ctx,
+            &scan,
+            &mut ir,
+            annotations,
+            &mut losses,
+            carriers,
+        )
     })
     .expect("transfer cap pair cylinder");
     let cylinder = ir

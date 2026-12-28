@@ -257,18 +257,32 @@ impl CarrierEquation {
         if let Self::Plane(plane) = self {
             let (origin, normal) = plane.directed()?;
             let distance = point.vector_from(origin).dot(*normal.as_raw());
-            return Some((distance, None));
+            let scale = point
+                .x
+                .abs()
+                .max(point.y.abs())
+                .max(point.z.abs())
+                .max(origin.x.abs())
+                .max(origin.y.abs())
+                .max(origin.z.abs())
+                .max(1.0);
+            return Some((distance, Some(scale)));
         }
         let form = self.revolved_form()?;
         let radius = match form.profile {
             RevolvedProfile::Ruled { radius, slope, .. } => {
                 let height = point.vector_from(form.origin).dot(form.z);
-                let radius = form.radius_at(height).abs().max(radius);
+                let computed = form.radius_at(height).abs().max(radius);
                 if slope == 0.0 {
-                    radius
+                    computed
                 } else {
                     let extent = point.x.abs().max(point.y.abs()).max(point.z.abs());
-                    radius.max(CONE_APEX_RADIUS_SHARE * extent)
+                    let extent = if radius == 0.0 {
+                        extent.max(1.0)
+                    } else {
+                        extent
+                    };
+                    computed.max(CONE_APEX_RADIUS_SHARE * extent)
                 }
             }
             RevolvedProfile::Circular { offset, radius } => radius.max(offset),
@@ -452,8 +466,13 @@ pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 
                 });
                 if point.iter().all(|value| value.is_finite())
                     && planes.iter().all(|plane| {
+                        let scale = point
+                            .into_iter()
+                            .chain(plane.origin)
+                            .map(f64::abs)
+                            .fold(1.0, f64::max);
                         (dot(plane.normal, point) - dot(plane.normal, plane.origin)).abs()
-                            <= EPS_PLANE_RESIDUAL
+                            <= EPS_PLANE_RESIDUAL * scale
                     })
                 {
                     return Some(point);
@@ -1846,12 +1865,17 @@ mod tests {
 
     #[test]
     fn solve_planes_scales_residual_to_coordinate_magnitude() {
-        let target = [1.0e10, 1.0e10, 1.0e10];
+        let target = [1.0e12_f64, 1.3e12, -0.7e12];
         let normals = [[1.0_f64, 0.3, -0.2], [-0.4, 1.0, 0.5], [0.2, -0.7, 1.0]]
             .map(|normal| crate::vecmath::normalize(normal).expect("unit normal"));
-        let planes = normals.map(|normal| PlaneEquation {
-            origin: target,
-            normal,
+        let planes: [PlaneEquation; 3] = std::array::from_fn(|i| {
+            let n = normals[i];
+            let tangent = [n[1], -n[0], 0.0];
+            let shift = [1.0e6, 2.0e6, 3.0e6][i];
+            PlaneEquation {
+                origin: std::array::from_fn(|k| target[k] + tangent[k] * shift),
+                normal: n,
+            }
         });
         let solved = super::solve_planes(&planes).expect("large-coordinate plane intersection");
         for (actual, expected) in solved.into_iter().zip(target) {

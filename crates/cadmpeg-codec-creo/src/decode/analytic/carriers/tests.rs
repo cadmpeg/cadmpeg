@@ -622,6 +622,7 @@ fn topology_bound_cylinder_replaces_an_unknown_visible_carrier() {
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
             &BTreeSet::new(),
             &mut carriers,
+            None,
         )
     })
     .expect("valid source object identity");

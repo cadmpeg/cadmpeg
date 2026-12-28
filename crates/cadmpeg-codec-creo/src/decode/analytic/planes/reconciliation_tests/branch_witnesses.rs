@@ -582,7 +582,7 @@ fn solve_carriers_merges_near_equal_points_at_large_coordinates() {
     use super::super::solve_carriers_with_diagnostics;
     use crate::decode::analytic::equations::CarrierEquation;
 
-    let target = [1.0e10, 1.0e10, 1.0e10];
+    let target = [1.0e12_f64, 1.3e12, -0.7e12];
     let normals = [
         [1.0_f64, 0.3, -0.2],
         [-0.4, 1.0, 0.5],
@@ -592,10 +592,13 @@ fn solve_carriers_merges_near_equal_points_at_large_coordinates() {
     .map(|normal| crate::vecmath::normalize(normal).expect("unit normal"));
     let carriers: Vec<_> = normals
         .into_iter()
-        .map(|normal| {
+        .enumerate()
+        .map(|(i, n)| {
+            let tangent = [n[1], -n[0], 0.0];
+            let shift = [1.0e6, 2.0e6, 3.0e6, 4.0e6][i];
             CarrierEquation::Plane(PlaneEquation {
-                origin: target,
-                normal,
+                origin: std::array::from_fn(|k| target[k] + tangent[k] * shift),
+                normal: n,
             })
         })
         .collect();
@@ -685,6 +688,14 @@ fn contradicted_stored_frame_branches_are_not_committed() {
 #[test]
 fn fc05_branch_witness_rejects_missing_cap_ordinate() {
     let mut scan = fc05_witness_scan();
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 1,
+        origin: [0.0, 0.0, 0.0],
+        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: 0,
+    });
+    assert!(!super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
     scan.curves.fc05_circles[0].cap_ordinate_row_frame = None;
     let witnesses = super::super::fc05_cylinder_branch_witnesses(&scan);
     assert!(witnesses.is_empty());

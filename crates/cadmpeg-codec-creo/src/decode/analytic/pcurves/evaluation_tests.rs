@@ -92,7 +92,7 @@ fn upper_semicircle_range(chart_points: &[[f64; 2]]) -> [f64; 2] {
             ctx,
             &[&record],
             &mut geometry,
-            &surfaces,
+            (&surfaces, &super::ModelSurfacePositions::new(&surfaces)),
             points,
             &SourceUnitCarriers::default(),
         )
@@ -151,7 +151,7 @@ fn sampled_periodic_conic_range_accepts_single_available_face() {
             ctx,
             &[&record],
             &mut geometry,
-            &surfaces,
+            (&surfaces, &super::ModelSurfacePositions::new(&surfaces)),
             points,
             &SourceUnitCarriers::default(),
         )

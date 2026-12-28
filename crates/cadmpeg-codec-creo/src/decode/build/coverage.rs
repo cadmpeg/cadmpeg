@@ -129,6 +129,7 @@ const FEATURE_LOSSES: [(CreoLossCode, &str, &[CoverageKey]); 7] = [
             key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT,
             key::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
             key::TRANSFERRED_NATIVE_AXIS_HELIX_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT,
         ],
     ),
     (
@@ -139,6 +140,7 @@ const FEATURE_LOSSES: [(CreoLossCode, &str, &[CoverageKey]); 7] = [
             key::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
             key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
             key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT,
         ],
     ),
     (
@@ -502,13 +504,27 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
         Operation::CurveEquation { .. } | Operation::Native { .. } => {
             tally.count(key::TRANSFERRED_NATIVE_FEATURE_COUNT);
         }
-        Operation::Flange { .. }
-        | Operation::Wall { .. }
-        | Operation::Sketch(_)
+        Operation::Shell {
+            removed,
+            thickness,
+            side,
+            ..
+        } => {
+            if *removed == super::super::operation::Faces::Unread
+                || removed.is_native()
+                || thickness.is_none()
+                || side.is_none()
+            {
+                tally.count(key::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT);
+            }
+        }
+        Operation::Flange { .. } | Operation::Wall { .. } => {
+            tally.count(key::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT);
+        }
+        Operation::Sketch(_)
         | Operation::DatumPlane(Some(_))
         | Operation::CoordinateSystem(Some(_))
         | Operation::StoredGeometry
-        | Operation::Shell { .. }
         | Operation::TreeNode(_)
         | Operation::Helix(Helix {
             axis: HelixAxis::Placed { .. },

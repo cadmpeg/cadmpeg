@@ -277,7 +277,8 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
-    .expect("valid source object identity");
+    .expect("valid source object identity")
+    .0;
 
     assert_eq!(transferred, 1);
     let plane = ir
@@ -346,7 +347,8 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             &std::collections::BTreeSet::new(),
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
-        .expect("valid source object identity"),
+        .expect("valid source object identity")
+        .0,
         0
     );
 }
@@ -430,7 +432,8 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
             &std::collections::BTreeSet::new(),
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
-        .expect("valid source object identity"),
+        .expect("valid source object identity")
+        .0,
         1
     );
     assert!(ir.geometry.surfaces.iter().any(|surface| {

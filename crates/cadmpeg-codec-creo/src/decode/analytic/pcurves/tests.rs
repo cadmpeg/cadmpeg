@@ -236,6 +236,7 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
             ctx,
             &scan,
             &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
             &samples,
             &carriers,
         )
@@ -263,7 +264,14 @@ fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
     assert!(scan.curves.legacy_compatible_angular_curve_ids.is_empty());
     let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     let mapped = crate::decode::with_service_context(|ctx| {
-        mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        mapped_two_chart_endpoint_sets(
+            ctx,
+            &scan,
+            &model_surfaces,
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
+            &samples,
+            &carriers,
+        )
     })
     .expect("map single-face angular chart");
     assert_eq!(
@@ -273,7 +281,14 @@ fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
 
     samples.faces = [10, 11];
     let mapped = crate::decode::with_service_context(|ctx| {
-        mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        mapped_two_chart_endpoint_sets(
+            ctx,
+            &scan,
+            &model_surfaces,
+            &super::unresolved_plane_chart_ids(&scan, &carriers),
+            &samples,
+            &carriers,
+        )
     })
     .expect("map two-face angular chart");
     assert!(mapped.is_none());
@@ -752,6 +767,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
             &evaluation_ctx,
             &scan,
             &model_surfaces,
+            &BTreeSet::new(),
             &pcurve,
             &crate::decode::source_carriers::SourceUnitCarriers::default()
         )
@@ -767,6 +783,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
         &evaluation_ctx,
         &scan,
         &model_surfaces,
+        &BTreeSet::new(),
         &pcurve,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
     )
@@ -813,6 +830,7 @@ fn non_angular_two_chart_mapping_and_evidence_accept_stored_sample_rounding() {
             ctx,
             &scan,
             &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &BTreeSet::new(),
             &samples,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
         )?;
