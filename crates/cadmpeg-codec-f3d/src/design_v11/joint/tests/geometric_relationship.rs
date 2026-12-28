@@ -1028,7 +1028,7 @@ fn incomplete_owner_chain_is_not_indexed_as_root_path() {
         ],
         constraints: vec![DesignGeometricConstraint {
             relation: 300,
-            form: DesignGeometricForm::Angular,
+            form: DesignGeometricForm::Angular { word: 2 },
             owner: 301,
             sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
         }],
