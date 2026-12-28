@@ -22,8 +22,9 @@ use super::super::sketch::radii::{
 };
 use super::super::sketch::skamp::section_segment_rows;
 use super::super::sketch_ids::{
-    feature_definition_has_sketch_design, listed_section_feature_id, model_sketch_id,
-    sketch_constraint_id, sketch_entity_id, sketch_feature_id, sketch_native_ref,
+    definition_id_counts, feature_definition_has_sketch_design, listed_section_feature_id,
+    model_sketch_id_with_counts, sketch_constraint_id, sketch_entity_id, sketch_feature_id,
+    sketch_native_ref,
 };
 use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
@@ -105,6 +106,7 @@ pub(in super::super) fn transfer_sketches(
     let available_parameter_ids = planned_feature_dimension_parameter_ids(scan);
     let mut unresolved_rows = 0;
     let mut unresolved_sketches = Vec::new();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
@@ -125,7 +127,7 @@ pub(in super::super) fn transfer_sketches(
             )?),
             None => None,
         };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let segments = section_segment_rows(definition);

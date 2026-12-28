@@ -51,8 +51,8 @@ use crate::decode::operation::{Extrude, FillBoundary, Operation, Profile, Revolv
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::{Section, SectionCurve, SectionGeometry};
 use crate::decode::sketch_ids::{
-    feature_definition_has_sketch_design, model_sketch_id, section_owner_feature_id,
-    sketch_feature_id,
+    definition_id_counts, feature_definition_has_sketch_design, model_sketch_id_with_counts,
+    section_owner_feature_id, sketch_feature_id,
 };
 use crate::loss::CreoLossCode;
 use crate::uniqueness::exactly_one;
@@ -210,11 +210,12 @@ struct Join {
 
 fn joins(scan: &ContainerScan) -> Result<BTreeMap<SketchId, Join>, CodecError> {
     let mut joins = BTreeMap::new();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
         }
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let Some(row) = section_owner_feature_id(scan, definition.identity.id(), &sketch) else {

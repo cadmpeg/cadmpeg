@@ -8,7 +8,7 @@ use super::super::sketch::geometry::{
 };
 use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::section_segment_rows;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::sweep::profiles::connected_sketch_profile_vertices;
 use super::super::sweep::surfaces::{
     extruded_section_line, revolved_nurbs_surface, revolved_section_circle,
@@ -87,6 +87,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
+    let counts = definition_id_counts(scan);
     let mut transferred = 0;
     for definition in &scan.features.definitions {
         let Some(feature_id) = definition.identity.owner_feature_id() else {
@@ -165,7 +166,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         {
             insert_generating_segment_id(&mut generating_ids, id);
         }
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let segments = definition
@@ -494,6 +495,7 @@ fn resolved_vertex_orbit_curves<S>(
         &S,
     ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError>,
 ) -> Result<Vec<VertexOrbit>, cadmpeg_core::CodecError> {
+    let counts = definition_id_counts(scan);
     let mut pending = Vec::new();
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
@@ -507,7 +509,7 @@ fn resolved_vertex_orbit_curves<S>(
         let Some(state) = prepare(feature_id, definition, transform)? else {
             continue;
         };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         for (profile_index, vertices) in

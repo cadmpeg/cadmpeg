@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch native identity, table headers, and feature-definition record ids.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::ids::CurveId;
@@ -180,53 +182,72 @@ pub(super) fn binary_flag_value(flag: crate::feature::definitions::BinaryFlag) -
     }
 }
 
-/// What names the records of a feature definition: its identifier, or its
-/// offset where another definition has that identifier too.
-fn definition_key(
-    scan: &ContainerScan,
+/// How many definitions share each identity. A later edit of `scan` needs a new map.
+pub(super) fn definition_id_counts(scan: &ContainerScan) -> BTreeMap<u32, usize> {
+    let mut counts = BTreeMap::new();
+    for definition in &scan.features.definitions {
+        *counts.entry(definition.identity.id()).or_default() += 1;
+    }
+    counts
+}
+
+/// The record id of one definition. A repeated or zero identity uses the definition offset.
+pub(super) fn definition_scoped_id(
+    counts: &BTreeMap<u32, usize>,
     definition: &crate::feature::definitions::FeatureDefinition,
+    prefix: &str,
 ) -> String {
     let id = definition.identity.id();
-    let definitions = &scan.features.definitions;
-    if id == 0
-        || definitions
-            .iter()
-            .filter(|other| other.identity.id() == id)
-            .count()
-            != 1
-    {
+    let key = if id == 0 || counts.get(&id).copied() != Some(1) {
         format!("offset:{}", definition.offset)
     } else {
         id.to_string()
-    }
+    };
+    format!("{prefix}#{key}")
 }
 
 pub(super) fn feature_definition_record_id(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> String {
-    format!(
-        "creo:featdefs:feature_definition#{}",
-        definition_key(scan, definition)
+    definition_scoped_id(
+        &definition_id_counts(scan),
+        definition,
+        "creo:featdefs:feature_definition",
     )
+}
+
+pub(super) fn feature_sketch_record_id(
+    counts: &BTreeMap<u32, usize>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+) -> String {
+    definition_scoped_id(counts, definition, "creo:featdefs:sketch")
 }
 
 pub(super) fn feature_sketch_record_id_in_scan(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> String {
-    format!("creo:featdefs:sketch#{}", definition_key(scan, definition))
+    feature_sketch_record_id(&definition_id_counts(scan), definition)
+}
+
+pub(super) fn model_sketch_id_with_counts(
+    counts: &BTreeMap<u32, usize>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+) -> Option<SketchId> {
+    SketchId::try_from(definition_scoped_id(
+        counts,
+        definition,
+        "creo:model:sketch",
+    ))
+    .ok()
 }
 
 pub(super) fn model_sketch_id(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Option<SketchId> {
-    SketchId::try_from(format!(
-        "creo:model:sketch#{}",
-        definition_key(scan, definition)
-    ))
-    .ok()
+    model_sketch_id_with_counts(&definition_id_counts(scan), definition)
 }
 
 pub(super) fn sketch_identity_scope(sketch: &SketchId) -> &str {

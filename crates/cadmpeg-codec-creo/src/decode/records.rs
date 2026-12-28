@@ -49,8 +49,8 @@ use super::sketch::coordinates::resolved_section_coordinates;
 use super::sketch::equations_scalar::section_scalar_values_with_coordinates;
 use super::sketch::radii::section_radii_with_coordinates;
 use super::sketch_ids::{
-    binary_flag_value, feature_definition_has_sketch_design, feature_definition_record_id,
-    feature_sketch_record_id_in_scan, sketch_table_headers,
+    binary_flag_value, definition_id_counts, definition_scoped_id,
+    feature_definition_has_sketch_design, model_sketch_id_with_counts, sketch_table_headers,
 };
 
 #[derive(Serialize)]
@@ -2724,12 +2724,13 @@ pub(super) fn sketch_records<'a>(
     scan: &'a ContainerScan,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<Vec<CreoSketchRecord<'a>>, cadmpeg_core::CodecError> {
+    let counts = definition_id_counts(scan);
     let mut records = Vec::new();
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
         }
-        let id = feature_sketch_record_id_in_scan(scan, definition);
+        let id = definition_scoped_id(&counts, definition, "creo:featdefs:sketch");
         let source_section = source_section_ref(scan, definition.offset).to_owned();
         let record = CreoSketchRecord {
             id,
@@ -3203,9 +3204,11 @@ pub(super) fn sketch_section_point_records(
 pub(super) fn feature_definition_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureDefinitionRecord<'a>> {
+    let counts = definition_id_counts(scan);
     let mut records = Vec::new();
     for definition in &scan.features.definitions {
-        let id = feature_definition_record_id(scan, definition);
+        let id = definition_scoped_id(&counts, definition, "creo:featdefs:feature_definition");
+        let sketch = model_sketch_id_with_counts(&counts, definition);
         let mut parameter_frames = Vec::new();
         for frame in &definition.parameter_frames {
             parameter_frames.push(CreoFeatureParameterFrame {
@@ -3266,9 +3269,7 @@ pub(super) fn feature_definition_records<'a>(
                 .filter_map(|transform| {
                     Some(CreoDefinitionProfile {
                         owner_feature_id: transform.feature_id,
-                        sketch: super::sketch_ids::model_sketch_id(scan, definition)?
-                            .as_str()
-                            .to_owned(),
+                        sketch: sketch.as_ref()?.as_str().to_owned(),
                         normal: transform.normal(),
                     })
                 })
