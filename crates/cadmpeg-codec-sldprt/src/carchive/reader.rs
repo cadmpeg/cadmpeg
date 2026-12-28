@@ -363,18 +363,41 @@ const FIELD_WORD_CEILING: u16 = 0x100;
 /// The top bytes of an f64 whose magnitude lies between 2^-15 and 2^17, without the exponent's low bits.
 const VALUE_TOP_BYTES: [u8; 4] = [0x3f, 0x40, 0xbf, 0xc0];
 
-/// Whether the byte before `end` closes an f64 of ordinary magnitude with a full mantissa: the bytes of such a value
-/// can hold a class tag, and the exponent's byte then reads as a small field word.
+/// Whether the byte before `end` closes an f64 of ordinary magnitude with a full mantissa, of which only the lowest
+/// [`ZERO_LOW_BYTES`] can be zero: the bytes of such a value can hold a class tag, and the exponent's byte then reads as
+/// a small field word.
 fn ends_stored_value(bytes: &[u8], end: usize) -> bool {
     let value = end
         .checked_sub(size_of::<f64>())
         .and_then(|at| bytes.get(at..end));
     value.is_some_and(|value| {
-        VALUE_TOP_BYTES.contains(&value[7]) && value[..5].iter().all(|&byte| byte != 0)
+        VALUE_TOP_BYTES.contains(&value[7])
+            && value[ZERO_LOW_BYTES..5].iter().all(|&byte| byte != 0)
+    })
+}
+
+const ZERO_LOW_BYTES: usize = 2;
+
+/// Whether the class tag at `at` lies in one of two such values that stand side by side, as the coordinates of a point
+/// do.
+fn in_stored_values(bytes: &[u8], at: usize) -> bool {
+    let whole = |end: Option<usize>| end.is_some_and(|end| ends_stored_value(bytes, end));
+    (TAG_LEN..=size_of::<f64>()).any(|rest| {
+        let end = at.checked_add(rest);
+        let beside = [
+            end.and_then(|end| end.checked_sub(size_of::<f64>())),
+            end.and_then(|end| end.checked_add(size_of::<f64>())),
+        ];
+        whole(end) && beside.into_iter().any(whole)
     })
 }
 
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
+
+/// The end of the name of each class whose body opens with a pointer to a component, and the start of the name of each
+/// component class.
+const REFERENCE_CLASS_SUFFIX: &str = "Ref_w";
+const COMPONENT_CLASS_PREFIX: &str = "moComp";
 
 /// The marker, schema and name length before the name of a class declaration.
 const DECLARATION_HEAD: usize = 6;
@@ -2218,11 +2241,15 @@ impl<'b> Reader<'b> {
     /// holds (a nested object), a class declaration, or the `CString` of a named object. An identity hop opens with a
     /// back-reference of any size to its owner, and its `moFR_c` follows. A `moPMarkRecord_c` opens
     /// with its mark, a number of any size, so a [`Word::Small`] follows its tag whatever the
-    /// counter is. Any other word is data that only looks like a tag: a tag word is followed by a class that exists,
+    /// counter is. A reference (a class of a name that ends with `Ref_w`) opens with a pointer to its
+    /// component. Any other word is data that only looks like a tag: a tag word is followed by a class that exists,
     /// so a word with bit 15 set that names none, or a number that no object index can hold, cannot follow an
     /// object's tag.
     fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
         let counted = u32::from(next) < self.counter;
+        if in_stored_values(self.b, at) {
+            return false;
+        }
         match word_at(self.b, at + TAG_LEN) {
             Word::Small | Word::Data if ends_stored_value(self.b, at + TAG_LEN + 1) => false,
             Word::End => false,
@@ -2231,6 +2258,10 @@ impl<'b> Reader<'b> {
             }
             Word::String => true,
             Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
+            Word::Small | Word::Data if next != 0 && class.ends_with(REFERENCE_CLASS_SUFFIX) => {
+                let named = self.objs.get(&u32::from(next));
+                named.is_some_and(|named| named.starts_with(COMPONENT_CLASS_PREFIX))
+            }
             word @ (Word::Small | Word::Data) => {
                 next < FIELD_WORD_CEILING
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
