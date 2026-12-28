@@ -43,6 +43,9 @@ use cadmpeg_core::nonblank_literal;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::assembly::is_supplemental_config_lane;
 use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
@@ -813,7 +816,7 @@ const DIRECTION_TOLERANCE: f64 = 1e-7;
 
 /// The codes of rows that the design states with operands outside the sketch, and those of its own
 /// rows that [`typed_definition`] does not type.
-const ROW_CODES: [u32; 22] = [
+const ROW_CODES: [u32; 23] = [
     4,
     5,
     6,
@@ -836,6 +839,7 @@ const ROW_CODES: [u32; 22] = [
     SKETCH_OFFSET,
     EQUAL_TANGENT,
     EQUAL_CURVATURE,
+    INTERSECTION,
 ];
 /// The codes of rows whose second curve is the offset of the first.
 pub(crate) const OFFSET_EDGE: u32 = 16;
@@ -846,7 +850,7 @@ pub(crate) const EQUAL_TANGENT: u32 = 62;
 /// The code of two curves with one tangent and one curvature at the end that they share.
 pub(crate) const EQUAL_CURVATURE: u32 = 80;
 /// The code between a curve that an intersection makes and a piece of it.
-const INTERSECTION: u32 = 56;
+pub(crate) const INTERSECTION: u32 = 56;
 
 const TYPED_CODES: [u32; 16] = [
     4,
@@ -984,7 +988,7 @@ fn typed_definition(
     code: u32,
     operands: &[Resolved<'_>],
 ) -> Option<SketchConstraintDefinitionInput> {
-    use ArrayKind::{Arc, Ellipse, Line, Point};
+    use ArrayKind::{Arc, Ellipse, Line, Point, Spline};
     use SketchConstraintDefinitionInput as Def;
     if !TYPED_CODES.contains(&code) {
         return None;
@@ -1074,11 +1078,13 @@ fn typed_definition(
             second: locus(1)?,
             axis: entity(2)?,
         }),
-        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line]) => Some(Def::Symmetric {
-            first: SketchLocus::Entity(entity(0)?),
-            second: SketchLocus::Entity(entity(1)?),
-            axis: entity(2)?,
-        }),
+        (11, [Arc, Arc, Line] | [Ellipse, Ellipse, Line] | [Spline, Spline, Line]) => {
+            Some(Def::Symmetric {
+                first: SketchLocus::Entity(entity(0)?),
+                second: SketchLocus::Entity(entity(1)?),
+                axis: entity(2)?,
+            })
+        }
         _ => None,
     }
 }
@@ -1104,8 +1110,70 @@ fn holds(
     let (_, relation) = definition.stated();
     let entity = |id: &SketchEntityId| entities.get(id).copied();
     let reach = measure::reach(&relation, entity);
+    if let Some(mirrored) = splines_mirror(definition, entity) {
+        return mirrored;
+    }
     measure::residual(&relation, None, entity, &SolvedRow { reach }).is_some_and(Residual::holds)
 }
+
+/// Whether the line of a symmetry of two splines maps each control point of one onto that of the
+/// other, with the same knots. `None` for another relation.
+fn splines_mirror<'a>(
+    definition: &SketchConstraintDefinitionInput,
+    entity: impl Fn(&SketchEntityId) -> Option<&'a SketchEntity>,
+) -> Option<bool> {
+    let SketchConstraintDefinitionInput::Symmetric {
+        first: SketchLocus::Entity(first),
+        second: SketchLocus::Entity(second),
+        axis,
+    } = definition
+    else {
+        return None;
+    };
+    let spline = |id: &SketchEntityId| match entity(id)?.geometry.definition() {
+        SketchGeometryDefinition::Nurbs { curve } => Some(curve),
+        _ => None,
+    };
+    let (first, second) = (spline(first)?, spline(second)?);
+    let SketchGeometryDefinition::Line { start, end } = entity(axis)?.geometry.definition() else {
+        return Some(false);
+    };
+    let along = Point2::new(end.u - start.u, end.v - start.v);
+    let length = along.u.hypot(along.v);
+    let image = |point: Point2| {
+        let (u, v) = (point.u - start.u, point.v - start.v);
+        let foot = 2.0 * (u * along.u + v * along.v) / length;
+        Point2::new(
+            start.u + foot * along.u / length - u,
+            start.v + foot * along.v / length - v,
+        )
+    };
+    let (
+        PcurveNurbsPoles::Polynomial {
+            points: first_poles,
+        },
+        PcurveNurbsPoles::Polynomial {
+            points: second_poles,
+        },
+    ) = (first.pole_rows(), second.pole_rows())
+    else {
+        return Some(false);
+    };
+    let near = |(one, other): (&FinitePoint2, &FinitePoint2)| {
+        let (one, other) = (image(one.get()), other.get());
+        (one.u - other.u).hypot(one.v - other.v) <= EPS_MIRRORED_POLE_MM
+    };
+    let same = first.degree() == second.degree() && first_poles.len() == second_poles.len();
+    let poles = first_poles.iter().zip(second_poles).all(near);
+    let knots = first.knots().iter().zip(second.knots());
+    let knots = knots
+        .clone()
+        .all(|(one, other)| (one - other).abs() <= RELATIVE_TOLERANCE);
+    Some(length > 0.0 && same && poles && knots)
+}
+
+/// The largest distance between a control point and the image of the one it mirrors, in millimetres.
+const EPS_MIRRORED_POLE_MM: f64 = 1.0e-6;
 
 fn resolution(definition: &SketchConstraintDefinitionInput) -> u8 {
     match definition {
