@@ -131,6 +131,13 @@ reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
 reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
 ));
+#[cfg(feature = "openscad")]
+reader!(
+    OPENSCAD,
+    cadmpeg_ir::format_id!("openscad"),
+    &["csg", "scad"],
+    || Box::new(cadmpeg_codec_openscad::OpenScadCodec)
+);
 #[cfg(feature = "plasticity")]
 reader!(
     PLASTICITY,
@@ -215,6 +222,10 @@ reader!(
     &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
+#[cfg(feature = "u3d")]
+reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
+    Box::new(cadmpeg_codec_u3d::U3dCodec)
+});
 #[cfg(feature = "vwx")]
 reader!(VWX, cadmpeg_ir::format_id!("vwx"), &["vwx"], || Box::new(
     cadmpeg_codec_vwx::VwxCodec
@@ -293,6 +304,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &NX,
     #[cfg(feature = "onshape")]
     &super::ONSHAPE,
+    #[cfg(feature = "openscad")]
+    &OPENSCAD,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
     #[cfg(feature = "pln")]
@@ -323,6 +336,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &SOLIDEDGE,
     #[cfg(feature = "step")]
     &super::STEP,
+    #[cfg(feature = "u3d")]
+    &U3D,
     #[cfg(feature = "usd")]
     &super::USD,
     #[cfg(feature = "vwx")]

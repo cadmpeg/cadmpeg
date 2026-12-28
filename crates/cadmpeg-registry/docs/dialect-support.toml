@@ -2534,3 +2534,74 @@ read = "unclassified-recovered"
 write = "none"
 reason = "An `<EDMDDataSet>` XML document whose `<Header>/<Version>` is absent or outside 2.x..4.5 is recovered under `idx:unknown` using the v4.5 grammar with an explicit `idx:header.unknown-version` loss."
 
+
+# --------------------------------------------------------------------------
+# openscad
+# --------------------------------------------------------------------------
+
+[format.openscad]
+level = 0
+scored = ["openscad:csg", "openscad:scad"]
+
+[[support]]
+dialect = "openscad:csg"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded recursive-descent CSG parsing, rigid primitive and boolean feature lowering, polyhedron tessellation lowering with affine transform and winding handling, external import asset recording, and explicit unit/pending losses. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "openscad:scad"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded recursive-descent script parsing, top-level parameter evaluation and lowering into CADIR design parameters, module/function/include/control native record retention, rigid primitive/boolean/polyhedron lowering, external asset recording, and explicit procedural/unit/pending losses. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "openscad:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`openscad:unknown` means no OpenSCAD .csg or .scad source syntax matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+
+# --------------------------------------------------------------------------
+# u3d
+# --------------------------------------------------------------------------
+
+[format.u3d]
+level = 0
+scored = ["u3d:stream", "u3d:pdf-3d"]
+
+[[support]]
+dialect = "u3d:stream"
+read = "detected"
+write = "none"
+reason = """
+Standalone ECMA-363 U3D stream detection, File Header and 4-byte-aligned block
+framing, modifier-chain expansion, key-value metadata extraction, scene-node
+hierarchy and uncompressed CLOD base mesh decoding, and typed losses for
+arithmetic-coded continuations, progressive refinement, point/line sets,
+shading resources, and unsupported modifiers or blocks. No committed binary
+fixture backs a higher dialect row score."""
+
+[[support]]
+dialect = "u3d:pdf-3d"
+read = "detected"
+write = "none"
+reason = """
+3D PDF detection (excluding ordinary 2D PDFs and PRC-only 3D PDFs), bounded
+extraction of raw and FlateDecode embedded U3D streams (both /Subtype /U3D 3D
+streams and embedded-file U3D payloads), ECMA-363 block/metadata/scene/mesh
+decoding, and typed losses. No committed binary fixture backs a higher dialect
+row score."""
+
+[[support]]
+dialect = "u3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`u3d:unknown` means neither a standalone U3D stream nor a 3D PDF with embedded
+U3D matched. Detection returns Confidence::No and the forced codec path returns
+WrongFormat."""

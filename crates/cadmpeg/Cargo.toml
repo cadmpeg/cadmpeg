@@ -46,6 +46,7 @@ default = [
   "jt",
   "nx",
   "onshape",
+  "openscad",
   "plasticity",
   "pln",
   "prc",
@@ -61,6 +62,7 @@ default = [
   "solidcraft",
   "solidedge",
   "step",
+  "u3d",
   "usd",
   "vwx",
   "wire",
@@ -96,6 +98,7 @@ ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
+openscad = ["cadmpeg-registry/openscad"]
 plasticity = ["cadmpeg-registry/plasticity"]
 pln = ["cadmpeg-registry/pln"]
 prc = ["cadmpeg-registry/prc"]
@@ -111,6 +114,7 @@ slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
+u3d = ["cadmpeg-registry/u3d"]
 usd = ["cadmpeg-registry/usd"]
 vwx = ["cadmpeg-registry/vwx"]
 wire = ["cadmpeg-registry/wire"]
