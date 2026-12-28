@@ -1621,4 +1621,93 @@ mod tests {
             assert!(off < 2.0e-4);
         });
     }
+
+    #[test]
+    fn a_pcurve_fit_with_a_large_residual_is_rejected() {
+        use super::{recover_cacheless_intcurve, EdgeUseContext};
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::topology::Sense;
+        use cadmpeg_ir::units::FinitePoint2;
+
+        let plane = floor(0.0);
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(5.0, 50.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(10.0, 0.0)).unwrap(),
+                ],
+            },
+            false,
+        )
+        .expect("a polyline pcurve with a sharp corner");
+        let uses = [EdgeUseContext {
+            start: Some(Point3::new(0.0, 0.0, 0.0)),
+            end: Some(Point3::new(10.0, 0.0, 0.0)),
+            raw_range: Some([0.0, 1.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![1],
+            coedge_pcurves: vec![(1, pcurve)],
+        }];
+        let recovered = with_context(|ctx| {
+            recover_cacheless_intcurve(ctx, false, None, |id| (id == 1).then_some(&plane), &uses)
+                .unwrap()
+        });
+        assert!(
+            recovered.is_none(),
+            "a pcurve fit whose residual exceeds the tolerance cap must be rejected"
+        );
+    }
+
+    #[test]
+    fn point_surface_distance_finds_true_foot_on_tightly_folded_surface() {
+        use super::point_surface_distance;
+
+        let u_count = 33usize;
+        let mut u_knots = vec![0.0; 4];
+        for i in 1..=(u_count - 4) {
+            u_knots.push(
+                f64::from(u32::try_from(i).unwrap())
+                    / f64::from(u32::try_from(u_count - 3).unwrap()),
+            );
+        }
+        u_knots.extend([1.0; 4]);
+        let u_axis = NurbsSurfaceAxis::new(3, u_knots, false);
+        let v_axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let denom = f64::from(u32::try_from(u_count - 1).unwrap());
+        let rows: Vec<Vec<Point3>> = (0..u_count)
+            .map(|i| {
+                let u = f64::from(u32::try_from(i).unwrap()) / denom;
+                let x = 100.0 * u;
+                let z = 20.0 * (TAU * 8.0 * u).sin();
+                vec![Point3::new(x, -10.0, z), Point3::new(x, 10.0, z)]
+            })
+            .collect();
+        let nurbs =
+            NurbsSurface::new(u_axis, v_axis, NurbsPoleGrid::Polynomial { rows }, false).unwrap();
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs.clone()));
+        let on_peak = with_context(|ctx| {
+            let point = cadmpeg_ir::eval::decode::surface_point(
+                ctx,
+                &SolvedSurfaceGeometry::Nurbs(nurbs),
+                1.0 / 32.0,
+                0.5,
+            )
+            .unwrap()
+            .get();
+            let dist = point_surface_distance(ctx, point, &surface)
+                .unwrap()
+                .expect("distance to folded surface");
+            (point, dist)
+        });
+        assert!(
+            on_peak.1 < 1.0e-3,
+            "point {:?} on the surface reported distance {} mm",
+            on_peak.0,
+            on_peak.1
+        );
+    }
 }
