@@ -239,7 +239,7 @@ pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, C
 pub(crate) enum SidecarLoad {
     Absent,
     Matching(Box<DecodeSidecar>, Vec<LossNote>),
-    Stale(LossNote),
+    Stale(Box<LossNote>),
 }
 
 pub(crate) fn load_matching_sidecar(
@@ -258,13 +258,13 @@ pub(crate) fn load_matching_sidecar(
         return Ok(SidecarLoad::Absent);
     }
     let stale = |reason: String| {
-        SidecarLoad::Stale(
+        SidecarLoad::Stale(Box::new(
             LossNote::new(
                 sidecar_stale_kind(),
                 format!("decode sidecar {} is ignored: {reason}", path.display()),
             )
             .with_severity(Severity::Warning),
-        )
+        ))
     };
     let text = match read_bounded_text(&path, max_bytes) {
         Ok(text) => text,

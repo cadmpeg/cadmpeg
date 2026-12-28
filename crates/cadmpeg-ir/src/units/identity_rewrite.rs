@@ -6,40 +6,8 @@ use super::{
     UnitVector3,
 };
 
-impl<const N: usize> crate::schema::rewrite::typed::RewriteIdentities for super::FiniteVector<N> {
-    const HAS_IDENTITY_FIELDS: bool = false;
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-    fn rewrite_identities(
-        self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        Ok(self)
-    }
-}
-impl<const N: usize> crate::schema::rewrite::typed::RewriteIdentities for super::NonzeroVector<N> {
-    const HAS_IDENTITY_FIELDS: bool = false;
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-    fn rewrite_identities(
-        self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        Ok(self)
-    }
-}
+rewrite_scalar!([const N: usize] super::FiniteVector<N>);
+rewrite_scalar!([const N: usize] super::NonzeroVector<N>);
 
 macro_rules! one_zero_tuple {
     ($($name:ty),* $(,)?) => {

@@ -76,7 +76,7 @@ pub(crate) fn project(
     natives: &[PendingNative],
     ir: &CadIr,
 ) -> Result<Design, CodecError> {
-    let keys = record_keys(records);
+    let (keys, _) = record_keys(records);
     let ids = keys
         .iter()
         .map(|key| FeatureId::mint(feature_id_text(key)).map_err(CodecError::malformed))
@@ -282,7 +282,7 @@ pub(super) fn producers(records: &[HistoryRecord]) -> HashMap<&Uuid, Option<usiz
     producers
 }
 
-fn distinct(ids: &[Uuid]) -> impl Iterator<Item = &Uuid> {
+pub(super) fn distinct(ids: &[Uuid]) -> impl Iterator<Item = &Uuid> {
     let mut seen = HashSet::new();
     ids.iter()
         .filter(move |id| !id.is_nil() && seen.insert(**id))

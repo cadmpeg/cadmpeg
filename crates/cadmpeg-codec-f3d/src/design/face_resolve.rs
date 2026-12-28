@@ -25,6 +25,16 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
+pub(crate) fn effective_faces(
+    reference: &cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
+) -> &[cadmpeg_ir::ids::FaceId] {
+    if reference.candidate_faces.is_empty() {
+        &reference.alternate_selector_faces
+    } else {
+        &reference.candidate_faces
+    }
+}
+
 #[inline]
 fn trailing_hash_slot(id: &str) -> Option<i64> {
     let bytes = id.as_bytes();
@@ -954,13 +964,7 @@ pub(crate) fn legacy_face_recipe_reference_candidates(
         .recipe_references
         .iter()
         .filter(|reference| reference.design_reference == i64::from(recipe_record_index))
-        .flat_map(|reference| {
-            if reference.candidate_faces.is_empty() {
-                reference.alternate_selector_faces.iter()
-            } else {
-                reference.candidate_faces.iter()
-            }
-        })
+        .flat_map(effective_faces)
     {
         candidates.push(face.clone());
     }
@@ -1442,11 +1446,7 @@ pub(crate) fn extrude_termination_changed_support(operand: &DesignFaceOperand) -
         return None;
     }
     let reference = operand.recipe_references.first()?;
-    let active_faces = if reference.candidate_faces.is_empty() {
-        &reference.alternate_selector_faces
-    } else {
-        &reference.candidate_faces
-    };
+    let active_faces = effective_faces(reference);
     if active_faces.is_empty() {
         return None;
     }
@@ -1475,11 +1475,7 @@ pub(crate) fn extrude_termination_changed_support(operand: &DesignFaceOperand) -
 
 fn resolve_face_operand_support_candidate(operand: &DesignFaceOperand) -> Option<i64> {
     let reference = operand.recipe_references.first()?;
-    let active_faces = if reference.candidate_faces.is_empty() {
-        &reference.alternate_selector_faces
-    } else {
-        &reference.candidate_faces
-    };
+    let active_faces = effective_faces(reference);
     if !active_faces
         .iter()
         .any(|face| trailing_hash_slot(face.as_str()).is_some())

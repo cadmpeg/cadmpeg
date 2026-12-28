@@ -3,8 +3,7 @@
 
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
-use cadmpeg_f3d_native::bytes::empty_prologue_end;
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 use cadmpeg_f3d_native::records::identity::located_references;
 
@@ -791,7 +790,7 @@ fn sketch_member_display_name_field(
         } if target != 0 => {}
         _ => return None,
     }
-    lp_utf16_bounded_view(bytes, collection_at, 0..=256)
+    lp_utf16_bounded_view(bytes, collection_at, 0..=256, Utf16Controls::Allow)
 }
 
 fn member_run_sketch_scope<'a>(

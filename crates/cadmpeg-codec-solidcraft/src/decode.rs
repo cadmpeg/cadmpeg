@@ -39,6 +39,13 @@ const ATTRIBUTE_PARAMS: &str = "parameter_records";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
     let source = Source::open(ctx, root)?;
+    decode_source(ctx, &source)
+}
+
+pub(crate) fn decode_source<'a>(
+    ctx: &DecodeContext<'a>,
+    source: &Source<'a>,
+) -> Result<Decoded, CodecError> {
     let (matched, dialect_loss) = source.classify();
     let audit = source.audit_blobs(ctx)?;
     let mut losses = source.opening_losses();
@@ -201,12 +208,13 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     }
     ir.finalize();
     let mut source_fidelity =
-        SourceFidelity::with_annotations(annotations, Sha256Digest::digest(root.window()));
+        SourceFidelity::with_annotations(annotations, Sha256Digest::digest(source.root.window()));
     if !ctx.container_only() {
-        let records = retained_records(ctx, &source, decodes_model.then_some(&unread))?;
+        let records = retained_records(ctx, source, decodes_model.then_some(&unread))?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
         if ctx.depth() == DecodeDepth::Design {
-            let bytes = ctx.retained_copy(root.window(), "retain SolidCraft source image")?;
+            let bytes =
+                ctx.retained_copy(source.root.window(), "retain SolidCraft source image")?;
             source_fidelity.retain_unknown_records(
                 FORMAT,
                 [UnknownRecord::retained(

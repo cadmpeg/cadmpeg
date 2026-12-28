@@ -1045,10 +1045,9 @@ impl SceneWalkContext<'_, '_> {
         ))
         .map_err(|error| CodecError::malformed(format_args!("jt tessellation id: {error}")))?;
 
-        let mesh = TessellationMesh::from_checked_list_lanes(vertices, triangles, normal_vectors)
-            .map_err(|error| {
-            CodecError::malformed(format_args!("jt tessellation mesh: {error}"))
-        })?;
+        let mesh = TessellationMesh::from_list_lanes(vertices, triangles, normal_vectors).map_err(
+            |error| CodecError::malformed(format_args!("jt tessellation mesh: {error}")),
+        )?;
         let tessellation = Tessellation::from_parts(tess_id.clone(), mesh, channels)
             .map_err(|error| CodecError::malformed(format_args!("jt tessellation: {error}")))?;
         let Some(tessellation) = tessellation.placed(placement).ok() else {
