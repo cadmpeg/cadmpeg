@@ -462,10 +462,51 @@ corresponds to a part result record. When the extracted part-result count
 matches the decoded part results, the decoder projects deduplicated
 `IronCAD SmartPaint` appearances with base colour and shader scalars and binds
 each part's decoded bodies to its appearance under the remaining optional
-budget. Display facet caches stored ahead of each SmartPaint record remain
-undecoded, so `Public Access Data` remains charged with
+budget.
+
+Ahead of the `SmartPaint` record, a part-result data record can hold one
+display facet mesh tagged with class GUID
+`{00028F47-0000-0000-C000-000000000046}`:
+
+- at offset `24` of the data record, a face-identifier table
+  `(u32 3, u32 1, u32 face_count, u32 max_face_id)` followed by `face_count`
+  little-endian `u32` face identifiers;
+- directly following that table, a 16-byte header
+  `(u32 byte_len, u32 0, u32 0, u32 last_face_index)` where
+  `last_face_index + 1 == face_count` and `byte_len` spans the header, the
+  16-byte class GUID, and every face record exactly;
+- `face_count` consecutive face records: either a 4-byte `u32 0` placeholder
+  for an empty face slot, or a full face record opening with a 32-byte header
+  `(u32 1, u32 0x0900, u32 prim, u32 n_vertices, u32 n_polys, u32 n_poly_words,
+  u32 first_poly_arity, u32 0)`;
+- `n_vertices` records of six little-endian `f32` values `(px, py, pz, nx, ny,
+  nz)` with positions in metres and unit shading normals;
+- a `u32 strip_words` count followed by `strip_words × 4` bytes of display
+  triangle-strip cache (opcodes `0x11` with count and vertex indices, or `0`
+  separators);
+- a `u32 poly_block_len` count followed by `n_poly_words` little-endian `u32`
+  polygon words (`0xC0000000 | arity` followed by vertex indices masked by
+  `0x3FFFFFFF`), `n_poly_words` flag bytes, `(n_polys + 1)` little-endian
+  `u16` polygon start offsets, a `u32 n_edges` count, and `n_edges × 32` bytes
+  of edge topology records filling `poly_block_len` exactly.
+
+When a part-result record holds a valid facet mesh and binds to one decoded
+body, the decoder scales vertex positions from metres to millimetres,
+triangulates each polygon by ear clipping projected onto the dominant axis of
+its average vertex normal (preserving outward winding on both convex and
+concave faces), and emits a shaded triangle-list tessellation targeting that
+body under the remaining optional budget. Feature-level records, edge
+topology records, display strip caches, and the 297-byte scene highlight
+record remain undecoded, so `Public Access Data` remains charged with
 `ironcad/scene.decode-pending`: as decoded in part when SmartPaint bindings
 were admitted, or else as not decoded, with the reason.
+
+In legacy scenes (versions `0x11` and `0x14`), each part object's first-list
+item `kind = 7` in `Shape Contents` (§6.1) locates a 185-byte `SmartPaint`
+record in `Shape Data` opening with the same class GUID and sharing the same
+channel and scalar offsets through `ior` (offset `140`). The decoder projects
+deduplicated `IronCAD SmartPaint` appearances and binds each legacy part's
+decoded bodies under the remaining optional budget.
 
 ## 4. Units
 
@@ -732,6 +773,7 @@ The item kinds of a shape, a profile, and a part are:
 | 3 | Profile | Two `u32` words, then a profile curve. The second word is the ordinal of the curve. One item for each curve. |
 | 4 | All | A `u32`, then table 6: placement. |
 | 5 | All | A `u32`, then table 5: anchor. |
+| 7 | Part | In a legacy scene, a 185-byte `SmartPaint` material record (§3.4). |
 | 12 | Part | In a legacy scene, the `u32` words `1` and `1` and the `u32` offset of the part result in `Brep Data`. |
 | 13 | Edge treatment | Table 17: edge treatment. |
 | 14 | Sweep | A topology block, table 13: sweep definition, and the sweep ends. |

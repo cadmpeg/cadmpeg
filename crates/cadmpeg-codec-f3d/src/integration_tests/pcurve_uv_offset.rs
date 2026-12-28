@@ -127,10 +127,10 @@ fn pcurve_uv_offset_one_native_period_keeps_cylinder_points() {
     {
         assert!((b.u - a.u - std::f64::consts::TAU).abs() <= UV_TOLERANCE);
         assert_eq!(a.v, b.v);
-        let point_a = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, support, a.u, a.v)
+        let point_a = cadmpeg_ir::eval::decode::surface_point(&ctx, support, a.u, a.v)
             .expect("cylinder point")
             .get();
-        let point_b = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, support, b.u, b.v)
+        let point_b = cadmpeg_ir::eval::decode::surface_point(&ctx, support, b.u, b.v)
             .expect("periodic cylinder point")
             .get();
         assert!(point_a.distance(point_b) <= POINT_TOLERANCE_MM);
@@ -142,7 +142,7 @@ fn pcurve_uv_offset_edits_preserve_neutral_geometry_in_each_record_form() {
     use crate::test_support::smbh_pcurves_fixture::assert_pcurve_geometry_close;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::geometry::pcurve::{PcurveInlineForm, PcurveMetadata};
-    use cadmpeg_ir::units::FiniteVector;
+    use cadmpeg_ir::scalar::FiniteVector;
     for smbh in [
         synthetic_geometry_with_pcurve_smbh(),
         synthetic_geometry_with_rational_pcurve_smbh(),

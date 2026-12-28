@@ -34,7 +34,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::references::InstanceTarget;
 #[cfg(test)]
@@ -44,6 +44,7 @@ use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
 use cadmpeg_ir::topology::owners::EntityOwners;
 use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 
 use crate::dialect::StepSchema;
@@ -205,6 +206,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
         context,
         WriteRun {
             workers,
+            collect_refs: false,
             pole_budget: Some(pole_budget),
         },
     )
@@ -213,6 +215,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
 #[derive(Clone, Copy)]
 struct WriteRun {
     workers: usize,
+    collect_refs: bool,
     #[cfg(test)]
     pole_budget: Option<usize>,
 }
@@ -221,6 +224,7 @@ impl WriteRun {
     fn new(workers: usize) -> Self {
         Self {
             workers,
+            collect_refs: false,
             #[cfg(test)]
             pole_budget: None,
         }
@@ -307,6 +311,56 @@ pub(crate) fn write_step_outcome_overlay_sink(
     )
 }
 
+pub(crate) struct StepMemberRefs {
+    pub(crate) face_refs: HashMap<FaceId, u64>,
+    pub(crate) surface_refs: HashMap<cadmpeg_ir::ids::SurfaceId, u64>,
+}
+
+pub(crate) struct StepMemberWriteOutcome {
+    pub(crate) outcome: StepWriteOutcome,
+    pub(crate) refs: StepMemberRefs,
+}
+
+pub(crate) fn write_step_member_with_refs(
+    ir: &CadIr,
+    w: &mut Vec<u8>,
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: EdgeRecoveryOverlay,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepMemberWriteOutcome, cadmpeg_core::CodecError> {
+    let extra_doc = (!overlay.extra_curves.is_empty()).then(|| {
+        let mut doc = CadIr::empty();
+        doc.tolerances = ir.tolerances;
+        doc.geometry.curves = overlay.extra_curves;
+        doc
+    });
+    let (outcome, refs) = write_step_outcome_core(
+        ir,
+        w,
+        schema,
+        opts,
+        OverlayInput {
+            recovered_edges: overlay.recovered_edges,
+            edge_overrides: &overlay.edge_overrides,
+            coedge_overrides: &overlay.coedge_overrides,
+            extra_curves_doc: extra_doc.as_ref(),
+        },
+        context,
+        WriteRun {
+            collect_refs: true,
+            ..WriteRun::new(cadmpeg_core::parallelism())
+        },
+    )?;
+    Ok(StepMemberWriteOutcome {
+        outcome,
+        refs: refs.unwrap_or(StepMemberRefs {
+            face_refs: HashMap::new(),
+            surface_refs: HashMap::new(),
+        }),
+    })
+}
+
 fn write_step_outcome_inner(
     ir: &CadIr,
     w: &mut (impl crate::writer::StepByteSink + ?Sized),
@@ -316,6 +370,18 @@ fn write_step_outcome_inner(
     context: &cadmpeg_core::decode::DecodeContext<'_>,
     run: WriteRun,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_core(ir, w, schema, opts, overlay, context, run).map(|(outcome, _)| outcome)
+}
+
+fn write_step_outcome_core(
+    ir: &CadIr,
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: OverlayInput<'_>,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+    run: WriteRun,
+) -> Result<(StepWriteOutcome, Option<StepMemberRefs>), cadmpeg_core::CodecError> {
     // STEP holds no cage, so a cage body is not written as an empty shell
     // either (§5.6); the cage's `geometry.subd-omitted` loss names both.
     let cage_bodies = cadmpeg_ir::codec::write::cage_bodies(ir);
@@ -393,6 +459,24 @@ fn write_step_outcome_inner(
     }
     b.drop_non_finite();
     b.note_written();
+    let refs = run.collect_refs.then(|| {
+        let mut face_refs = HashMap::with_capacity(b.face_step_refs.len());
+        for face in &ir.geometry.faces {
+            if let Some(r) = b.face_step_refs.get(face.id.as_str()) {
+                face_refs.insert(face.id.clone(), r.0);
+            }
+        }
+        let mut surface_refs = HashMap::with_capacity(b.surface_refs.len());
+        for surface in &ir.geometry.surfaces {
+            if let Some(ws) = b.surface_refs.get(surface.id.as_str()) {
+                surface_refs.insert(surface.id.clone(), ws.reference.0);
+            }
+        }
+        StepMemberRefs {
+            face_refs,
+            surface_refs,
+        }
+    });
     let (outcome, emitter) = b.finish();
 
     w.reserve_hint(
@@ -406,7 +490,7 @@ fn write_step_outcome_inner(
     emitter.write_data_with_workers(run.workers, w)?;
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
-    Ok(outcome)
+    Ok((outcome, refs))
 }
 
 fn without_dangling_occurrences(ir: &CadIr) -> (std::borrow::Cow<'_, CadIr>, Option<LossNote>) {
@@ -506,8 +590,8 @@ mod tests {
             id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                    cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),
@@ -548,9 +632,9 @@ mod tests {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
         use cadmpeg_ir::examples::unit_cube;
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-        use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
         use cadmpeg_ir::ids::PcurveId;
         use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::DirectedParameterRange;
         use std::collections::HashSet;
 
         let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -608,8 +692,9 @@ mod tests {
     fn emit_tessellations_omits_coordinates_list_for_omitted_body() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
         use cadmpeg_ir::examples::unit_cube;
+        use cadmpeg_ir::ids::TessellationId;
         use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+        use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
         use std::collections::HashSet;
 
         let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -1445,6 +1530,7 @@ impl<'a> Builder<'a> {
             implicit_outer_bounds: FastMap::default(),
             seam_rings: FastMap::default(),
             turned_spheres: FastMap::default(),
+            revolved_spheres: FastMap::default(),
             collapsed_curveless_coedges: BTreeSet::new(),
             zero_area_faces: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
@@ -1598,6 +1684,10 @@ impl<'a> Builder<'a> {
         self.tables.pcurve_period_shifts =
             self.tables
                 .loop_pcurve_period_shifts_parallel(self.context, workers, &support_feet)?;
+        self.tables.revolved_spheres = sphere_frame::revolved_spheres(
+            &self.tables,
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.context),
+        )?;
         self.tables.implicit_outer_bounds =
             self.implicit_outer_bounds_parallel(workers, &support_feet)?;
         self.tables.seam_rings =
@@ -2909,8 +2999,8 @@ impl<'a> Builder<'a> {
         geometry::placement(
             &mut self.emitter,
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            cadmpeg_ir::units::UnitVector3::X_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         )
     }
 
@@ -5297,7 +5387,7 @@ impl<'a> Builder<'a> {
                 });
         }
         self.approximations
-            .fit_requests_ahead_with_workers(&walker.requests, workers);
+            .fit_requests_ahead_with_workers(walker.requests.iter().copied(), workers);
     }
 
     #[cfg(test)]
@@ -5312,7 +5402,7 @@ impl<'a> Builder<'a> {
     pub(super) fn directed_use_range(
         &self,
         pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
-        range: Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>,
+        range: Option<cadmpeg_ir::scalar::DirectedParameterRange>,
         surface: &str,
         edge: &Edge,
     ) -> Result<Option<[f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
@@ -6507,25 +6597,27 @@ impl Builder<'_> {
     fn drop_non_finite(&mut self) {
         let dropped = self.emitter.drop_non_finite();
         let carriers = std::mem::take(&mut self.non_finite_carriers);
-        self.losses
-            .extend(cadmpeg_ir::codec::write::value_unwritable(
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "STEP",
                 "leaves out the geometry carriers that need a non-finite real, which Part 21 \
              cannot state",
                 carriers,
-            ));
-        self.losses
-            .extend(cadmpeg_ir::codec::write::value_unwritable(
+            ),
+        );
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "STEP",
                 "writes no construction for the procedural geometry that needs a non-finite real, \
              which Part 21 cannot state",
                 self.non_finite_constructions.iter().cloned(),
-            ));
+            ),
+        );
         let (owned, unowned): (Vec<_>, Vec<_>) = dropped
             .iter()
             .partition(|instance| instance.record.is_some());
-        self.losses
-            .extend(cadmpeg_ir::codec::write::value_unwritable(
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "STEP",
                 "leaves out the records whose instances hold or need a non-finite real, which \
              Part 21 cannot state",
@@ -6535,16 +6627,18 @@ impl Builder<'_> {
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .map(str::to_owned),
-            ));
-        self.losses
-            .extend(cadmpeg_ir::codec::write::value_unwritable(
+            ),
+        );
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "STEP",
                 "leaves out the instances of the file's own structure that hold or need a \
              non-finite real, which Part 21 cannot state",
                 unowned
                     .iter()
                     .map(|instance| format!("#{} {}", instance.name.0, instance.tally)),
-            ));
+            ),
+        );
     }
 
     fn finish(self) -> (StepWriteOutcome, Emitter) {

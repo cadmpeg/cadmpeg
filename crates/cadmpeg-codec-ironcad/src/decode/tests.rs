@@ -662,13 +662,17 @@ fn acis_transfer_reports_unmapped_support_charts_and_all_asm_losses() {
     for id in ["ironcad:brep:tedge#1", "ironcad:brep:spline#2"] {
         graph
             .unknowns
-            .push(cadmpeg_ir::unknown::UnknownRecord::retained(
+            .push(cadmpeg_ir::native::unknown::UnknownRecord::retained(
                 cadmpeg_ir::ids::UnknownId::try_from(id).unwrap(),
                 0,
                 Vec::new(),
                 Vec::new(),
             ));
     }
+    graph.retained_kinds.insert(
+        cadmpeg_ir::ids::UnknownId::try_from("ironcad:brep:tedge#1").unwrap(),
+        cadmpeg_asm::brep::loss::RetainedKind::Edge,
+    );
     for (kind, count) in [
         ("cached-procedural-surface-untyped", 1),
         ("procedural-surface-fields-unprojected", 1),
@@ -711,7 +715,7 @@ fn acis_transfer_reports_unmapped_support_charts_and_all_asm_losses() {
             "body.extensions-retained",
             "1 tolerant coedge record(s) keep",
         ),
-        ("body.records-retained", "2 record(s) of kinds"),
+        ("body.records-retained", "2 record(s) that no decoded body"),
         ("geometry.support-chart-unresolved", "Curve "),
         ("body.records-retained", "1 ACIS record(s) have no typed"),
     ];

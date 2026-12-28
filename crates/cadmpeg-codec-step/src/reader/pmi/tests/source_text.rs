@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A fit and a datum state only the text the source gives.
 
-use cadmpeg_ir::pmi::{FitZone, PmiDefinition};
+use cadmpeg_ir::design::parameter::FitZone;
+use cadmpeg_ir::pmi::PmiDefinition;
 
 use crate::test_support::exchange::decode_inline;
 

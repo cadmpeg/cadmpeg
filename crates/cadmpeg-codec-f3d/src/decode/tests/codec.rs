@@ -82,7 +82,7 @@ fn generated_f3d_rewrites_binaryfile4_geometry() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 2.5,
             moved.y,
             moved.z,
@@ -126,7 +126,7 @@ fn generated_f3d_rewrites_binaryfile4_geometry() {
             .iter()
             .find(|edge| edge.curve().is_some())
             .and_then(cadmpeg_ir::topology::Edge::param_range)
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some(expected_range)
     );
     assert_eq!(round_trip.ir().geometry.faces[0].sense, expected_face_sense);

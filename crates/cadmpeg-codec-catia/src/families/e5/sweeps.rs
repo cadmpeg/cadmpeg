@@ -19,8 +19,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use super::conics::{plane_conic, E5Arc};
 use super::expand_knots;
@@ -557,7 +557,12 @@ impl Profiles<'_> {
             super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter)
                 .map(|point| point.map(<[f64; 3]>::from))
         };
-        let (curve, error) = match fit_profile([lo, hi], lift, PROFILE_FIT_TARGET_MM) {
+        let seeds: Vec<f64> = match &pcurve.kind {
+            E5PcurveKind::Jet { sites, .. } => sites.iter().map(|s| s.knot.get()).collect(),
+            E5PcurveKind::Nurbs { knots, .. } => knots.iter().map(|k| k.get()).collect(),
+            _ => Vec::new(),
+        };
+        let (curve, error) = match fit_profile([lo, hi], &seeds, lift, PROFILE_FIT_TARGET_MM) {
             Ok(fitted) => fitted?,
             Err(limit) => {
                 self.limit.replace(Some(limit));

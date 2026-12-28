@@ -57,7 +57,7 @@ fn walk_chain(
     })
 }
 
-pub(super) fn thickness_side(
+pub(in crate::sheet_metal) fn thickness_side(
     ir: &CadIr,
     cluster: &Cluster<'_>,
     types: &TypeTable,

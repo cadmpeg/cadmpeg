@@ -18,15 +18,15 @@ use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEn
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::math::period::whole_periods;
-use crate::math::planar::segment::counterclockwise_sweep;
-use crate::math::planar::{
+use crate::math::portable::Portable;
+use crate::math::Point2;
+use crate::numeric::planar::segment::counterclockwise_sweep;
+use crate::numeric::planar::{
     boxes_overlap, circle_intersections, circle_touch, ellipse, line_circle_intersections,
     line_circle_touch, line_crossing,
 };
-use crate::math::portable::Portable;
-use crate::math::Point2;
+use crate::scalar::FinitePoint2;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint2;
 
 pub mod chains;
 mod faces;

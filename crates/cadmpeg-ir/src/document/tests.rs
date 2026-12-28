@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::document::{ArenaName, EntityRewrite, Model, ScopeViolation, SourceMeta, Topology};
+use crate::arenas::home::EntityRewrite;
+use crate::brep::Topology;
+use crate::document::{ArenaName, Model, ScopeViolation};
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -10,6 +12,7 @@ use crate::geometry::{
 };
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::provenance::SourceMeta;
 use crate::CadIr;
 use cadmpeg_core::decode::{ArenaClass, ContentScope};
 use cadmpeg_core::serde_erase::json;
@@ -343,7 +346,7 @@ fn json_round_trip_preserves_ulp_edge_scalars_exactly() {
     {
         let moved = point.position().get();
         point.set_position(
-            crate::units::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
+            crate::scalar::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
                 .expect("a finite position is a point"),
         );
     }
@@ -876,7 +879,7 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
     );
     let expected = crate::hash::finite_json::to_canonical_json_string(&serial).unwrap();
     let spool = Buffer::default();
-    let (rendered, bounds) = crate::hash::spooled_canonical_json(&ir, &spool).unwrap();
+    let (rendered, bounds) = crate::document_digest::spooled_canonical_json(&ir, &spool).unwrap();
     assert!(bounds.records.is_empty() && bounds.outside.is_empty());
     assert_eq!(
         rendered.content_digest().to_string(),
@@ -887,7 +890,7 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
 
 #[test]
 fn repeated_ids_parallel_matches_serial() {
-    use crate::document::DifferingCopies;
+    use crate::arenas::DifferingCopies;
     use crate::native::NativeRecord;
 
     let mut ir = CadIr::empty();
@@ -916,7 +919,7 @@ fn repeated_ids_parallel_matches_serial() {
         let serial_rep = serial.repeated_ids_on(differing, 1);
         let parallel_rep = parallel.repeated_ids_on(differing, 4);
         assert_eq!(parallel, serial, "{differing:?}");
-        let keys = |v: Vec<crate::document::RepeatedId>| -> Vec<(String, usize)> {
+        let keys = |v: Vec<crate::arenas::RepeatedId>| -> Vec<(String, usize)> {
             v.into_iter().map(|r| (r.id, r.copies)).collect()
         };
         assert_eq!(keys(parallel_rep), keys(serial_rep), "{differing:?}");

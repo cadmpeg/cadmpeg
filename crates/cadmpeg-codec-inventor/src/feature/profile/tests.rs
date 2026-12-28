@@ -8,10 +8,10 @@ use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxe
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::{edge_name, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
 use crate::feature::{
@@ -1117,4 +1117,25 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
     assert!(ProfileIndex::new(&[], &[], &links, &raw, &two)
         .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
         .is_none());
+}
+
+#[test]
+fn ring_nesting_refuses_crossing_loops() {
+    let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        let corners = [
+            Point2::new(x0, y0),
+            Point2::new(x1, y0),
+            Point2::new(x1, y1),
+            Point2::new(x0, y1),
+        ];
+        (0..4)
+            .map(|i| LoopCurve::Line {
+                start: corners[i],
+                end: corners[(i + 1) % 4],
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        super::ring_nesting(&[rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 5.0, 15.0, 15.0)]).is_none()
+    );
 }

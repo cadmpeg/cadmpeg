@@ -614,8 +614,8 @@ fn notched_band(sense: Sense) -> (CadIr, FaceId) {
         let chord = sub(to, from);
         (
             SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(from).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(from).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::normalized(chord).unwrap(),
             )),
             [0.0, chord.norm()],
         )
@@ -753,8 +753,8 @@ fn accordion_strip(folds: u16, first: u16, last: u16) -> (CadIr, FaceId, Vec<Poi
     };
     let ruling = |at: Point3| {
         SolvedCurveGeometry::Line(LineCurve::new(
-            cadmpeg_ir::units::FinitePoint3::new(at).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(at).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         ))
     };
     let edges = [
@@ -1151,4 +1151,157 @@ fn a_clockwise_patch_on_a_spindle_stays_on_one_sheet() {
             .iter()
             .all(|&i| dot(facing(&mesh, triangle), mesh.normals[i]) > 0.0));
     }
+}
+
+fn tight_torus_fillet(
+    major: f64,
+    minor: f64,
+    phase_shift: f64,
+    face_sense: Sense,
+    parameter_frame_reversed: bool,
+) -> (CadIr, FaceId) {
+    let mut ir = CadIr::empty();
+    let base = TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        major,
+        minor,
+    )
+    .unwrap();
+    let torus = TorusSurface::with_parameter_frame_reversed(
+        base.center(),
+        *base.frame(),
+        base.major_radius(),
+        base.minor_radius(),
+        parameter_frame_reversed,
+    );
+    push_surface(&mut ir, "torus", SolvedSurfaceGeometry::Torus(torus));
+    let inner_r = major - minor;
+    let inner_ref = Vector3::new(phase_shift.cos(), 0.0, -phase_shift.sin());
+    let start_inner = Point3::new(-inner_r * inner_ref.x, 0.0, -inner_r * inner_ref.z);
+    let start_outer = Point3::new(0.0, -minor, -major);
+    push_vertex(&mut ir, "inner", start_inner);
+    push_vertex(&mut ir, "outer", start_outer);
+    let inner_circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        inner_ref,
+        inner_r,
+    )
+    .unwrap();
+    let outer_circle = CircleCurve::try_new(
+        Point3::new(0.0, -minor, 0.0),
+        Vector3::new(0.0, -1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        major,
+    )
+    .unwrap();
+    let c0 = push_side(
+        &mut ir,
+        "inner",
+        "inner",
+        SolvedCurveGeometry::Circle(inner_circle),
+        [-std::f64::consts::PI, std::f64::consts::PI],
+        ["inner", "inner"],
+        Sense::Forward,
+    );
+    let c1 = push_side(
+        &mut ir,
+        "outer",
+        "outer",
+        SolvedCurveGeometry::Circle(outer_circle),
+        [
+            -std::f64::consts::FRAC_PI_2,
+            3.0 * std::f64::consts::FRAC_PI_2,
+        ],
+        ["outer", "outer"],
+        Sense::Forward,
+    );
+    let loops = FaceLoops::unspecified(vec![
+        push_loop(&mut ir, "fillet", "inner", vec![c0]),
+        push_loop(&mut ir, "fillet", "outer", vec![c1]),
+    ]);
+    let face = push_face(&mut ir, "fillet", "torus", face_sense, loops);
+    (ir, face)
+}
+
+#[track_caller]
+fn assert_torus_mesh_within_limits(mesh: &FaceMesh, major: f64, minor: f64, options: Options) {
+    assert!(!mesh.refinement_exhausted, "refinement exhausted");
+    assert!(!mesh.fallback_normals, "emitted fallback normals");
+    assert!(!mesh.triangles.is_empty());
+    let mut max_angle = 0.0_f64;
+    let mut max_chord = 0.0_f64;
+    for &tri in &mesh.triangles {
+        let face_normal = facing(mesh, tri);
+        for &corner in &tri {
+            assert!(
+                dot(face_normal, mesh.normals[corner]) > 0.0,
+                "folded triangle {tri:?}"
+            );
+        }
+        for i in 0..3 {
+            let (a, b) = (tri[i], tri[(i + 1) % 3]);
+            max_angle = max_angle.max(crate::plane::angle(mesh.normals[a], mesh.normals[b]));
+            let m = crate::plane::mid3(mesh.positions[a], mesh.positions[b]);
+            max_chord = max_chord.max(((m.x.hypot(m.z) - major).hypot(m.y) - minor).abs());
+        }
+        let c = crate::plane::centroid3(
+            mesh.positions[tri[0]],
+            mesh.positions[tri[1]],
+            mesh.positions[tri[2]],
+        );
+        max_chord = max_chord.max(((c.x.hypot(c.z) - major).hypot(c.y) - minor).abs());
+    }
+    assert!(
+        max_angle <= options.angle,
+        "max edge normal angle {max_angle} > {}",
+        options.angle
+    );
+    assert!(
+        max_chord <= options.chord,
+        "max chord deviation {max_chord} > {}",
+        options.chord
+    );
+}
+
+#[test]
+fn a_tight_minor_radius_torus_fillet_meets_normal_angle_and_chord_limits() {
+    let options = Options {
+        chord: 0.05,
+        angle: 0.35,
+        max_vertices: 20_000,
+        pcurve_tolerance: None,
+    };
+    for (major, minor, phase_shift, sense, reversed) in [
+        (9.9, 0.1, 0.0, Sense::Forward, false),
+        (9.9, 0.1, std::f64::consts::PI / 32.0, Sense::Forward, false),
+        (10.45, 0.1, 0.0, Sense::Forward, false),
+        (10.7, 0.1, 0.0, Sense::Forward, false),
+        (9.9, 0.1, 0.0, Sense::Reversed, false),
+        (9.9, 0.1, 0.0, Sense::Forward, true),
+    ] {
+        let (ir, face) = tight_torus_fillet(major, minor, phase_shift, sense, reversed);
+        let mesh = Tessellator::new(&ir, options).face(&face).unwrap();
+        assert_torus_mesh_within_limits(&mesh, major, minor, options);
+        assert!(
+            mesh.positions.len() < 1000,
+            "unexpectedly dense mesh ({} vertices) for R={major}, r={minor}, shift={phase_shift}",
+            mesh.positions.len()
+        );
+    }
+}
+
+#[test]
+fn a_tight_torus_fillet_respects_a_low_vertex_limit() {
+    let (ir, face) = tight_torus_fillet(9.9, 0.1, 0.0, Sense::Forward, false);
+    let capped = Options {
+        chord: 0.05,
+        angle: 0.35,
+        max_vertices: 100,
+        pcurve_tolerance: None,
+    };
+    let mesh = Tessellator::new(&ir, capped).face(&face).unwrap();
+    assert!(mesh.refinement_exhausted);
 }

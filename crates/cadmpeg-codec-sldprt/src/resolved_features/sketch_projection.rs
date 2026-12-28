@@ -858,7 +858,7 @@ mod projected_brep_output_tests {
             )],
             points: vec![Point::new(
                 point_id,
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("finite position"),
                 None,
             )],

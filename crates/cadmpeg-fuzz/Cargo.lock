@@ -175,6 +175,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dwf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-dwg"
 version = "0.7.18"
 dependencies = [
@@ -237,6 +247,23 @@ dependencies = [
  "serde_json",
  "sha2",
  "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-idf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
+name = "cadmpeg-codec-idx"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
 ]
 
 [[package]]
@@ -314,6 +341,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "twox-hash",
 ]
 
 [[package]]
@@ -327,6 +355,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "cadmpeg-codec-openscad"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "serde",
 ]
 
 [[package]]
@@ -365,7 +402,6 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "crc32fast",
  "roxmltree",
 ]
 
@@ -509,7 +545,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "zip",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-u3d"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
 ]
 
 [[package]]
@@ -624,11 +671,14 @@ dependencies = [
  "cadmpeg-codec-cgr",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
+ "cadmpeg-codec-dwf",
  "cadmpeg-codec-dwg",
  "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",
+ "cadmpeg-codec-idf",
+ "cadmpeg-codec-idx",
  "cadmpeg-codec-ifc",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",
@@ -636,6 +686,7 @@ dependencies = [
  "cadmpeg-codec-jt",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-openscad",
  "cadmpeg-codec-plasticity",
  "cadmpeg-codec-pln",
  "cadmpeg-codec-prc",
@@ -651,6 +702,7 @@ dependencies = [
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
+ "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vwx",
  "cadmpeg-codec-wire",

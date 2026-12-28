@@ -66,10 +66,11 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::scalar::{Angle, Fraction, Length, NonZeroReal, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::ExternalDocument;
 
 fn feature(key: &str) -> FeatureId {
     cadmpeg_ir::test_support::design::feature(key)

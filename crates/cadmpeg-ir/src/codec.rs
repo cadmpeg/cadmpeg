@@ -12,11 +12,12 @@
 //! [`CodecBackend`], so a codec cannot override an entry point and drop the
 //! enforcement.
 
+use crate::ids::FormatId;
 use std::fmt;
 
-use self::loss::DecodeLossCode;
 use crate::document::CadIr;
 use crate::native::NativeToken;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::{
     check::Finding,
     decode::{Coverage, DecodeReport, DecodeTransfer, TransferLedger},
@@ -36,63 +37,6 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Serialize;
-
-/// The stable registry format namespace of one codec, as a typed value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FormatId(cadmpeg_core::text::StaticCodecId);
-
-impl FormatId {
-    /// Builds the format id for a registry namespace word, which is a codec
-    /// id (§2.2), returning `None` for any other text.
-    #[must_use]
-    pub const fn parse_static(namespace: &'static str) -> Option<Self> {
-        match cadmpeg_core::text::StaticCodecId::new(namespace) {
-            Some(id) => Some(Self(id)),
-            None => None,
-        }
-    }
-
-    /// The registry namespace word.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        self.0.as_str()
-    }
-
-    /// The namespace used to select native records for this format.
-    #[must_use]
-    pub const fn static_codec_id(self) -> cadmpeg_core::text::StaticCodecId {
-        self.0
-    }
-
-    /// The registry namespace word as a codec id.
-    #[must_use]
-    pub const fn codec(self) -> crate::design::names::CodecId {
-        crate::design::names::CodecId::from_static(self.0)
-    }
-}
-
-impl fmt::Display for FormatId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(self.0.as_str())
-    }
-}
-
-/// Build a checked [`FormatId`] from a constant.
-///
-/// ```compile_fail
-/// let _ = cadmpeg_ir::format_id!("Step");
-/// ```
-#[macro_export]
-macro_rules! format_id {
-    ($id:expr) => {{
-        const STATIC_FORMAT_ID: $crate::codec::FormatId =
-            match $crate::codec::FormatId::parse_static($id) {
-                Some(id) => id,
-                None => panic!("a format id is a codec id"),
-            };
-        STATIC_FORMAT_ID
-    }};
-}
 
 /// How confident a codec is that it can handle a given byte prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
@@ -160,7 +104,7 @@ pub struct DecodeResult {
     ir: CadIr,
     report: DecodeReport,
     source_fidelity: SourceFidelity,
-    rendering: Option<crate::hash::Rendering>,
+    rendering: Option<crate::document_digest::Rendering>,
     bounds_clean: bool,
 }
 
@@ -247,6 +191,23 @@ pub struct DecodeBody {
     /// Complete source-to-result accounting.
     pub transfer_ledger: TransferLedger,
     omitted: std::collections::BTreeSet<cadmpeg_core::decode::Product>,
+}
+
+impl DecodeReport {
+    #[must_use]
+    pub(crate) fn from_body(
+        classification: FormatIdentity<DialectLayers>,
+        body: crate::codec::DecodeBody,
+    ) -> Self {
+        Self {
+            classification,
+            transfer: body.transfer,
+            coverage: body.coverage,
+            losses: body.losses,
+            notes: body.notes,
+            transfer_ledger: body.transfer_ledger,
+        }
+    }
 }
 
 impl DecodeBody {
@@ -362,7 +323,7 @@ impl DecodeResult {
             };
             return Err(DecodeFailure::StrictRejected { rejection });
         }
-        crate::one_zero::one_zero_ir(&mut result.ir);
+        crate::document::one_zero::one_zero_ir(&mut result.ir);
         Ok(result)
     }
 
@@ -507,15 +468,15 @@ impl DecodeResult {
         ctx: &DecodeContext<'_>,
         format: FormatId,
     ) -> Result<(), CodecError> {
-        let repeated = self.ir.repeated_ids(crate::document::DifferingCopies::Keep);
+        let repeated = self.ir.repeated_ids(crate::arenas::DifferingCopies::Keep);
         if repeated.is_empty() {
             return Ok(());
         }
-        let copies: std::collections::BTreeMap<crate::give_up::Seed, usize> = repeated
+        let copies: std::collections::BTreeMap<crate::arenas::Seed, usize> = repeated
             .into_iter()
             .map(|repeated| {
                 (
-                    crate::give_up::Seed {
+                    crate::arenas::Seed {
                         arena: repeated.arena,
                         id: repeated.id,
                     },
@@ -604,27 +565,28 @@ impl DecodeResult {
             let (digest, mut measured) = match content {
                 ContentDigest::Record => {
                     let (rendering, measured) =
-                        crate::hash::measured_content_digest(&ctx, ir, spool);
+                        crate::document_digest::measured_content_digest(&ctx, ir, spool);
                     (rendering.map(Some), measured)
                 }
                 ContentDigest::Omit => {
-                    let (walked, measured) = crate::hash::measured_bounds(&ctx, ir);
+                    let (walked, measured) = crate::document_digest::measured_bounds(&ctx, ir);
                     (walked.map(|()| None), measured)
                 }
             };
             if matches!(
                 digest,
-                Err(crate::hash::DigestError::CanonicalJson(
+                Err(crate::document_digest::DigestError::CanonicalJson(
                     crate::hash::finite_json::CanonicalJsonError::Resource(
                         cadmpeg_core::CodecError::ResourceLimit(ref limit)
                     )
                 )) if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
             ) {
                 let full = match content {
-                    ContentDigest::Record => crate::hash::measure_document_bounds(ir),
-                    ContentDigest::Omit => {
-                        crate::hash::probe_bounds(ir, crate::bounds::probe::Floats::Null)
-                    }
+                    ContentDigest::Record => crate::document_digest::measure_document_bounds(ir),
+                    ContentDigest::Omit => crate::document_digest::probe_bounds(
+                        ir,
+                        crate::arena_records::probe::Floats::Null,
+                    ),
                 };
                 if let Ok(full) = full {
                     measured = full;
@@ -640,7 +602,9 @@ impl DecodeResult {
             (digest, measured) = walk(&self.ir)?;
         }
         if !measured.outside.is_empty() {
-            for unstated in crate::bounds::unstate_outside(&mut self.ir, &measured.outside)? {
+            for unstated in
+                crate::give_up::outside::unstate_outside(&mut self.ir, &measured.outside)?
+            {
                 self.report
                     .losses
                     .push(crate::unknown::part::Cause::Undecoded.note(format!(
@@ -686,9 +650,9 @@ impl DecodeResult {
     /// charges one `record.undecoded` Warning that names it.
     fn restate_expressions_past_the_bound(
         &mut self,
-        records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+        records: &std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
     ) -> bool {
-        let restated = crate::bounds::restate_expression_records(&mut self.ir, records);
+        let restated = crate::give_up::restate_expression_records(&mut self.ir, records);
         for seed in &restated {
             self.report
                 .losses
@@ -710,9 +674,9 @@ impl DecodeResult {
         &mut self,
         ctx: &DecodeContext<'_>,
         format: FormatId,
-        records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+        records: &std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
     ) -> Result<bool, CodecError> {
-        let bounds = crate::bounds::seeds_past_bounds(&mut self.ir, records);
+        let bounds = crate::give_up::seeds_past_bounds(&mut self.ir, records);
         if bounds.is_empty() {
             return Ok(false);
         }
@@ -763,7 +727,7 @@ impl DecodeResult {
     /// its context ([`DecodeContext::with_spool`]): `None` without a spool,
     /// and where the document holds a record or value past a bound of §2.5,
     /// which a CADIR write does not write as the decode rendered it.
-    pub fn rendering(&self) -> Option<&crate::hash::Rendering> {
+    pub fn rendering(&self) -> Option<&crate::document_digest::Rendering> {
         self.rendering.as_ref()
     }
 
@@ -1147,8 +1111,6 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 }
 
 mod dropped;
-#[doc(hidden)]
-pub mod loss;
 pub mod member;
 #[doc(hidden)]
 pub mod taken_names;

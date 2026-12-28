@@ -3141,7 +3141,13 @@ fn try_bind_parallel(
         )
         .next()
         .map_or(0, |wave| wave.len());
-        if wave_len == 1 && remaining_plans.len() > 1 {
+        if wave_len == 1
+            && remaining_plans.len() > 1
+            && matches!(
+                remaining_plans[0],
+                ParallelStepPlan::Initial { .. } | ParallelStepPlan::ReplaceFull { .. }
+            )
+        {
             let mut extra_records = 0_u64;
             while wave_len < remaining_plans.len() {
                 let next = &remaining_plans[wave_len];
@@ -5554,7 +5560,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             };
             match res {
                 Ok(Some(part)) => Some(part),
-                Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Ok(None) | Err(_) => {
                     *stats.fallbacks.entry("container-decode").or_default() += 1;
                     return self.replace_full(ctx, previous, bytes, stats);

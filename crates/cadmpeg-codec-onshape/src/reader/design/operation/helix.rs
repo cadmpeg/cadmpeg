@@ -15,8 +15,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
 
 pub(super) fn read(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<helix::Helix> {
     helix::read(source.record, source.ordinal, context.topology, &|key| {

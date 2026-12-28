@@ -2,13 +2,12 @@
 //! Browser work planes as datum-plane history features.
 
 use cadmpeg_ir::design::construction::PlaneValue;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::node::{Node, NodeKind};
 use super::operation::PlaneFrame;
 use super::PmDcWorkPlane;
-use crate::units::MM_PER_CM;
 
 use crate::units::EPS_FRAME_TIGHT;
 pub(crate) const NATIVE_KIND: &str = "WorkPlane";
@@ -22,8 +21,8 @@ pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {
     {
         return None;
     }
-    let origin = record.origin.map(|value| value.get() * MM_PER_CM);
-    PlaneFrame::new(Point3::new(origin[0], origin[1], origin[2]), u.cross(v), u)
+    let origin = super::work_geometry::position(&record.origin)?;
+    PlaneFrame::new(origin.get(), u.cross(v), u)
 }
 
 pub(crate) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {

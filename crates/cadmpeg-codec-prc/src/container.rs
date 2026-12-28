@@ -333,7 +333,7 @@ pub(crate) fn summary(
         PrcDialect::Pdf3d => ContainerKind::Binary,
     };
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(opened.dialect, declared),
         container_kind,
         entries,

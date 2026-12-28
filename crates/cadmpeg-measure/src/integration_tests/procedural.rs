@@ -17,8 +17,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::reason::UnavailableReason;
@@ -353,7 +353,7 @@ fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
     assert_measured(only_face(&report).measures().area(), expected, expected);
 }
 
-fn only_canal<'ir>(
+pub(super) fn only_canal<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
 ) -> crate::canonical::surface::canal::CanalChart<'ir> {
     use crate::cached_values::Placement;
@@ -369,7 +369,7 @@ fn only_canal<'ir>(
     (**canal).clone()
 }
 
-fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
+pub(super) fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
     use crate::boundary::piece::Piece;
     use crate::boundary::{LoopKind, ResolvedLoop};
 
@@ -395,7 +395,7 @@ fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
     }
 }
 
-fn fillet_with_wavy_curve() -> CadIr {
+pub(super) fn fillet_with_wavy_curve() -> CadIr {
     let mut ir = nurbs_floor_fillet();
     let spine = ir
         .geometry
@@ -463,7 +463,7 @@ fn fillet_with_wavy_curve() -> CadIr {
     ir
 }
 
-fn last_curve_loop<'ir>(
+pub(super) fn last_curve_loop<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
     chart: &crate::canonical::surface::Chart<'ir>,
 ) -> crate::boundary::ResolvedLoop<'ir> {

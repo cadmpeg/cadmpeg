@@ -114,12 +114,13 @@ fn owner_work_cap_leaves_tables_unassigned_and_names_the_bound() {
 
     let mut capped = ir();
     let mut losses = Vec::new();
-    let assigned = super::super::assign_unique_surface_owners_within(
+    let assigned = super::super::assign_unique_surface_owners_with_workers(
         &ctx,
         &mut capped,
         &std::collections::HashSet::default(),
         &mut losses,
         1,
+        cadmpeg_core::parallelism(),
     )
     .unwrap();
     assert!(assigned.is_empty());
@@ -156,7 +157,7 @@ fn planar_trim_rejects_a_triangle_spanning_a_concave_outer() {
     .to_vec();
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::units::FinitePoint3::ZERO,
+            cadmpeg_ir::scalar::FinitePoint3::ZERO,
             Vector3::new(0., 0., 1.),
             Vector3::new(1., 0., 0.),
         )
@@ -222,7 +223,7 @@ fn convex_polygon_ear_search_preserves_area() {
         .iter()
         .map(|triangle| super::super::signed_area_twice(triangle[0], triangle[1], triangle[2]))
         .sum::<f64>();
-    let expected = cadmpeg_ir::math::planar::polygon_area_twice(&polygon)
+    let expected = cadmpeg_ir::numeric::planar::polygon_area_twice(&polygon)
         .unwrap()
         .get();
     assert!((area - expected).abs() <= EPS_AREA_SUM);

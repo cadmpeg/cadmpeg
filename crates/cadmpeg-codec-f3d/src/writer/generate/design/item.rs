@@ -28,11 +28,10 @@ use super::extrude::{self, ExtrudePlan};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::revolve::{self, RevolvePlan};
 use super::sketch::{Entity, PlannedSketch, SketchPlan};
+use super::MIN_LINEAR_TOLERANCE;
 use body_faces::BodyFaces;
 
 pub(super) mod body_faces;
-
-const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 
 #[derive(Debug)]
 pub(super) enum Decision<'a> {

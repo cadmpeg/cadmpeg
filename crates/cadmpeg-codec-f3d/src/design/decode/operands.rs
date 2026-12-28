@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse edge, face, and body operand frames and recipe structure.
 
+pub(crate) mod axis_lines;
 pub(crate) mod body_recipes;
 pub(crate) mod construction_groups;
 pub(crate) mod datum_inputs;

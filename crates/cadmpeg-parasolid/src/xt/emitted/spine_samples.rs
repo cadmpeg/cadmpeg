@@ -2,8 +2,8 @@
 //! The parameter of a blend spine nearest a point.
 
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 /// Least number of equal steps over a whole spine.
 const SPINE_STEPS: u32 = 256;

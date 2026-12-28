@@ -9,7 +9,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 /// Read `N` consecutive little-endian `f64` values, each finite.
 pub(crate) fn read_f64_array<const N: usize>(data: &[u8], start: usize) -> Option<[FiniteReal; N]> {
@@ -35,6 +35,19 @@ pub(crate) fn f64_point(bytes: &[u8], at: usize) -> Option<FinitePoint3> {
 pub(crate) fn f64_vector(bytes: &[u8], at: usize) -> Option<FiniteVector3> {
     let [x, y, z] = View::f64s_le_at(bytes, at)?;
     FiniteVector3::new(Vector3::new(x, y, z))
+}
+
+/// Read the three little-endian `f64` components of a direction or a point that
+/// omits its zeros. Bits 0, 1 and 2 of `omitted` name the omitted components,
+/// and the other bits have no meaning here.
+pub(crate) fn components_without_zeros(view: &mut View<'_>, omitted: u8) -> Option<[f64; 3]> {
+    let mut values = [0.0; 3];
+    for (axis, value) in values.iter_mut().enumerate() {
+        if omitted >> axis & 1 == 0 {
+            *value = view.f64_le()?;
+        }
+    }
+    Some(values)
 }
 
 pub(crate) fn u32_le_24(bytes: &[u8], at: usize) -> Option<u32> {
@@ -185,7 +198,9 @@ pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{allocation_reference, compact_uint, AllocationReferenceEncoding};
+    use super::{
+        allocation_reference, compact_uint, components_without_zeros, AllocationReferenceEncoding,
+    };
     use cadmpeg_core::decode::View;
 
     #[test]
@@ -197,6 +212,23 @@ mod tests {
         assert_eq!(read(&[0x05]), (Some(1), 1));
         assert_eq!(read(&[0x08, 0x2a, 0x00]), (Some(42), 3));
         assert_eq!(read(&[0x14, 0x01, 0x00, 0x00, 0x00, 0x00]), (None, 0));
+    }
+
+    #[test]
+    fn an_omitted_component_is_zero_and_takes_no_bytes() {
+        let bytes = [1.5_f64, -2.0, 3.0].map(f64::to_le_bytes).concat();
+        let read = |omitted| {
+            let mut view = View::over_retained(&bytes);
+            (
+                components_without_zeros(&mut view, omitted),
+                view.position(),
+            )
+        };
+        assert_eq!(read(0), (Some([1.5, -2.0, 3.0]), 24));
+        assert_eq!(read(0b010), (Some([1.5, 0.0, -2.0]), 16));
+        assert_eq!(read(0b1000_0111), (Some([0.0; 3]), 0));
+        let mut short = View::over_retained(&bytes[..12]);
+        assert_eq!(components_without_zeros(&mut short, 0b100), None);
     }
 
     #[test]

@@ -18,8 +18,6 @@
 mod act_roles;
 mod cam;
 
-use std::borrow::Cow;
-
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
@@ -40,13 +38,13 @@ use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::{
     loss::{LossCategory, LossTaxonomy},
     Severity,
 };
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::brep::{self, Brep};
 use crate::container::{self, BrepFacts, ContainerScan, KernelFraming};
@@ -1507,8 +1505,33 @@ fn try_decode_text_model(
             None => Err(CodecError::malformed("the text stream was not framed")),
         };
         let read = framed.and_then(|stream| {
-            brep::decode_text(ctx, stream, bytes, name, cadmpeg_f3d_native::ids::ID_FORMAT)
-                .map(|decoded| (stream, decoded))
+            brep::decode_text(ctx, stream, bytes, name, cadmpeg_f3d_native::ids::ID_FORMAT).map(
+                |mut decoded| {
+                    for diagnostic in &stream.framing {
+                        use cadmpeg_asm::sat::StreamDiagnosticKind;
+                        let code = match diagnostic.kind {
+                            StreamDiagnosticKind::SharedPcurveUnit => {
+                                F3dLossCode::GeometrySharedPcurveUnitConflict
+                            }
+                            StreamDiagnosticKind::Unread => F3dLossCode::KernelRecordsUnread,
+                            StreamDiagnosticKind::Metadata | StreamDiagnosticKind::Terminator => {
+                                F3dLossCode::TextHeaderNoncanonical
+                            }
+                            StreamDiagnosticKind::Tolerance => {
+                                F3dLossCode::KernelHeaderToleranceUnresolved
+                            }
+                            StreamDiagnosticKind::Units => {
+                                F3dLossCode::KernelHeaderMetadataUnresolved
+                            }
+                        };
+                        decoded.framing_losses.push(code.note(format!(
+                            "{name}: byte {}: {}",
+                            diagnostic.error.offset, diagnostic.error.reason
+                        )));
+                    }
+                    (stream, decoded)
+                },
+            )
         });
         let (stream, mut decoded) = match read {
             Ok(read) => read,
@@ -1865,6 +1888,7 @@ impl<'a> F3dDecodeSession<'a> {
             withheld: _,
             undecoded_procedural_curve_edges: _,
             approximated_procedural_curve_edges: _,
+            retained_kinds: _,
         } = asm_remainder;
         let (subds, subd_losses) = crate::tsm::decode(ctx, scan, &mut given_up)?;
         // No v11 form states a `cage` yet (its forms are unresolved), so each
@@ -2110,10 +2134,7 @@ impl<'a> F3dDecodeSession<'a> {
                 Ok(design) => {
                     return Ok(DesignState::Projected(Box::new(self.merge_design(design))));
                 }
-                Err(error)
-                    if matches!(error, CodecError::ResourceLimit(_))
-                        || self.ctx.resource_refusal().is_some() =>
-                {
+                Err(error) if error.is_fatal() || self.ctx.resource_refusal().is_some() => {
                     return Err(error);
                 }
                 Err(error) => charged(&error),
@@ -2261,12 +2282,7 @@ impl<'a> F3dDecodeSession<'a> {
                 self.report.losses.extend(losses);
                 Ok(())
             }
-            Err(error)
-                if matches!(error, CodecError::ResourceLimit(_))
-                    || self.ctx.resource_refusal().is_some() =>
-            {
-                Err(error)
-            }
+            Err(error) if error.is_fatal() || self.ctx.resource_refusal().is_some() => Err(error),
             Err(_) => Ok(()),
         }
     }
@@ -2653,7 +2669,7 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.product_definitions,
             &self.ir.model.occurrences,
         );
-        let native_visibility = crate::design::decode::hidden_occurrences::apply_hidden_occurrences(
+        let hidden = crate::design::decode::hidden_occurrences::apply_hidden_occurrences(
             &mut self.ir.model.occurrences,
             &parents,
             &prereqs.design_component_occurrences,
@@ -2663,9 +2679,7 @@ impl<'a> F3dDecodeSession<'a> {
             &prereqs.design_hidden_occurrences,
             &local_components,
         );
-        self.report.losses.extend(
-            crate::design::decode::hidden_occurrences::native_visibility_loss(&native_visibility),
-        );
+        self.report.losses.extend(hidden.losses());
         let unstated = materials::occurrences::bind(
             &mut self.ir,
             &parents,
@@ -3258,6 +3272,10 @@ fn standalone(
         &decoded.records.component_paths,
         &mut decoded.body.losses,
     )?;
+    if ctx.wants(Product::StoredStates) {
+        decoded.records.pose_histories =
+            crate::xref::operation_pose::histories(ctx, token, scan, &decoded.ir)?;
+    }
     decoded.records.component_paths = Vec::new();
     let frame_transforms = decoded.insertion_frames.transforms(&decoded.ir.model);
     let operations = crate::xref_compose::operation_pose::project_protected(
@@ -3367,7 +3385,7 @@ fn project_document(
         history_owners: &decoded.history_owners,
         fidelity: &decoded.source_fidelity,
     };
-    let projected = cadmpeg_ir::design::projection::project_layer(
+    let projected = cadmpeg_ir::changes::projection::project_layer(
         ctx,
         &cadmpeg_ir::codec_id!("f3d"),
         &mut decoded.ir,
@@ -3424,6 +3442,15 @@ fn project_document(
         projected.marks,
         &projected.chosen_names,
     )?;
+    if let Some((scope, gap)) = &projected.pose_gap {
+        crate::design_v11::state_poses::state(
+            ctx,
+            &mut decoded.ir,
+            &decoded.records,
+            (scope, gap),
+            &mut decoded.body.losses,
+        );
+    }
     release_projection_inputs(ctx, token, &mut decoded.ir);
     decoded.ir.finalize();
     Ok(decoded)
@@ -3520,10 +3547,7 @@ fn decode_scanned_document<'a>(
                 apply_assembly_classification(ctx, &mut report, scan, &table, false)?;
             }
             Ok(None) => {}
-            Err(crate::xref::XrefFailure {
-                error: error @ (CodecError::ResourceLimit(_) | CodecError::NotImplemented(_)),
-                ..
-            }) => {
+            Err(crate::xref::XrefFailure { error, .. }) if crate::xref::refuses(&error) => {
                 return Err(error);
             }
             Err(failure) => given_up.extend(failure.give_up(ctx, scan)?),
@@ -3797,16 +3821,12 @@ fn collect_mesh_outcome(
             ),
         ),
         MeshContainerOutcome::Failed {
-            error: error @ CodecError::ResourceLimit(_),
-            ..
-        } => return Err(error),
+            error, .. } if error.is_fatal() => return Err(error),
         MeshContainerOutcome::Failed { entry_name, error } => {
             failed.push((entry_name, error));
         }
         MeshContainerOutcome::Unplaced {
-            error: error @ CodecError::ResourceLimit(_),
-            ..
-        } => return Err(error),
+            error, .. } if error.is_fatal() => return Err(error),
         MeshContainerOutcome::Unplaced {
             entry_name,
             body_id,
@@ -3884,7 +3904,7 @@ fn project_inline_meshes(
     }
     let meshes = match decoded {
         Ok(meshes) => meshes,
-        Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(e) => {
             push_loss_vec(
                 &mut report.losses,
@@ -3905,7 +3925,7 @@ fn project_inline_meshes(
             CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
         })?;
         let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+            cadmpeg_ir::ids::TessellationId::mint(record.tessellation_id.clone())
                 .map_err(|error| CodecError::Malformed(error.to_string()))?,
             mesh,
             Vec::new(),
@@ -3947,7 +3967,7 @@ fn project_mesh_bodies(
     let inline = project_inline_meshes(ctx, scan, ir, native, report)?;
     let decoded = match crate::design::decode::mesh::decode_mesh_bodies(ctx, scan) {
         Ok(decoded) => decoded,
-        Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(e) => {
             let before = given_up.len();
             let cause = Cause::Undecoded.of(&e);
@@ -4236,10 +4256,10 @@ fn annotate_docstruct(
     Ok(())
 }
 
-fn failed_target<'t>(
-    table: &'t crate::xref::XrefTable,
+fn failed_target(
+    table: &crate::xref::XrefTable,
     failure: &crate::xref::OccurrencePlacementFailure,
-) -> Cow<'t, str> {
+) -> String {
     table
         .references
         .iter()
@@ -4249,9 +4269,10 @@ fn failed_target<'t>(
                 .iter()
                 .any(|role| role == reference.neutron_role.as_str())
         })
-        .map_or(Cow::Borrowed("an unresolved target"), |reference| {
-            table.message_name(reference.relative_path.as_str())
-        })
+        .map_or_else(
+            || "an unresolved target".to_owned(),
+            |reference| table.message_name(reference.relative_path.as_str()),
+        )
 }
 
 fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::XrefTable) {
@@ -4553,7 +4574,7 @@ fn apply_assembly_classification(
         let property_note = XrefPropertyNote(reference);
         match crate::xref::design_for(table, reference) {
             Some(design) => report.notes.push(format!(
-                "xref {}: {} -> {} (lineage {}, version {}, {})",
+                "xref {}: {:?} -> {} (lineage {}, version {}, {})",
                 reference.ordinal,
                 design.display_name,
                 table.message_name(design.target_file_name.as_str()),
@@ -4867,7 +4888,7 @@ pub(crate) fn document_local_sha256(
 ) -> Result<String, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     ctx.with_arena(&arena, |ctx| {
-        cadmpeg_ir::hash::document_local_sha256(
+        cadmpeg_ir::document_digest::document_local_sha256(
             ctx,
             ir,
             ir.source.as_ref(),
@@ -4890,7 +4911,7 @@ fn note_source_annotation(
     tag: &str,
 ) {
     if let Some(stream) =
-        cadmpeg_f3d_native::ids::record_stream(source_id).and_then(|scope| streams.get(scope))
+        cadmpeg_f3d_native::ids::native_stream(source_id).and_then(|scope| streams.get(scope))
     {
         annotations.note(key, stream, None, Some(tag));
     }
@@ -4920,7 +4941,7 @@ fn note_source_family<R: Sync>(
         for (offset, row) in rows.iter().enumerate() {
             let source_id = id(row);
             let key = cadmpeg_ir::ids::Identity::new(source_id).map_err(CodecError::malformed)?;
-            if let Some(stream) = cadmpeg_f3d_native::ids::record_stream(source_id)
+            if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(source_id)
                 .and_then(|scope| streams.get(scope))
             {
                 batch.note(u64_from_index(start + offset), key, stream, None, Some(tag));
@@ -6156,6 +6177,16 @@ impl SelectedBreps {
         if reads_ordinals {
             part.ordinal_blobs.insert(blob_name.to_owned());
         }
+        for selector in map_selectors.get(blob_name).into_iter().flatten() {
+            let consumed =
+                (selected_body_keys.get(blob_name)).is_none_or(|live| !live.contains(selector));
+            let keys = part.asm.body_native_keys.iter();
+            let found = crate::brep::resolve_map_selector(keys, *selector, reads_ordinals);
+            if consumed && found.is_some_and(|found| found.contested) {
+                part.contested_selectors
+                    .push(&format!("{blob_name}: {selector}"));
+            }
+        }
         let no_bodies = !part.sketch_region_bodies_omitted.is_empty() && part.asm.bodies.is_empty();
         let holds_geometry = !part.asm.surfaces.is_empty()
             || !part.asm.points.is_empty()
@@ -6397,8 +6428,11 @@ fn decode_asm_stream(
     };
     let framed = sab::frame_solved_with_workers(ctx, bytes, start, header, workers)
         .and_then(|solved| Ok(solved.refuse_trailing(bytes, header.width)?));
-    let records = match framed {
-        Ok(solved) => solved.records,
+    let (records, unread_tail) = match framed {
+        Ok(solved) => {
+            let unread_tail = solved.unread_tail_loss();
+            (solved.records, unread_tail)
+        }
         Err(StreamFailure::Resource(error)) => return Err(error.into()),
         Err(StreamFailure::Operation(error)) => return Err(error.into_codec_error()),
         Err(
@@ -6412,15 +6446,19 @@ fn decode_asm_stream(
             "it stores no solved records".to_owned(),
         )));
     }
-    brep::decode_with_workers(
+    let mut brep = brep::decode_with_workers(
         ctx,
         &records,
         bytes,
         name,
         cadmpeg_f3d_native::ids::ID_FORMAT,
         workers,
-    )
-    .map(Ok)
+    )?;
+    if let Some(text) = unread_tail {
+        brep.framing_losses
+            .push(F3dLossCode::KernelRecordsUnread.note(format!("{name}: {text}")));
+    }
+    Ok(Ok(brep))
 }
 
 fn build_geometry_ir(
@@ -6459,6 +6497,7 @@ fn build_geometry_ir(
         sketch_region_bodies_omitted: _,
         ordinal_blobs: _,
         contested_selectors: _,
+        framing_losses: _,
     } = brep;
     let (records, remainder) = transfer_typed(ctx, &mut ir, asm)?;
     let native = F3dNative {
@@ -6550,7 +6589,10 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
         | AsmLoss::UseCurveIntervalInvalid { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread(_) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
+        | AsmLoss::RecordsUnread(_)
+        | AsmLoss::DuplicateRecordIndices { .. }
+        | AsmLoss::PcurveTailFlagsDropped { .. }
+        | AsmLoss::PcurveIntervalFallback { .. } => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
         AsmLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),
@@ -6658,6 +6700,7 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         &decoded.contested_selectors,
         "body selector(s) name two bodies of their BREP blob, or a body that a lower selector names; the first body stands, and a body that no selector names is left out.",
     );
+    losses.extend(decoded.framing_losses.iter().cloned());
     for blob in &decoded.ordinal_blobs {
         push_loss_vec(
             &mut losses,
@@ -7495,5 +7538,43 @@ mod bulk_provenance_tests {
             .map_err(CodecError::malformed)
             .expect_err("the row notes refuse it too");
         assert_eq!(error.to_string(), row_error.to_string());
+    }
+
+    #[test]
+    fn decode_asm_stream_records_unread_tail_loss_on_truncated_sab() {
+        let mut bytes = Vec::from(b"ASM BinaryFile4".as_slice());
+        for value in [21_800_u32, 0, 2, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ASM", "218.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(b"\x0d\x04body\x0c");
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.push(0x11);
+        bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let header = cadmpeg_asm::asm_header::parse(&bytes).expect("ASM header");
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let brep = super::decode_asm_stream(&ctx, "synthetic.smbh", &bytes, &header, 1)
+            .expect("decode succeeds")
+            .unwrap_or_else(|failure| panic!("expected partial decode, got {failure}"));
+        let loss = brep
+            .framing_losses
+            .iter()
+            .find(|loss| loss.code == crate::loss::F3dLossCode::KernelRecordsUnread.kind())
+            .expect("unread tail loss must be recorded");
+        assert!(loss.message.contains("truncated"), "{}", loss.message);
     }
 }

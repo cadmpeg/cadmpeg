@@ -11,8 +11,8 @@ use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 
 fn line(sketch: &SketchId, id: &str) -> SketchEntity {
     SketchEntity::new(

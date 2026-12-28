@@ -27,6 +27,7 @@ use super::prereqs::{
 use super::{extend_unique_assets, F3dLossCode};
 use crate::container::{self, ContainerScan};
 use crate::design::decode::dimension_frames as frames;
+use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -588,19 +589,25 @@ fn decode_histories(
             committed += 1;
             continue;
         }
-        let mut batch = Vec::with_capacity(WAVE_LIMIT.min(end - committed));
+        let max_end = (committed + WAVE_LIMIT).min(end);
+        let mut batch = Vec::with_capacity(WAVE_LIMIT.min(max_end - committed));
         let mut heavy_in_wave = held
             .keys()
             .filter(|&&idx| breps[idx].uncompressed_len >= HEAVY_HISTORY_BYTES)
             .count();
-        let mut heavy_raw_bytes: u64 = held
-            .keys()
-            .map(|&idx| breps[idx].uncompressed_len)
-            .filter(|&len| len >= HEAVY_HISTORY_BYTES)
-            .sum();
+        let mut heavy_raw_bytes = Some(0_u64);
+        let mut held_normal_bytes = Some(0_u64);
+        for &idx in held.keys() {
+            let len = breps[idx].uncompressed_len;
+            if len >= HEAVY_HISTORY_BYTES {
+                heavy_raw_bytes = heavy_raw_bytes.and_then(|sum| sum.checked_add(len));
+            } else {
+                held_normal_bytes = held_normal_bytes.and_then(|sum| sum.checked_add(len));
+            }
+        }
         let mut wave_heavy_count = 0_usize;
-        for (idx, brep) in breps.iter().enumerate().take(end).skip(committed) {
-            if batch.len() >= WAVE_LIMIT {
+        for (idx, brep) in breps.iter().enumerate().take(max_end).skip(committed) {
+            if batch.len() + held.len() >= WAVE_LIMIT {
                 break;
             }
             if held.contains_key(&idx) {
@@ -608,24 +615,23 @@ fn decode_histories(
             }
             let len = brep.uncompressed_len;
             if len >= HEAVY_HISTORY_BYTES {
-                let Some(next_raw) = heavy_raw_bytes.checked_add(len) else {
-                    if !batch.is_empty() {
-                        continue;
-                    }
-                    heavy_in_wave += 1;
-                    wave_heavy_count += 1;
-                    batch.push(idx);
-                    continue;
-                };
+                let next_raw = heavy_raw_bytes.and_then(|sum| sum.checked_add(len));
                 if !batch.is_empty()
                     && (heavy_in_wave >= heavy_concurrent
-                        || (heavy_in_wave > 0 && next_raw > HEAVY_OPEN_RAW_BYTES_CAP))
+                        || (heavy_in_wave > 0
+                            && next_raw.is_none_or(|raw| raw > HEAVY_OPEN_RAW_BYTES_CAP)))
                 {
                     continue;
                 }
                 heavy_raw_bytes = next_raw;
                 heavy_in_wave += 1;
                 wave_heavy_count += 1;
+            } else {
+                let next_normal = held_normal_bytes.and_then(|sum| sum.checked_add(len));
+                if !batch.is_empty() && next_normal.is_none_or(|bytes| bytes > NORMAL_INFLIGHT) {
+                    continue;
+                }
+                held_normal_bytes = next_normal;
             }
             batch.push(idx);
         }
@@ -715,7 +721,7 @@ fn decode_histories(
             histories.archive_keys.extend(run.archive_keys);
             committed += 1;
         }
-        if !batch_complete && !held.contains_key(&committed) {
+        if !batch_complete {
             break;
         }
     }
@@ -1895,6 +1901,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         ),
     );
     let profile_work = crate::design::geometry::ProfileGeometryWork::new();
+    let entity_operands = Operands::of(&design.design_entity_selection_operands);
     let sketch_resolution = crate::design::profile_select::SketchProfileResolution {
         entities: &prereqs.design_entity_headers,
         histories: &design.asm_histories,
@@ -1903,7 +1910,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         angular_tolerance: geometry.tolerances.angular.get(),
         paths: crate::design::profile_select::EntitySelectionPathResolution {
             profile_curves: &design.design_profile_curve_selections,
-            operands: &design.design_entity_selection_operands,
+            operands: &entity_operands,
             placements: &design.design_sketch_placements,
             curve_identities: &design.sketch_curve_identities,
             sketches: &sketches.planar,
@@ -1912,6 +1919,21 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             spatial_sketch_entities: &sketches.spatial_entities,
         },
     };
+    let axis_lines = crate::design::decode::operands::axis_lines::read(
+        scan,
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+    )?;
+    crate::design::revolutions::state_stored_lines(
+        &mut revolutions,
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+        (
+            &design.design_entity_selection_operands,
+            &prereqs.design_types,
+        ),
+        &axis_lines,
+    );
     let bound = crate::design::profile_select::bind_sketch_selections_parallel(
         ctx,
         &profile_work,
@@ -1935,8 +1957,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     let mut contradicted = HashSet::new();
     let (mesh_records_res, face_profile_losses_res) = {
         let scopes_ref = &design.design_parameter_scopes;
-        let groups_ref = &design.design_construction_operand_groups;
-        let operands_ref = &design.design_face_operands;
+        let groups_ref = &ScopeGroups::of(&design.design_construction_operand_groups);
+        let operands_ref = &Operands::of(&design.design_face_operands);
         let histories_ref = &design.asm_histories;
         let scope_hist_ref = &scope_histories;
         let timeline_ref = &timeline_scopes;
@@ -2053,7 +2075,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     groups: &design.design_construction_operand_groups,
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         profile_curves: &design.design_profile_curve_selections,
-                        operands: &design.design_entity_selection_operands,
+                        operands: &entity_operands,
                         placements: &design.design_sketch_placements,
                         curve_identities: &design.sketch_curve_identities,
                         sketches: &sketches.planar,
@@ -2178,6 +2200,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &sketches.planar,
         &mut crate::history::extrude_faces::Inputs {
             resolution: crate::design::face_resolve::ExtrudeFaceResolution {
+                places: &OperandPlaces::of(&design.design_face_operands),
                 faces: geometry.faces,
                 surfaces: geometry.surfaces,
                 groups: &design.design_construction_operand_groups,
@@ -3355,6 +3378,7 @@ fn extend_related_design_records(
             operands: &design.design_edge_operands,
             recipes: &prereqs.construction_recipes,
             tags: geometry.persistent_subentity_tags,
+            primary_brep: geometry.primary_brep,
         },
         asm_histories,
         timelines,
@@ -3370,6 +3394,7 @@ fn extend_related_design_records(
             recipes: &design.design_body_recipe_operands,
             owners: &owner_sources,
             histories: asm_histories,
+            primary_brep: geometry.primary_brep,
         },
         &mut scope_histories,
     );
@@ -3489,6 +3514,9 @@ fn extend_related_design_records(
         &prereqs.construction_recipes,
         asm_histories,
         &scope_histories,
+        geometry.faces.iter().any(|face| {
+            crate::history::brep_source::entity_brep_source(face.id.as_str()).is_some()
+        }),
     )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);

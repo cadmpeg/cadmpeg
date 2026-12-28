@@ -31,6 +31,7 @@ fn terminations(extent: DesignExtrudeExtent) -> usize {
         | DesignExtrudeExtent::TwoSidedDistance
         | DesignExtrudeExtent::TwoSidedThroughAll
         | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+        | DesignExtrudeExtent::TwoSidedThroughAllDistance
         | DesignExtrudeExtent::SymmetricDistance
         | DesignExtrudeExtent::SymmetricThroughAll
         | DesignExtrudeExtent::OneSidedThroughNext
@@ -156,9 +157,12 @@ pub(crate) fn allows_slotted_extrude_face_targets(scope: &DesignParameterScope) 
     matches!(
         scope.extrude_prologue(),
         Some(DesignExtrudePrologue::ReferenceAware {
+            common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                start: DesignExtrudeStart::ProfilePlane,
+                solid_operation: true,
+                ..
+            },
             extent: DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
-            start: DesignExtrudeStart::ProfilePlane,
-            solid_operation: true,
             first_side_target_ordinal: None,
             ..
         })

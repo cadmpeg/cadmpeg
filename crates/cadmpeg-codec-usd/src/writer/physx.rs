@@ -81,10 +81,7 @@ fn real_text(
     } else {
         1.0
     };
-    let scene = value / dimension.factor(length, 1.0, radians, 1.0);
-    if !scene.is_finite() {
-        return None;
-    }
+    let scene = crate::joint::to_scene(value, dimension.factor(length, 1.0, radians, 1.0))?;
     Some(if attribute.usd_type.starts_with("double") {
         real(scene)
     } else {

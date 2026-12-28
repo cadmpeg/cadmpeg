@@ -7,9 +7,10 @@ use cadmpeg_core::decode::{DecodeContext, ResourceDimension, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::design::components::{neutral_transform, LocalComponentSources};
 use crate::loss::named_records::NamedRecords;
@@ -99,14 +100,11 @@ pub(crate) fn project_occurrences(
         at_current_pose: BTreeSet::new(),
         losses: table.identity_losses.clone(),
     };
+    let mut seen_definitions = BTreeSet::new();
     for reference in &table.references {
         let path = reference.relative_path.as_str();
         let id = document_definition_id(path);
-        if projection
-            .definitions
-            .iter()
-            .all(|definition| definition.id != id)
-        {
+        if seen_definitions.insert(id.clone()) {
             projection.definitions.push(ProductDefinition::new(
                 id,
                 Storage::External(ExternalDocument {
@@ -133,13 +131,6 @@ pub(crate) fn project_occurrences(
     };
     for (reference, occurrence) in table.references.iter().zip(root_occurrences(table)?) {
         if !has_decoded_placement(reference) {
-            if !table.derived_references.is_empty() {
-                projection.losses.push(F3dLossCode::XrefOccurrenceUnplaced.note(format!(
-                    "xref {}: member {} stays native because its occurrence placement did not decode; its occurrence and member subtree are omitted",
-                    reference.id, table.message_name(reference.relative_path.as_str())
-                )));
-                continue;
-            }
             projection.losses.push(F3dLossCode::XrefPlacementIdentityAssumed.note(format!(
                 "xref {}: member {} occurrence placement did not decode; it was placed at the identity without proof",
                 reference.id, table.message_name(reference.relative_path.as_str())
@@ -1633,21 +1624,6 @@ pub(crate) mod operation_pose {
                     )?;
                 }
             }
-        }
-        let path_ordinals = applied
-            .iter()
-            .filter(|key| {
-                poses
-                    .get(*key)
-                    .is_some_and(|pose| pose.path_ordinal.is_some())
-            })
-            .map(String::as_str)
-            .collect::<NamedRecords>();
-        if !path_ordinals.is_empty() {
-            losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note_records(
-                &path_ordinals,
-                "occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253).",
-            ));
         }
         let assumed_versions = applied
             .iter()

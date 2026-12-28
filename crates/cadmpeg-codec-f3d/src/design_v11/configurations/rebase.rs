@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::{FeatureStateOverride, Overrides, ParameterOverride};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::Expression;
@@ -16,7 +16,7 @@ use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 
-use super::{agree, chain, evaluated_and_held, evaluations, resolved, spelled};
+use super::{agree, chain, parameter_values, resolved, spelled, ParameterValueSource};
 use crate::design::configurations::{CellValue, OwnParameter};
 
 pub(crate) struct Rebased {
@@ -174,7 +174,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
                 .insert((*id).clone(), over.clone());
         }
     }
-    let losses = value_unwritable(
+    let losses = ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters with the expression and value that the active configuration of their design scope resolves, and no configuration resolves their own: the Design stream stores the state of the active row (f3d.md §1.2), which is the base",
         uncarried.iter().map(|id| format!("design.parameters[{id}]")),
@@ -317,8 +317,13 @@ fn held<'a>(
     scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
     design: &'a Design,
 ) -> HashMap<&'a ParameterId, ParameterValue> {
-    let [_, held] = evaluated_and_held(overrides, scoped, &design.parameters, &design.programs);
-    held
+    parameter_values(
+        overrides,
+        scoped,
+        &design.parameters,
+        &design.programs,
+        ParameterValueSource::EvaluatedOrCached,
+    )
 }
 
 fn taken<'a>(
@@ -398,8 +403,15 @@ fn taken<'a>(
         ..Overrides::default()
     };
     let base = Overrides::default();
-    let evaluations =
-        |overrides| evaluations(overrides, scoped, &design.parameters, &design.programs);
+    let evaluations = |overrides| {
+        parameter_values(
+            overrides,
+            scoped,
+            &design.parameters,
+            &design.programs,
+            ParameterValueSource::EvaluatedOnly,
+        )
+    };
     let (after, before) = (evaluations(&applied), evaluations(&base));
     let mut dependents = scoped
         .iter()

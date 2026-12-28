@@ -467,17 +467,11 @@ impl Serialize for EmptyList {
     }
 }
 
-fn emit_asm_histories(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    model: &F3dNative,
-    row: &F3dFamilyRow,
-    namespace: &mut cadmpeg_ir::NativeNamespace,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    namespace.set_arena_from(
-        ctx,
-        row.arena,
-        model.asm_histories.iter().map(FlatAsmHistory::from),
-    )
+fn asm_states(model: &F3dNative) -> impl Iterator<Item = &crate::history_records::AsmDeltaState> {
+    model
+        .asm_histories
+        .iter()
+        .flat_map(crate::history_records::AsmHistory::states)
 }
 
 fn emit_asm_delta_states_inner(
@@ -492,40 +486,8 @@ fn emit_asm_delta_states_inner(
     } else {
         FlatAsmDeltaState::header_only
     };
-    let states = model
-        .asm_histories
-        .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
-        .map(map_state)
-        .collect::<Vec<_>>();
+    let states = asm_states(model).map(map_state).collect::<Vec<_>>();
     namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), arena, &states, 1)
-}
-
-fn emit_asm_delta_states(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    model: &F3dNative,
-    row: &F3dFamilyRow,
-    namespace: &mut cadmpeg_ir::NativeNamespace,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    emit_asm_delta_states_inner(ctx, model, row.arena, namespace, true)
-}
-
-fn emit_asm_bulletin_boards(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    model: &F3dNative,
-    row: &F3dFamilyRow,
-    namespace: &mut cadmpeg_ir::NativeNamespace,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    namespace.set_arena_from(
-        ctx,
-        row.arena,
-        model
-            .asm_histories
-            .iter()
-            .flat_map(crate::history_records::AsmHistory::states)
-            .flat_map(|state| &state.bulletin_boards)
-            .map(FlatAsmBulletinBoard::from),
-    )
 }
 
 fn shared_identity(
@@ -1760,7 +1722,13 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "asm_histories",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: emit_asm_histories,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena_from(
+                ctx,
+                row.arena,
+                model.asm_histories.iter().map(FlatAsmHistory::from),
+            )
+        },
         len: |model| model.asm_histories.len(),
         counts_toward_emptiness: true,
     },
@@ -1768,7 +1736,9 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "asm_delta_states",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: emit_asm_delta_states,
+        emit: |ctx, model, row, namespace| {
+            emit_asm_delta_states_inner(ctx, model, row.arena, namespace, true)
+        },
         len: |model| {
             model
                 .asm_histories
@@ -1782,12 +1752,17 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "asm_bulletin_boards",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: emit_asm_bulletin_boards,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena_from(
+                ctx,
+                row.arena,
+                asm_states(model)
+                    .flat_map(|state| &state.bulletin_boards)
+                    .map(FlatAsmBulletinBoard::from),
+            )
+        },
         len: |model| {
-            model
-                .asm_histories
-                .iter()
-                .flat_map(crate::history_records::AsmHistory::states)
+            asm_states(model)
                 .map(|state| state.bulletin_boards.len())
                 .sum()
         },

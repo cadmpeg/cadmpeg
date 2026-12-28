@@ -203,6 +203,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
 | `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
 
+### Cuts through all with a distance on side two
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` on a plane at `z = 5 mm` with normal `+Z` contains a square over `x = 15..25`, `y = 10..20 mm`. `Extrude2` is a two-sided Cut of that square: side one goes through all, and side two has a distance.
+
+| File | Side one | Distance of side two | Removed | Volume (mm³) |
+| --- | --- | ---: | --- | ---: |
+| `extrude_cut_all_then_distance_neg.f3d` | `+Z` | `−2 mm` | `z = 7..10 mm` | `11700` |
+| `extrude_cut_all_then_distance_reversed.f3d` | `−Z` | `2 mm` | `z = 0..3 mm` | `11700` |
+
 ### Extrudes From Object and To Object
 
 Built through the Fusion API in Fusion `2706.1.17`. The bodies were read at the end of the timeline.
@@ -331,6 +340,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the participant bodies of
 ### Hole on an edge
 
 Built through the Fusion API in Fusion `2706.1.17` for a `Hole` placed on an edge (`hole_on_edge_midpoint.f3d`). `Hole1` lies on the top face of a `40 × 30 × 10 mm` box, at the midpoint of the edge from `(0, 0, 10)` to `(40, 0, 10) mm`. It has diameter `4 mm`, depth `6 mm` and a flat bottom. Its position is `(20, 0, 10) mm`; the body has volume `11962.3009 mm³` and 8 faces.
+
+### Hole at a point of another component
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save (`hole_point_sibling_component.f3d`). Component `B` is turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C` is turned `90°` about `Y` and moved to `(63, −16, 12) mm`. `HoleB` drills into the `20 × 30 × 24 mm` box of `B` at a sketch point of `C`. It has diameter `4 mm`, depth `6 mm` and a flat bottom. Its position is `(3, 5, 7) mm` in `C` and `(20, 9, 11) mm` in `B`, and it travels along `−X` of `B`. The body of `B` has volume `14319.5680 mm³`.
 
 ### Mirror with Combine
 
@@ -549,6 +562,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | File | Description |
 | --- | --- |
 | `axis_two_vertices.f3d` | Block with a `10 mm` through hole; construction axis through the vertices `(0, 0, 0)` and `(40, 30, 10) mm` |
+| `work_axis_points_sibling_component.f3d` | In place of the block, component `B`, turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`, each with a box; in `B` a construction axis through the vertices `(3, 5, 7)` and `(13, 17, 21) mm` of `C`. Its origin is `(57, −3, −5) mm` in `B` and its direction there is `(0.667424, −0.476731, −0.572078)` |
+| `work_axis_root_component.f3d` | In place of the block, component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`, with a box; in the root component a construction axis along the edge from `(3, 5, 7)` to `(3, 5, 21) mm` of `C`. Its origin is `(107, 5, −3) mm` and its direction is `+X`, both in the root component |
 | `ucs_face_center.f3d` | User Coordinate System at the centre `(20, 15, 10) mm` of the top face, with zero offsets and angles |
 
 ### Combine tools
@@ -612,6 +627,13 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 | `copy_paste_three_bodies.f3d` | Three boxes from one component | 6 | `3600` | 36 |
 
 `cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
+
+`cut_paste_between_turned_components.f3d` moves an L-shaped body of the component `Src` into the component `Tgt` with one `Cut/Paste Bodies`. The occurrence `Src:1` is turned by `90°` about `Z` and is at `(30, 10, 0) mm`. The occurrence `Tgt:1` is turned by `90°` about `X` and is at `(0, 50, 20) mm`. `cut_paste_between_turned_components_exchanged.f3d` has the two placements exchanged. In both files the body keeps its place in the root. The body spans `(0, 0, 0)..(10, 7, 2) mm` in `Src`. In `Tgt` it has these vertices, with `(x, y, z)` in `Src`:
+
+| File | Vertex in `Tgt`, mm |
+|---|---|
+| `cut_paste_between_turned_components.f3d` | `(30 − y, z − 20, 40 − x)` |
+| `cut_paste_between_turned_components_exchanged.f3d` | `(40 − z, 30 − x, y + 20)` |
 
 ### Revolve of a root Sketch in a component that moves
 
