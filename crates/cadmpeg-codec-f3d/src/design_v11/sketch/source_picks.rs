@@ -57,7 +57,7 @@ impl StatedSources<'_> {
         losses.extend(derivation_losses(
             F3dLossCode::DesignSketchDerivationComponentAssumed,
             &self.components,
-            "has two locators; its source is assumed to be in the component of the second one, and the stored placements are assumed to be those of the complete occurrence paths",
+            "has two locators; its source is assumed to be in the component of the second one",
             "the components of the second locators of their selection records",
         ));
         losses
@@ -110,7 +110,11 @@ impl<'a> SourcePicks<'a> {
         });
         let sources = held.flatten().filter_map(|(sketch, (scope, derivation))| {
             let stream = native_stream(&derivation.id)?;
-            let component = components.get(sketch).copied();
+            // A feature of an archive member states no component.
+            let component = components
+                .get(sketch)
+                .copied()
+                .filter(|_| !read.member_owners.contains_key(sketch));
             if let Some(places) = &derivation.source_places {
                 if places.own.is_same_occurrence(&places.source) {
                     return None;
@@ -121,7 +125,7 @@ impl<'a> SourcePicks<'a> {
                     .map_or(derivation.source_reference, |source| {
                         source.member_record_index
                     });
-                let reach = read.place_reach((&places.own, &places.source), component)?;
+                let reach = read.place_reach((&places.own, &places.source), component, None)?;
                 let picked = places.source.placement_in(&places.own);
                 let stands = reach
                     .placement
@@ -279,6 +283,16 @@ mod tests {
     /// The context of the pick, where the occurrence of the part is `height` mm
     /// above the root component.
     fn context(derivation: SketchDerivation, height: f64) -> Option<PickContext> {
+        context_in(derivation, height, |_| None)
+    }
+
+    /// As [`context`], where the Sketch feature has the component that `owner`
+    /// gives.
+    fn context_in(
+        derivation: SketchDerivation,
+        height: f64,
+        owner: impl FnOnce(&mut Document) -> Option<ProductDefinitionId>,
+    ) -> Option<PickContext> {
         let record = if derivation.assumed_source.is_some() {
             GROUP
         } else {
@@ -294,12 +308,15 @@ mod tests {
             ])
             .unwrap(),
         );
+        let owner = owner(&mut document);
+        let feature = document.id();
+        let components = owner.iter().map(|owner| (&feature, owner)).collect();
         document.with_read(|read, _, _| {
             let sources = SketchSources::new(
                 std::slice::from_ref(&derivation),
                 &document.records.design_parameter_scopes,
             );
-            let picks = SourcePicks::new(&sources, read, &HashMap::new());
+            let picks = SourcePicks::new(&sources, read, &components);
             let pick = picks.0.get(&(STREAM, i64::from(record)))?;
             assert!(pick.datum.is_none());
             pick.context.clone()
@@ -317,6 +334,30 @@ mod tests {
                 "{assumed}"
             );
             assert_eq!(context(derivation(assumed, &[], &["2"]), 17.0), None);
+        }
+    }
+
+    /// The Sketch of the archive member lies in occurrence 1, and its feature
+    /// states no component.
+    #[test]
+    fn a_source_in_the_root_component_of_an_archive_member_states_no_context() {
+        let part = |document: &Document| document.definitions[1].id.clone();
+        for assumed in [true, false] {
+            let stored = || {
+                let mut derivation = derivation(assumed, &[], &[]);
+                derivation.source_places = Some(SketchDerivationPlaces {
+                    own: place(&["1"], 1.7),
+                    source: place(&[], 0.0),
+                });
+                derivation
+            };
+            let member = context_in(stored(), 17.0, |document| {
+                document.member_owner = Some(part(document));
+                document.member_owner.clone()
+            });
+            assert_eq!(member, None);
+            let plain = context_in(stored(), 17.0, |document| Some(part(document)));
+            assert!(plain.is_some());
         }
     }
 

@@ -1440,7 +1440,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 4 | `input_count` | `u32` | little | spec | the counted input-reference count at offset `93` |
@@ -1462,7 +1462,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 24 | `tangent_point_data` | `f64[3]` | little | spec | Version `2` stores a tangent triple at offset `93` |
@@ -1513,7 +1513,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 1 | `tangent_prefix` | `u8` | little | spec | a tangent-data prefix byte at offset `93` |
@@ -1524,7 +1524,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 22 B
 
-Offsets are relative to the end of the counted input run, when both references are present.
+Offsets are relative to the end of the counted input run, when both references are present. A version-3 point-data record stores the same references after its counted input run.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs`
@@ -6225,6 +6225,9 @@ Offsets are relative to the record's indexed header. The record has no paired he
 Spec §Records of a sketch-driven Revolve · layout: byte offsets · size: 104 B
 
 Offsets are relative to the carrier's indexed header. The record has no paired header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/operands/axis_lines.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -18091,8 +18094,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects. |
-| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1. |
+| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects, and it has this form at every pose of that occurrence. |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator that a constraint scope or its relation record names is a 97-byte version-5 wide operand-path locator with identity flag 1. |
 
 Unstated regions:
 

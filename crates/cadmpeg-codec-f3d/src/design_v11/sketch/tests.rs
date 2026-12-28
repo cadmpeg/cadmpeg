@@ -33,6 +33,7 @@ use cadmpeg_ir::scalar::UnitVector2;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle};
 use cadmpeg_ir::transform::Transform;
 
+use super::super::parameters::OwnerPlace;
 use super::super::states::{Tail, Tails};
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
@@ -298,6 +299,7 @@ fn scope_with<'a>(
         records: Box::leak(Box::new(super::Records::new(
             model,
             Box::leak(Box::new(stated())),
+            Box::leak(Box::default()),
             &mut Vec::new(),
         ))),
         incidence,
@@ -357,6 +359,106 @@ fn one_text_frame_is_a_layout_but_ambiguous_frames_and_driven_content_stay_nativ
     assert!(matches!(&out.entities[4].definition,
         EntityDefinition::Defined { form, solved: None }
         if matches!(form.as_ref(), EntityForm::Native(kind) if kind.as_str() == "f3d:text")));
+}
+
+#[test]
+fn a_text_height_binds_the_one_parameter_of_the_owner_that_the_text_names() {
+    const HEIGHT_OWNER: u32 = 41;
+    let place = |stream: &str, owner_index| OwnerPlace {
+        list: (stream.to_owned(), 20),
+        ordinal: 0,
+        owner_index,
+        evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+    };
+    let other = STREAM.replace("Design1", "Design2");
+    let read = |stated: &[Parameter], places: &[(&str, OwnerPlace)], keys: &[&str]| {
+        let mut model = model();
+        let SketchGeometry::Text(stored) = &mut model.entities[4].geometry else {
+            panic!("unexpected branch")
+        };
+        stored.id = format!("{STREAM}:sketch-text#20");
+        let SketchTextLayout::TextexTag {
+            first_reference, ..
+        } = &mut stored.layout
+        else {
+            panic!("unexpected branch")
+        };
+        *first_reference = Some(HEIGHT_OWNER);
+        let parameters = in_scope_of(stated, keys);
+        let parameters = parameters.iter().collect::<Vec<_>>();
+        let places = places
+            .iter()
+            .map(|(key, place)| (format!("{STREAM}:design-parameter#{key}"), place.clone()))
+            .collect();
+        let records = super::Records::new(&model, stated, &places, &mut Vec::new());
+        let unordered = BTreeSet::new();
+        let mut scope = scope(&model, &unordered, &parameters);
+        scope.records = &records;
+        let mut out = super::Sketches::default();
+        let mut losses = Vec::new();
+        super::project(
+            &scope,
+            &mut [unresolved_sketch(OWNER)],
+            &mut out,
+            &mut losses,
+        )
+        .unwrap();
+        let text = out.entities.iter().find(|e| e.id == eid("text")).unwrap();
+        let EntityDefinition::Defined { form, .. } = &text.definition else {
+            panic!("text")
+        };
+        let refused = names(
+            &losses,
+            F3dLossCode::DesignSketchEntityNative,
+            &entity("text"),
+        );
+        match form.as_ref() {
+            EntityForm::Text(label) => {
+                assert!(!refused);
+                label.text.height.clone()
+            }
+            form => {
+                assert!(refused);
+                assert!(matches!(form, EntityForm::Native(_)));
+                None
+            }
+        }
+    };
+    let height = length("height", 10.0);
+    let bound = |owner| [("height", owner)];
+    let own = place(STREAM, HEIGHT_OWNER);
+    assert_eq!(
+        read(
+            std::slice::from_ref(&height),
+            &bound(own.clone()),
+            &["height"]
+        ),
+        Some(Dimension::Parameter(bind("height")))
+    );
+    assert_eq!(
+        read(std::slice::from_ref(&height), &bound(own.clone()), &[]),
+        None
+    );
+    assert_eq!(
+        read(&[length("height", 11.0)], &bound(own.clone()), &["height"]),
+        None
+    );
+    let unitless = super::super::tests::parameter("height", Some(OWNER), "10", "", 10.0);
+    assert_eq!(read(&[unitless], &bound(own.clone()), &["height"]), None);
+    for stranger in [place(STREAM, HEIGHT_OWNER + 1), place(&other, HEIGHT_OWNER)] {
+        assert_eq!(
+            read(std::slice::from_ref(&height), &bound(stranger), &["height"]),
+            None
+        );
+    }
+    assert_eq!(
+        read(
+            &[height, length("twin", 10.0)],
+            &[("height", own.clone()), ("twin", own)],
+            &["height", "twin"]
+        ),
+        None
+    );
 }
 
 #[test]
