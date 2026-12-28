@@ -820,11 +820,10 @@ fn a_face_group_takes_the_size_of_the_only_set_without_a_read_edge_group_under_a
             .stated();
         let sets = &chamfer(&stated).sets;
         assert!(sets.iter().all(|set| set.size.is_some()), "{named:?}");
-        assert_eq!(
-            stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed),
-            assumed,
-            "{named:?}"
-        );
+        let code = F3dLossCode::FeatureChamferSetLayoutAssumed;
+        let condition = "does not have exactly one edge group that is read";
+        assert_eq!(stated.noted(code), assumed, "{named:?}");
+        assert_eq!(noted_with(&stated, code, condition), assumed, "{named:?}");
     }
 }
 
