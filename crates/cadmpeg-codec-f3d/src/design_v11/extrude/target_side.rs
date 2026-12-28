@@ -215,9 +215,15 @@ impl<'a, 'b> Heights<'a, 'b> {
             }))
         };
         let order_of = |first: LinearForm, second: LinearForm| -> Option<Order> {
-            let first_side = Side::of(first.range_over(curves)?, EPS_TRAVEL_MM).positive()?;
-            let second_side = Side::of(second.range_over(curves)?, EPS_TRAVEL_MM).positive()?;
-            let diff = Side::of((first - second).range_over(curves)?, EPS_TRAVEL_MM).positive()?;
+            let first_side =
+                Side::of(first.range_over(curves.iter().copied())?, EPS_TRAVEL_MM).positive()?;
+            let second_side =
+                Side::of(second.range_over(curves.iter().copied())?, EPS_TRAVEL_MM).positive()?;
+            let diff = Side::of(
+                (first - second).range_over(curves.iter().copied())?,
+                EPS_TRAVEL_MM,
+            )
+            .positive()?;
             let (reversed, last, same) = match (first_side, second_side) {
                 (true, true) => (false, usize::from(!diff), true),
                 (false, false) => (true, usize::from(diff), true),
