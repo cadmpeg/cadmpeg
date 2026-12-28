@@ -5189,7 +5189,8 @@ pub(super) fn pcurve_matches_edge_endpoint_contract(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PcurveEndpointCheck {
     Matched([Point3; 2]),
-    Mismatched,
+    /// The two points of the surface that miss the ends of the edge.
+    Mismatched([Point3; 2]),
     Unevaluated,
 }
 
@@ -5228,8 +5229,43 @@ pub(crate) fn pcurve_endpoint_check_with_index_and_budget(
         )? {
             PcurveEndpointCheck::Matched(coincident_surface)
         } else {
-            PcurveEndpointCheck::Mismatched
+            PcurveEndpointCheck::Mismatched(coincident_surface)
         },
+    )
+}
+
+/// Whether a pcurve with these two ends on the surface closes on the curve of
+/// the ring `edge`. Where the file stores no vertex on the ring, the reader
+/// chooses the place of the vertex, and the pcurve can start elsewhere.
+pub(crate) fn pcurve_closes_on_ring(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    edge: &EdgeId,
+    fit_tolerance: Option<f64>,
+    [first, last]: [Point3; 2],
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let Some(([start, end], allowance)) = pcurve_edge_endpoint_contract_with_index(index, edge)?
+    else {
+        return Ok(false);
+    };
+    let allowance = allowance
+        .max(LINEAR_RESOLUTION_MM)
+        .max(fit_tolerance.unwrap_or(0.0));
+    if start != end || first.distance(last) > allowance {
+        return Ok(false);
+    }
+    let Some(edge) = index.edges(edge.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(false);
+    };
+    let Some(curve) = edge.curve() else {
+        return Ok(false);
+    };
+    let seed = edge.param_range().map_or(0.0, |range| range.get()[0]);
+    Ok(
+        cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
+            ctx, index, curve, first, seed, allowance,
+        )?
+        .is_some(),
     )
 }
 
@@ -5244,6 +5280,8 @@ pub(crate) struct DeferredFinPcurve {
     /// The FIN states an interval that the pcurve does not cover.
     pub(crate) drops_interval: bool,
     pub(crate) missed_before_completion: bool,
+    /// The edge is a ring without a stored vertex.
+    pub(crate) vertexless_ring: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -5376,7 +5414,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                                 )? {
                                     PcurveEndpointCheck::Matched(coincident_surface)
                                 } else {
-                                    PcurveEndpointCheck::Mismatched
+                                    PcurveEndpointCheck::Mismatched(coincident_surface)
                                 }
                             }
                         };
@@ -5449,7 +5487,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                             )? {
                                 PcurveEndpointCheck::Matched(coincident_surface)
                             } else {
-                                PcurveEndpointCheck::Mismatched
+                                PcurveEndpointCheck::Mismatched(coincident_surface)
                             },
                         )
                     },
@@ -5478,7 +5516,25 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
         for ((candidate, _), check) in candidates.into_iter().zip(checks) {
             match check {
                 PcurveEndpointCheck::Matched(_) => attached.push(candidate),
-                PcurveEndpointCheck::Mismatched => outcome.rejected += 1,
+                PcurveEndpointCheck::Mismatched(ends) => {
+                    let fit_tolerance = index
+                        .pcurves(candidate.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
+                        .and_then(|carrier| carrier.fit_tolerance())
+                        .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+                    if candidate.vertexless_ring
+                        && pcurve_closes_on_ring(
+                            geometry_budget.ctx,
+                            &index,
+                            &candidate.edge,
+                            fit_tolerance,
+                            ends,
+                        )?
+                    {
+                        attached.push(candidate);
+                    } else {
+                        outcome.rejected += 1;
+                    }
+                }
                 PcurveEndpointCheck::Unevaluated if candidate.missed_before_completion => {
                     outcome.rejected += 1;
                 }

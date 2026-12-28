@@ -523,7 +523,7 @@ fn without_unreached_pcurve_uses(
                         .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                     &budget.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
                 )?;
-                if check == PcurveEndpointCheck::Mismatched {
+                if matches!(check, PcurveEndpointCheck::Mismatched(_)) {
                     unreached.push(use_record(coedge, use_, pcurve));
                 }
             }
