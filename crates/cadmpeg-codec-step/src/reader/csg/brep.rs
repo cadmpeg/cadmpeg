@@ -42,6 +42,7 @@ pub(super) struct SolidBuilder {
     item: u64,
     serial: u64,
     tolerance: f64,
+    component: usize,
     positions: Vec<Point3>,
     points: Vec<Point>,
     vertices: Vec<Vertex>,
@@ -49,6 +50,7 @@ pub(super) struct SolidBuilder {
     edges: Vec<Edge>,
     surfaces: Vec<Surface>,
     faces: Vec<Face>,
+    face_components: Vec<usize>,
     loops: Vec<Loop>,
     coedges: Vec<Coedge>,
 }
@@ -66,6 +68,7 @@ impl SolidBuilder {
             item,
             serial: 0,
             tolerance,
+            component: 0,
             positions: Vec::new(),
             points: Vec::new(),
             vertices: Vec::new(),
@@ -73,6 +76,7 @@ impl SolidBuilder {
             edges: Vec::new(),
             surfaces: Vec::new(),
             faces: Vec::new(),
+            face_components: Vec::new(),
             loops: Vec::new(),
             coedges: Vec::new(),
         }
@@ -81,6 +85,10 @@ impl SolidBuilder {
     fn key(&mut self) -> IdentityKey {
         self.serial += 1;
         IdentityKey::from(self.item).dash(self.serial)
+    }
+
+    fn set_component(&mut self, component: usize) {
+        self.component = component;
     }
 
     fn shell_id(&self) -> ShellId {
@@ -249,6 +257,7 @@ impl SolidBuilder {
         let shell = self.shell_id();
         self.faces
             .push(Face::new(face, shell, surface, sense, loops));
+        self.face_components.push(self.component);
         Ok(())
     }
 
@@ -264,16 +273,38 @@ impl SolidBuilder {
             .collect();
         self.curves.retain(|curve| carriers.contains(&curve.id));
         let body = BodyId::from(ids::csg(kind!("body"), self.item));
-        let region = RegionId::from(ids::csg(kind!("region"), self.item));
-        let shell = self.shell_id();
-        let mut identities = vec![
-            cadmpeg_ir::annotations::AnnotationKey::from(&body),
-            cadmpeg_ir::annotations::AnnotationKey::from(&region),
-            cadmpeg_ir::annotations::AnnotationKey::from(&shell),
-        ];
+        let first_region = RegionId::from(ids::csg(kind!("region"), self.item));
+        let first_shell = self.shell_id();
+        let mut identities = vec![cadmpeg_ir::annotations::AnnotationKey::from(&body)];
         let faces = self.faces.len();
         let mut draft = ModelDraft::new();
         let failed = |error: cadmpeg_check::draft::DraftError| error.to_string();
+        let components: std::collections::BTreeSet<usize> =
+            self.face_components.iter().copied().collect();
+        let mut shell_map = std::collections::BTreeMap::new();
+        let mut groups = Vec::new();
+        if components.len() <= 1 && components.iter().all(|&component| component == 0) {
+            groups.push((first_shell, first_region));
+        } else {
+            for (index, component) in components.into_iter().enumerate() {
+                let pair = if index == 0 {
+                    (first_shell.clone(), first_region.clone())
+                } else {
+                    let shell_key = self.key();
+                    let region_key = self.key();
+                    (
+                        ShellId::from(ids::csg(kind!("shell"), shell_key)),
+                        RegionId::from(ids::csg(kind!("region"), region_key)),
+                    )
+                };
+                shell_map.insert(component, pair.0.clone());
+                groups.push(pair);
+            }
+        }
+        for (shell, region) in &groups {
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(region));
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(shell));
+        }
         for point in self.points {
             identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&point.id));
             draft.insert(point).map_err(failed)?;
@@ -302,16 +333,21 @@ impl SolidBuilder {
             identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&surface.id));
             draft.insert(surface).map_err(failed)?;
         }
-        for face in self.faces {
+        for (mut face, component) in self.faces.into_iter().zip(self.face_components) {
+            if let Some(shell) = shell_map.get(&component) {
+                face.shell = shell.clone();
+            }
             identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&face.id));
             draft.insert(face).map_err(failed)?;
         }
-        draft
-            .insert(Shell::new(shell.clone(), region.clone()))
-            .map_err(failed)?;
-        draft
-            .insert(Region::new(region, body.clone(), vec![shell]))
-            .map_err(failed)?;
+        for (shell, region) in groups {
+            draft
+                .insert(Shell::new(shell.clone(), region.clone()))
+                .map_err(failed)?;
+            draft
+                .insert(Region::new(region, body.clone(), vec![shell]))
+                .map_err(failed)?;
+        }
         draft
             .insert(Body {
                 name,
@@ -432,17 +468,28 @@ pub(super) fn extrude(
         .collect();
     let bottom = loop_edges(builder, &profile.loops)?;
     let top = loop_edges(builder, &top_loops)?;
-    builder.face(
-        plane(profile.origin, bottom_normal)?,
-        Sense::Forward,
-        forward_rings(&bottom),
-    )?;
-    builder.face(
-        plane(place(profile.origin), bottom_normal.scale(-1.0))?,
-        Sense::Forward,
-        backward_rings(&top),
-    )?;
+    let groups = profile.cap_groups(bottom_normal);
+    let mut component_of_loop = vec![0; profile.loops.len()];
+    for (group_index, group) in groups.iter().enumerate() {
+        for &loop_index in group {
+            component_of_loop[loop_index] = group_index;
+        }
+        builder.set_component(group_index);
+        let bottom_group: Vec<_> = group.iter().map(|&index| bottom[index].clone()).collect();
+        let top_group: Vec<_> = group.iter().map(|&index| top[index].clone()).collect();
+        builder.face(
+            plane(profile.origin, bottom_normal)?,
+            Sense::Forward,
+            forward_rings(&bottom_group),
+        )?;
+        builder.face(
+            plane(place(profile.origin), bottom_normal.scale(-1.0))?,
+            Sense::Forward,
+            backward_rings(&top_group),
+        )?;
+    }
     for (loop_index, profile_loop) in profile.loops.iter().enumerate() {
+        builder.set_component(component_of_loop[loop_index]);
         let count = profile_loop.len();
         let mut rails = Vec::with_capacity(count);
         for segment in profile_loop {
@@ -500,6 +547,7 @@ pub(super) fn extrude(
             )?;
         }
     }
+    builder.set_component(0);
     Ok(())
 }
 
@@ -603,20 +651,33 @@ pub(super) fn revolve(
         }
         end
     };
+    let cap_normal = sweep_direction.scale(-1.0);
+    let groups = profile.cap_groups(cap_normal);
+    let mut component_of_loop = vec![0; profile.loops.len()];
+    for (group_index, group) in groups.iter().enumerate() {
+        for &loop_index in group {
+            component_of_loop[loop_index] = group_index;
+        }
+    }
     if !full {
-        let cap_normal = sweep_direction.scale(-1.0);
-        builder.face(
-            plane(profile.origin, cap_normal)?,
-            Sense::Forward,
-            forward_rings(&start),
-        )?;
-        builder.face(
-            plane(place(profile.origin), spin(cap_normal).scale(-1.0))?,
-            Sense::Forward,
-            backward_rings(&end),
-        )?;
+        for (group_index, group) in groups.iter().enumerate() {
+            builder.set_component(group_index);
+            let start_group: Vec<_> = group.iter().map(|&index| start[index].clone()).collect();
+            let end_group: Vec<_> = group.iter().map(|&index| end[index].clone()).collect();
+            builder.face(
+                plane(profile.origin, cap_normal)?,
+                Sense::Forward,
+                forward_rings(&start_group),
+            )?;
+            builder.face(
+                plane(place(profile.origin), spin(cap_normal).scale(-1.0))?,
+                Sense::Forward,
+                backward_rings(&end_group),
+            )?;
+        }
     }
     for (loop_index, profile_loop) in profile.loops.iter().enumerate() {
+        builder.set_component(component_of_loop[loop_index]);
         let count = profile_loop.len();
         let mut rails = Vec::with_capacity(count);
         for segment in profile_loop {
@@ -675,6 +736,7 @@ pub(super) fn revolve(
             builder.face_with_poles(geometry, sense, vec![(coedges, poles)])?;
         }
     }
+    builder.set_component(0);
     Ok(())
 }
 

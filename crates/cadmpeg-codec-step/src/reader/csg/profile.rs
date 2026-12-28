@@ -5,6 +5,7 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::super::geometry::{prefers_cartesian_trim, trim_selectors, GeometryData};
@@ -127,16 +128,69 @@ pub(super) struct Profile {
 const AREA_CHORDS_PER_ARC: u32 = 16;
 
 impl Profile {
-    /// Orient the outer loop counterclockwise about `normal` and every other
-    /// loop clockwise about it.
+    /// Orient even-depth loops counterclockwise about `normal` and odd-depth
+    /// loops (holes) clockwise about it, determined by 2D containment.
     pub(super) fn oriented(mut self, normal: Vector3) -> Self {
+        let parents = self.nesting(normal);
         for (index, profile_loop) in self.loops.iter_mut().enumerate() {
+            let outer = nesting_depth(index, &parents).is_multiple_of(2);
             let counterclockwise = signed_area(profile_loop, normal) > 0.0;
-            if counterclockwise != (index == 0) {
+            if counterclockwise != outer {
                 *profile_loop = reversed_loop(profile_loop);
             }
         }
         self
+    }
+
+    /// Group each outer (even-depth) loop with its direct hole children.
+    pub(super) fn cap_groups(&self, normal: Vector3) -> Vec<Vec<usize>> {
+        let parents = self.nesting(normal);
+        let mut groups = Vec::new();
+        for index in 0..self.loops.len() {
+            if !nesting_depth(index, &parents).is_multiple_of(2) {
+                continue;
+            }
+            let mut group = vec![index];
+            group.extend((0..self.loops.len()).filter(|&child| parents[child] == Some(index)));
+            groups.push(group);
+        }
+        groups
+    }
+
+    fn nesting(&self, normal: Vector3) -> Vec<Option<usize>> {
+        let Some(frame) = Frame::about(self.origin, normal) else {
+            return vec![None; self.loops.len()];
+        };
+        let polygons: Vec<Vec<[f64; 2]>> = self
+            .loops
+            .iter()
+            .map(|profile_loop| {
+                chord_polygon(profile_loop)
+                    .into_iter()
+                    .map(|point| {
+                        let offset = point.vector_from(frame.origin);
+                        [offset.dot(frame.x), offset.dot(frame.y)]
+                    })
+                    .collect()
+            })
+            .collect();
+        let areas: Vec<f64> = self
+            .loops
+            .iter()
+            .map(|profile_loop| signed_area(profile_loop, normal).abs())
+            .collect();
+        let centroids: Vec<[f64; 2]> = polygons.iter().map(|poly| centroid(poly)).collect();
+        (0..self.loops.len())
+            .map(|inner| {
+                (0..self.loops.len())
+                    .filter(|&outer| {
+                        outer != inner
+                            && areas[outer] > areas[inner]
+                            && point_in_polygon(centroids[inner], &polygons[outer])
+                    })
+                    .min_by(|&left, &right| areas[left].total_cmp(&areas[right]))
+            })
+            .collect()
     }
 
     pub(super) fn mapped(
@@ -234,7 +288,7 @@ fn reversed_loop(profile_loop: &[Segment]) -> ProfileLoop {
     profile_loop.iter().rev().map(Segment::reversed).collect()
 }
 
-fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
+fn chord_polygon(profile_loop: &[Segment]) -> Vec<Point3> {
     let mut polygon = Vec::new();
     for segment in profile_loop {
         match segment {
@@ -247,6 +301,50 @@ fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
             }
         }
     }
+    polygon
+}
+
+fn centroid(polygon: &[[f64; 2]]) -> [f64; 2] {
+    if polygon.is_empty() {
+        return [0.0, 0.0];
+    }
+    let (sum_x, sum_y) = polygon
+        .iter()
+        .fold((0.0, 0.0), |(sx, sy), &[x, y]| (sx + x, sy + y));
+    let count = f64_from_index(polygon.len());
+    [sum_x / count, sum_y / count]
+}
+
+fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let count = polygon.len();
+    for index in 0..count {
+        let [ax, ay] = polygon[index];
+        let [bx, by] = polygon[(index + 1) % count];
+        if (ay > py) != (by > py) {
+            let crossing = ax + (py - ay) * (bx - ax) / (by - ay);
+            if px < crossing {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
+    let mut depth = 0;
+    while let Some(parent) = parents[index] {
+        depth += 1;
+        index = parent;
+        if depth > parents.len() {
+            break;
+        }
+    }
+    depth
+}
+
+fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
+    let polygon = chord_polygon(profile_loop);
     let Some(&anchor) = polygon.first() else {
         return 0.0;
     };
@@ -328,11 +426,6 @@ pub(super) fn read(
         loops.push(closed);
     }
     let normal = *axis.as_raw();
-    loops.sort_by(|left, right| {
-        signed_area(right, normal)
-            .abs()
-            .total_cmp(&signed_area(left, normal).abs())
-    });
     Ok(ReadProfile {
         profile: Profile {
             origin: origin.get(),
@@ -771,6 +864,40 @@ mod tests {
         let segment = Segment::Line { start, end };
         assert_eq!(segment.end(), end);
         assert_ne!(segment.point_at(1.0), end);
+    }
+
+    #[test]
+    fn an_island_inside_a_hole_forms_its_own_counterclockwise_group() {
+        let square = |lo: f64, hi: f64| {
+            vec![
+                line([lo, lo, 0.0], [lo, hi, 0.0]),
+                line([lo, hi, 0.0], [hi, hi, 0.0]),
+                line([hi, hi, 0.0], [hi, lo, 0.0]),
+                line([hi, lo, 0.0], [lo, lo, 0.0]),
+            ]
+        };
+        let normal = Vector3::new(0.0, 0.0, 1.0);
+        let profile = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![square(2.0, 4.0), square(0.0, 10.0), square(5.0, 7.0)],
+        }
+        .oriented(normal);
+        assert_eq!(profile.cap_groups(normal), vec![vec![1, 0, 2]]);
+        assert!(signed_area(&profile.loops[1], normal) > 0.0);
+        assert!(signed_area(&profile.loops[0], normal) < 0.0);
+        assert!(signed_area(&profile.loops[2], normal) < 0.0);
+
+        let nested = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![square(0.0, 10.0), square(1.0, 9.0), square(3.0, 7.0)],
+        }
+        .oriented(normal);
+        assert_eq!(nested.cap_groups(normal), vec![vec![0, 1], vec![2]]);
+        assert!(signed_area(&nested.loops[0], normal) > 0.0);
+        assert!(signed_area(&nested.loops[1], normal) < 0.0);
+        assert!(signed_area(&nested.loops[2], normal) > 0.0);
     }
 
     #[test]
