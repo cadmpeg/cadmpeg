@@ -59,6 +59,11 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
         .filter(|p| !p.is_lane && !p.is_const)
         .map(|p| p.name.as_str())
         .collect();
+    let lane_names: Vec<&str> = params
+        .iter()
+        .filter(|p| p.is_lane)
+        .map(|p| p.name.as_str())
+        .collect();
 
     let raw_args = format_args(params.iter().map(|p| p.raw.as_str()));
     let admitted_args = format_args(params.iter().map(|p| p.admitted.as_str()));
@@ -77,8 +82,14 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
         let mut admit_arms = Vec::new();
         let mut raw_arms = Vec::new();
         for part in split(&inside, false) {
-            let (admit_arm, raw_arm) =
-                enum_variant(&name, &admitted_turbofish, &raw_turbofish, part, &kept)?;
+            let (admit_arm, raw_arm) = enum_variant(
+                &name,
+                &admitted_turbofish,
+                &raw_turbofish,
+                part,
+                &kept,
+                &lane_names,
+            )?;
             admit_arms.push(admit_arm);
             raw_arms.push(raw_arm);
         }
@@ -90,7 +101,7 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
             format!("match admitted {{ {} }}", raw_arms.join(" ")),
         )
     } else {
-        let fields = struct_fields(&name, &inside, &kept)?;
+        let fields = struct_fields(&name, &inside, &kept, &lane_names)?;
         let admit_fields: Vec<_> = fields
             .iter()
             .map(|(f, keep)| {
@@ -243,24 +254,29 @@ fn parse_generics(owner: &str, tokens: &[TokenTree]) -> Result<Vec<GenericParam>
     Ok(params)
 }
 
-fn mentions_kept(tokens: &[TokenTree], kept: &[&str]) -> bool {
-    if kept.is_empty() {
+fn mentions_any(tokens: &[TokenTree], names: &[&str]) -> bool {
+    if names.is_empty() {
         return false;
     }
     tokens.iter().any(|token| match unwrapped(token) {
-        TokenTree::Ident(ident) => kept.contains(&ident.to_string().as_str()),
+        TokenTree::Ident(ident) => names.contains(&ident.to_string().as_str()),
         TokenTree::Group(group) => {
             let inner: Vec<TokenTree> = group.stream().into_iter().collect();
-            mentions_kept(&inner, kept)
+            mentions_any(&inner, names)
         }
         _ => false,
     })
+}
+
+fn is_kept_field(ty: &[TokenTree], kept: &[&str], lane_names: &[&str]) -> bool {
+    mentions_any(ty, kept) && !mentions_any(ty, lane_names)
 }
 
 fn struct_fields(
     owner: &str,
     tokens: &[TokenTree],
     kept: &[&str],
+    lane_names: &[&str],
 ) -> Result<Vec<(String, bool)>, String> {
     split(tokens, true)
         .into_iter()
@@ -274,7 +290,7 @@ fn struct_fields(
             let ty_start = at + 2;
             let keep = part
                 .get(ty_start..)
-                .is_some_and(|ty| mentions_kept(ty, kept));
+                .is_some_and(|ty| is_kept_field(ty, kept, lane_names));
             Ok((name.to_string(), keep))
         })
         .collect()
@@ -286,6 +302,7 @@ fn enum_variant(
     raw_turbofish: &str,
     tokens: &[TokenTree],
     kept: &[&str],
+    lane_names: &[&str],
 ) -> Result<(String, String), String> {
     let mut at = 0;
     skip_attributes(tokens, &mut at, "LaneRecord")?;
@@ -296,7 +313,7 @@ fn enum_variant(
     let Some(TokenTree::Group(group)) = tokens.get(at + 1) else {
         return Ok((
             format!("Self::{name} => {owner}{admitted_turbofish}::{name},"),
-            format!("Self::{name} => {owner}{raw_turbofish}::{name},"),
+            format!("{owner}{admitted_turbofish}::{name} => {owner}{raw_turbofish}::{name},"),
         ));
     };
     let inside: Vec<TokenTree> = group.stream().into_iter().collect();
@@ -308,7 +325,9 @@ fn enum_variant(
                 let mut fat = 0;
                 skip_attributes(part, &mut fat, "LaneRecord")?;
                 skip_visibility(part, &mut fat);
-                let keep = part.get(fat..).is_some_and(|ty| mentions_kept(ty, kept));
+                let keep = part
+                    .get(fat..)
+                    .is_some_and(|ty| is_kept_field(ty, kept, lane_names));
                 Ok((format!("f{index}"), keep))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -341,10 +360,12 @@ fn enum_variant(
             .join(", ");
         return Ok((
             format!("Self::{name}({pat}) => {owner}{admitted_turbofish}::{name}({admit_vals}),"),
-            format!("Self::{name}({pat}) => {owner}{raw_turbofish}::{name}({raw_vals}),"),
+            format!(
+                "{owner}{admitted_turbofish}::{name}({pat}) => {owner}{raw_turbofish}::{name}({raw_vals}),"
+            ),
         ));
     }
-    let fields = struct_fields(owner, &inside, kept)?;
+    let fields = struct_fields(owner, &inside, kept, lane_names)?;
     let pat = fields
         .iter()
         .map(|(f, _)| f.as_str())
@@ -376,6 +397,8 @@ fn enum_variant(
         format!(
             "Self::{name} {{ {pat} }} => {owner}{admitted_turbofish}::{name} {{ {admit_vals} }},"
         ),
-        format!("Self::{name} {{ {pat} }} => {owner}{raw_turbofish}::{name} {{ {raw_vals} }},"),
+        format!(
+            "{owner}{admitted_turbofish}::{name} {{ {pat} }} => {owner}{raw_turbofish}::{name} {{ {raw_vals} }},"
+        ),
     ))
 }
