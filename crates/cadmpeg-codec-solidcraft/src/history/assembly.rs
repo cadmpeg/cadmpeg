@@ -123,7 +123,7 @@ fn frame(origin: V3, z: V3, x: Option<V3>) -> Option<FrameValue> {
     let vector = |[x, y, z]: V3| Vector3::new(x, y, z);
     let z = unit(vector(z))?;
     let x = match x.map(vector).filter(|x| unit(*x).is_some()) {
-        Some(x) => unit(z.perpendicular_part(x))?,
+        Some(x) => z.perpendicular_direction(x)?,
         None => ReferenceRule::SOLIDCRAFT_AXIS.direction(z),
     };
     FrameValue::from_axes(make::point3(origin)?, z, x)

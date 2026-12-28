@@ -23,7 +23,7 @@ use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, PositiveLength, PositiveReal};
 use crate::units::FinitePoint3;
-use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
+use crate::units::{FiniteVector, NonzeroVector, UnitVector2, UnitVector3};
 
 crate::ids::id_type!(
     /// Stable identity of one neutral drawing record.
@@ -374,7 +374,9 @@ impl View {
         if across.norm() <= EPS_PARALLEL_VIEW_AXES {
             return None;
         }
-        let x = across.unit()?;
+        let x = *UnitVector3::normalized(z)?
+            .perpendicular_direction(x)?
+            .as_raw();
         Some([x, z.cross(x), z])
     }
 
