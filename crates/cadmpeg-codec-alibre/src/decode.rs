@@ -434,7 +434,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             AlibreLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread(_) => AlibreLossCode::SourceStreamsUndecoded,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            AlibreLossCode::SourceStreamsUndecoded
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => AlibreLossCode::SourceRecordExtensionsUnprojected,
+        AsmLoss::PcurveIntervalFallback { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             AlibreLossCode::GeometrySupportChartUnresolved
         }

@@ -518,7 +518,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             SatLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread(_) => SatLossCode::FramingRecordsUnread,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            SatLossCode::FramingRecordsUnread
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => SatLossCode::SourceRecordExtensionsUnprojected,
+        AsmLoss::PcurveIntervalFallback { .. } => SatLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             SatLossCode::GeometrySupportChartUnresolved
         }

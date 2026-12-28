@@ -316,10 +316,19 @@ pub(super) fn coedge_pcurve_interval(
     edge: Option<&Record>,
     sense: Sense,
     wrapper_reversed: bool,
-) -> Option<[f64; 2]> {
-    let first = *pcurve.knots().get(usize::try_from(pcurve.degree()).ok()?)?;
-    let last = *pcurve.knots().get(pcurve.pole_rows().count())?;
-    (first < last).then_some(())?;
+) -> (Option<[f64; 2]>, bool) {
+    let Some(degree) = usize::try_from(pcurve.degree()).ok() else {
+        return (None, false);
+    };
+    let Some(&first) = pcurve.knots().get(degree) else {
+        return (None, false);
+    };
+    let Some(&last) = pcurve.knots().get(pcurve.pole_rows().count()) else {
+        return (None, false);
+    };
+    if first >= last {
+        return (None, false);
+    }
     let on_domain = |ends: [f64; 2]| {
         let held = |value| {
             cadmpeg_ir::math::parameter_in_domain(
@@ -351,15 +360,16 @@ pub(super) fn coedge_pcurve_interval(
     } else {
         [first, last]
     };
-    Some(
-        of_edge
-            .and_then(|ends| {
-                [sign, -sign]
-                    .into_iter()
-                    .find_map(|sign| on_domain(ends.map(|value| sign * value)))
-            })
-            .unwrap_or(whole),
-    )
+    if let Some(ends) = of_edge {
+        if let Some(fitted) = [sign, -sign]
+            .into_iter()
+            .find_map(|sign| on_domain(ends.map(|value| sign * value)))
+        {
+            return (Some(fitted), false);
+        }
+        return (Some(whole), true);
+    }
+    (Some(whole), false)
 }
 
 pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
@@ -526,7 +536,9 @@ pub(super) fn intcurve_side(rec: &Record) -> Option<(i64, i64)> {
     }
 }
 
-pub(super) fn pcurve_metadata(rec: &Record) -> Result<PcurveMetadata, cadmpeg_core::CodecError> {
+pub(super) fn pcurve_metadata(
+    rec: &Record,
+) -> Result<(PcurveMetadata, bool), cadmpeg_core::CodecError> {
     let uv_offset = pcurve_uv_offset(rec)
         .map(|offset| FiniteVector::new(offset).ok_or(PcurveMetadata::NON_FINITE_UV_OFFSET))
         .transpose()
@@ -539,14 +551,10 @@ pub(super) fn pcurve_metadata(rec: &Record) -> Result<PcurveMetadata, cadmpeg_co
         .transpose()
         .map_err(cadmpeg_core::CodecError::malformed)?;
     let wrapper_reversed = wrapper_reversed(rec);
+    let tail_flags = pcurve_inline_tail_flags(rec);
     Ok(
-        match (
-            wrapper_reversed,
-            pcurve_inline_tail_flags(rec),
-            uv_offset,
-            fit_tolerance,
-        ) {
-            (Some(wrapper_reversed), Some(tail_flags), Some(uv_offset), Some(fit_tolerance)) => {
+        match (wrapper_reversed, tail_flags, uv_offset, fit_tolerance) {
+            (Some(wrapper_reversed), Some(tail_flags), Some(uv_offset), Some(fit_tolerance)) => (
                 PcurveMetadata::AsmInline {
                     form: PcurveInlineForm::new(
                         wrapper_reversed,
@@ -554,12 +562,13 @@ pub(super) fn pcurve_metadata(rec: &Record) -> Result<PcurveMetadata, cadmpeg_co
                         uv_offset,
                         fit_tolerance,
                     ),
-                }
-            }
+                },
+                false,
+            ),
             _ => {
                 let mut form = PcurveGeneralForm::new(wrapper_reversed, None, fit_tolerance);
                 form.uv_offset = uv_offset;
-                PcurveMetadata::General { form }
+                (PcurveMetadata::General { form }, tail_flags.is_some())
             }
         },
     )

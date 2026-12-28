@@ -377,9 +377,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             IronCadLossCode::BodyExtensionsRetained
         }
-        AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
-            IronCadLossCode::BodyRecordsRetained
-        }
+        AsmLoss::RecordRetained(_)
+        | AsmLoss::RecordsUnread(_)
+        | AsmLoss::DuplicateRecordIndices { .. } => IronCadLossCode::BodyRecordsRetained,
+        AsmLoss::PcurveTailFlagsDropped { .. } => IronCadLossCode::BodyExtensionsRetained,
+        AsmLoss::PcurveIntervalFallback { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             IronCadLossCode::GeometrySupportChartUnresolved
         }

@@ -4070,10 +4070,14 @@ pub(super) fn emit_pcurves_dense(
                     reach.insert(ic_pos, R_PCURVE_INTCURVE);
                 }
             }
+            let (metadata, tail_flags_dropped) = pcurve_metadata(r)?;
+            if tail_flags_dropped {
+                out.stats.pcurve_tail_flags_dropped += 1;
+            }
             out.pcurves.push(Pcurve {
                 id: <PcurveId>::from(id_cache.for_pos(canon, i)),
                 geometry,
-                metadata: pcurve_metadata(r)?,
+                metadata,
             });
             reach.insert(canon, R_EMITTED_ENTITY);
         }
@@ -5032,10 +5036,15 @@ fn retain_record_dense(
     reach: &mut ReachableBits,
     bytes: &[u8],
     format: IdFormat,
+    retained_kind: Option<super::loss::RetainedKind>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let retained = ctx.retained_copy(r.bytes_in(bytes)?, "retain ASM unknown record")?;
+    let id = unknown_record_id(r, format)?;
+    if let Some(kind) = retained_kind {
+        out.retained_kinds.insert(id.clone(), kind);
+    }
     out.unknowns.push(UnknownRecord::retained(
-        unknown_record_id(r, format)?,
+        id,
         cadmpeg_core::decode::u64_from_index(r.offset),
         retained,
         Vec::new(),
@@ -5057,13 +5066,21 @@ pub(super) fn emit_passthrough_unknowns_dense(
         let r = raw.as_ref();
         let canon = view.canon_pos(pos);
         let i = view.indices[pos];
-        let keep = reach.has(canon, R_UNDECODED_CARRIER)
-            || reach.cached_unknown_procedural_surfaces.contains_key(&i)
-            || (view.kinds[pos] == RecordKind::TVertex && entity::invalid_vertex_tolerance(r))
-            || (view.kinds[pos] == RecordKind::TEdge && entity::invalid_edge_tolerance(r))
-            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0;
+        let retained_kind =
+            if view.kinds[pos] == RecordKind::TVertex && entity::invalid_vertex_tolerance(r) {
+                Some(super::loss::RetainedKind::Vertex)
+            } else if view.kinds[pos] == RecordKind::TEdge && entity::invalid_edge_tolerance(r) {
+                Some(super::loss::RetainedKind::Edge)
+            } else if (view.flags[pos] & FLAG_EMPTY_HEAD) != 0 {
+                Some(super::loss::RetainedKind::Unnamed)
+            } else {
+                None
+            };
+        let keep = retained_kind.is_some()
+            || reach.has(canon, R_UNDECODED_CARRIER)
+            || reach.cached_unknown_procedural_surfaces.contains_key(&i);
         if keep {
-            retain_record_dense(ctx, out, r, canon, reach, bytes, format)?;
+            retain_record_dense(ctx, out, r, canon, reach, bytes, format, retained_kind)?;
         }
     }
     Ok(())
@@ -5075,11 +5092,21 @@ pub(super) fn count_other_records_dense(
     view: &RecordTableView,
     reach: &ReachableBits,
 ) {
-    const TRANSFERRED_OR_UNDECODED: u32 = R_SURFACE
+    const TRANSFERRED_OR_UNDECODED: u32 = R_FACE
+        | R_LOOP
+        | R_COEDGE
+        | R_EDGE
+        | R_VERTEX
+        | R_POINT
+        | R_SURFACE
         | R_CURVE
         | R_PCURVE
         | R_KEPT_TRANSFORM
+        | R_EMITTED_ENTITY
+        | R_EMITTED_SHELL
+        | R_EMITTED_BODY
         | R_EMITTED_ATTR
+        | R_EMITTED_UNKNOWN
         | R_PCURVE_INTCURVE
         | R_UNDECODED_CARRIER;
     for (pos, raw) in records.iter().enumerate() {
@@ -5087,10 +5114,10 @@ pub(super) fn count_other_records_dense(
         if (reach.bits(canon) & TRANSFERRED_OR_UNDECODED) != 0 {
             continue;
         }
-        if view.kinds[pos].is_known_head() || (view.flags[pos] & FLAG_IS_DELIMITER) != 0 {
+        if view.kinds[pos] == RecordKind::AsmHeader || (view.flags[pos] & FLAG_IS_DELIMITER) != 0 {
             continue;
         }
-        super::count_kind(&mut out.stats.other_record_kinds, &raw.as_ref().name);
+        super::count_kind(&mut out.stats.unread_record_kinds, &raw.as_ref().name);
     }
 }
 

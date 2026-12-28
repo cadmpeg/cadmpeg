@@ -175,6 +175,7 @@ pub(super) struct RecordTableView {
     pub(super) flags: Vec<u8>,
     pub(super) lookup: RecordLookup,
     pub(super) has_duplicates: bool,
+    pub(super) duplicate_count: usize,
     pub(super) is_sorted_by_index: bool,
     pub(super) analytic_carriers: Vec<usize>,
     pub(super) faces: Vec<usize>,
@@ -252,6 +253,7 @@ impl RecordTableView {
 
         let dense_limit = len.checked_mul(4).map(|scaled| scaled.max(1024));
         let mut has_duplicates = false;
+        let mut duplicate_count = 0_usize;
         let lookup = if len <= SMALL_SORTED_LEN {
             let mut entries: Vec<(i64, u32)> = Vec::with_capacity(len);
             for (pos, &idx) in indices.iter().enumerate() {
@@ -265,6 +267,7 @@ impl RecordTableView {
                 let entry = entries[read];
                 if write > 0 && entries[write - 1].0 == entry.0 {
                     has_duplicates = true;
+                    duplicate_count += 1;
                     entries[write - 1] = entry;
                 } else {
                     entries[write] = entry;
@@ -301,6 +304,7 @@ impl RecordTableView {
                             let slot = &mut table[slot_idx];
                             if *slot != NONE_POS {
                                 has_duplicates = true;
+                                duplicate_count += 1;
                             }
                             *slot = pos_u32;
                         }
@@ -318,6 +322,7 @@ impl RecordTableView {
                         })?;
                         if map.insert(idx, pos_u32).is_some() {
                             has_duplicates = true;
+                            duplicate_count += 1;
                         }
                     }
                     RecordLookup::Sparse(map)
@@ -331,6 +336,7 @@ impl RecordTableView {
             flags,
             lookup,
             has_duplicates,
+            duplicate_count,
             is_sorted_by_index,
             analytic_carriers,
             faces,

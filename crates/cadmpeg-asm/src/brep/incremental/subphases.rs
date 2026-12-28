@@ -407,7 +407,7 @@ fn compute_raw_pcurve_unit_inner(
             || surface_chart(surface_slot.and_then(|s| graph.record(s))),
             |_, _| None,
         )?;
-        if let Some((nurbs_pc, interval)) = normalized {
+        if let Some((nurbs_pc, interval, _fallback)) = normalized {
             last_nurbs = Some(nurbs_pc);
             coedge_ranges.insert(coedge_slot, interval);
         } else {
@@ -416,12 +416,13 @@ fn compute_raw_pcurve_unit_inner(
     }
 
     let raw_pcurve = if let Some(nurbs_pc) = &last_nurbs {
+        let (metadata, _tail_flags_dropped) = pcurve_metadata(prec)?;
         let pcurve = Arc::new(Pcurve {
             id: minter.pcurve(pc_slot),
             geometry: PcurveGeometry::Nurbs {
                 nurbs: nurbs_pc.clone(),
             },
-            metadata: pcurve_metadata(prec)?,
+            metadata,
         });
         Some((OrderKey::new(OrderPass::Pcurves, pc_slot, 0), pcurve))
     } else {

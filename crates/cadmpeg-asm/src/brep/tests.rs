@@ -1185,22 +1185,22 @@ fn a_pcurve_interval_runs_in_the_direction_of_its_coedge() {
         )
         .unwrap()
     };
-    for (domain, sense, wrapper_reversed, expected) in [
-        ([-1.0, 1.0], Forward, false, [0.55, 0.60]),
-        ([-1.0, 1.0], Forward, true, [-0.55, -0.60]),
-        ([-1.0, 1.0], Reversed, false, [-0.60, -0.55]),
-        ([-1.0, 1.0], Reversed, true, [0.60, 0.55]),
-        ([0.0, 1.0], Forward, false, [0.55, 0.60]),
-        ([0.0, 1.0], Reversed, false, [0.60, 0.55]),
-        ([-1.0, 0.0], Forward, false, [-0.55, -0.60]),
-        ([-1.0, 0.0], Reversed, false, [-0.60, -0.55]),
-        ([2.0, 3.0], Forward, false, [2.0, 3.0]),
-        ([2.0, 3.0], Reversed, false, [2.0, 3.0]),
-        ([2.0, 3.0], Reversed, true, [3.0, 2.0]),
+    for (domain, sense, wrapper_reversed, expected, fallback) in [
+        ([-1.0, 1.0], Forward, false, [0.55, 0.60], false),
+        ([-1.0, 1.0], Forward, true, [-0.55, -0.60], false),
+        ([-1.0, 1.0], Reversed, false, [-0.60, -0.55], false),
+        ([-1.0, 1.0], Reversed, true, [0.60, 0.55], false),
+        ([0.0, 1.0], Forward, false, [0.55, 0.60], false),
+        ([0.0, 1.0], Reversed, false, [0.60, 0.55], false),
+        ([-1.0, 0.0], Forward, false, [-0.55, -0.60], false),
+        ([-1.0, 0.0], Reversed, false, [-0.60, -0.55], false),
+        ([2.0, 3.0], Forward, false, [2.0, 3.0], true),
+        ([2.0, 3.0], Reversed, false, [2.0, 3.0], true),
+        ([2.0, 3.0], Reversed, true, [3.0, 2.0], true),
     ] {
         assert_eq!(
             coedge_pcurve_interval(&line(domain), Some(&edge), sense, wrapper_reversed),
-            Some(expected),
+            (Some(expected), fallback),
             "{domain:?} {sense:?} {wrapper_reversed}"
         );
     }
@@ -1731,7 +1731,24 @@ fn out_of_domain_edge_interval_for_pcurve_reports_a_loss() {
                 Token::Ref(1),
                 Token::Ref(-1),
                 Token::Ref(-1),
+                Token::Ref(5),
+                Token::False,
+                Token::False,
+            ],
+        ),
+        record(
+            5,
+            "plane",
+            vec![
                 Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([1.0, 0.0, 0.0]),
+                Token::False,
+                Token::False,
+                Token::False,
                 Token::False,
                 Token::False,
             ],

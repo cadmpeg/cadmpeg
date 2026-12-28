@@ -3964,7 +3964,13 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::RecordRetained(RetainedKind::Unnamed) => {
             InventorLossCode::KernelRecordNameUnresolved
         }
-        AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            InventorLossCode::KernelRecordsUnread
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => {
+            InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
+        }
+        AsmLoss::PcurveIntervalFallback { .. } => InventorLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
         }

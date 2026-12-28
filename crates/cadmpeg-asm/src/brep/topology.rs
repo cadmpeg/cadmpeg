@@ -353,7 +353,10 @@ fn walk_single_face(
                                 predecoded?.pcurves.get(&(position, selector))
                             },
                         )?;
-                        if let Some((decoded, parameter_range)) = decoded {
+                        if let Some((decoded, parameter_range, interval_fallback)) = decoded {
+                            if interval_fallback {
+                                out.stats.pcurve_interval_fallbacks += 1;
+                            }
                             carriers.pcurve_geo.insert(
                                 super::PcurveRecordIndex(pc),
                                 PcurveGeometry::Nurbs { nurbs: decoded },

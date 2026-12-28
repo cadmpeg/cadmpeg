@@ -171,6 +171,9 @@ pub struct AsmBrep {
     /// fitting a B-spline approximation rather than an exact analytic curve.
     #[serde(skip)]
     pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
+    /// Structural retention reasons recorded alongside `unknowns`.
+    #[serde(skip)]
+    pub retained_kinds: FastMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>,
 }
 
 /// A face record that states no loop on a surface whose domain is unbounded.
@@ -337,6 +340,7 @@ impl<'de> Deserialize<'de> for AsmBrep {
             withheld: Vec::new(),
             undecoded_procedural_curve_edges: Vec::new(),
             approximated_procedural_curve_edges: Vec::new(),
+            retained_kinds: FastMap::default(),
         })
     }
 }
@@ -392,6 +396,7 @@ impl AsmBrep {
             approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
+        self.retained_kinds.extend(other.retained_kinds);
     }
 }
 
@@ -921,6 +926,7 @@ fn decode_graph_with_workers(
     let mut out = AsmBrep::default();
 
     let view = dense::RecordTableView::new(Some(ctx), records)?;
+    out.stats.duplicate_record_indices = view.duplicate_count;
     match shared {
         Some(shared) => {
             nurbs::toks::admit_subtype_references_with_flags(

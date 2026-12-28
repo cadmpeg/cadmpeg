@@ -66,6 +66,17 @@ pub struct Stats {
     pub partial_procedural_supports: usize,
     /// Residual record or component counts by native kind.
     pub other_record_kinds: std::collections::BTreeMap<String, usize>,
+    /// Unread source record counts by raw native record name (kept separate
+    /// from synthetic keys in `other_record_kinds`).
+    pub unread_record_kinds: std::collections::BTreeMap<String, usize>,
+    /// Earlier records shadowed by duplicate record-table indices.
+    pub duplicate_record_indices: usize,
+    /// Inline pcurve records whose four trailing boolean flags were dropped
+    /// when falling back to `PcurveMetadata::General`.
+    pub pcurve_tail_flags_dropped: usize,
+    /// Coedge pcurve uses whose edge interval fit neither sign on the pcurve
+    /// domain and fell back to the whole pcurve domain.
+    pub pcurve_interval_fallbacks: usize,
     /// Helix curves whose record stores the zero vector as its axis and whose
     /// axis is stated as the unit vector of the stored `major x minor`.
     pub helix_axes_assumed: usize,
@@ -105,7 +116,7 @@ impl Stats {
     fn counts<'a>(
         &'a mut self,
         other: &'a Self,
-    ) -> ([(&'a mut usize, usize); 5], [KindCounts<'a>; 5]) {
+    ) -> ([(&'a mut usize, usize); 8], [KindCounts<'a>; 6]) {
         let Self {
             missing_face_surface_kinds,
             unknown_surface_kinds,
@@ -116,6 +127,10 @@ impl Stats {
             undecoded_pcurve_kinds,
             partial_procedural_supports,
             other_record_kinds,
+            unread_record_kinds,
+            duplicate_record_indices,
+            pcurve_tail_flags_dropped,
+            pcurve_interval_fallbacks,
             helix_axes_assumed,
         } = self;
         (
@@ -127,6 +142,9 @@ impl Stats {
                     partial_procedural_supports,
                     other.partial_procedural_supports,
                 ),
+                (duplicate_record_indices, other.duplicate_record_indices),
+                (pcurve_tail_flags_dropped, other.pcurve_tail_flags_dropped),
+                (pcurve_interval_fallbacks, other.pcurve_interval_fallbacks),
                 (helix_axes_assumed, other.helix_axes_assumed),
             ],
             [
@@ -138,6 +156,7 @@ impl Stats {
                 (procedural_curve_kinds, &other.procedural_curve_kinds),
                 (undecoded_pcurve_kinds, &other.undecoded_pcurve_kinds),
                 (other_record_kinds, &other.other_record_kinds),
+                (unread_record_kinds, &other.unread_record_kinds),
             ],
         )
     }
@@ -249,6 +268,22 @@ struct StatsWire {
         schemars(with = "std::collections::BTreeMap<String, usize>")
     )]
     other_record_kinds: std::collections::BTreeMap<String, usize>,
+    /// Unread source record counts by raw native record name.
+    #[serde(default, deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "std::collections::BTreeMap<String, usize>")
+    )]
+    unread_record_kinds: std::collections::BTreeMap<String, usize>,
+    /// Earlier records shadowed by duplicate record-table indices.
+    #[serde(default)]
+    duplicate_record_indices: usize,
+    /// Inline pcurve records whose four trailing boolean flags were dropped.
+    #[serde(default)]
+    pcurve_tail_flags_dropped: usize,
+    /// Coedge pcurve uses that fell back to the whole pcurve domain.
+    #[serde(default)]
+    pcurve_interval_fallbacks: usize,
 }
 
 #[cfg(feature = "schema")]
@@ -264,7 +299,12 @@ impl schemars::JsonSchema for Stats {
 
 impl Serialize for Stats {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_struct("Stats", 15)?;
+        let field_count = 15
+            + usize::from(!self.unread_record_kinds.is_empty())
+            + usize::from(self.duplicate_record_indices > 0)
+            + usize::from(self.pcurve_tail_flags_dropped > 0)
+            + usize::from(self.pcurve_interval_fallbacks > 0);
+        let mut wire = serializer.serialize_struct("Stats", field_count)?;
         wire.serialize_field("missing_face_surfaces", &self.missing_face_surfaces())?;
         wire.serialize_field(
             "missing_face_surface_kinds",
@@ -286,6 +326,18 @@ impl Serialize for Stats {
         wire.serialize_field("helix_axes_assumed", &self.helix_axes_assumed)?;
         wire.serialize_field("other_records", &self.other_records())?;
         wire.serialize_field("other_record_kinds", &self.other_record_kinds)?;
+        if !self.unread_record_kinds.is_empty() {
+            wire.serialize_field("unread_record_kinds", &self.unread_record_kinds)?;
+        }
+        if self.duplicate_record_indices > 0 {
+            wire.serialize_field("duplicate_record_indices", &self.duplicate_record_indices)?;
+        }
+        if self.pcurve_tail_flags_dropped > 0 {
+            wire.serialize_field("pcurve_tail_flags_dropped", &self.pcurve_tail_flags_dropped)?;
+        }
+        if self.pcurve_interval_fallbacks > 0 {
+            wire.serialize_field("pcurve_interval_fallbacks", &self.pcurve_interval_fallbacks)?;
+        }
         wire.end()
     }
 }
@@ -345,6 +397,10 @@ impl<'de> Deserialize<'de> for Stats {
             partial_procedural_supports: wire.partial_procedural_supports,
             helix_axes_assumed: wire.helix_axes_assumed,
             other_record_kinds: wire.other_record_kinds,
+            unread_record_kinds: wire.unread_record_kinds,
+            duplicate_record_indices: wire.duplicate_record_indices,
+            pcurve_tail_flags_dropped: wire.pcurve_tail_flags_dropped,
+            pcurve_interval_fallbacks: wire.pcurve_interval_fallbacks,
         })
     }
 }

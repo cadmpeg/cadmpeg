@@ -150,6 +150,23 @@ pub enum AsmLoss<'a> {
     },
     /// Records of kinds that the decode does not read are not in the document.
     RecordsUnread(BTreeMap<&'a str, usize>),
+    /// Earlier records shadowed by duplicate record-table indices.
+    DuplicateRecordIndices {
+        /// The number of shadowed records.
+        records: usize,
+    },
+    /// Inline pcurve records whose four trailing boolean flags were dropped
+    /// when falling back to `PcurveMetadata::General`.
+    PcurveTailFlagsDropped {
+        /// The number of pcurves.
+        pcurves: usize,
+    },
+    /// Coedge pcurve uses whose edge interval fit neither sign on the pcurve
+    /// domain and fell back to the whole pcurve domain.
+    PcurveIntervalFallback {
+        /// The number of coedges.
+        coedges: usize,
+    },
     /// A procedural curve support side retaining its native pcurve without a
     /// neutral surface chart.
     UnmappedSupportChart {
@@ -325,6 +342,18 @@ impl fmt::Display for AsmLoss<'_> {
                 write!(formatter, "{records} record(s) of kinds that the decoder does not read are not in the document: ")?;
                 write_kinds(formatter, kinds)
             }
+            Self::DuplicateRecordIndices { records } => write!(
+                formatter,
+                "{records} duplicate record-table index entry(ies) shadowed an earlier record"
+            ),
+            Self::PcurveTailFlagsDropped { pcurves } => write!(
+                formatter,
+                "{pcurves} inline pcurve record(s) dropped their four trailing boolean flags when falling back to general metadata"
+            ),
+            Self::PcurveIntervalFallback { coedges } => write!(
+                formatter,
+                "{coedges} coedge pcurve use(s) had an edge interval outside the pcurve domain under both signs and fell back to the whole pcurve domain"
+            ),
             Self::UnmappedSupportChart { curve, side } => {
                 formatter.write_str(&unmapped_support_chart_message(curve, side))
             }
@@ -338,6 +367,7 @@ impl AsmBrep {
     pub fn losses(&self) -> Vec<AsmLoss<'_>> {
         losses(
             &self.unknowns,
+            &self.retained_kinds,
             &self.unbounded_faces,
             &self.stats,
             &self.undecoded_procedural_curve_edges,
@@ -353,6 +383,7 @@ impl AsmTransferRemainder {
     pub fn losses(&self) -> Vec<AsmLoss<'_>> {
         losses(
             &self.unknowns,
+            &self.retained_kinds,
             &self.unbounded_faces,
             &self.stats,
             &self.undecoded_procedural_curve_edges,
@@ -363,6 +394,7 @@ impl AsmTransferRemainder {
 
 fn losses<'a>(
     unknowns: &'a [UnknownRecord],
+    retained_kinds: &'a crate::fast_hash::FastMap<cadmpeg_ir::ids::UnknownId, RetainedKind>,
     unbounded_faces: &'a [UnboundedFace],
     stats: &'a Stats,
     undecoded_edges: &'a [UndecodedProceduralCurveEdge],
@@ -378,6 +410,10 @@ fn losses<'a>(
         undecoded_pcurve_kinds,
         partial_procedural_supports,
         other_record_kinds,
+        unread_record_kinds,
+        duplicate_record_indices,
+        pcurve_tail_flags_dropped,
+        pcurve_interval_fallbacks,
         helix_axes_assumed,
     } = stats;
     let mut cached_surfaces = 0;
@@ -388,6 +424,9 @@ fn losses<'a>(
     let mut unsettled_extensions = 0;
     let mut unread_extension_tails = 0;
     let mut unread_records = BTreeMap::new();
+    for (kind, &count) in unread_record_kinds {
+        *unread_records.entry(kind.as_str()).or_insert(0) += count;
+    }
     for (kind, &count) in other_record_kinds {
         if stats::cached_surface_kind(kind).is_some() {
             cached_surfaces += count;
@@ -402,7 +441,7 @@ fn losses<'a>(
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
             stats::TEDGE_TOLERANCE_UNRESOLVED => {}
             kind => {
-                unread_records.insert(kind, count);
+                *unread_records.entry(kind).or_insert(0) += count;
             }
         }
     }
@@ -411,7 +450,12 @@ fn losses<'a>(
     losses.extend(
         unknowns
             .iter()
-            .filter_map(RetainedKind::of)
+            .filter_map(|record| {
+                retained_kinds
+                    .get(record.id())
+                    .copied()
+                    .or_else(|| RetainedKind::of(record))
+            })
             .map(AsmLoss::RecordRetained),
     );
     losses.extend(unbounded_faces.iter().map(AsmLoss::FaceBoundaryUnstated));
@@ -492,6 +536,21 @@ fn losses<'a>(
     }
     if !unread_records.is_empty() {
         losses.push(AsmLoss::RecordsUnread(unread_records));
+    }
+    if *duplicate_record_indices > 0 {
+        losses.push(AsmLoss::DuplicateRecordIndices {
+            records: *duplicate_record_indices,
+        });
+    }
+    if *pcurve_tail_flags_dropped > 0 {
+        losses.push(AsmLoss::PcurveTailFlagsDropped {
+            pcurves: *pcurve_tail_flags_dropped,
+        });
+    }
+    if *pcurve_interval_fallbacks > 0 {
+        losses.push(AsmLoss::PcurveIntervalFallback {
+            coedges: *pcurve_interval_fallbacks,
+        });
     }
     losses
 }
