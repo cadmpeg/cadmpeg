@@ -210,6 +210,13 @@ pub(crate) fn decode_compact_plane_rotation(
         .map(|result| result.map(|(values, _)| values))
 }
 
+pub(crate) fn decode_compact_plane_rotation_prefix(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<(FiniteVector<12>, usize)> {
+    decode_compact_plane_rotation_impl(body, cache, false)?.ok()
+}
+
 fn decode_compact_plane_rotation_impl(
     body: &[u8],
     cache: &ScalarCache,

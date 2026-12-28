@@ -400,3 +400,97 @@ fn a_start_by_its_own_name_charges_the_direction_to_a_target() {
         }
     }
 }
+
+#[test]
+fn a_target_of_an_archive_member_states_its_placement_whether_or_not_it_moved() {
+    for z in [17.0, 30.0] {
+        let stated = to_other_component(z).in_archive().stated();
+        let Some(NativeOption::Frame(frame)) = kept(&stated) else {
+            panic!("the placement at the pick: {:?}", kept(&stated))
+        };
+        assert!((frame.origin.get().z - 7.0).abs() < 1e-9, "{frame:?}");
+        assert!(noted_with(
+            &stated,
+            OMITTED,
+            "component of a target of the extent"
+        ));
+    }
+}
+
+/// The two limits of a member of an archive, as [`to_other_component`] and
+/// [`from_other_component`]: the option of each, its stored-placement loss, and
+/// its holder loss.
+fn member_limits(change: fn(&mut Document)) -> [(Option<f64>, bool, bool); 2] {
+    let cases = [
+        (
+            to_other_component(17.0),
+            PLACEMENT,
+            "the stored placement of the component of a target of the extent",
+            "the component that holds a target of the extent",
+        ),
+        (
+            from_other_component(17.0),
+            "f3d:StartFacePlacement",
+            "the stored placement of the component of the start face",
+            "the component that holds the start face",
+        ),
+    ];
+    cases.map(|(document, key, stored, holder)| {
+        let mut document = document.in_archive();
+        change(&mut document);
+        let stated = document.stated();
+        let height = option(&stated, key).map(|option| {
+            let NativeOption::Frame(frame) = option else {
+                panic!("a frame: {option:?}")
+            };
+            (frame.origin.get().z * 1e6).round() / 1e6
+        });
+        (height, stated.lost(stored), stated.lost(holder))
+    })
+}
+
+fn stored_limit(document: &mut Document) -> &mut DesignExtrudeLimitFace {
+    let extrude = document.records.design_parameter_scopes[0].extrude_mut();
+    &mut extrude.unwrap().extrude_limit_faces[0]
+}
+
+fn of_the_root_component(document: &mut Document) {
+    let mut own = place("1", 0.0);
+    own.keys.clear();
+    stored_limit(document).own = own;
+    document.member_owner = Some(crate::tree::file_root_id());
+}
+
+#[test]
+fn a_member_limit_keeps_its_placement_where_the_owner_does_not_read() {
+    assert_eq!(member_limits(|_| {}), [(Some(7.0), true, false); 2]);
+    let unread = member_limits(|document| document.member_owner = None);
+    assert_eq!(unread, [(Some(7.0), true, true); 2]);
+    let unread_at_the_root = member_limits(|document| {
+        of_the_root_component(document);
+        document.member_owner = None;
+    });
+    assert_eq!(unread_at_the_root, [(Some(17.0), true, true); 2]);
+}
+
+#[test]
+fn a_member_limit_that_the_owner_contradicts_is_charged_where_it_stands() {
+    let confirmed = member_limits(of_the_root_component);
+    assert_eq!(confirmed, [(None, false, false); 2]);
+    let contradicted = member_limits(|document| {
+        of_the_root_component(document);
+        document.member_owner = Some(document.occurrences[0].prototype.clone());
+    });
+    assert_eq!(contradicted, [(None, true, false); 2]);
+}
+
+/// The context of the face gives its place in the root component of the
+/// document, so a reader needs the identity as well.
+#[test]
+fn a_member_limit_in_one_frame_with_the_extrude_keeps_the_identity() {
+    let one_frame = member_limits(|document| {
+        document.occurrences[1].transform = document.occurrences[0].transform;
+        stored_limit(document).target = place("2", 1.0);
+    });
+    assert_eq!(one_frame, [(Some(0.0), true, false); 2]);
+}

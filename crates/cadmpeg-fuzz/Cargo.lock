@@ -250,6 +250,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-idf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
+name = "cadmpeg-codec-idx"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-ifc"
 version = "0.7.18"
 dependencies = [
@@ -324,6 +341,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "twox-hash",
 ]
 
 [[package]]
@@ -640,6 +658,8 @@ dependencies = [
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",
+ "cadmpeg-codec-idf",
+ "cadmpeg-codec-idx",
  "cadmpeg-codec-ifc",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",

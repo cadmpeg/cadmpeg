@@ -28,6 +28,8 @@ default = [
   "edrawings",
   "f3d",
   "fcstd",
+  "idf",
+  "idx",
   "ifc",
   "iges",
   "inventor",
@@ -72,6 +74,8 @@ dxf = ["_reader", "dep:cadmpeg-codec-dxf"]
 edrawings = ["_reader", "dep:cadmpeg-codec-edrawings"]
 f3d = ["_binary", "dep:cadmpeg-codec-f3d"]
 fcstd = ["_binary", "dep:cadmpeg-codec-freecad"]
+idf = ["_reader", "dep:cadmpeg-codec-idf"]
+idx = ["_reader", "dep:cadmpeg-codec-idx"]
 ifc = ["_reader", "dep:cadmpeg-codec-ifc"]
 iges = ["_writer", "dep:cadmpeg-codec-iges"]
 inventor = ["_reader", "dep:cadmpeg-codec-inventor"]
@@ -129,6 +133,8 @@ cadmpeg-codec-dxf = { workspace = true, optional = true }
 cadmpeg-codec-edrawings = { workspace = true, optional = true }
 cadmpeg-codec-f3d = { workspace = true, optional = true }
 cadmpeg-codec-freecad = { workspace = true, optional = true }
+cadmpeg-codec-idf = { workspace = true, optional = true }
+cadmpeg-codec-idx = { workspace = true, optional = true }
 cadmpeg-codec-ifc = { workspace = true, optional = true }
 cadmpeg-codec-iges = { workspace = true, optional = true }
 cadmpeg-codec-inventor = { workspace = true, optional = true }

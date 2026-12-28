@@ -57,10 +57,12 @@ members = [
   "crates/cadmpeg-codec-pln",
   "crates/cadmpeg-codec-slvs",
   "crates/cadmpeg-codec-ifc",
+  "crates/cadmpeg-codec-idf",
   "crates/cadmpeg-codec-cgr",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
   "crates/cadmpeg-codec-jt",
+  "crates/cadmpeg-codec-idx",
 ]
 # cadmpeg-fuzz is intentionally excluded: cargo-fuzz targets link libFuzzer and
 # require a nightly toolchain, so keeping the crate out of the default workspace
@@ -136,7 +138,9 @@ cadmpeg-codec-dxf = { path = "crates/cadmpeg-codec-dxf", version = "=0.7.18" }
 cadmpeg-codec-pln = { path = "crates/cadmpeg-codec-pln", version = "=0.7.18" }
 cadmpeg-codec-slvs = { path = "crates/cadmpeg-codec-slvs", version = "=0.7.18" }
 cadmpeg-codec-ifc = { path = "crates/cadmpeg-codec-ifc", version = "=0.7.18" }
+cadmpeg-codec-idf = { path = "crates/cadmpeg-codec-idf", version = "=0.7.18" }
 cadmpeg-codec-cgr = { path = "crates/cadmpeg-codec-cgr", version = "=0.7.18" }
+cadmpeg-codec-idx = { path = "crates/cadmpeg-codec-idx", version = "=0.7.18" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
@@ -197,6 +201,7 @@ flate2 = "1"
 # of `crates/cadmpeg-core/src/decode/zstd.rs`.
 ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
 crc32fast = "1"
+twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash32"] }
 roxmltree = "0.21"
 self_cell = "1.2.2"
 xmlparser = "0.13.6"

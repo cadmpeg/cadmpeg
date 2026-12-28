@@ -110,3 +110,17 @@ fn a_span_basis_blends_the_rows_of_its_span() {
     let basis = SpanBasis::at(&knots, rows.len(), 2.0).expect("the knots support four rows");
     assert!(basis.blend(|row| rows[..3].get(row).copied()).is_none());
 }
+
+/// Rows at the knot averages of a cubic give the parameter itself.
+#[test]
+fn a_repeated_knot_at_the_end_of_an_unclamped_domain_keeps_the_curve() {
+    let repeated_end = [-1.0, -1.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0];
+    let repeated_start = [-2.0, -1.0, -1.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0];
+    for knots in [repeated_end, repeated_start] {
+        for t in [0.0, 0.5, 1.0] {
+            let average = |row: usize| Some([knots[row + 1..=row + 3].iter().sum::<f64>() / 3.0]);
+            let [value] = SpanBasis::at(&knots, 5, t).unwrap().blend(average).unwrap();
+            assert!((value - t).abs() < 1e-12, "{value} at {t} of {knots:?}");
+        }
+    }
+}

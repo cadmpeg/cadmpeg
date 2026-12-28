@@ -1953,3 +1953,5 @@ fn dim_annot_non_uniform_circle_stays_unclaimed() {
     assert!(ir.geometry.curves.is_empty());
     assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
 }
+
+mod styles_and_strokes;
