@@ -23,7 +23,7 @@ mod pin;
 use closing::TailReference;
 pub(in crate::design::decode) use closing::{associated_count_at, reference, ClosingForm};
 
-const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
+const RESULTS_TYPE_GUID: &str = crate::design::registrations::TRACKED_RESULTS_TABLE.guid;
 const COMPANION_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
 const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const LOCAL_REFERENCE_LEN: usize = 11;
