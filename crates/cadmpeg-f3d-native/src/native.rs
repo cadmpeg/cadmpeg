@@ -333,46 +333,6 @@ fn take_unescaped_json_str(input: &str) -> Option<(&str, &str)> {
 }
 
 #[inline]
-fn push_u64(out: &mut String, mut value: u64) {
-    let mut buf = [0_u8; 20];
-    let mut pos = buf.len();
-    loop {
-        pos -= 1;
-        buf[pos] = b'0' + u8::try_from(value % 10).unwrap_or(0);
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    if let Ok(text) = std::str::from_utf8(&buf[pos..]) {
-        out.push_str(text);
-    }
-}
-
-#[inline]
-fn push_i64(out: &mut String, value: i64) {
-    if value < 0 {
-        out.push('-');
-    }
-    push_u64(out, value.unsigned_abs());
-}
-
-#[inline]
-fn push_hex_bytes(out: &mut String, raw: &[u8]) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut buf = [0_u8; 256];
-    for chunk in raw.chunks(128) {
-        for (i, &byte) in chunk.iter().enumerate() {
-            buf[i * 2] = HEX[usize::from(byte >> 4)];
-            buf[i * 2 + 1] = HEX[usize::from(byte & 0x0f)];
-        }
-        if let Ok(text) = std::str::from_utf8(&buf[..chunk.len() * 2]) {
-            out.push_str(text);
-        }
-    }
-}
-
-#[inline]
 fn take_json_integer<T: std::str::FromStr>(input: &str) -> Option<(T, &str)> {
     let bytes = input.as_bytes();
     let mut i = 0;
@@ -507,17 +467,11 @@ impl Serialize for EmptyList {
     }
 }
 
-fn emit_asm_histories(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    model: &F3dNative,
-    row: &F3dFamilyRow,
-    namespace: &mut cadmpeg_ir::NativeNamespace,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    namespace.set_arena_from(
-        ctx,
-        row.arena,
-        model.asm_histories.iter().map(FlatAsmHistory::from),
-    )
+fn asm_states(model: &F3dNative) -> impl Iterator<Item = &crate::history_records::AsmDeltaState> {
+    model
+        .asm_histories
+        .iter()
+        .flat_map(crate::history_records::AsmHistory::states)
 }
 
 fn emit_asm_delta_states_inner(
@@ -532,40 +486,8 @@ fn emit_asm_delta_states_inner(
     } else {
         FlatAsmDeltaState::header_only
     };
-    let states = model
-        .asm_histories
-        .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
-        .map(map_state)
-        .collect::<Vec<_>>();
+    let states = asm_states(model).map(map_state).collect::<Vec<_>>();
     namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), arena, &states, 1)
-}
-
-fn emit_asm_delta_states(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    model: &F3dNative,
-    row: &F3dFamilyRow,
-    namespace: &mut cadmpeg_ir::NativeNamespace,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    emit_asm_delta_states_inner(ctx, model, row.arena, namespace, true)
-}
-
-fn emit_asm_bulletin_boards(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    model: &F3dNative,
-    row: &F3dFamilyRow,
-    namespace: &mut cadmpeg_ir::NativeNamespace,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    namespace.set_arena_from(
-        ctx,
-        row.arena,
-        model
-            .asm_histories
-            .iter()
-            .flat_map(crate::history_records::AsmHistory::states)
-            .flat_map(|state| &state.bulletin_boards)
-            .map(FlatAsmBulletinBoard::from),
-    )
 }
 
 fn shared_identity(
@@ -581,68 +503,41 @@ fn emit_asm_entity_changes(
     row: &F3dFamilyRow,
     namespace: &mut cadmpeg_ir::NativeNamespace,
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    let mut out = Vec::new();
-    for (ordinal, change) in model
+    let records = model
         .asm_histories
         .iter()
         .flat_map(crate::history_records::AsmHistory::states)
         .flat_map(|state| &state.bulletin_boards)
         .flat_map(|board| &board.changes)
-        .enumerate()
-    {
-        let mut json = String::with_capacity(change.id.len() + change.parent.len() + 96);
-        json.push_str("{\"id\":");
-        cadmpeg_ir::native::push_json_str(&mut json, &change.id);
-        json.push_str(",\"byte_offset\":");
-        push_u64(&mut json, change.byte_offset);
-        json.push_str(",\"kind\":");
-        match change.kind {
-            crate::history_records::AsmEntityChangeKind::Insert { new } => {
-                json.push_str("\"insert\",\"new_ref\":");
-                push_i64(&mut json, new);
+        .map(|change| {
+            let mut w = cadmpeg_ir::native::writer::CanonicalWriter::record(
+                &change.id,
+                change.id.len() + change.parent.len() + 96,
+            );
+            let mut obj = w.root();
+            obj.u64("byte_offset", change.byte_offset);
+            match change.kind {
+                crate::history_records::AsmEntityChangeKind::Insert { new } => {
+                    obj.str("kind", "insert");
+                    obj.i64("new_ref", new);
+                }
+                crate::history_records::AsmEntityChangeKind::Delete { old } => {
+                    obj.str("kind", "delete");
+                    obj.i64("old_ref", old);
+                }
+                crate::history_records::AsmEntityChangeKind::Update { old, new } => {
+                    obj.str("kind", "update");
+                    obj.i64("new_ref", new);
+                    obj.i64("old_ref", old);
+                }
             }
-            crate::history_records::AsmEntityChangeKind::Delete { old } => {
-                json.push_str("\"delete\",\"old_ref\":");
-                push_i64(&mut json, old);
-            }
-            crate::history_records::AsmEntityChangeKind::Update { old, new } => {
-                json.push_str("\"update\",\"new_ref\":");
-                push_i64(&mut json, new);
-                json.push_str(",\"old_ref\":");
-                push_i64(&mut json, old);
-            }
-        }
-        json.push_str(",\"parent\":");
-        cadmpeg_ir::native::push_json_str(&mut json, &change.parent);
-        json.push('}');
-        let record = match shared_identity(&change.id)
-            .and_then(|id| cadmpeg_ir::NativeRecord::from_canonical_identity(ctx, id, json, 1))
-        {
-            Ok(record) => record,
-            Err(source)
-                if matches!(
-                    source,
-                    cadmpeg_ir::NativeConvertError::Resource(
-                        cadmpeg_core::CodecError::ResourceLimit(_)
-                    )
-                ) =>
-            {
-                return Err(source);
-            }
-            Err(source) => {
-                return Err(cadmpeg_ir::NativeConvertError::Arena {
-                    arena: row.arena.to_owned(),
-                    source: Box::new(cadmpeg_ir::NativeConvertError::WriteRecord {
-                        ordinal,
-                        source: Box::new(source),
-                    }),
-                });
-            }
-        };
-        out.push(record);
-    }
-    namespace.set_arena_records(row.arena, out)?;
-    Ok(())
+            obj.str("parent", &change.parent);
+            let (json, depth) = w
+                .finish()
+                .ok_or(cadmpeg_ir::NativeConvertError::NonObject)?;
+            Ok((shared_identity(&change.id)?, json, depth))
+        });
+    namespace.set_canonical_arena(ctx, row.arena, records)
 }
 
 fn emit_asm_history_records(
@@ -651,96 +546,57 @@ fn emit_asm_history_records(
     row: &F3dFamilyRow,
     namespace: &mut cadmpeg_ir::NativeNamespace,
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    let mut out = Vec::new();
-    for (ordinal, record) in model
+    let records = model
         .asm_histories
         .iter()
         .flat_map(crate::history_records::AsmHistory::states)
         .flat_map(|state| &state.records)
-        .enumerate()
-    {
-        let (index, name, framing_error, entity_references) = match &record.framing {
-            crate::history_records::AsmHistoryRecordFraming::Framed {
-                index,
-                name,
-                entity_references,
-            } => (*index, name.as_str(), None, entity_references.as_slice()),
-            crate::history_records::AsmHistoryRecordFraming::Opaque { error } => {
-                (0, "opaque_history_payload", Some(error.as_str()), &[][..])
-            }
-        };
-        let raw = record.raw_bytes.as_slice();
-        let mut json = String::with_capacity(
-            record.id.len()
-                + record.parent.len()
-                + name.len()
-                + raw.len() * 2
-                + entity_references.len() * 6
-                + 128,
-        );
-        json.push_str("{\"id\":");
-        cadmpeg_ir::native::push_json_str(&mut json, &record.id);
-        json.push_str(",\"byte_offset\":");
-        push_u64(&mut json, record.byte_offset);
-        let depth = if entity_references.is_empty() {
-            1
-        } else {
-            json.push_str(",\"entity_references\":[");
-            for (i, &r) in entity_references.iter().enumerate() {
-                if i > 0 {
-                    json.push(',');
+        .map(|record| {
+            let (index, name, framing_error, entity_references) = match &record.framing {
+                crate::history_records::AsmHistoryRecordFraming::Framed {
+                    index,
+                    name,
+                    entity_references,
+                } => (*index, name.as_str(), None, entity_references.as_slice()),
+                crate::history_records::AsmHistoryRecordFraming::Opaque { error } => {
+                    (0, "opaque_history_payload", Some(error.as_str()), &[][..])
                 }
-                push_i64(&mut json, r);
-            }
-            json.push(']');
-            2
-        };
-        if let Some(error) = framing_error {
-            json.push_str(",\"framing_error\":");
-            cadmpeg_ir::native::push_json_str(&mut json, error);
-        }
-        json.push_str(",\"index\":");
-        push_u64(&mut json, index);
-        json.push_str(",\"name\":");
-        cadmpeg_ir::native::push_json_str(&mut json, name);
-        json.push_str(",\"parent\":");
-        cadmpeg_ir::native::push_json_str(&mut json, &record.parent);
-        json.push_str(",\"raw_bytes\":\"");
-        push_hex_bytes(&mut json, raw);
-        json.push('"');
-        if let Some(revision_id) = record.revision_id {
-            json.push_str(",\"revision_id\":");
-            push_i64(&mut json, revision_id);
-        }
-        json.push('}');
-        let native_record = match shared_identity(&record.id)
-            .and_then(|id| cadmpeg_ir::NativeRecord::from_canonical_identity(ctx, id, json, depth))
-        {
-            Ok(native_record) => native_record,
-            Err(source)
-                if matches!(
-                    source,
-                    cadmpeg_ir::NativeConvertError::Resource(
-                        cadmpeg_core::CodecError::ResourceLimit(_)
-                    )
-                ) =>
-            {
-                return Err(source);
-            }
-            Err(source) => {
-                return Err(cadmpeg_ir::NativeConvertError::Arena {
-                    arena: row.arena.to_owned(),
-                    source: Box::new(cadmpeg_ir::NativeConvertError::WriteRecord {
-                        ordinal,
-                        source: Box::new(source),
-                    }),
+            };
+            let raw = record.raw_bytes.as_slice();
+            let mut w = cadmpeg_ir::native::writer::CanonicalWriter::record(
+                &record.id,
+                record.id.len()
+                    + record.parent.len()
+                    + name.len()
+                    + raw.len() * 2
+                    + entity_references.len() * 6
+                    + 128,
+            );
+            let mut obj = w.root();
+            obj.u64("byte_offset", record.byte_offset);
+            if !entity_references.is_empty() {
+                obj.array("entity_references", |arr| {
+                    for &r in entity_references {
+                        arr.i64(r);
+                    }
                 });
             }
-        };
-        out.push(native_record);
-    }
-    namespace.set_arena_records(row.arena, out)?;
-    Ok(())
+            if let Some(error) = framing_error {
+                obj.str("framing_error", error);
+            }
+            obj.u64("index", index);
+            obj.str("name", name);
+            obj.str("parent", &record.parent);
+            obj.hex("raw_bytes", raw);
+            if let Some(revision_id) = record.revision_id {
+                obj.i64("revision_id", revision_id);
+            }
+            let (json, depth) = w
+                .finish()
+                .ok_or(cadmpeg_ir::NativeConvertError::NonObject)?;
+            Ok((shared_identity(&record.id)?, json, depth))
+        });
+    namespace.set_canonical_arena(ctx, row.arena, records)
 }
 
 fn store_rows<T: Serialize + Sync>(
@@ -1866,7 +1722,13 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "asm_histories",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: emit_asm_histories,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena_from(
+                ctx,
+                row.arena,
+                model.asm_histories.iter().map(FlatAsmHistory::from),
+            )
+        },
         len: |model| model.asm_histories.len(),
         counts_toward_emptiness: true,
     },
@@ -1874,7 +1736,9 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "asm_delta_states",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: emit_asm_delta_states,
+        emit: |ctx, model, row, namespace| {
+            emit_asm_delta_states_inner(ctx, model, row.arena, namespace, true)
+        },
         len: |model| {
             model
                 .asm_histories
@@ -1888,12 +1752,17 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         arena: "asm_bulletin_boards",
         exactness: (),
         phase: Phase::ArenaOnly,
-        emit: emit_asm_bulletin_boards,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena_from(
+                ctx,
+                row.arena,
+                asm_states(model)
+                    .flat_map(|state| &state.bulletin_boards)
+                    .map(FlatAsmBulletinBoard::from),
+            )
+        },
         len: |model| {
-            model
-                .asm_histories
-                .iter()
-                .flat_map(crate::history_records::AsmHistory::states)
+            asm_states(model)
                 .map(|state| state.bulletin_boards.len())
                 .sum()
         },

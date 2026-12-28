@@ -561,3 +561,139 @@ fn validation_property_claims_shape_aspect_chain() {
     }
     assert_valid(result.ir());
 }
+
+#[test]
+fn composite_shape_aspect_resolves_validation_target_bodies() {
+    let part = part(&[
+        CUBE,
+        PartBody::Solid {
+            min: [20.0, 0.0, 0.0],
+            max: [30.0, 10.0, 10.0],
+        },
+    ]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 2000.0)]);
+    let source = format!(
+        "{}#900=COMPOSITE_SHAPE_ASPECT('','two boxes',#{},.F.);\n\
+         #901=SHAPE_ASPECT('','first',#{},.F.);\n\
+         #902=SHAPE_ASPECT('','second',#{},.F.);\n\
+         #903=SHAPE_ASPECT_RELATIONSHIP('','',#900,#901);\n\
+         #904=SHAPE_ASPECT_RELATIONSHIP('','',#900,#902);\n\
+         #905=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#901,#{},(#{}));\n\
+         #906=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#902,#{},(#{}));\n\
+         {validation}",
+        part.records,
+        part.shape,
+        part.shape,
+        part.shape,
+        part.representation,
+        part.items[0],
+        part.representation,
+        part.items[1],
+    );
+    let result = decode_inline(&source);
+    let [measure] = of_property(result.ir(), 1000).try_into().unwrap();
+    let expected = result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(measure.target, DeclaredTarget::Bodies { bodies: expected });
+}
+
+#[test]
+fn validation_measure_states_precision_from_source_literal() {
+    let source = tessellation_fixture().replace(
+        "#43=MEASURE_REPRESENTATION_ITEM('surface area measure',AREA_MEASURE(50.),#44);",
+        "#43=(DESCRIPTIVE_REPRESENTATION_ITEM('AREA_MEASURE(1.0)') MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(/* AREA_MEASURE(1.0) */ AREA_MEASURE (50.25),#44) REPRESENTATION_ITEM('surface area measure'));",
+    );
+    let result = decode_source(&source);
+    let [measure] = of_property(result.ir(), 41).try_into().unwrap();
+    let precision = measure.precision.expect("stated literal precision").get();
+    assert!(
+        (precision - 0.005).abs() < 1e-12,
+        "got precision {precision}"
+    );
+    let [centroid] = of_property(result.ir(), 46).try_into().unwrap();
+    assert_eq!(
+        centroid.precision, None,
+        "mixed-precision centroid must not loosen higher-precision axes"
+    );
+}
+
+#[test]
+fn uniform_centroid_states_precision_and_ignores_comment_parens() {
+    let source = tessellation_fixture().replace(
+        "#48=CARTESIAN_POINT('centre point',(3.333333333333333,3.333333333333333,0.));",
+        "#48=CARTESIAN_POINT('centre point',(3.333,3.333,0.000)) /* (0.) */;",
+    );
+    let result = decode_source(&source);
+    let [centroid] = of_property(result.ir(), 46).try_into().unwrap();
+    let precision = centroid
+        .precision
+        .expect("uniform centroid precision")
+        .get();
+    assert!(
+        (precision - 0.0005).abs() < 1e-12,
+        "got precision {precision}"
+    );
+}
+
+#[test]
+fn shape_aspect_with_sdr_and_item_usage_combines_both_bodies() {
+    let part = part(&[
+        CUBE,
+        PartBody::Solid {
+            min: [20.0, 0.0, 0.0],
+            max: [30.0, 10.0, 10.0],
+        },
+    ]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 2000.0)]);
+    let source = format!(
+        "{}#900=SHAPE_ASPECT('','combined',#{},.F.);\n\
+         #901=SHAPE_REPRESENTATION('first',(#{}),#{});\n\
+         #902=PROPERTY_DEFINITION('','',#900);\n\
+         #903=SHAPE_DEFINITION_REPRESENTATION(#902,#901);\n\
+         #904=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#900,#{},(#{}));\n\
+         {validation}",
+        part.records, part.shape, part.items[0], part.context, part.representation, part.items[1],
+    );
+    let result = decode_inline(&source);
+    let [measure] = of_property(result.ir(), 1000).try_into().unwrap();
+    let expected = result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(measure.target, DeclaredTarget::Bodies { bodies: expected });
+}
+
+#[test]
+fn reversed_composite_aspect_keeps_direction_assumed_loss() {
+    let part = part(&[CUBE]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 1000.0)]);
+    let source = format!(
+        "{}#900=COMPOSITE_SHAPE_ASPECT('','outer',#{},.F.);\n\
+         #901=SHAPE_ASPECT('','inner',#{},.F.);\n\
+         #902=SHAPE_ASPECT_RELATIONSHIP('','',#901,#900);\n\
+         #903=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#901,#{},(#{}));\n\
+         {validation}",
+        part.records, part.shape, part.shape, part.representation, part.items[0],
+    );
+    let result = decode_inline(&source);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::StepLossCode::PmiAspectDirectionAssumed.kind()
+        }),
+        "losses={:#?}",
+        result.report().losses
+    );
+}

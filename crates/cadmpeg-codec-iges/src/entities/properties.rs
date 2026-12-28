@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PropertyValue<'a> {
+    LevelFunction(&'a [u8]),
     Name(&'a [u8]),
     Size(FiniteVector<2>),
     Units(i64, &'a [u8]),
@@ -17,6 +18,7 @@ pub(crate) enum PropertyValue<'a> {
 pub(crate) fn property_value(form: i64, record: &ParameterRecord) -> Option<PropertyValue<'_>> {
     let text = |index| record.string(index).filter(|text| !text.is_empty());
     match (form, record.integer(1)?) {
+        (3, 2) => text(3).map(PropertyValue::LevelFunction),
         (15, 1) => text(2).map(PropertyValue::Name),
         (16, 2) => {
             FiniteVector::new([record.number(2)?, record.number(3)?]).map(PropertyValue::Size)

@@ -46,6 +46,7 @@ fn finalized_decode_holds_one_zero_in_point_coordinates() {
             decoded(ir),
             crate::format_id!("test"),
             &Strictness::default(),
+            crate::codec::ContentDigest::Record,
         )
         .unwrap();
         ctx.finish_session().unwrap();

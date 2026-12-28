@@ -27,12 +27,7 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
             plane.row.id, plane.row.offset, plane.row.next_surface,
         ))
         };
-        if !plane.admitted(
-            &scan.planes.datum_boundary_planes,
-            &scan.surfaces.rows,
-            &scan.surfaces.nonvisible_rows,
-            &scan.planes.datum_cylinders,
-        ) {
+        if !plane.admitted {
             losses.push(refusal());
             continue;
         }

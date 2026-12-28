@@ -19,7 +19,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::NonzeroVector;
 
 use super::general_tolerance::{supports_general_tolerance_rule, GeneralScope};
-use super::{ValueFormat, Writer, SHAPE_ASPECT};
+use super::{ValueFormat, Writer, DATUM_FEATURE, SHAPE_ASPECT};
 use crate::geometry;
 use crate::pmi_words;
 use crate::reader::pmi::dimensions::number_format;
@@ -75,7 +75,7 @@ impl<'a> Writer<'_, 'a> {
                         .reduced(annotation, "a part of the path that a length follows");
                 }
                 self.charge_named(annotation, &path);
-                self.semantic_aspect(&path)
+                self.aspect(&path, &[DATUM_FEATURE, SHAPE_ASPECT])
             });
             Ok((shape, path, ends))
         });
@@ -228,8 +228,8 @@ impl<'a> Writer<'_, 'a> {
             for side in [&first, &second] {
                 self.charge_side(annotation, side);
             }
-            let first = self.semantic_aspect(&first);
-            let mut other = self.semantic_aspect(&second);
+            let first = self.aspect(&first, &[DATUM_FEATURE, SHAPE_ASPECT]);
+            let mut other = self.aspect(&second, &[DATUM_FEATURE, SHAPE_ASPECT]);
             if other == first {
                 other = self.new_aspect(SHAPE_ASPECT, &second);
             }

@@ -24,6 +24,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
+use super::owner_pcurves::endpoint_matches;
 use super::ConsolidatedCarrierChart;
 use crate::admission::FamilyEntityAdmission;
 use crate::analytic::ChartMap;
@@ -57,8 +58,19 @@ struct FacePcurve {
     geometry: PcurveGeometry,
     range: ParameterInterval,
     source_pos: usize,
+    source_family: &'static str,
     isoparametric: Option<bool>,
     terminal_inferred: bool,
+}
+
+fn source_family(record: &ConsolidatedRecord) -> &'static str {
+    match (record.family(), record.class()) {
+        (ConsolidatedFamily::A, 0x20) => "consolidated_a20",
+        (ConsolidatedFamily::B, 0x20) => "consolidated_b20",
+        (ConsolidatedFamily::A, 0x21) => "consolidated_a21",
+        (ConsolidatedFamily::B, 0x21) => "consolidated_b21",
+        _ => "consolidated_b18",
+    }
 }
 
 struct Plan {
@@ -66,7 +78,7 @@ struct Plan {
     curve: usize,
     procedure: usize,
     face_pcurves: Vec<FacePcurve>,
-    curve_cache: NurbsCurve,
+    curve_cache: SolvedCurveGeometry,
     curve_range: ParameterInterval,
     plane_pcurve: Option<(usize, PcurveGeometry, ParameterInterval, usize)>,
     plane_fit_tolerance: Option<FitTolerance>,
@@ -115,26 +127,6 @@ fn collect_uncompressed_candidates<'a>(
         .collect();
     candidates.extend(map_direct);
     candidates
-}
-
-fn rounds_to_stored(exact: cadmpeg_ir::math::Point3, stored: cadmpeg_ir::math::Point3) -> bool {
-    [
-        (exact.x, stored.x),
-        (exact.y, stored.y),
-        (exact.z, stored.z),
-    ]
-    .into_iter()
-    .all(|(value, expected)| {
-        cadmpeg_core::convert::f32_from_f64(value).map(f64::from) == Some(expected)
-    })
-}
-
-fn endpoint_matches(
-    exact: cadmpeg_ir::math::Point3,
-    stored: cadmpeg_ir::math::Point3,
-    tolerance: f64,
-) -> bool {
-    exact.distance(stored) <= tolerance || rounds_to_stored(exact, stored)
 }
 
 fn lifted_endpoint_allowance(
@@ -565,8 +557,6 @@ fn reparameterize_revolution_pcurve(
     Ok(Some(PcurveGeometry::Nurbs { nurbs }))
 }
 
-type LiftedEdgeCandidate<'a> = (&'a ConsolidatedRecord, Option<[f64; 2]>, Option<u64>);
-
 fn unique_matching_coedge(matching: &[usize]) -> Option<usize> {
     match matching {
         &[single] => Some(single),
@@ -578,7 +568,7 @@ fn unique_matching_coedge(matching: &[usize]) -> Option<usize> {
 fn build_general_lifted_plan(
     env: &LiftedPlanContext<'_, '_>,
     target: LiftedEdgeTarget,
-    candidates: &[LiftedEdgeCandidate<'_>],
+    candidates: &[LiftedCandidate<'_>],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<Plan>, CodecError> {
     let LiftedPlanContext {
@@ -683,6 +673,100 @@ fn build_general_lifted_plan(
             else {
                 continue;
             };
+            if let Some(conic) = super::standard_carriers::exact_analytic_conic_isoline(
+                &pcurve_raw,
+                &eval_surface,
+                &chart,
+                range,
+            ) {
+                let Some((forward_geom, forward_range, forward_pcurve)) =
+                    conic.into_curve_and_pcurve(false)
+                else {
+                    continue;
+                };
+                let mut lifted_endpoints = Vec::with_capacity(2);
+                for parameter in forward_range {
+                    let point = cadmpeg_ir::eval::finite_or_refusal(
+                        cadmpeg_ir::eval::decode::outer_refusal(
+                            cadmpeg_ir::eval::decode::curve_point(
+                                *ctx,
+                                &CurveGeometry::Solved(forward_geom.clone()),
+                                parameter,
+                            ),
+                        )?,
+                    )?;
+                    if let Some(point) = point {
+                        lifted_endpoints.push(point.get());
+                    }
+                }
+                let [first, last] = lifted_endpoints[..] else {
+                    continue;
+                };
+                let ends = [start_pos, end_pos];
+                let Some(sense) = sense_at_vertices([first, last], ends, |image, end| {
+                    endpoint_matches(image, ends[end], base_tols[end])
+                }) else {
+                    continue;
+                };
+                let (geom_out, raw_range, pcurve_out) = if sense == Sense::Reversed {
+                    let Some(conic_rev) = super::standard_carriers::exact_analytic_conic_isoline(
+                        &pcurve_raw,
+                        &eval_surface,
+                        &chart,
+                        range,
+                    ) else {
+                        continue;
+                    };
+                    let Some(reversed) = conic_rev.into_curve_and_pcurve(true) else {
+                        continue;
+                    };
+                    reversed
+                } else {
+                    (forward_geom, forward_range, forward_pcurve)
+                };
+                let Ok(curve_range) = ParameterInterval::new(raw_range) else {
+                    continue;
+                };
+                let attachable_pcurve = coedge_index
+                    .filter(|&ci| attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty())
+                    .map(|ci| FacePcurve {
+                        coedge: ci,
+                        isoparametric: pcurve_isoparametric(&pcurve_out),
+                        geometry: pcurve_out,
+                        range: curve_range,
+                        source_pos: rep.byte_offset(),
+                        source_family: source_family(rep),
+                        terminal_inferred,
+                    });
+                match &mut chosen {
+                    None => {
+                        chosen = Some(Plan {
+                            edge: edge_index,
+                            curve: curve_index,
+                            procedure: procedure_index,
+                            face_pcurves: attachable_pcurve.into_iter().collect(),
+                            curve_cache: geom_out,
+                            curve_range,
+                            plane_pcurve: None,
+                            plane_fit_tolerance: None,
+                            plane_projection_gap: None,
+                        });
+                        break;
+                    }
+                    Some(plan) => {
+                        if let Some(entry) = attachable_pcurve {
+                            if !plan
+                                .face_pcurves
+                                .iter()
+                                .any(|pcurve| pcurve.coedge == entry.coedge)
+                            {
+                                plan.face_pcurves.push(entry);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
             let Some((mut lifted, _)) = super::standard_carriers::lift_pcurve_to_3d(
                 ctx,
                 &pcurve_raw,
@@ -757,8 +841,7 @@ fn build_general_lifted_plan(
                         cadmpeg_ir::eval::decode::nurbs_curve_point_at(*ctx, &lifted, parameter),
                     )?)?;
                 let Some(point) = point else { break };
-                let miss = point.get().distance(stored);
-                if miss > allowance && !rounds_to_stored(point.get(), stored) {
+                if !endpoint_matches(point.get(), stored, allowance) {
                     break;
                 }
                 matched_ends += 1;
@@ -788,6 +871,7 @@ fn build_general_lifted_plan(
                     geometry: pcurve_out,
                     range: curve_range,
                     source_pos: rep.byte_offset(),
+                    source_family: source_family(rep),
                     terminal_inferred,
                 });
             match &mut chosen {
@@ -797,7 +881,7 @@ fn build_general_lifted_plan(
                         curve: curve_index,
                         procedure: procedure_index,
                         face_pcurves: attachable_pcurve.into_iter().collect(),
-                        curve_cache: lifted,
+                        curve_cache: SolvedCurveGeometry::Nurbs(lifted),
                         curve_range,
                         plane_pcurve: None,
                         plane_fit_tolerance: None,
@@ -1123,6 +1207,25 @@ pub(in crate::families) fn attach_with_journal(
             .push(index);
     }
     let mut plans = Vec::new();
+    let plan_ctx = LiftedPlanContext {
+        ctx: admission.context(),
+        ir,
+        data,
+        sources,
+        journal,
+        a5_by_pos: &a5_by_pos,
+        a5_multi_extent_cache: &a5_multi_extent_cache,
+        jets,
+        cylinders,
+        cones,
+        spheres,
+        tori,
+        b2_revolutions: &revolution_map.by_pos,
+        face_revolution_charts: &revolution_map.by_face_surface,
+        topology: &topology,
+        edge_coedges: &edge_coedges,
+        vertex_indices: &vertex_indices,
+    };
     for (edge_index, edge) in ir.geometry.edges.iter().enumerate() {
         let Some(curve_index) = edge.curve().and_then(|id| curve_indices.get(id)).copied() else {
             continue;
@@ -1165,6 +1268,13 @@ pub(in crate::families) fn attach_with_journal(
         let Some(end_tag) = source_tag(end.source_object.as_ref(), "vertex") else {
             continue;
         };
+        let target = LiftedEdgeTarget {
+            edge_index,
+            curve_index,
+            procedure_index,
+            start_pos: start.position().get(),
+            end_pos: end.position().get(),
+        };
         let Some(Some((node_index, node))) = nodes.get(&tag) else {
             if let Some(Some((node_index, compact))) = four_ref_nodes.get(&tag) {
                 let (Some(a), Some(b)) = (
@@ -1203,36 +1313,9 @@ pub(in crate::families) fn attach_with_journal(
                     *node_index,
                     next_map,
                 );
-                if let Some(plan) = build_general_lifted_plan(
-                    &LiftedPlanContext {
-                        ctx: admission.context(),
-                        ir,
-                        data,
-                        sources,
-                        journal,
-                        a5_by_pos: &a5_by_pos,
-                        a5_multi_extent_cache: &a5_multi_extent_cache,
-                        jets,
-                        cylinders,
-                        cones,
-                        spheres,
-                        tori,
-                        b2_revolutions: &revolution_map.by_pos,
-                        face_revolution_charts: &revolution_map.by_face_surface,
-                        topology: &topology,
-                        edge_coedges: &edge_coedges,
-                        vertex_indices: &vertex_indices,
-                    },
-                    LiftedEdgeTarget {
-                        edge_index,
-                        curve_index,
-                        procedure_index,
-                        start_pos: start.position().get(),
-                        end_pos: end.position().get(),
-                    },
-                    &candidates,
-                    refusal,
-                )? {
+                if let Some(plan) =
+                    build_general_lifted_plan(&plan_ctx, target, &candidates, refusal)?
+                {
                     plans.push(plan);
                 }
             }
@@ -1287,36 +1370,9 @@ pub(in crate::families) fn attach_with_journal(
                 Some((map_record, map_index)),
             );
             if !candidates.is_empty() {
-                if let Some(plan) = build_general_lifted_plan(
-                    &LiftedPlanContext {
-                        ctx: admission.context(),
-                        ir,
-                        data,
-                        sources,
-                        journal,
-                        a5_by_pos: &a5_by_pos,
-                        a5_multi_extent_cache: &a5_multi_extent_cache,
-                        jets,
-                        cylinders,
-                        cones,
-                        spheres,
-                        tori,
-                        b2_revolutions: &revolution_map.by_pos,
-                        face_revolution_charts: &revolution_map.by_face_surface,
-                        topology: &topology,
-                        edge_coedges: &edge_coedges,
-                        vertex_indices: &vertex_indices,
-                    },
-                    LiftedEdgeTarget {
-                        edge_index,
-                        curve_index,
-                        procedure_index,
-                        start_pos: start.position().get(),
-                        end_pos: end.position().get(),
-                    },
-                    &candidates,
-                    refusal,
-                )? {
+                if let Some(plan) =
+                    build_general_lifted_plan(&plan_ctx, target, &candidates, refusal)?
+                {
                     plans.push(plan);
                 }
             }
@@ -1456,6 +1512,7 @@ pub(in crate::families) fn attach_with_journal(
                             geometry: line_geometry,
                             range: interval,
                             source_pos: line.byte_offset(),
+                            source_family: "consolidated_b18",
                             terminal_inferred: false,
                         });
                     }
@@ -1675,7 +1732,6 @@ pub(in crate::families) fn attach_with_journal(
                     )?;
                     let Some(point) = point else { break };
                     let point = point.get();
-                    let miss = point.distance(stored);
                     let Some(&vertex_index) = vertex_indices.get(vertex_id) else {
                         break;
                     };
@@ -1684,7 +1740,7 @@ pub(in crate::families) fn attach_with_journal(
                         .map_or(ir.tolerances.linear.get(), |t| {
                             t.get().max(ir.tolerances.linear.get())
                         });
-                    if miss > existing && !rounds_to_stored(point, stored) {
+                    if !endpoint_matches(point, stored, existing) {
                         break;
                     }
                     matched_ends += 1;
@@ -1703,12 +1759,13 @@ pub(in crate::families) fn attach_with_journal(
                             geometry: line_geometry,
                             range: interval,
                             source_pos: line.byte_offset(),
+                            source_family: "consolidated_b18",
                             terminal_inferred: false,
                         }]
                     } else {
                         Vec::new()
                     },
-                    curve_cache,
+                    curve_cache: SolvedCurveGeometry::Nurbs(curve_cache),
                     curve_range,
                     plane_pcurve,
                     plane_fit_tolerance,
@@ -1726,36 +1783,7 @@ pub(in crate::families) fn attach_with_journal(
                     Some((rep?, range, face_tag))
                 })
                 .collect();
-            plan = build_general_lifted_plan(
-                &LiftedPlanContext {
-                    ctx: admission.context(),
-                    ir,
-                    data,
-                    sources,
-                    journal,
-                    a5_by_pos: &a5_by_pos,
-                    a5_multi_extent_cache: &a5_multi_extent_cache,
-                    jets,
-                    cylinders,
-                    cones,
-                    spheres,
-                    tori,
-                    b2_revolutions: &revolution_map.by_pos,
-                    face_revolution_charts: &revolution_map.by_face_surface,
-                    topology: &topology,
-                    edge_coedges: &edge_coedges,
-                    vertex_indices: &vertex_indices,
-                },
-                LiftedEdgeTarget {
-                    edge_index,
-                    curve_index,
-                    procedure_index,
-                    start_pos: start.position().get(),
-                    end_pos: end.position().get(),
-                },
-                &candidates,
-                refusal,
-            )?;
+            plan = build_general_lifted_plan(&plan_ctx, target, &candidates, refusal)?;
         }
         if let Some(plan) = plan {
             plans.push(plan);
@@ -1771,7 +1799,7 @@ pub(in crate::families) fn attach_with_journal(
         let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry else {
             continue;
         };
-        *cache = Some(SolvedCurveGeometry::Nurbs(plan.curve_cache));
+        *cache = Some(plan.curve_cache);
         annotations.derived(&curve.id, "geometry")?;
         ir.geometry.edges[plan.edge].set_param_range(Some(plan.curve_range));
         annotations.derived(&ir.geometry.edges[plan.edge].id, "carrier")?;
@@ -1809,7 +1837,7 @@ pub(in crate::families) fn attach_with_journal(
                     pcurve.range,
                     pcurve.source_pos,
                 ),
-                "consolidated_b18",
+                pcurve.source_family,
                 "weighted_surface_curve",
                 pcurve.isoparametric,
                 None,
@@ -1942,6 +1970,12 @@ mod tests {
         assert!(endpoint_matches(rounded, stored, 1.0e-6));
         assert!(!endpoint_matches(outside, stored, 1.0e-6));
         assert!(endpoint_matches(outside, stored, 0.1));
+        let half_cell_plus_eps = 1_000_000.0_f32.next_up();
+        let edge_of_cell = f64::from(1_000_000.0_f32).midpoint(f64::from(half_cell_plus_eps));
+        assert!(
+            endpoint_matches(Point3::new(edge_of_cell + 5.0e-7, 0.0, 0.0), stored, 1.0e-6),
+            "point within tolerance of the binary32 cell edge must match"
+        );
     }
 
     #[test]
@@ -1953,8 +1987,7 @@ mod tests {
         };
         use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
         use cadmpeg_ir::geometry::{
-            Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
-            Surface, SurfaceGeometry,
+            Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
         };
         use cadmpeg_ir::ids::{
             CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId, ShellId,
@@ -2234,7 +2267,7 @@ mod tests {
         let expected = Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 2.5);
         let lifted_pt = eval::decode::curve_point(
             EvaluationAdmission::Standard,
-            &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(plan.curve_cache)),
+            &CurveGeometry::Solved(plan.curve_cache),
             0.25,
         )
         .expect("lifted pt")
@@ -2242,6 +2275,7 @@ mod tests {
         assert!(lifted_pt.distance(expected) < 1.0e-4);
 
         assert_eq!(plan.face_pcurves.len(), 1);
+        assert_eq!(plan.face_pcurves[0].source_family, "consolidated_b21");
         let attached_pcurve = &plan.face_pcurves[0].geometry;
         let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, attached_pcurve, 0.25)
             .expect("uv")

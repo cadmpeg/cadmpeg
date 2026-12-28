@@ -145,10 +145,6 @@ fn record(
     if let Some(names) = names {
         result.insert("edge_names".into(), json!(names));
     }
-    let refs: Option<Vec<_>> = selected.iter().map(|e| e.edge_ref.as_ref()).collect();
-    if let Some(refs) = refs {
-        result.insert("edge_refs".into(), json!(refs));
-    }
     Ok(result)
 }
 
@@ -660,5 +656,87 @@ mod tests {
         value.native_options.clear();
         value.removed.picks = Picks::Unread;
         assert!(write(&value).is_err());
+    }
+
+    #[test]
+    fn draft_on_origin_plane_round_trips() {
+        let doc = json!({
+            "format": "solidcraft/87",
+            "name": "DraftTest",
+            "units": "mm",
+            "params": [],
+            "features": [
+                cadmpeg_test_support::solidcraft::rectangle(
+                    1,
+                    "Sketch",
+                    &json!({"type": "origin", "name": "XY"}),
+                    [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+                ),
+                {
+                    "id": 2,
+                    "name": "Extrude1",
+                    "type": "extrude",
+                    "sketch": 1,
+                    "profiles": {"type": "all"},
+                    "extent": {"distance": "5 mm", "direction": "positive"},
+                    "operation": "new_body"
+                },
+                {
+                    "id": 3,
+                    "name": "Draft1",
+                    "type": "draft",
+                    "faces": [[5.0, 5.0, 5.0]],
+                    "face_names": ["F2:top"],
+                    "neutral": "XY",
+                    "pull": [0.0, 0.0, 1.0],
+                    "angle": "3 deg"
+                }
+            ]
+        });
+        let ir = crate::test_support::design_ir(&doc);
+        let mut lowered = super::super::lower::lower(&ir).unwrap();
+        let sketch = &ir.design.sketches[0];
+        let (_, entities) = super::super::sketch::record(
+            &super::super::sketch::SketchSource::new(&ir),
+            &sketch.id,
+            lowered.features[0].id,
+            "Sketch",
+            false,
+            false,
+            &lowered.lineage,
+        )
+        .unwrap();
+        lowered.lineage.sketches.insert(sketch.id.clone(), entities);
+        lowered.lineage.producers.insert(
+            ir.design.features[1].id.clone(),
+            super::super::lower::ProducerMeta::Extrude {
+                target_id: 2,
+                sketch: sketch.id.clone(),
+                body: "Body1".to_owned(),
+                plane_origin: [0.0; 3],
+                plane_normal: [0.0, 0.0, 1.0],
+                reversed: false,
+                symmetric: false,
+                start_offset: false,
+                two_sided: false,
+            },
+        );
+        let cadmpeg_ir::design::feature::FeatureOperation::Draft(value) =
+            &ir.design.features[2].definition.operation
+        else {
+            panic!("draft");
+        };
+        let written = draft(&ir, &lowered.lineage, value, 3, "Draft1", false).unwrap();
+        let mut round_trip_doc = doc;
+        round_trip_doc["features"][2] = written;
+        let round_trip = crate::test_support::design_ir(&round_trip_doc);
+        assert!(
+            matches!(
+                round_trip.design.features[2].definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Draft(_)
+            ),
+            "round-tripped draft decoded as {:?}",
+            round_trip.design.features[2].definition.operation
+        );
     }
 }
