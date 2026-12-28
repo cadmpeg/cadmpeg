@@ -305,16 +305,24 @@ pub fn refine_intersection_charts(
     #[derive(Clone, Copy)]
     enum Side<'a> {
         Surface(&'a SurfaceGeometry),
+        Offset {
+            base: &'a SurfaceGeometry,
+            distance: f64,
+        },
         Ball(&'a cadmpeg_ir::ids::ProceduralSurfaceId),
     }
 
-    let rolling_index = RollingIndex::new(brep);
+    let swept = swept_support_patches(brep);
+    let rolling_index = RollingIndex::new(brep).with_swept_patches(&swept);
     let side_of = |surface: &cadmpeg_ir::ids::SurfaceId| -> Option<Side<'_>> {
         let geometry = *rolling_index.surfaces.get(surface)?;
         let SurfaceGeometry::Procedural { construction, .. } = geometry else {
             return Some(Side::Surface(geometry));
         };
-        let (&id, blend) = rolling_index.blends.get_key_value(construction)?;
+        let Some((&id, blend)) = rolling_index.blends.get_key_value(construction) else {
+            let (base, distance) = rolling_index.offset_lineage(surface)?;
+            return Some(Side::Offset { base, distance });
+        };
         let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
             return None;
         };
@@ -365,17 +373,21 @@ pub fn refine_intersection_charts(
                 .supports()
                 .iter()
                 .position(|support| {
-                    support
-                        .as_ref()
-                        .and_then(|support| rolling_index.surfaces.get(&support.surface))
-                        .is_some_and(|&surface| match other {
-                            Side::Surface(other) => surface == other,
-                            Side::Ball(other) => matches!(
-                                surface,
-                                SurfaceGeometry::Procedural { construction, .. }
-                                    if construction == other
-                            ),
-                        })
+                    let Some(support) = support.as_ref().map(|support| &support.surface) else {
+                        return false;
+                    };
+                    let geometry = rolling_index.surfaces.get(support).copied();
+                    match other {
+                        Side::Surface(other) => geometry == Some(other),
+                        Side::Offset { base, distance } => {
+                            rolling_index.offset_lineage(support) == Some((base, distance))
+                        }
+                        Side::Ball(other) => matches!(
+                            geometry,
+                            Some(SurfaceGeometry::Procedural { construction, .. })
+                                if construction == other
+                        ),
+                    }
                 })
         };
     let mut charts = Vec::new();
@@ -425,6 +437,11 @@ pub fn refine_intersection_charts(
                 Side::Surface(surface) => {
                     key.add([0].into_iter())?;
                     key.surface_geometry(surface)?;
+                }
+                Side::Offset { base, distance } => {
+                    key.add([2].into_iter())?;
+                    key.surface_geometry(base)?;
+                    key.numbers(&[distance])?;
                 }
                 Side::Ball(id) => {
                     key.add([1].into_iter())?;
@@ -487,6 +504,7 @@ pub fn refine_intersection_charts(
                     let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
                         Some(match chart.2[slot] {
                             Side::Surface(surface) => Support::Analytic(surface),
+                            Side::Offset { base, distance } => Support::Offset { base, distance },
                             Side::Ball(construction) => {
                                 let ball = balls[slot].as_deref()?;
                                 match touched_support(construction, chart.2[1 - slot]) {
@@ -3782,6 +3800,19 @@ impl<'a> RollingIndex<'a> {
         self.walk_blend_inputs(key, id, depth, policy)
     }
 
+    /// Reads each surface in `patches` as its patch.
+    fn with_swept_patches(
+        mut self,
+        patches: &'a HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry>,
+    ) -> Self {
+        for (surface, patch) in patches {
+            if let Some(geometry) = self.surfaces.get_mut(surface) {
+                *geometry = patch;
+            }
+        }
+        self
+    }
+
     fn with_stored_spines(mut self, stored: &'a StoredSpineCharts) -> Self {
         for (&id, blend) in &self.blends {
             if let Some(chart) = blend.spine().as_ref().and_then(|spine| stored.get(spine)) {
@@ -3985,6 +4016,91 @@ fn conic_full_turn_nurbs(
         .ok()?
         .into_parts();
     NurbsCurve::new(degree, knots, poles, true).ok()
+}
+
+/// A patch of each linear sweep of `brep` that has no solved cache. The sweep
+/// has no bounds along its direction; its patch passes every vertex and every
+/// solved B-spline curve of `brep` by the diameter of the largest ball.
+fn swept_support_patches(
+    brep: &ProjectedBrep,
+) -> HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry> {
+    use cadmpeg_ir::geometry::{
+        blends::BlendRadiusLaw, procedural_surfaces::ProceduralSurfaceDefinition,
+        SolvedCurveGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::Point3;
+
+    let mut sweeps = HashMap::default();
+    let mut largest_radius: f64 = 0.0;
+    for procedural in &brep.procedural_surfaces {
+        match procedural.definition() {
+            ProceduralSurfaceDefinition::LinearSweep(sweep) => {
+                sweeps.insert(&procedural.id, sweep);
+            }
+            ProceduralSurfaceDefinition::Blend(blend) => {
+                if let BlendRadiusLaw::Constant { signed_radius } = blend.radius() {
+                    largest_radius = largest_radius.max(signed_radius.magnitude().get());
+                }
+            }
+            _ => {}
+        }
+    }
+    if sweeps.is_empty() {
+        return HashMap::default();
+    }
+    let curves: HashMap<_, _> = brep
+        .curves
+        .iter()
+        .filter_map(|curve| Some((&curve.id, curve.geometry.solved()?)))
+        .collect();
+    let mut bounds: Option<[Point3; 2]> = None;
+    let mut hold = |point: Point3| {
+        let [low, high] = bounds.get_or_insert([point; 2]);
+        *low = Point3::new(low.x.min(point.x), low.y.min(point.y), low.z.min(point.z));
+        *high = Point3::new(
+            high.x.max(point.x),
+            high.y.max(point.y),
+            high.z.max(point.z),
+        );
+    };
+    for point in &brep.points {
+        hold(point.position().get());
+    }
+    for curve in curves.values() {
+        if let SolvedCurveGeometry::Nurbs(nurbs) = curve {
+            for pole in nurbs.pole_rows().raw_points() {
+                hold(pole);
+            }
+        }
+    }
+    let Some([low, high]) = bounds else {
+        return HashMap::default();
+    };
+    let corners: Vec<_> = [low.x, high.x]
+        .into_iter()
+        .flat_map(|x| [low.y, high.y].map(|y| (x, y)))
+        .flat_map(|(x, y)| [low.z, high.z].map(|z| Point3::new(x, y, z)))
+        .collect();
+    brep.surfaces
+        .iter()
+        .filter_map(|surface| {
+            let SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            } = &surface.geometry
+            else {
+                return None;
+            };
+            let sweep = sweeps.get(construction)?;
+            let patch = linear_sweep_patch(
+                curves.get(sweep.directrix())?,
+                sweep.direction().get(),
+                &corners,
+                2.0 * largest_radius,
+            )?;
+            Some((surface.id.clone(), SurfaceGeometry::Solved(patch)))
+        })
+        .collect()
 }
 
 pub(crate) fn linear_sweep_patch(

@@ -2438,7 +2438,7 @@ fn arc_point(section: &SectionPoles, t: f64) -> Point3 {
     Point3::new(x / weight, y / weight, z / weight)
 }
 
-fn offset_foot(
+pub(super) fn offset_foot(
     base: &SurfaceGeometry,
     foot: Option<(Point3, cadmpeg_ir::math::Vector3)>,
     distance: f64,

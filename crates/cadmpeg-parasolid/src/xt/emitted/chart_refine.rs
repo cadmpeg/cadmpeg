@@ -30,7 +30,7 @@
 //! continues past the contact on both sides, and a point beside the track
 //! leaves the pipe by only the square of its offset.
 
-use crate::xt::emitted::blend_fit::BlendGeometry;
+use crate::xt::emitted::blend_fit::{offset_foot, BlendGeometry};
 use crate::xt::emitted::evaluate;
 use std::cell::RefCell;
 
@@ -145,11 +145,7 @@ pub(crate) fn stored_on_supports_with_feet(
     let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
         return Ok((false, InitialSupportFeet::default()));
     };
-    if points.len() < 2
-        || supports
-            .iter()
-            .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
-    {
+    if points.len() < 2 || supports.iter().any(|support| !support.is_supported()) {
         return Ok((false, InitialSupportFeet::default()));
     }
     let refiner = Refiner {
@@ -219,7 +215,9 @@ struct Refiner<'a, 'ctx> {
 
 fn hoist_feet(supports: [Support<'_, '_, '_>; 2]) -> [Option<evaluate::HoistedFoot>; 2] {
     supports.map(|support| match support {
-        Support::Analytic(surface) => evaluate::HoistedFoot::new(surface),
+        Support::Analytic(surface) | Support::Offset { base: surface, .. } => {
+            evaluate::HoistedFoot::new(surface)
+        }
         Support::Pipe(_) | Support::Track(..) => None,
     })
 }
@@ -227,8 +225,22 @@ fn hoist_feet(supports: [Support<'_, '_, '_>; 2]) -> [Option<evaluate::HoistedFo
 #[derive(Clone, Copy)]
 pub(crate) enum Support<'a, 'g, 'ctx> {
     Analytic(&'a SurfaceGeometry),
+    /// The surface `distance` from `base` along its normal.
+    Offset {
+        base: &'a SurfaceGeometry,
+        distance: f64,
+    },
     Pipe(&'a BlendGeometry<'g, 'ctx>),
     Track(&'a BlendGeometry<'g, 'ctx>, usize),
+}
+
+impl Support<'_, '_, '_> {
+    const fn is_supported(&self) -> bool {
+        match self {
+            Self::Analytic(surface) | Self::Offset { base: surface, .. } => supported(surface),
+            Self::Pipe(_) | Self::Track(..) => true,
+        }
+    }
 }
 
 fn refine_with(
@@ -246,10 +258,7 @@ fn refine_with(
     let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
         return None;
     };
-    if supports
-        .iter()
-        .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
-    {
+    if supports.iter().any(|support| !support.is_supported()) {
         return None;
     }
     let knots = nurbs.knots().as_slice();
@@ -476,7 +485,9 @@ fn first_point_within_supports(
     seed_on_supports(refiner, point);
     for (slot, support) in refiner.supports.into_iter().enumerate() {
         let (foot, normal) = match support {
-            Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
+            Support::Analytic(_) | Support::Offset { .. } | Support::Pipe(_) => {
+                support_foot(refiner, slot, support, point)?
+            }
             Support::Track(blend, side) => track_foot(blend, side, point)?,
         };
         if matches!(
@@ -547,7 +558,9 @@ fn support_distance(
     track: impl FnOnce(&BlendGeometry<'_, '_>, usize, Point3) -> Option<(Point3, Vector3)>,
 ) -> Option<f64> {
     let (foot, _) = match support {
-        Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
+        Support::Analytic(_) | Support::Offset { .. } | Support::Pipe(_) => {
+            support_foot(refiner, slot, support, point)?
+        }
         Support::Track(blend, side) => track(blend, side, point)?,
     };
     Some(foot.distance(point))
@@ -795,37 +808,39 @@ fn support_foot(
     support: Support<'_, '_, '_>,
     point: Point3,
 ) -> Option<(Point3, Vector3)> {
-    match support {
-        Support::Analytic(surface) => {
-            if let Some(foot) = refiner.hoisted_feet[slot]
-                .as_ref()
-                .and_then(|hoisted| hoisted.foot(surface, point))
-            {
-                return Some(foot);
+    let surface_foot = |surface| {
+        if let Some(foot) = refiner.hoisted_feet[slot]
+            .as_ref()
+            .and_then(|hoisted| hoisted.foot(surface, point))
+        {
+            return Some(foot);
+        }
+        let seed = refiner.seeds.borrow()[slot];
+        let mut span_hint = refiner.span_hints.borrow()[slot];
+        let outcome = evaluate::nurbs_surface_foot_seeded_hinted(
+            refiner.ctx,
+            surface,
+            point,
+            seed,
+            &mut span_hint,
+            evaluate::CollapsedNormal::AlongFoot,
+        );
+        refiner.span_hints.borrow_mut()[slot] = span_hint;
+        match outcome {
+            Ok(Some((foot, normal, uv))) => {
+                refiner.seeds.borrow_mut()[slot] = Some(uv);
+                Some((foot, normal))
             }
-            let seed = refiner.seeds.borrow()[slot];
-            let mut span_hint = refiner.span_hints.borrow()[slot];
-            let outcome = evaluate::nurbs_surface_foot_seeded_hinted(
-                refiner.ctx,
-                surface,
-                point,
-                seed,
-                &mut span_hint,
-                evaluate::CollapsedNormal::AlongFoot,
-            );
-            refiner.span_hints.borrow_mut()[slot] = span_hint;
-            match outcome {
-                Ok(Some((foot, normal, uv))) => {
-                    refiner.seeds.borrow_mut()[slot] = Some(uv);
-                    Some((foot, normal))
-                }
-                Ok(None) => None,
-                Err(limit) => {
-                    refiner.refusal.borrow_mut().get_or_insert(limit);
-                    None
-                }
+            Ok(None) => None,
+            Err(limit) => {
+                refiner.refusal.borrow_mut().get_or_insert(limit);
+                None
             }
         }
+    };
+    match support {
+        Support::Analytic(surface) => surface_foot(surface),
+        Support::Offset { base, distance } => offset_foot(base, surface_foot(base), distance),
         Support::Pipe(blend) => blend.pipe_foot(point),
         Support::Track(..) => None,
     }
