@@ -361,7 +361,7 @@ impl StateVersion {
     }
 }
 
-struct Budget {
+pub(super) struct Budget {
     max_bytes: u64,
     max_entries: usize,
     state: AtomicU64,
@@ -376,7 +376,7 @@ impl Default for Budget {
 }
 
 impl Budget {
-    fn with_caps(max_bytes: u64, max_entries: usize) -> Self {
+    pub(super) fn with_caps(max_bytes: u64, max_entries: usize) -> Self {
         Self {
             max_bytes,
             max_entries,
@@ -460,7 +460,7 @@ impl MemoKey for CompactInputKey {
     }
 }
 
-struct Memo<T, K = CompactInputKey> {
+pub(super) struct Memo<T, K = CompactInputKey> {
     entries: HashMap<K, Entry<T>, FastBuildHasher>,
     running: Flights<K, Shared<T>>,
 }
@@ -492,7 +492,7 @@ fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 }
 
 /// The memos of one budget, by the states that last used their entries.
-trait Generations {
+pub(super) trait Generations {
     /// The least recent state before `state` that last used an entry.
     fn oldest_before(&self, state: u64) -> Option<u64>;
     /// Remove the entries that `state` used last, and give their bytes and
@@ -1676,6 +1676,25 @@ impl Budget {
         run: impl FnOnce() -> Result<T, E>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, E> {
+        self.solve_guarded(
+            (ctx, wait_counter),
+            (group, memo),
+            key,
+            |_, trace| ctx.accept_trace(trace),
+            run,
+            heap_bytes,
+        )
+    }
+
+    pub(super) fn solve_guarded<T: Clone, K: MemoKey, E>(
+        &self,
+        (ctx, wait_counter): (&DecodeContext<'_>, Option<&AtomicUsize>),
+        (group, memo): (&[&dyn Generations], &RwLock<Memo<T, K>>),
+        key: Option<K>,
+        accept: impl Fn(&T, &DecodeTrace) -> bool,
+        run: impl FnOnce() -> Result<T, E>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<T, E> {
         let Some(mut key) = key else {
             return run();
         };
@@ -1685,7 +1704,7 @@ impl Budget {
             (entry.result.clone(), Arc::clone(&entry.trace))
         });
         if let Some((result, trace)) = hit {
-            if ctx.accept_trace(&trace) {
+            if accept(&result, &trace) {
                 return Ok(result);
             }
             return run();
@@ -1699,9 +1718,9 @@ impl Budget {
                 Ok(memo.running.claim(key.clone()))
             }
         };
-        let accept = |(result, trace): Shared<T>| ctx.accept_trace(&trace).then_some(result);
+        let accept_shared = |(result, trace): Shared<T>| accept(&result, &trace).then_some(result);
         let flight = match claim {
-            Err(stored) => return accept(stored).map_or_else(run, Ok),
+            Err(stored) => return accept_shared(stored).map_or_else(run, Ok),
             Ok(Claim::Direct) => return run(),
             Ok(Claim::Wait(flight)) => {
                 struct WaitGuard<'a>(&'a AtomicUsize);
@@ -1716,7 +1735,7 @@ impl Budget {
                 });
                 let shared = flight.wait();
                 drop(wait_guard);
-                return shared.and_then(accept).map_or_else(run, Ok);
+                return shared.and_then(accept_shared).map_or_else(run, Ok);
             }
             Ok(Claim::Run(flight)) => flight,
         };
