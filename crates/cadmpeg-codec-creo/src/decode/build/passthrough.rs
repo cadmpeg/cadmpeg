@@ -188,7 +188,7 @@ fn emit_legacy_value_arena<K: crate::legacy::LegacyCode>(
     records: &[crate::legacy::ValueRecord<K>],
 ) -> Result<(), CodecError>
 where
-    K::Payload: Serialize,
+    K::Payload: Serialize + crate::legacy::canonical::CanonicalValue,
 {
     emit_canonical_arena(
         ctx,

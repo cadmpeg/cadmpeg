@@ -1642,5 +1642,26 @@ fn parse_section_chain_curves(table: &ModelObjectTable<'_>, chain_idx: usize, ou
     }
 }
 
+/// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
+pub(crate) fn resolve_unique_model<T>(
+    tables: &[ModelObjectTable<'_>],
+    oid: u32,
+    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
+) -> Option<T> {
+    let mut found = None;
+    for table in tables {
+        let Some(index) = table.index_by_oid(oid) else {
+            continue;
+        };
+        if let Some(value) = decode(table, index) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(value);
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests;

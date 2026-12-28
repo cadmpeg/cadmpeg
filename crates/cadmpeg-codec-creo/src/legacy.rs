@@ -228,7 +228,8 @@ pub(crate) struct NumericRun<T> {
 }
 
 /// Complete semantic payload of one numeric legacy value row.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "form", rename_all = "snake_case")]
 pub(crate) enum NumericPayload<T> {
     /// One scalar value.
     Scalar {
@@ -242,32 +243,6 @@ pub(crate) enum NumericPayload<T> {
         /// Declared extents from outermost to innermost dimension.
         dimensions: Vec<u32>,
     },
-}
-
-impl<T: Serialize> Serialize for NumericPayload<T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let count = match self {
-            Self::Array(_) => 3,
-            Self::Scalar { .. } | Self::Empty { .. } => 2,
-        };
-        let mut wire = serializer.serialize_struct("NumericPayload", count)?;
-        match self {
-            Self::Scalar { value } => {
-                wire.serialize_field("form", "scalar")?;
-                wire.serialize_field("value", value)?;
-            }
-            Self::Array(array) => {
-                wire.serialize_field("dimensions", array.dimensions())?;
-                wire.serialize_field("form", "array")?;
-                wire.serialize_field("runs", array.runs())?;
-            }
-            Self::Empty { dimensions } => {
-                wire.serialize_field("dimensions", dimensions)?;
-                wire.serialize_field("form", "empty")?;
-            }
-        }
-        wire.end()
-    }
 }
 
 impl<T> NumericPayload<T> {
@@ -414,23 +389,27 @@ impl Serialize for ObjectPayload {
                 _ => 1,
             },
         )?;
+        wire.serialize_field(
+            "form",
+            match self {
+                Self::Arrow => "arrow",
+                Self::Inline => "inline",
+                Self::Null => "null",
+                Self::Array { .. } => "array",
+                Self::Opaque { .. } => "opaque",
+            },
+        )?;
         match self {
-            Self::Arrow => wire.serialize_field("form", "arrow")?,
-            Self::Inline => wire.serialize_field("form", "inline")?,
-            Self::Null => wire.serialize_field("form", "null")?,
             Self::Array {
                 dimensions,
                 elements,
             } => {
-                wire.serialize_field("complete", &self.is_complete())?;
                 wire.serialize_field("dimensions", dimensions)?;
                 wire.serialize_field("elements", elements)?;
-                wire.serialize_field("form", "array")?;
+                wire.serialize_field("complete", &self.is_complete())?;
             }
-            Self::Opaque { bytes } => {
-                wire.serialize_field("bytes", bytes)?;
-                wire.serialize_field("form", "opaque")?;
-            }
+            Self::Opaque { bytes } => wire.serialize_field("bytes", bytes)?,
+            _ => {}
         }
         wire.end()
     }
@@ -448,7 +427,8 @@ pub(crate) struct ObjectRecord {
 }
 
 /// One legacy byte string or null element.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "form", rename_all = "snake_case")]
 pub(crate) enum StringValue {
     /// The `NULL` token.
     Null,
@@ -469,34 +449,6 @@ pub(crate) enum StringValue {
         /// Exact uninterpreted source bytes.
         bytes: NativeBytes<Vec<u8>>,
     },
-}
-
-impl Serialize for StringValue {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let count = match self {
-            Self::Null => 1,
-            Self::Utf8 { .. } | Self::Bytes { .. } => 2,
-            Self::EucJp { .. } => 3,
-        };
-        let mut wire = serializer.serialize_struct("StringValue", count)?;
-        match self {
-            Self::Null => wire.serialize_field("form", "null")?,
-            Self::Utf8 { text } => {
-                wire.serialize_field("form", "utf8")?;
-                wire.serialize_field("text", text)?;
-            }
-            Self::EucJp { text, bytes } => {
-                wire.serialize_field("bytes", bytes)?;
-                wire.serialize_field("form", "euc_jp")?;
-                wire.serialize_field("text", text)?;
-            }
-            Self::Bytes { bytes } => {
-                wire.serialize_field("bytes", bytes)?;
-                wire.serialize_field("form", "bytes")?;
-            }
-        }
-        wire.end()
-    }
 }
 
 impl StringValue {
@@ -541,9 +493,8 @@ impl Serialize for StringPayload {
             Self::Array {
                 dimensions, values, ..
             } => {
-                wire.serialize_field("complete", &self.is_complete())?;
-                wire.serialize_field("dimensions", dimensions)?;
                 wire.serialize_field("form", "array")?;
+                wire.serialize_field("dimensions", dimensions)?;
                 wire.serialize_field(
                     "values",
                     &values
@@ -551,6 +502,7 @@ impl Serialize for StringPayload {
                         .filter_map(|value| value.as_ref().ok())
                         .collect::<Vec<_>>(),
                 )?;
+                wire.serialize_field("complete", &self.is_complete())?;
             }
         }
         wire.end()
@@ -1780,51 +1732,21 @@ fn value_record_id<K: LegacyCode>(offset: usize) -> SerializedOffsetId {
     }
 }
 
-struct RecordFields<'a> {
-    id: SerializedOffsetId,
-    name: &'a str,
-    attribute_id: u32,
-    scope_offset: usize,
-    parent: Option<usize>,
-    depth: u32,
-    offset: usize,
-}
-
-impl RecordFields<'_> {
-    fn serialize_with<S: Serializer, P: Serialize>(
-        &self,
-        serializer: S,
-        struct_name: &'static str,
-        payload: &P,
-    ) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_struct(struct_name, 8)?;
-        wire.serialize_field("id", &self.id)?;
-        wire.serialize_field("attribute_id", &self.attribute_id)?;
-        wire.serialize_field("depth", &self.depth)?;
-        wire.serialize_field("name", self.name)?;
-        wire.serialize_field("offset", &self.offset)?;
-        wire.serialize_field("parent", &self.parent.map(serialized_object_node_id))?;
-        wire.serialize_field("payload", payload)?;
-        wire.serialize_field("scope_offset", &self.scope_offset)?;
-        wire.end()
-    }
-}
-
 impl<K: LegacyCode> Serialize for ValueRecord<K>
 where
     K::Payload: Serialize,
 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        RecordFields {
-            id: self.id(),
-            name: &self.name,
-            attribute_id: self.attribute_id,
-            scope_offset: self.scope_offset,
-            parent: self.parent,
-            depth: self.depth,
-            offset: self.offset,
-        }
-        .serialize_with(serializer, "ValueRecord", &self.payload)
+        let mut wire = serializer.serialize_struct("ValueRecord", 8)?;
+        wire.serialize_field("id", &self.id())?;
+        wire.serialize_field("name", &self.name)?;
+        wire.serialize_field("attribute_id", &self.attribute_id)?;
+        wire.serialize_field("scope_offset", &self.scope_offset)?;
+        wire.serialize_field("parent", &self.parent.map(serialized_object_node_id))?;
+        wire.serialize_field("depth", &self.depth)?;
+        wire.serialize_field("payload", &self.payload)?;
+        wire.serialize_field("offset", &self.offset)?;
+        wire.end()
     }
 }
 
@@ -1836,16 +1758,16 @@ impl ObjectRecord {
 
 impl Serialize for ObjectRecord {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        RecordFields {
-            id: self.id(),
-            name: &self.name,
-            attribute_id: self.attribute_id,
-            scope_offset: self.scope_offset,
-            parent: self.parent,
-            depth: self.depth,
-            offset: self.offset,
-        }
-        .serialize_with(serializer, "ObjectRecord", &self.payload)
+        let mut wire = serializer.serialize_struct("ObjectRecord", 8)?;
+        wire.serialize_field("id", &self.id())?;
+        wire.serialize_field("name", &self.name)?;
+        wire.serialize_field("attribute_id", &self.attribute_id)?;
+        wire.serialize_field("scope_offset", &self.scope_offset)?;
+        wire.serialize_field("parent", &self.parent.map(serialized_object_node_id))?;
+        wire.serialize_field("depth", &self.depth)?;
+        wire.serialize_field("payload", &self.payload)?;
+        wire.serialize_field("offset", &self.offset)?;
+        wire.end()
     }
 }
 
