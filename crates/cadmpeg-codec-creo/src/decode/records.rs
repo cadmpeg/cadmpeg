@@ -3369,5 +3369,69 @@ mod tests {
             crate::loss::CreoLossCode::SurfaceRowRepeated.kind()
         );
     }
+
+    fn surface_parameter(surface_id: u32, offset: usize) -> crate::surface::SurfaceParameterRecord {
+        crate::surface::SurfaceParameterRecord {
+            surface_id,
+            body: Vec::new(),
+            scalar_tokens: Vec::new(),
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+                crate::surface::SurfaceKind::Plane,
+            ),
+            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+            offset,
+            body_offset: offset,
+        }
+    }
+
+    #[test]
+    fn repeated_surface_row_numbers_keep_distinct_record_ids() {
+        let scan = crate::test_support::empty_container_scan();
+        let rows = [
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 4),
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 18),
+        ];
+        let records = super::surface_row_records(&scan, &rows, "visibgeom");
+        assert_eq!(records.len(), 2);
+        assert_ne!(records[0].id, records[1].id);
+    }
+
+    #[test]
+    fn repeated_surface_parameter_numbers_keep_distinct_record_ids() {
+        let scan = crate::test_support::empty_container_scan();
+        let rows = [crate::test_support::surface_row(
+            7,
+            crate::surface::SurfaceKind::Plane,
+            1,
+            0,
+        )];
+        let parameters = [surface_parameter(7, 20), surface_parameter(7, 48)];
+        let mut losses = Vec::new();
+        let records =
+            super::surface_parameter_records(&scan, &rows, &parameters, "visibgeom", &mut losses);
+        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(records.len(), 2);
+        assert_ne!(records[0].id, records[1].id);
+    }
+
+    #[test]
+    fn repeated_pcurve_endpoint_numbers_keep_distinct_record_ids() {
+        let mut scan = crate::test_support::empty_container_scan();
+        let pcurve = |offset| crate::curve::PcurveEndpoints {
+            curve_id: 3,
+            faces: [None, None],
+            face_0_endpoints: [[0.0, 0.0], [1.0, 0.0]],
+            face_1_endpoints: [[0.0, 0.0], [1.0, 0.0]],
+            offset,
+        };
+        scan.curves.pcurves = vec![pcurve(10), pcurve(30)];
+        let records = super::pcurve_endpoint_records(&scan);
+        assert_eq!(records.len(), 2);
+        assert_ne!(records[0].0.id, records[1].0.id);
+    }
+
     mod projection_admission;
 }
