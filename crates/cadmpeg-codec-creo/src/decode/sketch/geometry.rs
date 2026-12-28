@@ -322,6 +322,9 @@ impl SectionArcCarrier {
     ) -> Option<Self> {
         let radius =
             stored_radius.unwrap_or_else(|| (first[0] - center[0]).hypot(first[1] - center[1]));
+        if !(radius.is_finite() && radius > EPS_POINT_NONZERO) {
+            return None;
+        }
         let carrier = Self::new(center, radius)?;
         (carrier.holds(first) && carrier.holds(second)).then_some(carrier)
     }
@@ -415,21 +418,12 @@ fn saved_arc_carrier(
         }
         [None, None] => return None,
     };
-    let first_radius = (first_u - center_u).hypot(first_v - center_v);
-    let second_radius = (second_u - center_u).hypot(second_v - center_v);
-    let radial_scale = first_radius.max(second_radius);
-    if !first_radius.is_finite()
-        || !second_radius.is_finite()
-        || first_radius <= EPS_POINT_NONZERO
-        || (first_radius - second_radius).abs() > EPS_RADIUS_AGREEMENT * radial_scale
-        || arc.radius.is_some_and(|stored| {
-            (stored - first_radius).abs() > EPS_RADIUS_AGREEMENT * stored.max(first_radius)
-        })
-    {
-        return None;
-    }
-    let radius = arc.radius.unwrap_or(first_radius);
-    SectionArcCarrier::new([center_u, center_v], radius)
+    SectionArcCarrier::from_endpoints(
+        [center_u, center_v],
+        [first_u, first_v],
+        [second_u, second_v],
+        arc.radius,
+    )
 }
 
 fn saved_arc_geometry(
