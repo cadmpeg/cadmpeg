@@ -90,3 +90,18 @@ fn variable_dict_scalar_stays_inside_its_end() {
     let (lane, next) = decode_variable_scalar(&token, 0, 4, &cache);
     assert!(next <= 4 || !matches!(lane, ScalarLane::Value(_)));
 }
+
+#[test]
+fn positional_dimension_decodes_0x12_as_half_pi_for_radians_only() {
+    let cache = scalar::ScalarCache::default();
+    let angle = [0x0a, 0x12, 0x00, 0x18, 0x02];
+    let row = super::positional_dimension(&angle, 0, angle.len(), &cache).expect("angle row");
+    assert_eq!(row.dimension_type, 0x0a);
+    assert_eq!(row.value.resolved(), Some(std::f64::consts::FRAC_PI_2));
+
+    let linear = [0x02, 0x12, 0x00, 0x18, 0x02];
+    let linear_row =
+        super::positional_dimension(&linear, 0, linear.len(), &cache).expect("linear row");
+    assert_eq!(linear_row.dimension_type, 0x02);
+    assert_eq!(linear_row.value.resolved(), None);
+}

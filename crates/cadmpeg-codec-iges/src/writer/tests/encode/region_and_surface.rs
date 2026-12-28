@@ -344,10 +344,12 @@ fn encode_type_186_uses_ordered_region_shell_roles() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let index = crate::writer::records::TopologyIndex::new(&ir);
     let ignored = crate::writer::ignored_carrier_geometry(&ctx, &index).unwrap();
+    let lookup = crate::writer::CurveLookup::new(&ir);
     let topology = crate::writer::validate_brep_topology(
         &ctx,
         &index,
         &ignored,
+        &lookup,
         crate::IgesVersion::V5_3,
         &mut Vec::new(),
     )
@@ -357,6 +359,7 @@ fn encode_type_186_uses_ordered_region_shell_roles() {
         cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
         &topology,
         &ignored,
+        &lookup,
         &mut std::collections::BTreeMap::new(),
         &mut Vec::new(),
     )

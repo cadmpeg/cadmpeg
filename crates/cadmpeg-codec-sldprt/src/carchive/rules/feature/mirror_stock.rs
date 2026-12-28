@@ -28,17 +28,17 @@ pub(super) fn mirror_stock_ids_len(r: &Reader<'_>) -> Res<usize> {
     )
 }
 
+/// The zero bytes before a mirror stock's references to its source features.
+const MIRROR_STOCK_REFS_LEAD: usize = 6;
+const MIRROR_STOCK_ZEROS: usize = 36;
+const MIRROR_STOCK_LINK_AT: usize = 26;
+
 /// `moMirrorStock_c`: the feature, its body head and mark record, sixteen
 /// zero bytes, the source body, u16, a reference and the source document,
 /// u32 `0`, the configuration name, eight zero bytes, a flag word, 36 zero
 /// bytes, the transform (rotation, u32 `1`, an identifier, translation and
 /// scale), 56 bytes, counted identifier pairs, u32 `0` and the mirror plane;
 /// a block framed by the next named object follows.
-/// The zero bytes before a mirror stock's references to its source features.
-const MIRROR_STOCK_REFS_LEAD: usize = 6;
-const MIRROR_STOCK_ZEROS: usize = 36;
-const MIRROR_STOCK_LINK_AT: usize = 26;
-
 pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moMirrorStock_c")?;
     if r.p == r.len() {

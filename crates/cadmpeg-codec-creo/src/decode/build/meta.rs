@@ -657,26 +657,26 @@ pub(super) fn source_meta(
             .map(|variables| variables.rows.len())
             .sum::<usize>(),
     );
-    let missing_feature_solver_variable_count = scan
-        .features
-        .definitions
-        .iter()
-        .filter_map(|definition| definition.variables.as_ref())
-        .try_fold(0usize, |total, variables| {
-            let declared_count = usize::try_from(variables.declared_count).map_err(|_| {
-                cadmpeg_core::CodecError::malformed(
-                    "feature solver variable count does not fit the host index type",
-                )
-            })?;
-            let missing = declared_count
-                .checked_sub(variables.rows.len())
-                .ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed(
-                        "feature solver variable rows exceed the declared variable count",
-                    )
-                })?;
-            Ok::<usize, cadmpeg_core::CodecError>(total + missing)
+    let mut missing_feature_solver_variable_count = 0usize;
+    for definition in &scan.features.definitions {
+        let Some(variables) = definition.variables.as_ref() else {
+            continue;
+        };
+        let declared_count = usize::try_from(variables.declared_count).map_err(|_| {
+            cadmpeg_core::CodecError::malformed(
+                "feature solver variable count does not fit the host index type",
+            )
         })?;
+        if variables.rows.len() > declared_count {
+            losses.push(CreoLossCode::SectionSolverVariableCountExceeded.note(format!(
+                "feature definition {} declares {declared_count} solver variable rows but contains {}",
+                definition.identity.id(),
+                variables.rows.len()
+            )));
+        } else {
+            missing_feature_solver_variable_count += declared_count - variables.rows.len();
+        }
+    }
     coverage.record(
         crate::coverage::MISSING_FEATURE_SOLVER_VARIABLE_COUNT,
         missing_feature_solver_variable_count,

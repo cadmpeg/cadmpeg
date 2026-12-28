@@ -59,33 +59,36 @@ impl NativeChart {
         (axial_scale.is_finite() && axial_scale != 0.0).then_some(Self::Cone { axial_scale })
     }
 
+    fn axes(self) -> (bool, f64, f64) {
+        match self {
+            Self::Plane { reverse_v, scale } => {
+                let s = scale * LEN_TO_MM;
+                (false, s, sense_sign(reverse_v) * s)
+            }
+            Self::Cone { axial_scale } => (true, axial_scale, 1.0),
+            Self::LatitudeFirst { reverse_v } => (true, 1.0, sense_sign(reverse_v)),
+        }
+    }
+
     /// Map native pcurve coordinates to frame coordinates.
     #[must_use]
     pub fn frame_point(self, native: Point2) -> Point2 {
-        match self {
-            Self::Plane { reverse_v, scale } => Point2::new(
-                native.u * scale * LEN_TO_MM,
-                native.v * sense_sign(reverse_v) * scale * LEN_TO_MM,
-            ),
-            Self::Cone { axial_scale } => Point2::new(native.v, native.u * axial_scale),
-            Self::LatitudeFirst { reverse_v } => {
-                Point2::new(native.v * sense_sign(reverse_v), native.u)
-            }
+        let (swap, su, sv) = self.axes();
+        if swap {
+            Point2::new(native.v * sv, native.u * su)
+        } else {
+            Point2::new(native.u * su, native.v * sv)
         }
     }
 
     /// Map frame coordinates back to native pcurve coordinates.
     #[must_use]
     pub fn native_point(self, frame: Point2) -> Point2 {
-        match self {
-            Self::Plane { reverse_v, scale } => Point2::new(
-                frame.u / (scale * LEN_TO_MM),
-                frame.v * sense_sign(reverse_v) / (scale * LEN_TO_MM),
-            ),
-            Self::Cone { axial_scale } => Point2::new(frame.v / axial_scale, frame.u),
-            Self::LatitudeFirst { reverse_v } => {
-                Point2::new(frame.v, frame.u * sense_sign(reverse_v))
-            }
+        let (swap, su, sv) = self.axes();
+        if swap {
+            Point2::new(frame.v / su, frame.u / sv)
+        } else {
+            Point2::new(frame.u / su, frame.v / sv)
         }
     }
 }

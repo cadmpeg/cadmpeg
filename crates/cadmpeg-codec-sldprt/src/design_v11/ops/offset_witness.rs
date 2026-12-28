@@ -58,24 +58,31 @@ pub(super) fn solid(
     let NativeNameValue::Integers(list) = &pick.native.as_ref()?.value else {
         return None;
     };
-    let heights = |of: &dyn Fn(&[u32]) -> bool| {
-        let identities = reader.context.names.identities().iter();
-        let faces = identities.filter(|identity| of(&identity.values));
-        faces
-            .map(|identity| height(reader, &identity.target, travel))
-            .collect::<Vec<_>>()
-    };
-    let target = heights(&|values| {
-        values
-            .iter()
-            .copied()
-            .map(i64::from)
-            .eq(list.iter().copied())
-    });
-    let caps = heights(&|values| {
-        matches!(values, [class::END_FACE | class::END_FACE_3INT, producer, _, _, end, ..]
-            if *producer == source && *end == END_CAP)
-    });
+    let target = reader
+        .context
+        .names
+        .identities()
+        .iter()
+        .filter(|identity| {
+            identity
+                .values
+                .iter()
+                .copied()
+                .map(i64::from)
+                .eq(list.iter().copied())
+        })
+        .map(|identity| height(reader, &identity.target, travel))
+        .collect::<Vec<_>>();
+    let caps = reader
+        .context
+        .identities_of_producer(source)
+        .iter()
+        .filter(|identity| {
+            matches!(identity.values[..], [class::END_FACE | class::END_FACE_3INT, _, _, _, end, ..]
+                if end == END_CAP)
+        })
+        .map(|identity| height(reader, &identity.target, travel))
+        .collect::<Vec<_>>();
     let beyond = apart(one_height(&target)?, one_height(&caps)?, distance)?;
     Some(Offset {
         beyond,

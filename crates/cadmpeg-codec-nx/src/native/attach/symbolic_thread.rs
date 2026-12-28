@@ -9,11 +9,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::{Face, LoopBoundary};
+use cadmpeg_ir::topology::{Face, LoopBoundary, Sense};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
 
 const EPS_AXIS_DISTANCE_MM: f64 = 1.0e-6;
@@ -22,24 +24,16 @@ const EPS_AXIS_DIRECTION: f64 = 1.0e-10;
 
 struct PhysicalCylinder {
     shell: ShellId,
-    axis: [f64; 3],
-    foot: [f64; 3],
+    origin: Point3,
+    axis: UnitVector3,
     radius: f64,
     interval: [f64; 2],
     faces: Vec<FaceId>,
+    ambiguous: bool,
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let difference = subtract(a, b);
-    dot(difference, difference).sqrt()
 }
 
 fn positive_decimal(value: &str) -> Option<f64> {
@@ -73,22 +67,29 @@ fn nominal(designation: &str) -> Option<Nominal> {
             pitch: PositiveLength::new(pitch)?,
         });
     }
-    let (fraction, thread) = designation.split_once('-')?;
+    let (size, thread) = designation.split_once('-')?;
     let (threads, family) = thread.split_once('_')?;
     if !matches!(family, "UNC" | "UNF") || !threads.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let threads = threads.parse::<u32>().ok()?;
-    let (numerator, denominator) = fraction.split_once('/')?;
-    if !numerator.bytes().all(|b| b.is_ascii_digit())
-        || !denominator.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
+    let inches = if let Some(number) = size.strip_prefix('#') {
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        0.060 + 0.013 * f64::from(number.parse::<u32>().ok()?)
+    } else if let Some((numerator, denominator)) = size.split_once('/') {
+        if !numerator.bytes().all(|b| b.is_ascii_digit())
+            || !denominator.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        positive_decimal(numerator)? / positive_decimal(denominator)?
+    } else {
+        positive_decimal(size)?
+    };
     Some(Nominal {
-        diameter: PositiveLength::new(
-            positive_decimal(numerator)? / positive_decimal(denominator)? * 25.4,
-        )?,
+        diameter: PositiveLength::new(inches * 25.4)?,
         pitch: PositiveLength::new(25.4 / f64::from(threads))?,
     })
 }
@@ -194,52 +195,58 @@ fn cylinder_groups(
         if body.transform.is_some() {
             continue;
         }
-        let direction = cylinder.frame().axis().as_raw();
-        let mut axis = [direction.x, direction.y, direction.z];
-        if axis
-            .iter()
-            .find(|v| v.abs() > EPS_AXIS_DIRECTION)
-            .is_some_and(|v| *v < 0.0)
-        {
-            axis = axis.map(|v| -v);
-        }
+        let unit_axis = *cylinder.frame().axis();
+        let direction = unit_axis.as_raw();
+        let axis = [direction.x, direction.y, direction.z];
         let origin = cylinder.origin().get();
-        let origin = [origin.x, origin.y, origin.z];
-        let foot = subtract(origin, axis.map(|v| dot(origin, axis) * v));
         let Some(interval) = face_interval(ctx, &index, face, axis)? else {
             continue;
         };
-        if !foot.iter().all(|v| v.is_finite()) {
-            continue;
-        }
         let radius = cylinder.radius().get();
-        let mut matches = groups.iter_mut().filter(|group| {
-            group.shell == face.shell
-                && distance(group.axis, axis) <= EPS_AXIS_DIRECTION
-                && distance(group.foot, foot) <= EPS_AXIS_DISTANCE_MM
-                && (group.radius - radius).abs() <= EPS_NOMINAL_RADIUS_MM
-                && group
-                    .interval
-                    .iter()
-                    .zip(interval)
-                    .all(|(a, b)| (a - b).abs() <= EPS_AXIS_DISTANCE_MM)
-        });
-        let matched = matches.next();
-        if matches.next().is_some() {
-            return Ok(Vec::new());
-        }
-        if let Some(group) = matched {
-            group.faces.push(face.id.clone());
-        } else {
-            let faces = vec![face.id.clone()];
-            groups.push(PhysicalCylinder {
+        let matched = groups
+            .iter_mut()
+            .filter(|group| {
+                let Some((sense, axis_distance)) = parallel::lines(
+                    (group.origin, group.axis),
+                    (origin, unit_axis),
+                    EPS_AXIS_DIRECTION,
+                ) else {
+                    return false;
+                };
+                let aligned_interval = match sense {
+                    Sense::Forward => interval,
+                    Sense::Reversed => [-interval[1], -interval[0]],
+                };
+                group.shell == face.shell
+                    && axis_distance <= EPS_AXIS_DISTANCE_MM
+                    && (group.radius - radius).abs() <= EPS_NOMINAL_RADIUS_MM
+                    && group
+                        .interval
+                        .iter()
+                        .zip(aligned_interval)
+                        .all(|(a, b)| (a - b).abs() <= EPS_AXIS_DISTANCE_MM)
+            })
+            .collect::<Vec<_>>();
+        match matched.len() {
+            0 => groups.push(PhysicalCylinder {
                 shell: face.shell.clone(),
-                axis,
-                foot,
+                origin,
+                axis: unit_axis,
                 radius,
                 interval,
-                faces,
-            });
+                faces: vec![face.id.clone()],
+                ambiguous: false,
+            }),
+            1 => {
+                for group in matched {
+                    group.faces.push(face.id.clone());
+                }
+            }
+            _ => {
+                for group in matched {
+                    group.ambiguous = true;
+                }
+            }
         }
     }
     Ok(groups)
@@ -270,15 +277,21 @@ pub(super) fn threads<'a>(
         {
             continue;
         }
-        let Some(Nominal { diameter, pitch }) = nominal(designation) else {
-            continue;
+        let parsed = nominal(designation);
+        let (diameter, pitch, face) = match parsed {
+            Some(Nominal { diameter, pitch }) => (
+                Some(diameter),
+                Some(pitch),
+                cylinder_face(&groups, construction.point_mm(), diameter, &thread.id),
+            ),
+            None => (None, None, FaceOperand::Unread),
         };
         result.insert(
             thread.operation_label.as_str(),
             SymbolicThread {
-                face: cylinder_face(&groups, construction.point_mm(), diameter, &thread.id),
-                diameter: Some(diameter),
-                pitch: Some(pitch),
+                face,
+                diameter,
+                pitch,
                 standard: standard(thread.profile(), designation),
                 mode: thread.mode().and_then(NonBlankString::new),
             },
@@ -300,16 +313,18 @@ fn cylinder_face(
     diameter: PositiveLength,
     native: &str,
 ) -> FaceOperand {
+    let point = Point3::new(point[0], point[1], point[2]);
     let mut candidates = groups.iter().filter(|group| {
-        let t = dot(point, group.axis);
-        let foot = subtract(point, group.axis.map(|v| t * v));
-        distance(foot, group.foot) <= EPS_AXIS_DISTANCE_MM
+        let axis = *group.axis.as_raw();
+        let t = point.vector_from(Point3::new(0.0, 0.0, 0.0)).dot(axis);
+        let axis_distance = point.vector_from(group.origin).cross(axis).norm();
+        axis_distance <= EPS_AXIS_DISTANCE_MM
             && t >= group.interval[0] - EPS_AXIS_DISTANCE_MM
             && t <= group.interval[1] + EPS_AXIS_DISTANCE_MM
             && group.radius <= diameter.get() / 2.0 + EPS_NOMINAL_RADIUS_MM
     });
     match (candidates.next(), candidates.next()) {
-        (Some(group), None) => FaceOperand::Resolved {
+        (Some(group), None) if !group.ambiguous => FaceOperand::Resolved {
             faces: group.faces.clone(),
             native: native.to_owned(),
         },

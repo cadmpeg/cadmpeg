@@ -81,6 +81,7 @@ fn section_table(ctx: &DecodeContext<'_>, section: &Section<'_>) -> Result<Table
             "allocate saved property values",
         )?,
         aliases: Vec::new(),
+        utf16_damaged: false,
     };
     for (slot, saved) in slots.iter().zip(&mut table.values) {
         if slot.id == PID_DICTIONARY {

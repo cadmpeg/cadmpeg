@@ -876,20 +876,11 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             _ => None,
         };
         let edge = &mut ir.geometry.edges[ei];
-        let had_range = edge.param_range().is_some();
-        let Ok(carrier) =
-            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(ordered))
-        else {
+        let Ok(had_range) = super::super::apply_edge_range(edge, ordered, need_swap) else {
             continue;
         };
-        edge.carrier = carrier;
         if !had_range {
             annotations.derived(&edge.id, "carrier.param_range")?;
-        }
-        if need_swap {
-            if let Some(ends) = &mut edge.ends {
-                std::mem::swap(&mut ends.start, &mut ends.end);
-            }
         }
         for &ci in &coedges_by_edge[ei] {
             let coedge = &mut ir.geometry.coedges[ci];

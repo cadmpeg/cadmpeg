@@ -19,6 +19,7 @@ use crate::design::edge_resolve::{
     first_side_pair_note, first_side_shared_edges, is_edge_of_sole_faces, member_edge_readings,
     resolved_edge_operand, treated_pieces_note,
 };
+use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
@@ -493,6 +494,7 @@ pub(crate) fn complete(
     replaced: &HashMap<String, ReplacedEdges>,
     losses: &mut Vec<LossNote>,
 ) {
+    let operands = &Operands::of(operands);
     for treatment in treatments {
         let (Some(state_id), Some(replaced)) = (
             treatment.scope.previous_history_state_id(),
@@ -563,7 +565,7 @@ impl<'a> OpenSet<'a> {
     fn read(
         set: &'a TreatmentSet<'_>,
         state_id: i64,
-        operands: &'a [DesignEdgeOperand],
+        operands: &Operands<'a, DesignEdgeOperand>,
         identities: &'a [DesignEdgeIdentityOperand],
     ) -> Option<Self> {
         let group = replaceable(set)?;
@@ -580,12 +582,7 @@ impl<'a> OpenSet<'a> {
         let mut records = BTreeSet::new();
         let mut members = Vec::new();
         for member in group.members() {
-            let mut matches = operands.iter().filter(|operand| {
-                operand.record_index() == member.value
-                    && operand.scope_record_index == group.scope_record_index
-                    && native_stream(&operand.id) == stream
-            });
-            let operand = matches.next().filter(|_| matches.next().is_none())?;
+            let operand = operands.sole(group, member.value)?;
             if !records.insert(member.value) {
                 return None;
             }
@@ -637,7 +634,7 @@ impl<'a> OpenSet<'a> {
 fn covered_edges(
     set: &TreatmentSet<'_>,
     state_id: i64,
-    operands: &[DesignEdgeOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
     identities: &[DesignEdgeIdentityOperand],
 ) -> Option<Vec<i64>> {
     let open = OpenSet::read(set, state_id, operands, identities)?;
@@ -657,7 +654,7 @@ fn covered_edges(
 fn treated_edges(
     set: &TreatmentSet<'_>,
     state_id: i64,
-    operands: &[DesignEdgeOperand],
+    operands: &Operands<'_, DesignEdgeOperand>,
     identities: &[DesignEdgeIdentityOperand],
     replaced: &ReplacedEdges,
 ) -> Option<Vec<i64>> {

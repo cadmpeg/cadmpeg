@@ -7460,6 +7460,7 @@ mod tests {
                                 surface,
                                 u,
                                 s,
+                                None,
                             )
                             .unwrap();
                             let offset =
