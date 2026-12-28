@@ -11,11 +11,15 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{PointId, ProductDefinitionId};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Point;
+use cadmpeg_ir::transform::Transform;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -173,4 +177,49 @@ fn a_changed_curve_without_an_inline_form_hides_the_curve_of_the_model() {
     topo.changed.record(&state);
 
     assert_eq!(topo.edge_inline_curve(&edge.id, true), None);
+}
+
+#[test]
+fn a_face_has_the_normal_of_each_stored_state_unless_a_transform_places_its_body() {
+    let mut model = cadmpeg_ir::examples::unit_cube()
+        .expect("unit cube fixture is admitted")
+        .geometry;
+    let face = model.faces[0].clone();
+    let mut turned = model
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)
+        .unwrap()
+        .clone();
+    let slanted = Vector3::new(0.6, 0.0, 0.8);
+    turned.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            slanted,
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let state = Topology {
+        surfaces: vec![turned],
+        ..Topology::default()
+    };
+    let normals = |model: &Topology| {
+        let base = BaseGeometry::new(model);
+        let mut topo = TopoIndex::new(&base.layer);
+        topo.stored = vec![model, &state];
+        topo.stored_plane_normals(&face.id)
+    };
+
+    let found = normals(&model).unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(found[1].as_raw().dot(slanted) > 0.999_999);
+    assert!(found[0].as_raw().dot(slanted) < 0.9);
+
+    model.bodies[0].transform = Transform::from_columns([
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ]);
+    assert!(normals(&model).is_none());
 }
