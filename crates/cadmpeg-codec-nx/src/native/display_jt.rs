@@ -4590,7 +4590,7 @@ pub(super) fn display_jt_tessellations(
                 cadmpeg_core::decode::u64_from_index(lane_bytes),
                 "retain NX JT tessellation",
             )?;
-            let mesh = match cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
+            let mesh = match cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vertices,
                 triangles,
                 normal_vectors,

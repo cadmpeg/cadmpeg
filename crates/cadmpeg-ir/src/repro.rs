@@ -254,19 +254,39 @@ pub fn edges(value: &Value, rows: &[Row]) -> Vec<Vec<usize>> {
             ids.entry(id).or_default().push(index);
         }
     }
+    let schema = crate::give_up::restate::Schema::cadir();
     rows.iter()
         .map(|row| {
             let mut targets = Vec::new();
-            crate::reference_walk::visit_edges(
-                record(value, row),
-                "",
-                true,
-                &|id| ids.get(id).cloned().unwrap_or_default(),
-                &mut |_, target| {
-                    targets.push(target);
-                    true
-                },
-            );
+            let entity = record(value, row);
+            if let (Some(schema), Some((home, field))) = (
+                schema,
+                row.arena
+                    .strip_prefix('/')
+                    .and_then(|rest| rest.split_once('/'))
+                    .filter(|(home, _)| *home != "native"),
+            ) {
+                for (_, target) in schema.references(home, field, entity, &|id| {
+                    ids.get_key_value(id)
+                        .filter(|(_, found)| !found.is_empty())
+                        .map(|(&key, _)| key)
+                }) {
+                    if let Some(found) = ids.get(target.as_str()) {
+                        targets.extend_from_slice(found);
+                    }
+                }
+            } else {
+                crate::reference_walk::visit_edges(
+                    entity,
+                    "",
+                    true,
+                    &|id| ids.get(id).cloned().unwrap_or_default(),
+                    &mut |_, target| {
+                        targets.push(target);
+                        true
+                    },
+                );
+            }
             targets
         })
         .collect()
