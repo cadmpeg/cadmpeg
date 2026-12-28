@@ -5,7 +5,7 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use super::{edge_ref, index_of_loops, topology_with_inner_loop, FaceRecipeIndex};
 use crate::test_support::history::{four_face_bounded_operand, unlocated_recipe_reference};
 
-type Node<'a> = (&'a [i32], &'a [&'a [i32]]);
+pub(super) type Node<'a> = (&'a [i32], &'a [&'a [i32]]);
 
 const EDGES: &[(i64, i64, i64)] = &[
     (10, 1, 2),
@@ -31,7 +31,7 @@ const SLIT_NODES: [Node<'_>; 4] = [
 
 /// An operand whose prefix operand `n` names the faces `lanes[n]`, with one
 /// node for each entry of `nodes`: the faces that it names and its clauses.
-fn operand(lanes: &[&[i64]], nodes: &[Node<'_>]) -> DesignFaceOperand {
+pub(super) fn operand(lanes: &[&[i64]], nodes: &[Node<'_>]) -> DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     operand.recipe_references = (0..)
         .zip(lanes)
@@ -60,7 +60,7 @@ fn operand(lanes: &[&[i64]], nodes: &[Node<'_>]) -> DesignFaceOperand {
     operand
 }
 
-fn bound(index: &FaceRecipeIndex, operand: &DesignFaceOperand) -> Option<i64> {
+pub(super) fn bound(index: &FaceRecipeIndex, operand: &DesignFaceOperand) -> Option<i64> {
     assert!(FaceRecipeIndex::reads(operand));
     index
         .resolve_boundary_program(
@@ -70,7 +70,7 @@ fn bound(index: &FaceRecipeIndex, operand: &DesignFaceOperand) -> Option<i64> {
         .unwrap()
 }
 
-fn with_node<'a>(nodes: &[Node<'a>], at: usize, node: Node<'a>) -> Vec<Node<'a>> {
+pub(super) fn with_node<'a>(nodes: &[Node<'a>], at: usize, node: Node<'a>) -> Vec<Node<'a>> {
     let mut nodes = nodes.to_vec();
     nodes[at] = node;
     nodes
