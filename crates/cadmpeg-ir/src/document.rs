@@ -53,6 +53,7 @@ mod design_references;
 pub(crate) mod legacy;
 #[doc(hidden)]
 pub mod native_view;
+mod occurrence_references;
 pub(crate) mod one_zero;
 
 struct UnknownProjection<T>(T);
@@ -1231,13 +1232,21 @@ macro_rules! stored_iter {
     }};
 }
 
-pub(crate) fn stored_deltas(ir: &CadIr) -> impl Iterator<Item = (&'static str, &str, &crate::design::evaluation::StateDelta)> {
+pub(crate) fn stored_deltas(
+    ir: &CadIr,
+) -> impl Iterator<Item = (&'static str, &str, &crate::design::evaluation::StateDelta)> {
     stored_iter!(ir, iter, as_ref)
 }
 
 pub(crate) fn stored_deltas_mut(
     ir: &mut CadIr,
-) -> impl Iterator<Item = (&'static str, &str, &mut crate::design::evaluation::StateDelta)> {
+) -> impl Iterator<
+    Item = (
+        &'static str,
+        &str,
+        &mut crate::design::evaluation::StateDelta,
+    ),
+> {
     stored_iter!(ir, iter_mut, as_mut, mut)
 }
 

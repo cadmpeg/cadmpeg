@@ -142,14 +142,12 @@ pub fn rescoped<T: Serialize + DeserializeOwned>(
 macro_rules! rescope_arena {
     (design, $ir:ident, $field:ident, $ctx:ident, $identity:ident) => {
         for record in &mut $ir.design.$field {
-            *record =
-                rescoped_record($ctx, record, "design", stringify!($field), $identity)?;
+            *record = rescoped_record($ctx, record, "design", stringify!($field), $identity)?;
         }
     };
     (process, $ir:ident, $field:ident, $ctx:ident, $identity:ident) => {
         for record in &mut $ir.process.$field {
-            *record =
-                rescoped_record($ctx, record, "process", stringify!($field), $identity)?;
+            *record = rescoped_record($ctx, record, "process", stringify!($field), $identity)?;
         }
     };
     ($home:ident, $($rest:tt)*) => {};

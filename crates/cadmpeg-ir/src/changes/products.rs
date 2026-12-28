@@ -2,8 +2,9 @@
 //! The root definition of a document, and the meshes that show it.
 
 use crate::document::CadIr;
-use crate::ids::{BodyId, ProductDefinitionId};
-use crate::products::{ExternalDocument, ProductDefinition};
+use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::products::{ExternalDocument, Occurrence, ProductDefinition};
+use crate::transform::Transform;
 
 /// Limits and entity-admission accounting for [`CadIr::place_multiple_roots`].
 pub struct RootPlacement<'a> {
