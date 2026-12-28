@@ -387,7 +387,7 @@ impl<'a> BoundedReader<'a> {
     }
 
     pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], FramingError> {
-        self.read_checked(N, |view| view.array())
+        self.read_checked(N, View::array)
     }
 
     fn short_read(&self, offset: usize, count: usize) -> FramingError {
@@ -664,14 +664,14 @@ pub(crate) fn long_chunk_at(
     Ok(chunk)
 }
 
-pub(crate) fn open_anonymous<'a>(
-    bytes: &'a [u8],
+pub(crate) fn open_anonymous(
+    bytes: &[u8],
     offset: usize,
     end: usize,
     archive: ArchiveVersion,
     typecode: u32,
     message: impl Into<String>,
-) -> Result<(Chunk, BoundedReader<'a>), FramingError> {
+) -> Result<(Chunk, BoundedReader<'_>), FramingError> {
     let chunk = long_chunk_at(bytes, offset, end, archive, typecode, message)?;
     let reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
     Ok((chunk, reader))
@@ -802,7 +802,7 @@ where
         format_args!("{family} anonymous"),
         warnings,
     )?;
-    parent.advance_past(&chunk)
+    parent.advance_past(chunk)
 }
 
 pub(crate) fn finish_anonymous_direct_chunk(

@@ -564,7 +564,7 @@ fn read_versioned_chunk<T>(
     let value = parse(&mut reader, minor)?;
     match finish {
         ChunkFinish::Direct => {
-            finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?
+            finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
         }
         ChunkFinish::ChecksumOnly => parent.advance_past(&chunk)?,
     }
@@ -1834,7 +1834,7 @@ fn finish_chunk(
     warnings: &mut Diagnostics,
 ) -> Result<(), SubdError> {
     warn_unread_bytes(&child, "SubD", warnings);
-    parent.advance_past(&chunk)?;
+    parent.advance_past(chunk)?;
     Ok(())
 }
 

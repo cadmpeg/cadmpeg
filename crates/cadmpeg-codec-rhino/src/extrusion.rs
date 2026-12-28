@@ -910,7 +910,7 @@ fn finish_anonymous(
 ) -> Result<(), GeometryError> {
     child.skip_remaining()?;
     crate::chunks::warn_checksum(data, chunk, checksum.children, checksum.name, warnings)?;
-    parent.advance_past(&chunk)?;
+    parent.advance_past(chunk)?;
     Ok(())
 }
 
