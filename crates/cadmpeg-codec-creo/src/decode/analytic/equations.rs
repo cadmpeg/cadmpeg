@@ -237,8 +237,8 @@ impl CarrierEquation {
                 circular(torus.major_radius, torus.minor_radius),
             ),
         };
-        let reference = axis.perpendicular_part(reference.into());
-        let x = unit_direction(reference.into()).unwrap_or_else(|| axis.derived_reference());
+        let x = (axis.perpendicular_direction(reference.into()))
+            .unwrap_or_else(|| axis.derived_reference());
         let (x, z) = (*x.as_raw(), *axis.as_raw());
         Some(RevolvedForm {
             origin: origin.into(),
