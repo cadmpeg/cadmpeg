@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validated UTF-16 text borrowed from a counted source field.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::utf16le_units;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,9 +31,8 @@ impl<'a> Utf16View<'a> {
                 }
                 ascii_units += 1;
             } else {
-                let mut view = View::over_retained(&raw[ascii_units * 2..]);
                 let mut utf8_len = ascii_units;
-                for character in char::decode_utf16(std::iter::from_fn(|| view.u16_le())) {
+                for character in char::decode_utf16(utf16le_units(&raw[ascii_units * 2..])) {
                     let ch = character.ok()?;
                     if rejects(ch) {
                         return None;
@@ -64,8 +63,7 @@ impl<'a> Utf16View<'a> {
     }
 
     pub fn chars(self) -> impl Iterator<Item = char> + 'a {
-        let mut view = View::over_retained(self.raw);
-        char::decode_utf16(std::iter::from_fn(move || view.u16_le())).flatten()
+        char::decode_utf16(utf16le_units(self.raw)).flatten()
     }
     pub fn is_empty(self) -> bool {
         self.utf8_len == 0

@@ -120,6 +120,18 @@ fn rename<T: Serialize + DeserializeOwned>(
     Ok(())
 }
 
+/// The members that hold a text of the source. An identity is never one of them.
+const FREE_TEXT: [&str; 8] = [
+    "name",
+    "source_name",
+    "label",
+    "title",
+    "text",
+    "content",
+    "comment",
+    "description",
+];
+
 fn rename_value(value: &mut Value, names: &HashMap<String, String>, own: Option<&str>) -> bool {
     let renamed = |text: &str| names.get(text).filter(|_| own != Some(text)).cloned();
     match value {
@@ -136,8 +148,14 @@ fn rename_value(value: &mut Value, names: &HashMap<String, String>, own: Option<
         }
         Value::Object(members) => {
             let mut changed = false;
+            let holds_text =
+                matches!(members.get("kind"), Some(Value::String(kind)) if kind == "text");
             for (key, mut member) in std::mem::take(members) {
-                changed |= rename_value(&mut member, names, own);
+                let stored_text = member.is_string()
+                    && (FREE_TEXT.contains(&key.as_str()) || holds_text && key == "value");
+                if !stored_text {
+                    changed |= rename_value(&mut member, names, own);
+                }
                 let name = renamed(&key);
                 changed |= name.is_some();
                 members.insert(name.unwrap_or(key), member);
@@ -145,5 +163,67 @@ fn rename_value(value: &mut Value, names: &HashMap<String, String>, own: Option<
             changed
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::FeatureId;
+
+    use super::super::sketches::Projected;
+    use super::{after, insert};
+
+    #[test]
+    fn insert_keeps_feature_name_equal_to_wall_id() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let wall_id = FeatureId::mint("fcstd:design:feature#Wall").unwrap();
+        let other_id = FeatureId::mint("fcstd:design:feature#Other").unwrap();
+        let op = || FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("fcstd:test"),
+            marker: None,
+            geometry: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+        };
+        let wall = Feature::new(wall_id.clone(), FeatureDefinition::new(op()));
+        let mut other = Feature::new(other_id.clone(), FeatureDefinition::new(op()));
+        other.name = Some(wall_id.to_string());
+        let unfold = after(&wall, op()).unwrap();
+        let mut features = vec![wall, other];
+        let mut sketches = Projected::default();
+        insert(
+            &ctx,
+            BTreeMap::from([(wall_id.clone(), unfold)]),
+            &mut features,
+            &mut sketches,
+            &mut [],
+            &mut [],
+        )
+        .unwrap();
+        let found = features.iter().find(|f| f.id == other_id).unwrap();
+        assert_eq!(found.name.as_deref(), Some(wall_id.as_str()));
+    }
+
+    #[test]
+    fn a_text_keeps_its_words_and_a_reference_takes_the_new_name() {
+        let names = std::collections::HashMap::from([("a#1".to_owned(), "a#2".to_owned())]);
+        let mut value = cadmpeg_core::json!([
+            {"kind": "text", "value": "a#1"},
+            {"kind": "parameter", "value": "a#1"},
+        ]);
+        assert!(super::rename_value(&mut value, &names, None));
+        assert_eq!(
+            value,
+            cadmpeg_core::json!([
+                {"kind": "text", "value": "a#1"},
+                {"kind": "parameter", "value": "a#2"},
+            ])
+        );
     }
 }

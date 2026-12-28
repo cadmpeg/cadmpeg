@@ -11,6 +11,7 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
 use super::support_uv::parameterization_equivalent_surfaces_with_index;
+use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
@@ -189,7 +190,7 @@ pub(in crate::xt) fn parameter_in_closed_spine(
 }
 
 /// The parameters of one turn of a blend `spine` that closes: its period, or
-/// the knot domain of a B-spline whose ends meet within the linear resolution.
+/// the knot domain of a B-spline whose ends meet.
 pub(in crate::xt) fn spine_turn<'ctx, 'arena: 'ctx>(
     admission: impl Into<cadmpeg_ir::eval::admission::EvaluationAdmission<'ctx, 'arena>>,
     spine: &SolvedCurveGeometry,
@@ -206,7 +207,9 @@ pub(in crate::xt) fn spine_turn<'ctx, 'arena: 'ctx>(
     };
     let gap = cadmpeg_ir::eval::edge_range::closure(admission, spine, domain)?;
     Ok(gap
-        .is_some_and(|(_, gap)| gap <= crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM)
+        .is_some_and(|(start, gap)| {
+            cadmpeg_ir::eval::edge_range::closes_within_rounding(start.get(), gap)
+        })
         .then_some(domain))
 }
 
@@ -2451,12 +2454,7 @@ fn section_contact_direction_with_index_and_budget(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
     let unit = |point: Point3| {
-        FiniteVector3::new(Vector3::new(
-            point.x - query.center.x,
-            point.y - query.center.y,
-            point.z - query.center.z,
-        ))
-        .and_then(FiniteVector3::unit_nonzero)
+        FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
     };
     let spine_lane = spine_contact_point_with_index_and_budget_and_options(
         index,
@@ -2472,8 +2470,42 @@ fn section_contact_direction_with_index_and_budget(
         geometry_budget,
     )?;
     if let Some(point) = spine_lane {
-        return Ok(unit(point));
+        if touches_ball(index, query.spine, (query.center, query.radius), point) {
+            return Ok(unit(point));
+        }
     }
+    let solved =
+        solved_contact_direction_with_index_and_budget(index, query, depth, geometry_budget)?;
+    Ok(solved.or_else(|| spine_lane.and_then(unit)))
+}
+
+/// Whether `contact` lies one radius from the ball centre, within the tolerance
+/// of the spine. A row of a coarse spine can name another point of the support.
+fn touches_ball(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    spine: &CurveId,
+    (center, radius): (Point3, f64),
+    contact: Point3,
+) -> bool {
+    let tolerance = index
+        .ir()
+        .tolerances
+        .linear
+        .get()
+        .max(curve_fit_tolerance_with_index(index, spine));
+    (Point3::distance(contact, center) - radius).abs() <= tolerance
+}
+
+/// The direction from the ball centre to its contact, from the support alone.
+fn solved_contact_direction_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    query: &BallContactQuery<'_>,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    let unit = |point: Point3| {
+        FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
+    };
     if let Some(edge) = support_pair_edge_with_index(index, query.support) {
         return Ok(support_pair_edge_contact_with_index_and_budget(
             index,
@@ -2747,13 +2779,18 @@ fn blend_boundary_point_with_index_and_budget(
         depth + 1,
         geometry_budget,
     )?;
-    if let Some(point) = point {
-        geometry_budget
-            .blend_frame_cache()
-            .borrow_mut()
-            .remember_boundary_point(surface, parameter, boundary, point);
+    let Some(point) = point else {
+        return Ok(None);
+    };
+    let center = model_curve_point_with_index_and_budget(index, spine, parameter, geometry_budget)?;
+    if center.is_some_and(|center| !touches_ball(index, spine, (center, radius), point)) {
+        return Ok(None);
     }
-    Ok(point)
+    geometry_budget
+        .blend_frame_cache()
+        .borrow_mut()
+        .remember_boundary_point(surface, parameter, boundary, point);
+    Ok(Some(point))
 }
 
 struct BlendBoundaryFit<'inputs> {
@@ -2852,39 +2889,63 @@ pub(super) fn blend_boundary_parameter_from_contact_pcurve(
         )?,
         None => None,
     };
-    let parameter = match seeded {
-        Some(parameter) => Some(parameter),
-        None => closest_pcurve_parameter_from_coarse_grid(
+    let surface_point = |uv: FinitePoint2| {
+        decoded_surface_point_with_geometry_and_budget(
+            index,
+            support,
+            support_geometry,
+            uv.u,
+            uv.v,
+            0,
+            geometry_budget,
+        )
+    };
+    let reaching =
+        |parameter: f64, from: Point3, tolerance: f64| {
+            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, contact_pcurve, parameter),
+            )?
+            else {
+                return Ok(false);
+            };
+            let at = surface_point(uv)?;
+            Ok::<_, cadmpeg_core::decode::ResourceLimit>(
+                at.is_some_and(|at| at.distance(from) <= tolerance),
+            )
+        };
+    let whole = || {
+        closest_pcurve_parameter_from_coarse_grid(
             geometry_budget.ctx,
             contact_pcurve,
             support_uv.get(),
-        )?,
+        )
     };
-    let Some(parameter) = parameter else {
+    let mut found = seeded;
+    if found.is_none() {
+        found = whole()?;
+    }
+    let Some(mut parameter) = found else {
         return Ok(None);
     };
-    let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        geometry_budget.ctx,
-        contact_pcurve,
-        parameter,
-    ))?
-    else {
-        return Ok(None);
-    };
-    let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
-        index,
-        support,
-        support_geometry,
-        uv.u,
-        uv.v,
-        0,
-        geometry_budget,
-    )?
-    else {
-        return Ok(None);
-    };
-    if Point3::distance(candidate, target.point) > target.tolerance {
-        return Ok(None);
+    if !reaching(parameter, target.point, target.tolerance)? {
+        // The foot from the seed can lie on another part of the pcurve. The
+        // foot on the whole pcurve counts only for a point of the rail itself:
+        // a wide tolerance would move a curve beside the rail onto it.
+        if seeded.is_none() {
+            return Ok(None);
+        }
+        let (Some(whole), Some(on_support)) = (whole()?, surface_point(support_uv)?) else {
+            return Ok(None);
+        };
+        if !reaching(
+            whole,
+            on_support,
+            target.tolerance.min(LINEAR_RESOLUTION_MM),
+        )? || on_support.distance(target.point) > target.tolerance
+        {
+            return Ok(None);
+        }
+        parameter = whole;
     }
     let boundary = blend_support_section_boundary_with_index_and_budget(
         index,
@@ -4258,9 +4319,18 @@ fn constant_surface_offset_between_with_index(
             &offset_base.id,
             depth + 1,
             ctx,
-        )?,
+        )?
+        .map(|offset| offset.distance),
     };
     Ok(base_offset.map(|base_offset| base_offset + offset_distance - support_offset))
+}
+
+/// How one blend is the offset of another on the same spine.
+#[derive(Clone, Copy)]
+struct BlendOffset {
+    distance: f64,
+    /// Whether the two blends list their supports in opposite order.
+    crossed: bool,
 }
 
 fn blend_surface_offset_with_index(
@@ -4269,7 +4339,7 @@ fn blend_surface_offset_with_index(
     offset: &SurfaceId,
     depth: usize,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<BlendOffset>, cadmpeg_core::decode::ResourceLimit> {
     let _depth = ctx.enter_nested_limit("blend surface offset depth")?;
     if depth >= 32 {
         return Ok(None);
@@ -4297,8 +4367,8 @@ fn blend_surface_offset_with_index(
     }
     let distance = offset_radius - support_radius;
     let magnitude = distance.abs();
-    let mut matches = 0;
-    for permutation in [[0usize, 1usize], [1usize, 0usize]] {
+    let mut order = None;
+    for (permutation, crossed) in [([0usize, 1usize], false), ([1usize, 0usize], true)] {
         let mut matched = true;
         for (support_index, offset_index) in permutation.into_iter().enumerate() {
             if support_reversed[support_index] != offset_reversed[offset_index] {
@@ -4319,9 +4389,11 @@ fn blend_surface_offset_with_index(
                 break;
             }
         }
-        matches += usize::from(matched);
+        if matched && order.replace(crossed).is_some() {
+            return Ok(None);
+        }
     }
-    Ok((matches == 1).then_some(distance))
+    Ok(order.map(|crossed| BlendOffset { distance, crossed }))
 }
 
 pub(crate) fn blend_contact_offset_matches(
@@ -5269,7 +5341,26 @@ fn settled_blend_rail_start(
     blend_rail_start_at_points(index, surface, spine, &points, depth, ctx)
 }
 
+/// What [`state_blend_supports_in_rail_order`] changed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RailOrders {
+    /// The blends reordered.
+    pub reordered: usize,
+    /// The completed pcurves on them that no measurement in the new order
+    /// places within the bound of their completion.
+    pub unconfirmed_pcurves: usize,
+}
+
 type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
+
+/// A derived lane whose rail its support gives.
+pub(super) struct RailLane {
+    pub(super) geometry: PcurveGeometry,
+    /// Whether the lane named the other rail before.
+    pub(super) moved: bool,
+}
+
+pub(super) type RailLanes = BTreeMap<SurfaceId, Vec<RailLane>>;
 
 /// The rail orders in which pcurve completion stated its lanes on blends,
 /// which [`state_blend_supports_in_rail_order`] reads.
@@ -5277,6 +5368,12 @@ type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 pub struct CompletedRailOrders {
     serialized: BTreeSet<String>,
     assumed: BTreeMap<SurfaceId, Vec<DerivedLane>>,
+    /// The derived lanes of one section parameter: the curve lies on a rail.
+    rails: Vec<(cadmpeg_ir::ids::ProceduralCurveId, usize)>,
+    departures: Vec<(
+        cadmpeg_ir::ids::PcurveId,
+        super::support_uv::DepartureStatement,
+    )>,
 }
 
 impl CompletedRailOrders {
@@ -5336,10 +5433,12 @@ impl CompletedRailOrders {
                 let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
                     continue;
                 };
+                let assumed =
+                    assumed.contains(surface.as_str()) && !read.contains_key(surface.as_str());
+                let rail = constant_section_parameter(&pcurve.geometry).is_some();
                 if stated_before.contains(&(index, side))
                     || !matches!(pcurve.geometry, PcurveGeometry::Nurbs { .. })
-                    || !assumed.contains(surface.as_str())
-                    || read.contains_key(surface.as_str())
+                    || !(assumed || rail)
                     || ir
                         .geometry
                         .pcurves
@@ -5349,101 +5448,206 @@ impl CompletedRailOrders {
                 {
                     continue;
                 }
-                self.assumed.entry(surface.clone()).or_default().push((
-                    procedural.id.clone(),
-                    side,
-                    pcurve.geometry.clone(),
-                ));
+                if rail {
+                    self.rails.push((procedural.id.clone(), side));
+                }
+                if assumed {
+                    self.assumed.entry(surface.clone()).or_default().push((
+                        procedural.id.clone(),
+                        side,
+                        pcurve.geometry.clone(),
+                    ));
+                }
             }
         }
     }
 
+    pub(crate) fn hold_departures(
+        &mut self,
+        departures: Vec<(
+            cadmpeg_ir::ids::PcurveId,
+            super::support_uv::DepartureStatement,
+        )>,
+    ) {
+        self.departures = departures;
+    }
+
     fn restate_swapped(&self, ir: &mut cadmpeg_ir::document::CadIr, swapped: &[SurfaceId]) {
-        let mut curves = BTreeMap::new();
-        let mut uses = BTreeMap::new();
-        for surface in swapped {
-            if let Some(lanes) = self.assumed.get(surface) {
-                uses.insert(surface, (lanes, BTreeSet::new()));
-                for (id, side, derived) in lanes {
-                    curves
-                        .entry(id)
-                        .or_insert_with(Vec::new)
-                        .push((side, derived));
-                }
-            }
-        }
-        if uses.is_empty() {
-            return;
-        }
-        for procedural in &mut ir.geometry.procedural_curves {
-            let Some(lanes) = curves.get(&procedural.id) else {
-                continue;
-            };
-            for &(side, derived) in lanes {
-                procedural.edit_definition(|definition| {
-                    let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
-                        return;
-                    };
-                    let flipped = context.sides()[*side]
-                        .pcurve
-                        .as_ref()
-                        .filter(|pcurve| {
-                            pcurve.parameter_range.is_none() && pcurve.geometry == *derived
-                        })
-                        .and_then(|_| section_parameter_flipped(derived));
-                    if let Some(flipped) = flipped {
-                        context.set_unmapped_pcurve(*side, Some(flipped));
-                    }
-                });
-            }
-        }
-        let faces: HashMap<_, _, FastBuildHasher> = ir
-            .geometry
-            .faces
+        let lanes = swapped
             .iter()
-            .filter(|face| uses.contains_key(&face.surface))
-            .map(|face| (&face.id, &face.surface))
+            .filter_map(|surface| Some((surface, self.assumed.get(surface)?)))
             .collect();
-        let loops = loops_from_faces(&faces, &ir.geometry.loops);
-        for coedge in &ir.geometry.coedges {
-            if let Some((_, used)) = loops
-                .get(&coedge.owner_loop)
-                .and_then(|surface| uses.get_mut(*surface))
-            {
-                used.extend(coedge.pcurves.iter().map(|item| &item.pcurve));
-            }
+        reverse_lanes(ir, &lanes);
+    }
+
+    /// Puts each derived lane of one section parameter on the rail of the
+    /// support that its curve lies on: the start of the section for the first
+    /// support, its end for the second. The surface on the other side of the
+    /// curve names that support, so that no distance decides it: on a coarse
+    /// spine the measured distances of both rails can be alike. Returns the
+    /// lanes with a known rail by their blend.
+    fn state_rails(&self, ir: &mut cadmpeg_ir::document::CadIr) -> RailLanes {
+        let mut settled = RailLanes::new();
+        let mut reversed = BTreeMap::<SurfaceId, Vec<DerivedLane>>::new();
+        if self.rails.is_empty() {
+            return settled;
         }
-        let positions: BTreeMap<_, _> = ir
-            .geometry
-            .pcurves
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.id.clone(), i))
-            .collect();
-        for surface in swapped {
-            let Some((lanes, used)) = uses.get(surface) else {
-                continue;
-            };
-            for id in used {
-                let Some(&position) = positions.get(*id) else {
+        {
+            let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+            for (id, side) in &self.rails {
+                let Some(ProceduralCurveDefinition::Intersection { context, .. }) = index
+                    .procedural_curves(id.as_str(), cadmpeg_ir::index::StandardIndex)
+                    .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
+                else {
                     continue;
                 };
-                let pcurve = &mut ir.geometry.pcurves[position];
-                if !lanes
-                    .iter()
-                    .any(|(_, _, derived)| pcurve.geometry == *derived)
-                {
+                let [first, second] = context.sides();
+                let (lane, opposite) = if *side == 0 {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                let (Some(surface), Some(pcurve), Some(opposite)) =
+                    (&lane.surface, &lane.pcurve, &opposite.surface)
+                else {
+                    continue;
+                };
+                let Some((_, blend)) = index
+                    .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
+                    .and_then(|surface| blend_without_a_solved_form(&index, surface))
+                else {
+                    continue;
+                };
+                let on_second = match blend.supports.map(|support| support == opposite) {
+                    [true, false] => false,
+                    [false, true] => true,
+                    _ => continue,
+                };
+                let Some(section) = constant_section_parameter(&pcurve.geometry) else {
+                    continue;
+                };
+                let moved = (section > 0.5) != on_second;
+                if moved && pcurve.parameter_range.is_some() {
                     continue;
                 }
-                if let Some(flipped) = section_parameter_flipped(&pcurve.geometry) {
-                    pcurve.geometry = flipped;
+                let mut geometry = pcurve.geometry.clone();
+                if moved {
+                    let Some(flipped) = section_parameter_flipped(&geometry) else {
+                        continue;
+                    };
+                    reversed.entry(surface.clone()).or_default().push((
+                        id.clone(),
+                        *side,
+                        std::mem::replace(&mut geometry, flipped),
+                    ));
                 }
+                settled
+                    .entry(surface.clone())
+                    .or_default()
+                    .push(RailLane { geometry, moved });
+            }
+        }
+        reverse_lanes(ir, &reversed.iter().collect());
+        settled
+    }
+}
+
+/// Reverses the section parameter of each of `lanes`, by their blend, that is
+/// still as it was derived, and of the coedge pcurves that copy it.
+fn reverse_lanes(
+    ir: &mut cadmpeg_ir::document::CadIr,
+    lanes: &BTreeMap<&SurfaceId, &Vec<DerivedLane>>,
+) {
+    let mut curves = BTreeMap::new();
+    let mut uses = BTreeMap::new();
+    for (surface, lanes) in lanes {
+        uses.insert(*surface, (*lanes, BTreeSet::new()));
+        for (id, side, derived) in *lanes {
+            curves
+                .entry(id)
+                .or_insert_with(Vec::new)
+                .push((side, derived));
+        }
+    }
+    if uses.is_empty() {
+        return;
+    }
+    for procedural in &mut ir.geometry.procedural_curves {
+        let Some(lanes) = curves.get(&procedural.id) else {
+            continue;
+        };
+        for &(side, derived) in lanes {
+            procedural.edit_definition(|definition| {
+                let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
+                    return;
+                };
+                let flipped = context.sides()[*side]
+                    .pcurve
+                    .as_ref()
+                    .filter(|pcurve| {
+                        pcurve.parameter_range.is_none() && pcurve.geometry == *derived
+                    })
+                    .and_then(|_| section_parameter_flipped(derived));
+                if let Some(flipped) = flipped {
+                    context.set_unmapped_pcurve(*side, Some(flipped));
+                }
+            });
+        }
+    }
+    let faces: HashMap<_, _, FastBuildHasher> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|face| uses.contains_key(&face.surface))
+        .map(|face| (&face.id, &face.surface))
+        .collect();
+    let loops = loops_from_faces(&faces, &ir.geometry.loops);
+    for coedge in &ir.geometry.coedges {
+        if let Some((_, used)) = loops
+            .get(&coedge.owner_loop)
+            .and_then(|surface| uses.get_mut(*surface))
+        {
+            used.extend(coedge.pcurves.iter().map(|item| &item.pcurve));
+        }
+    }
+    let positions: BTreeMap<_, _> = ir
+        .geometry
+        .pcurves
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.id.clone(), i))
+        .collect();
+    for (lanes, used) in uses.values() {
+        for id in used {
+            let Some(&position) = positions.get(*id) else {
+                continue;
+            };
+            let pcurve = &mut ir.geometry.pcurves[position];
+            if !lanes
+                .iter()
+                .any(|(_, _, derived)| pcurve.geometry == *derived)
+            {
+                continue;
+            }
+            if let Some(flipped) = section_parameter_flipped(&pcurve.geometry) {
+                pcurve.geometry = flipped;
             }
         }
     }
 }
 
-fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
+/// The section parameter that every control point of a lane has.
+fn constant_section_parameter(geometry: &PcurveGeometry) -> Option<f64> {
+    let PcurveGeometry::Nurbs { nurbs } = geometry else {
+        return None;
+    };
+    let points = nurbs.control_points();
+    let mut points = points.iter().map(|point| point.get().v);
+    let section = points.next()?;
+    points.all(|v| v == section).then_some(section)
+}
+
+pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
@@ -5468,8 +5672,9 @@ fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry
 /// slice of its own. A blend whose lanes `completed` states in the serialized
 /// order, read from its sections, keeps that order. A reordered blend whose
 /// lanes completion derived under an assumed order takes those lanes, and the
-/// coedge pcurves that copy them, in its new order. Returns the number of
-/// blends reordered.
+/// coedge pcurves that copy them, in its new order. The fit tolerance of each
+/// completed pcurve on it is measured again, and a pcurve that is nearer to its
+/// edge in the new order when reversed is reversed.
 ///
 /// # Errors
 ///
@@ -5478,8 +5683,163 @@ pub fn state_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
-) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
     state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
+}
+
+/// Exchanges the supports of a blend of constant radius.
+fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
+    let mut swapped = false;
+    procedural.edit_definition(|definition| {
+        let ProceduralSurfaceDefinition::Blend(payload) = definition else {
+            return;
+        };
+        let [first, second] = payload.supports().clone();
+        let radius = match payload.radius() {
+            BlendRadiusLaw::Constant { signed_radius } => {
+                let magnitude = signed_radius.get().abs();
+                let signed = if second.as_ref().is_some_and(|support| support.reversed) {
+                    -magnitude
+                } else {
+                    magnitude
+                };
+                BlendRadiusLaw::constant(signed).ok()
+            }
+            _ => None,
+        };
+        if let Some(radius) = radius {
+            payload.set_supports([second, first]);
+            payload.set_radius(radius);
+            swapped = true;
+        }
+    });
+    swapped
+}
+
+/// States the supports of the blends from surface `surface_start` on in rail
+/// order where both supports are solved. The section order of such a blend can
+/// be read before any lane on it is derived. The model evaluator takes `v` from
+/// the first listed support, so that a lane which is measured before the
+/// reorder would be measured on the other rail. A spine row on the offset of a
+/// blend also places the contact on the blend itself, so that a blend and its
+/// offsets change their order together. Each comparison of two blends on one
+/// spine takes a unit of `geometry_budget`.
+pub(crate) fn state_solved_blend_supports_in_rail_order(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::document::CadIr,
+    surface_start: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+    if !ir
+        .geometry
+        .surfaces
+        .iter()
+        .skip(surface_start)
+        .any(|surface| matches!(surface.geometry, SurfaceGeometry::Procedural { .. }))
+    {
+        return Ok(());
+    }
+    let mut others = CompletedRailOrders::default();
+    let mut first_supports = BTreeMap::new();
+    let mut new_blends = Vec::new();
+    {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let solved = |support: &SurfaceId| {
+            index
+                .surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_some_and(|surface| surface.geometry.solved().is_some())
+        };
+        for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
+            let Some((_, blend)) = blend_without_a_solved_form(&index, surface) else {
+                continue;
+            };
+            if position >= surface_start {
+                new_blends.push(surface.id.clone());
+            }
+            if position >= surface_start && blend.supports.into_iter().all(solved) {
+                first_supports.insert(surface.id.clone(), blend.supports[0].clone());
+            } else {
+                others.serialized.insert(surface.id.as_str().to_owned());
+            }
+        }
+    }
+    if first_supports.is_empty()
+        || state_blend_supports_in_rail_order(ctx, ir, &others)?.reordered == 0
+    {
+        return Ok(());
+    }
+    let offsets = {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let mut reordered = BTreeSet::new();
+        let mut reordered_on = BTreeMap::<_, Vec<_>>::new();
+        for (surface, first) in &first_supports {
+            let Some(blend) = blend_surface_definition_with_index(&index, surface) else {
+                continue;
+            };
+            if blend.supports[0] != first {
+                reordered.insert(surface);
+                reordered_on.entry(blend.spine).or_default().push(surface);
+            }
+        }
+        let mut offsets = BTreeSet::new();
+        'blends: for other in new_blends.iter().filter(|other| !reordered.contains(other)) {
+            let Some(blends) = blend_surface_definition_with_index(&index, other)
+                .and_then(|blend| reordered_on.get(blend.spine))
+            else {
+                continue;
+            };
+            for surface in blends {
+                if !geometry_budget.charge() {
+                    break 'blends;
+                }
+                if blend_surface_offset_with_index(&index, surface, other, 0, ctx)?
+                    .is_some_and(|offset| offset.crossed)
+                {
+                    offsets.extend(
+                        index
+                            .procedural_surface_for_surface(
+                                other.as_str(),
+                                cadmpeg_ir::index::StandardIndex,
+                            )
+                            .map(|procedural| procedural.id.clone()),
+                    );
+                    break;
+                }
+            }
+        }
+        offsets
+    };
+    for procedural in &mut ir.geometry.procedural_surfaces {
+        if offsets.contains(&procedural.id) {
+            swap_blend_supports(procedural);
+        }
+    }
+    Ok(())
+}
+
+/// The blend that `surface` states, where nothing but its construction gives its
+/// points. A solved cache or a native form has its own parameters, so that the
+/// supports of such a blend do not change their order.
+fn blend_without_a_solved_form<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &cadmpeg_ir::geometry::Surface,
+) -> Option<(&'a ProceduralSurface, CircularBlendDefinition<'a>)> {
+    let SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    } = &surface.geometry
+    else {
+        return None;
+    };
+    let procedural = index
+        .procedural_surface_for_surface(surface.id.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let ProceduralSurfaceDefinition::Blend(payload) = procedural.definition() else {
+        return None;
+    };
+    if procedural.id != *construction || payload.native().is_some() {
+        return None;
+    }
+    blend_surface_definition_from_procedural(procedural).map(|blend| (procedural, blend))
 }
 
 struct RailCandidate<'a> {
@@ -5502,8 +5862,8 @@ pub fn state_blend_supports_in_rail_order_with_solves(
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
     solves: Option<&ReplaySolves>,
-) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
-    let reordered = {
+) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
+    let reordered = 'reordered: {
         type Lookup<K, V> =
             std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
         type Membership<K> =
@@ -5518,7 +5878,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             })
             .collect();
         if proc_surfaces.is_empty() {
-            return Ok(0);
+            break 'reordered BTreeMap::new();
         }
         let faces: Lookup<_, _> = ir
             .geometry
@@ -5528,7 +5888,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             .map(|face| (&face.id, (&face.id, &face.surface)))
             .collect();
         if faces.is_empty() {
-            return Ok(0);
+            break 'reordered BTreeMap::new();
         }
         let loop_faces = loops_from_faces(&faces, &ir.geometry.loops);
         let mut needed_edges: Membership<&str> = Membership::default();
@@ -5603,33 +5963,11 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let mut candidates = Vec::new();
         for surface in &ir.geometry.surfaces {
-            let SurfaceGeometry::Procedural {
-                construction,
-                cache: None,
-            } = &surface.geometry
-            else {
-                continue;
-            };
             if completed.serialized.contains(surface.id.as_str()) {
                 continue;
             }
-            let Some(procedural) = index.procedural_surface_for_surface(
-                surface.id.as_str(),
-                cadmpeg_ir::index::StandardIndex,
-            ) else {
-                continue;
-            };
-            if procedural.id.as_str() != construction.as_str() {
-                continue;
-            }
-            let ProceduralSurfaceDefinition::Blend(payload) = procedural.definition() else {
-                continue;
-            };
-            if payload.native().is_some() {
-                continue;
-            }
-            let Some(CircularBlendDefinition { spine, .. }) =
-                blend_surface_definition_from_procedural(procedural)
+            let Some((procedural, CircularBlendDefinition { spine, .. })) =
+                blend_without_a_solved_form(&index, surface)
             else {
                 continue;
             };
@@ -5644,7 +5982,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             });
         }
         if candidates.is_empty() {
-            return Ok(0);
+            break 'reordered BTreeMap::new();
         }
         let version = solves.and_then(ReplaySolves::version);
         let starts = ReplaySolves::rail_starts(
@@ -5686,30 +6024,16 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         let Some(surface) = reordered.get(&procedural.id) else {
             continue;
         };
-        procedural.edit_definition(|definition| {
-            let ProceduralSurfaceDefinition::Blend(payload) = definition else {
-                return;
-            };
-            let [first, second] = payload.supports().clone();
-            let radius = match payload.radius() {
-                BlendRadiusLaw::Constant { signed_radius } => {
-                    let magnitude = signed_radius.get().abs();
-                    let signed = if second.as_ref().is_some_and(|support| support.reversed) {
-                        -magnitude
-                    } else {
-                        magnitude
-                    };
-                    BlendRadiusLaw::constant(signed).ok()
-                }
-                _ => None,
-            };
-            if let Some(radius) = radius {
-                payload.set_supports([second, first]);
-                payload.set_radius(radius);
-                swapped.push(surface.clone());
-            }
-        });
+        if swap_blend_supports(procedural) {
+            swapped.push(surface.clone());
+        }
     }
     completed.restate_swapped(ir, &swapped);
-    Ok(reordered.len())
+    let rails = completed.state_rails(ir);
+    let unconfirmed_pcurves =
+        super::support_uv::restate_departures(ctx, ir, &completed.departures, (&swapped, &rails))?;
+    Ok(RailOrders {
+        reordered: reordered.len(),
+        unconfirmed_pcurves,
+    })
 }

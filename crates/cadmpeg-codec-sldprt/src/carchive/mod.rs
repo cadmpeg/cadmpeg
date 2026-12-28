@@ -25,6 +25,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod flex;
 mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
@@ -85,6 +86,8 @@ pub(crate) struct Walk {
     pub(crate) guides: Vec<reader::WalkedGuides>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// What each sketch record projected from outside its sketch names, in stream order.
+    pub(crate) projections: Vec<reader::WalkedProjection>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
@@ -102,6 +105,7 @@ pub(crate) struct Walk {
     /// that end starts.
     pub(crate) turn_faces: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) surface_turns: Vec<(usize, u32)>,
+    pub(crate) flexes: Vec<flex::WalkedFlex>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
@@ -147,6 +151,8 @@ pub(crate) struct Walk {
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    pub(crate) bend_tables: Vec<String>,
+    pub(crate) helix_ranges: Vec<(Option<u32>, Vec<Vec<f64>>)>,
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
@@ -223,6 +229,8 @@ pub(crate) struct PatternSeeds {
     pub(crate) axis: Option<([f64; 7], u8)>,
     pub(crate) axis_line: bool,
     pub(crate) other_sources: bool,
+    /// The u16 after the seed lists of a sketch-driven pattern.
+    pub(crate) copy_word: Option<u16>,
     pub(crate) body_sources: Option<(usize, usize)>,
     pub(crate) axis_reference: Option<usize>,
     pub(crate) axis_entity: Option<reader::WalkedEntity>,
@@ -255,6 +263,7 @@ fn pattern_seeds(
             parameters: list.parameters.clone(),
             axis: list.axis,
             other_sources: list.other_sources,
+            copy_word: list.copy_word,
             body_sources: list.body_sources,
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
@@ -453,6 +462,7 @@ fn finish(
         })
     });
     let numbered = numbered.collect();
+    let flexes = flex::flexes(&r);
     let walk = Walk {
         top_references: Vec::new(),
         numbered,
@@ -474,6 +484,7 @@ fn finish(
         end_specs: r.end_specs,
         edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
+        projections: r.projections,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
         edge_radii: r.edge_radii,
@@ -487,6 +498,7 @@ fn finish(
         turn_ends: r.turn_ends,
         turn_faces: r.turn_faces,
         surface_turns: r.surface_turns,
+        flexes,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
@@ -528,6 +540,8 @@ fn finish(
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
         chamfer_identity_tails: r.chamfer_identity_tails,
+        bend_tables: r.bend_tables,
+        helix_ranges: r.helix_ranges,
         fillet_zero_blocks: r.fillet_zero_blocks,
         #[cfg(test)]
         trace: r.trace,
@@ -1048,20 +1062,7 @@ fn read_base_body(
 }
 
 fn expected_field_class(r: &mut reader::Reader<'_>, expected: &str) -> reader::Res<()> {
-    let saved = r.p;
-    let index = (|| {
-        let token = r.u16()?;
-        Ok::<_, reader::Stop>(if token == 0x7fff {
-            let long = r.u32()?;
-            (long & 0x8000_0000 != 0).then_some(long & 0x7fff_ffff)
-        } else if token != 0xffff && token & 0x8000 != 0 {
-            Some(u32::from(token & 0x7fff))
-        } else {
-            None
-        })
-    })();
-    r.p = saved;
-    if let Some(index) = index? {
+    if let Some(index) = r.class_tag_at(r.p) {
         if let Some(class) = r.known.get(&index) {
             if &**class != expected {
                 return Err(reader::bad("inconsistent imported field class"));

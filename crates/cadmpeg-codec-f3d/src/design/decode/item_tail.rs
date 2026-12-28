@@ -2,14 +2,15 @@
 //! The feature item tail that ends the record of a timeline item
 //! (f3d.md §3.1, "Feature item tail"), read from the end of the record.
 
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
 
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::layout::named_parameter_scope_tail as tail;
-use crate::metastream::{primary_record_frames, MetaStream};
-use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view_no_control, take_reference};
+use crate::metastream::{primary_record_frames, MetaStream, RegisteredTypes};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view, take_reference};
 use cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
 use cadmpeg_f3d_native::records::feature::derived_base::CONTEXT_TYPE_GUID;
@@ -32,16 +33,12 @@ const KIND_UNITS: usize = 256;
 
 pub(super) struct ItemTails<'a> {
     bytes: &'a [u8],
-    types: &'a HashMap<u64, Vec<&'a str>>,
+    types: &'a RegisteredTypes<'a>,
     frames: HashMap<u64, (usize, usize)>,
 }
 
 impl<'a> ItemTails<'a> {
-    pub(super) fn new(
-        meta: &MetaStream,
-        bytes: &'a [u8],
-        types: &'a HashMap<u64, Vec<&'a str>>,
-    ) -> Self {
+    pub(super) fn new(meta: &MetaStream, bytes: &'a [u8], types: &'a RegisteredTypes<'a>) -> Self {
         Self {
             bytes,
             types,
@@ -87,7 +84,7 @@ impl<'a> ItemTails<'a> {
                 .filter(|at| View::u32_le_at(self.bytes, *at) == Some(u32::MAX))
                 .filter_map(|at| {
                     let kind = at.checked_add(STATE_LEN)?;
-                    lp_utf16_bounded_view_no_control(self.bytes, kind, 1..=KIND_UNITS)
+                    lp_utf16_bounded_view(self.bytes, kind, 1..=KIND_UNITS, Utf16Controls::Reject)
                 })
                 .any(|(kind, kind_end)| {
                     kind.chars().eq(CONTEXT_KIND.chars())
@@ -160,11 +157,7 @@ impl<'a> ItemTails<'a> {
     }
 
     fn registers(&self, record: u64, type_guid: &str) -> bool {
-        self.types.get(&record).is_some_and(|registered| {
-            registered
-                .iter()
-                .any(|registered| registered.eq_ignore_ascii_case(type_guid))
-        })
+        self.types.has(record, type_guid)
     }
 }
 
@@ -177,7 +170,12 @@ fn reference_table(record: &[u8], at: usize) -> Option<Vec<u64>> {
     for _ in 0..count {
         targets.push(take_reference(record, &mut cursor)?.into_local()?.0);
     }
-    lp_utf16_bounded_view_no_control(record, cursor.checked_add(STATE_LEN)?, 1..=KIND_UNITS)?;
+    lp_utf16_bounded_view(
+        record,
+        cursor.checked_add(STATE_LEN)?,
+        1..=KIND_UNITS,
+        Utf16Controls::Reject,
+    )?;
     Some(targets)
 }
 

@@ -4,13 +4,23 @@
 
 Each type below is given by the JSON Schema of its wire form, generated from the reference implementation when this document was released and frozen with it; a change to it is a change of wire (§3.6). The declared order of a type below (§2.5, Order) is the order in which the reference implementation declares the fields and variants of its wire form. An object's `properties` and its `required` list, and a `oneOf`'s variants, are listed in that order. Each type's description states every condition a reader enforces on its values (§2.8). §5.6 states the evaluation of the analytic, NURBS, polyline, and placed carriers. A procedural definition is stated by its fields: this document states no evaluation for it beyond the solved carrier its record caches (D23).
 
+### `Area`
+
+```json
+{
+  "description": "A finite area in square millimetres.",
+  "type": "number",
+  "format": "double"
+}
+```
+
 ### `BlankText`
 
 ```json
 {
   "description": "A text of white space only, the empty text included.",
   "type": "string",
-  "pattern": "^\\s*$"
+  "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"
 }
 ```
 
@@ -6243,6 +6253,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/RevisionCompoundLoftConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6309,6 +6320,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/RevisionSkinConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6394,6 +6406,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/RevisionG2BlendConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6675,6 +6688,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/TSplineSurfaceConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6693,6 +6707,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/HelixSurfaceConstruction"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "construction"
@@ -6819,6 +6834,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/Transform"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "source",
@@ -6868,6 +6884,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "select_outer"
@@ -6904,6 +6921,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "boolean"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "support",
@@ -6933,6 +6951,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/LegacyCache"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind",
         "first",
@@ -7034,6 +7053,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/LegacyCache"
         }
       },
+      "additionalProperties": false,
       "required": [
         "kind"
       ]
@@ -10964,10 +10984,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "type": "object",
   "properties": {
     "parameter_ranges": {
-      "description": "Ordered U and V native parameter intervals.",
+      "description": "U and V native parameter intervals, `None` in a direction where the\nsource records none.",
       "type": "array",
       "items": {
-        "type": "array",
+        "type": [
+          "array",
+          "null"
+        ],
         "items": {
           "type": "number",
           "format": "double"

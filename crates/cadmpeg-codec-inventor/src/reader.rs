@@ -6,7 +6,7 @@
 //! in this crate reports a truncation this way, so a consumer parses one form
 //! and covers the codec.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le_lossy, utf16le_units, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -75,44 +75,38 @@ pub(crate) fn take<'a>(
 }
 
 pub(crate) fn utf16_text_units(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     source: &mut View<'_>,
     count: usize,
     field: &'static str,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<(String, Option<Vec<u16>>), CodecError> {
     let len = count
         .checked_mul(2)
         .ok_or_else(|| CodecError::malformed("Inventor UTF-16 byte length overflow"))?;
     let mut candidate = *source;
     let bytes = take(&mut candidate, len, field)?;
-    let value = match ctx.utf16le_text(bytes, count, false, operation) {
+    let value = match cadmpeg_core::decode::utf16le_text(bytes, count, false) {
         Ok(text) => (text, None),
-        Err(_) => {
-            let mut units = View::over_retained(bytes);
-            (
-                ctx.utf16le_lossy_text(bytes, count, false, operation)?,
-                Some(std::iter::from_fn(|| units.u16_le()).collect()),
-            )
-        }
+        Err(_) => (utf16le_lossy(bytes), Some(utf16le_units(bytes).collect())),
     };
     *source = candidate;
     Ok(value)
 }
 
 pub(crate) fn utf16_text(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     source: &mut View<'_>,
     count: usize,
     field: &'static str,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<String, CodecError> {
     let len = count
         .checked_mul(2)
         .ok_or_else(|| CodecError::malformed("Inventor UTF-16 byte length overflow"))?;
     let mut candidate = *source;
     let bytes = take(&mut candidate, len, field)?;
-    let value = ctx.utf16le_text(bytes, count, false, operation)?;
+    let value = cadmpeg_core::decode::utf16le_text(bytes, count, false)?;
     *source = candidate;
     Ok(value)
 }
@@ -309,7 +303,7 @@ impl<'a> Cursor<'a> {
         self.bounded(field, u32::from(count), offset, maximum)
     }
 
-    fn bounded(
+    pub(crate) fn bounded(
         &self,
         field: &'static str,
         count: u32,

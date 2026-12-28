@@ -13,6 +13,7 @@
 //! point record or a curve record"). A curve record of curve type `2` states a
 //! spline by its knot vector and control points.
 
+use super::curve_cells::{is_identity, locus_at, marker_locus, shorter_head_locus, Locus};
 use super::lane_cache::LaneScanCache;
 use super::profiles::DEGENERATE_LINE_PLACEHOLDER;
 use super::SKETCH_ANGLE_TOLERANCE;
@@ -28,7 +29,9 @@ use crate::layout::{
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use crate::stored::NATIVE_TO_IR;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
@@ -72,8 +75,6 @@ const ROSTER_SELECTORS: [u16; 2] = [4, 12];
 /// The head words a curve record of a sketch's profile can hold in place of
 /// the schema version, which no reader reads (open item EV-16).
 const UNREAD_HEAD_WORDS: [u16; 3] = [0x0018, 0x0019, 0x001b];
-const OBJECT_INDEX_LOCUS: [u8; 4] = [0x05, 0x00, 0x01, 0x00];
-const PROFILE_LOCUS: [u8; 4] = [0x04, 0x00, 0x02, 0x00];
 /// Where a curve record's f64 `-1` stands after its fields start.
 const MINUS_ONE: usize = arc::MINUS_ONE - arc::START;
 const SENSE: usize = arc::SENSE - arc::START;
@@ -105,7 +106,6 @@ const SPLINE_LIST_MARK: usize = SENSE + 4;
 const TYPE_ONE_SPLINE_MARK: u16 = 0xffff;
 const SPLINE_POINT_LIST: usize = SENSE + 6;
 const CLASS_DECLARATION: [u8; 2] = [0xff, 0xff];
-const REFERENCE_BIT: u16 = 0x8000;
 const FIT_POINT_HANDLE_LEN: usize = 12;
 /// The two u16 flags and the u32 after a fit-point list.
 const FIT_POINT_LIST_TAIL: usize = 8;
@@ -172,9 +172,7 @@ impl RecordHead {
                 != head48::ATTRIBUTE_WORD_VALUE
             || at(head48::KIND, 4)? == F32_MINUS_ONE
             || u16_at(head48::ZERO_WORD)? != head48::ZERO_WORD_VALUE
-            || ![PROFILE_LOCUS, OBJECT_INDEX_LOCUS]
-                .iter()
-                .any(|locus| at(head48::LOCUS, 4) == Some(&locus[..]))
+            || shorter_head_locus(payload, offset).is_none()
         {
             return None;
         }
@@ -452,7 +450,7 @@ impl SketchRecordLists {
         let locus = offset.checked_add(RecordHead::at(payload, offset).locus)?;
         let object_indices = form.is_some()
             && points.contains(&None)
-            && payload.get(locus..locus.checked_add(4)?)? == OBJECT_INDEX_LOCUS;
+            && locus_at(payload, locus) == Some(Locus::Geometry);
         (ends[0] != ends[1] && !object_indices).then_some(points)
     }
 
@@ -698,9 +696,18 @@ fn unread_head_record(payload: &[u8], offset: usize) -> Option<u16> {
         .filter(|word| UNREAD_HEAD_WORDS.contains(word))?;
     (at(head::ATTRIBUTE_MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
         && at(head::MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
-        && matches!(at(head::LOCUS, 4), Some(locus) if locus == PROFILE_LOCUS || locus == OBJECT_INDEX_LOCUS)
+        && marker_locus(payload, offset).is_some()
         && at(arc::MINUS_ONE, 8) == Some(&F64_MINUS_ONE[..]))
     .then_some(word)
+}
+
+/// Where the object pointer of the external record at `offset` stands. `None` for a record of the
+/// sketch itself.
+pub(super) fn external_pointer(payload: &[u8], offset: usize) -> Option<usize> {
+    let head = RecordHead::at(payload, offset);
+    head.external(payload, offset)
+        .then(|| offset.checked_add(head.pointer))
+        .flatten()
 }
 
 pub(super) fn external_record(payload: &[u8], offset: usize) -> bool {
@@ -799,7 +806,7 @@ fn sense_word(payload: &[u8], offset: usize, fields: usize) -> Option<i32> {
     let class = View::u16_le_at(payload, fields.checked_add(SENSE)?)?;
     if RecordHead::at(payload, offset).form != HeadForm::Head42
         || (matches!(sense, COUNTERCLOCKWISE | CLOCKWISE) && arc_tail(payload, fields))
-        || class & REFERENCE_BIT != 0
+        || class & CLASS_TAG_BIT != 0
     {
         return Some(sense);
     }
@@ -1070,7 +1077,7 @@ pub(super) fn identifier_trailer_line(payload: &[u8], offset: usize) -> bool {
         && matches!(curve_form(payload, offset), Some(CurveForm::Line { .. }))
         && match (word(line::TRAILER), word(line::RECORD_ID)) {
             (Some(1), Some(_)) => true,
-            (Some(0), Some(identity)) => identity != 0 && identity != u32::MAX,
+            (Some(0), Some(identity)) => is_identity(identity),
             _ => false,
         }
 }
@@ -1163,8 +1170,8 @@ fn text_record(payload: &[u8], offset: usize, classes: Option<&HashMap<u16, Stri
         }
         let tag = View::u16_le_at(payload, at)?;
         Some(
-            tag & REFERENCE_BIT != 0
-                && classes?.get(&(tag & !REFERENCE_BIT))?.as_bytes() == TEXT_CLASS,
+            tag & CLASS_TAG_BIT != 0
+                && classes?.get(&(tag & !CLASS_TAG_BIT))?.as_bytes() == TEXT_CLASS,
         )
     };
     text().unwrap_or(false)
@@ -1270,11 +1277,11 @@ fn type_one_list(
         if tag == 0 {
             return Some(TypeOneList::Spline);
         }
-        if tag & REFERENCE_BIT == 0 {
+        if tag & CLASS_TAG_BIT == 0 {
             return Some(TypeOneList::Other);
         }
         Some(
-            match classes.and_then(|classes| classes.get(&(tag & !REFERENCE_BIT))) {
+            match classes.and_then(|classes| classes.get(&(tag & !CLASS_TAG_BIT))) {
                 Some(name) if SPLINE_LIST_CLASSES.contains(&name.as_bytes()) => TypeOneList::Spline,
                 Some(_) => TypeOneList::Other,
                 None => TypeOneList::Unresolved,
@@ -1329,7 +1336,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     if bytes(at, 2)? == CLASS_DECLARATION {
         let name = usize::from(u16_at(add(at, 4)?)?);
         at = add(add(at, 6)?, name)?;
-    } else if u16_at(at)? & REFERENCE_BIT != 0 {
+    } else if u16_at(at)? & CLASS_TAG_BIT != 0 {
         at = add(at, 2)?;
     } else {
         return Err("no fit-point list object follows the curve type");
@@ -1338,7 +1345,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     at = add(at, 2)?;
     let mut fit = Vec::new();
     for _ in 0..fit_points {
-        if u16_at(at)? & REFERENCE_BIT == 0 || View::i32_le_at(payload, add(at, 4)?) != Some(-1) {
+        if u16_at(at)? & CLASS_TAG_BIT == 0 || View::i32_le_at(payload, add(at, 4)?) != Some(-1) {
             return Err("a fit point is no handle reference");
         }
         fit.push(u16_at(add(at, 2)?)?);
@@ -1456,14 +1463,10 @@ pub(crate) fn report_unread_records<'map>(
             .into_iter()
             .collect::<Vec<_>>()
             .join(", ");
-        let offsets = heads
-            .iter()
-            .map(|&(offset, _)| offset.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let offsets = NamedCount::of(heads.iter().map(|(offset, _)| offset));
         losses.push(SldprtLossCode::SketchRecordHeadUnread.note(format!(
             "{} sketch curve records of lane {} head {words}; the curves they state join no sketch curve, at {offsets}",
-            heads.len(),
+            offsets.count(),
             lane.id
         )));
     }

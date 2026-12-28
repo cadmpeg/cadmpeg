@@ -2,6 +2,7 @@
 //! The two frames of a solid cut that goes through all on both sides.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use super::frame_layouts::{
     is_solid_cut, stream_offsets, FixedLayout, ScopeFrame, CLASS_323_THROUGH_ALL,
@@ -10,9 +11,9 @@ use super::frame_layouts::{
 use super::shifted_prefix_holds;
 use crate::design::decode::scopes::prologue_fields::{nullable_slots, u32_pair_at, unit_normal_at};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::class_349_two_sided_through_all_extrude_frame as full;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -95,7 +96,8 @@ fn groups_hold(bytes: &[u8], start: usize, references: &[u32]) -> Option<bool> {
     let at = |offset: usize| start.checked_add(offset);
     let word = |offset: usize| View::u32_le_at(bytes, at(offset)?);
     let reference = |offset: usize| marked_record_reference(bytes, at(offset)?);
-    let (guid, guid_end) = lp_utf16_bounded_view(bytes, at(full::NULL_GUID)?, 36..=36)?;
+    let (guid, guid_end) =
+        lp_utf16_bounded_view(bytes, at(full::NULL_GUID)?, 36..=36, Utf16Controls::Allow)?;
     Some(
         zeros_in(
             bytes,

@@ -18,6 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FiniteVector;
 
+use crate::drawing_formats::child;
 use crate::loss::FreecadLossCode;
 use crate::native::{parse_finite, PropertyRecord};
 
@@ -28,13 +29,7 @@ pub(crate) fn enrich(
     data: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut by_owner = std::collections::HashMap::<_, Vec<_>>::new();
-    for property in properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     for drawing in &mut model.drawings {
         let Some(owner) = drawing
             .native_ref
@@ -46,8 +41,8 @@ pub(crate) fn enrich(
         let owned = by_owner.get(owner.as_str()).map_or(&[][..], Vec::as_slice);
         if let DrawingDefinition::Template(template) = &mut drawing.definition {
             let mut fields = Vec::new();
-            if let Some(property) =
-                super::typed_property(owned, "EditableTexts", "App::PropertyMap")?
+            if let Some(property) = super::stored_property(owned, "EditableTexts")
+                .filter(|property| property.type_name == "App::PropertyMap")
             {
                 let xml = ctx.parse_xml(property.xml.text(), "drawing title block")?;
                 let mut names = BTreeSet::new();
@@ -72,8 +67,8 @@ pub(crate) fn enrich(
                 }
             }
             template.fields = fields;
-            let carrier = super::sole_named_property("drawing", owned, "PageResult")?
-                .or(super::sole_named_property("drawing", owned, "Template")?);
+            let carrier = super::stored_property(owned, "PageResult")
+                .or(super::stored_property(owned, "Template"));
             if let Some(property) = carrier {
                 let size = if let [name] = property.side_entries() {
                     if let Some(bytes) = data.get(name.as_str()) {
@@ -123,11 +118,13 @@ pub(crate) fn enrich(
                 .flat_map(|n| n.children().filter(|n| n.has_tag_name(record_tag)))
                 .collect::<Vec<_>>();
             if matches!(drawing.definition, DrawingDefinition::View(_)) {
-                drawing.native_options.extend(super::formats::options(
-                    &property.name,
-                    record_tag,
-                    &records,
-                ));
+                drawing
+                    .native_options
+                    .extend(crate::drawing_formats::options(
+                        &property.name,
+                        record_tag,
+                        &records,
+                    ));
             }
             let refused = |index: usize| {
                 loss.note(format!(
@@ -161,29 +158,26 @@ pub(crate) fn enrich(
 }
 
 fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, FreecadLossCode)> {
-    Some(match property.type_name.as_str() {
-        "TechDraw::PropertyCosmeticEdgeList" => (
-            "CosmeticEdge",
+    let record_tag = crate::drawing_formats::record_tag(&property.type_name)?;
+    let (source, loss) = match record_tag {
+        "CosmeticEdge" => (
             CurveSource::Cosmetic,
             FreecadLossCode::DrawingCosmeticEdgeNotTransferred,
         ),
-        "TechDraw::PropertyCenterLineList" => (
-            "CenterLine",
+        "CenterLine" => (
             CurveSource::CenterLine,
             FreecadLossCode::DrawingCenterLineNotTransferred,
         ),
-        "TechDraw::PropertyCosmeticVertexList" => (
-            "CosmeticVertex",
+        "CosmeticVertex" => (
             CurveSource::Cosmetic,
             FreecadLossCode::DrawingCosmeticVertexNotTransferred,
         ),
-        "TechDraw::PropertyGeomFormatList" => (
-            "GeomFormat",
+        _ => (
             CurveSource::Cosmetic,
             FreecadLossCode::DrawingGeometryFormatNotTransferred,
         ),
-        _ => return None,
-    })
+    };
+    Some((record_tag, source, loss))
 }
 
 pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
@@ -217,13 +211,6 @@ fn svg_length(text: &str) -> Option<PositiveLength> {
     None
 }
 
-pub(super) fn child<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-    name: &str,
-) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children().find(|n| n.has_tag_name(name))
-}
-
 fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
     parse_finite(child(node, name)?.attribute("value")?)
 }
@@ -240,11 +227,7 @@ fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
 }
 
 fn boolean(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    match child(node, name)?.attribute("value")? {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
-    }
+    crate::native::parse_bool(child(node, name)?.attribute("value")?)
 }
 
 fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
@@ -356,4 +339,18 @@ fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<Draw
     *start = FiniteVector::new([center[0] - along[0], center[1] - along[1]])?;
     *end = FiniteVector::new([center[0] + along[0], center[1] + along[1]])?;
     Some(curve)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::boolean;
+
+    #[test]
+    fn boolean_accepts_case_insensitive_true_and_false() {
+        let xml = r#"<Item><Visible value="True"/><Hidden value="False"/></Item>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let root = doc.root_element();
+        assert_eq!(boolean(root, "Visible"), Some(true));
+        assert_eq!(boolean(root, "Hidden"), Some(false));
+    }
 }

@@ -412,7 +412,7 @@ fn the_cadir_writer_writes_the_empty_document_where_the_scope_excludes_every_rec
     value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .expect("the read keeps the scope as written")
     .without_sidecar();
@@ -447,7 +447,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
     value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .expect("the read keeps the scope as written")
     .without_sidecar();
@@ -527,7 +527,7 @@ fn a_cadir_rewrite_names_records_lost_in_the_read_and_omits_its_stubs() {
     point.insert("future_position".into(), cadmpeg_core::json!([0, 0, 0]));
     let read = CadIr::read(
         wire.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .unwrap();
     let (mut ir, report, fidelity) = read.without_sidecar();
@@ -571,7 +571,7 @@ fn a_cadir_rewrite_drops_stubs_from_repeated_records() {
     points.insert(1, duplicate);
     let (ir, _, fidelity) = CadIr::read(
         wire.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .unwrap()
     .without_sidecar();
@@ -598,7 +598,7 @@ fn a_cadir_rewrite_names_a_given_up_record_without_an_id_by_its_path() {
     point.insert("future_member".into(), cadmpeg_core::json!(true));
     let (ir, _, fidelity) = CadIr::read(
         wire.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .unwrap()
     .without_sidecar();

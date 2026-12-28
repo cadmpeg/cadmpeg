@@ -46,7 +46,7 @@ pub(crate) fn declared_difference(lane: &FeatureInputLane) -> Option<Difference>
         return Some(Difference::NameStructure);
     }
     let (index, actual, units) = names::first_object_name_value_mismatch(payload, &lane.names)?;
-    let expected = char::decode_utf16(crate::framed_string::utf16_units(units))
+    let expected = char::decode_utf16(cadmpeg_core::decode::utf16le_units(units))
         .filter_map(Result::ok)
         .collect::<String>();
     Some(Difference::NameValue(format!(
@@ -121,7 +121,9 @@ pub(super) fn admit(
         }
         if entities.next().is_some() {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "SolidWorks sketch entity offset is outside its native payload marker set".into(),
+                "SolidWorks sketch entity is extra, duplicates an existing marker offset, \
+                 or lies outside its native payload marker set"
+                    .into(),
             ));
         }
     }

@@ -205,7 +205,7 @@ fn evaluates_creo_math_functions_without_treating_function_names_as_dependencies
     )
     .expect("affine maximum tie");
     assert!(maximum.constant.is_sign_positive());
-    assert_eq!(maximum.linear, 0.0);
+    assert_eq!(maximum.coefficient("t"), 0.0);
     assert_eq!(relation_round(f64::MAX, 8.0, true), Some(f64::MAX));
     assert_eq!(relation_round(f64::MAX, 8.0, false), Some(f64::MAX));
     assert_eq!(relation_round(-f64::MAX, 8.0, true), Some(-f64::MAX));
@@ -386,7 +386,10 @@ fn formats_relation_reals_with_creo_rtos_conventions() {
             parse_relation_expression::<CurveExpressionValue>(
                 expression,
                 &values,
-                RelationEvaluationContext::default()
+                RelationEvaluationContext {
+                    model_type: Some("part"),
+                    ..RelationEvaluationContext::default()
+                },
             ),
             Some(CurveExpressionValue::String(expected.to_owned())),
             "{expression}"
@@ -429,7 +432,10 @@ fn formats_relation_reals_with_creo_rtos_conventions() {
             parse_relation_expression::<CurveExpressionValue>(
                 expression,
                 &values,
-                RelationEvaluationContext::default()
+                RelationEvaluationContext {
+                    model_type: Some("part"),
+                    ..RelationEvaluationContext::default()
+                },
             ),
             None,
             "{expression}"
@@ -602,4 +608,16 @@ fn unresolved_and_malformed_conditionals_do_not_choose_a_branch() {
         .all(|assignment| assignment.activation == CurveExpressionActivation::Conditional));
     assert_eq!(assignments[2].activation, CurveExpressionActivation::Active);
     assert_eq!(assignments[2].value, None);
+}
+
+#[test]
+fn split_expression_assignment_stops_at_first_equals_before_unmatched_rhs_paren() {
+    assert_eq!(
+        crate::curve::split_expression_assignment("x = 1 + 2)"),
+        Some(("x ", " 1 + 2)"))
+    );
+    assert_eq!(
+        crate::curve::split_expression_assignment("f(a = 1) = 2"),
+        Some(("f(a = 1) ", " 2"))
+    );
 }

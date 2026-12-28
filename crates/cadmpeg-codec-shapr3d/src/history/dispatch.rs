@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Step operation dispatch table and native fallback builder.
 //!
-//! Additional operation readers register in [`lookup_op`] and return a
+//! Additional operation readers register in [`OP_TABLE`] and return a
 //! [`StepOutcome`] without changing the tree or context signatures.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -24,7 +25,7 @@ use super::ops;
 use super::ops_bodies;
 use super::ops_faces;
 use super::outputs::StepOutputs;
-use super::refs::TopologyResolver;
+use super::refs::{TargetKind, TopologyResolver};
 use super::tree::{HistoryNode, HistoryTree, StepNode};
 use super::value::insert_native_option;
 
@@ -35,6 +36,8 @@ pub(crate) type OpReader = fn(&mut HistoryContext<'_>, &StepNode) -> StepOutcome
 /// reader function.
 pub(crate) struct OpEntry {
     pub(crate) op_name: &'static str,
+    /// Parameter counts that the reader accepts; empty when it checks each parameter itself.
+    pub(crate) arity: &'static [usize],
     pub(crate) reader: OpReader,
 }
 
@@ -62,6 +65,24 @@ impl StepOutcome {
     pub(crate) fn with_loss(mut self, note: LossNote) -> Self {
         self.extra_losses.push(note);
         self
+    }
+
+    pub(crate) fn with_losses(mut self, notes: Vec<LossNote>) -> Self {
+        self.extra_losses.extend(notes);
+        self
+    }
+
+    pub(crate) fn with_unresolved(mut self, step: &StepNode, count: usize, what: &str) -> Self {
+        self.extra_losses.extend(step.unresolved(count, what));
+        self
+    }
+
+    /// Charges the assumed parameter layout of `step`.
+    pub(crate) fn with_open_layout(self, step: &StepNode) -> Self {
+        self.with_loss(step.note(
+            Shapr3dLossCode::HistoryOptionPartial,
+            "parameter layout and option semantics are not established",
+        ))
     }
 }
 
@@ -145,6 +166,20 @@ impl<'a> HistoryContext<'a> {
         self.tree.literal(node_id)
     }
 
+    /// The `NameID`s of a step parameter that holds a list of them.
+    pub(crate) fn names_at(&self, step: &StepNode, index: usize) -> Option<Vec<u64>> {
+        self.param_literal(step, index)?.as_name_list()
+    }
+
+    /// Selects the entities that `raw_ids` name, with the count of unresolved names.
+    pub(crate) fn select<O: MemberOrder>(
+        &self,
+        raw_ids: &[u64],
+        kind: TargetKind,
+    ) -> (Selection<O>, usize) {
+        self.refs.build_selection(self.names, raw_ids, kind)
+    }
+
     /// Look up the body outputs attributed to a step node, if exact.
     pub(crate) fn outputs_for_step(&self, node_id: i64) -> Option<&[BodyId]> {
         self.step_outputs.get(&node_id).map(Vec::as_slice)
@@ -169,115 +204,137 @@ impl<'a> HistoryContext<'a> {
 pub(crate) const OP_TABLE: &[OpEntry] = &[
     OpEntry {
         op_name: "MaterializeSketchPlane",
+        arity: &[],
         reader: ops::read_sketch_plane,
     },
     OpEntry {
         op_name: "Extrude",
+        arity: &[],
         reader: ops::read_extrude,
     },
     OpEntry {
         op_name: "MaterializeImportedBodies",
+        arity: &[],
         reader: ops::read_imported_bodies,
     },
     OpEntry {
         op_name: "Delete",
+        arity: &[],
         reader: ops::read_delete,
     },
     OpEntry {
         op_name: "Transform",
+        arity: &[],
         reader: ops::read_transform,
     },
     OpEntry {
         op_name: "OffsetFace",
+        arity: &[2, 5],
         reader: ops_faces::read_offset_face,
     },
     OpEntry {
         op_name: "Fillet",
+        arity: &[8, 9],
         reader: ops_faces::read_fillet,
     },
     OpEntry {
         op_name: "Chamfer",
+        arity: &[6, 7],
         reader: ops_faces::read_chamfer,
     },
     OpEntry {
         op_name: "Shell",
+        arity: &[2],
         reader: ops_faces::read_shell,
     },
     OpEntry {
         op_name: "CreateCGPlaneWithFaceOffset",
+        arity: &[3],
         reader: ops_faces::read_cg_plane_face_offset,
     },
     OpEntry {
         op_name: "CreateCGPlaneWithMidPlane",
+        arity: &[3],
         reader: ops_faces::read_cg_plane_mid_plane,
     },
     OpEntry {
         op_name: "Align",
+        arity: &[5],
         reader: ops_bodies::read_align,
     },
     OpEntry {
         op_name: "Rotate",
+        arity: &[6, 7],
         reader: ops_bodies::read_rotate,
     },
     OpEntry {
         op_name: "Loft",
+        arity: &[8],
         reader: ops_bodies::read_loft,
     },
     OpEntry {
         op_name: "Boolean",
+        arity: &[7],
         reader: ops_bodies::read_boolean,
     },
     OpEntry {
         op_name: "Union",
+        arity: &[8],
         reader: ops_bodies::read_union,
     },
     OpEntry {
         op_name: "Subtract",
+        arity: &[6],
         reader: ops_bodies::read_subtract,
     },
     OpEntry {
         op_name: "Split",
+        arity: &[3],
         reader: ops_bodies::read_split,
     },
     OpEntry {
         op_name: "Revolve",
+        arity: &[4],
         reader: ops_bodies::read_revolve,
     },
     OpEntry {
         op_name: "Scale",
+        arity: &[9],
         reader: ops_bodies::read_scale,
     },
     OpEntry {
         op_name: "LinearPattern",
+        arity: &[15],
         reader: ops_bodies::read_linear_pattern,
     },
     OpEntry {
         op_name: "Sweep",
+        arity: &[2],
         reader: ops_bodies::read_sweep,
     },
     OpEntry {
         op_name: "Mirror",
+        arity: &[5],
         reader: ops_bodies::read_mirror,
     },
     OpEntry {
         op_name: "ProjectEdge",
+        arity: &[2],
         reader: ops_bodies::read_project_edge,
     },
 ];
 
-/// Look up a reader function for `op_name`.
-pub(crate) fn lookup_op(op_name: &str) -> Option<OpReader> {
-    OP_TABLE
-        .iter()
-        .find(|entry| entry.op_name == op_name)
-        .map(|entry| entry.reader)
-}
-
 /// Dispatch one modeling step, falling back to a `Native` feature that retains
 /// its operation name and decoded parameters when no reader matches.
 pub(crate) fn decode_step(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Feature {
-    let outcome = match lookup_op(&step.op_name) {
-        Some(reader) => reader(ctx, step),
+    let count = step.params.len();
+    let entry = OP_TABLE.iter().find(|entry| entry.op_name == step.op_name);
+    let outcome = match entry {
+        Some(entry) if !entry.arity.is_empty() && !entry.arity.contains(&count) => {
+            let reason = format!("{} has unexpected parameter count {count}", step.op_name);
+            emit_native_step(ctx, step, &reason)
+        }
+        Some(entry) => (entry.reader)(ctx, step),
         None => emit_native_step(ctx, step, "operation has no typed history reader"),
     };
     ctx.losses.extend(outcome.extra_losses);

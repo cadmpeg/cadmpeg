@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Features of stored geometry in the v11 design layer (§5.10, §6.5, §6.6).
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::ops::surface::Form;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
@@ -22,6 +22,7 @@ use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 pub(super) mod consumed;
 
 const UNREAD_BODIES: &str = "the bodies of the base feature";
+const UNREAD_PLACEMENT: &str = "the placement of the moved bodies";
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
     FeatureOperation::Stored {
@@ -98,6 +99,9 @@ pub(super) fn base(
         })
         .collect::<Option<Vec<_>>>()?;
     source.unread.push(UNREAD_BODIES);
+    if stored.moved_bodies().iter().any(|body| body.unplaced) {
+        source.unread.push(UNREAD_PLACEMENT);
+    }
     Some(FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(
             &cadmpeg_ir::codec_id!("f3d"),
@@ -118,7 +122,7 @@ fn moved(
     mut operation: FeatureOperation,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let [first, others @ ..] = moved else {
+    let [first, ..] = moved else {
         return operation;
     };
     let FeatureOperation::Stored {
@@ -130,16 +134,16 @@ fn moved(
         return operation;
     };
     let map = |body: &DesignMovedBody| body.transform.map(|transform| transform.value);
-    let transform = others
+    let one_map = moved
         .iter()
-        .all(|body| map(body) == map(first))
-        .then(|| match map(first) {
-            Some(transform) => crate::design::components::neutral_motion(transform),
-            None => Some(Transform::identity()),
-        })
-        .flatten();
+        .all(|body| !body.unplaced && map(body) == map(first));
+    let transform = match map(first) {
+        _ if !one_map => None,
+        Some(transform) => crate::design::components::neutral_motion(transform),
+        None => Some(Transform::identity()),
+    };
     if transform.is_none() {
-        source.unread.push("the placement of the moved bodies");
+        source.unread.push(UNREAD_PLACEMENT);
     }
     let picks = moved
         .iter()
@@ -172,6 +176,9 @@ fn moved_options(moved: &[DesignMovedBody]) -> NativeOptions {
         cadmpeg_ir::codec_name!("f3d:moved_body_suffixes"),
         NativeOption::List(suffixes),
     );
+    if moved.iter().any(|body| body.unplaced) {
+        return options;
+    }
     let maps = moved
         .iter()
         .map(|body| {

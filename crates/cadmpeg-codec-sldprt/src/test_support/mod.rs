@@ -174,7 +174,7 @@ fn fixture_native_envelope_context(
             "sldprt",
             &[],
         )?;
-        ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+        ir.source = Some(cadmpeg_ir::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(crate::dialect::SldprtDialect::classify(None)),
             std::collections::BTreeMap::default(),
         ));
@@ -238,7 +238,7 @@ fn fixture_native_envelope_context(
         .as_ref()
         .is_none_or(|source| source.format() != "sldprt")
     {
-        ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+        ir.source = Some(cadmpeg_ir::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(crate::dialect::SldprtDialect::classify(None)),
             std::collections::BTreeMap::default(),
         ));
@@ -487,7 +487,7 @@ pub(crate) fn document_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-    let digest = cadmpeg_ir::hash::document_local_sha256(
+    let digest = cadmpeg_ir::document_digest::document_local_sha256(
         &ctx,
         ir,
         ir.source.as_ref(),

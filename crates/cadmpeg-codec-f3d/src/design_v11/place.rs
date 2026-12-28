@@ -123,9 +123,8 @@ pub(super) fn creations(
         };
         if existing.contains(&occurrence.id)
             || !places
-                .owners
-                .get(&occurrence.id)
-                .is_some_and(|owner| spanned.contains(*owner))
+                .owner(&occurrence.id)
+                .is_some_and(|owner| spanned.contains(owner))
         {
             continue;
         }
@@ -141,6 +140,7 @@ pub(super) fn creations(
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
     let mut moves = HashMap::new();
+    let mut ambiguous = std::collections::HashSet::new();
     for feature in features.iter() {
         let Some(scope) = feature
             .native_ref
@@ -185,12 +185,17 @@ pub(super) fn creations(
             .filter_map(|native| occurrences.get(native).and_then(|occurrence| *occurrence))
             .filter(|occurrence| {
                 places
-                    .owners
-                    .get(&occurrence.id)
-                    .is_some_and(|owner| spanned.contains(*owner))
+                    .owner(&occurrence.id)
+                    .is_some_and(|owner| spanned.contains(owner))
             });
-        if let (Some(occurrence), None) = (joined.next(), joined.next()) {
-            moves.insert(feature.id.clone(), occurrence.id.clone());
+        match (joined.next(), joined.next()) {
+            (Some(occurrence), None) => {
+                moves.insert(feature.id.clone(), occurrence.id.clone());
+            }
+            (Some(_), Some(_)) => {
+                ambiguous.insert(feature.id.clone());
+            }
+            (None, _) => {}
         }
     }
     for container in containers {
@@ -239,8 +244,17 @@ pub(super) fn creations(
             else {
                 continue;
             };
-            if intent.component_record_index == Some(*component) {
-                moves.insert(id.clone(), (*occurrence).clone());
+            if intent.component_record_index == Some(*component) && !ambiguous.contains(id) {
+                match moves.get(id) {
+                    None => {
+                        moves.insert(id.clone(), (*occurrence).clone());
+                    }
+                    Some(existing) if existing == *occurrence => {}
+                    Some(_) => {
+                        moves.remove(id);
+                        ambiguous.insert(id.clone());
+                    }
+                }
             }
         }
     }

@@ -25,6 +25,7 @@ pub(crate) mod monikers;
 
 use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
 use crate::psm::Object;
+use crate::slots::unit_axis;
 use crate::units::MM_PER_M;
 
 pub(crate) const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
@@ -102,6 +103,23 @@ fn stated_records(bytes: &[u8]) -> Option<usize> {
     usize::try_from(View::u32_le_at(bytes, at)?).ok()
 }
 
+/// The face count of an older feature whose stored count agrees with its
+/// geometry records (§6.7).
+pub(crate) fn listed_faces(bytes: &[u8]) -> Option<usize> {
+    let stated = stated_records(bytes)?;
+    let mut count = 0_usize;
+    for at in geometry_records(bytes) {
+        if !FACE_CLASSES
+            .iter()
+            .any(|class| geometry_class(bytes, at, *class).is_some())
+        {
+            return None;
+        }
+        count = count.checked_add(1)?;
+    }
+    (count == stated).then_some(count)
+}
+
 /// The body identifier (§12.1) of the whole body that a proxy picks. `None`
 /// where the proxy picks another entity or names a face (§7.6).
 pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
@@ -114,9 +132,23 @@ pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
     View::u32_le_at(bytes, topology_proxy::BODY_KEY)
 }
 
+/// The offset of the sole geometry record of a proxy that states one record
+/// and holds no other.
+fn sole_geometry_at(bytes: &[u8]) -> Option<usize> {
+    let mut records = geometry_records(bytes);
+    let first = records.next()?;
+    if records.next().is_some() {
+        return None;
+    }
+    let count_at = first
+        .checked_sub(GEOMETRY_CLASS_BYTES)?
+        .checked_sub(RECORD_COUNT_BEFORE_CLASS)?;
+    (View::u32_le_at(bytes, count_at) == Some(1)).then_some(first)
+}
+
 /// Whether a proxy states one geometry record and holds no other.
 pub(crate) fn holds_one_record(bytes: &[u8]) -> bool {
-    stated_records(bytes) == Some(1) && geometry_records(bytes).nth(1).is_none()
+    sole_geometry_at(bytes).is_some()
 }
 
 /// Whether a proxy selects one edge and holds each record that it states.
@@ -147,7 +179,7 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
     let start = vector(bytes, at.checked_add(LINE_START)?)?;
     let direction = vector(bytes, at.checked_add(LINE_DIRECTION)?)?;
     let length = View::f64_le_at(bytes, at.checked_add(LINE_LENGTH)?)?;
-    if (direction.norm() - 1.0).abs() > EPS_DIRECTION_UNIT || !length.is_finite() || length <= 0.0 {
+    if unit_axis(direction, EPS_DIRECTION_UNIT).is_none() || !length.is_finite() || length <= 0.0 {
         return None;
     }
     Some(EdgeLine {
@@ -158,11 +190,11 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
 }
 
 pub(crate) fn vertex_point(bytes: &[u8]) -> Option<Vector3> {
-    Some(vector(bytes, geometry_at(bytes)?)?.scale(MM_PER_M))
+    Some(vector(bytes, sole_geometry_at(bytes)?)?.scale(MM_PER_M))
 }
 
 pub(crate) fn key_point(bytes: &[u8]) -> Option<Vector3> {
-    let at = geometry_at(bytes)?;
+    let at = sole_geometry_at(bytes)?;
     if bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? != [0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]
     {
         return None;

@@ -326,7 +326,7 @@ fn an_assembly_places_its_body_once_per_instance() {
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
-fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
+fn wire_ends(model: &cadmpeg_ir::brep::Topology) -> [[f64; 3]; 2] {
     let [edge] = model.edges.as_slice() else {
         panic!("{} edges", model.edges.len());
     };
@@ -427,7 +427,7 @@ fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
 }
 
 fn edge_ranges(
-    model: &cadmpeg_ir::document::Topology,
+    model: &cadmpeg_ir::brep::Topology,
 ) -> Vec<(
     cadmpeg_ir::math::Point3,
     cadmpeg_ir::math::Point3,
@@ -602,7 +602,7 @@ fn the_edges_of_a_revolution_stay_on_its_written_spline() {
     use cadmpeg_test_support::swept::RevolvedSheet;
 
     for sheet in [RevolvedSheet::CYLINDER, RevolvedSheet::CONE] {
-        let decoded = decode(&written_file(&sheet.model())).unwrap();
+        let decoded = decode(&written_file(&writer::with_tolerant_edges(sheet.model()))).unwrap();
         let gap = sheet.boundary_gap(decoded.ir());
         assert!(gap < ON_EDGE, "{sheet:?}: {gap}");
     }
@@ -799,6 +799,7 @@ fn null_owner_free_vertex_chain_is_kept() {
 mod fin_curve_direction;
 mod mesh_body;
 mod ring_trims;
+mod unresolved_carriers;
 mod writer;
 
 #[test]

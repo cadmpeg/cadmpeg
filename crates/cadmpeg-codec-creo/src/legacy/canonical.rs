@@ -6,11 +6,11 @@
 //! escaped as `serde_json` escapes them, and a float written as `serde_json`
 //! writes it, with negative zero written as zero.
 
-use std::io::Write;
+use cadmpeg_ir::native::writer::{CanonicalArray, CanonicalObject, CanonicalWriter};
 
 use super::{
-    serialized_object_node_id, LegacyCode, NumericPayload, NumericRun, ObjectPayload, ObjectRecord,
-    Real, SerializedOffsetId, StringPayload, StringValue, ValueRecord,
+    serialized_object_node_id, LegacyCode, NumericPayload, ObjectPayload, ObjectRecord, Real,
+    SerializedOffsetId, StringPayload, StringValue, ValueRecord,
 };
 
 pub(crate) struct CanonicalRecord {
@@ -20,174 +20,135 @@ pub(crate) struct CanonicalRecord {
 }
 
 pub(crate) trait CanonicalValue {
-    /// Append the canonical text of the value and return the number of
-    /// containers it nests, or `None` when the value has no canonical text.
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize>;
+    /// Writes this value as the `key` member of `obj`.
+    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str);
 }
 
 impl CanonicalValue for i32 {
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize> {
-        write!(out, "{self}").ok()?;
-        Some(0)
+    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
+        obj.i64(key, i64::from(*self));
     }
 }
 
 impl CanonicalValue for u32 {
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize> {
-        write!(out, "{self}").ok()?;
-        Some(0)
+    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
+        obj.u64(key, u64::from(*self));
     }
 }
 
 impl CanonicalValue for Real {
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize> {
-        let value = self.value();
-        if !value.is_finite() {
-            return None;
-        }
-        serde_json::to_writer(&mut *out, &(value + 0.0)).ok()?;
-        Some(0)
+    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
+        obj.f64(key, self.value());
     }
 }
 
-impl<T: CanonicalValue> CanonicalValue for NumericRun<T> {
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize> {
-        out.extend_from_slice(b"{\"count\":");
-        self.count.push_canonical(out)?;
-        out.extend_from_slice(b",\"value\":");
-        let value_depth = self.value.push_canonical(out)?;
-        out.push(b'}');
-        Some(1 + value_depth)
-    }
+fn write_u32_list(obj: &mut CanonicalObject<'_>, key: &'static str, values: &[u32]) {
+    obj.array(key, |arr: &mut CanonicalArray<'_>| {
+        for &value in values {
+            arr.u64(u64::from(value));
+        }
+    });
 }
 
 impl<T: CanonicalValue> CanonicalValue for NumericPayload<T> {
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize> {
-        match self {
+    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
+        obj.object(key, |payload| match self {
             Self::Scalar { value } => {
-                out.extend_from_slice(b"{\"form\":\"scalar\",\"value\":");
-                let value_depth = value.push_canonical(out)?;
-                out.push(b'}');
-                Some(1 + value_depth)
+                payload.str("form", "scalar");
+                value.write_member(payload, "value");
             }
             Self::Array(array) => {
-                out.extend_from_slice(b"{\"dimensions\":");
-                push_u32_list(out, array.dimensions())?;
-                out.extend_from_slice(b",\"form\":\"array\",\"runs\":[");
-                let mut runs_depth = 1;
-                for (index, run) in array.runs().iter().enumerate() {
-                    if index > 0 {
-                        out.push(b',');
+                write_u32_list(payload, "dimensions", array.dimensions());
+                payload.str("form", "array");
+                payload.array("runs", |runs| {
+                    for run in array.runs() {
+                        runs.object(|obj| {
+                            run.count.write_member(obj, "count");
+                            run.value.write_member(obj, "value");
+                        });
                     }
-                    runs_depth = runs_depth.max(1 + run.push_canonical(out)?);
-                }
-                out.extend_from_slice(b"]}");
-                Some(1 + runs_depth)
+                });
             }
             Self::Empty { dimensions } => {
-                out.extend_from_slice(b"{\"dimensions\":");
-                push_u32_list(out, dimensions)?;
-                out.extend_from_slice(b",\"form\":\"empty\"}");
-                Some(2)
+                write_u32_list(payload, "dimensions", dimensions);
+                payload.str("form", "empty");
             }
-        }
+        });
     }
 }
 
 impl CanonicalValue for ObjectPayload {
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize> {
-        match self {
-            Self::Arrow => out.extend_from_slice(b"{\"form\":\"arrow\"}"),
-            Self::Inline => out.extend_from_slice(b"{\"form\":\"inline\"}"),
-            Self::Null => out.extend_from_slice(b"{\"form\":\"null\"}"),
+    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
+        obj.object(key, |payload| match self {
+            Self::Arrow => payload.str("form", "arrow"),
+            Self::Inline => payload.str("form", "inline"),
+            Self::Null => payload.str("form", "null"),
             Self::Array {
                 dimensions,
                 elements,
             } => {
-                out.extend_from_slice(b"{\"complete\":");
-                out.extend_from_slice(if self.is_complete() {
-                    b"true"
-                } else {
-                    b"false"
-                });
-                out.extend_from_slice(b",\"dimensions\":");
-                push_u32_list(out, dimensions)?;
-                out.extend_from_slice(b",\"elements\":[");
-                for (index, element) in elements.iter().enumerate() {
-                    if index > 0 {
-                        out.push(b',');
+                payload.bool("complete", self.is_complete());
+                write_u32_list(payload, "dimensions", dimensions);
+                payload.array("elements", |arr| {
+                    for element in elements {
+                        arr.str(element);
                     }
-                    push_str(out, element)?;
-                }
-                out.extend_from_slice(b"],\"form\":\"array\"}");
-                return Some(2);
+                });
+                payload.str("form", "array");
             }
             Self::Opaque { bytes } => {
-                write!(out, "{{\"bytes\":\"{bytes}\",\"form\":\"opaque\"}}").ok()?;
+                payload.hex("bytes", bytes.as_ref());
+                payload.str("form", "opaque");
             }
+        });
+    }
+}
+
+fn write_string_value(obj: &mut CanonicalObject<'_>, value: &StringValue) {
+    match value {
+        StringValue::Null => obj.str("form", "null"),
+        StringValue::Utf8 { text } => {
+            obj.str("form", "utf8");
+            obj.str("text", text);
         }
-        Some(1)
+        StringValue::EucJp { text, bytes } => {
+            obj.hex("bytes", bytes.as_ref());
+            obj.str("form", "euc_jp");
+            obj.str("text", text);
+        }
+        StringValue::Bytes { bytes } => {
+            obj.hex("bytes", bytes.as_ref());
+            obj.str("form", "bytes");
+        }
     }
 }
 
 impl CanonicalValue for StringValue {
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize> {
-        match self {
-            Self::Null => out.extend_from_slice(b"{\"form\":\"null\"}"),
-            Self::Utf8 { text } => {
-                out.extend_from_slice(b"{\"form\":\"utf8\",\"text\":");
-                push_str(out, text)?;
-                out.push(b'}');
-            }
-            Self::EucJp { text, bytes } => {
-                write!(out, "{{\"bytes\":\"{bytes}\",\"form\":\"euc_jp\",\"text\":").ok()?;
-                push_str(out, text)?;
-                out.push(b'}');
-            }
-            Self::Bytes { bytes } => {
-                write!(out, "{{\"bytes\":\"{bytes}\",\"form\":\"bytes\"}}").ok()?;
-            }
-        }
-        Some(1)
+    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
+        obj.object(key, |value| write_string_value(value, self));
     }
 }
 
 impl CanonicalValue for StringPayload {
-    fn push_canonical(&self, out: &mut Vec<u8>) -> Option<usize> {
-        match self {
+    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
+        obj.object(key, |payload| match self {
             Self::Scalar { value } => {
-                out.extend_from_slice(b"{\"form\":\"scalar\",\"value\":");
-                let value_depth = value.push_canonical(out)?;
-                out.push(b'}');
-                Some(1 + value_depth)
+                payload.str("form", "scalar");
+                value.write_member(payload, "value");
             }
             Self::Array {
                 dimensions, values, ..
             } => {
-                out.extend_from_slice(b"{\"complete\":");
-                out.extend_from_slice(if self.is_complete() {
-                    b"true"
-                } else {
-                    b"false"
-                });
-                out.extend_from_slice(b",\"dimensions\":");
-                push_u32_list(out, dimensions)?;
-                out.extend_from_slice(b",\"form\":\"array\",\"values\":[");
-                let mut values_depth = 1;
-                for (index, value) in values
-                    .iter()
-                    .filter_map(|value| value.as_ref().ok())
-                    .enumerate()
-                {
-                    if index > 0 {
-                        out.push(b',');
+                payload.bool("complete", self.is_complete());
+                write_u32_list(payload, "dimensions", dimensions);
+                payload.str("form", "array");
+                payload.array("values", |arr| {
+                    for value in values.iter().filter_map(|value| value.as_ref().ok()) {
+                        arr.object(|obj| write_string_value(obj, value));
                     }
-                    values_depth = values_depth.max(1 + value.push_canonical(out)?);
-                }
-                out.extend_from_slice(b"]}");
-                Some(1 + values_depth)
+                });
             }
-        }
+        });
     }
 }
 
@@ -243,54 +204,20 @@ fn canonical_record(
     payload: &impl CanonicalValue,
 ) -> Option<CanonicalRecord> {
     let id = id.to_string();
-    let mut out = Vec::with_capacity(128 + id.len() + fields.name.len());
-    out.extend_from_slice(b"{\"id\":");
-    push_str(&mut out, &id)?;
-    write!(
-        out,
-        ",\"attribute_id\":{},\"depth\":{},\"name\":",
-        fields.attribute_id, fields.depth
-    )
-    .ok()?;
-    push_str(&mut out, fields.name)?;
-    write!(out, ",\"offset\":{},\"parent\":", fields.offset).ok()?;
+    let mut writer = CanonicalWriter::record(&id, 128 + id.len() + fields.name.len());
+    let mut obj = writer.root();
+    obj.u64("attribute_id", u64::from(fields.attribute_id));
+    obj.u64("depth", u64::from(fields.depth));
+    obj.str("name", fields.name);
+    obj.u64("offset", u64::try_from(fields.offset).ok()?);
     match fields.parent {
-        Some(parent) => write!(out, "\"{}\"", serialized_object_node_id(parent)).ok()?,
-        None => out.extend_from_slice(b"null"),
+        Some(parent) => obj.str_display("parent", serialized_object_node_id(parent)),
+        None => obj.null("parent"),
     }
-    out.extend_from_slice(b",\"payload\":");
-    let payload_depth = payload.push_canonical(&mut out)?;
-    write!(out, ",\"scope_offset\":{}}}", fields.scope_offset).ok()?;
-    Some(CanonicalRecord {
-        id,
-        text: String::from_utf8(out).ok()?,
-        depth: 1 + payload_depth,
-    })
-}
-
-fn push_u32_list(out: &mut Vec<u8>, values: &[u32]) -> Option<()> {
-    out.push(b'[');
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            out.push(b',');
-        }
-        write!(out, "{value}").ok()?;
-    }
-    out.push(b']');
-    Some(())
-}
-
-fn push_str(out: &mut Vec<u8>, text: &str) -> Option<()> {
-    if text
-        .bytes()
-        .all(|byte| byte >= 0x20 && byte != b'"' && byte != b'\\')
-    {
-        out.push(b'"');
-        out.extend_from_slice(text.as_bytes());
-        out.push(b'"');
-        return Some(());
-    }
-    serde_json::to_writer(&mut *out, text).ok()
+    payload.write_member(&mut obj, "payload");
+    obj.u64("scope_offset", u64::try_from(fields.scope_offset).ok()?);
+    let (text, depth) = writer.finish()?;
+    Some(CanonicalRecord { id, text, depth })
 }
 
 #[cfg(test)]

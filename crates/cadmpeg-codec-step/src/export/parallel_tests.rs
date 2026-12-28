@@ -93,7 +93,7 @@ fn assert_serial_parallel_identical(ir: &CadIr, schema: StepSchema) {
 
 fn append_cube(
     ir: &mut CadIr,
-    template: &cadmpeg_ir::document::Topology,
+    template: &cadmpeg_ir::brep::Topology,
     name: String,
     tag: &str,
     carrier_tag: &str,

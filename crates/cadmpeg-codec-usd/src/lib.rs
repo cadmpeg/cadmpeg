@@ -47,7 +47,8 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 const TARGETS: &[TargetDescriptor] = &[
@@ -157,12 +158,13 @@ impl EncoderBackend for UsdCodec {
         if binary {
             let (bytes, left_out) = crate_layer(ctx, &body.bytes, stored)?;
             body.bytes = bytes;
-            body.losses
-                .extend(cadmpeg_ir::codec::write::value_unwritable(
+            body.losses.extend(
+                cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                     "USDC",
                     "leaves out the fields whose value has no USDC 0.8.0 form",
                     left_out,
-                ));
+                ),
+            );
             let metres = input
                 .scene
                 .meters_per_unit

@@ -246,10 +246,7 @@ pub(super) fn validate_fillet_sets<'a>(
                                 .map(|owner| (owner, "TangencyWeight")),
                         )
                         .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|member| *member == set.group_record_index)
+                    && scope.names_record(set.group_record_index)
             })
             && design::design_feature_family(&scope.kind())
                 == Some(design::DesignFeatureFamily::Fillet);
@@ -339,6 +336,8 @@ pub(super) fn validate_fillet_operand_groups<'a>(
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
     let edges = design::decode::operands::fillets::edge_operand_keys(&native.design_edge_operands);
+    let groups_of_scope =
+        design::scope_members::ScopeGroups::of(&native.design_construction_operand_groups);
     let owners = native
         .design_parameter_owners
         .iter()
@@ -547,14 +546,14 @@ pub(super) fn validate_fillet_operand_groups<'a>(
             && scope.is_some_and(|scope| {
                 design::decode::operands::fillets::fixed_fillet_assignment_is_unresolved(
                     scope,
-                    &native.design_construction_operand_groups,
+                    &groups_of_scope,
                     &edges,
                 )
             });
         let retained_set_list = scope.is_some_and(|scope| {
             design::decode::operands::fillets::fillet_set_list_is_unadmitted(
                 scope,
-                &native.design_construction_operand_groups,
+                &groups_of_scope,
                 &native.design_fillet_radius_groups,
                 &native.design_parameter_owners,
             )

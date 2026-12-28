@@ -726,16 +726,6 @@ impl UnitVector3 {
     pub fn reversed(self) -> Self {
         Self(Vector3::new(-self.0.x, -self.0.y, -self.0.z))
     }
-    #[must_use]
-    fn in_xy_plane(planar: UnitVector2) -> Self {
-        let [first, second] = planar.0;
-        Self(Vector3::new(first, second, 0.0))
-    }
-    #[must_use]
-    fn in_xz_plane(planar: UnitVector2) -> Self {
-        let [first, second] = planar.0;
-        Self(Vector3::new(first, 0.0, second))
-    }
 }
 fn divided_by_largest_component(value: Vector3, largest: f64) -> Vector3 {
     let scaled = [value.x / largest, value.y / largest, value.z / largest];
@@ -953,36 +943,6 @@ impl OrthonormalFrame3 {
         axis: UnitVector3::Z_AXIS,
         reference: UnitVector3::X_AXIS,
     };
-    /// The frame with first direction +x and second direction +y.
-    pub const X_AXIS_Y_REFERENCE: Self = Self {
-        axis: UnitVector3::X_AXIS,
-        reference: UnitVector3::Y_AXIS,
-    };
-    /// Build the frame of a planar direction in the xy plane: the first
-    /// direction is `[first, second, 0]` and the second is its quarter turn
-    /// `[-second, first, 0]`. Each has the planar direction's `hypot` length
-    /// bit for bit, so each keeps the planar admission. The two are
-    /// perpendicular exactly: the dot product is
-    /// `first·(-second) + second·first`, which is zero.
-    #[must_use]
-    pub fn in_xy_plane(axis: UnitVector2) -> Self {
-        Self {
-            axis: UnitVector3::in_xy_plane(axis),
-            reference: UnitVector3::in_xy_plane(axis.quarter_turn()),
-        }
-    }
-    /// Build the frame with first direction +y and a planar second direction
-    /// placed in the xz plane as `[first, 0, second]`. The placed direction has
-    /// the planar direction's `hypot` length bit for bit, so it keeps the
-    /// planar admission. It has no y component, so the two are perpendicular
-    /// exactly.
-    #[must_use]
-    pub fn about_y_axis(reference: UnitVector2) -> Self {
-        Self {
-            axis: UnitVector3::Y_AXIS,
-            reference: UnitVector3::in_xz_plane(reference),
-        }
-    }
     /// Admit two perpendicular unit directions.
     pub fn new(axis: Vector3, reference: Vector3) -> Option<Self> {
         Self::from_units(UnitVector3::new(axis)?, UnitVector3::new(reference)?)
@@ -2337,8 +2297,8 @@ mod tests {
     }
 
     #[test]
-    fn planar_directions_keep_their_admission_when_turned_and_placed() {
-        use super::{UnitVector2, UnitVector3};
+    fn planar_directions_keep_their_admission_when_turned() {
+        use super::UnitVector2;
 
         let scale = 1.0 + 9.9e-10;
         for value in [[0.6 * scale, -0.8 * scale], [-scale, 0.0], [0.0, scale]] {
@@ -2350,13 +2310,6 @@ mod tests {
                     length.to_bits(),
                     value[0].portable_hypot(value[1]).to_bits()
                 );
-                for placed in [
-                    UnitVector3::in_xy_plane(turned),
-                    UnitVector3::in_xz_plane(turned),
-                ] {
-                    assert_eq!(placed.as_raw().norm().to_bits(), length.to_bits());
-                    assert_eq!(UnitVector3::new(*placed.as_raw()), Some(placed));
-                }
             }
         }
         let [first, second] = UnitVector2::new([0.6, -0.8])
@@ -2364,11 +2317,6 @@ mod tests {
             .quarter_turn()
             .get();
         assert_eq!([first, second], [0.8, 0.6]);
-        let placed = UnitVector3::in_xz_plane(UnitVector2::new([0.6, 0.8]).expect("unit"));
-        assert_eq!(
-            [placed.as_raw().x, placed.as_raw().y, placed.as_raw().z].map(f64::to_bits),
-            [0.6_f64, 0.0, 0.8].map(f64::to_bits)
-        );
         for rejected in [
             [1.0 + 2.0e-9, 0.0],
             [f64::NAN, 0.0],
@@ -2396,50 +2344,6 @@ mod tests {
         assert_eq!(
             z_axis.perpendicular_direction(z_axis.as_raw().scale(3.0)),
             None
-        );
-    }
-
-    #[test]
-    fn planar_frames_are_admitted_and_perpendicular_by_construction() {
-        use super::{OrthonormalFrame3, UnitVector2, UnitVector3};
-        use crate::math::Vector3;
-
-        let bits = |value: &Vector3| [value.x, value.y, value.z].map(f64::to_bits);
-        let scale = 1.0 + 9.9e-10;
-        for value in [
-            [0.6 * scale, -0.8 * scale],
-            [-scale, 0.0],
-            [0.0, scale],
-            [0.28, 0.96],
-        ] {
-            let planar = UnitVector2::new(value).expect("planar direction inside the band");
-            let [first, second] = planar.get();
-            let xy = OrthonormalFrame3::in_xy_plane(planar);
-            assert_eq!(
-                bits(xy.axis().as_raw()),
-                [first, second, 0.0].map(f64::to_bits)
-            );
-            assert_eq!(
-                bits(xy.reference().as_raw()),
-                [-second, first, 0.0].map(f64::to_bits)
-            );
-            let about_y = OrthonormalFrame3::about_y_axis(planar);
-            assert_eq!(*about_y.axis(), UnitVector3::Y_AXIS);
-            assert_eq!(
-                bits(about_y.reference().as_raw()),
-                [first, 0.0, second].map(f64::to_bits)
-            );
-            for frame in [xy, about_y] {
-                assert_eq!(frame.axis().as_raw().dot(*frame.reference().as_raw()), 0.0);
-                assert_eq!(
-                    OrthonormalFrame3::new(*frame.axis().as_raw(), *frame.reference().as_raw()),
-                    Some(frame)
-                );
-            }
-        }
-        assert_eq!(
-            OrthonormalFrame3::new(Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
-            Some(OrthonormalFrame3::X_AXIS_Y_REFERENCE)
         );
     }
 

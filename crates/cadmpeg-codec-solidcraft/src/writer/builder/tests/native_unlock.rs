@@ -95,11 +95,11 @@ fn symmetric_measures_write_both_conventions_and_edit() {
 
 #[test]
 fn unstated_symmetric_measure_requires_evaluation_proof() {
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::design::evaluation::{
         Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
     };
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-    use cadmpeg_ir::document::Topology;
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};

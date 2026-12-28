@@ -7,7 +7,7 @@ use crate::counted_span;
 use crate::layout::{
     dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_358,
     dimension_older_402, dimension_older_410, dimension_older_423, dimension_older_434,
-    dimension_older_450,
+    dimension_older_450, sketch_dim_header,
 };
 
 struct Form {
@@ -111,6 +111,35 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     })
 }
 
+const DIAMETER_HEADER_IS_RADIUS: u8 = 0x01;
+const EPS_DIAMETER_M: f64 = 1e-6;
+
+/// The diameter, in metres, of a diameter dimension with the header value and
+/// the trailing value of `bytes`, where `circle` is the diameter of its circle
+/// (§5.5), and whether only the diameter form of the header states it.
+pub(crate) fn diameter(
+    bytes: &[u8],
+    header: Option<f64>,
+    tail: Option<f64>,
+    circle: Option<f64>,
+) -> Option<(f64, bool)> {
+    if let Some(tail) = tail {
+        return Some((tail, false));
+    }
+    let header = header?;
+    let fits = circle.and_then(|circle| {
+        [2.0 * header, header]
+            .into_iter()
+            .find(|diameter| (diameter - circle).abs() <= EPS_DIAMETER_M)
+    });
+    if let Some(diameter) = fits {
+        return Some((diameter, false));
+    }
+    let form = bytes.get(sketch_dim_header::DIAMETER_FORM)?;
+    let radius = form & DIAMETER_HEADER_IS_RADIUS != 0;
+    Some((if radius { 2.0 * header } else { header }, true))
+}
+
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
 const JDIM_TAIL_KIND_PLAIN: u8 = 0x01;
 const JDIM_TAIL_KIND_ALT: u8 = 0x0F;
@@ -130,16 +159,17 @@ pub(crate) fn parse_jdim_tail(
     bytes: &[u8],
 ) -> Option<(f64, Option<String>)> {
     let len = bytes.len();
-    if len >= 12 {
-        let mpos = len - 4;
-        if bytes[mpos..mpos + 2] == JDIM_MARKER
-            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some((value, None));
-            }
-        }
+    // A mark without strings, and the value before it.
+    let plain = |end: usize| {
+        let mark = end.checked_sub(4)?;
+        let bare = bytes[mark..mark + 2] == JDIM_MARKER
+            && matches!(bytes[mark + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
+            && bytes[mark + 3] == 0;
+        let value = View::f64_le_at(bytes, mark.checked_sub(8)?)?;
+        (bare && value.is_finite()).then_some((value, None))
+    };
+    if let Some(tail) = plain(len) {
+        return Some(tail);
     }
     for tlen in (JDIM_TAIL_MIN_ZERO_LEN..=JDIM_TAIL_MAX_ZERO_LEN).step_by(2) {
         let Some(end) = len.checked_sub(tlen) else {
@@ -154,14 +184,8 @@ pub(crate) fn parse_jdim_tail(
         {
             continue;
         }
-        let mpos = end - 4;
-        if bytes[mpos..mpos + 2] == JDIM_MARKER
-            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some((value, None));
-            }
+        if let Some(tail) = plain(end) {
+            return Some(tail);
         }
         let floor = end
             .checked_sub(JDIM_TAIL_MAX_BACKSCAN)
@@ -196,7 +220,7 @@ pub(crate) fn parse_jdim_tail(
 }
 
 fn parse_jdim_tail_strings(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
     mut at: usize,
     end: usize,
@@ -215,7 +239,7 @@ fn parse_jdim_tail_strings(
         if units == 0 || units > MAX_JDIM_STR_UNITS {
             return false;
         }
-        let Ok(text) = ctx.utf16le_text(raw, units, false, "Solid Edge dimension string") else {
+        let Ok(text) = cadmpeg_core::decode::utf16le_text(raw, units, false) else {
             return false;
         };
         if bit == JDIM_TAIL_COMMENT_BIT && !text.is_empty() {

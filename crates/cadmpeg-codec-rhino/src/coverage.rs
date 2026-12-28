@@ -5,8 +5,7 @@ use cadmpeg_ir::report::decode::CoverageKey;
 
 pub(crate) const LEGACY_V1_ANNOTATIONS: CoverageKey = CoverageKey::new("legacy_v1_annotations");
 pub(crate) const LEGACY_V1_BREPS: CoverageKey = CoverageKey::new("legacy_v1_breps");
-pub(crate) const LEGACY_V1_CURVE_SEGMENTS: CoverageKey =
-    CoverageKey::new("legacy_v1_curve_segments");
+pub(crate) const LEGACY_V1_CURVES: CoverageKey = CoverageKey::new("legacy_v1_curves");
 pub(crate) const LEGACY_V1_MESHES: CoverageKey = CoverageKey::new("legacy_v1_meshes");
 pub(crate) const LEGACY_V1_NURBS_BREPS: CoverageKey = CoverageKey::new("legacy_v1_nurbs_breps");
 pub(crate) const LEGACY_V1_NURBS_CURVES: CoverageKey = CoverageKey::new("legacy_v1_nurbs_curves");

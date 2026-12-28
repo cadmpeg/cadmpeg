@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
@@ -181,14 +182,16 @@ fn bind_cap_pick(
                 sketches: &sketches,
                 curve_resolution: &super::super::SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &[],
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: super::super::EntitySelectionPathResolution {
+                        operands: Operands::held(&[]),
+                        profile_curves: &[],
+                        placements: &[],
+                        curve_identities: &[],
+                        sketches: &sketches,
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &entities,

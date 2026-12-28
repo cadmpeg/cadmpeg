@@ -395,7 +395,7 @@ mod tests {
             &mut losses
         )
         .expect("projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(
+        cadmpeg_ir::changes::projection::name_sketch_owners(
             &mut ir.design,
             &cadmpeg_ir::codec_id!("inventor"),
         );
@@ -419,7 +419,7 @@ mod tests {
         );
         assert_eq!(ir.design.sketches[0].owner, owner);
         losses.clear();
-        super::super::omissions::charge_unprojected(&ir, input, &mut losses);
+        super::super::omissions::charge_unprojected(&ir, input, &[], &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
         let errors = cadmpeg_check::validate::validate_neutral(&ir)
             .expect("validation")
@@ -489,7 +489,7 @@ mod tests {
             &mut Vec::new()
         )
         .expect("datum projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(
+        cadmpeg_ir::changes::projection::name_sketch_owners(
             &mut plane_ir.design,
             &cadmpeg_ir::codec_id!("inventor"),
         );
@@ -723,6 +723,7 @@ mod tests {
                 parameters: &reads,
                 ..super::super::Reads::EMPTY
             },
+            &[],
             &mut losses,
         );
         assert_eq!(losses.len(), 1);

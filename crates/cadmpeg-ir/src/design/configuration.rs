@@ -127,7 +127,10 @@ impl DesignConfiguration {
             levels.push(next);
             last = next;
         };
-        ConfigurationChain { levels, end }
+        ConfigurationChain {
+            levels,
+            ..ConfigurationChain::new(end)
+        }
     }
 }
 
@@ -556,6 +559,24 @@ pub struct OccurrenceOverride {
     /// The configuration's nested overrides of the occurrences below this
     /// one.
     pub nested: Vec<NestedOverride>,
+}
+
+impl OccurrenceOverride {
+    /// Visits the representation of this override and each nested override
+    /// that states one.
+    pub fn visit_representations<'a>(
+        &'a self,
+        mut visit: impl FnMut(Option<&'a OccurrencePath>, &'a RepresentationRef),
+    ) {
+        if let Some(shown) = &self.representation {
+            visit(None, shown);
+        }
+        for nested in &self.nested {
+            if let Some(shown) = &nested.representation {
+                visit(Some(&nested.path), shown);
+            }
+        }
+    }
 }
 
 /// A material that overrides the base material in a configuration.

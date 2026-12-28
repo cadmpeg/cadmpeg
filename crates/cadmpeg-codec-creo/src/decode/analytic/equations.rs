@@ -261,15 +261,30 @@ impl CarrierEquation {
         }
         let form = self.revolved_form()?;
         let radius = match form.profile {
-            RevolvedProfile::Ruled { radius, .. } => {
+            RevolvedProfile::Ruled { radius, slope, .. } => {
                 let height = point.vector_from(form.origin).dot(form.z);
-                form.radius_at(height).abs().max(radius)
+                let computed = form.radius_at(height).abs().max(radius);
+                if slope == 0.0 {
+                    computed
+                } else {
+                    let extent = point.x.abs().max(point.y.abs()).max(point.z.abs());
+                    let extent = if radius == 0.0 {
+                        extent.max(1.0)
+                    } else {
+                        extent
+                    };
+                    computed.max(CONE_APEX_RADIUS_SHARE * extent)
+                }
             }
             RevolvedProfile::Circular { offset, radius } => radius.max(offset),
         };
         Some((form.signed_distance(point)?, Some(radius)))
     }
 }
+
+/// The share of its coordinates that a point at the apex of a cone has for a radius, so that a
+/// tolerance on the radius leaves room for the rounding of the point.
+const CONE_APEX_RADIUS_SHARE: f64 = 1.0e-2;
 
 #[derive(Clone, Copy)]
 struct QuadricEquation {
@@ -442,8 +457,13 @@ pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 
                 });
                 if point.iter().all(|value| value.is_finite())
                     && planes.iter().all(|plane| {
+                        let scale = point
+                            .into_iter()
+                            .chain(plane.origin)
+                            .map(f64::abs)
+                            .fold(1.0, f64::max);
                         (dot(plane.normal, point) - dot(plane.normal, plane.origin)).abs()
-                            <= EPS_PLANE_RESIDUAL
+                            <= EPS_PLANE_RESIDUAL.max(EPS_NEAR_ZERO * scale)
                     })
                 {
                     return Some(point);
@@ -661,7 +681,9 @@ const POLYNOMIAL_ERROR_FACTOR: f64 = 5.0;
 struct PolynomialRoot {
     value: f64,
     error: f64,
-    certified: bool,
+    /// The error of `value` as the point of the bisection or division that gave
+    /// it. It differs from `error` for a station that is not certified as a root.
+    position_error: f64,
     stationary: bool,
     multiple: bool,
 }
@@ -726,7 +748,7 @@ fn real_polynomial_roots(
         let roots = vec![PolynomialRoot {
             value,
             error,
-            certified: true,
+            position_error: error,
             stationary: false,
             multiple: false,
         }];
@@ -797,7 +819,6 @@ fn real_polynomial_roots(
             && polynomial_is_exactly_zero(&derivative, station.value);
         if certified_crossing || certified_touch || certified_multiple {
             roots.push(PolynomialRoot {
-                certified: true,
                 multiple: certified_multiple,
                 ..station
             });
@@ -809,7 +830,6 @@ fn real_polynomial_roots(
                 error: (station.value + bound)
                     .abs()
                     .max((bound - station.value).abs()),
-                certified: false,
                 multiple: false,
                 ..station
             });
@@ -851,12 +871,13 @@ fn real_polynomial_roots(
         } else {
             (value - complete_lower).max(complete_upper - value)
         };
+        let error = (0.5 * (upper - lower).abs())
+            .max(coefficient_error)
+            .max(cancellation_bound(value));
         roots.push(PolynomialRoot {
             value,
-            error: (0.5 * (upper - lower).abs())
-                .max(coefficient_error)
-                .max(cancellation_bound(value)),
-            certified: true,
+            error,
+            position_error: error,
             stationary: false,
             multiple: false,
         });
@@ -1428,9 +1449,9 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
         let point = std::array::from_fn(|index| {
             let offset = root.value * direction[index];
             let coordinate = line_origin[index] + offset;
-            let coordinate_bound = direction[index].abs() * root.error
+            let coordinate_bound = direction[index].abs() * root.position_error
                 + cancellation_bound(line_origin[index].abs() + offset.abs());
-            if (root.certified || root.stationary) && coordinate.abs() <= coordinate_bound {
+            if coordinate.abs() <= coordinate_bound {
                 return 0.0;
             }
             coordinate
@@ -1643,7 +1664,7 @@ mod tests {
         ]);
 
         assert_eq!(roots.len(), 1);
-        assert!(!roots[0].certified);
+        assert!(roots[0].error > roots[0].position_error);
         assert!(!roots[0].multiple);
         assert!(
             (roots[0].value - roots[0].error..=roots[0].value + roots[0].error).contains(&-1.0)
@@ -1831,5 +1852,57 @@ mod tests {
         );
         assert_eq!(cut(TANGENT_CIRCLE_RADIUS - 16.0 * last_bit).len(), 2);
         assert!(cut(TANGENT_CIRCLE_RADIUS + 16.0 * last_bit).is_empty());
+    }
+
+    #[test]
+    fn solve_planes_scales_residual_to_coordinate_magnitude() {
+        let target = [1.0e12_f64, 1.3e12, -0.7e12];
+        let normals = [[1.0_f64, 0.3, -0.2], [-0.4, 1.0, 0.5], [0.2, -0.7, 1.0]]
+            .map(|normal| crate::vecmath::normalize(normal).expect("unit normal"));
+        let planes: [PlaneEquation; 3] = std::array::from_fn(|i| {
+            let n = normals[i];
+            let tangent = [n[1], -n[0], 0.0];
+            let shift = [1.0e6, 2.0e6, 3.0e6][i];
+            PlaneEquation {
+                origin: std::array::from_fn(|k| target[k] + tangent[k] * shift),
+                normal: n,
+            }
+        });
+        let solved = super::solve_planes(&planes).expect("large-coordinate plane intersection");
+        for (actual, expected) in solved.into_iter().zip(target) {
+            assert!((actual - expected).abs() <= 1.0e-9 * expected.abs());
+        }
+        let mut inconsistent = planes.to_vec();
+        inconsistent.push(PlaneEquation {
+            origin: [target[0], target[1], target[2] + 1.0e-3 * 1.0e12],
+            normal: [0.0, 0.0, 1.0],
+        });
+        assert!(
+            super::solve_planes(&inconsistent).is_none(),
+            "plane off by 1e-3 * scale must be rejected"
+        );
+        let scale = 1.0e6_f64;
+        let small_offset = [
+            PlaneEquation {
+                origin: [scale, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+            },
+            PlaneEquation {
+                origin: [0.0, scale, 0.0],
+                normal: [0.0, 1.0, 0.0],
+            },
+            PlaneEquation {
+                origin: [0.0, 0.0, scale],
+                normal: [0.0, 0.0, 1.0],
+            },
+            PlaneEquation {
+                origin: [scale, scale, scale + 1.0e-4],
+                normal: [0.0, 0.0, 1.0],
+            },
+        ];
+        assert!(
+            super::solve_planes(&small_offset).is_none(),
+            "plane off by 1e-4 mm at 1e6 mm scale must be rejected"
+        );
     }
 }

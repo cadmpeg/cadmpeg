@@ -14,6 +14,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 use cadmpeg_core::text::NamedCount;
 
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::EndMisses;
@@ -36,8 +37,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::point_grid::PointGrid;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
@@ -204,7 +204,7 @@ pub(super) fn append_consolidated_revolutions(
         admission.charge()?;
         admission.charge()?;
         ir.geometry
-            .add_constructed_surface(
+            .add_constructed(
                 Surface::new(surface, geometry.clone().unwrap_or(unknown)),
                 ProceduralSurface::new(
                     procedural_id,
@@ -423,7 +423,7 @@ fn consolidated_face_count(
         .count()
 }
 
-pub(super) fn try_decode_freeform_surfaces(
+pub(crate) fn try_decode_freeform_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -2594,26 +2594,44 @@ fn attach_closed_two_edge_face(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct FreeformSurfacePoolSource<'a> {
-    pub(super) data: &'a [u8],
-    pub(super) sources: &'a [Vec<crate::wire::records::SourceExtent>],
-    pub(super) edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
-    pub(super) predecoded_a5: Option<&'a [crate::families::a5a8::records::FreeformSurface]>,
+pub(in crate::families) struct FreeformSurfacePoolSource<'a> {
+    pub(in crate::families) data: &'a [u8],
+    pub(in crate::families) sources: &'a [Vec<crate::wire::records::SourceExtent>],
+    pub(in crate::families) predecoded_a5:
+        Option<&'a [crate::families::a5a8::records::FreeformSurface]>,
 }
 
-pub(super) fn append_freeform_surface_pools(
+pub(in crate::families) struct SharedFreeformPool {
+    pub(in crate::families) surfaces: Vec<crate::families::a5a8::records::FreeformSurface>,
+    pub(in crate::families) surface_ids: Vec<SurfaceId>,
+}
+
+impl SharedFreeformPool {
+    pub(in crate::families) fn as_pool<'a>(
+        &'a self,
+        surface_alias_tags: &'a HashMap<u32, Option<u32>>,
+        edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
+    ) -> FreeformSurfacePool<'a> {
+        FreeformSurfacePool {
+            surfaces: &self.surfaces,
+            surface_ids: &self.surface_ids,
+            surface_alias_tags,
+            edge_blocks,
+        }
+    }
+}
+
+pub(in crate::families) fn append_shared_freeform_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     source: FreeformSurfacePoolSource<'_>,
     records: &[crate::wire::records::ConsolidatedRecord],
-    surface_alias_tags: &HashMap<u32, Option<u32>>,
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
-) -> Result<ConsolidatedCurveBindingCounts, cadmpeg_core::CodecError> {
+) -> Result<SharedFreeformPool, cadmpeg_core::CodecError> {
     let FreeformSurfacePoolSource {
         data,
         sources,
-        edge_blocks,
         predecoded_a5,
     } = source;
     let mut surfaces =
@@ -2782,21 +2800,10 @@ pub(super) fn append_freeform_surface_pools(
     append_a5_rolling_ball_pools(ir, annotations, data, sources, records, refusal, admission)?;
 
     append_a8_rolling_ball_pools(ir, annotations, data, refusal, admission)?;
-    let counts = append_resolved_consolidated_surface_curves(
-        ir,
-        annotations,
-        data,
-        records,
-        FreeformSurfacePool {
-            surfaces: &surfaces,
-            surface_ids: &carrier_ids,
-            surface_alias_tags,
-            edge_blocks,
-        },
-        refusal,
-        admission,
-    )?;
-    Ok(counts)
+    Ok(SharedFreeformPool {
+        surfaces,
+        surface_ids: carrier_ids,
+    })
 }
 
 type ConsolidatedCarrierKey = (usize, Option<u64>);
@@ -2885,14 +2892,14 @@ fn consolidated_jet_pcurve(
 }
 
 #[derive(Clone, Copy)]
-struct FreeformSurfacePool<'a> {
+pub(in crate::families) struct FreeformSurfacePool<'a> {
     surfaces: &'a [crate::families::a5a8::records::FreeformSurface],
     surface_ids: &'a [SurfaceId],
     surface_alias_tags: &'a HashMap<u32, Option<u32>>,
     edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
 }
 
-fn append_resolved_consolidated_surface_curves(
+pub(in crate::families) fn append_resolved_consolidated_surface_curves(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     data: &[u8],
@@ -3186,16 +3193,11 @@ fn append_resolved_consolidated_surface_curves(
                     let Some(cylinder) = standalone.get(pos) else {
                         continue;
                     };
-                    let carrier = cylinder.surface_geometry();
-                    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = carrier else {
-                        continue;
-                    };
- let radius = cylinder_surface.radius().get();
                     (
                         (*pos, None),
-                        carrier,
+                        cylinder.surface_geometry(),
                         None,
-                        ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(1.0, [radius, 1.0])),
+                        ConsolidatedCarrierChart::Scaled(cylinder.carrier.chart),
                         "consolidated_b2_03_28_cylinder",
                         cadmpeg_ir::identity_namespace!("catia", "consolidated", "cylinder"),
                     )
@@ -3878,16 +3880,14 @@ fn solve_planar_chart_rechart(
     // Two-dimensional orthogonal Procrustes. `dot` and `cross` accumulate the
     // rotation's cosine and sine lanes; the reflected solution swaps the sign
     // of the image's second chart coordinate.
-    let centered = |values: &[[f64; 2]],
-                    center: [f64; 2]|
-     -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    let centered = |values: &[[f64; 2]], center: [f64; 2]| -> Option<Vec<[f64; 2]>> {
         if values
             .iter()
             .flatten()
             .chain(&center)
             .any(|value| !value.is_finite())
         {
-            return Ok(None);
+            return None;
         }
         let mut offsets = values
             .iter()
@@ -3918,19 +3918,19 @@ fn solve_planar_chart_rechart(
                 .fold(0.0_f64, |scale, value| scale.max(value.abs()));
         }
         if scale == 0.0 {
-            return Ok(None);
+            return None;
         }
-        Ok(Some(
+        Some(
             offsets
                 .into_iter()
                 .map(|value| [value[0] / scale, value[1] / scale])
                 .collect::<Vec<_>>(),
-        ))
+        )
     };
-    let Some(stored_offsets) = centered(sites, stored_center)? else {
+    let Some(stored_offsets) = centered(sites, stored_center) else {
         return Ok(None);
     };
-    let Some(image_offsets) = centered(&images, image_center)? else {
+    let Some(image_offsets) = centered(&images, image_center) else {
         return Ok(None);
     };
     let (mut dot, mut cross) = (0.0, 0.0);
@@ -3995,9 +3995,9 @@ fn pcurve_lift_reaches_endpoints(
             Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
             Err(_) => return Ok(None),
         };
-        match cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, surface, uv.u, uv.v),
-        )? {
+        match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
+            ctx, surface, uv.u, uv.v,
+        ))? {
             Ok(point) => Ok(Some(point.get())),
             Err(failure) => failure.non_finite(),
         }
@@ -4179,21 +4179,35 @@ fn rechart_equivalent_surface_pcurve(
     if shift == [0.0; 2] {
         return Ok(Some(pcurve.clone()));
     }
-    let shifted = |point: FinitePoint2| {
-        FinitePoint2::new(Point2::new(point.u + shift[0], point.v + shift[1])).ok_or(RechartFailure)
-    };
-    match pcurve {
-        PcurveGeometry::Line(line) => Ok(Some(PcurveGeometry::Line(LinePcurve::new(
-            shifted(*line.origin())?,
-            *line.direction(),
-        )))),
+    affine_pcurve_image(pcurve, |[u, v]| [u + shift[0], v + shift[1]], |step| step)
+}
+
+/// The image of a line or a NURBS under a map of points and the linear part of
+/// that map. `None` for another curve.
+fn affine_pcurve_image(
+    pcurve: &PcurveGeometry,
+    point: impl Fn([f64; 2]) -> [f64; 2],
+    step: impl Fn([f64; 2]) -> [f64; 2],
+) -> Result<Option<PcurveGeometry>, RechartFailure> {
+    Ok(Some(match pcurve {
+        PcurveGeometry::Line(line) => {
+            let (origin, direction) = (line.origin().get(), *line.direction().as_raw());
+            let image = LinePcurve::try_new(
+                point([origin.u, origin.v]).into(),
+                step([direction.u, direction.v]).into(),
+            );
+            PcurveGeometry::Line(image.map_err(|_| RechartFailure)?)
+        }
         PcurveGeometry::Nurbs { nurbs } => {
             let mut nurbs = nurbs.clone();
-            nurbs.try_map_control_points_in_place(shifted)?;
-            Ok(Some(PcurveGeometry::Nurbs { nurbs }))
+            nurbs.try_map_control_points_in_place(|pole| {
+                let pole = pole.get();
+                FinitePoint2::new(point([pole.u, pole.v]).into()).ok_or(RechartFailure)
+            })?;
+            PcurveGeometry::Nurbs { nurbs }
         }
-        _ => Ok(None),
-    }
+        _ => return Ok(None),
+    }))
 }
 
 fn append_a8_rolling_ball_pools(
@@ -4309,12 +4323,11 @@ mod tests {
     use crate::test_support::test_geometry::{self, cone_surface, line_pcurve};
 
     use super::{
-        append_consolidated_line_profiles, append_freeform_surface_pools,
-        append_resolved_consolidated_surface_curves, attach_standalone_wires,
-        consolidated_line_profiles, pcurve_lift_reaches_endpoints,
-        rechart_equivalent_surface_pcurve, same_locus_chart_shift, standard_carrier_surface_ids,
-        unique_paired_surface_lift_match, ConsolidatedCarrierChart, FreeformSurfacePool,
-        RechartFailure,
+        append_consolidated_line_profiles, append_resolved_consolidated_surface_curves,
+        append_shared_freeform_pools, attach_standalone_wires, consolidated_line_profiles,
+        pcurve_lift_reaches_endpoints, rechart_equivalent_surface_pcurve, same_locus_chart_shift,
+        standard_carrier_surface_ids, unique_paired_surface_lift_match, ConsolidatedCarrierChart,
+        FreeformSurfacePool, RechartFailure,
     };
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
@@ -4389,17 +4402,16 @@ mod tests {
         crate::test_support::with_entity_limit(0, |ctx| {
             let mut ir = CadIr::empty();
             let mut admission = super::FamilyEntityAdmission::new(ctx);
-            let Err(error) = append_freeform_surface_pools(
+            let records = crate::wire::records::consolidated_records(&bytes);
+            let Err(error) = append_shared_freeform_pools(
                 &mut ir,
                 &mut AnnotationBuilder::new(),
                 super::FreeformSurfacePoolSource {
                     data: &bytes,
                     sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
                     predecoded_a5: None,
                 },
-                &crate::wire::records::consolidated_records(&bytes),
-                &HashMap::new(),
+                &records,
                 &mut crate::nurbs::LaneRefusals::new(),
                 &mut admission,
             ) else {
@@ -4631,18 +4643,29 @@ mod tests {
             let mut refusal = crate::nurbs::LaneRefusals::new();
             let mut ir = CadIr::empty();
             with_admission(|admission| {
-                append_freeform_surface_pools(
+                let records = crate::wire::records::consolidated_records(&bytes);
+                let mut annotations = AnnotationBuilder::new();
+                let source = super::FreeformSurfacePoolSource {
+                    data: &bytes,
+                    sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                    predecoded_a5: None,
+                };
+                let pool = append_shared_freeform_pools(
                     &mut ir,
-                    &mut AnnotationBuilder::new(),
-                    super::FreeformSurfacePoolSource {
-                        data: &bytes,
-                        sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                        edge_blocks:
-                            &crate::families::consolidated::records::EdgeBlockCache::default(),
-                        predecoded_a5: None,
-                    },
-                    &crate::wire::records::consolidated_records(&bytes),
-                    &HashMap::new(),
+                    &mut annotations,
+                    source,
+                    &records,
+                    &mut refusal,
+                    admission,
+                )?;
+                let alias_tags = HashMap::new();
+                let edge_blocks = crate::families::consolidated::records::EdgeBlockCache::default();
+                append_resolved_consolidated_surface_curves(
+                    &mut ir,
+                    &mut annotations,
+                    &bytes,
+                    &records,
+                    pool.as_pool(&alias_tags, &edge_blocks),
                     &mut refusal,
                     admission,
                 )
@@ -5140,7 +5163,7 @@ mod tests {
         let loci = target_sites
             .iter()
             .map(|[u, v]| {
-                cadmpeg_ir::eval::decode::surface_point_solved(
+                cadmpeg_ir::eval::decode::surface_point(
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
                     &target,
                     *u,

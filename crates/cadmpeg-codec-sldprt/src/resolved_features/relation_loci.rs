@@ -1,11 +1,12 @@
 //! Relation definition and profile locus resolution.
 
+use super::curve_cells::{marker_locus, Locus};
+use super::endpoints::sorted_markers;
 use super::grid::{native_cell, quantize, GridPoint, QUANTUM};
-use super::markers::marker_is_geometry_locus;
 use super::measure;
 use super::relation_geometry::{
-    collect_handle_markers, relation_operand_geometry_ref_matches,
-    relation_uses_solver_line_operand, solver_line_geometry_ref_matches,
+    relation_operand_geometry_ref_matches, relation_uses_solver_line_operand,
+    solver_line_geometry_ref_matches,
 };
 use super::relation_records::{relation_uses_dynamic_operands, relation_uses_solver_points};
 use super::roster::{
@@ -1345,9 +1346,9 @@ pub(super) fn relation_operand_marker<'a>(
 ) -> Option<&'a str> {
     let operand = relation.operands.get(index)?;
     if is_compact_sketch(sketch) && operand.kind == FeatureInputOperandKind::D6 {
-        let mut coordinate_handles = collect_handle_markers(
+        let coordinate_handles = sorted_markers(
             markers_by_id.values().copied(),
-            &relation.feature_ref,
+            Some(&relation.feature_ref),
             |marker| {
                 marker.coordinates_m.is_some()
                     && matches!(
@@ -1356,7 +1357,6 @@ pub(super) fn relation_operand_marker<'a>(
                     )
             },
         );
-        coordinate_handles.sort_unstable_by_key(|left| left.offset());
         return coordinate_handles
             .get(usize::from(operand.entity_index))
             .map(|marker| marker.id());
@@ -1418,9 +1418,9 @@ fn dynamic_relation_marker<'a>(
             || (point_role && matches!(marker.kind(), SketchInputKind::Arc))
             || matches!(marker.kind(), SketchInputKind::Relation(_))
     };
-    let by_object = collect_handle_markers(
+    let by_object = sorted_markers(
         markers_by_id.values().copied(),
-        &relation.feature_ref,
+        Some(&relation.feature_ref),
         |marker| marker.object_index() == Some(address) && address_kind(marker),
     );
     if !by_object.is_empty() {
@@ -1436,9 +1436,9 @@ fn dynamic_relation_marker<'a>(
         }
         return unique_dynamic_marker(by_object.into_iter(), |_| true);
     }
-    let by_local = collect_handle_markers(
+    let by_local = sorted_markers(
         markers_by_id.values().copied(),
-        &relation.feature_ref,
+        Some(&relation.feature_ref),
         |marker| marker.local_id() == Some(address) && address_kind(marker),
     );
     if !by_local.is_empty() {
@@ -1454,17 +1454,11 @@ fn dynamic_relation_marker<'a>(
         }
         return unique_dynamic_marker(by_local.into_iter(), |_| true);
     }
-    let mut ordinal = collect_handle_markers(
+    let ordinal = sorted_markers(
         markers_by_id.values().copied(),
-        &relation.feature_ref,
+        Some(&relation.feature_ref),
         direct_kind,
     );
-    ordinal.sort_unstable_by(|left, right| {
-        left.offset()
-            .cmp(&right.offset())
-            .then_with(|| left.ordinal().cmp(&right.ordinal()))
-            .then_with(|| left.id().cmp(right.id()))
-    });
     ordinal
         .get(usize::from(operand.entity_index))
         .map(|marker| marker.id())
@@ -2224,9 +2218,10 @@ pub(super) fn profile_loci_by_marker(
                 else {
                     continue;
                 };
-                let primary_geometry_locus = usize::try_from(marker.offset())
-                    .ok()
-                    .is_some_and(|offset| marker_is_geometry_locus(&lane.native_payload, offset));
+                let primary_geometry_locus =
+                    usize::try_from(marker.offset()).ok().is_some_and(|offset| {
+                        marker_locus(&lane.native_payload, offset) == Some(Locus::Geometry)
+                    });
                 let point = native_cell([u, v]);
                 let translated_points = transforms
                     .iter()
@@ -2686,7 +2681,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     };
                     if primary_only
                         && index_from_u64(marker.offset()).is_none_or(|offset| {
-                            !marker_is_geometry_locus(&lane.native_payload, offset)
+                            marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
                         })
                     {
                         continue;

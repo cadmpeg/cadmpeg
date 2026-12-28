@@ -33,6 +33,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{BaseChain, Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
@@ -42,7 +43,7 @@ use cadmpeg_ir::design::names::{NameEntry, NameTable, NativeName, NativeNameValu
 use cadmpeg_ir::design::refs::{
     EntityRef, Evaluated, InState, Member, Position, RecordRef, StateRef,
 };
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
@@ -67,6 +68,7 @@ use serde::Serialize;
 use super::Source;
 use crate::design::IntermediatePayload;
 use crate::loss::FreecadLossCode;
+use crate::native::element_map::NameResolver;
 use crate::native::{id_key, payload_of, ObjectRecord, PropertyRecord};
 
 mod key;
@@ -212,10 +214,11 @@ impl Design {
 }
 
 pub(crate) struct NameSources<'a> {
+    pub(crate) schema: crate::persistence::Vocabulary,
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) element_maps: &'a [crate::native::element_map::ElementMapRecord],
-    pub(crate) occurrences: &'a [crate::brep::topology_transfer::TopologyOccurrence],
+    pub(crate) occurrences: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
 }
 
 pub(crate) fn state(
@@ -227,6 +230,7 @@ pub(crate) fn state(
     state_ids: &mut SelectionMap<FeatureId, SelectionMap<String, String>>,
 ) -> Result<(), CodecError> {
     let NameSources {
+        schema,
         objects,
         properties,
         element_maps,
@@ -236,7 +240,7 @@ pub(crate) fn state(
         populate_current_names(ir, element_maps, occurrences)?;
         return Ok(());
     }
-    let source = Source::of(objects, properties);
+    let source = Source::of(objects, properties, schema);
     let types = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -344,12 +348,9 @@ pub(crate) fn state(
     let mut drained = drain(&mut ir.geometry, &moving);
     close_carriers(ctx, &mut ir.geometry, &mut drained)?;
     populate_current_names(ir, element_maps, occurrences)?;
-    let maps_by_property = element_maps
-        .iter()
-        .map(|map| (map.property.as_str(), map))
-        .collect::<HashMap<_, _>>();
+    let maps_by_property = name_resolvers(element_maps);
     let mut occurrences_by_property =
-        HashMap::<&str, Vec<&crate::brep::topology_transfer::TopologyOccurrence>>::default();
+        HashMap::<&str, Vec<&cadmpeg_brep::topology_transfer::TopologyOccurrence>>::default();
     for occurrence in occurrences {
         occurrences_by_property
             .entry(occurrence.property.as_str())
@@ -445,12 +446,27 @@ pub(crate) fn state(
                 let Some((key, payload)) = states.get(&(index, member)) else {
                     continue;
                 };
-                let Some(topology) = drained.remove(*key) else {
-                    continue;
-                };
-                if topology.bodies.is_empty() {
+                let topology = drained.remove(*key);
+                if topology
+                    .as_ref()
+                    .is_none_or(|topology| topology.bodies.is_empty())
+                {
+                    let status = source.status(payload.owner);
+                    if status == cadmpeg_ir::design::evaluation::EvaluationStatus::Stale {
+                        ctx.charge_entities(1, "state a FreeCAD Body state")?;
+                        let id = evaluation_id(key)?;
+                        let of =
+                            Evaluated::State(Position::After(Member::Feature(feature.clone())));
+                        evaluations.push(Evaluation {
+                            native_ref: native_record_id(payload.payload.property.clone()),
+                            ..Evaluation::new(id, design.scope.clone(), of, status)
+                        });
+                    }
                     continue;
                 }
+                let Some(topology) = topology else {
+                    continue;
+                };
                 ctx.charge_entities(1, "state a FreeCAD Body state")?;
                 let id = evaluation_id(key)?;
                 let (mut chain, resolved) = base.take().map_or_else(
@@ -686,11 +702,20 @@ impl<'a> EntityIds<'a> {
     }
 }
 
+fn name_resolvers(
+    element_maps: &[crate::native::element_map::ElementMapRecord],
+) -> HashMap<&str, NameResolver<'_>> {
+    element_maps
+        .iter()
+        .map(|map| (map.property.as_str(), NameResolver::new(&map.maps)))
+        .collect()
+}
+
 fn name_occurrence(
     entries: &mut BTreeMap<EntityRef, NameEntry>,
     held: &EntityIds<'_>,
-    map: &crate::native::element_map::ElementMapRecord,
-    occurrence: &crate::brep::topology_transfer::TopologyOccurrence,
+    map: &NameResolver<'_>,
+    occurrence: &cadmpeg_brep::topology_transfer::TopologyOccurrence,
     id: &str,
 ) -> Result<(), CodecError> {
     let holds = match occurrence.indexed_name {
@@ -702,10 +727,7 @@ fn name_occurrence(
     if !holds {
         return Ok(());
     }
-    let Some(mapped) = map
-        .maps
-        .resolve_name(occurrence.indexed_name, occurrence.source_index)
-    else {
+    let Some(mapped) = map.resolve(occurrence.indexed_name, occurrence.source_index) else {
         return Ok(());
     };
     let Some(text) = NonBlankString::new(mapped) else {
@@ -725,7 +747,7 @@ fn name_occurrence(
 fn populate_current_names(
     ir: &mut CadIr,
     element_maps: &[crate::native::element_map::ElementMapRecord],
-    occurrences: &[crate::brep::topology_transfer::TopologyOccurrence],
+    occurrences: &[cadmpeg_brep::topology_transfer::TopologyOccurrence],
 ) -> Result<(), CodecError> {
     if ir.design.scopes.is_empty() || element_maps.is_empty() {
         return Ok(());
@@ -735,10 +757,7 @@ fn populate_current_names(
         &ir.geometry.edges,
         &ir.geometry.vertices,
     );
-    let maps = element_maps
-        .iter()
-        .map(|map| (map.property.as_str(), map))
-        .collect::<HashMap<_, _>>();
+    let maps = name_resolvers(element_maps);
     let mut entries = ir.design.names.entries().clone();
     for occurrence in occurrences {
         let Some(map) = maps.get(occurrence.property.as_str()) else {
@@ -778,8 +797,8 @@ fn current_state_names(ir: &CadIr, records: &Topology) -> BTreeMap<EntityRef, Na
 
 fn element_names_for_state(
     property: &str,
-    maps: &HashMap<&str, &crate::native::element_map::ElementMapRecord>,
-    occurrences: &HashMap<&str, Vec<&crate::brep::topology_transfer::TopologyOccurrence>>,
+    maps: &HashMap<&str, NameResolver<'_>>,
+    occurrences: &HashMap<&str, Vec<&cadmpeg_brep::topology_transfer::TopologyOccurrence>>,
     id_map: &IdMap,
     records: &Topology,
 ) -> Result<BTreeMap<EntityRef, NameEntry>, CodecError> {
@@ -2148,6 +2167,35 @@ fn restate_references(
         .first()
         .map(|scope| scope.current.clone())
         .unwrap_or_default();
+    for feature in &mut ir.design.features {
+        let FeatureOperation::Stored {
+            bodies: Some(named),
+            ..
+        } = &mut feature.definition.operation
+        else {
+            continue;
+        };
+        let mut restated = Vec::new();
+        let mut push_unique = |id: cadmpeg_ir::ids::BodyId| {
+            if !restated.contains(&id) {
+                restated.push(id);
+            }
+        };
+        for body in named.iter() {
+            if let Some(state) = payload_of(body.as_str(), |key| tip_repeats.contains_key(key))
+                .map(|key| tip_repeats[key])
+            {
+                for id in &current[state].bodies {
+                    push_unique(id.clone());
+                }
+            } else if let Some((id, _)) = rebound.get(body.as_str()) {
+                push_unique(mint(id.clone())?);
+            } else if !dropped(body.as_str()) {
+                push_unique(body.clone());
+            }
+        }
+        *named = restated;
+    }
     let appearances = ir
         .model
         .appearances
@@ -2198,29 +2246,6 @@ fn restate_references(
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
             "{bindings} appearance binding(s) and {tessellations} tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes"
         )));
-    }
-    for feature in &mut ir.design.features {
-        let FeatureOperation::Stored {
-            bodies: Some(named),
-            ..
-        } = &mut feature.definition.operation
-        else {
-            continue;
-        };
-        let mut restated = Vec::new();
-        for body in named.iter() {
-            if let Some(state) = payload_of(body.as_str(), |key| tip_repeats.contains_key(key))
-                .map(|key| tip_repeats[key])
-            {
-                restated.extend(current[state].bodies.iter().cloned());
-            } else if let Some((id, _)) = rebound.get(body.as_str()) {
-                restated.push(mint(id.clone())?);
-            } else if !dropped(body.as_str()) {
-                restated.push(body.clone());
-            }
-        }
-        restated.dedup();
-        *named = restated;
     }
     Ok(())
 }

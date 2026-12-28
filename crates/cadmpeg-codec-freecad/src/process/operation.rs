@@ -33,6 +33,7 @@ use super::stock::Workpieces;
 use super::tool::{degrees, is_controller, nonnegative, positive, preset_id};
 use super::{blank_technology, chosen, modifier, native_name, selection, suppressed, Inputs};
 use crate::native::{id_key, ObjectRecord};
+use crate::property_type::{link_form, LinkForm};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cut {
@@ -187,7 +188,9 @@ pub(super) fn read<'a>(
         if source::unreadable(path) {
             fields.charge("Path is unreadable");
         } else if let Some(record) = NonBlankString::new(path.id.as_str()) {
-            let touched = object.attributes.get("Touched").map(String::as_str) == Some("1");
+            let touched = fields.parameters.graph.schema
+                != crate::persistence::Vocabulary::Features
+                && object.is_touched();
             ir.process.toolpaths.push(Toolpath::new(
                 ToolpathId::mint(format!("fcstd:process:toolpath#{}", id_key(object.id())))
                     .map_err(CodecError::malformed)?,
@@ -299,9 +302,12 @@ fn geometry(
             ..ProcessGeometry::new(role, source)
         });
     };
-    let picked = fields
-        .property("Base")
-        .filter(|base| base.type_name.starts_with("App::PropertyLinkSub"));
+    let picked = fields.property("Base").filter(|base| {
+        matches!(
+            link_form(&base.type_name),
+            Some(LinkForm::LinkSub | LinkForm::LinkSubList)
+        )
+    });
     if let Some(base) = picked {
         fields.take("Base");
         let graph = &fields.parameters.graph;

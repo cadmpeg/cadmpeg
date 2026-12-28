@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted partial-curve selections bind trimmed neutral Extrude regions.
 
+use crate::design::scope_members::Operands;
 use crate::design::sketches::{SketchEntity, SketchFrame};
 use std::collections::HashMap;
 
@@ -10,7 +11,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::design::extrude_travel::TravelSides;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeProfileResolution, SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeProfileResolution,
+    SketchCurveSelectionResolution,
 };
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::{distance, extrusion, travel};
@@ -224,14 +226,16 @@ fn bind_cut_selection(
                 sketches: std::slice::from_ref(&sketch),
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &curves,
-                    sketches: std::slice::from_ref(&sketch),
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: EntitySelectionPathResolution {
+                        operands: Operands::held(&[]),
+                        profile_curves: &[],
+                        placements: &[],
+                        curve_identities: &curves,
+                        sketches: std::slice::from_ref(&sketch),
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &entities,

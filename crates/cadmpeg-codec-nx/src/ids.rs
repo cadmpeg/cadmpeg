@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one door that mints the identities the NX decoder creates.
 
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::{
     Identity, IdentityComponent, IdentityKey, IdentityKeyTail, IdentityNamespace,
 };

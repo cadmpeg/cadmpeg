@@ -17,6 +17,45 @@ use super::super::sketch_ids::{
     sketch_identity_scope,
 };
 
+pub(in super::super) fn has_feature_form(
+    scan: &ContainerScan,
+    feature_id: u32,
+    class: crate::feature::schema::SchemaClass,
+    form: u32,
+) -> bool {
+    let mut rows = scan
+        .features
+        .rows
+        .iter()
+        .filter(|row| row.feature_id == feature_id)
+        .peekable();
+    rows.peek().is_some()
+        && rows.all(|row| row.root_schema_class == Some(class) && row.feature_form() == Some(form))
+}
+
+pub(in super::super) fn unique_dimension_value<T: PartialEq>(
+    dimensions: &[crate::feature::dimensions::ModelDimension],
+    feature_id: u32,
+    dim_type: u32,
+    convert: impl Fn(f64) -> Option<T>,
+) -> Option<T> {
+    let mut value = None;
+    for dimension in dimensions
+        .iter()
+        .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == dim_type)
+    {
+        let candidate = convert(dimension.value?)?;
+        if value
+            .as_ref()
+            .is_some_and(|previous| previous != &candidate)
+        {
+            return None;
+        }
+        value = Some(candidate);
+    }
+    value
+}
+
 pub(in crate::decode) fn dimension_measurement_value(
     dimension: &crate::feature::definitions::FeatureDimension,
 ) -> Option<f64> {
@@ -29,24 +68,37 @@ pub(in crate::decode) fn dimension_measurement_value(
     value.is_finite().then_some(value)
 }
 
-pub(in crate::decode) fn diameter_projection_loss(
+pub(in crate::decode) fn linear_dimension_measurement_value(
+    dimension: &crate::feature::definitions::FeatureDimension,
+) -> Option<f64> {
+    matches!(dimension.dimension_type, 1..=5)
+        .then(|| dimension_measurement_value(dimension))
+        .flatten()
+}
+
+pub(in crate::decode) fn diameter_projection_losses(
     scan: &ContainerScan,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let count = scan
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let names = scan
         .features
         .definitions
         .iter()
-        .filter_map(|definition| definition.dimensions.as_ref())
-        .flat_map(|table| &table.rows)
-        .filter(|dimension| {
+        .filter_map(|definition| Some((definition.identity.id(), definition.dimensions.as_ref()?)))
+        .flat_map(|(id, table)| table.rows.iter().map(move |dimension| (id, dimension)))
+        .filter(|(_, dimension)| {
             dimension.dimension_type == 4
                 && dimension.value.resolved().is_some()
                 && dimension_measurement_value(dimension).is_none()
         })
-        .count();
-    (count != 0).then(|| crate::loss::CreoLossCode::SectionDiameterValueUnresolved.note(format!(
-        "{count} diameter parameter(s) retain native radius values whose doubled values are not finite."
-    )))
+        .map(|(id, dimension)| format!("{id} (dimension {})", dimension.external_id))
+        .collect::<Vec<_>>();
+    crate::loss::CreoLossCode::SectionDiameterValueUnresolved
+        .notes_naming(
+            "Diameter parameters of these section definitions retain native radius values whose \
+             doubled values are not finite",
+            &names,
+        )
+        .collect()
 }
 
 pub(in super::super) fn feature_dimension_parameter_row_id(
@@ -281,7 +333,7 @@ pub(in super::super) fn transfer_feature_dimensions(
             },
             dependencies: Vec::new(),
             native_ref: feature_sketch_record_id_in_scan(scan, definition),
-        })?;
+        });
     }
     Ok((transferred, relation_parameters))
 }

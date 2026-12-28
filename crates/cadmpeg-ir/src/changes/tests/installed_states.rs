@@ -36,7 +36,7 @@ fn retiring_a_body_keeps_the_records_that_another_body_reaches() {
         .retire_bodies(&BTreeSet::from([id("body", 1)]))
         .unwrap();
 
-    assert_eq!(document.geometry, crate::document::Topology::default());
+    assert_eq!(document.geometry, crate::brep::Topology::default());
     assert!(document.design.names.entries().is_empty());
     assert!(document.model.product_definitions[0].bodies.is_empty());
 }
@@ -88,10 +88,7 @@ fn an_installed_instance_body_is_listed_on_the_owner_of_its_occurrence() {
         .model
         .occurrences
         .push(Occurrence::new(occurrence.clone(), child, None));
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence),
-        configuration: None,
-    }]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence))]);
     let mut stored = with_bodies(&[1]);
     stored.delta.instance_bodies =
         BTreeMap::from([(path.clone(), Some(vec![id::<BodyId>("body", 1)]))]);

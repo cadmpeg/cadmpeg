@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 
-use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex};
+use crate::feature_list::{
+    apply, feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex,
+};
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -10,8 +12,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
 use crate::slots::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, SIDE_AGAINST,
-    SIDE_ALONG,
+    double_object, has_slot_header, is, scalar_object, single_side, typed_one_slot, unit_axes,
+    unit_axis, vec3_at,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -34,7 +36,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::FinitePoint3;
 use std::collections::BTreeMap;
 
 pub(crate) const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
@@ -101,23 +103,19 @@ pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, S
     let normal = vec3_at(object.bytes, reference_plane::NORMAL).ok_or_else(|| {
         "the reference-plane normal slot 37 does not hold a finite value".to_owned()
     })?;
-    if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
-        return Err("the reference-plane normal slot 37 is not a unit vector".to_owned());
-    }
     let origin = finite_point(Vector3::new(
         point.x * MM_PER_M,
         point.y * MM_PER_M,
         point.z * MM_PER_M,
     ))?;
-    let normal = UnitVector3::normalized(normal)
-        .ok_or_else(|| "the reference-plane normal slot 37 is not a unit vector".to_owned())?;
     let stored_x = vec3_at(object.bytes, reference_plane_display::X_AXIS)
-        .filter(|candidate| {
-            (candidate.norm() - 1.0).abs() <= EPS_NORMAL_UNIT
-                && candidate.dot(*normal.as_raw()).abs() <= EPS_NORMAL_UNIT
-        })
-        .and_then(|candidate| normal.perpendicular_direction(candidate));
-    let x_axis = stored_x.unwrap_or_else(|| ReferenceRule::SOLID_EDGE_PLANE.direction(normal));
+        .and_then(|x| unit_axes([normal, x], EPS_NORMAL_UNIT, EPS_NORMAL_UNIT));
+    let normal = unit_axis(normal, EPS_NORMAL_UNIT)
+        .ok_or_else(|| "the reference-plane normal slot 37 is not a unit vector".to_owned())?;
+    let x_axis = stored_x.map_or_else(
+        || ReferenceRule::SOLID_EDGE_PLANE.direction(normal),
+        |[_, x_axis]| x_axis,
+    );
     Ok(Construction::<kinds::Plane> {
         resolved: Some(PlaneValue {
             origin,
@@ -250,7 +248,8 @@ fn typed_parallel_offset(
     }
     let value_m = slot_scalar_at(cluster, types, object.bytes, value_offset)?;
     let side = slot_scalar_at(cluster, types, object.bytes, side_offset)?;
-    if !value_m.is_finite() || !(is(side, SIDE_ALONG) || is(side, SIDE_AGAINST)) {
+    let against = single_side(side).ok()?;
+    if !value_m.is_finite() {
         return None;
     }
     let (target, parent_plane, flipped_ref) =
@@ -268,10 +267,10 @@ fn typed_parallel_offset(
         child_o.z - parent_o.z,
     )
     .dot(parent_normal);
-    let expected_along_parent = if is(side, SIDE_ALONG) {
-        value_m * MM_PER_M
-    } else {
+    let expected_along_parent = if against {
         -value_m * MM_PER_M
+    } else {
+        value_m * MM_PER_M
     };
     if (actual_along_parent - expected_along_parent).abs() > EPS_OFFSET_MM {
         return None;
@@ -354,13 +353,13 @@ pub(crate) fn project(
                         None
                     };
                     let assumed = typed.is_none();
-                    feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
+                    let operation = FeatureOperation::Datum(Box::new(Datum {
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
                         ..Datum::new(DatumElement::Plane(typed.unwrap_or(plane)))
                     }));
+                    apply(feature, Ok((operation, !unread.is_empty())), losses);
                     if !unread.is_empty() {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                         losses.push(SolidEdgeLossCode::FeaturePlaneUnread.note(format!(
                             "reference-plane object {:#x}: the {} do not read; the plane is stated at its stored position without them",
                             entry.object,
@@ -563,6 +562,7 @@ fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::slots::{SIDE_AGAINST, SIDE_ALONG};
 
     fn write_slot(bytes: &mut [u8], header_at: usize, target: u32) {
         bytes[header_at..header_at + 4].copy_from_slice(&crate::slots::TAG_ONE.to_le_bytes());

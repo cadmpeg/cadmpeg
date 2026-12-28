@@ -301,7 +301,7 @@ impl CadIr {
             moves.push(StateMove {
                 outgoing: StateRef {
                     configuration: Some(outgoing.clone()),
-                    of: Evaluated::State(current.at.clone()),
+                    ..StateRef::new(Evaluated::State(current.at.clone()))
                 },
                 incoming: StateRef {
                     configuration: incoming.configuration.clone(),
@@ -340,10 +340,7 @@ impl CadIr {
                 .iter()
                 .zip(reached)
                 .find(|(movement, reached)| **reached && movement.ids.contains(id))
-                .map(|(movement, _)| InState {
-                    state: &movement.outgoing,
-                    id: None,
-                })
+                .map(|(movement, _)| InState::new(&movement.outgoing))
         })
         .map_err(malformed)
     }
@@ -391,16 +388,10 @@ impl CadIr {
             .map(|(body, owner)| (body.clone(), Some(owner.clone())))
             .collect();
         let written = Evaluation {
-            id: id.clone(),
-            scope: scope.clone(),
             configuration: Some(outgoing.clone()),
-            of: Evaluated::State(current.at.clone()),
-            status: current.status,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
-                    records: exchange.outgoing.records.clone(),
-                    removed: Vec::new(),
                     names: exchange
                         .outgoing
                         .names
@@ -408,7 +399,6 @@ impl CadIr {
                         .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
                         .collect(),
                     owners,
-                    members: BTreeMap::new(),
                     instance_bodies: exchange
                         .outgoing
                         .instance_bodies
@@ -420,9 +410,16 @@ impl CadIr {
                         .iter()
                         .map(|(path, pose)| (path.clone(), Some(*pose)))
                         .collect(),
+                    ..StateDelta::new(exchange.outgoing.records.clone())
                 },
             }),
             native_ref: current.native_ref.clone(),
+            ..Evaluation::new(
+                id.clone(),
+                scope.clone(),
+                Evaluated::State(current.at.clone()),
+                current.status,
+            )
         };
         let mut replaced = vec![StateBase::Current(current.at.clone())];
         self.design.evaluations.retain(|evaluation| {

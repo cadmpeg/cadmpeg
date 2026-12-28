@@ -89,7 +89,7 @@ impl Reader<'_> {
         bodies
     }
 
-    fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
+    pub(super) fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
         sole(
             self.context
                 .read
@@ -100,7 +100,7 @@ impl Reader<'_> {
         )
     }
 
-    fn bodies(&mut self, selection: Option<&FeatureInputBodySelection>) -> SetSelection {
+    pub(super) fn bodies(&mut self, selection: Option<&FeatureInputBodySelection>) -> SetSelection {
         let picks = selection.map(|selection| {
             selection
                 .local_body_ids
@@ -148,14 +148,22 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     let tools = tools
         .or_else(|| reader.body(&stored?.tools))
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
-    let op = match super::swept::source_boolean(reader.record) {
+    let source_op = super::swept::source_boolean(reader.record);
+    let lane_op = match reader.context.read.combine_word(reader.record) {
+        Some(0) => Some(BooleanOp::Join),
+        Some(1) => Some(BooleanOp::Cut),
+        _ => None,
+    };
+    if let (Some(source), Some(lane)) = (&source_op, &lane_op) {
+        let agrees = matches!(source, super::swept::SourceBoolean::Apply(op) if op == lane);
+        if !agrees {
+            reader.configuration_conflict();
+        }
+    }
+    let op = match source_op {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
         Some(super::swept::SourceBoolean::NewBody) => None,
-        None => match reader.context.read.combine_word(reader.record) {
-            Some(0) => Some(BooleanOp::Join),
-            Some(1) => Some(BooleanOp::Cut),
-            _ => None,
-        },
+        None => lane_op,
     };
     if op.is_none() {
         reader.unread("the combination of a combine");
@@ -637,6 +645,7 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// A flex whose operands the walk does not read.
 pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the deformation and the trim planes of a flex");
     FeatureOperation::Flex(Box::new(Flex::new(

@@ -125,6 +125,19 @@ impl<'a> ObjectTree<'a> {
         }
         Some(rows)
     }
+
+    pub(crate) fn array_elements(
+        &self,
+        parent: Option<usize>,
+        name: &str,
+    ) -> Option<Vec<&'a ObjectRecord>> {
+        let array = self.child(parent, name)?;
+        let ObjectPayload::Array { dimensions, .. } = &array.payload else {
+            return None;
+        };
+        (dimensions.len() == 1).then_some(())?;
+        self.elements(array)
+    }
 }
 
 const PRINCIPAL_UNIT_NAME: &str = "principal_sys_units";
@@ -233,8 +246,11 @@ pub(crate) enum NumericPayload<T> {
 }
 
 impl<T> NumericPayload<T> {
+    #[cfg(test)]
     pub(crate) fn array(dimensions: Vec<u32>, runs: Vec<NumericRun<T>>) -> Option<Self> {
-        numeric_array::NumericArray::try_new(dimensions, runs).map(Self::Array)
+        numeric_array::NumericArray::try_new(dimensions, runs)
+            .ok()
+            .map(Self::Array)
     }
 
     pub(crate) fn scalar(&self) -> Option<&T> {
@@ -507,37 +523,42 @@ impl StringPayload {
         )
     }
 
-    fn has_wrong_element_count(&self) -> bool {
+    fn decoded_array_counts(&self) -> Option<(usize, usize)> {
         let Self::Array {
             dimensions,
             values,
             continuation: None,
         } = self
         else {
-            return false;
+            return None;
         };
-        values.iter().all(Result::is_ok)
-            && dimensions
-                .first()
-                .and_then(|dimension| usize::try_from(*dimension).ok())
-                .is_some_and(|count| count != values.len())
+        if !values.iter().all(Result::is_ok) {
+            return None;
+        }
+        let declared = usize::try_from(*dimensions.first()?).ok()?;
+        Some((declared, values.len()))
+    }
+
+    fn has_wrong_element_count(&self) -> bool {
+        self.decoded_array_counts()
+            .is_some_and(|(declared, actual)| declared != actual)
     }
 
     fn is_complete(&self) -> bool {
+        self.decoded_array_counts()
+            .is_some_and(|(declared, actual)| declared == actual)
+    }
+
+    pub(crate) fn unread_continuation_count(&self) -> usize {
         let Self::Array {
-            dimensions,
             values,
             continuation,
+            ..
         } = self
         else {
-            return false;
+            return 0;
         };
-        continuation.is_none()
-            && dimensions
-                .first()
-                .and_then(|dimension| usize::try_from(*dimension).ok())
-                .is_some_and(|count| count == values.len())
-            && values.iter().all(Result::is_ok)
+        usize::from(continuation.is_some()) + values.iter().filter(|value| value.is_err()).count()
     }
 
     pub(crate) fn element_count(&self) -> usize {
@@ -645,11 +666,7 @@ pub(crate) struct Persistence {
     pub(crate) real_values: TypedValues<RealRecord>,
     pub(crate) integer_values: TypedValues<IntegerRecord>,
     pub(crate) objects: Vec<ObjectRecord>,
-    pub(crate) incomplete_object_array_count: usize,
-    pub(crate) unresolved_object_value_count: usize,
     pub(crate) string_values: Vec<StringRecord>,
-    pub(crate) incomplete_string_array_count: usize,
-    pub(crate) unresolved_string_value_count: usize,
     pub(crate) unread_string_scalars: Vec<usize>,
     pub(crate) type_3_values: TypedValues<Type3Record>,
     pub(crate) type_4_values: TypedValues<Type4Record>,
@@ -661,6 +678,37 @@ pub(crate) struct Persistence {
 }
 
 impl Persistence {
+    /// The object arrays whose direct elements do not fill their extents.
+    pub(crate) fn incomplete_object_arrays(&self) -> impl Iterator<Item = &ObjectRecord> {
+        self.objects.iter().filter(|record| {
+            matches!(&record.payload, ObjectPayload::Array { elements, .. } if !elements.is_empty())
+                && !record.payload.is_complete()
+        })
+    }
+
+    /// The object rows whose payload has no known form.
+    pub(crate) fn unresolved_objects(&self) -> impl Iterator<Item = &ObjectRecord> {
+        self.objects
+            .iter()
+            .filter(|record| matches!(record.payload, ObjectPayload::Opaque { .. }))
+    }
+
+    /// The string arrays whose direct elements do not fill their first extent.
+    pub(crate) fn incomplete_string_arrays(&self) -> impl Iterator<Item = &StringRecord> {
+        self.string_values
+            .iter()
+            .filter(|record| record.payload.has_wrong_element_count())
+    }
+
+    /// The string rows, elements included, with a continuation that has no known form.
+    pub(crate) fn unresolved_string_value_count(&self) -> usize {
+        let arrays = self.string_values.iter();
+        self.unread_string_scalars.len()
+            + arrays
+                .map(|record| record.payload.unread_continuation_count())
+                .sum::<usize>()
+    }
+
     pub(crate) fn unread_string_scalar_ids(&self) -> impl Iterator<Item = SerializedOffsetId> + '_ {
         self.unread_string_scalars
             .iter()
@@ -690,7 +738,7 @@ impl Persistence {
                     return None;
                 };
                 let text = value.text()?.trim();
-                (!text.is_empty()).then_some((record, text))
+                (!text.is_empty() && !text.eq_ignore_ascii_case("NULL")).then_some((record, text))
             })
             .collect()
     }
@@ -726,7 +774,6 @@ impl Persistence {
     pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
         self.model_names(false)
             .into_iter()
-            .filter(|(_, text)| !text.eq_ignore_ascii_case("NULL"))
             .min_by_key(|(record, _)| record.offset)
             .map(|(record, text)| (text.to_owned(), record.offset))
     }
@@ -787,22 +834,21 @@ impl Persistence {
             .filter(|record| record.name == PRINCIPAL_UNIT_NAME)
         {
             found = true;
-            if candidate.is_some() {
-                return None;
-            }
-            candidate = match &record.payload {
+            let system = match &record.payload {
                 StringPayload::Scalar {
                     value: StringValue::Utf8 { text },
                 } if text == MILLIMETER_NEWTON_SECOND => {
-                    Some(PrincipalUnitSystem::MillimeterNewtonSecond)
+                    PrincipalUnitSystem::MillimeterNewtonSecond
                 }
                 StringPayload::Scalar {
                     value: StringValue::Utf8 { text },
-                } if text == INCH_POUND_MASS_SECOND => {
-                    Some(PrincipalUnitSystem::InchPoundMassSecond)
-                }
+                } if text == INCH_POUND_MASS_SECOND => PrincipalUnitSystem::InchPoundMassSecond,
                 _ => return None,
             };
+            if candidate.is_some_and(|existing| existing != system) {
+                return None;
+            }
+            candidate = Some(system);
         }
         if found {
             candidate
@@ -961,20 +1007,23 @@ fn is_unsigned_integer(bytes: &[u8]) -> bool {
     unsigned_integer(bytes).is_some()
 }
 
-fn signed_integer(bytes: &[u8]) -> Option<i32> {
+fn parse_decimal<T: std::str::FromStr>(bytes: &[u8], allow_sign: bool) -> Option<T> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if !is_decimal_digits(text.strip_prefix('-').unwrap_or(text)) {
-        return None;
-    }
+    let digits = if allow_sign {
+        text.strip_prefix('-').unwrap_or(text)
+    } else {
+        text
+    };
+    is_decimal_digits(digits).then_some(())?;
     text.parse().ok()
 }
 
+fn signed_integer(bytes: &[u8]) -> Option<i32> {
+    parse_decimal(bytes, true)
+}
+
 fn unsigned_integer(bytes: &[u8]) -> Option<u32> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    if !is_decimal_digits(text) {
-        return None;
-    }
-    text.parse().ok()
+    parse_decimal(bytes, false)
 }
 
 fn array_dimensions(bytes: &[u8]) -> Option<Vec<u32>> {
@@ -989,16 +1038,6 @@ fn array_dimensions(bytes: &[u8]) -> Option<Vec<u32>> {
         cursor = after_dimension + 1;
     }
     (!dimensions.is_empty() && cursor == bytes.len()).then_some(dimensions)
-}
-
-fn runs_break_extents<T>(dimensions: &[u32], runs: &[NumericRun<T>]) -> bool {
-    let product = dimensions.iter().try_fold(1_usize, |count, dimension| {
-        count.checked_mul(usize::try_from(*dimension).ok()?)
-    });
-    let sum = runs.iter().try_fold(0_usize, |count, run| {
-        count.checked_add(usize::try_from(run.count).ok()?)
-    });
-    matches!((product, sum), (Some(product), Some(sum)) if product != sum)
 }
 
 fn numeric_run<T>(bytes: &[u8], scalar: fn(&[u8]) -> Option<T>) -> Option<NumericRun<T>> {
@@ -1138,10 +1177,8 @@ fn link_parent_objects(scopes: &mut [Scope]) {
     }
 }
 
-fn object_records(data: &[u8], scopes: &[Scope]) -> (Vec<ObjectRecord>, usize, usize) {
+fn object_records(data: &[u8], scopes: &[Scope]) -> Vec<ObjectRecord> {
     let mut records = Vec::new();
-    let mut incomplete_arrays = 0usize;
-    let mut unresolved = 0usize;
     for scope in scopes {
         let mut direct_array_elements = BTreeMap::<usize, Vec<usize>>::new();
         for child in &scope.values {
@@ -1185,14 +1222,11 @@ fn object_records(data: &[u8], scopes: &[Scope]) -> (Vec<ObjectRecord>, usize, u
                 for offset in offsets {
                     elements.push(checked_object_node_id(*offset));
                 }
-                let payload = ObjectPayload::Array {
+                ObjectPayload::Array {
                     dimensions,
                     elements,
-                };
-                incomplete_arrays += usize::from(!offsets.is_empty() && !payload.is_complete());
-                payload
+                }
             } else {
-                unresolved += 1;
                 ObjectPayload::Opaque {
                     bytes: bytes.to_vec().into(),
                 }
@@ -1209,7 +1243,7 @@ fn object_records(data: &[u8], scopes: &[Scope]) -> (Vec<ObjectRecord>, usize, u
             });
         }
     }
-    (records, incomplete_arrays, unresolved)
+    records
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1281,10 +1315,8 @@ fn scalar_string_records<K: LegacyCode<Payload = StringValue>>(
     }
 }
 
-fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, usize, usize, Vec<usize>) {
+fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, Vec<usize>) {
     let mut records = Vec::new();
-    let mut incomplete_arrays = 0usize;
-    let mut unresolved = 0usize;
     let mut unread_scalars = Vec::new();
     for scope in scopes {
         let mut active_arrays = BTreeMap::<u32, (usize, u32)>::new();
@@ -1337,23 +1369,18 @@ fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, usize, u
                 let mut values = Vec::new();
                 for child in children {
                     if let Some(continuation) = &child.continuation {
-                        unresolved += 1;
                         values.push(Err(continuation.clone()));
                     } else {
                         values.push(Ok(string_value(&data[child.payload.clone()])));
                     }
                 }
-                unresolved += usize::from(value.continuation.is_some());
-                let payload = StringPayload::Array {
+                StringPayload::Array {
                     dimensions,
                     values,
                     continuation: value.continuation.clone(),
-                };
-                incomplete_arrays += usize::from(payload.has_wrong_element_count());
-                payload
+                }
             } else {
                 if value.continuation.is_some() {
-                    unresolved += 1;
                     unread_scalars.push(value.offset);
                     continue;
                 }
@@ -1373,7 +1400,7 @@ fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, usize, u
             });
         }
     }
-    (records, incomplete_arrays, unresolved, unread_scalars)
+    (records, unread_scalars)
 }
 
 struct ScalarGrammar<T> {
@@ -1440,26 +1467,22 @@ where
                         next_index += 1;
                     }
                 }
-                let fault = if elements_read
-                    && (value.continuation.is_some() || !runs.is_empty())
-                    && runs_break_extents(&dimensions, &runs)
-                {
-                    RowFault::Miscounted
-                } else {
-                    RowFault::Unread
-                };
                 let header_only = elements_read && value.continuation.is_none() && runs.is_empty();
-                let payload = if header_only {
-                    Some(NumericPayload::Empty { dimensions })
+                let payload = if !elements_read {
+                    Err(RowFault::Unread)
+                } else if header_only {
+                    Ok(NumericPayload::Empty { dimensions })
                 } else {
-                    elements_read
-                        .then(|| NumericPayload::array(dimensions, runs))
-                        .flatten()
+                    numeric_array::NumericArray::try_new(dimensions, runs)
+                        .map(NumericPayload::Array)
                 };
-                let Some(payload) = payload else {
-                    unresolved.push(row(fault));
-                    index = next_index;
-                    continue;
+                let payload = match payload {
+                    Ok(payload) => payload,
+                    Err(fault) => {
+                        unresolved.push(row(fault));
+                        index = next_index;
+                        continue;
+                    }
                 };
                 (payload, next_index)
             } else {
@@ -1543,6 +1566,7 @@ fn scan_scope(data: &[u8], range: Range<usize>) -> Result<Scope, CodecError> {
     let mut conflicting_ids = BTreeSet::<u32>::new();
     let mut candidates = Vec::<AttributeValue>::new();
     let mut continuation_owner = None::<usize>;
+    let mut orphaned_continuation_count = 0usize;
     let mut next = range.start;
 
     while next < range.end {
@@ -1574,6 +1598,8 @@ fn scan_scope(data: &[u8], range: Range<usize>) -> Result<Scope, CodecError> {
                         });
                     }
                 }
+            } else {
+                orphaned_continuation_count += 1;
             }
             continue;
         }
@@ -1616,7 +1642,7 @@ fn scan_scope(data: &[u8], range: Range<usize>) -> Result<Scope, CodecError> {
     Ok(Scope {
         range,
         declarations,
-        unresolved_value_count: candidate_count - candidates.len(),
+        unresolved_value_count: candidate_count - candidates.len() + orphaned_continuation_count,
         values: candidates,
         conflicting_declaration_count: conflicting_ids.len(),
     })
@@ -1633,14 +1659,8 @@ pub(crate) fn scan(
         }
     }
     link_parent_objects(&mut scopes);
-    let (objects, incomplete_object_array_count, unresolved_object_value_count) =
-        object_records(data, &scopes);
-    let (
-        mut string_values,
-        incomplete_string_array_count,
-        unresolved_string_value_count,
-        unread_string_scalars,
-    ) = string_records(data, &scopes);
+    let objects = object_records(data, &scopes);
+    let (mut string_values, unread_string_scalars) = string_records(data, &scopes);
     let mut type_3_values =
         scalar_string_records(data, &scopes, ValueKind::TYPE3, NullToken::RepresentsNull);
     let mut type_4_values =
@@ -1686,11 +1706,7 @@ pub(crate) fn scan(
         real_values,
         integer_values,
         objects,
-        incomplete_object_array_count,
-        unresolved_object_value_count,
         string_values,
-        incomplete_string_array_count,
-        unresolved_string_value_count,
         unread_string_scalars,
         type_3_values,
         type_4_values,

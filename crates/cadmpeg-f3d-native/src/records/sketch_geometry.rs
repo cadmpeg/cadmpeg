@@ -13,6 +13,7 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 cadmpeg_core::named_optional_field!(deserialize_anchor, Point2, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_planar_z_noise, [f64; 3], "planar_z_noise");
@@ -690,41 +691,66 @@ impl SketchPointRecordForm<FiniteReal> {
 }
 
 impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
-    pub fn depth(&self) -> f64 {
+    fn versioned_header(&self) -> Option<(u32, f64, u64)> {
         match *self {
-            Self::Version0 { .. } => 0.0,
-            Self::Version8 { depth, .. }
-            | Self::Version10 { depth, .. }
-            | Self::Version10InlineTyped { depth, .. }
-            | Self::Version11 { depth, .. }
-            | Self::Version11InlineTyped { depth, .. } => depth.into(),
+            Self::Version0 { .. } => None,
+            Self::Version8 {
+                depth,
+                persistent_id,
+                ..
+            } => Some((8, depth.into(), persistent_id.get())),
+            Self::Version10 {
+                depth,
+                persistent_id,
+                ..
+            }
+            | Self::Version10InlineTyped {
+                depth,
+                persistent_id,
+                ..
+            } => Some((10, depth.into(), persistent_id.get())),
+            Self::Version11 {
+                depth,
+                persistent_id,
+                ..
+            }
+            | Self::Version11InlineTyped {
+                depth,
+                persistent_id,
+                ..
+            } => Some((11, depth.into(), persistent_id.get())),
         }
     }
 
-    pub fn class_version(&self) -> u32 {
-        match self {
-            Self::Version0 { .. } => 0,
-            Self::Version8 { .. } => 8,
-            Self::Version10 { .. } | Self::Version10InlineTyped { .. } => 10,
-            Self::Version11 { .. } | Self::Version11InlineTyped { .. } => 11,
-        }
-    }
-
-    fn companion_prefix_present_zero(&self) -> bool {
+    fn v11_fields(&self) -> Option<(Option<u64>, bool)> {
         match *self {
             Self::Version11 {
+                entity_genesis,
                 companion_prefix_present_zero,
                 ..
             }
             | Self::Version11InlineTyped {
+                entity_genesis,
                 companion_prefix_present_zero,
                 ..
-            } => companion_prefix_present_zero,
+            } => Some((entity_genesis, companion_prefix_present_zero)),
             Self::Version0 { .. }
             | Self::Version8 { .. }
             | Self::Version10 { .. }
-            | Self::Version10InlineTyped { .. } => false,
+            | Self::Version10InlineTyped { .. } => None,
         }
+    }
+
+    pub fn depth(&self) -> f64 {
+        self.versioned_header().map_or(0.0, |(_, depth, _)| depth)
+    }
+
+    pub fn class_version(&self) -> u32 {
+        self.versioned_header().map_or(0, |(version, _, _)| version)
+    }
+
+    fn companion_prefix_present_zero(&self) -> bool {
+        self.v11_fields().is_some_and(|(_, present)| present)
     }
 
     pub fn with_companion_prefix_present_zero(self, present_zero: bool) -> Option<Self> {
@@ -777,14 +803,7 @@ impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
     }
 
     pub fn persistent_id(&self) -> Option<u64> {
-        match *self {
-            Self::Version0 { .. } => None,
-            Self::Version8 { persistent_id, .. }
-            | Self::Version10 { persistent_id, .. }
-            | Self::Version10InlineTyped { persistent_id, .. }
-            | Self::Version11 { persistent_id, .. }
-            | Self::Version11InlineTyped { persistent_id, .. } => Some(persistent_id.get()),
-        }
+        self.versioned_header().map(|(_, _, id)| id)
     }
 
     fn stored_flags(&self) -> &[bool] {
@@ -1022,8 +1041,21 @@ impl SketchPoint {
     }
 }
 
+/// The curves of a document by record index.
+pub fn curves_by_record(curves: &[SketchCurveIdentity]) -> HashMap<u32, Vec<&SketchCurveIdentity>> {
+    let mut by_record = HashMap::<_, Vec<_>>::new();
+    for curve in curves {
+        by_record.entry(curve.record_index).or_default().push(curve);
+    }
+    by_record
+}
+
 impl SketchPoint {
-    pub fn validate_for_write(&self, curves: &[SketchCurveIdentity]) -> Result<(), String> {
+    /// `curves` comes from [`curves_by_record`].
+    pub fn validate_for_write(
+        &self,
+        curves: &HashMap<u32, Vec<&SketchCurveIdentity>>,
+    ) -> Result<(), String> {
         const CENTER_RELATIVE_TOLERANCE: f64 = 1e-7;
         let flags = self.flags();
         if self.record_form.class_version() == 0 {
@@ -1047,10 +1079,11 @@ impl SketchPoint {
             return Err("sketch point flag lane 7 requires version 11, closure (0,1), and one incident curve".into());
         }
         let stream = self.id.rsplit_once(':').map(|(prefix, _)| prefix);
-        let mut incident = curves.iter().filter(|curve| {
-            curve.record_index == self.companion.incident_curves[0]
-                && curve.id.rsplit_once(':').map(|(prefix, _)| prefix) == stream
-        });
+        let mut incident = curves
+            .get(&self.companion.incident_curves[0])
+            .into_iter()
+            .flatten()
+            .filter(|curve| curve.id.rsplit_once(':').map(|(prefix, _)| prefix) == stream);
         let curve = incident.next().ok_or_else(|| {
             "sketch point flag lane 7 has no matching incident circular curve".to_owned()
         })?;
@@ -1107,14 +1140,9 @@ impl SketchPoint {
     }
 
     pub fn entity_genesis(&self) -> Option<u64> {
-        match self.record_form {
-            SketchPointRecordForm::Version11 { entity_genesis, .. }
-            | SketchPointRecordForm::Version11InlineTyped { entity_genesis, .. } => entity_genesis,
-            SketchPointRecordForm::Version0 { .. }
-            | SketchPointRecordForm::Version8 { .. }
-            | SketchPointRecordForm::Version10 { .. }
-            | SketchPointRecordForm::Version10InlineTyped { .. } => None,
-        }
+        self.record_form
+            .v11_fields()
+            .and_then(|(genesis, _)| genesis)
     }
 
     pub fn persistent_id(&self) -> Option<u64> {
@@ -1702,22 +1730,6 @@ pub struct SketchSurface {
     pub geometry: SketchSurfaceGeometry,
 }
 
-struct SurfaceControlRow<'a>(&'a [FinitePoint3]);
-
-impl Serialize for SurfaceControlRow<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|point| point.get()))
-    }
-}
-
-struct SurfaceControlGrid<'a>(&'a [Vec<FinitePoint3>]);
-
-impl Serialize for SurfaceControlGrid<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|row| SurfaceControlRow(row)))
-    }
-}
-
 impl Serialize for SketchSurface {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -1735,7 +1747,8 @@ impl Serialize for SketchSurface {
             v_degree: u32,
             u_knots: SliceColumn<'a, FiniteReal, f64>,
             v_knots: SliceColumn<'a, FiniteReal, f64>,
-            control_points: SurfaceControlGrid<'a>,
+            control_points:
+                SliceColumn<'a, Vec<FinitePoint3>, SliceColumn<'a, FinitePoint3, Point3>>,
         }
         WireRef {
             id: &self.id,
@@ -1749,7 +1762,9 @@ impl Serialize for SketchSurface {
             v_degree: self.geometry.v_degree.get(),
             u_knots: SliceColumn::new(&self.geometry.u_knots, |knot| knot.get()),
             v_knots: SliceColumn::new(&self.geometry.v_knots, |knot| knot.get()),
-            control_points: SurfaceControlGrid(&self.geometry.control_points),
+            control_points: SliceColumn::new(&self.geometry.control_points, |row| {
+                SliceColumn::new(row, |point| point.get())
+            }),
         }
         .serialize(serializer)
     }
@@ -2148,10 +2163,15 @@ impl Serialize for SketchCurveGeometry {
 
 const EPS_SKETCH_LINE_FRAME: f64 = 1.0e-9;
 const EPS_SKETCH_ARC_FRAME: f64 = 1.0e-9;
-const EPS_SKETCH_ARC_SWEEP: f64 = 1.0e-12;
 const EPS_SKETCH_ELLIPSE_AXES: f64 = 1.0e-9;
-const EPS_SKETCH_ELLIPSE_TURN: f64 = 1.0e-9;
-const EPS_SKETCH_ELLIPSE_SWEEP: f64 = 1.0e-12;
+const EPS_SKETCH_TURN: f64 = 1.0e-9;
+const EPS_SKETCH_SWEEP: f64 = 1.0e-12;
+
+/// Whether a circular or elliptic arc sweeps some part of one turn, or all of it.
+fn sweeps_one_turn(start: Angle, end: Angle) -> bool {
+    (EPS_SKETCH_SWEEP..=std::f64::consts::TAU + EPS_SKETCH_TURN)
+        .contains(&(end.get() - start.get()).abs())
+}
 
 impl SketchCurveGeometry {
     pub fn line_from_parts(
@@ -2224,7 +2244,7 @@ impl SketchCurveGeometry {
         }
         if start_angle.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ARC_FRAME
             || end_angle.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ARC_FRAME
-            || (end_angle.get() - start_angle.get()).abs() < EPS_SKETCH_ARC_SWEEP
+            || !sweeps_one_turn(start_angle, end_angle)
         {
             return Err("arc sweep is outside the source domain".into());
         }
@@ -2273,11 +2293,9 @@ impl SketchCurveGeometry {
         if minor_radius.get() > major_radius.get() {
             return Err("ellipse minor radius exceeds its major radius".into());
         }
-        let sweep = (end_parameter.get() - start_parameter.get()).abs();
-        if start_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
-            || end_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
-            || !(EPS_SKETCH_ELLIPSE_SWEEP..=std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN)
-                .contains(&sweep)
+        if start_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_TURN
+            || end_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_TURN
+            || !sweeps_one_turn(start_parameter, end_parameter)
         {
             return Err("ellipse parameter range is outside the source domain".into());
         }
@@ -2381,6 +2399,9 @@ impl SketchNurbsGeometry {
         if knots.len() > 100_000 || poles.point_count() > 100_000 || poles.weights().len() > 100_000
         {
             return Err("sketch NURBS lane count exceeds source limit");
+        }
+        if degree == 0 {
+            return Err("sketch NURBS degree is zero");
         }
         let expected_knots = poles
             .point_count()
@@ -2860,23 +2881,66 @@ mod tests {
                 "radius": 1.0, "start_angle": 0.0, "end_angle": 1.0}
         }))
         .unwrap();
+        let by_record = super::curves_by_record(std::slice::from_ref(&curve));
+        assert!(point.validate_for_write(&by_record).is_ok());
         assert!(point
-            .validate_for_write(std::slice::from_ref(&curve))
-            .is_ok());
-        assert!(point.validate_for_write(&[]).is_err());
+            .validate_for_write(&super::curves_by_record(&[]))
+            .is_err());
         let mut wrong_stream = curve.clone();
         wrong_stream.id = "f3d:other:sketch-curve#7".into();
-        assert!(point.validate_for_write(&[wrong_stream]).is_err());
+        assert!(point
+            .validate_for_write(&super::curves_by_record(&[wrong_stream]))
+            .is_err());
         let mut moved = point.clone();
         moved
             .try_set_coordinates(cadmpeg_ir::math::Point2 { u: 2.5, v: 3.0 })
             .unwrap();
-        assert!(moved
-            .validate_for_write(std::slice::from_ref(&curve))
-            .is_err());
+        assert!(moved.validate_for_write(&by_record).is_err());
         wire["closure"] = json!({"selector": 4, "state": 0});
         let wrong_closure: SketchPoint = json::from_value(wire).unwrap();
-        assert!(wrong_closure.validate_for_write(&[curve]).is_err());
+        assert!(wrong_closure.validate_for_write(&by_record).is_err());
+    }
+
+    #[test]
+    fn an_arc_sweeps_at_most_one_turn() {
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use std::f64::consts::TAU;
+
+        let arc = |start, end| {
+            SketchCurveGeometry::arc(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+                start,
+                end,
+            )
+        };
+        for (start, end) in [(0.0, TAU), (TAU, 0.0), (-1.0, 1.0)] {
+            assert!(arc(start, end).is_ok(), "{start} {end}");
+        }
+        for (start, end) in [(-1.0, TAU), (TAU, -TAU), (1.0, 1.0)] {
+            assert!(arc(start, end).is_err(), "{start} {end}");
+        }
+    }
+
+    #[test]
+    fn a_native_nurbs_curve_has_a_degree() {
+        for (degree, knots, holds) in [
+            (1, vec![0.0, 0.0, 1.0, 1.0], true),
+            (0, vec![0.0, 0.5, 1.0], false),
+        ] {
+            let geometry = json::from_value::<SketchCurveGeometry>(json!({
+                "kind": "nurbs", "carrier_reference": 1, "subtype_class_tag": "123",
+                "subtype_record_index": 2, "degree": degree, "fit_tolerance": 0.0,
+                "scalar_width": 8, "knots": knots, "weights": [],
+                "control_points": [
+                    {"x": 0.0, "y": 0.0, "z": 0.0},
+                    {"x": 1.0, "y": 0.0, "z": 0.0}
+                ]
+            }));
+            assert_eq!(geometry.is_ok(), holds, "{geometry:?}");
+        }
     }
 
     fn native_conic_wire() -> serde_json::Value {

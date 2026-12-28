@@ -452,3 +452,42 @@ mod rolling_ball_constructions;
 mod spatial_and_consolidated;
 
 mod plane_carriers;
+
+#[test]
+fn a_torus_whose_tube_passes_its_axis_states_the_outer_part_of_the_tube() {
+    let limit = (-2.0_f64 / 7.0).acos();
+    let mut stream = b2_torus_stream();
+    for (index, value) in [
+        (12, 2.0),
+        (13, 7.0),
+        (18, 0.25),
+        (19, limit),
+        (20, -limit),
+        (21, limit),
+    ] {
+        set_record_value(&mut stream, index, value);
+    }
+    assert_eq!(crate::families::b2::records::b2_tori(&stream).len(), 1);
+
+    set_record_value(&mut stream, 20, -std::f64::consts::PI);
+    set_record_value(&mut stream, 21, std::f64::consts::PI);
+    assert!(crate::families::b2::records::b2_tori(&stream).is_empty());
+}
+
+#[test]
+fn a_torus_states_its_major_chart_from_zero_or_from_one_turn_before_it() {
+    for (shift, accepted) in [
+        (0.0, true),
+        (-std::f64::consts::TAU, true),
+        (std::f64::consts::TAU, false),
+        (-1.0, false),
+    ] {
+        let mut stream = b2_torus_stream();
+        set_record_value(&mut stream, 24, shift);
+        assert_eq!(
+            crate::families::b2::records::b2_tori(&stream).len(),
+            usize::from(accepted),
+            "shift {shift}"
+        );
+    }
+}

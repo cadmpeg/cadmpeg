@@ -15,9 +15,7 @@
 //! unresolved ring, and an unresolved group keep the frame native.
 
 use super::cap_regions::spatial::profiles_agree;
-use super::{
-    coincident_spatial_profile_geometry, spatial_curve_entity, spatial_profile_member_entity,
-};
+use super::{coincident_spatial_profile_geometry, sole_member_curve, sole_named_curve};
 use crate::design::sketch_curves::CurveName;
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
@@ -168,7 +166,7 @@ pub(super) fn curve_selection_profiles(
                         entry.primary_id,
                         entry.secondary_id,
                     );
-                    spatial_curve_entity(name, frame.sketch, frame.curve_identities, frame.entities)
+                    sole_named_curve(name, frame.sketch, frame.curve_identities, frame.entities)
                 })
                 .collect::<Option<Vec<_>>>()?;
             let index = boundary_profile(frame, &named)?;
@@ -215,7 +213,7 @@ fn ring_profile(
 ) -> Option<u32> {
     let mut named: Vec<&SpatialSketchEntity> = Vec::new();
     for member in &ring.members {
-        named.push(spatial_profile_member_entity(
+        named.push(sole_member_curve(
             frame.stream,
             owner,
             member,
@@ -231,21 +229,11 @@ fn ring_profile(
 /// Each of them is a boundary curve, or traces the same geometry as one.
 fn boundary_profile(frame: &SpatialFrame<'_>, named: &[&SpatialSketchEntity]) -> Option<u32> {
     let first = named.first()?;
-    let mut matches = frame
-        .sketch
-        .profiles
-        .iter()
-        .enumerate()
-        .filter(|(_, profile)| {
-            profile
-                .boundary
-                .iter()
-                .any(|use_| &use_.entity == first.id())
-        });
-    let (index, profile) = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
+    let index = super::picked_loops::sole_loop(super::picked_loops::loops_using(
+        &frame.sketch.profiles,
+        first.id(),
+    ))?;
+    let profile = frame.sketch.profiles.get(usize::try_from(index).ok()?)?;
     let mut boundary = Vec::new();
     for use_ in &profile.boundary {
         let mut curves = frame
@@ -267,7 +255,7 @@ fn boundary_profile(frame: &SpatialFrame<'_>, named: &[&SpatialSketchEntity]) ->
         && boundary
             .iter()
             .all(|curve| named.iter().any(|member| traces(member, curve)));
-    exact.then(|| u32::try_from(index).ok()).flatten()
+    exact.then_some(index)
 }
 
 pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) -> Option<Vec<u32>> {
@@ -292,6 +280,8 @@ pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) ->
     (!kept.is_empty()).then_some(kept)
 }
 
+/// Whether two loops have the same curves in the same cyclic order, in either
+/// direction.
 fn same_boundary(
     frame: &SpatialFrame<'_>,
     first: &[crate::design::sketches::SpatialSketchEntityUse],
@@ -308,22 +298,21 @@ fn same_boundary(
         let entity = matches.next()?;
         matches.next().is_none().then_some(&entity.geometry)
     };
-    for (one, other) in [(first, second), (second, first)] {
-        for use_ in one {
-            let curve = geometry(&use_.entity)?;
-            let mut traced = false;
-            for candidate in other {
-                if same_curve(frame, curve, geometry(&candidate.entity)?) {
-                    traced = true;
-                    break;
-                }
-            }
-            if !traced {
-                return Some(false);
-            }
-        }
-    }
-    Some(true)
+    let curves = |uses: &[crate::design::sketches::SpatialSketchEntityUse]| {
+        uses.iter()
+            .map(|use_| geometry(&use_.entity))
+            .collect::<Option<Vec<_>>>()
+    };
+    let (first, second) = (curves(first)?, curves(second)?);
+    let count = first.len();
+    let follows = |start: usize, step: usize| {
+        first
+            .iter()
+            .enumerate()
+            .all(|(index, curve)| same_curve(frame, curve, second[(start + index * step) % count]))
+    };
+    // A step of `count - 1` runs around the loop backward.
+    Some((0..count).any(|start| follows(start, 1) || follows(start, count - 1)))
 }
 
 fn same_curve(

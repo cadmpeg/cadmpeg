@@ -7,9 +7,9 @@ use crate::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, EditSupport, EncodeError, EncodeInput,
     Encoder, EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
 };
-use crate::codec::FormatId;
 use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
+use crate::ids::FormatId;
 use crate::report::strictness::code_name;
 use crate::test_support::design::{id, unresolved};
 use crate::CadIr;
@@ -49,7 +49,7 @@ fn the_destination_names_the_root_output_of_an_encode_that_names_none() {
         plan.outputs(),
         [PlannedOutput {
             definition: Some(root),
-            name: None,
+            ..PlannedOutput::new()
         }]
     );
 }
@@ -99,15 +99,10 @@ fn definition_id(key: &str) -> crate::ids::ProductDefinitionId {
 }
 
 fn bare_body(key: &str) -> crate::topology::Body {
-    crate::topology::Body {
-        id: crate::ids::BodyId::try_from(format!("test:model:body#{key}")).unwrap(),
-        kind: crate::topology::BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }
+    crate::topology::Body::new(
+        crate::ids::BodyId::try_from(format!("test:model:body#{key}")).unwrap(),
+        crate::topology::BodyKind::Solid,
+    )
 }
 
 fn two_file_document() -> CadIr {
@@ -163,10 +158,12 @@ fn a_per_file_encode_writes_one_output_per_file_definition() {
             PlannedOutput {
                 definition: Some(definition_id("root")),
                 name: Some(output_name("assembly.out")),
+                ..PlannedOutput::new()
             },
             PlannedOutput {
                 definition: Some(definition_id("part")),
                 name: Some(output_name("part.out")),
+                ..PlannedOutput::new()
             },
         ]
     );
@@ -430,6 +427,7 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
         [PlannedOutput {
             definition: Some(definition_id("root")),
             name: Some(output_name("assembly.out")),
+            ..PlannedOutput::new()
         }]
     );
     let unwritten = plan
@@ -749,24 +747,24 @@ fn document_with_state() -> CadIr {
     let mut ir = two_file_document_with_records();
     let face = ir.geometry.faces[0].clone();
     ir.design.evaluations.push(Evaluation {
-        id: crate::design::ids::EvaluationId::mint(STATE).unwrap(),
-        scope: definition_id("root"),
-        configuration: None,
-        of: Evaluated::State(Position::Start(
-            crate::design::ids::ContainerId::mint("test:design:container#root").unwrap(),
-        )),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
-                records: crate::document::Topology {
+                records: crate::brep::Topology {
                     faces: vec![face],
-                    ..crate::document::Topology::default()
+                    ..crate::brep::Topology::default()
                 },
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            crate::design::ids::EvaluationId::mint(STATE).unwrap(),
+            definition_id("root"),
+            Evaluated::State(Position::Start(
+                crate::design::ids::ContainerId::mint("test:design:container#root").unwrap(),
+            )),
+            EvaluationStatus::Current,
+        )
     });
     ir
 }
@@ -838,10 +836,10 @@ impl EncoderBackend for PerFileCatalogEncoder {
     }
 }
 
-fn test_source(dialect: Option<&str>) -> crate::document::SourceMeta {
+fn test_source(dialect: Option<&str>) -> crate::provenance::SourceMeta {
     use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
     match dialect {
-        Some(dialect) => crate::document::SourceMeta::classified(
+        Some(dialect) => crate::provenance::SourceMeta::classified(
             DialectLayers::of(DialectMatch::admitted(DialectId::parse(dialect).unwrap())),
             std::collections::BTreeMap::new(),
         ),
@@ -853,7 +851,7 @@ fn test_source(dialect: Option<&str>) -> crate::document::SourceMeta {
     }
 }
 
-fn sourced_document(part: crate::document::SourceMeta) -> CadIr {
+fn sourced_document(part: crate::provenance::SourceMeta) -> CadIr {
     let mut ir = two_file_document();
     ir.source = Some(test_source(Some("test:old")));
     let definition = ir
@@ -993,7 +991,7 @@ fn an_output_name_with_list_separators_reads_as_one_name() {
     );
 }
 
-fn step_source() -> crate::document::SourceMeta {
+fn step_source() -> crate::provenance::SourceMeta {
     json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "step"},
         "attributes": {},
@@ -1001,7 +999,7 @@ fn step_source() -> crate::document::SourceMeta {
     .unwrap()
 }
 
-fn file_document(files: &[(&str, Option<crate::document::SourceMeta>, &[&str])]) -> CadIr {
+fn file_document(files: &[(&str, Option<crate::provenance::SourceMeta>, &[&str])]) -> CadIr {
     use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
     let mut ir = CadIr::empty();
     for (key, source, places) in files {
@@ -1200,7 +1198,7 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
     ));
     ir.model.product_definitions[1].generated_from = Some(GeneratedFrom {
         definition: Some(definition_id("factory")),
-        configuration: None,
+        ..GeneratedFrom::new()
     });
     let names = two_names();
     let report = per_file_encoder()

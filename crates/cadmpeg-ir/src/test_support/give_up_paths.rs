@@ -55,17 +55,14 @@ pub fn placing_a_bolt(expression: Expression) -> CadIr {
         .insert(
             occurrence,
             OccurrenceDesign {
-                configuration: None,
-                arrangements: Vec::new(),
-                grounded: None,
-                flexible: None,
                 parameters: BTreeMap::from([(
                     length_id,
                     ParameterOverride {
                         expression: Some(expression),
-                        value: None,
+                        ..ParameterOverride::new()
                     },
                 )]),
+                ..OccurrenceDesign::new()
             },
         );
     ir.finalize();

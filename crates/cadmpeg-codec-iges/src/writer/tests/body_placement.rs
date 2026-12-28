@@ -7,8 +7,8 @@ use super::written_and_read;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::covered_uses::cube_with_pcurves;
 use crate::writer::placement::separated_bodies;
 
-const TOPOLOGY_KINDS: [&str; 8] = [
+pub(super) const TOPOLOGY_KINDS: [&str; 8] = [
     "body", "region", "shell", "face", "loop", "coedge", "edge", "vertex",
 ];
 
@@ -66,7 +66,7 @@ fn instance<T: Serialize + DeserializeOwned>(records: &[T], kinds: &[&str]) -> V
     copied(records, kinds, "-instance")
 }
 
-fn shared_cubes(
+pub(super) fn shared_cubes(
     mut ir: CadIr,
     first: Option<Transform>,
     second: Option<Transform>,
@@ -360,7 +360,7 @@ fn body_pcurve_ends(read: &CadIr) -> Vec<Vec<[f64; 3]>> {
                             let uv = pcurve_uv(&ctx, &pcurve.geometry, parameter)
                                 .expect("a parameter point")
                                 .get();
-                            let point = surface_point_solved(&ctx, support, uv.u, uv.v)
+                            let point = surface_point(&ctx, support, uv.u, uv.v)
                                 .expect("a point on the support")
                                 .get();
                             positions.push([point.x, point.y, point.z]);

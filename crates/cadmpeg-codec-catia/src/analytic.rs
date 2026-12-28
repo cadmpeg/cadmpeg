@@ -10,11 +10,14 @@
 //! decoded by `crate::families::standard::records::decode_curved` has a different layout, endianness,
 //! and axis reconstruction, and keeps its own reader.
 
+pub(crate) mod charts;
+
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
     Angle, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
@@ -22,7 +25,7 @@ use crate::wire::cursor::Cursor;
 
 /// The map from the stored chart of a surface record to the parameters of its
 /// carrier: `(stored - origin) * factor / divisor` on each axis.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ChartMap {
     pub(crate) origin: [f64; 2],
     pub(crate) factor: [f64; 2],
@@ -51,10 +54,11 @@ impl ChartMap {
         }
     }
 
-    /// A chart of arc lengths on circles with the radii `divisor`.
-    pub(crate) fn arc_lengths(azimuth_sense: f64, divisor: [f64; 2]) -> Self {
+    /// A chart of arc lengths on circles with the radii `divisor`, with
+    /// `azimuth_factor` as the sense or the scale of its azimuth.
+    pub(crate) fn arc_lengths(azimuth_factor: f64, divisor: [f64; 2]) -> Self {
         Self {
-            factor: [azimuth_sense, 1.0],
+            factor: [azimuth_factor, 1.0],
             divisor,
             ..Self::IDENTITY
         }
@@ -154,6 +158,42 @@ pub(crate) fn sphere_angular_ranges_are_valid(
 /// to chart coordinate `U = chart_shift + direction * t` instead of `U = t`.
 pub(crate) fn sphere_circle_uses_affine_station(equator_reflected: bool, direction: f64) -> bool {
     equator_reflected || direction < 0.0
+}
+
+/// Largest rounding of a repeated field of a sphere class-`1d` pcurve.
+pub(crate) const SPHERE_CIRCLE_TOLERANCE: f64 = 1.0e-9;
+
+/// Whether the affine and circle expressions of a sphere class-`1d` pcurve
+/// agree with each other, with the chart scale of their sphere and with the
+/// length of the latitude chart.
+pub(crate) fn sphere_circle_expression_agrees(
+    [_, direction, zero0]: [f64; 3],
+    [scale, _, reciprocal, _, zero1]: [f64; 5],
+    sphere_scale: f64,
+    latitude_span: f64,
+) -> bool {
+    let near = |left: f64, right: f64| (left - right).abs() <= SPHERE_CIRCLE_TOLERANCE;
+    direction.abs() == 1.0
+        && zero0 == 0.0
+        && zero1 == 0.0
+        && scale > 0.0
+        && near(scale, sphere_scale)
+        && near(reciprocal, -direction / scale)
+        && near(latitude_span, std::f64::consts::TAU * scale)
+}
+
+/// The intrinsic stations that the affine map of a sphere class-`1d` pcurve
+/// gives to the chart interval `range`.
+pub(crate) fn sphere_circle_stations(
+    range: [f64; 2],
+    chart_shift: f64,
+    direction: f64,
+) -> Option<IncreasingParameterInterval> {
+    let mut stations = range.map(|u| (u - chart_shift) * direction);
+    if direction < 0.0 {
+        stations.reverse();
+    }
+    IncreasingParameterInterval::new(stations)
 }
 
 /// Map an intrinsic station `t` on a sphere class-`1d` great-circle pcurve to

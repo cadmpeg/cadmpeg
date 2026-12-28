@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::ResourceLimits as DecodeLimits;
 
 use super::*;
+use crate::brep::Topology;
 use crate::design::construction::{Construction, FrameValue};
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{
@@ -19,7 +20,6 @@ use crate::design::options::{
     BodyForm, Boolean, BooleanOp, ProfileRef, SolidOutput, SymmetricMeasure,
 };
 use crate::design::selection::{PickTarget, Picked, Picks, Selection};
-use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::{FaceId, RegionId, ShellId, SurfaceId};
@@ -96,11 +96,10 @@ fn placed_sketch(id_num: u32, owner: FeatureId, origin: Point3, normal: UnitVect
         y_axis,
         z_axis: normal,
     };
-    Sketch {
-        id: sketch_id(id_num),
+    Sketch::new(
+        sketch_id(id_num),
         owner,
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
+        SketchPlane::Placed(Box::new(Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
@@ -108,16 +107,11 @@ fn placed_sketch(id_num: u32, owner: FeatureId, origin: Point3, normal: UnitVect
             resolved: Some(frame),
             resolved_in: BTreeMap::new(),
         })),
-        origin: None,
-        solve: SketchSolve {
+        SketchSolve {
             state: Some(SolveState::Full),
-            status: EvaluationStatus::Current,
+            ..SketchSolve::new(EvaluationStatus::Current)
         },
-        loops: Vec::new(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }
+    )
 }
 
 fn add_box_caps_to_topology(
@@ -137,13 +131,9 @@ fn add_box_caps_to_topology(
     let vu: Vector3 = u_axis.into();
 
     topo.bodies.push(Body {
-        id: b_id.clone(),
-        kind: BodyKind::Solid,
         transform: body_transform,
         name: body_name.map(str::to_owned),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(b_id.clone(), BodyKind::Solid)
     });
     topo.regions
         .push(Region::new(r_id.clone(), b_id, vec![s_id.clone()]));
@@ -158,21 +148,17 @@ fn add_box_caps_to_topology(
         let plane = PlaneSurface::try_new(p, vn, vu).unwrap();
         let surf_id = surface_id(k);
         let fc_id = face_id(k);
-        topo.surfaces.push(Surface {
-            id: surf_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-            source_object: None,
-        });
-        topo.faces.push(Face {
-            id: fc_id,
-            shell: s_id.clone(),
-            surface: surf_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        topo.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+        ));
+        topo.faces.push(Face::new(
+            fc_id,
+            s_id.clone(),
+            surf_id,
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
     }
 }
 
@@ -185,22 +171,17 @@ fn symmetric_extrude_feature(
     origin: Option<ExtrudeOrigin>,
     boolean: Boolean,
 ) -> Feature {
-    let profile: ProfileRef = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    let profile: ProfileRef = Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::try_from(vec![Picked::new(PickTarget::Sketch(sketch_id(sk_id)))]).unwrap(),
         ),
-        native: None,
-    };
+    );
     Feature {
-        unstated: None,
-        id: feature(fid),
         name: feat_name.map(str::to_owned),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Extrude(Box::new(Extrude {
-                profile,
-                loops: None,
+        ..Feature::new(
+            feature(fid),
+            FeatureDefinition::new(FeatureOperation::Extrude(Box::new(Extrude {
                 direction: Some(ExtrudeDirection::ProfileNormal { reversed: None }),
                 origin,
                 span: Some(Span::Symmetric {
@@ -208,25 +189,16 @@ fn symmetric_extrude_feature(
                     measure,
                     limit: None,
                 }),
-                draft: None,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output: SolidOutput {
-                    body: Some(BodyForm::Solid),
-                    boolean: Some(boolean),
-                },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+                ..Extrude::new(
+                    profile,
+                    SolidOutput {
+                        body: Some(BodyForm::Solid),
+                        boolean: Some(boolean),
+                        ..SolidOutput::new()
+                    },
+                )
+            }))),
+        )
     }
 }
 
@@ -265,11 +237,6 @@ fn build_doc(
 
 fn eval_snapshot(id_num: u32, pos: Position, topo: Topology) -> Evaluation {
     Evaluation {
-        id: eval_id(id_num),
-        scope: definition(),
-        configuration: None,
-        of: Evaluated::State(pos),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -277,7 +244,12 @@ fn eval_snapshot(id_num: u32, pos: Position, topo: Topology) -> Evaluation {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            eval_id(id_num),
+            definition(),
+            Evaluated::State(pos),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -955,11 +927,7 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
     let chain_eval =
         |eid: u32, base: StateBase, pos: Position, topo: Topology, cfg: Option<ConfigurationId>| {
             Evaluation {
-                id: eval_id(eid),
-                scope: definition(),
                 configuration: cfg,
-                of: Evaluated::State(pos),
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base,
                     delta: StateDelta {
@@ -968,7 +936,12 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    eval_id(eid),
+                    definition(),
+                    Evaluated::State(pos),
+                    EvaluationStatus::Current,
+                )
             }
         };
 
@@ -977,16 +950,13 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
         removed: vec![RecordRef::Face(face_id(21))],
         ..StateDelta::default()
     };
-    e2_removal.records.faces.push(Face {
-        id: face_id(21),
-        shell: shell_id(2),
-        surface: surface_id(21),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    e2_removal.records.faces.push(Face::new(
+        face_id(21),
+        shell_id(2),
+        surface_id(21),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
 
     let def_alt: ProductDefinitionId = id("product-definition", 2);
     let cid_alt = container_id(2);
@@ -1016,16 +986,16 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
             None,
         ),
         Evaluation {
-            id: eval_id(4),
-            scope: definition(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(feature(4)))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Evaluation(eval_id(2)),
                 delta: e2_removal,
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                eval_id(4),
+                definition(),
+                Evaluated::State(Position::After(Member::Feature(feature(4)))),
+                EvaluationStatus::Current,
+            )
         },
         chain_eval(
             5,
@@ -1092,19 +1062,11 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
     );
     doc.design
         .configurations
-        .push(crate::design::configuration::DesignConfiguration {
-            id: cfg_alt.clone(),
-            scope: def_alt.clone(),
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: crate::design::configuration::Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
+        .push(crate::design::configuration::DesignConfiguration::new(
+            cfg_alt.clone(),
+            def_alt.clone(),
+            crate::design::configuration::Overrides::default(),
+        ));
     doc.design.scopes.push(DesignScope {
         definition: def_alt,
         roots: vec![cid_alt.clone()],
@@ -1126,11 +1088,8 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
     });
     doc.geometry = start_topo;
     doc.design.scopes[0].current.push(CurrentState {
-        at: Position::Start(container_id(1)),
         bodies: vec![body_id(1)],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(Position::Start(container_id(1)), EvaluationStatus::Current)
     });
 
     let requests = [
@@ -1289,13 +1248,13 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
     };
 
     let eval_entry = |eid: u32, base: StateBase, pos: Position, delta: StateDelta| Evaluation {
-        id: eval_id(eid),
-        scope: definition(),
-        configuration: None,
-        of: Evaluated::State(pos),
-        status: EvaluationStatus::Current,
         content: Some(StateContent { base, delta }),
-        native_ref: None,
+        ..Evaluation::new(
+            eval_id(eid),
+            definition(),
+            Evaluated::State(pos),
+            EvaluationStatus::Current,
+        )
     };
 
     let _ = (topo_60, topo_2, topo_4, topo_5);
@@ -1386,11 +1345,11 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
     );
     doc.geometry = current_topo;
     doc.design.scopes[0].current.push(CurrentState {
-        at: Position::After(Member::Feature(feature(6))),
         bodies: vec![body_id(2), body_id(4), body_id(5), body_id(6)],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(
+            Position::After(Member::Feature(feature(6))),
+            EvaluationStatus::Current,
+        )
     });
 
     let requests = [

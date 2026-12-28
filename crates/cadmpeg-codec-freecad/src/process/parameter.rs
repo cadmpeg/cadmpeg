@@ -25,6 +25,7 @@ use crate::design::cell_content::formula::{
 };
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
 use crate::design::v11::parameters::{property_kind, property_python, property_quantity};
+use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, ObjectRecord, PropertyRecord};
 
@@ -150,13 +151,14 @@ impl Stored {
                     unit: Unit::default(),
                 })
             }
-            ("Enumeration", []) => match source::option(property) {
-                Some(option) => Self::text(option.to_owned()),
-                None if source::options(property).is_empty() => {
+            ("Enumeration", []) => {
+                let selected = Enumeration::of(property)?;
+                if selected.has_own_entries() {
+                    Self::text(selected.label()?.to_owned())
+                } else {
                     Self::integer(source::integer(property)?)
                 }
-                None => None,
-            },
+            }
             ("String" | "File" | "FileIncluded" | "Font", []) => {
                 Self::text(source::value(property)?.to_owned())
             }
@@ -331,11 +333,7 @@ impl<'a> Parameters<'a> {
     }
 
     fn design(&self, object: &ObjectRecord, path: &[String]) -> Option<Target<'a>> {
-        let name = path
-            .iter()
-            .map(|name| name.replace('$', ""))
-            .collect::<Vec<_>>()
-            .join(".");
+        let name = crate::design::names::parameter_path_key(path);
         let key = (id_key(object.id()).to_owned(), name);
         let (id, kind) = self.design.get(&key)?.as_ref()?;
         Some(Target::Design(id.clone(), kind.clone()))
@@ -550,7 +548,8 @@ impl<'a> Parameters<'a> {
             .graph
             .names
             .property(object, path)
-            .map_or_else(Vec::new, source::options);
+            .and_then(Enumeration::of)
+            .map_or_else(Vec::new, |stated| stated.labels().collect());
         let assigned = Assigned {
             kind: &stored.kind,
             unit: stored.unit.clone(),
@@ -644,7 +643,7 @@ fn parameter_id(object: &ObjectRecord, path: &str) -> Result<ProcessParameterId,
 pub(super) struct Fields<'p, 'a> {
     pub(super) parameters: &'p mut Parameters<'a>,
     pub(super) object: &'a ObjectRecord,
-    taken: BTreeSet<String>,
+    taken: crate::facts::Consumed<'a>,
     pub(super) unstated: bool,
 }
 
@@ -653,7 +652,7 @@ impl<'p, 'a> Fields<'p, 'a> {
         Self {
             parameters,
             object,
-            taken: BTreeSet::new(),
+            taken: crate::facts::Consumed::default(),
             unstated: false,
         }
     }
@@ -683,7 +682,9 @@ impl<'p, 'a> Fields<'p, 'a> {
     }
 
     pub(super) fn take(&mut self, name: &str) {
-        self.taken.insert(name.to_owned());
+        if let Some(property) = self.property(name) {
+            self.taken.mark(property.name.as_str());
+        }
     }
 
     pub(super) fn text(&self, name: &str) -> Option<&'a str> {
@@ -693,7 +694,7 @@ impl<'p, 'a> Fields<'p, 'a> {
     }
 
     pub(super) fn option(&self, name: &str) -> Option<&'a str> {
-        source::option(self.property(name)?)
+        Enumeration::of(self.property(name)?)?.label()
     }
 
     pub(super) fn number(&self, name: &str) -> Option<f64> {
@@ -749,7 +750,7 @@ impl<'p, 'a> Fields<'p, 'a> {
         read: impl Fn(&str) -> Option<T>,
     ) -> Option<Choice<T>> {
         let property = self.property(name)?;
-        let Some(option) = source::option(property) else {
+        let Some(option) = Enumeration::of(property).and_then(|selected| selected.label()) else {
             if source::integer(property).is_some() {
                 self.charge(&format!("{name} stores an index with no list item"));
             }
@@ -868,10 +869,11 @@ impl<'p, 'a> Fields<'p, 'a> {
     }
 
     pub(super) fn rest(&mut self) {
-        let properties = self.parameters.graph.properties(self.object).to_vec();
-        for property in properties {
+        let properties = self.parameters.graph.properties(self.object);
+        let unread = self.taken.unread(properties).collect::<Vec<_>>();
+        for property in unread {
             let name = property.name.as_str();
-            if self.taken.contains(name) || STRUCTURE.contains(&name) {
+            if STRUCTURE.contains(&name) {
                 continue;
             }
             if name == "Placement" {
@@ -883,7 +885,7 @@ impl<'p, 'a> Fields<'p, 'a> {
                 continue;
             }
             if property.type_name == "App::PropertyEnumeration"
-                && source::option(property) == Some("")
+                && Enumeration::of(property).and_then(|selected| selected.label()) == Some("")
             {
                 continue;
             }

@@ -68,6 +68,7 @@ struct Stored<'a> {
     face: bool,
     reverse: Option<[bool; 2]>,
     mirror: Option<WalkedEntity>,
+    mirror_stored_plane: Option<([f64; 3], [f64; 3])>,
     planes: Vec<WalkedPlane>,
     lines: Vec<[f64; 7]>,
     bodies: Vec<u32>,
@@ -149,6 +150,7 @@ fn pattern(
         reverse: stored.reverse,
         table_pattern: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -159,6 +161,7 @@ fn pattern(
     let mirrors = stored.mirror.iter().map(|plane| WalkedMirror {
         name: "Pattern1".into(),
         plane: plane.clone(),
+        stored_plane: stored.mirror_stored_plane,
     });
     walk_of(&mut exact, &lane.id).mirrors = mirrors.collect();
     walk_of(&mut exact, &lane.id).plane_references = stored.planes;
@@ -616,6 +619,29 @@ fn a_mirror_takes_the_face_that_its_plane_reference_names() {
     }
 }
 
+/// The point is in metres, and the normal need not have the length one.
+#[test]
+fn a_mirror_without_a_frame_takes_the_plane_that_its_object_stores() {
+    for (normal, resolved) in [([0.0, 0.0, 2.0], true), ([0.0; 3], false)] {
+        let stored = Stored {
+            mirror: Some(WalkedEntity::Face(vec![40, 999, 7, 0, 1, 0])),
+            mirror_stored_plane: Some(([0.001, 0.0, 0.004], normal)),
+            ..Stored::default()
+        };
+        pattern("moMirrorSolid_c", &[], stored, |pattern, _, _| {
+            let PatternLayout::Mirror(layout) = &pattern.layout else {
+                panic!("the layout is a mirror");
+            };
+            let plane = layout.plane.resolved.as_ref();
+            assert_eq!(plane.is_some(), resolved);
+            if let Some(plane) = plane {
+                assert_eq!(plane.origin, point(1.0, 0.0, 4.0));
+                assert_eq!(plane.normal, UnitVector3::Z_AXIS);
+            }
+        });
+    }
+}
+
 /// The history can hold no plane with the number of a mirror plane. The mirror then states the
 /// references that place the plane. An angle belongs to a dimension of the plane, which no feature
 /// states.
@@ -761,6 +787,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         directions: [None, None],
         body_carrier: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -968,6 +995,7 @@ fn copied_about(
         reverse: None,
         table_pattern: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -1450,6 +1478,7 @@ fn face_roster(
                 reverse: None,
                 table_pattern: None,
                 other_sources: false,
+                copy_word: None,
             }],
         );
     }

@@ -17,7 +17,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Coupling, Joint, JointConnector, JointKind, JointMotion,
     JointOffset,
@@ -73,13 +73,7 @@ pub(super) fn project(
         .map(|object| (object.id().as_str(), object))
         .collect::<HashMap<_, _>>();
     let mut grouped = BTreeMap::<&str, BTreeSet<Member>>::new();
-    let mut by_owner = std::collections::HashMap::<_, Vec<_>>::new();
-    for property in properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     for record in assembly.joints {
         let definition = products.definition(record.object()).unwrap_or(root);
         match &record.body {
@@ -1035,17 +1029,14 @@ impl<'a> Products<'a> {
 
 pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
     let context = (!path.is_empty()).then(|| PickContext::Occurrence(path.into_iter().collect()));
-    match NonBlankString::new(element) {
+    match crate::facts::native_name(element) {
         None => Picked {
             context,
             ..Picked::new(PickTarget::Component)
         },
-        Some(element) => Picked {
+        native => Picked {
             context,
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: NativeNameValue::Text(element),
-            }),
+            native,
             ..Picked::new(PickTarget::Native { within: None })
         },
     }

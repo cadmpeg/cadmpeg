@@ -12,19 +12,19 @@ use cadmpeg_core::CodecError;
 
 use super::state_view::StateResolutionError;
 use super::{malformed, EditError};
+use crate::brep::Topology;
 use crate::design::evaluation::{CurrentState, StateBase, StateDelta};
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain::ArenaChains;
-use crate::document::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FlatStrMap;
 use crate::process::state::ProcessBase;
+use crate::queries::body_reach::select_where;
 use crate::schema::{ArenaRecord, EntitySchema};
-use crate::topology::body_reach::select_where;
 use crate::transform::Transform;
 use crate::CadIr;
 
@@ -1162,13 +1162,12 @@ fn set_all<K: Ord + Clone, V: Clone>(map: &BTreeMap<K, V>) -> BTreeMap<K, Option
 impl State {
     pub(crate) fn delta(&self) -> StateDelta {
         StateDelta {
-            records: self.records.clone(),
-            removed: Vec::new(),
             names: set_all(&self.names),
             owners: set_all(&self.owners),
             members: set_all(&self.members),
             instance_bodies: set_all(&self.instance_bodies),
             poses: set_all(&self.poses),
+            ..StateDelta::new(self.records.clone())
         }
     }
 

@@ -3,14 +3,13 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::brep::Topology;
 use crate::design::construction::{Construction, ConstructionKind};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::{Neutral, Node, UnaryOp};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::design::ids::{FeatureId, ParameterId};
-use crate::design::options::NativeOptions;
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
-use crate::document::Topology;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{ProductDefinitionId, UnknownId};
 use crate::pmi::{FitZone, LimitsAndFits};
@@ -50,12 +49,11 @@ pub fn negations(depth: usize) -> Neutral<ParameterRef> {
 }
 
 pub fn designation(form_variance: &str, zone: FitZone) -> LimitsAndFits {
-    LimitsAndFits {
-        form_variance: cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
+    LimitsAndFits::new(
+        cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
         zone,
-        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
-        source: None,
-    }
+        cadmpeg_core::text::NonBlankString::new("7").unwrap(),
+    )
 }
 
 pub fn unsolved_construction<K: ConstructionKind>() -> Construction<K> {
@@ -70,47 +68,7 @@ pub fn unsolved_construction<K: ConstructionKind>() -> Construction<K> {
 }
 
 pub fn empty_technology() -> Technology {
-    Technology {
-        feeds: std::collections::BTreeMap::new(),
-        spindle: None,
-        spindle_direction: None,
-        coolant: None,
-        stepover: None,
-        stepdown: None,
-        stock_to_leave_radial: None,
-        stock_to_leave_axial: None,
-        tolerance: None,
-        cut_mode: None,
-        stepdown_rule: None,
-        stepover_rule: None,
-        multiple_depths: None,
-        finishing_stepdown: None,
-        finishing_stepover: None,
-        compensation: None,
-        repeat_final_pass: None,
-        closed_pass_overlap: None,
-        corners: None,
-        roughing_passes: None,
-        finishing_passes: None,
-        pass_transition: None,
-        reduce_feed: None,
-        pass_angle: None,
-        roughing_pass_count: None,
-        tabs: None,
-        chamfer: None,
-        jet_cut: None,
-        rest: None,
-        helix_rise: None,
-        thread_hand: None,
-        thread_depth: None,
-        thread_infeed_angle: None,
-        angular_stepover: None,
-        axial_offset: None,
-        intermediate_stepdown: None,
-        stepdown_count: None,
-        bottom_up: None,
-        turning_side: None,
-    }
+    Technology::new()
 }
 
 pub mod admissibility;
@@ -150,47 +108,15 @@ pub fn with_depth_limit<T>(
 }
 
 pub fn driven_parameter(id: ParameterId, scope: ProductDefinitionId) -> DesignParameter {
-    DesignParameter {
-        id,
-        scope,
-        owner: None,
-        position: None,
-        name: None,
-        kind: None,
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }
+    DesignParameter::new(id, scope, ParameterDefinition::Driven)
 }
 
 pub fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    Feature::new(id, FeatureDefinition::new(operation))
 }
 
-pub fn root_file_source() -> crate::document::SourceMeta {
-    crate::document::SourceMeta::classified(
+pub fn root_file_source() -> crate::provenance::SourceMeta {
+    crate::provenance::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("test:root"),
         )),

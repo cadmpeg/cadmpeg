@@ -517,7 +517,7 @@ fn a_free_extrusion_of_an_uncached_directrix_leaves_the_other_free_curves() {
     surface.id = SurfaceId::mint("test:model:surface#swept").expect("valid identity");
     let swept = surface.id.clone();
     let line = ir.geometry.curves[0].clone();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.geometry.surfaces.push(surface);
     ir.geometry.curves.push(line);
     let directrix = add_uncached_helix_curve(&mut ir);
@@ -560,4 +560,80 @@ fn an_unjoined_face_copies_the_last_edge_record_of_an_identity() {
         .collect();
     assert_eq!(copies.len(), 1);
     assert_eq!(copies[0].tolerance, last.tolerance);
+}
+
+#[test]
+fn dropping_one_face_from_a_two_face_body_keeps_the_other_face() {
+    let mut ir = cube();
+    let keep_two: BTreeSet<_> = ir
+        .geometry
+        .faces
+        .iter()
+        .take(2)
+        .map(|face| face.id.clone())
+        .collect();
+    let kept_face = ir.geometry.faces[0].id.clone();
+    let bad_face = ir.geometry.faces[1].id.clone();
+    ir.geometry.faces.retain(|face| keep_two.contains(&face.id));
+    for coedge in &mut ir.geometry.coedges {
+        coedge.radial_next = coedge.id.clone();
+    }
+    ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Sheet;
+    let bad_surface = ir.geometry.faces[1].surface.clone();
+    ir.geometry
+        .surfaces
+        .retain(|surface| surface.id != bad_surface);
+    let synthesis = dropping(&ir);
+    let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 1, "{omitted:?}");
+    assert!(
+        omitted[0].contains(bad_face.as_str()),
+        "kept={kept_face} bad={bad_face}: {omitted:?}"
+    );
+    assert_eq!(synthesis.counts.get("510_face"), Some(&1));
+}
+
+#[test]
+fn dropping_one_face_per_shell_in_a_two_shell_body_keeps_remaining_faces() {
+    let mut ir = cube();
+    let mut second_shell_faces = Vec::new();
+    let region_id = ir.geometry.regions[0].id.clone();
+    let first_shell = ir.geometry.shells[0].id.clone();
+    let second_shell = cadmpeg_ir::ids::ShellId::mint("test:model:shell#second").unwrap();
+    ir.geometry.shells.push(cadmpeg_ir::topology::Shell::new(
+        second_shell.clone(),
+        region_id,
+    ));
+    let body_id = ir.geometry.bodies[0].id.clone();
+    ir.geometry.regions[0] = cadmpeg_ir::topology::Region::new(
+        ir.geometry.regions[0].id.clone(),
+        body_id,
+        vec![first_shell, second_shell.clone()],
+    );
+    for face in ir.geometry.faces.iter_mut().skip(3) {
+        face.shell = second_shell.clone();
+        second_shell_faces.push(face.id.clone());
+    }
+    let bad_first = ir.geometry.faces[0].id.clone();
+    let bad_second = second_shell_faces[0].clone();
+    let bad_surfaces = [
+        ir.geometry.faces[0].surface.clone(),
+        ir.geometry.faces[3].surface.clone(),
+    ];
+    ir.geometry
+        .surfaces
+        .retain(|surface| !bad_surfaces.contains(&surface.id));
+    ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Sheet;
+    let synthesis = dropping(&ir);
+    let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 2, "{omitted:?}");
+    assert!(
+        omitted.iter().any(|m| m.contains(bad_first.as_str())),
+        "{omitted:?}"
+    );
+    assert!(
+        omitted.iter().any(|m| m.contains(bad_second.as_str())),
+        "{omitted:?}"
+    );
+    assert_eq!(synthesis.counts.get("510_face"), Some(&4));
 }

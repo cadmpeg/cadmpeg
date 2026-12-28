@@ -1310,3 +1310,82 @@ fn closest_spine_parameter_inverts_periodic_analytic_curves() {
 }
 
 mod rolling_ball;
+
+#[test]
+fn a_seed_beside_the_wrong_leg_of_a_contact_pcurve_still_reaches_the_boundary() {
+    use crate::xt::carrier::blend::{
+        blend_boundary_parameter_from_contact_pcurve, BoundaryInverseTarget, ContactCurveSample,
+    };
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use cadmpeg_ir::ids::SurfaceId;
+
+    let support = SurfaceId::mint("test:model:entity#nx:test:contact-support").unwrap();
+    let blend = SurfaceId::mint("test:model:entity#nx:test:contact-blend").unwrap();
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            support.clone(),
+            plane.clone(),
+        ));
+    let legs = test_pcurve(
+        1,
+        vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(4.0, 0.0),
+            Point2::new(4.0, 1.0),
+            Point2::new(0.0, 1.0),
+        ],
+        None,
+    );
+    let beside = |v: f64| {
+        test_pcurve(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(1.0, v), Point2::new(2.0, v)],
+            None,
+        )
+    };
+    crate::test_support::with_decode_context(|ctx| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let inverse = |v: f64, seed: f64, tolerance: f64| {
+            blend_boundary_parameter_from_contact_pcurve(
+                &index,
+                &ContactCurveSample {
+                    support: &support,
+                    support_geometry: &plane,
+                    contact_pcurve: &legs,
+                    blend: &blend,
+                    support_ordinal: 0,
+                    support_pcurve: &beside(v),
+                    curve_parameter: 0.0,
+                },
+                BoundaryInverseTarget {
+                    point: Point3::new(1.0, v, 0.0),
+                    seed: Some(Point2::new(seed, 0.0)),
+                    tolerance,
+                },
+                &GeometryWorkBudget::from_context(ctx, 100_000),
+            )
+            .unwrap()
+        };
+        for seed in [0.2, 2.9] {
+            let found = inverse(1.0, seed, EPS_TOPOLOGY_TOLERANCE)
+                .expect("the far leg passes through the point");
+            assert!((found.u - 2.75).abs() < EPS_TOPOLOGY_TOLERANCE);
+        }
+        assert!(
+            inverse(0.6, 0.2, 0.5).is_none(),
+            "a point beside the rail stays beside it within a wide tolerance"
+        );
+    });
+}

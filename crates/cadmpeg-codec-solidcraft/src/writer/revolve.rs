@@ -292,3 +292,78 @@ pub(super) fn record(
     super::extrude::set_targets(&mut result, lineage, revolve.output.boolean.as_ref())?;
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::construction::{AxisValue, Construction};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    #[test]
+    fn free_line_axis_round_trips() {
+        let doc = json!({
+            "format": "solidcraft/87",
+            "name": "Rev",
+            "units": "mm",
+            "params": [],
+            "features": [
+                cadmpeg_test_support::solidcraft::rectangle(
+                    1,
+                    "Sketch",
+                    &json!({"type": "origin", "name": "XY"}),
+                    [[2.0, 0.0], [5.0, 0.0], [5.0, 3.0], [2.0, 3.0]],
+                ),
+                {
+                    "id": 2,
+                    "name": "Rev1",
+                    "type": "revolve",
+                    "sketch": 1,
+                    "profiles": {"type": "all"},
+                    "axis": {"type": "world", "axis": "Y"},
+                    "angle": "90 deg",
+                    "operation": "new_body"
+                }
+            ]
+        });
+        let ir = crate::test_support::design_ir(&doc);
+        let mut lowered = super::super::lower::lower(&ir).unwrap();
+        let sketch = &ir.design.sketches[0];
+        let (_, entities) = super::super::sketch::record(
+            &super::super::sketch::SketchSource::new(&ir),
+            &sketch.id,
+            lowered.features[0].id,
+            "Sketch",
+            false,
+            false,
+            &lowered.lineage,
+        )
+        .unwrap();
+        lowered.lineage.sketches.insert(sketch.id.clone(), entities);
+        let FeatureOperation::Revolve(rev) = &lowered.features[1].feature.definition.operation
+        else {
+            panic!("revolve");
+        };
+        let mut rev = rev.as_ref().clone();
+        rev.axis = Some(Construction::new(
+            vec![],
+            Some(AxisValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                direction: UnitVector3::Y_AXIS,
+            }),
+        ));
+        let written = record(&ir, &lowered.lineage, &rev, 2, "Rev1", false).unwrap();
+        assert_eq!(written["axis"]["type"], "line");
+        let mut round_trip_doc = doc.clone();
+        round_trip_doc["features"][1] = written;
+        let round_trip = crate::test_support::design_ir(&round_trip_doc);
+        assert!(
+            matches!(
+                round_trip.design.features[1].definition.operation,
+                FeatureOperation::Revolve(_)
+            ),
+            "free line axis decoded as {:?}",
+            round_trip.design.features[1].definition.operation
+        );
+    }
+}

@@ -530,7 +530,7 @@ impl<'h> LastBodyLinks<'h> {
     }
 }
 
-fn design_link<'r>(
+pub(super) fn design_link<'r>(
     operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     recipes_by_id: &FastMap<
         &str,
@@ -692,6 +692,7 @@ fn body_recipe_operand_history_pair_for_scope<'a>(
         histories,
         state_id,
         previous_state_id,
+        None,
     )
     .map(|pair| (pair, true))
 }

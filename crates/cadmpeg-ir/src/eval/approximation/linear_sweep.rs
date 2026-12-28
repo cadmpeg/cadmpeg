@@ -311,11 +311,7 @@ impl<'ir> LinearSweep<'ir> {
     ) -> Option<bool> {
         for fraction in [0.0, 0.5, 1.0] {
             let u = parameter(u_range, fraction);
-            let Some(left) = budget.samples.checked_sub(1) else {
-                budget.samples_ran_out = true;
-                return None;
-            };
-            budget.samples = left;
+            budget.take_sample()?;
             let exact = evaluate(u, 0.0)?;
             let point = keep_refusal(
                 &evaluation.refusal,

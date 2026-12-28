@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateDelta,
@@ -17,16 +18,16 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, PointId, ProductDefinitionId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
 use crate::geometry_admission::Note;
@@ -63,6 +64,7 @@ mod scope_index_and_consumed;
 mod starts;
 mod suppressed_groups;
 mod tail_states;
+mod unchanged;
 mod wave_and_pressure;
 
 fn point(name: &str, x: f64) -> Point {
@@ -327,6 +329,7 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
     );
 }
 
+#[derive(Clone, Copy)]
 struct Stored {
     name: &'static str,
     states: &'static [i64],
@@ -737,24 +740,18 @@ fn run_stopping(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        evidence: crate::design_v11::states::unchanged::Evidence::default(),
         shared_ids: &shared_ids,
         digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
         inferred: &mut BTreeSet::new(),
     };
-    stops.extend(
-        reader
-            .emit(
-                &chain,
-                &mut walks,
-                None,
-                &mut marks,
-                &mut evaluations,
-                &mut carried,
-            )
-            .expect("the states emit"),
-    );
+    let mut backend = super::EagerEmit::new(&mut walks, &chain, &mut evaluations);
+    let (stop, _) = reader
+        .emit_with(&chain, None, &mut marks, &mut carried, &mut backend)
+        .expect("the states emit");
+    stops.extend(stop);
     losses.extend(
         stops
             .into_iter()
@@ -763,7 +760,17 @@ fn run_stopping(
     losses.extend(marked(definition, &histories, &marks));
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
     losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
-    losses.extend(holding(definition, &entries, &planned[..emitted]));
+    losses.extend(holding(
+        definition,
+        &entries,
+        &planned[..emitted],
+        &super::unchanged::Proof::new(
+            &entries,
+            &histories,
+            &inferred,
+            (&tails, &super::unchanged::Evidence::default()),
+        ),
+    ));
     losses.extend(super::removals_unread(
         definition,
         &entries,

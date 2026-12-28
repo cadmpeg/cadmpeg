@@ -43,28 +43,12 @@ Edition 3 files?
 declares `{ 1 0 10303 442 4 1 4 }` and its golden
 `tests/golden/decode/ap242_e3_solid.json` pins `step:ap242-e3` at `L3` in
 `crates/cadmpeg-registry/docs/dialect-support.toml`. The write cell is
-`verified` through the `explicit_ap242_e3` arms of the four encode goldens.
+`verified` through the `explicit_ap242_e3` arms of the encode goldens.
 No evaluation in `docs/evaluations.toml` declares `step:ap242-e3`.
 
 **Need.** A recorded evaluation of real Edition 3 files in
 `docs/evaluations.toml` is needed before raising the row past its committed
 fixture floor.
-
-### ER-03. Encode goldens cover 4 of 19 fixtures
-
-**Question.** Do the unwitnessed export paths transfer every carrier they
-admit?
-
-**Known.** `crates/cadmpeg-codec-step/tests/fixtures/` holds 19 exchange
-fixtures. `tests/golden/encode/` freezes 4 of them (`ap203_sheet`,
-`ap214_sheet`, `ap242_geometry`, `ap242_minimal`); the remaining 15, including
-the assembly, mapped-assembly, occurrence, presentation, PMI, tessellation,
-geometric-set, and vertex-loop populations, have no frozen export artifact.
-
-**Need.** An export drop or carrier change on an uncovered fixture alters
-emitted files without breaking a golden. The answer records which export
-branches lack a frozen witness and adds the missing goldens, or records the
-coverage boundary so a passing suite reads as a bounded proof.
 
 ### ER-4065. Negative object identifier components in legacy `FILE_SCHEMA` declarations
 

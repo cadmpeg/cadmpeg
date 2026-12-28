@@ -3,7 +3,8 @@
 
 use super::sweep_options::curve_source;
 use super::{
-    bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, units, PMARK,
+    blend, bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, u32s, units,
+    PMARK,
 };
 use crate::carchive::reader::{bad, GuideContour, Ptr, Reader, Res, WalkedGuides, V};
 
@@ -81,6 +82,12 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
     let mut n = feature(r, &class)?;
     let head = bodyhead(r, &class)?;
+    if class == "moBlend_c" && head.get("g").as_int() == Some(0) {
+        let count = n.clone();
+        if let Ok(value) = r.attempt(|r| blend::read_after_head(r, count, &head))? {
+            return Ok(value);
+        }
+    }
     let (profiles, closing) = if isclass(r, r.p, PMARK)? {
         (V::None, 0)
     } else {
@@ -147,11 +154,7 @@ fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
     if n > LOFT_PROFILES {
         return Err(bad(format!("loft profile count {n}")));
     }
-    let mut ids = Vec::new();
-    for _ in 0..n {
-        ids.push(V::from(r.u32()?));
-    }
-    Ok(V::from(ids))
+    u32s(r, n).map(V::from)
 }
 
 /// The zero bytes before u32 `1` in a body head that lists bodies after that word.

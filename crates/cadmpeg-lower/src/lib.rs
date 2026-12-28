@@ -7,13 +7,16 @@
 //! `cadmpeg-ir`, depends on no codec, and no decoder depends on it.
 
 pub mod capacity;
+pub mod curve_fits;
 pub mod edge_ranges;
 pub mod edge_recovery;
 pub mod edits;
 pub mod freeze;
+pub mod joined_knots;
 pub mod lowering;
 pub mod parameter_line;
 pub mod parameter_table;
+pub mod placed_bodies;
 pub mod point_uses;
 pub mod record_edits;
 pub mod solved_form_pcurves;

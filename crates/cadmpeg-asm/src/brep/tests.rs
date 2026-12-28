@@ -9,8 +9,8 @@ use super::dense::{
 };
 use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
-    analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval, collapsed_edges,
-    point_vector, rational_four_arc_circle, straight_parameter_scale,
+    analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval,
+    collapsed_edges_dense, point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records;
 use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, Reachable};
@@ -1185,22 +1185,22 @@ fn a_pcurve_interval_runs_in_the_direction_of_its_coedge() {
         )
         .unwrap()
     };
-    for (domain, sense, wrapper_reversed, expected) in [
-        ([-1.0, 1.0], Forward, false, [0.55, 0.60]),
-        ([-1.0, 1.0], Forward, true, [-0.55, -0.60]),
-        ([-1.0, 1.0], Reversed, false, [-0.60, -0.55]),
-        ([-1.0, 1.0], Reversed, true, [0.60, 0.55]),
-        ([0.0, 1.0], Forward, false, [0.55, 0.60]),
-        ([0.0, 1.0], Reversed, false, [0.60, 0.55]),
-        ([-1.0, 0.0], Forward, false, [-0.55, -0.60]),
-        ([-1.0, 0.0], Reversed, false, [-0.60, -0.55]),
-        ([2.0, 3.0], Forward, false, [2.0, 3.0]),
-        ([2.0, 3.0], Reversed, false, [2.0, 3.0]),
-        ([2.0, 3.0], Reversed, true, [3.0, 2.0]),
+    for (domain, sense, wrapper_reversed, expected, fallback) in [
+        ([-1.0, 1.0], Forward, false, [0.55, 0.60], false),
+        ([-1.0, 1.0], Forward, true, [-0.55, -0.60], false),
+        ([-1.0, 1.0], Reversed, false, [-0.60, -0.55], false),
+        ([-1.0, 1.0], Reversed, true, [0.60, 0.55], false),
+        ([0.0, 1.0], Forward, false, [0.55, 0.60], false),
+        ([0.0, 1.0], Reversed, false, [0.60, 0.55], false),
+        ([-1.0, 0.0], Forward, false, [-0.55, -0.60], false),
+        ([-1.0, 0.0], Reversed, false, [-0.60, -0.55], false),
+        ([2.0, 3.0], Forward, false, [2.0, 3.0], true),
+        ([2.0, 3.0], Reversed, false, [2.0, 3.0], true),
+        ([2.0, 3.0], Reversed, true, [3.0, 2.0], true),
     ] {
         assert_eq!(
             coedge_pcurve_interval(&line(domain), Some(&edge), sense, wrapper_reversed),
-            Some(expected),
+            (Some(expected), fallback),
             "{domain:?} {sense:?} {wrapper_reversed}"
         );
     }
@@ -1454,18 +1454,17 @@ fn collapsed_edges_need_one_vertex_and_a_point_carrier() {
         curve(20, "degenerate_curve"),
         curve(21, "intcurve-curve"),
     ];
-    let by_index = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect();
+    let view = RecordTableView::new(None, &records).expect("record table");
+    let reach = ReachableBits::from_reachable(
+        &view,
+        &Reachable {
+            edges: FastSet::from_iter([1, 2, 3, 4]),
+            ..Reachable::default()
+        },
+    );
 
-    let collapsed = collapsed_edges(
-        &records,
-        &by_index,
-        &FastSet::from_iter([1, 2, 3, 4]),
-        FORMAT,
-    )
-    .expect("edge indices fit");
+    let collapsed =
+        collapsed_edges_dense(&records, &view, &reach, &mut IdCache::new(FORMAT, &view));
 
     assert_eq!(
         collapsed,
@@ -1636,4 +1635,226 @@ fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
     assert!(neutral.annotation_records.is_empty());
     assert!(state.annotation_records.is_empty());
     assert!(history.withheld.is_empty());
+}
+
+/// `asm.md` §6.3: a negative ellipse ratio is a flipped parameterization, and
+/// the stored range is direct.
+#[test]
+fn an_edge_on_a_conic_of_negative_ratio_meets_its_vertices() {
+    for (ratio, end) in [("-0.5", "0 -2.5 0"), ("-1", "0 -5 0"), ("0.5", "0 2.5 0")] {
+        let source = format!(
+            "23200 0 1 0 \n\
+14 cadmpeg-tests 4 ACIS 0 \n\
+1 1e-06 1e-10 \n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $2 $0 #\n\
+shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 -1 $-1 $-1 $4 $2 $-1 $12 forward single #\n\
+loop $-1 -1 $-1 $-1 $5 $3 #\n\
+coedge $-1 -1 $-1 $5 $5 $-1 $6 forward $4 0 $-1 #\n\
+edge $-1 -1 $-1 $7 0 $8 1.5707963267948966 $5 $9 forward @7 unknown #\n\
+vertex $-1 -1 $-1 $6 0 $10 #\n\
+vertex $-1 -1 $-1 $6 0 $11 #\n\
+ellipse-curve $-1 -1 $-1 0 0 0 0 0 1 5 0 0 {ratio} I I #\n\
+point $-1 -1 $-1 5 0 0 #\n\
+point $-1 -1 $-1 {end} #\n\
+plane-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n\
+End-of-ASM-data \n"
+        );
+        crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+            let parsed = crate::sat::parse(ctx, source.as_bytes()).expect("synthetic SAT stream");
+            let header = parsed.header.as_kernel_header();
+            let brep = super::decode_with_header(
+                ctx,
+                &parsed.records,
+                source.as_bytes(),
+                Some(&header),
+                "stream",
+                FORMAT,
+                DecodePurpose::Model,
+            )
+            .expect("synthetic conic face decodes");
+            let edge = edge_by_record(&brep, 6);
+            let range = edge.param_range().expect("the edge states a range");
+            for (parameter, point) in range.get().into_iter().zip(&brep.points) {
+                let on_curve =
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &brep.curves[0].geometry, parameter)
+                        .expect("the conic evaluates")
+                        .get();
+                assert!(
+                    on_curve.distance(point.position().get()) < 1.0e-9,
+                    "ratio {ratio} at {parameter}: {on_curve:?}"
+                );
+            }
+        })
+        .expect("fixture is within the service input limit");
+    }
+}
+
+#[test]
+fn out_of_domain_edge_interval_for_pcurve_reports_a_loss() {
+    let record = |index: usize, name: &str, tokens: Vec<Token>| Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let mut pcurve_tokens = vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::Long(0),
+        Token::False,
+        Token::SubtypeOpen,
+        Token::Ident("exp_par_cur".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Double(2.0),
+        Token::Long(1),
+        Token::Double(3.0),
+        Token::Long(1),
+    ];
+    pcurve_tokens.extend([0.0, 0.0, 1.0, 0.0].map(Token::Double));
+    pcurve_tokens.push(Token::SubtypeClose);
+    let records = vec![
+        record(
+            0,
+            "face",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Ref(6),
+                Token::Ref(-1),
+                Token::Ref(5),
+                Token::False,
+                Token::False,
+            ],
+        ),
+        record(
+            5,
+            "plane",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([1.0, 0.0, 0.0]),
+                Token::False,
+                Token::False,
+                Token::False,
+                Token::False,
+                Token::False,
+            ],
+        ),
+        record(
+            1,
+            "loop",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(0),
+            ],
+        ),
+        record(
+            2,
+            "coedge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::Ref(3),
+                Token::False,
+                Token::Ref(1),
+                Token::Ref(4),
+            ],
+        ),
+        record(
+            3,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Double(12.0),
+                Token::Ref(-1),
+                Token::Double(14.0),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::False,
+            ],
+        ),
+        record(4, "pcurve", pcurve_tokens),
+        record(
+            6,
+            "shell",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(0),
+                Token::Ref(-1),
+                Token::Ref(7),
+            ],
+        ),
+        record(
+            7,
+            "lump",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(6),
+                Token::Ref(8),
+            ],
+        ),
+        record(
+            8,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(7),
+            ],
+        ),
+    ];
+    let brep = crate::test_support::with_service_context(&[], |ctx| {
+        super::decode_with_header(
+            ctx,
+            &records,
+            &[],
+            None,
+            "stream",
+            FORMAT,
+            DecodePurpose::Model,
+        )
+        .expect("decode succeeds")
+    })
+    .expect("service context");
+    assert_eq!(brep.pcurves.len(), 1);
+    assert!(
+        brep.losses().iter().any(|loss| matches!(
+            loss,
+            super::loss::AsmLoss::PcurveIntervalFallback { coedges: 1 }
+        )),
+        "expected PcurveIntervalFallback loss, got {:?}",
+        brep.losses()
+    );
 }

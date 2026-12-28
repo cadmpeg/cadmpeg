@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{ElementMapGroup, ElementMapNode, ElementMapNodes, ElementMappedName};
+use super::{ElementMapGroup, ElementMapNode, ElementMapNodes, ElementMappedName, NameResolver};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::Codec;
@@ -107,4 +107,47 @@ fn topology_binding_preserves_empty_indexed_name_slots() {
         group.names[1][0].topology_ids,
         ["edge-first-placement", "edge-second-placement"]
     );
+}
+
+#[test]
+fn a_name_resolves_through_the_first_child_that_holds_it() {
+    let name = |encoded: &str| {
+        vec![ElementMappedName {
+            encoded: encoded.to_owned(),
+            resolved: None,
+            string_ids: Vec::new(),
+            topology_ids: Vec::new(),
+        }]
+    };
+    let node = |children: &[&str], names| ElementMapNode {
+        map_id: 0,
+        groups: vec![ElementMapGroup {
+            indexed_name: "Face".to_owned(),
+            children: children.iter().map(|child| (*child).to_owned()).collect(),
+            names,
+        }],
+    };
+    let maps = ElementMapNodes::try_from(vec![
+        node(&[], vec![Vec::new(), name("a"), name("b")]),
+        node(&["1 0 2 0 1 ;m 0"], Vec::new()),
+        node(
+            &[
+                "7 6 1 0 0 0 0",
+                "1 2 2 0 2 ;t 0",
+                "4 0 5 0 0 ;u 0",
+                "1 9 0 0 0 0 0",
+            ],
+            vec![Vec::new(), name("own")],
+        ),
+    ])
+    .expect("element maps");
+    let names = NameResolver::new(&maps);
+    let resolved: Vec<_> = (0..=9)
+        .map(|index| names.resolve("Face", index).unwrap_or_default())
+        .collect();
+    assert_eq!(
+        resolved,
+        ["", "own", "Face5;u", "a;m;t", "b;m;t", "Face8;u", "", "Face7", "", ""]
+    );
+    assert_eq!(names.resolve("Edge", 1), None);
 }

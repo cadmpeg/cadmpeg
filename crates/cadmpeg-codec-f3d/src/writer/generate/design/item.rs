@@ -28,11 +28,10 @@ use super::extrude::{self, ExtrudePlan};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::revolve::{self, RevolvePlan};
 use super::sketch::{Entity, PlannedSketch, SketchPlan};
+use super::MIN_LINEAR_TOLERANCE;
 use body_faces::BodyFaces;
 
 pub(super) mod body_faces;
-
-const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 
 #[derive(Debug)]
 pub(super) enum Decision<'a> {
@@ -202,21 +201,26 @@ impl Typed<'_> {
     }
 }
 
-fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
-    let record = target.design.features.iter().find(|f| &f.id == feature)?;
-    let admitted = record
+/// What the feature states beside its operation that its timeline item does not
+/// store and no report of the document names.
+pub(super) fn unwritten_beside(record: &Feature) -> impl Iterator<Item = BesideOperation<'_>> {
+    record
         .beside_operation(&record.definition)
-        .all(|beside| match beside {
+        .filter(|beside| match beside {
             BesideOperation::Unstated | BesideOperation::Placement | BesideOperation::Assembly => {
-                false
+                true
             }
             // The document's report names the driving feature, and a loss the
             // other two.
             BesideOperation::DrivenBy
             | BesideOperation::Refine(_)
-            | BesideOperation::FuzzyTolerance(_) => true,
-        });
-    if !admitted {
+            | BesideOperation::FuzzyTolerance(_) => false,
+        })
+}
+
+fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
+    let record = target.design.features.iter().find(|f| &f.id == feature)?;
+    if unwritten_beside(record).next().is_some() {
         return None;
     }
     match &record.definition.operation {

@@ -2,7 +2,6 @@
 //! What a kernel decode left out or assumed, and the retention of the source
 //! records that hold it.
 
-use super::attributes::UNNAMED_RECORD;
 use super::stats::{self, Stats};
 use super::transfer::AsmTransferRemainder;
 use super::{
@@ -13,8 +12,8 @@ use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::ProceduralCurve;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -31,7 +30,8 @@ pub fn unmapped_support_chart_message(curve_id: &str, side: usize) -> String {
 type Kinds = BTreeMap<String, usize>;
 
 /// Why the decode kept a source record beside the document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, cadmpeg_derive::DeserializeName)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum RetainedKind {
     /// A tolerant vertex whose tolerance is not positive and finite.
     Vertex,
@@ -41,24 +41,6 @@ pub enum RetainedKind {
     Shell,
     /// A record whose name has no leading component.
     Unnamed,
-}
-
-impl RetainedKind {
-    /// Reads the kind from the identity that the decode gives a retained
-    /// record. `None` for the source record of a carrier; no [`AsmLoss`] counts
-    /// these records.
-    #[must_use]
-    pub fn of(record: &UnknownRecord) -> Option<Self> {
-        let id = record.id().as_str();
-        let scope = id.split_once('#').map_or(id, |(scope, _)| scope);
-        match scope.rsplit(':').next()? {
-            "tvertex" => Some(Self::Vertex),
-            "tedge" => Some(Self::Edge),
-            "shell" => Some(Self::Shell),
-            UNNAMED_RECORD => Some(Self::Unnamed),
-            _ => None,
-        }
-    }
 }
 
 /// One thing that a kernel decode left out or assumed. The text names what is
@@ -89,6 +71,8 @@ pub enum AsmLoss<'a> {
     SurfaceCacheUntyped {
         /// The number of constructions.
         surfaces: usize,
+        /// Residual counts, including cached constructions keyed by subtype.
+        kinds: &'a Kinds,
     },
     /// Blend constructions are read without their native fields.
     SurfaceFieldsUnprojected {
@@ -110,6 +94,12 @@ pub enum AsmLoss<'a> {
     },
     /// Edges carry a curve fitted to the intersection of their surfaces.
     CurveApproximated(&'a [ApproximatedProceduralCurveEdge]),
+    /// Curves run round the closed intersection of their surfaces in a way that
+    /// the records do not state.
+    IntersectionWayAssumed {
+        /// The number of curves.
+        curves: usize,
+    },
     /// Coedges name parameter curve records without a decoded carrier.
     PcurveUndecoded {
         /// The coedges, by native record name.
@@ -142,6 +132,23 @@ pub enum AsmLoss<'a> {
     },
     /// Records of kinds that the decode does not read are not in the document.
     RecordsUnread(BTreeMap<&'a str, usize>),
+    /// Earlier records shadowed by duplicate record-table indices.
+    DuplicateRecordIndices {
+        /// The number of shadowed records.
+        records: usize,
+    },
+    /// Inline pcurve records whose four trailing boolean flags were dropped
+    /// when falling back to `PcurveMetadata::General`.
+    PcurveTailFlagsDropped {
+        /// The number of pcurves.
+        pcurves: usize,
+    },
+    /// Coedge pcurve uses whose edge interval fit neither sign on the pcurve
+    /// domain and fell back to the whole pcurve domain.
+    PcurveIntervalFallback {
+        /// The number of coedges.
+        coedges: usize,
+    },
     /// A procedural curve support side retaining its native pcurve without a
     /// neutral surface chart.
     UnmappedSupportChart {
@@ -231,10 +238,17 @@ impl fmt::Display for AsmLoss<'_> {
                 formatter,
                 "{faces} face(s) use zero-payload mesh_surface sentinels. Their exact surfaces are absent by definition; the emitted unknown surface preserves that distinction from tessellation attributes"
             ),
-            Self::SurfaceCacheUntyped { surfaces } => write!(
-                formatter,
-                "{surfaces} surface construction(s) are untyped; solved caches and source records retained"
-            ),
+            Self::SurfaceCacheUntyped { surfaces, kinds } => {
+                write!(formatter, "{surfaces} surface construction(s) are untyped; solved caches and source records retained. Construction kinds: ")?;
+                write_separated(
+                    formatter,
+                    kinds.iter().filter_map(|(key, count)| {
+                        stats::cached_surface_kind(key).map(|kind| (kind, count))
+                    }),
+                    ", ",
+                    |formatter, (kind, count)| write!(formatter, "{kind}={count}"),
+                )
+            }
             Self::SurfaceFieldsUnprojected { surfaces } => write!(
                 formatter,
                 "{surfaces} blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans"
@@ -275,6 +289,10 @@ impl fmt::Display for AsmLoss<'_> {
                     |formatter, id| write!(formatter, "{id}"),
                 )
             }
+            Self::IntersectionWayAssumed { curves } => write!(
+                formatter,
+                "{curves} intersection curve record(s) without a stored curve do not state which way round the intersection the edge runs; the shorter way is assumed, and for a whole turn the direction"
+            ),
             Self::PcurveUndecoded { coedges } => write!(
                 formatter,
                 "{} coedge(s) name a pcurve record with no decodable 2D carrier; those coedges carry no pcurve. Source kinds: {}",
@@ -303,9 +321,21 @@ impl fmt::Display for AsmLoss<'_> {
             ),
             Self::RecordsUnread(ref kinds) => {
                 let records = kinds.values().sum::<usize>();
-                write!(formatter, "{records} record(s) of kinds that the decoder does not read are not in the document: ")?;
+                write!(formatter, "{records} record(s) that no decoded body leads to, or whose kind the decoder does not read, are not in the document: ")?;
                 write_kinds(formatter, kinds)
             }
+            Self::DuplicateRecordIndices { records } => write!(
+                formatter,
+                "{records} duplicate record-table index entry(ies) shadowed an earlier record"
+            ),
+            Self::PcurveTailFlagsDropped { pcurves } => write!(
+                formatter,
+                "{pcurves} inline pcurve record(s) dropped their four trailing boolean flags when falling back to general metadata"
+            ),
+            Self::PcurveIntervalFallback { coedges } => write!(
+                formatter,
+                "{coedges} coedge pcurve use(s) had an edge interval outside the pcurve domain under both signs and fell back to the whole pcurve domain"
+            ),
             Self::UnmappedSupportChart { curve, side } => {
                 formatter.write_str(&unmapped_support_chart_message(curve, side))
             }
@@ -319,6 +349,7 @@ impl AsmBrep {
     pub fn losses(&self) -> Vec<AsmLoss<'_>> {
         losses(
             &self.unknowns,
+            &self.retained_kinds,
             &self.unbounded_faces,
             &self.stats,
             &self.undecoded_procedural_curve_edges,
@@ -334,6 +365,7 @@ impl AsmTransferRemainder {
     pub fn losses(&self) -> Vec<AsmLoss<'_>> {
         losses(
             &self.unknowns,
+            &self.retained_kinds,
             &self.unbounded_faces,
             &self.stats,
             &self.undecoded_procedural_curve_edges,
@@ -344,6 +376,7 @@ impl AsmTransferRemainder {
 
 fn losses<'a>(
     unknowns: &'a [UnknownRecord],
+    retained_kinds: &'a BTreeMap<cadmpeg_ir::ids::UnknownId, RetainedKind>,
     unbounded_faces: &'a [UnboundedFace],
     stats: &'a Stats,
     undecoded_edges: &'a [UndecodedProceduralCurveEdge],
@@ -359,26 +392,38 @@ fn losses<'a>(
         undecoded_pcurve_kinds,
         partial_procedural_supports,
         other_record_kinds,
+        unread_record_kinds,
+        duplicate_record_indices,
+        pcurve_tail_flags_dropped,
+        pcurve_interval_fallbacks,
         helix_axes_assumed,
     } = stats;
     let mut cached_surfaces = 0;
     let mut unprojected_surfaces = 0;
     let mut dropped_support_pcurves = 0;
+    let mut assumed_ways = 0;
     let mut invalid_use_curves = 0;
     let mut unsettled_extensions = 0;
     let mut unread_extension_tails = 0;
     let mut unread_records = BTreeMap::new();
+    for (kind, &count) in unread_record_kinds {
+        *unread_records.entry(kind.as_str()).or_insert(0) += count;
+    }
     for (kind, &count) in other_record_kinds {
+        if stats::cached_surface_kind(kind).is_some() {
+            cached_surfaces += count;
+            continue;
+        }
         match kind.as_str() {
-            stats::CACHED_SURFACE_UNTYPED => cached_surfaces = count,
             stats::SURFACE_FIELDS_UNPROJECTED => unprojected_surfaces = count,
             stats::SUPPORT_PCURVE_DROPPED => dropped_support_pcurves = count,
+            stats::INTERSECTION_WAY_ASSUMED => assumed_ways = count,
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
             stats::TEDGE_TOLERANCE_UNRESOLVED => {}
             kind => {
-                unread_records.insert(kind, count);
+                *unread_records.entry(kind).or_insert(0) += count;
             }
         }
     }
@@ -387,7 +432,7 @@ fn losses<'a>(
     losses.extend(
         unknowns
             .iter()
-            .filter_map(RetainedKind::of)
+            .filter_map(|record| retained_kinds.get(record.id()).copied())
             .map(AsmLoss::RecordRetained),
     );
     losses.extend(unbounded_faces.iter().map(AsmLoss::FaceBoundaryUnstated));
@@ -409,6 +454,7 @@ fn losses<'a>(
     if cached_surfaces > 0 {
         losses.push(AsmLoss::SurfaceCacheUntyped {
             surfaces: cached_surfaces,
+            kinds: other_record_kinds,
         });
     }
     if unprojected_surfaces > 0 {
@@ -429,6 +475,11 @@ fn losses<'a>(
     }
     if !approximated_edges.is_empty() {
         losses.push(AsmLoss::CurveApproximated(approximated_edges));
+    }
+    if assumed_ways > 0 {
+        losses.push(AsmLoss::IntersectionWayAssumed {
+            curves: assumed_ways,
+        });
     }
     if !undecoded_pcurve_kinds.is_empty() {
         losses.push(AsmLoss::PcurveUndecoded {
@@ -463,6 +514,21 @@ fn losses<'a>(
     if !unread_records.is_empty() {
         losses.push(AsmLoss::RecordsUnread(unread_records));
     }
+    if *duplicate_record_indices > 0 {
+        losses.push(AsmLoss::DuplicateRecordIndices {
+            records: *duplicate_record_indices,
+        });
+    }
+    if *pcurve_tail_flags_dropped > 0 {
+        losses.push(AsmLoss::PcurveTailFlagsDropped {
+            pcurves: *pcurve_tail_flags_dropped,
+        });
+    }
+    if *pcurve_interval_fallbacks > 0 {
+        losses.push(AsmLoss::PcurveIntervalFallback {
+            coedges: *pcurve_interval_fallbacks,
+        });
+    }
     losses
 }
 
@@ -480,13 +546,14 @@ pub fn retain_records(
     fidelity: &mut SourceFidelity,
     format: &str,
     records: Vec<UnknownRecord>,
+    retained_kinds: &BTreeMap<cadmpeg_ir::ids::UnknownId, RetainedKind>,
 ) -> Result<(), CodecError> {
     let records = records
         .into_iter()
         .map(|record| {
             // A tolerant vertex or edge is in the topology without its tolerance.
             let typed = matches!(
-                RetainedKind::of(&record),
+                retained_kinds.get(record.id()).copied(),
                 Some(RetainedKind::Vertex | RetainedKind::Edge)
             );
             if record.untyped().is_empty() && !typed {

@@ -26,6 +26,7 @@ use cadmpeg_ir::transform::Transform;
 
 use super::segment_records::{SegmentRecords, StoredRecord};
 use crate::compact_matrix::CompactMatrix;
+use crate::native::AssemblyConstraintGeometryRecord as GeometryCopy;
 use crate::reader::Cursor;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
@@ -219,44 +220,6 @@ pub(crate) struct ConstraintSide<'a> {
     pub(crate) levels: Option<Vec<CompactMatrix>>,
     pub(crate) geometry: GeometryCopy,
     pub(crate) suffix: View<'a>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum GeometryCopy {
-    Plane {
-        origin: [f64; 3],
-        u: [f64; 3],
-        v: [f64; 3],
-    },
-    Line {
-        point: [f64; 3],
-        direction: [f64; 3],
-    },
-    Direction {
-        direction: [f64; 3],
-    },
-    Point {
-        point: [f64; 3],
-    },
-    Circle {
-        centre: [f64; 3],
-        normal: [f64; 3],
-        major: [f64; 3],
-        radius: f64,
-    },
-    Cylinder {
-        radius: f64,
-        point: [f64; 3],
-        axis: [f64; 3],
-    },
-    /// A right-handed frame: origin and the x, y, and z axes.
-    Frame {
-        origin: [f64; 3],
-        x_axis: [f64; 3],
-        y_axis: [f64; 3],
-        z_axis: [f64; 3],
-    },
-    Unread,
 }
 
 #[derive(Debug, Clone)]

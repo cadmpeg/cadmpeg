@@ -59,6 +59,104 @@ pub(super) fn write_contract_tolerance<F, P>(
     write_revision_form_tolerance(contract.and_then(CacheContract::form_mut).map(cache), write)
 }
 
+pub(super) fn resolve_fit_tolerance<P>(
+    revision: Option<&RevisionCacheForm<P>>,
+    legacy: Option<LegacyCache>,
+    from_legacy: fn(LegacyCache) -> FitTolerance,
+) -> Option<FitTolerance> {
+    revision.map_or_else(|| legacy.map(from_legacy), RevisionCacheForm::fit_tolerance)
+}
+
+pub(super) enum AsmCacheSlot<'a> {
+    Legacy(&'a mut Option<LegacyCache>),
+    Revision,
+    Absent,
+}
+
+pub(super) fn asm_legacy_cache_slot<'a>(
+    asm_slot: AsmCacheSlot<'a>,
+    fallback: &'a mut Option<LegacyCache>,
+) -> Option<LegacyCacheSlot<'a>> {
+    match asm_slot {
+        AsmCacheSlot::Legacy(slot) => Some(LegacyCacheSlot::Optional(slot)),
+        AsmCacheSlot::Revision => None,
+        AsmCacheSlot::Absent => Some(LegacyCacheSlot::Optional(fallback)),
+    }
+}
+
+/// Emit `legacy_cache(&self)` and `legacy_cache_slot_mut(&mut self)` from one
+/// listing of an enum's variant groups.
+macro_rules! dispatch_legacy_cache {
+    (
+        home;
+        direct: [$($direct:ident),* $(,)?];
+        optional: [$($opt:ident),* $(,)?];
+        inline: [$($inline:ident),* $(,)?];
+        write_none: [$($wf_pat:pat),* $(,)?];
+        read_only: [$($ro_variant:ident { $ro_field:ident, .. } => $ro_expr:expr),* $(,)?];
+        none: [$($none:pat),* $(,)?];
+    ) => {
+        /// Solved-cache fit contract this construction states outside a
+        /// revision-gated cache form.
+        #[must_use]
+        pub fn legacy_cache(&self) -> Option<LegacyCache> {
+            match self {
+                $(Self::$direct(payload) => payload.legacy_cache(),)*
+                $(Self::$opt(payload) => payload.legacy_cache(),)*
+                $(Self::$inline { cache, .. } => *cache,)*
+                $(Self::$ro_variant { $ro_field, .. } => $ro_expr,)*
+                $($none => None,)*
+            }
+        }
+
+        pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut dyn LegacyCacheHome> {
+            match self {
+                $(Self::$direct(payload) => Some(payload.legacy_cache_slot_mut()),)*
+                $(Self::$opt(payload) => payload.legacy_cache_slot_mut(),)*
+                $($wf_pat => None,)*
+                $(Self::$inline { cache, .. } => Some(cache),)*
+                $(Self::$ro_variant { .. } => None,)*
+                $($none => None,)*
+            }
+        }
+    };
+    (
+        slot;
+        direct: [$($direct:ident),* $(,)?];
+        optional: [$($opt:ident),* $(,)?];
+        optional_named: [$($opt_name:ident { $opt_field:ident }),* $(,)?];
+        pass: [$($pass:ident),* $(,)?];
+        inline: [$($inline:ident),* $(,)?];
+        none: [$($none:pat),* $(,)?];
+    ) => {
+        /// Solved-cache fit contract this construction states outside a
+        /// revision-gated cache form.
+        #[must_use]
+        pub fn legacy_cache(&self) -> Option<LegacyCache> {
+            match self {
+                $(Self::$direct(payload) => payload.legacy_cache(),)*
+                $(Self::$opt(payload) => payload.legacy_cache(),)*
+                $(Self::$opt_name { $opt_field } => $opt_field.legacy_cache(),)*
+                $(Self::$pass(payload) => payload.legacy_cache(),)*
+                $(Self::$inline { cache, .. } => *cache,)*
+                $($none => None,)*
+            }
+        }
+
+        pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
+            match self {
+                $(Self::$direct(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),)*
+                $(Self::$opt(payload) => payload.legacy_cache_slot_mut().map(LegacyCacheSlot::Optional),)*
+                $(Self::$opt_name { $opt_field } => $opt_field.legacy_cache_slot_mut().map(LegacyCacheSlot::Optional),)*
+                $(Self::$pass(payload) => payload.legacy_cache_slot_mut(),)*
+                $(Self::$inline { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),)*
+                $($none => None,)*
+            }
+        }
+    };
+}
+pub(super) use dispatch_legacy_cache;
+
 /// A finite, non-negative fit tolerance.
 #[derive(
     Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
@@ -346,6 +444,55 @@ impl<F> CacheContract<F> {
         }
     }
 }
+
+/// The accessors of a construction whose field `cache` is an `Option` of a
+/// legacy cache, or of a contract that states it in the legacy layout only.
+macro_rules! owns_legacy_cache {
+    (optional: $($owner:ident),+) => {
+        $(
+            impl $owner {
+                /// Solved-cache fit contract this construction states.
+                #[must_use]
+                pub const fn legacy_cache(
+                    &self,
+                ) -> Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    self.cache
+                }
+
+                pub(super) const fn legacy_cache_slot_mut(
+                    &mut self,
+                ) -> &mut Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    &mut self.cache
+                }
+            }
+        )+
+    };
+    (contract: $($owner:ident),+) => {
+        $(
+            impl $owner {
+                /// Solved-cache fit contract this construction states, absent
+                /// when a revision-gated form states it instead.
+                #[must_use]
+                pub fn legacy_cache(
+                    &self,
+                ) -> Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    self.cache
+                        .as_ref()
+                        .and_then($crate::geometry::legacy_cache::CacheContract::legacy_cache)
+                }
+
+                pub(super) fn legacy_cache_slot_mut(
+                    &mut self,
+                ) -> Option<&mut dyn $crate::geometry::legacy_cache::LegacyCacheHome> {
+                    $crate::geometry::legacy_cache::CacheContract::legacy_cache_home(
+                        &mut self.cache,
+                    )
+                }
+            }
+        )+
+    };
+}
+pub(super) use owns_legacy_cache;
 
 pub(super) trait LegacyCacheHome {
     /// The contract it holds.

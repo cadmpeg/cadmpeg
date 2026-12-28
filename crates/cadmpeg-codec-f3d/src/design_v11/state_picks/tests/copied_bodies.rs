@@ -103,9 +103,10 @@ fn settled(
     };
     records.design_body_bindings[1].asm_body_key = 10;
     let mut marks = Vec::new();
-    let mut losses = vec![F3dLossCode::FeatureDesignOperandNative.note(format!(
-        "feature {paste_id}: the design operation states all or part of source in the terms of the source alone."
-    ))];
+    let mut losses = vec![crate::design_v11::state_picks::native_operand_loss(
+        &paste_id,
+        &BTreeSet::from(["source".to_owned()]),
+    )];
     resolve(
         &mut ir,
         &records,
@@ -185,13 +186,13 @@ fn the_source_of_a_moved_body_resolves_in_the_input_state() {
             owner_reference_offset: 0,
             copy_sources: Vec::new(),
             owner_timeline_name: None,
-            moved_bodies: vec![DesignMovedBody {
-                source: cadmpeg_f3d_native::records::identity::Located {
+            moved_bodies: vec![DesignMovedBody::placed(
+                cadmpeg_f3d_native::records::identity::Located {
                     value: 41,
                     offset: 0,
                 },
-                transform: None,
-            }],
+                None,
+            )],
         })),
         SCOPE,
     );

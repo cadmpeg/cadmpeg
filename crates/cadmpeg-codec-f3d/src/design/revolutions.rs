@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The revolutions of a design, as their records state them.
 
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::SketchEntity;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::Surface;
@@ -15,7 +15,7 @@ use crate::design::feature_project::revolve::{
 };
 use crate::design::profile_select::named_curves::named_curves;
 use crate::design::profile_select::SketchProfileResolution;
-use cadmpeg_f3d_native::ids::native_stream;
+use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveConstruction;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
@@ -27,7 +27,7 @@ pub(crate) struct Revolution<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) stored: &'a DesignRevolveConstruction,
     pub(crate) group: String,
-    pub(crate) profile: Option<PlanarProfileRef>,
+    pub(crate) profile: Option<ProfileRef>,
     pub(crate) inferred: bool,
     pub(crate) axis: Option<AxisValue>,
     pub(crate) axis_sense: Option<DesignAxisSense>,
@@ -45,18 +45,16 @@ pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     sources: &Sources<'_>,
 ) -> Vec<Revolution<'a>> {
+    let groups = ScopeGroups::of(sources.groups);
     let read = |scope: &'a DesignParameterScope| {
         let DesignScopePayload::Revolve(Some(stored)) = scope.payload() else {
             return None;
         };
         let sole = |role| {
-            let mut held = sources.groups.iter().filter(|group| {
-                native_stream(&group.id) == native_stream(&scope.id)
-                    && group.scope_record_index == scope.record_index
-                    && group.role() == role
-            });
-            let group = held.next()?;
-            held.next().is_none().then_some(group)
+            let held = groups.of_scope(scope).iter().copied();
+            cadmpeg_f3d_native::records::feature::scope_layout::sole(
+                held.filter(|group| group.role() == role),
+            )
         };
         Some(Revolution {
             scope,
@@ -99,6 +97,7 @@ pub(crate) fn bind_face_profiles(
     groups: &[DesignConstructionOperandGroup],
     faces: &[DesignFaceOperand],
 ) {
+    let faces = Operands::of(faces);
     for revolution in revolutions {
         if revolution.profile.is_some() {
             continue;
@@ -107,11 +106,11 @@ pub(crate) fn bind_face_profiles(
             continue;
         };
         revolution.profile =
-            crate::design::face_resolve::group_faces(revolution.scope, group, faces).and_then(
-                |(state, slots)| {
+            crate::design::face_resolve::group_faces(revolution.scope, group, &faces)
+                .and_then(|(state, slots)| {
                     PlanarProfileRef::historical_faces(state, slots, vec![group.id.clone()]).ok()
-                },
-            );
+                })
+                .map(ProfileRef::Planar);
     }
 }
 
@@ -132,14 +131,19 @@ pub(crate) fn orient(
         let against = revolution
             .profile
             .as_ref()
+            .and_then(ProfileRef::planar)
             .and_then(|profile| {
                 let sketch = profile.sketch()?;
                 runs_against(
                     axis.origin.get(),
                     *axis.direction.as_raw(),
-                    resolution.sketches.iter().find(|held| held.id == *sketch)?,
+                    resolution
+                        .paths
+                        .sketches
+                        .iter()
+                        .find(|held| held.id == *sketch)?,
                     profile,
-                    resolution.sketch_entities,
+                    resolution.paths.sketch_entities,
                     stored.reversed,
                     tolerances,
                 )
@@ -173,14 +177,22 @@ fn assumed_sense(
     let held = revolution
         .profile
         .as_ref()
+        .and_then(ProfileRef::planar)
         .and_then(PlanarProfileRef::sketch);
     let held = held.or(named.as_ref().map(|(sketch, _)| sketch));
-    let sketch = held.and_then(|id| resolution.sketches.iter().find(|sketch| sketch.id == *id));
+    let sketch = held.and_then(|id| {
+        resolution
+            .paths
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == *id)
+    });
     let Some(sketch) = sketch else {
         return (false, DesignAxisSense::SelectedLine);
     };
     let leans = |admits: &dyn Fn(&SketchEntity) -> bool| {
         let curves = resolution
+            .paths
             .sketch_entities
             .iter()
             .filter(|entity| entity.sketch == sketch.id && admits(entity));
