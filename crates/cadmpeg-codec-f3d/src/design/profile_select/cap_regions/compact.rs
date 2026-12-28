@@ -17,9 +17,9 @@ use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
-use cadmpeg_ir::math::planar::same_circle;
-use cadmpeg_ir::math::planar::segment::{directed_angle_parameter, spans_cover, PlanarSegment};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::numeric::planar::segment::{directed_angle_parameter, spans_cover, PlanarSegment};
 use std::collections::{HashMap, HashSet};
 
 mod two_sided;

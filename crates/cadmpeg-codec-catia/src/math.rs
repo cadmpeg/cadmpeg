@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 pub(crate) fn circle_point(circle: &CircleCurve, angle: f64) -> Point3 {
     let radius = circle.radius().get();
@@ -20,6 +20,11 @@ where
     V: Into<[f64; 3]>,
 {
     UnitVector3::normalized_by_largest_component(Vector3::from(value.into()))
+}
+
+/// The bits of three components, which are the same for both signs of zero.
+pub(crate) fn value_bits<V: Into<[f64; 3]>>(value: V) -> [u64; 3] {
+    value.into().map(|component| (component + 0.0).to_bits())
 }
 
 pub(crate) fn distance<P: Into<[f64; 3]>>(left: P, right: P) -> f64 {
@@ -48,6 +53,14 @@ pub(crate) fn range_in_knots(range: [f64; 2], knots: [f64; 2]) -> bool {
         && range[0] < range[1]
         && range[0] >= knots[0] - tolerance
         && range[1] <= knots[1] + tolerance
+}
+
+/// Whether a line in the parameters of a surface of revolution both turns and
+/// climbs. A line that differs from a ruling or a circle by the rounding of its
+/// stored parameters is no helix.
+pub(crate) fn is_helical(radius: f64, turn: f64, climb: f64) -> bool {
+    const LEAST_MM: f64 = 1.0e-9;
+    (radius * turn).abs() > LEAST_MM && climb.abs() > LEAST_MM
 }
 
 pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {

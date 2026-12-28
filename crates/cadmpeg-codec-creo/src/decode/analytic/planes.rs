@@ -9,13 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, parallel, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::numeric::point_plane::PointPlane;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::parallel;
 
 use crate::container::ContainerScan;
 use crate::curve::CurveTopologyRow;
@@ -1630,7 +1631,7 @@ fn plane_candidates_and_contradictions(
         let Some(equation) = held_coordinate_plane(envelope) else {
             continue;
         };
-        let reference = cadmpeg_ir::geometry::derive_reference_direction(
+        let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(
             cadmpeg_ir::math::Vector3::from(equation.normal),
         );
         candidates

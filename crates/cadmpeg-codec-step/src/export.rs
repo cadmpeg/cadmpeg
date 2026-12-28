@@ -34,7 +34,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::references::InstanceTarget;
 #[cfg(test)]
@@ -44,6 +44,7 @@ use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
 use cadmpeg_ir::topology::owners::EntityOwners;
 use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 
 use crate::dialect::StepSchema;
@@ -589,8 +590,8 @@ mod tests {
             id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                    cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),
@@ -631,9 +632,9 @@ mod tests {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
         use cadmpeg_ir::examples::unit_cube;
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-        use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
         use cadmpeg_ir::ids::PcurveId;
         use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::DirectedParameterRange;
         use std::collections::HashSet;
 
         let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -691,8 +692,9 @@ mod tests {
     fn emit_tessellations_omits_coordinates_list_for_omitted_body() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
         use cadmpeg_ir::examples::unit_cube;
+        use cadmpeg_ir::ids::TessellationId;
         use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+        use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
         use std::collections::HashSet;
 
         let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -2992,8 +2994,8 @@ impl<'a> Builder<'a> {
         geometry::placement(
             &mut self.emitter,
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            cadmpeg_ir::units::UnitVector3::X_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         )
     }
 
@@ -5395,7 +5397,7 @@ impl<'a> Builder<'a> {
     pub(super) fn directed_use_range(
         &self,
         pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
-        range: Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>,
+        range: Option<cadmpeg_ir::scalar::DirectedParameterRange>,
         surface: &str,
         edge: &Edge,
     ) -> Result<Option<[f64; 2]>, cadmpeg_core::decode::ResourceLimit> {

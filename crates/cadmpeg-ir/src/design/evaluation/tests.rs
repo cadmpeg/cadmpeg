@@ -8,16 +8,16 @@ use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimits};
 use cadmpeg_core::serde_erase::json;
 
 use super::{BaseChain, HeldChain, HeldState, StateBase, StateContent, StateDelta};
+use crate::brep::Topology;
 use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::{NameEntry, NativeName, NativeNameValue};
 use crate::design::refs::{EntityRef, Position, RecordRef};
-use crate::document::Topology;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{CurveGeometry, ProceduralCurve, ProceduralSurface};
 use crate::ids::{FaceId, ProceduralCurveId, ProceduralSurfaceId};
 use crate::math::Point3;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 
 fn cube() -> Topology {
     crate::examples::unit_cube().unwrap().geometry
@@ -113,7 +113,7 @@ fn a_changed_procedural_construction_or_carrier_keeps_its_pair_on_the_wire() {
         };
     });
     state.curves[1].parameter_range =
-        Some(crate::topology::IncreasingParameterInterval::new([0.0, 1.0]).expect("increasing"));
+        Some(crate::scalar::IncreasingParameterInterval::new([0.0, 1.0]).expect("increasing"));
     state.surfaces[0].source_object = Some(crate::provenance::SourceObjectAssociation::new(
         crate::codec_id!("test"),
         cadmpeg_core::text::NonBlankString::new("earlier surface").expect("nonempty"),

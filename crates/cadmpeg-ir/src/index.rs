@@ -266,7 +266,7 @@ macro_rules! define_model_index {
             ir: &'a CadIr,
             $($lookup: OnceLock<IdentityIndex<'a>>,)*
             curve_use_hulls: OnceLock<HashMap<&'a str, Option<[f64; 2]>, FastBuildHasher>>,
-            edge_ranges: OnceLock<HashMap<&'a str, Option<crate::units::FiniteVector<2>>, FastBuildHasher>>,
+            edge_ranges: OnceLock<HashMap<&'a str, Option<crate::scalar::FiniteVector<2>>, FastBuildHasher>>,
             vertex_positions: OnceLock<HashMap<&'a str, (Point3, Option<f64>), FastBuildHasher>>,
             single_use_edges: OnceLock<HashMap<&'a str, (), FastBuildHasher>>,
             child_lists: OnceLock<crate::topology::ChildLists<'a>>,
@@ -420,7 +420,7 @@ macro_rules! define_model_index {
                 });
             }
 
-            pub(crate) fn agreed_edge_range(&self, curve: &str) -> Option<crate::units::FiniteVector<2>> {
+            pub(crate) fn agreed_edge_range(&self, curve: &str) -> Option<crate::scalar::FiniteVector<2>> {
                 self.edge_ranges.get_or_init(|| {
                     let mut ranges = HashMap::default();
                     for edge in &self.ir.geometry.edges {
@@ -444,7 +444,7 @@ macro_rules! define_model_index {
                     let mut hulls = HashMap::default();
                     for edge in &self.ir.geometry.edges {
                         if let Some(curve) = edge.curve() {
-                            let range = edge.param_range().map(crate::units::FiniteVector::get);
+                            let range = edge.param_range().map(crate::scalar::FiniteVector::get);
                             merge_curve_use(&mut hulls, curve.as_str(), range);
                         }
                     }
@@ -890,7 +890,7 @@ mod tests {
         for point in &points {
             ir.geometry.points.push(crate::topology::Point::new(
                 crate::ids::PointId::mint(point.as_str()).unwrap(),
-                crate::units::FinitePoint3::ZERO,
+                crate::scalar::FinitePoint3::ZERO,
                 None,
             ));
         }
@@ -958,7 +958,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.points.push(crate::topology::Point::new(
             crate::ids::PointId::mint(model_id).unwrap(),
-            crate::units::FinitePoint3::ZERO,
+            crate::scalar::FinitePoint3::ZERO,
             None,
         ));
         let mut namespace = NativeNamespace::default();
@@ -1076,8 +1076,8 @@ mod tests {
         let mut ir = CadIr::empty();
         let id = crate::ids::PointId::mint("test:model:point#duplicate").unwrap();
         for position in [
-            crate::units::FinitePoint3::ZERO,
-            crate::units::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0)).unwrap(),
+            crate::scalar::FinitePoint3::ZERO,
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0)).unwrap(),
         ] {
             ir.geometry
                 .points
@@ -1106,11 +1106,11 @@ mod tests {
             ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
         };
         use crate::math::{Point2, Point3, Vector3};
+        use crate::scalar::{FinitePoint3, UnitVector3};
         use crate::topology::{
             Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
             Region, Sense, Shell, Vertex,
         };
-        use crate::units::{FinitePoint3, UnitVector3};
 
         let mut ir = CadIr::empty();
         let region_id = RegionId::mint("test:model:region#0").unwrap();

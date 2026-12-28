@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::decimal_number;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::tessellation::{ShadedVertex, Strip};
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::{read_f32, read_u32};
 use crate::layout::{

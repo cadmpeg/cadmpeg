@@ -38,15 +38,16 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, UnknownId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::SourceMeta;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::Role;
@@ -209,7 +210,7 @@ fn decode_scanned(
     if let Some(root) = decoded.ir.state_root_definition(
         ctx,
         root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )? {
         if let Some(current) = &current {
             root.bodies.retain(|body| current.contains(body));
@@ -2490,7 +2491,7 @@ fn push_display_meshes_with_schedule(
             let invalid = |error: &dyn std::fmt::Display| {
                 CodecError::malformed(format_args!("invalid display tessellation: {error}"))
             };
-            let built = cadmpeg_ir::tessellation::TessellationId::mint(id.clone())
+            let built = cadmpeg_ir::ids::TessellationId::mint(id.clone())
                 .map_err(|error| invalid(&error))
                 .and_then(|tessellation_id| {
                     let tessellation = face
@@ -4861,7 +4862,7 @@ fn complete_resolved_configuration_parameter_snapshots(read: &mut DesignRead) {
 
 fn mark_active_configuration(
     configurations: &mut [Configuration],
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
 ) {
     let selectors = configurations
         .iter()
@@ -4875,7 +4876,7 @@ fn mark_active_configuration(
 
 fn assign_configuration_bodies(
     configurations: &mut Vec<Configuration>,
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     scan: Option<&ContainerScan<'_>>,
 ) -> Result<(), CodecError> {
@@ -4975,7 +4976,7 @@ fn assign_configuration_bodies(
 
 fn bind_active_configuration_partition(
     configurations: &mut [Configuration],
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
 ) -> Option<(u32, usize)> {
     let active_index = source
         .and_then(|source| source.attributes.get("active_parasolid_block"))

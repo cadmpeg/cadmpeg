@@ -12,7 +12,7 @@ use cadmpeg_ir::design::walk::{Visit, VisitMut, Walk, WalkMut};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 
 use super::chamfer_side::EdgeUses;
 use super::feature::ReadFeature;
@@ -735,7 +735,7 @@ struct WitnessIndex<'a> {
     faces: HashMap<&'a str, usize>,
 }
 fn edge_witness(
-    topology: &cadmpeg_ir::document::Topology,
+    topology: &cadmpeg_ir::brep::Topology,
     lookup: &WitnessIndex<'_>,
     edge_id: &str,
 ) -> Result<Option<Witness>, CodecError> {
@@ -762,7 +762,7 @@ fn edge_witness(
 }
 
 fn face_witness(
-    topology: &cadmpeg_ir::document::Topology,
+    topology: &cadmpeg_ir::brep::Topology,
     lookup: &WitnessIndex<'_>,
     face_id: &str,
 ) -> Option<Witness> {

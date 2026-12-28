@@ -24,10 +24,10 @@ use std::ops::Range;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::a_family_frame as a_frame;
@@ -1456,6 +1456,10 @@ pub(crate) fn consolidated_frame(record: &ConsolidatedRecord) -> Option<Consolid
     })
 }
 
+pub(crate) const VERTEX_TABLE: [u8; 2] = [0x01, 0x06];
+pub(crate) const VERTEX_ROW: [u8; 3] = [0x05, 0x08, 0x01];
+pub(crate) const VERTEX_ROW_BYTES: usize = VERTEX_ROW.len() + 3 * size_of::<f32>();
+
 /// Scan every `05 08 01` coordinate row in `bytes`, returning the decoded
 /// vertex points in stream order.
 pub(crate) fn scan_vertex_records(bytes: &[u8]) -> impl Iterator<Item = FinitePoint3> + '_ {
@@ -1472,28 +1476,34 @@ pub(crate) fn scan_vertex_record_ranges(bytes: &[u8]) -> impl Iterator<Item = Ra
 fn scan_vertex_rows(bytes: &[u8]) -> impl Iterator<Item = (Range<usize>, FinitePoint3)> + '_ {
     let mut p = 0usize;
     std::iter::from_fn(move || loop {
-        p += memchr::memmem::find(bytes.get(p..)?, &[0x05, 0x08, 0x01])?;
-        if p + 15 > bytes.len() {
-            return None;
-        }
-        let x = f32_le(bytes, p + 3);
-        let y = f32_le(bytes, p + 7);
-        let z = f32_le(bytes, p + 11);
-        let start = p;
-        p += 15;
-        if let Some(point) =
-            FinitePoint3::new(Point3::new(f64::from(x), f64::from(y), f64::from(z)))
-        {
-            return Some((start..p, point));
+        p += memchr::memmem::find(bytes.get(p..)?, &VERTEX_ROW)?;
+        let row = p..p + VERTEX_ROW_BYTES;
+        let point = vertex_row_point(bytes.get(row.clone())?);
+        p = row.end;
+        if let Some(point) = point {
+            return Some((row, point));
         }
     })
 }
 
-fn f32_le(bytes: &[u8], at: usize) -> f32 {
-    let mut view = View::over_retained(bytes);
-    view.seek(at)
-        .and_then(|()| view.f32_le())
-        .unwrap_or(f32::NAN)
+/// The point of one `05 08 01` row, when its three coordinates are finite.
+fn vertex_row_point(row: &[u8]) -> Option<FinitePoint3> {
+    let row = row.strip_prefix(&VERTEX_ROW)?;
+    let [x, y, z] = [0, 4, 8].map(|at| View::f32_le_at(row, at).map(f64::from));
+    FinitePoint3::new(Point3::new(x?, y?, z?))
+}
+
+/// The points of the counted `01 06` vertex table at `position`, and the end of
+/// the table. Each row states finite coordinates.
+pub(crate) fn vertex_table(bytes: &[u8], position: usize) -> Option<(Vec<FinitePoint3>, usize)> {
+    let mut start = position.checked_add(VERTEX_TABLE.len())?;
+    if bytes.get(position..start)? != VERTEX_TABLE {
+        return None;
+    }
+    let count = super::bytes::parse_count(bytes, &mut start)?;
+    let end = start.checked_add(count.checked_mul(VERTEX_ROW_BYTES)?)?;
+    let rows = bytes.get(start..end)?.chunks_exact(VERTEX_ROW_BYTES);
+    Some((rows.map(vertex_row_point).collect::<Option<_>>()?, end))
 }
 
 #[cfg(test)]

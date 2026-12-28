@@ -12,6 +12,7 @@
 //! [`model_curve_point_by_id`] resolves construction-backed curves whose
 //! parameterization is established by model entities.
 
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::math::portable::Portable;
 pub use near_point::NurbsSurfaceNearPointCache;
 use std::cmp::Ordering;
@@ -32,17 +33,17 @@ use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::sweep_surfaces::SweepSurfaceLayout;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::period::{nearest_lift, nearest_turn};
-use crate::math::sum::{scaled_ratio_products, ExactSignedSum};
-use crate::math::{product_quotient, scaled_sinh_cosh};
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::sum::{scaled_ratio_products, ExactSignedSum};
+use crate::scalar::{product_quotient, scaled_sinh_cosh};
 use crate::scalar::{
     ExtendedReal, FiniteReal, Length, NonNegativeLength, NonNegativeReal, NonZeroLength,
     NonZeroReal, PositiveReal, SegmentPosition, UnitCosine,
 };
-use crate::topology::{IncreasingParameterInterval, ParameterInterval};
+use crate::scalar::{FinitePoint2, UnitVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::scalar::{IncreasingParameterInterval, ParameterInterval};
 use crate::transform::{Transform, Turn};
-use crate::units::{FinitePoint2, UnitVector3};
-use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 
@@ -104,6 +105,7 @@ pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
 mod offset_inversion;
 pub mod offset_nurbs;
+mod planar_sketch;
 pub mod pole_box;
 mod pole_hull_bounds;
 mod polyline;
@@ -123,6 +125,9 @@ mod sweep_law;
 pub mod swept;
 #[cfg(test)]
 mod test_support;
+/// Boundary-based spindle torus sheet selection.
+pub mod torus_sheet;
+mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
@@ -205,7 +210,7 @@ pub fn analytic_surface_parameters_solved(
     point: Point3,
 ) -> Option<FinitePoint2> {
     let project = |origin: Point3, direction: Vector3| {
-        crate::math::sum::finite_dot(
+        crate::scalar::sum::finite_dot(
             [point.x, point.y, point.z, -origin.x, -origin.y, -origin.z],
             [
                 direction.x,
@@ -644,8 +649,8 @@ pub fn nurbs_surface_parameter_segment_chord_bound(
                 let middle = 0.5 * (range[0] + range[1]);
                 let parameter_point = |parameter: f64| {
                     Some(FinitePoint2::from_coordinates(
-                        crate::math::interpolate(first.u, last.u, parameter)?,
-                        crate::math::interpolate(first.v, last.v, parameter)?,
+                        crate::scalar::interpolate(first.u, last.u, parameter)?,
+                        crate::scalar::interpolate(first.v, last.v, parameter)?,
                     ))
                 };
                 let Some(midpoint) = parameter_point(middle) else {
@@ -1456,18 +1461,18 @@ fn summed_offset(base: f64, terms: &[(f64, Vector3)], component: fn(&Vector3) ->
 
 #[inline]
 fn offset_coordinate<V>(base: f64, terms: &[(f64, V)], component: fn(&V) -> f64) -> f64 {
-    match crate::math::sum::product_sum(
+    match crate::scalar::sum::product_sum(
         std::iter::once(Some([1.0, base])).chain(
             terms
                 .iter()
                 .map(|(factor, vector)| Some([*factor, component(vector)])),
         ),
     ) {
-        crate::math::sum::ProductSum::Value(value) => {
+        crate::scalar::sum::ProductSum::Value(value) => {
             value.finite().map_or(f64::NAN, FiniteReal::get)
         }
-        crate::math::sum::ProductSum::Zero => 0.0,
-        crate::math::sum::ProductSum::Undefined => f64::NAN,
+        crate::scalar::sum::ProductSum::Zero => 0.0,
+        crate::scalar::sum::ProductSum::Undefined => f64::NAN,
     }
 }
 
@@ -1693,42 +1698,6 @@ fn homogeneous_curve_sum(
     first: usize,
 ) -> Option<Homogeneous> {
     scratch.admit(Homogeneous::curve_sum(scratch, values, pole, weight, first))?
-}
-
-/// The knots at index `degree` and at index `pole_count`, which bound the
-/// domain of a NURBS carrier. `None` when the knot vector holds neither; the
-/// pair is not checked to increase.
-#[must_use]
-pub fn nurbs_domain_knots(degree: u32, knots: &[f64], pole_count: usize) -> Option<[f64; 2]> {
-    let degree = usize::try_from(degree).ok()?;
-    Some([*knots.get(degree)?, *knots.get(pole_count)?])
-}
-
-/// Effective knot domain of a structurally evaluable NURBS curve.
-pub fn nurbs_curve_parameter_domain(
-    curve: &NurbsCurve,
-) -> Option<crate::topology::IncreasingParameterInterval> {
-    nurbs_pcurve_parameter_domain(curve.degree(), curve.knots(), curve.pole_count())
-}
-
-/// Effective knot domain shared by model-space and parameter-space NURBS
-/// carriers. The full knot vector contains multiplicity and extrapolation
-/// knots; only the interval between the degree-th knot and the control-pole
-/// count-th knot is evaluable.
-pub fn nurbs_pcurve_parameter_domain(
-    degree: u32,
-    knots: &[f64],
-    control_point_count: usize,
-) -> Option<crate::topology::IncreasingParameterInterval> {
-    let degree = usize::try_from(degree).ok()?;
-    if control_point_count <= degree
-        || knots.len() < control_point_count.checked_add(degree)?.checked_add(1)?
-    {
-        return None;
-    }
-    let lower = *knots.get(degree)?;
-    let upper = *knots.get(control_point_count)?;
-    crate::topology::IncreasingParameterInterval::new([lower, upper])
 }
 
 /// The most knot intervals that one curve or surface parameter search visits.
@@ -3495,7 +3464,7 @@ fn periodic_parameter(
     if !periodic || (start..=end).contains(&parameter.get()) {
         return Some(parameter);
     }
-    crate::math::wrap_parameter(parameter.get(), start, end)
+    crate::scalar::wrap_parameter(parameter.get(), start, end)
 }
 
 /// Evaluate the exact first or second derivative of a stored or directly
@@ -3935,7 +3904,7 @@ fn linear_nurbs_derivative(
     width: f64,
     second: bool,
 ) -> Option<[Result<FiniteReal, f64>; 3]> {
-    use crate::math::sum::{product_sum, scaled_finite, ProductSum};
+    use crate::scalar::sum::{product_sum, scaled_finite, ProductSum};
     let start = span.checked_sub(1)?;
     let first = poles.point_at(start)?;
     let last = poles.point_at(span)?;
@@ -4533,14 +4502,14 @@ fn model_native_extrusion_jet(
     )?;
     let derivative = carrier.derivative;
     let squared_derivative_component =
-        |derivative: FiniteReal, component| match crate::math::sum::product_sum(std::iter::once(
+        |derivative: FiniteReal, component| match crate::scalar::sum::product_sum(std::iter::once(
             Some([derivative.get(), derivative.get(), component]),
         )) {
-            crate::math::sum::ProductSum::Zero => 0.0,
-            crate::math::sum::ProductSum::Value(value) => value
+            crate::scalar::sum::ProductSum::Zero => 0.0,
+            crate::scalar::sum::ProductSum::Value(value) => value
                 .finite()
                 .map_or_else(|reached| reached, FiniteReal::get),
-            crate::math::sum::ProductSum::Undefined => f64::NAN,
+            crate::scalar::sum::ProductSum::Undefined => f64::NAN,
         };
     Ok(SurfaceJet {
         point,
@@ -4629,7 +4598,7 @@ fn native_revolution_carrier(
         directrix_parameter,
         construction
             .parameter_interval()
-            .map(crate::topology::IncreasingParameterInterval::finite_endpoints),
+            .map(crate::scalar::IncreasingParameterInterval::finite_endpoints),
         carrier_interval,
         false,
     )
@@ -5602,7 +5571,7 @@ fn direct_curve_parameter_near_point(
                 let major_direction = parabola_curve.frame().reference().as_raw();
                 let focal_distance = parabola_curve.focal_distance().magnitude();
                 let (_, transverse, _) = components(vertex, *axis, *major_direction);
-                crate::math::multiply_divide(
+                crate::scalar::multiply_divide(
                     FiniteReal::new(transverse)?,
                     FiniteReal::HALF,
                     focal_distance,
@@ -6128,7 +6097,7 @@ fn rolling_ball_jet_interpolate_scalar(
     let h01 = 10.0 * s3 - 15.0 * s4 + 6.0 * s5;
     let h11 = -4.0 * s3 + 7.0 * s4 - 3.0 * s5;
     let h21 = 0.5 * s3 - s4 + 0.5 * s5;
-    match crate::math::sum::product_sum(
+    match crate::scalar::sum::product_sum(
         [
             Some([values[0], h00, 1.0, 1.0]),
             Some([first_derivatives[0], span_factor, h10, multiplier]),
@@ -6149,11 +6118,11 @@ fn rolling_ball_jet_interpolate_scalar(
         ]
         .into_iter(),
     ) {
-        crate::math::sum::ProductSum::Zero => 0.0,
-        crate::math::sum::ProductSum::Value(value) => {
+        crate::scalar::sum::ProductSum::Zero => 0.0,
+        crate::scalar::sum::ProductSum::Value(value) => {
             value.finite().map_or(f64::NAN, FiniteReal::get)
         }
-        crate::math::sum::ProductSum::Undefined => f64::NAN,
+        crate::scalar::sum::ProductSum::Undefined => f64::NAN,
     }
 }
 
@@ -6467,7 +6436,7 @@ fn unit_vector_with_derivative(
     let (unit, cubed_length) = vector.unit_with_cubed_length()?;
     let vector = vector.get();
     let components = [vector.x, vector.y, vector.z];
-    let denominator = crate::math::sum::ScaledValue::product_of_nonzero(cubed_length)?;
+    let denominator = crate::scalar::sum::ScaledValue::product_of_nonzero(cubed_length)?;
     let unit_derivative = derivative.and_then(|derivative| {
         let derivative = derivative.get();
         let derivatives = [derivative.x, derivative.y, derivative.z];
@@ -8371,9 +8340,12 @@ fn pcurve_uv_unsettled(
                 let (cosine_sinh, cosine_cosh) = reached(cosine);
                 let (sine_sinh, sine_cosh) = reached(sine);
                 (
-                    crate::math::sum::finite_dot([1.0; 3], [center.get(), cosine_cosh, sine_sinh]),
-                    crate::math::sum::finite_dot([1.0; 2], [cosine_sinh, sine_cosh]),
-                    crate::math::sum::finite_dot([1.0; 2], [cosine_cosh, sine_sinh]),
+                    crate::scalar::sum::finite_dot(
+                        [1.0; 3],
+                        [center.get(), cosine_cosh, sine_sinh],
+                    ),
+                    crate::scalar::sum::finite_dot([1.0; 2], [cosine_sinh, sine_cosh]),
+                    crate::scalar::sum::finite_dot([1.0; 2], [cosine_cosh, sine_sinh]),
                 )
             };
             let u = coordinate(center_u, cosine_u, sine_u);

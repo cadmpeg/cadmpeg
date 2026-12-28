@@ -237,9 +237,7 @@ fn cube_with_one_coedge_pcurve(
         })
         .expect("bottom face uses edge #0");
     coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        parameter_range: Some(
-            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).unwrap(),
-        ),
+        parameter_range: Some(cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap()),
         ..cadmpeg_ir::topology::PcurveUse::new(id)
     }];
     ir
@@ -496,7 +494,7 @@ fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometr
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{Curve, ProceduralCurve};
     use cadmpeg_ir::ids::ProceduralCurveId;
-    use cadmpeg_ir::topology::ParameterInterval;
+    use cadmpeg_ir::scalar::ParameterInterval;
 
     let mut ir = unit_cube().unwrap();
     let root = CurveId::mint("test:model:curve#root").unwrap();
@@ -669,7 +667,7 @@ fn use_curve_on_a_line_nurbs(knot_end: f64, range: [f64; 2], periodic: bool) -> 
     ));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: curve_id,
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
     });
     validate_neutral(&ir)
         .expect("validate the neutral model")
@@ -715,7 +713,7 @@ fn range_domain_findings(
         .find(|curve| curve.id == curve_id)
         .unwrap()
         .geometry = geometry;
-    let interval = cadmpeg_ir::topology::ParameterInterval::new(range).unwrap();
+    let interval = cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap();
     ir.geometry.edges[0].set_param_range(Some(interval));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: curve_id,

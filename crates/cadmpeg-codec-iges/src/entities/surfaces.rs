@@ -44,11 +44,11 @@ use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -665,7 +665,7 @@ fn partition_homogeneous_spans(
                 ..boundaries.partition_point(|boundary| *boundary < end),
         )?;
         if interior.iter().any(|boundary| {
-            cadmpeg_ir::math::interpolate(domain[0], domain[1], *boundary).is_none()
+            cadmpeg_ir::scalar::interpolate(domain[0], domain[1], *boundary).is_none()
         }) {
             return None;
         }
@@ -675,7 +675,7 @@ fn partition_homogeneous_spans(
             ..HomogeneousBezierSpan::new(span.domain)
         };
         for boundary in interior.iter().copied() {
-            let cut = cadmpeg_ir::math::interpolate(domain[0], domain[1], boundary)
+            let cut = cadmpeg_ir::scalar::interpolate(domain[0], domain[1], boundary)
                 .map(cadmpeg_ir::scalar::FiniteReal::get)?;
             let (left, right) = split_homogeneous_bezier_span(&current, cut)?;
 
@@ -1817,8 +1817,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<ProjectionOutcome, CodecError> {
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);

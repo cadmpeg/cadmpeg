@@ -26,7 +26,7 @@ use super::{
     ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE, EDGE_TOLERANCE_LIMIT_MM,
     EPS_STANDARD_DECODE_GEOMETRY,
 };
-use crate::families::standard::decode::face_carriers::standard_ordinal;
+use crate::families::standard::decode::face_carriers::StatedBounds;
 use crate::families::standard::decode::sphere_charts;
 use crate::places::Places;
 
@@ -719,7 +719,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     places: &Places,
-    face_bounds: &[Option<StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     sampled: &BTreeSet<EdgeId>,
     annotations: &mut cadmpeg_ir::AnnotationBuilder<
         impl cadmpeg_ir::annotations::AnnotationStorage,
@@ -737,8 +737,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
 
     let mut edge_bounds = vec![Vec::new(); ir.geometry.edges.len()];
     for face in &ir.geometry.faces {
-        let bounds = standard_ordinal(face).and_then(|ordinal| *face_bounds.get(ordinal)?);
-        let Some(bounds) = bounds else {
+        let Some(bounds) = face_bounds.of(face) else {
             continue;
         };
         let uses = face.loops.stated().filter_map(|id| places.uses(ir, id));
@@ -780,7 +779,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 curve,
                 range: ir.geometry.edges[edge]
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
                 ends,
                 walk: match coedge.sense {
                     Sense::Forward => [start, end],
@@ -830,7 +829,9 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
         };
         Some(PartnerArc {
             circle,
-            range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            range: edge
+                .param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             ends: places.edge_ends(ir, place)?,
         })
     });
@@ -929,7 +930,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 if let Some((ref geom, range, fit_tolerance, isoparametric)) = rebuilt {
                     if once_used_pcurves.contains(&usage.pcurve) {
                         if let Some(&pi) = places.pcurves.get(&usage.pcurve) {
-                            let param_meta = cadmpeg_ir::units::FiniteVector::new(range)
+                            let param_meta = cadmpeg_ir::scalar::FiniteVector::new(range)
                                 .ok_or(
                                     cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_PARAMETER_RANGE,
                                 )
@@ -1143,7 +1144,7 @@ fn circle_arcs(circle: &CircleCurve, ends: [Point3; 2]) -> Option<([f64; 2], [f6
 
 fn scaled_frame_axes(
     center: Point3,
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    frame: &cadmpeg_ir::scalar::OrthonormalFrame3,
     major: f64,
     minor: f64,
 ) -> (Point3, Vector3, Vector3, f64) {
@@ -2029,9 +2030,9 @@ mod tests {
         use cadmpeg_ir::document::CadIr;
         use cadmpeg_ir::geometry::{Curve, Surface};
         use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
+        use cadmpeg_ir::scalar::FinitePoint3;
         use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
         use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-        use cadmpeg_ir::units::FinitePoint3;
 
         let radius = 10.0_f64;
         let sqrt3 = 3.0_f64.sqrt();
@@ -2221,12 +2222,12 @@ mod tests {
             VertexId,
         };
         use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint3;
+        use cadmpeg_ir::scalar::FiniteVector;
         use cadmpeg_ir::topology::{
             Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
             PcurveUse, Point, Sense, Vertex,
         };
-        use cadmpeg_ir::units::FinitePoint3;
-        use cadmpeg_ir::units::FiniteVector;
         use cadmpeg_ir::Exactness;
 
         fn add_circle(ir: &mut CadIr, idx: usize, z: f64, r: f64) -> CurveId {
@@ -2466,7 +2467,11 @@ mod tests {
                       sampled: &BTreeSet<EdgeId>,
                       annotations: &mut AnnotationBuilder<_>,
                       refusal: &mut crate::nurbs::LaneRefusals| {
-            repair_ir_revolution_winding(&ctx, ir, &places, &[], sampled, annotations, refusal)
+            let bounds = StatedBounds {
+                families: &crate::face_family::FaceFamilies::default(),
+                of_rows: &[],
+            };
+            repair_ir_revolution_winding(&ctx, ir, &places, &bounds, sampled, annotations, refusal)
                 .expect("winding repair succeeds")
         };
         let kept = repair(&mut ir, &sampled, &mut annotations, &mut refusal);
@@ -2525,8 +2530,8 @@ mod tests {
         use cadmpeg_ir::geometry::analytic::SphereSurface;
         use cadmpeg_ir::geometry::{Curve, Surface};
         use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
+        use cadmpeg_ir::scalar::FinitePoint3;
         use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-        use cadmpeg_ir::units::FinitePoint3;
 
         let radius = 5.0_f64;
         let p0 = Point3::new(radius, 0.0, 0.0);

@@ -13,7 +13,7 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, Magnification};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 
 /// Unit conversion from source metres to canonical CADIR millimetres.
 pub(crate) const METRES_TO_MM: f64 = Magnification::MILLIMETERS_PER_METER.get();

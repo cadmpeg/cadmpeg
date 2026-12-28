@@ -25,14 +25,15 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DeviationPair, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
 };
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
-    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits,
-    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
+    DatumReference, DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
+    PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude, PmiQuantity, PmiTarget,
+    PmiValue, Presentation, PresentationForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};

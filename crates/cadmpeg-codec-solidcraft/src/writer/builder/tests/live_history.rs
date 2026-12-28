@@ -214,7 +214,7 @@ fn a_mirror_on_a_plane_without_a_record_keeps_its_stored_plane() {
 #[test]
 fn a_construction_axis_does_not_cost_the_design() {
     use cadmpeg_ir::design::construction::{AxisValue, Construction};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     let push_axis = |ir: &mut CadIr| {
         let axis = Construction::new(
             Vec::new(),

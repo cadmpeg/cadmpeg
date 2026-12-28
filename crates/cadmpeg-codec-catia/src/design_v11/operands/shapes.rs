@@ -11,9 +11,9 @@ use cadmpeg_ir::design::ids::{ParameterId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::selection::{Continuity, Propagation};
-use cadmpeg_ir::scalar::{Length, PositiveReal};
+use cadmpeg_ir::scalar::Length;
 
-use super::{switch, Reader, TurnEnd, Value, OPERAND_CLASSES};
+use super::{switch, Domain, Reader, TurnEnd, Value, OPERAND_CLASSES};
 use crate::classes;
 use crate::native::display::stated_text;
 use crate::native::named_records::NamedRecord;
@@ -400,24 +400,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(|(first, second)| [first, second]))
     }
 
-    pub(super) fn angle(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<ParameterId>, CodecError> {
-        self.parameter(record, name, ScalarKind::Angle, |_| true)
-    }
-
-    fn tension(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<ParameterId>, CodecError> {
-        self.parameter(record, name, ScalarKind::Real, |stored| {
-            PositiveReal::new(stored).is_some()
-        })
-    }
-
     pub(super) fn heading(
         &self,
         record: &NamedRecord<'a>,
@@ -503,7 +485,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             }));
         }
         Ok(self
-            .length(record, length)?
+            .parameter(record, length, Domain::Length)?
             .map(|length| End::Limit(Limit::Amount(Dimension::Parameter(length)))))
     }
 
@@ -604,7 +586,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 Some(surface) => Some(SweptLine::Surface {
                     guide,
                     surface,
-                    angle: self.angle(variant, "Angle")?,
+                    angle: self.parameter(variant, "Angle", Domain::Angle)?,
                 }),
                 None => None,
             },
@@ -613,7 +595,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 Some(direction) => Some(SweptLine::Direction {
                     guide,
                     direction,
-                    angle: self.angle(variant, "Angle")?,
+                    angle: self.parameter(variant, "Angle", Domain::Angle)?,
                 }),
             },
             _ => None,
@@ -634,7 +616,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         if variant.properties().integer("Mode") != Some(6) {
             return Ok(None);
         }
-        let radius = self.positive(variant, "Radius")?;
+        let radius = self.parameter(variant, "Radius", Domain::PositiveLength)?;
         Ok(self
             .only(variant, "Guide")?
             .map(|center| SweptSection::Circle { center, radius }))
@@ -739,7 +721,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Some(Supported {
             support,
             contact: contact(boundary.properties().integer(continuity)).unwrap_or(Contact::Point),
-            tension: self.tension(boundary, tension)?,
+            tension: self.parameter(boundary, tension, Domain::PositiveReal)?,
         }))
     }
 
@@ -788,7 +770,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(0) => match self.heading(record, "Direction")? {
                 None | Some(Heading::Profile) => None,
                 Some(direction) => {
-                    self.length(record, "Distance")?
+                    self.parameter(record, "Distance", Domain::Length)?
                         .map(|distance| Motion::Translate {
                             direction,
                             distance,
@@ -808,7 +790,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         Ok(self
             .only(record, "Axis")?
-            .zip(self.angle(record, "Angle")?)
+            .zip(self.parameter(record, "Angle", Domain::Angle)?)
             .map(|(axis, angle)| Motion::Rotate { axis, angle }))
     }
 
@@ -909,12 +891,12 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(elements) = at_least(1, self.targets(record, elements)?) else {
             return Ok(None);
         };
-        let tolerance = self.unsigned(record, tolerance, ScalarKind::Length)?;
+        let tolerance = self.parameter(record, tolerance, Domain::UnsignedLength)?;
         let healed = if record.class() == "GSMHealing" && tolerance.is_some() {
             Some(Healed {
-                objective: self.unsigned(record, "DevUserG0", ScalarKind::Length)?,
-                tangency: self.angle(record, "TangencyAngle")?,
-                tangency_objective: self.angle(record, "DevUserG1")?,
+                objective: self.parameter(record, "DevUserG0", Domain::UnsignedLength)?,
+                tangency: self.parameter(record, "TangencyAngle", Domain::Angle)?,
+                tangency_objective: self.parameter(record, "DevUserG1", Domain::Angle)?,
             })
         } else {
             None
@@ -1157,7 +1139,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Read::new(
             Some(Shape::Extrapolate {
                 edges,
-                length: self.positive(record, "Length")?,
+                length: self.parameter(record, "Length", Domain::PositiveLength)?,
                 contact,
             }),
             OPEN,
@@ -1174,7 +1156,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     fn sheet_offset(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         let distance = self
-            .length(record, "Length")?
+            .parameter(record, "Length", Domain::Length)?
             .zip(switch(record, "Orientation"))
             .map(|(length, along)| Self::signed(length, along));
         let shape = self
@@ -1274,7 +1256,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(match self.pair(record, names)? {
             Some(faces) => Some(Shape::Blend {
                 faces,
-                radius: self.positive(record, "Radius")?,
+                radius: self.parameter(record, "Radius", Domain::PositiveLength)?,
             }),
             None => None,
         })
@@ -1342,8 +1324,8 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some([axis, start]) => Some(Shape::Wire(Wire::Helix {
                 axis,
                 start,
-                pitch: self.positive(record, "Pitch")?,
-                height: self.positive(record, "Number")?,
+                pitch: self.parameter(record, "Pitch", Domain::PositiveLength)?,
+                height: self.parameter(record, "Number", Domain::PositiveLength)?,
             })),
             None => None,
         };
@@ -1413,7 +1395,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                         .filter(|heading| *heading != Heading::Profile),
                 };
                 if stated.tangent.is_some() {
-                    stated.tension = self.tension(element, "TgtNorme")?;
+                    stated.tension = self.parameter(element, "TgtNorme", Domain::PositiveReal)?;
                 }
             }
             points.push(stated);
@@ -1481,7 +1463,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             });
         }
         if sized {
-            inputs.extend(self.positive(variant, "Radius")?.map(CircleInput::Radius));
+            inputs.extend(
+                self.parameter(variant, "Radius", Domain::PositiveLength)?
+                    .map(CircleInput::Radius),
+            );
         }
         inputs.extend(self.circle_support(variant)?);
         Ok(Read::new(Some(Shape::Wire(Wire::Circle(inputs))), OPEN))
@@ -1517,7 +1502,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         if arc.is_empty() {
             return Ok(Read::new(None, OPEN));
         }
-        arc.extend(self.positive(record, "Radius")?.map(CircleInput::Radius));
+        arc.extend(
+            self.parameter(record, "Radius", Domain::PositiveLength)?
+                .map(CircleInput::Radius),
+        );
         arc.extend(self.circle_support(record)?);
         Ok(Read::new(
             Some(Shape::Wire(Wire::Corner {
@@ -1534,7 +1522,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             return Ok(Read::new(None, OPEN));
         };
         let offset = self
-            .length(record, "Length1")?
+            .parameter(record, "Length1", Domain::Length)?
             .zip(switch(record, "Orientation"))
             .map(|(length, against)| Self::signed(length, !against));
         if offset.is_some() {
@@ -1562,7 +1550,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 curve,
                 at: self.only(record, at)?,
                 contact: contact(properties.integer(continuity)),
-                tension: self.tension(record, tension)?,
+                tension: self.parameter(record, tension, Domain::PositiveReal)?,
             }))
         };
         let first = end("Curve1", "Point1", "Continuity1", "Tension1")?;
@@ -1580,8 +1568,8 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         Ok(Some(Shape::Wire(Wire::Smoothed {
             curve,
-            deviation: self.unsigned(record, "MaximumDeviation", ScalarKind::Length)?,
-            tangency: self.angle(record, "TangencyThreshold")?,
+            deviation: self.parameter(record, "MaximumDeviation", Domain::UnsignedLength)?,
+            tangency: self.parameter(record, "TangencyThreshold", Domain::Angle)?,
         })))
     }
 }

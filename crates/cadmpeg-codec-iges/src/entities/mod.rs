@@ -9,7 +9,7 @@ use std::fmt;
 use cadmpeg_ir::ids::{Identity, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::unknown::part::{
     dropped_with, gives_up, needs, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
@@ -834,8 +834,8 @@ fn vertical_text_flag_valid(value: i64) -> bool {
 }
 
 pub(crate) fn affine_parameter_map(source: [f64; 2], target: [f64; 2]) -> Option<(f64, f64)> {
-    let source = cadmpeg_ir::topology::IncreasingParameterInterval::new(source)?;
-    let target = cadmpeg_ir::topology::IncreasingParameterInterval::new(target)?;
+    let source = cadmpeg_ir::scalar::IncreasingParameterInterval::new(source)?;
+    let target = cadmpeg_ir::scalar::IncreasingParameterInterval::new(target)?;
     let (scale, offset) = source.affine_coefficients_to(target)?;
     Some((scale.get(), offset.get()))
 }

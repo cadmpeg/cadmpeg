@@ -7,10 +7,10 @@ use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
 use crate::stored::{self, NATIVE_TO_IR};
 use cadmpeg_ir::design::regions::chains::{bounds_area, path};
-use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
-use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-6;
@@ -286,8 +286,8 @@ pub(super) fn spatial(
         let start = coordinate(start)?;
         let end = coordinate(end)?;
         let geometry = SpatialSketchGeometry::try_line_from_parts(
-            cadmpeg_ir::units::FinitePoint3::new(start)?,
-            cadmpeg_ir::units::FinitePoint3::new(end)?,
+            cadmpeg_ir::scalar::FinitePoint3::new(start)?,
+            cadmpeg_ir::scalar::FinitePoint3::new(end)?,
         )
         .ok()?;
         if curves.len() == MAX_SWEEP_PATH_CURVES {

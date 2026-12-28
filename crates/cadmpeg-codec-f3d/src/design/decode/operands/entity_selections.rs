@@ -39,7 +39,7 @@ use cadmpeg_f3d_native::records::topology::entity_selection::{
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 pub(crate) fn tracking_path_record_indices(
     identities: &[DesignConstructionOperandIdentity],

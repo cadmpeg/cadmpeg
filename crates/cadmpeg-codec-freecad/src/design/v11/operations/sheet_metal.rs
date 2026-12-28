@@ -21,8 +21,8 @@ use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::sheet_metal::{ReadBaseWall, ReadFold, NEUTRAL_FACTOR};
 use crate::design::sketch_curve::ReadEntity;

@@ -10,6 +10,7 @@ use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, SplineLayout, TrailingPointers};
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve},
@@ -17,16 +18,16 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Point, Vertex};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 use std::cell::LazyCell;
@@ -354,13 +355,13 @@ fn planar_point_on_segment(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> b
         .fold(0.0_f64, f64::max);
     let tolerance = 16.0 * f64::EPSILON * scale;
     let (Some(point), Some(start), Some(end)) = (
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1])),
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1])),
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(end[0], end[1])),
+        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1])),
+        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1])),
+        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(end[0], end[1])),
     ) else {
         return false;
     };
-    cadmpeg_ir::math::planar::point_segment_distance(point, start, end) <= tolerance
+    cadmpeg_ir::numeric::planar::point_segment_distance(point, start, end) <= tolerance
 }
 
 fn planar_segments_intersect_beyond_endpoint(
@@ -1592,8 +1593,8 @@ fn point_on_plane(point: Point3, plane: (Point3, Vector3), resolution: f64) -> b
 
 fn normal_matches_plane(normal: Vector3, plane_normal: Vector3) -> bool {
     let unit = |vector| {
-        cadmpeg_ir::units::FiniteVector3::new(vector)
-            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
+        cadmpeg_ir::scalar::FiniteVector3::new(vector)
+            .and_then(cadmpeg_ir::scalar::FiniteVector3::unit_nonzero)
     };
     let (Some(normal), Some(plane_normal)) = (unit(normal), unit(plane_normal)) else {
         return false;
@@ -1711,7 +1712,7 @@ impl CoplanarCheck<'_, '_, '_> {
             }),
             SolvedCurveGeometry::Polyline(polyline) => polyline
                 .points()
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 .all(point_valid),
             SolvedCurveGeometry::Composite { segments, .. } => {
                 let mut valid = true;
@@ -2543,7 +2544,7 @@ pub(crate) fn project_geometry(
         };
         let Some(basis_x) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
-            .map(cadmpeg_ir::units::FiniteVector3::get)
+            .map(cadmpeg_ir::scalar::FiniteVector3::get)
         else {
             super::push_geometry_loss(
                 &mut losses,
@@ -2555,7 +2556,7 @@ pub(crate) fn project_geometry(
         };
         let Some(basis_y) = transform
             .apply_vector(Vector3::new(0.0, 1.0, 0.0))
-            .map(cadmpeg_ir::units::FiniteVector3::get)
+            .map(cadmpeg_ir::scalar::FiniteVector3::get)
         else {
             super::push_geometry_loss(
                 &mut losses,

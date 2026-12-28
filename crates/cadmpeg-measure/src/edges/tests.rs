@@ -179,7 +179,7 @@ fn an_edge_with_no_vertex_on_a_circle_admits_its_stated_range_only_where_it_clos
         );
         let mut ir = without_vertices(builder.finish(BodyKind::Wire));
         ir.geometry.curves[0].parameter_range =
-            range.and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new);
+            range.and_then(cadmpeg_ir::scalar::IncreasingParameterInterval::new);
         let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
         if closed {
             assert_eq!(interval.unwrap(), [0.0, 2.0 * PI]);

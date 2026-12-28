@@ -82,14 +82,14 @@ pub(super) fn plane_turns(
 ) -> bool {
     let normal = |topology: &AsmHistoricalTopology| match draft_surface_geometry(topology, face) {
         Some(DraftSurfaceGeometry::Plane { normal, .. }) => {
-            cadmpeg_ir::units::UnitVector3::normalized(normal)
+            cadmpeg_ir::scalar::UnitVector3::normalized(normal)
         }
         _ => None,
     };
     normal(preceding)
         .zip(normal(result))
         .is_some_and(|(before, after)| {
-            cadmpeg_ir::geometry::parallel::directions(
+            cadmpeg_ir::topology::parallel::directions(
                 before,
                 after,
                 super::EPS_HISTORY_PARALLEL_DIRECTIONS_E7,

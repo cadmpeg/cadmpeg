@@ -70,7 +70,7 @@ impl CodecBackend for SatCodec {
                 &cadmpeg_ir::identity_namespace!("sat", "model", "product-definition"),
                 cadmpeg_ir::identity_key!("root"),
             ),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }
