@@ -155,7 +155,7 @@ pub(crate) fn flags_extension(
     }
 }
 
-/// One entry of a counted PmDc list: its JSON field, the cursor label, and the
+/// One entry of a counted `PmDc` list: its JSON field, the cursor label, and the
 /// text used when the metadata does not match the entries.
 pub(crate) trait PmDcListItem: Sized {
     const FIELD: &'static str;
@@ -232,6 +232,7 @@ impl PmDcTypedList<PmDcReference> {
         self.stored()
     }
 
+    #[cfg(test)]
     pub(crate) fn into_parts(self) -> (u16, Option<PmDcListMetadata>, Vec<PmDcReference>) {
         match self.items {
             None => (self.marker, None, Vec::new()),
