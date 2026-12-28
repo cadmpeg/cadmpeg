@@ -1415,13 +1415,17 @@ The complete row reader supplies each cone apex, signed axis, reference
 direction, and half angle, and each torus or sphere centre, frame, and radii.
 One scalar lane reads the envelope, frame, and suffix. The same reader owns
 bounded inline cones and named first instances. A complete named local-system
-close preserves subsequent positional rows in a counted surface array.
+close preserves subsequent positional rows in a counted surface array. The
+envelope of a named first instance ends by its slot count at the prototype
+header of its own family; a partial scalar lane does not search for that header.
 Complete type-26 rows supply their own carriers in round features; other
 round-family admission rules remain in force.
 
 Synthetic bytes cover all three kinds, negative cone angles and axial limits,
-scalar replacements, bounded repeats, complete named frames, and the next
-counted row. Refusal cases cover missing fields and closes, malformed
+scalar replacements, bounded repeats, complete named frames, the next
+counted row, and a named envelope whose last scalar the partial lane misreads.
+Refusal cases cover missing fields and closes, a prototype of another family,
+a named outline that the frame does not reproduce, malformed
 references, invalid frames, domains, radii and angles, nonfinite values, and
 inconsistent extents. Exact extents incur no assumption note. An admitted
 shortened extent charges `geometry.revolved-row-extent-assumed`; GS-4066 tracks
