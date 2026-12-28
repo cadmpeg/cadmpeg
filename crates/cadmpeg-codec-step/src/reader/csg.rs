@@ -476,7 +476,14 @@ fn plant_orientations(
             [] => continue,
             [only] => match geometry.placements.get(only) {
                 Some(&placement) => Frame::from_placement(placement),
-                None => continue,
+                None => {
+                    losses.push(StepLossCode::CsgPlantOrientationUnresolved.note(format!(
+                        "PLANT_CSG_SHAPE_REPRESENTATION #{representation} names \
+                         '{PLANT_ITEM_ORIENTATION}' #{only} that did not resolve; \
+                         its items keep their own placements"
+                    )));
+                    continue;
+                }
             },
             _ => {
                 losses.push(StepLossCode::CsgPlantOrientationAmbiguous.note(format!(

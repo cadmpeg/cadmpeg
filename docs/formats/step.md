@@ -2210,7 +2210,9 @@ derived body lies in model coordinates. A primitive feature's frame is the
 composed placement. A swept-area feature keeps its profile, direction, and
 axis as stated, and its `Feature.placement` is the orientation frame. A
 representation that lists two or more such placements composes no frame, and
-the decode reports `csg.plant-orientation-ambiguous`.
+the decode reports `csg.plant-orientation-ambiguous`. A placement named
+`plant item orientation` that does not resolve composes no frame either, and
+the decode reports `csg.plant-orientation-unresolved`.
 
 CADIR decision: every CSG primitive, swept-area solid, and Boolean result is
 one design feature (CADIR v11 §6.3 and §6.5). The features of a product
