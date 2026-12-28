@@ -1051,14 +1051,9 @@ fn scan_with_record_limit<'a>(
                         "document table record budget of {record_limit} exceeded"
                     ))
                 })?;
-            table_record_count = table_record_count
-                .checked_add(1)
-                .filter(|count| *count <= record_limit)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "document table record budget of {record_limit} exceeded"
-                    ))
-                })?;
+            // This table's count is at most `record_count`, so the check above
+            // already refused an oversized table. The value is the stored count.
+            table_record_count += 1;
             let record = Record::from_chunk(&child);
             let opaque = table_base(chunk.typecode) == TCODE_USER
                 || !record_is_allowed(chunk.typecode, record.typecode, record.is_short());
