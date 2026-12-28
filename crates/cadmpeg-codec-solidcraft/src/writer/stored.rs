@@ -39,7 +39,6 @@ pub(super) struct StoredRequest<'a> {
     pub bodies: &'a [BodyId],
     pub tessellations: &'a [cadmpeg_ir::tessellation::TessellationId],
     pub native_options: &'a cadmpeg_ir::design::options::NativeOptions,
-    pub has_later_features: bool,
     pub body_counter: &'a crate::body_counter::BodyCounter<FeatureId>,
     pub encoding: Encoding,
     pub step_exporter: Option<crate::StepExporter>,
@@ -73,7 +72,6 @@ pub(super) fn import(
         request.configuration,
         request.feature_id,
         request.bodies,
-        request.has_later_features,
     )?;
     let subset = selected_bodies(ctx, &topology, request.bodies)?;
     let names = request
@@ -105,7 +103,6 @@ fn source_topology(
     configuration: Option<&ConfigurationId>,
     feature_id: &FeatureId,
     bodies: &[BodyId],
-    has_later_features: bool,
 ) -> Result<Topology, CodecError> {
     let position = Position::After(Member::Feature(feature_id.clone()));
     if let Some((_, state)) = ir
@@ -137,11 +134,7 @@ fn source_topology(
             if matches_current {
                 return Ok(ir.geometry.clone());
             }
-            return Err(refuse("stored feature has no pre-modification body state"));
         }
-    }
-    if !has_later_features {
-        return Ok(ir.geometry.clone());
     }
     Err(refuse("stored feature has no pre-modification body state"))
 }

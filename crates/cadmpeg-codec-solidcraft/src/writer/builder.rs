@@ -25,7 +25,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::design::construction::{ConstructionInput, ScalarDimension};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, TimelineMarker};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -37,6 +37,7 @@ use cadmpeg_ir::design::ops::swept::PrimitiveShape;
 use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
@@ -874,7 +875,6 @@ fn serialize_features(
         .map(|id| (id.as_str(), id))
         .collect();
     let sketches = super::sketch::SketchSource::new(ir);
-    let total_features = lowered.features.len();
     let mut blobs = Vec::new();
     let mut stored_imports = 0usize;
     let mut sources = Vec::new();
@@ -1055,7 +1055,6 @@ fn serialize_features(
                     bodies,
                     tessellations,
                     native_options,
-                    has_later_features: index + 1 < total_features,
                     body_counter: &lowered.lineage.body_counter,
                     encoding: write.encoding,
                     step_exporter: write.exporter,
@@ -1590,6 +1589,16 @@ fn component_imports(
         let counter = crate::body_counter::BodyCounter::from_count(
             cadmpeg_core::decode::u64_from_index(imports.bodies.len()),
         );
+        let mut stated = DesignScope::new(product.id.clone());
+        stated.current.push(CurrentState {
+            bodies: product.bodies.clone(),
+            ..CurrentState::new(
+                Position::After(Member::Feature(import_id.clone())),
+                EvaluationStatus::Current,
+            )
+        });
+        final_state.design.scopes.clear();
+        final_state.design.scopes.push(stated);
         let mut import = super::stored::import(
             write.ctx,
             &super::stored::StoredRequest {
@@ -1603,7 +1612,6 @@ fn component_imports(
                 bodies: &product.bodies,
                 tessellations: &[],
                 native_options: &BTreeMap::new(),
-                has_later_features: false,
                 body_counter: &counter,
                 encoding: write.encoding,
                 step_exporter: write.exporter,
