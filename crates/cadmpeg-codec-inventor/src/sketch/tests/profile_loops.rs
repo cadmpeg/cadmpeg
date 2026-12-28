@@ -308,3 +308,30 @@ fn placement_axes_rejects_scaled_transform() {
     directions.insert(("segment", 1), Some(&direction));
     assert!(placement_axes(&sketch, &transforms, &directions).is_none());
 }
+
+#[test]
+fn build_profiles_joins_host_and_placed_block_curves_by_coordinates() {
+    let mut arc = test_entity(
+        0,
+        PlanarCurve::Circle {
+            center: finite_point(5.0, 0.0),
+            radius: PositiveLength::new(5.0).expect("radius"),
+            range: Some([
+                Angle::new(0.0).expect("start"),
+                Angle::new(std::f64::consts::PI).expect("end"),
+            ]),
+        },
+    );
+    arc.endpoint_refs = vec!["block:0".to_owned(), "block:1".to_owned()];
+    let mut line = test_entity(
+        1,
+        PlanarCurve::Line {
+            start: finite_point(0.0, 0.0),
+            end: finite_point(10.0, 0.0),
+        },
+    );
+    line.endpoint_refs = vec!["host:0".to_owned(), "host:1".to_owned()];
+    let profiles = build_profiles(&[&arc, &line]);
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].len(), 2);
+}
