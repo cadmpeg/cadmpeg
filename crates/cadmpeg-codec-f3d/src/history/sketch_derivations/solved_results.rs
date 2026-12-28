@@ -295,12 +295,13 @@ impl SolvedResults {
             return Ok(Fit::Unsettled);
         };
         let mut matched = FastSet::default();
-        let mut unread = false;
+        // Each of these edges can give one more result at most.
+        let mut unread = 0;
         let mut settled = true;
         for edge in edges {
             spend(budget)?;
             let Some(edge) = self.project(traces, *edge) else {
-                unread = true;
+                unread += 1;
                 continue;
             };
             let [start, end] = edge.ends;
@@ -309,7 +310,9 @@ impl SolvedResults {
                 .filter(|(middle, _)| near(start, *middle) && near(*middle, end))
             {
                 // An edge that turns back in the plane of view can give a line.
-                unread |= tangent.is_none_or(|tangent| length(tangent) > EPS_RESULT_DIRECTION);
+                unread += usize::from(
+                    tangent.is_none_or(|tangent| length(tangent) > EPS_RESULT_DIRECTION),
+                );
                 continue;
             }
             let fits = self.fits(&edge, budget)?;
@@ -318,24 +321,22 @@ impl SolvedResults {
                     return Ok(Fit::No);
                 }
                 settled = false;
-                unread |= self.can_give_a_line(&edge);
             }
+            unread += usize::from(self.can_give_a_line(&edge));
             settled &= fits.iter().all(|(_, fit)| *fit == Fit::Yes);
             matched.extend(fits.into_iter().map(|(index, _)| index));
         }
-        Ok(if unread {
-            Fit::Unsettled
-        } else if matched.len() != self.curves.len() {
+        Ok(if matched.len() + unread < self.curves.len() {
             Fit::No
-        } else if settled {
+        } else if unread == 0 && settled {
             Fit::Yes
         } else {
             Fit::Unsettled
         })
     }
 
-    /// Whether `edge`, whose ends fit no result, can still project to a line of
-    /// the results.
+    /// Whether `edge` can project to a line of the results that its ends do not
+    /// show.
     fn can_give_a_line(&self, edge: &Projected) -> bool {
         let [start, end] = edge.ends;
         self.has_line && edge.middle.is_none() && near(start, end)
@@ -884,7 +885,7 @@ mod tests {
             .collect::<Vec<_>>()
             .into();
         let named = [vec![BOTTOM, FRONT, RIGHT]];
-        // The unread edges of the upright faces give one result at most.
+        // Each upright face has too few edges to give the four results.
         assert_eq!(face_of(&topology, &square(), &named), One(BOTTOM));
         topology.edge_vertices = topology
             .edge_vertices
@@ -909,6 +910,24 @@ mod tests {
     }
 
     #[test]
+    fn a_face_with_too_few_unread_edges_for_the_results_is_ruled_out() {
+        let without_ends = |edge: i64| {
+            let mut topology = prism();
+            topology.edge_vertices = topology
+                .edge_vertices
+                .iter()
+                .filter(|row| row.edge != edge)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            topology
+        };
+        let named = [vec![BOTTOM, FRONT]];
+        assert_eq!(face_of(&without_ends(108), &square(), &named), One(BOTTOM));
+        assert_eq!(face_of(&without_ends(101), &square(), &named), Open);
+    }
+
+    #[test]
     fn an_unread_closed_edge_can_be_a_circle_or_a_point() {
         let closed = one_edge(
             [[5.0, 0.0, 0.0], [-5.0, 0.0, 0.0], [5.0, 0.0, 0.0]],
@@ -929,6 +948,14 @@ mod tests {
         assert!(fit(&[circle(5.0)]) == Fit::Unsettled);
         assert!(fit(&[circle(6.0)]) == Fit::No);
         assert!(fit(&[circle(5.0), circle(6.0)]) == Fit::No);
+
+        let twice = boundaries_with([(BOTTOM, vec![100, 100])]);
+        let results = [circle(5.0), line([5.0, 0.0], [-5.0, 0.0])];
+        let both = SolvedResults::new(&ground(), &results)
+            .unwrap()
+            .bounds(BOTTOM, &twice, &traces, &budget())
+            .unwrap();
+        assert!(both == Fit::Unsettled);
 
         let mut topology = prism();
         topology.edges.push(120);
