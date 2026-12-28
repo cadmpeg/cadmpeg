@@ -483,7 +483,7 @@ pub(super) fn bspline_basis_scaled_derivatives(
 /// Replace the basis one degree below `DEGREE` with the derivative
 /// basis over the sliced knot window `[span - DEGREE ..= span + DEGREE + 1]`.
 /// `level` holds `DEGREE` values on entry and `DEGREE + 1` on return. `None`
-/// when a knot difference is not finite, with `level` partly replaced.
+/// when a knot difference is not finite, and `level` is left unchanged.
 ///
 /// # Panics
 ///
@@ -510,12 +510,14 @@ pub(super) fn differentiate_window(degree: usize, window: &[f64], level: &mut [f
     {
         return None;
     }
+    for local in 0..degree {
+        if !(window[degree + 1 + local] - window[local + 1]).is_finite() {
+            return None;
+        }
+    }
     let mut left = 0.0;
     for local in 0..degree {
         let denominator = window[degree + 1 + local] - window[local + 1];
-        if !denominator.is_finite() {
-            return None;
-        }
         let right = if denominator == 0.0 {
             0.0
         } else {

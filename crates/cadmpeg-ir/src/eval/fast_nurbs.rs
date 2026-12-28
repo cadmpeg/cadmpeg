@@ -28,7 +28,7 @@
 //! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
 //! reports no terms.
 
-use super::basis::{bspline_span_search, differentiate_window};
+use super::basis::{bspline_span_search, differentiate_window, differentiate_window_const};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::math::sum::two_sum;
@@ -204,19 +204,16 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
         levels: [[0.0; N]; LEVELS],
     };
 
-    /// Fast basis evaluation using closed-form Bernstein polynomials on Bézier
-    /// spans and parallel-reciprocal Cox-de Boor on general degree 2/3 spans.
-    /// Falls back to [`Self::fill`] on degenerate or extreme-range spans.
+    /// Span search and the knot window of `2 * degree + 2` knots.
     #[inline]
-    fn fill_fast<const ORDER: usize, const SAVE_LOWER: bool>(
-        &mut self,
-        knots: &[f64],
+    fn span_window<'a>(
+        knots: &'a [f64],
         degree: usize,
         count: usize,
         t: f64,
         span_hint: Option<usize>,
         charged: bool,
-    ) -> Option<()> {
+    ) -> Option<(&'a [f64], usize, usize)> {
         if degree >= N {
             return None;
         }
@@ -230,6 +227,23 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
             charged.then_some(&mut steps),
         )?;
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
+        Some((window, span, steps))
+    }
+
+    /// Fast basis evaluation using closed-form Bernstein polynomials on Bézier
+    /// spans and Cox-de Boor on general degree 2/3 spans.
+    /// Falls back to [`Self::fill`] on degenerate or extreme-range spans.
+    #[inline]
+    fn fill_fast<const ORDER: usize, const SAVE_LOWER: bool>(
+        &mut self,
+        knots: &[f64],
+        degree: usize,
+        count: usize,
+        t: f64,
+        span_hint: Option<usize>,
+        charged: bool,
+    ) -> Option<()> {
+        let (window, span, steps) = Self::span_window(knots, degree, count, t, span_hint, charged)?;
         if (degree == 2 || degree == 3)
             && self.try_fill_bezier::<ORDER, SAVE_LOWER>(window, span, degree, t, steps)
         {
@@ -399,19 +413,7 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
         span_hint: Option<usize>,
         charged: bool,
     ) -> Option<()> {
-        if degree >= N {
-            return None;
-        }
-        let mut steps = 0;
-        let span = bspline_span_search(
-            knots,
-            degree,
-            count,
-            t,
-            span_hint,
-            charged.then_some(&mut steps),
-        )?;
-        let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
+        let (window, span, steps) = Self::span_window(knots, degree, count, t, span_hint, charged)?;
         self.fill_from_window::<ORDER, true>(window, span, degree, t, steps)
     }
 
@@ -424,9 +426,9 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
         t: f64,
         steps: usize,
     ) -> Option<()> {
-        let (values, rest) = self.levels.split_first_mut()?;
         match degree {
             0 => {
+                let (values, rest) = self.levels.split_first_mut()?;
                 values[0] = 1.0;
                 if ORDER >= 1 && LEVELS >= 2 {
                     rest[0][0] = 0.0;
@@ -439,189 +441,13 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
                 self.steps = steps;
                 return Some(());
             }
-            1 => {
-                let w: &[f64; 4] = window.try_into().ok()?;
-                let right0 = w[2] - t;
-                let left0 = t - w[1];
-                let denom = right0 + left0;
-                if !right0.is_finite() || !left0.is_finite() || !denom.is_finite() {
-                    return None;
-                }
-                if (ORDER >= 1 || (SAVE_LOWER && N == CUBIC_SUPPORT)) && LEVELS >= 2 {
-                    rest[0][0] = 1.0;
-                }
-                if ORDER >= 2 && LEVELS >= 3 {
-                    rest[1][0] = 0.0;
-                    rest[1][1] = 0.0;
-                }
-                let [right_term, left_term] = if denom == 0.0 {
-                    [0.0; 2]
-                } else {
-                    let ratio = 1.0 / denom;
-                    if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
-                        return None;
-                    }
-                    [
-                        normal_product(ratio, right0)?,
-                        normal_product(ratio, left0)?,
-                    ]
-                };
-                values[0] = right_term;
-                values[1] = left_term;
-                if ORDER >= 1 && LEVELS >= 2 {
-                    differentiate_window_parallel::<1>(w, &mut rest[0])?;
-                }
-                if !levels_in_range::<ORDER, 2, N, LEVELS>(&self.levels) {
-                    return None;
-                }
-            }
-            2 => {
-                let w: &[f64; 6] = window.try_into().ok()?;
-                let right_d = [w[3] - t, w[4] - t];
-                let left_d = [t - w[2], t - w[1]];
-                if !right_d[0].is_finite()
-                    || !right_d[1].is_finite()
-                    || !left_d[0].is_finite()
-                    || !left_d[1].is_finite()
-                {
-                    return None;
-                }
-                values[0] = 1.0;
-                if ORDER >= 2 && LEVELS >= 3 {
-                    rest[1][0] = 1.0;
-                }
-                cox_de_boor_step_const::<1, N, 2>(values, &right_d, &left_d)?;
-                if (ORDER >= 1 || (SAVE_LOWER && N == CUBIC_SUPPORT)) && LEVELS >= 2 {
-                    rest[0][0] = values[0];
-                    rest[0][1] = values[1];
-                }
-                cox_de_boor_step_const::<2, N, 2>(values, &right_d, &left_d)?;
-                if ORDER >= 1 && LEVELS >= 2 {
-                    differentiate_window_parallel::<2>(w, &mut rest[0])?;
-                }
-                if ORDER >= 2 && LEVELS >= 3 {
-                    differentiate_window_parallel::<1>(&w[1..], &mut rest[1])?;
-                    differentiate_window_parallel::<2>(w, &mut rest[1])?;
-                }
-                if !levels_in_range::<ORDER, 3, N, LEVELS>(&self.levels) {
-                    return None;
-                }
-            }
-            3 => {
-                let w: &[f64; 8] = window.try_into().ok()?;
-                let right_d = [w[4] - t, w[5] - t, w[6] - t];
-                let left_d = [t - w[3], t - w[2], t - w[1]];
-                if !right_d[0].is_finite()
-                    || !right_d[1].is_finite()
-                    || !right_d[2].is_finite()
-                    || !left_d[0].is_finite()
-                    || !left_d[1].is_finite()
-                    || !left_d[2].is_finite()
-                {
-                    return None;
-                }
-                values[0] = 1.0;
-                cox_de_boor_step_const::<1, N, 3>(values, &right_d, &left_d)?;
-                if ORDER >= 2 && LEVELS >= 3 {
-                    rest[1][0] = values[0];
-                    rest[1][1] = values[1];
-                }
-                cox_de_boor_step_const::<2, N, 3>(values, &right_d, &left_d)?;
-                if (ORDER >= 1 || (SAVE_LOWER && N == CUBIC_SUPPORT)) && LEVELS >= 2 {
-                    rest[0][0] = values[0];
-                    rest[0][1] = values[1];
-                    rest[0][2] = values[2];
-                }
-                cox_de_boor_step_const::<3, N, 3>(values, &right_d, &left_d)?;
-                if ORDER >= 1 && LEVELS >= 2 {
-                    differentiate_window_parallel::<3>(w, &mut rest[0])?;
-                }
-                if ORDER >= 2 && LEVELS >= 3 {
-                    differentiate_window_parallel::<2>(&w[1..], &mut rest[1])?;
-                    differentiate_window_parallel::<3>(w, &mut rest[1])?;
-                }
-                if !levels_in_range::<ORDER, 4, N, LEVELS>(&self.levels) {
-                    return None;
-                }
-            }
-            4 if N > 4 => {
-                let w: &[f64; 10] = window.try_into().ok()?;
-                let right_d = [w[5] - t, w[6] - t, w[7] - t, w[8] - t];
-                let left_d = [t - w[4], t - w[3], t - w[2], t - w[1]];
-                if !right_d[0].is_finite()
-                    || !right_d[1].is_finite()
-                    || !right_d[2].is_finite()
-                    || !right_d[3].is_finite()
-                    || !left_d[0].is_finite()
-                    || !left_d[1].is_finite()
-                    || !left_d[2].is_finite()
-                    || !left_d[3].is_finite()
-                {
-                    return None;
-                }
-                values[0] = 1.0;
-                cox_de_boor_step_const::<1, N, 4>(values, &right_d, &left_d)?;
-                cox_de_boor_step_const::<2, N, 4>(values, &right_d, &left_d)?;
-                if ORDER >= 2 && LEVELS >= 3 {
-                    rest[1][..3].copy_from_slice(&values[..3]);
-                }
-                cox_de_boor_step_const::<3, N, 4>(values, &right_d, &left_d)?;
-                if ORDER >= 1 && LEVELS >= 2 {
-                    rest[0][..4].copy_from_slice(&values[..4]);
-                }
-                cox_de_boor_step_const::<4, N, 4>(values, &right_d, &left_d)?;
-                if ORDER >= 1 && LEVELS >= 2 {
-                    differentiate_window_parallel::<4>(w, &mut rest[0])?;
-                }
-                if ORDER >= 2 && LEVELS >= 3 {
-                    differentiate_window_parallel::<3>(&w[1..], &mut rest[1])?;
-                    differentiate_window_parallel::<4>(w, &mut rest[1])?;
-                }
-                if !levels_in_range::<ORDER, 5, N, LEVELS>(&self.levels) {
-                    return None;
-                }
-            }
-            5 if N > 5 => {
-                let w: &[f64; 12] = window.try_into().ok()?;
-                let right_d = [w[6] - t, w[7] - t, w[8] - t, w[9] - t, w[10] - t];
-                let left_d = [t - w[5], t - w[4], t - w[3], t - w[2], t - w[1]];
-                if !right_d[0].is_finite()
-                    || !right_d[1].is_finite()
-                    || !right_d[2].is_finite()
-                    || !right_d[3].is_finite()
-                    || !right_d[4].is_finite()
-                    || !left_d[0].is_finite()
-                    || !left_d[1].is_finite()
-                    || !left_d[2].is_finite()
-                    || !left_d[3].is_finite()
-                    || !left_d[4].is_finite()
-                {
-                    return None;
-                }
-                values[0] = 1.0;
-                cox_de_boor_step_const::<1, N, 5>(values, &right_d, &left_d)?;
-                cox_de_boor_step_const::<2, N, 5>(values, &right_d, &left_d)?;
-                cox_de_boor_step_const::<3, N, 5>(values, &right_d, &left_d)?;
-                if ORDER >= 2 && LEVELS >= 3 {
-                    rest[1][..4].copy_from_slice(&values[..4]);
-                }
-                cox_de_boor_step_const::<4, N, 5>(values, &right_d, &left_d)?;
-                if ORDER >= 1 && LEVELS >= 2 {
-                    rest[0][..5].copy_from_slice(&values[..5]);
-                }
-                cox_de_boor_step_const::<5, N, 5>(values, &right_d, &left_d)?;
-                if ORDER >= 1 && LEVELS >= 2 {
-                    differentiate_window_parallel::<5>(w, &mut rest[0])?;
-                }
-                if ORDER >= 2 && LEVELS >= 3 {
-                    differentiate_window_parallel::<4>(&w[1..], &mut rest[1])?;
-                    differentiate_window_parallel::<5>(w, &mut rest[1])?;
-                }
-                if !levels_in_range::<ORDER, 6, N, LEVELS>(&self.levels) {
-                    return None;
-                }
-            }
+            1 => self.fill_recur::<ORDER, SAVE_LOWER, 1>(window, t)?,
+            2 => self.fill_recur::<ORDER, SAVE_LOWER, 2>(window, t)?,
+            3 => self.fill_recur::<ORDER, SAVE_LOWER, 3>(window, t)?,
+            4 if N > 4 => self.fill_recur::<ORDER, SAVE_LOWER, 4>(window, t)?,
+            5 if N > 5 => self.fill_recur::<ORDER, SAVE_LOWER, 5>(window, t)?,
             _ => {
+                let (values, rest) = self.levels.split_first_mut()?;
                 let mut right_d = [0.0; N];
                 let mut left_d = [0.0; N];
                 for r in 0..degree {
@@ -666,6 +492,73 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
         Some(())
     }
 
+    /// Cox-de Boor for one degree in `1..=5`, then the derivative home.
+    /// Degree 1 rejects a non-finite sum of the two sides and zeros both
+    /// curvature slots before it writes a basis value.
+    #[inline]
+    fn fill_recur<const ORDER: usize, const SAVE_LOWER: bool, const DEGREE: usize>(
+        &mut self,
+        window: &[f64],
+        t: f64,
+    ) -> Option<()> {
+        if window.len() != 2 * DEGREE + 2 || DEGREE == 0 || DEGREE >= N {
+            return None;
+        }
+        let mut right_d = [0.0; DEGREE];
+        let mut left_d = [0.0; DEGREE];
+        for r in 0..DEGREE {
+            let right = window[DEGREE + 1 + r] - t;
+            let left = t - window[DEGREE - r];
+            if !right.is_finite() || !left.is_finite() {
+                return None;
+            }
+            right_d[r] = right;
+            left_d[r] = left;
+        }
+        if DEGREE == 1 && !(right_d[0] + left_d[0]).is_finite() {
+            return None;
+        }
+        {
+            let (values, rest) = self.levels.split_first_mut()?;
+            if DEGREE == 1 && ORDER >= 2 && LEVELS >= 3 {
+                rest[1][0] = 0.0;
+                rest[1][1] = 0.0;
+            }
+            values[0] = 1.0;
+            let keep_lower = ORDER >= 1 || (SAVE_LOWER && N == CUBIC_SUPPORT && DEGREE <= 3);
+            for j in 1..=DEGREE {
+                if ORDER >= 2 && LEVELS >= 3 && j + 1 == DEGREE {
+                    rest[1][..j].copy_from_slice(&values[..j]);
+                }
+                if keep_lower && LEVELS >= 2 && j == DEGREE {
+                    rest[0][..j].copy_from_slice(&values[..j]);
+                }
+                cox_de_boor_step(values, &right_d, &left_d, j)?;
+            }
+            if ORDER >= 1 && LEVELS >= 2 {
+                differentiate_window_const::<DEGREE>(window, &mut rest[0])?;
+            }
+            if ORDER >= 2 && LEVELS >= 3 && DEGREE > 1 {
+                differentiate_window(DEGREE - 1, &window[1..], &mut rest[1])?;
+                differentiate_window_const::<DEGREE>(window, &mut rest[1])?;
+            }
+        }
+        let in_range = if DEGREE == 1 {
+            levels_in_range::<ORDER, 2, N, LEVELS>(&self.levels)
+        } else if DEGREE == 2 {
+            levels_in_range::<ORDER, 3, N, LEVELS>(&self.levels)
+        } else if DEGREE == 3 {
+            levels_in_range::<ORDER, 4, N, LEVELS>(&self.levels)
+        } else if DEGREE == 4 {
+            levels_in_range::<ORDER, 5, N, LEVELS>(&self.levels)
+        } else if DEGREE == 5 {
+            levels_in_range::<ORDER, 6, N, LEVELS>(&self.levels)
+        } else {
+            return None;
+        };
+        in_range.then_some(())
+    }
+
     fn values(&self) -> &[f64] {
         self.level(0)
     }
@@ -704,111 +597,6 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
             degree => slope_work(degree - 1) + degree + 1,
         }
     }
-}
-
-#[inline]
-fn differentiate_window_parallel<const DEGREE: usize>(
-    window: &[f64],
-    level: &mut [f64],
-) -> Option<()> {
-    const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
-    const INF_BITS: u64 = f64::INFINITY.to_bits();
-    let degree_real = if DEGREE < DEGREE_F64.len() {
-        DEGREE_F64[DEGREE]
-    } else {
-        f64_from_index(DEGREE)?
-    };
-    let w = &window[..2 * DEGREE + 2];
-    let lv = &mut level[..=DEGREE];
-    let mut ok = ((w[DEGREE] - w[0]).to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS
-        && ((w[2 * DEGREE + 1] - w[DEGREE + 1]).to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
-    let mut denoms = [0.0_f64; DEGREE];
-    for local in 0..DEGREE {
-        let d = w[DEGREE + 1 + local] - w[local + 1];
-        denoms[local] = d;
-        ok &= (d.to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
-    }
-    if !ok {
-        return None;
-    }
-    let mut rights = [0.0_f64; DEGREE];
-    for local in 0..DEGREE {
-        let d = denoms[local];
-        rights[local] = if d == 0.0 {
-            0.0
-        } else {
-            degree_real * lv[local] / d
-        };
-    }
-    let mut left = 0.0;
-    for local in 0..DEGREE {
-        let right = rights[local];
-        lv[local] = left - right;
-        left = right;
-    }
-    lv[DEGREE] = left;
-    Some(())
-}
-
-#[inline]
-fn cox_de_boor_step_const<const J: usize, const N: usize, const M: usize>(
-    values: &mut [f64; N],
-    right_d: &[f64; M],
-    left_d: &[f64; M],
-) -> Option<()> {
-    const MIN_POS_BITS: u64 = f64::MIN_POSITIVE.to_bits();
-    const INF_BITS: u64 = f64::INFINITY.to_bits();
-    if J >= N || J > M {
-        return None;
-    }
-    let mut denoms = [0.0_f64; J];
-    let mut ok = true;
-    for r in 0..J {
-        let d = right_d[r] + left_d[J - 1 - r];
-        denoms[r] = d;
-        ok &= (d.to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
-    }
-    if !ok {
-        return None;
-    }
-    let mut ratios = [0.0_f64; J];
-    for r in 0..J {
-        let value = values[r];
-        let d = denoms[r];
-        if value != 0.0 && d != 0.0 {
-            let ratio = value / d;
-            let rb = ratio.to_bits() & 0x7fff_ffff_ffff_ffff;
-            ok &= rb > MIN_POS_BITS && rb < INF_BITS;
-            ratios[r] = ratio;
-        }
-    }
-    if !ok {
-        return None;
-    }
-    let mut saved = 0.0;
-    for r in 0..J {
-        let ratio = ratios[r];
-        let right = right_d[r];
-        let left = left_d[J - 1 - r];
-        let right_prod = ratio * right;
-        let left_prod = ratio * left;
-        let nonzero = ratio != 0.0;
-        let right_zero = !nonzero || right == 0.0;
-        let left_zero = !nonzero || left == 0.0;
-        let rp_bits = right_prod.to_bits() & 0x7fff_ffff_ffff_ffff;
-        let lp_bits = left_prod.to_bits() & 0x7fff_ffff_ffff_ffff;
-        ok &= right_zero || (MIN_POS_BITS..INF_BITS).contains(&rp_bits);
-        ok &= left_zero || (MIN_POS_BITS..INF_BITS).contains(&lp_bits);
-        let right_term = if right_zero { 0.0 } else { right_prod };
-        let left_term = if left_zero { 0.0 } else { left_prod };
-        values[r] = saved + right_term;
-        saved = left_term;
-    }
-    if !ok {
-        return None;
-    }
-    values[J] = saved;
-    Some(())
 }
 
 #[inline]
@@ -2643,9 +2431,9 @@ fn differentiate_cached_axis(window: &[f64], degree: usize, level: &mut [f64]) -
         }
         _ => {
             return match degree {
-                1 => differentiate_window_parallel::<1>(window, level),
-                2 => differentiate_window_parallel::<2>(window, level),
-                3 => differentiate_window_parallel::<3>(window, level),
+                1 => differentiate_window_const::<1>(window, level),
+                2 => differentiate_window_const::<2>(window, level),
+                3 => differentiate_window_const::<3>(window, level),
                 _ => None,
             };
         }
@@ -2679,8 +2467,8 @@ fn differentiate_cached_axis(window: &[f64], degree: usize, level: &mut [f64]) -
         }
     }
     match degree {
-        2 => differentiate_window_parallel::<2>(window, level),
-        3 => differentiate_window_parallel::<3>(window, level),
+        2 => differentiate_window_const::<2>(window, level),
+        3 => differentiate_window_const::<3>(window, level),
         _ => None,
     }
 }
@@ -4391,7 +4179,6 @@ mod h15c_tests {
 
     #[test]
     fn axis_basis_fill_fast_and_parallel_diff_are_bit_exact_against_reference() {
-        use super::super::basis::differentiate_window_const;
         let knot_vectors: &[(&str, usize, &[f64], usize)] = &[
             ("deg1_nonuniform", 1, &[0.0, 0.0, 0.3, 0.9, 1.0, 1.0], 4),
             (
@@ -4464,127 +4251,6 @@ mod h15c_tests {
                             "{name} order=2 level={level} t={t}"
                         );
                     }
-                }
-            }
-        }
-
-        // Verify differentiate_window_parallel matches differentiate_window_const bit-for-bit,
-        // including zero denominators and non-finite knot differences.
-        let windows: &[&[f64]] = &[
-            &[0.0, 0.1, 0.3, 0.4, 0.9, 1.2, 1.7, 2.0],
-            &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            &[0.0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0],
-            &[-f64::MAX, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, f64::MAX],
-        ];
-        for window in windows {
-            let mut a = [0.25, 0.5, 0.25, 0.0];
-            let mut b = a;
-            let ra = differentiate_window_parallel::<3>(window, &mut a);
-            let rb = differentiate_window_const::<3>(window, &mut b);
-            assert_eq!(ra, rb);
-            if ra.is_some() {
-                assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits));
-            }
-        }
-    }
-
-    #[test]
-    fn derivative_step_and_cox_step_match_across_copies() {
-        let mut bits = 0x9e37_79b9_u64;
-        let mut sample = || {
-            bits = bits.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
-            let mixed = u32::try_from(bits >> 32).unwrap_or(0);
-            f64::from(mixed) / f64::from(u32::MAX) * 4.0 - 1.0
-        };
-        for degree in 1..=5 {
-            for _ in 0..24 {
-                let mut window = [0.0; 12];
-                let mut knot = 0.0;
-                for slot in &mut window[..2 * degree + 2] {
-                    knot += sample().abs();
-                    *slot = knot;
-                }
-                let mut level = [0.0; 8];
-                for slot in &mut level[..=degree] {
-                    *slot = sample();
-                }
-                let mut parallel = level;
-                let mut runtime = level;
-                let (fast, slow) = match degree {
-                    1 => (
-                        differentiate_window_parallel::<1>(&window, &mut parallel),
-                        differentiate_window(1, &window, &mut runtime),
-                    ),
-                    2 => (
-                        differentiate_window_parallel::<2>(&window, &mut parallel),
-                        differentiate_window(2, &window, &mut runtime),
-                    ),
-                    3 => (
-                        differentiate_window_parallel::<3>(&window, &mut parallel),
-                        differentiate_window(3, &window, &mut runtime),
-                    ),
-                    4 => (
-                        differentiate_window_parallel::<4>(&window, &mut parallel),
-                        differentiate_window(4, &window, &mut runtime),
-                    ),
-                    _ => (
-                        differentiate_window_parallel::<5>(&window, &mut parallel),
-                        differentiate_window(5, &window, &mut runtime),
-                    ),
-                };
-                assert_eq!(fast, slow, "derivative degree {degree}");
-                if fast.is_some() {
-                    assert_eq!(
-                        parallel.map(f64::to_bits),
-                        runtime.map(f64::to_bits),
-                        "derivative degree {degree}"
-                    );
-                }
-            }
-        }
-        for j in 1..=5 {
-            for _ in 0..24 {
-                let mut values_c = [0.0; 8];
-                let mut right = [0.0; 8];
-                let mut left = [0.0; 8];
-                values_c[0] = 1.0;
-                for r in 1..j {
-                    values_c[r] = sample();
-                }
-                let mut values_r = values_c;
-                for r in 0..j {
-                    right[r] = sample().abs() + 0.05;
-                    left[r] = sample().abs() + 0.05;
-                }
-                let (c, r) = match j {
-                    1 => (
-                        cox_de_boor_step_const::<1, 8, 8>(&mut values_c, &right, &left),
-                        cox_de_boor_step(&mut values_r, &right, &left, 1),
-                    ),
-                    2 => (
-                        cox_de_boor_step_const::<2, 8, 8>(&mut values_c, &right, &left),
-                        cox_de_boor_step(&mut values_r, &right, &left, 2),
-                    ),
-                    3 => (
-                        cox_de_boor_step_const::<3, 8, 8>(&mut values_c, &right, &left),
-                        cox_de_boor_step(&mut values_r, &right, &left, 3),
-                    ),
-                    4 => (
-                        cox_de_boor_step_const::<4, 8, 8>(&mut values_c, &right, &left),
-                        cox_de_boor_step(&mut values_r, &right, &left, 4),
-                    ),
-                    _ => (
-                        cox_de_boor_step_const::<5, 8, 8>(&mut values_c, &right, &left),
-                        cox_de_boor_step(&mut values_r, &right, &left, 5),
-                    ),
-                };
-                assert_eq!(c.is_some(), r.is_some(), "cox j={j}");
-                if c.is_some() {
-                    assert_eq!(
-                        values_c.map(f64::to_bits),
-                        values_r.map(f64::to_bits),
-                        "cox j={j}"
-                    );
                 }
             }
         }
