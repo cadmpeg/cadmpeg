@@ -2635,6 +2635,24 @@ where
                     }
                 };
             }
+            // Only a surface that the file states solved goes on: the cache of a
+            // construction stands beside the exact form that the ball rolls on.
+            let mut continued = [None, None];
+            for (slot, support) in blend.supports().iter().enumerate() {
+                let stored = support
+                    .as_ref()
+                    .and_then(|support| surface_positions.get(&support.surface))
+                    .and_then(|&position| surfaces.get(position));
+                if let Some(SurfaceGeometry::Solved(stored)) = stored.map(|row| &row.geometry) {
+                    continued[slot] =
+                        continued_ruled_support(stored, 2.0 * radius).map(SurfaceGeometry::Solved);
+                }
+            }
+            for (support, continued) in supports.iter_mut().zip(&continued) {
+                if let Some(continued) = continued {
+                    *support = continued.solved();
+                }
+            }
             // A refined spine chart can end where no ball centre solves, or
             // miss the face's vertices; the stored chart it replaced, in the
             // same parameters, is then the second spine the ball rolls along.
@@ -2681,12 +2699,17 @@ where
                     let fit_spine = fit_projected.curve;
                     let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
                     let mut sides = [None, None];
-                    for (slot, support) in blend.supports().iter().enumerate() {
+                    for ((slot, support), continued) in
+                        blend.supports().iter().enumerate().zip(&continued)
+                    {
                         for blend in memo.borrow().values().flatten() {
                             blend.reset_seed();
                         }
-                        sides[slot] = match support {
-                            Some(support) => {
+                        sides[slot] = match (continued.as_ref(), support) {
+                            (Some(surface), _) => {
+                                Some(super::super::blend_fit::Side::Surface(surface))
+                            }
+                            (None, Some(support)) => {
                                 match rolling.side(&support.surface, fit_spine, points, 0, &memo)? {
                                     Some(side) => Some(side),
                                     None => match members[slot] {
@@ -2697,7 +2720,7 @@ where
                                     },
                                 }
                             }
-                            None => None,
+                            (None, None) => None,
                         };
                     }
                     let [Some(first), Some(second)] = sides else {
@@ -4174,6 +4197,93 @@ fn largest_ball(surfaces: &[cadmpeg_ir::geometry::ProceduralSurface]) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// Continue a polynomial ruled support along its degree-one axis for ball
+/// contacts beyond the stored patch. The stored surface and its parameters stay.
+fn continued_ruled_support(
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    length: f64,
+) -> Option<cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
+    use cadmpeg_ir::geometry::nurbs::{
+        NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
+    };
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+
+    let SolvedSurfaceGeometry::Nurbs(surface) = surface else {
+        return None;
+    };
+    let NurbsPoleGrid::Polynomial { rows } = surface.pole_grid() else {
+        return None;
+    };
+    if !(length > 0.0 && length.is_finite()) {
+        return None;
+    }
+    let along_u = surface.u_degree() == 1 && surface.u_count() == 2 && !surface.u_periodic();
+    let along_v = surface.v_degree() == 1 && surface.v_count() == 2 && !surface.v_periodic();
+    if !along_u && !along_v {
+        return None;
+    }
+    let knots = if along_u {
+        surface.u_knots().as_slice()
+    } else {
+        surface.v_knots().as_slice()
+    };
+    let &[first, first_repeat, last, last_repeat] = knots else {
+        return None;
+    };
+    if first != first_repeat || last != last_repeat || first >= last {
+        return None;
+    }
+    let pairs: Vec<_> = if along_u {
+        rows.first()?.iter().zip(rows.get(1)?).collect()
+    } else {
+        rows.iter()
+            .map(|row| Some((row.first()?, row.get(1)?)))
+            .collect::<Option<_>>()?
+    };
+    let longest = pairs
+        .iter()
+        .map(|(start, end)| start.get().distance(end.get()))
+        .fold(0.0, f64::max);
+    if !(longest > 0.0 && longest.is_finite()) {
+        return None;
+    }
+    let share = length / longest;
+    let continued_pairs: Vec<_> = pairs
+        .into_iter()
+        .map(|(start, end)| {
+            let (start, end) = (start.get(), end.get());
+            let direction = end.vector_from(start);
+            [
+                start.translated(direction, -share),
+                end.translated(direction, share),
+            ]
+        })
+        .collect();
+    let poles = if along_u {
+        vec![
+            continued_pairs.iter().map(|pair| pair[0]).collect(),
+            continued_pairs.iter().map(|pair| pair[1]).collect(),
+        ]
+    } else {
+        continued_pairs.into_iter().map(Vec::from).collect()
+    };
+    let margin = share * (last - first);
+    let extended = vec![first - margin, first - margin, last + margin, last + margin];
+    let (u_knots, v_knots) = if along_u {
+        (extended, surface.v_knots().as_slice().to_vec())
+    } else {
+        (surface.u_knots().as_slice().to_vec(), extended)
+    };
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(surface.u_degree(), u_knots, surface.u_periodic()),
+        NurbsSurfaceAxis::new(surface.v_degree(), v_knots, surface.v_periodic()),
+        NurbsSurfaceLanes::new(poles, None),
+        surface.normal_reversed(),
+    )
+    .ok()
+    .map(SolvedSurfaceGeometry::Nurbs)
+}
+
 /// The directrix of a linear sweep that a ball of `radius` rolls on. An open
 /// B-spline goes on straight past its ends, here by the ball's diameter: a ball
 /// that rolls to the end of a face touches the sweep there.
@@ -5108,6 +5218,150 @@ mod tests {
     use crate::xt::emitted::replay_solves::StateBaseline;
     use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn ruled_continuation_preserves_a_nonplanar_surface_and_its_parameters() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+        use cadmpeg_ir::math::Point3;
+
+        let mut surface = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 5.0, 5.0], false),
+            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                vec![
+                    vec![
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(0.0, 1.0, 0.0),
+                        Point3::new(0.0, 2.0, 0.0),
+                    ],
+                    vec![
+                        Point3::new(4.0, 0.0, 1.0),
+                        Point3::new(4.0, 1.0, 1.5),
+                        Point3::new(4.0, 2.0, 2.0),
+                    ],
+                ],
+                None,
+            ),
+            true,
+        )
+        .unwrap();
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        for transposed in [false, true] {
+            if transposed {
+                surface.transpose_parameter_axes();
+            }
+            let extended =
+                continued_ruled_support(&SolvedSurfaceGeometry::Nurbs(surface.clone()), 2.0)
+                    .unwrap();
+            let SolvedSurfaceGeometry::Nurbs(extended) = extended else {
+                panic!("a ruled NURBS support");
+            };
+            assert_eq!(extended.normal_reversed(), surface.normal_reversed());
+            for along in [-0.25, 0.0, 0.5, 1.0, 1.25] {
+                for across in [0.0, 0.25, 0.75, 1.0] {
+                    let parameters = [2.0 + 3.0 * along, across];
+                    let [u, v] = if transposed {
+                        [parameters[1], parameters[0]]
+                    } else {
+                        parameters
+                    };
+                    let point = finite(decode::nurbs_surface_point(&ctx, &extended, u, v))
+                        .unwrap()
+                        .unwrap()
+                        .get();
+                    let expected = Point3::new(4.0 * along, 2.0 * across, along * (1.0 + across));
+                    assert!(point.distance(expected) < 1.0e-12);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_rolling_fit_uses_contacts_on_continued_rulings() {
+        use crate::xt::emitted::blend_fit::{fit, FitFailure, Side, SolvedSpines};
+        use crate::xt::emitted::blend_surface::{vertex_miss, BlendCache};
+        use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+        use cadmpeg_ir::geometry::{
+            CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+        };
+        use cadmpeg_ir::math::{Point3, Vector3};
+
+        let floor = SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 4.0, 0.0)],
+                        vec![Point3::new(9.0, 0.0, 0.0), Point3::new(9.0, 4.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .unwrap(),
+        );
+        let extended = SurfaceGeometry::Solved(continued_ruled_support(&floor, 2.0).unwrap());
+        let floor = SurfaceGeometry::Solved(floor);
+        let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ));
+        let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 1.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        ));
+        let vertices = [
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(10.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(10.0, 0.0, 1.0),
+        ];
+        let points = FacePoints {
+            vertices: &vertices,
+            boundary: &vertices,
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let solved_spines = SolvedSpines::default();
+        let prior = fit(
+            &ctx,
+            &spine,
+            [Side::Surface(&floor), Side::Surface(&wall)],
+            1.0,
+            points,
+            &solved_spines,
+        )
+        .unwrap();
+        assert!(matches!(prior, Err(FitFailure::Contact { side: 0, .. })));
+        let fitted = fit(
+            &ctx,
+            &spine,
+            [Side::Surface(&extended), Side::Surface(&wall)],
+            1.0,
+            points,
+            &solved_spines,
+        )
+        .unwrap()
+        .unwrap();
+        let cache = BlendCache {
+            surface: fitted.surface,
+            fit_tolerance: fitted.fit_tolerance,
+        };
+        let projected = ProjectedSpine::new(&spine);
+        let miss = vertex_miss(&ctx, &cache, &projected, &vertices)
+            .unwrap()
+            .unwrap();
+        assert!(miss < 1.0e-5, "{miss}");
+    }
 
     #[test]
     fn the_interval_of_a_derived_use_runs_with_its_coedge() {
