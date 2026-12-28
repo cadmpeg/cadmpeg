@@ -12,7 +12,7 @@ use super::super::sketch::coordinates::resolved_section_coordinates;
 use super::super::sketch::geometry::{
     resolved_section_reference_line_geometry, resolved_section_segment_geometry_with_missing_line,
     saved_profile_chains, saved_section_missing_line_geometry, section_centered_line_geometry,
-    section_circle_geometry, section_point_row_geometry,
+    section_circle_geometry, section_point_id_geometry,
 };
 use super::super::sketch::intersect::{
     resolved_trim_vertex_coordinates, trimmed_section_segment_geometry_with_missing_line,
@@ -240,7 +240,7 @@ pub(in super::super) fn transfer_sketches(
                 }
             }
             for segment in table.rows.points() {
-                if let Some(geometry) = section_point_row_geometry(&points, segment) {
+                if let Some(geometry) = section_point_id_geometry(&points, segment.point_id) {
                     point_geometries.insert(segment.offset, geometry);
                 }
             }

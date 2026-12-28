@@ -50,15 +50,12 @@ pub(in crate::decode) fn section_line_geometry(
     .ok()
 }
 
-pub(in crate::decode) fn section_point_geometry(
+pub(in crate::decode) fn section_point_id_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
-    segment: &crate::feature::definitions::FeatureSegment,
+    point: u32,
 ) -> Option<SectionGeometry> {
-    let crate::feature::definitions::FeatureSegmentKind::Point(point) = segment.kind else {
-        return None;
-    };
     let position = points.get(&point)?;
-    SectionGeometry::point(cadmpeg_ir::math::Point2::new(position[0], position[1])).ok()
+    SectionGeometry::point(Point2::new(position[0], position[1])).ok()
 }
 
 pub(in crate::decode) fn section_arc_geometry(
@@ -86,14 +83,6 @@ pub(in crate::decode) fn section_circle_geometry(
     let center = points.get(&segment.center_id)?;
     let radius = *radii.get(&segment.radius_ref)?;
     SectionGeometry::circle(Point2::new(center[0], center[1]), Length::new(radius)?).ok()
-}
-
-pub(in crate::decode) fn section_point_row_geometry(
-    points: &BTreeMap<u32, [f64; 2]>,
-    segment: &crate::feature::definitions::FeaturePointSegment,
-) -> Option<SectionGeometry> {
-    let point = points.get(&segment.point_id)?;
-    SectionGeometry::point(Point2::new(point[0], point[1])).ok()
 }
 
 pub(in crate::decode) fn section_centered_line_geometry(
@@ -179,7 +168,12 @@ pub(in crate::decode) fn section_segment_geometry(
 ) -> Option<SectionGeometry> {
     section_line_geometry(points, segment)
         .or_else(|| section_arc_geometry(points, segment))
-        .or_else(|| section_point_geometry(points, segment))
+        .or_else(|| {
+            let crate::feature::definitions::FeatureSegmentKind::Point(point) = segment.kind else {
+                return None;
+            };
+            section_point_id_geometry(points, point)
+        })
 }
 
 pub(in crate::decode) fn saved_section_line_geometry(
