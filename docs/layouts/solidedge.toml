@@ -7882,7 +7882,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/corner.rs"
 section = "15.7"
 anchor = "`JMCloseCornerAssocFunction`"
-size = 276
+size = 424
 note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
@@ -7956,6 +7956,42 @@ offset = 272
 type = "u32"
 source = "spec"
 anchor = "| 272 | `Double Value Object` overlap ratio |"
+
+[[record.gap]]
+offset = 276
+size = 88
+note = "Other feature fields."
+
+[[record.field]]
+name = "offset"
+offset = 364
+type = "u32"
+source = "spec"
+anchor = "| 364 | `Double Value Object` relief offset |"
+
+[[record.gap]]
+offset = 368
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "angle"
+offset = 392
+type = "u32"
+source = "spec"
+anchor = "| 392 | `Double Value Object` cut angle |"
+
+[[record.gap]]
+offset = 396
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "side"
+offset = 420
+type = "u32"
+source = "spec"
+anchor = "| 420 | `Double Value Object` square side |"
 
 [[record]]
 name = "helix_options"
