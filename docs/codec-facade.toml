@@ -294,3 +294,10 @@ id = "u3d"
 names = ["U3dCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls U3dCodec directly"
+
+
+[[crate]]
+id = "qif"
+names = ["QifCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls QifCodec directly"

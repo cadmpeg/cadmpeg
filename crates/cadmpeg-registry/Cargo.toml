@@ -42,6 +42,7 @@ default = [
   "pln",
   "prc",
   "pvz",
+  "qif",
   "rhino",
   "rvt",
   "sat",
@@ -90,6 +91,7 @@ plasticity = ["_reader", "dep:cadmpeg-codec-plasticity"]
 pln = ["_reader", "dep:cadmpeg-codec-pln"]
 prc = ["_reader", "dep:cadmpeg-codec-prc"]
 pvz = ["_reader", "dep:cadmpeg-codec-pvz"]
+qif = ["_reader", "dep:cadmpeg-codec-qif"]
 rhino = ["_binary", "dep:cadmpeg-codec-rhino"]
 rvt = ["_reader", "dep:cadmpeg-codec-rvt"]
 sat = ["_reader", "dep:cadmpeg-codec-sat"]
@@ -151,6 +153,7 @@ cadmpeg-codec-plasticity = { workspace = true, optional = true }
 cadmpeg-codec-pln = { workspace = true, optional = true }
 cadmpeg-codec-prc = { workspace = true, optional = true }
 cadmpeg-codec-pvz = { workspace = true, optional = true }
+cadmpeg-codec-qif = { workspace = true, optional = true }
 cadmpeg-codec-rhino = { workspace = true, optional = true }
 cadmpeg-codec-rvt = { workspace = true, optional = true }
 cadmpeg-codec-sat = { workspace = true, optional = true }

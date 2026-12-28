@@ -2605,3 +2605,40 @@ reason = """
 `u3d:unknown` means neither a standalone U3D stream nor a 3D PDF with embedded
 U3D matched. Detection returns Confidence::No and the forced codec path returns
 WrongFormat."""
+
+
+# --------------------------------------------------------------------------
+# qif
+# --------------------------------------------------------------------------
+
+[format.qif]
+level = 0
+scored = [
+  "qif:3.0",
+  "qif:2.1",
+  "qif:2.0",
+]
+
+[[support]]
+dialect = "qif:3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy and transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, PMI/GD&T and metrology inventories, and explicit pending losses for QIF 3.0. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:2.1"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy, mesh/point-cloud lowering, PMI/metrology inventories, and explicit pending losses for QIF 2.1. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy, mesh/point-cloud lowering, PMI/metrology inventories, and explicit pending losses for QIF 2.0. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`qif:unknown` admits QIF XML documents with an unrecognized or absent `versionQIF` using the `qif:3.0` grammar and charges `qif/source.dialect-unverified`."

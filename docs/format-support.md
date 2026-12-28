@@ -102,6 +102,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ProSTEP iViP EDMD / IDX `.idx`                     | L0    |
 | OpenSCAD `.csg` and `.scad`                        | L0    |
 | Universal 3D and 3D PDF `.u3d` and `.pdf`          | L0    |
+| Quality Information Framework (`.qif`)             | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1579,6 +1580,34 @@ File header parsing, 4-byte-aligned block walking, modifier-chain unpacking, met
 - **Write:** None.
 
 See [`formats/u3d.md`](formats/u3d.md) and [`formats/u3d-open-items.md`](formats/u3d-open-items.md).
+
+## Quality Information Framework (`.qif`)
+
+**Container and kernel:** ISO 23952 Quality Information Framework (`.qif`) standalone UTF-8 XML documents rooted at `<QIFDocument>`.
+
+<!-- generated: dialects qif -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `qif:3.0`     | detected               | none  |
+| `qif:2.1`     | detected               | none  |
+| `qif:2.0`     | detected               | none  |
+| `qif:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects qif -->
+
+Content detection for `<QIFDocument>` XML documents, QIF 2.0 / 2.1 / 3.0 dialect classification, `<Header>` and `<FileUnits>` extraction with linear and angular unit conversion, `<Product>` hierarchy and transform lowering, ASCII `<SurfaceMesh>` / `<FaceMesh>` tessellation and `<PointCloud>` lowering, PMI/GD&T and metrology inventory reporting, and explicit typed pending losses establish L0. Exact B-rep curve and surface decoding, binary mesh array decoding, semantic PMI/GD&T lowering, and metrology plan/result lowering block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects UTF-8 `<QIFDocument>` XML documents (with optional BOM, XML declarations, comments, and namespace prefixes) across QIF 2.0, 2.1, and 3.0 while rejecting non-QIF XML documents (`svg`, `3DXML`, `EDMDDataSet`, `uos`, `ifcXML`). Unrecognized or absent `versionQIF` values recover under `qif:unknown` using the `qif:3.0` grammar with `qif/source.dialect-unverified`.
+- **Metadata, units, and product structure:** Extracts `<QPId>`, `<Header>`, `<StandardsDefinitions>`, and `<FileUnits>/<PrimaryUnits>` linear/angular unit conversions into `SourceMeta` attributes and `UnitSystem`. Lowers `<PartSet>`, `<AssemblySet>`, `<ComponentSet>`, and `<TransformSet>` into `ProductDefinition` and `Occurrence` records with millimeter-scaled placements and explicit losses for unresolved references, placement cycles, invalid transforms, and unresolved external definitions.
+- **Meshes, point clouds, and pending domains:** Lowers ASCII `<SurfaceMesh>` / `<FaceMesh>` triangles and `<PointCloud>` records into CADIR `Tessellation` and `PointCloud` arenas bound to their owning product definitions. Emits explicit losses for exact B-rep (`qif/brep.decode-pending`), binary mesh arrays (`qif/mesh.binary-decode-pending`), PMI/GD&T (`qif/pmi.decode-pending`), and metrology plans/results (`qif/metrology.decode-pending`).
+- **Write:** None.
+
+See [`formats/qif.md`](formats/qif.md) and [`formats/qif-open-items.md`](formats/qif-open-items.md).
 
 ## Maintaining these profiles
 
