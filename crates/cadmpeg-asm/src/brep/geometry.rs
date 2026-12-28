@@ -113,7 +113,7 @@ pub(super) fn norm3(v: [f64; 3]) -> f64 {
 
 /// The parameter scale of a `straight` record: how far a unit of edge
 /// parameter runs along the line, in the stored length unit (`asm.md` §6.3).
-pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
+pub fn straight_parameter_scale(rec: &Record) -> f64 {
     let Some(at) = rec
         .tokens
         .iter()
