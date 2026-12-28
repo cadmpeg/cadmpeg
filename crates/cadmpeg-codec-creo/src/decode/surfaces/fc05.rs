@@ -23,8 +23,6 @@ const EPS_FC05_CAP_FRAME: f64 = 1.0e-9;
 pub(in crate::decode) struct Fc05CircleCylinder {
     pub(in crate::decode) cylinder_id: u32,
     pub(in crate::decode) axis_index: Axis,
-    pub(in crate::decode) axis_sign: Sign,
-    pub(in crate::decode) cap_ordinate: f64,
     pub(in crate::decode) legacy: CylinderEquation,
 }
 
@@ -46,7 +44,7 @@ pub(in crate::decode) fn fc05_circle_model_cylinder(
         crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
             .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
     }))?;
-    let cap_ordinate = circle.cap_ordinate_row_frame?;
+    circle.cap_ordinate_row_frame?;
     let axis_index = Axis::ALL
         .into_iter()
         .find(|axis| cap.normal()[axis.index()].abs() > 1.0 - EPS_FC05_CAP_FRAME)?;
@@ -70,8 +68,6 @@ pub(in crate::decode) fn fc05_circle_model_cylinder(
     Some(Fc05CircleCylinder {
         cylinder_id,
         axis_index,
-        axis_sign,
-        cap_ordinate,
         legacy: CylinderEquation {
             origin,
             axis,

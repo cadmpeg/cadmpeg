@@ -666,7 +666,7 @@ fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");
-    let super::super::PlacedPlaneSurface { plane, u_axis, .. } =
+    let super::PlacedPlaneSurface { plane, u_axis, .. } =
         agreed_plane_surface(candidates).expect("frame-selected outline plane");
     assert_eq!(plane.origin, [100.0, -4.0, 300.0]);
     assert_eq!(plane.normal, [0.0, 1.0, 0.0]);
@@ -688,7 +688,7 @@ fn matrix_frame_owns_conflicting_held_coordinate_plane() {
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");
-    let super::super::PlacedPlaneSurface { plane, u_axis, .. } =
+    let super::PlacedPlaneSurface { plane, u_axis, .. } =
         agreed_plane_surface(candidates).expect("matrix frame plane");
     assert_eq!(plane.normal, [component, 0.0, component]);
     assert_eq!(u_axis, [component, 0.0, -component]);

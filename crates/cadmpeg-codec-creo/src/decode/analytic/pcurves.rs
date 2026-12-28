@@ -46,7 +46,6 @@ macro_rules! require_some {
 }
 
 const EPS_AGREE: f64 = 1.0e-9;
-const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_SAMPLED_PLANAR_CIRCLE: f64 = EPS_STORED_SAMPLE;
 const SAMPLED_PLANAR_CIRCLE_SAGITTA_RATIO: f64 = 10.0;
