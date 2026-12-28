@@ -58,7 +58,11 @@ fn constant(selector: u8) -> Option<f64> {
 fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
     let head = view.u8()?;
     let value = match head {
-        0xe4..=0xe6 => return Some((previous?, usize::from(head - 0xe3))),
+        0xe4..=0xe6 => {
+            let at = view.read_len().checked_sub(1)?;
+            let (count, _) = psb::repeat_run(view.window(), at, |_, _| None)?;
+            return Some((previous?, count));
+        }
         0x00..=0x02 => {
             let mut raw = constant(view.u8()?)?.to_be_bytes();
             let low = usize::from(head) + 1;

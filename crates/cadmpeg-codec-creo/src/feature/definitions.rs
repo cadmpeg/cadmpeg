@@ -5347,8 +5347,9 @@ fn saved_repeat(
     filled: &[Option<f64>],
 ) -> Option<(Option<f64>, usize, usize)> {
     let copies = |byte: u8| match byte {
-        0xe4 => Some(1),
-        0xe5 => Some(2),
+        0xe4 | 0xe5 => {
+            psb::repeat_run(std::slice::from_ref(&byte), 0, |_, _| None).map(|(count, _)| count)
+        }
         _ => None,
     };
     if let Some(&previous) = filled.last() {

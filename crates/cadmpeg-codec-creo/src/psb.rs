@@ -335,18 +335,37 @@ pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, 
 }
 
 /// How many times the run token at `offset` repeats the value before it, and the
-/// offset after the token. `e4..e6` repeat it one to three times, and
-/// `e7 <count>` states the count.
-pub(crate) fn repeat_run(data: &[u8], offset: usize) -> Option<(usize, usize)> {
+/// offset after the token.
+///
+/// `e4..=e6` repeat it one to three times. `e7` asks `read_count`, because the
+/// lanes that carry a count do not store it the same way. A count of zero is
+/// no run.
+pub(crate) fn repeat_run(
+    data: &[u8],
+    offset: usize,
+    read_count: impl FnOnce(&[u8], usize) -> Option<(usize, usize)>,
+) -> Option<(usize, usize)> {
     let next = offset.checked_add(1)?;
     match *data.get(offset)? {
         head @ 0xe4..=0xe6 => Some((usize::from(head - 0xe3), next)),
         0xe7 => {
-            let (count, end) = compact_int(data, next)?;
-            Some((usize::try_from(count).ok().filter(|&count| count > 0)?, end))
+            let (count, end) = read_count(data, next)?;
+            (count > 0).then_some((count, end))
         }
         _ => None,
     }
+}
+
+/// The `e7` count as a compact integer, and the offset after it.
+pub(crate) fn compact_repeat_count(data: &[u8], offset: usize) -> Option<(usize, usize)> {
+    let (count, end) = compact_int(data, offset)?;
+    Some((usize::try_from(count).ok()?, end))
+}
+
+/// The `e7` count as a reference id, and the offset after it.
+pub(crate) fn reference_repeat_count(data: &[u8], offset: usize) -> Option<(usize, usize)> {
+    let (count, end) = reference_id(data, offset).ok()?;
+    Some((usize::try_from(count).ok()?, end))
 }
 
 /// `count` integers that `read` takes at `offset`, and the offset after them. A
@@ -359,7 +378,7 @@ pub(crate) fn int_run(
 ) -> Option<(Vec<u32>, usize)> {
     let mut values = Vec::new();
     while values.len() < count {
-        if let Some((repeats, end)) = repeat_run(data, offset) {
+        if let Some((repeats, end)) = repeat_run(data, offset, compact_repeat_count) {
             let previous = *values.last()?;
             (repeats <= count - values.len()).then_some(())?;
             for _ in 0..repeats {
@@ -551,6 +570,21 @@ mod tests {
         assert_eq!(run(&[0xe4, 0x03], 2), None);
         assert_eq!(run(&[0x03, 0xe5], 2), None);
         assert_eq!(run(&[0x03, 0xe7, 0x00], 2), None);
+    }
+
+    #[test]
+    fn a_run_token_asks_the_caller_how_to_read_e7() {
+        let byte = |data: &[u8], offset: usize| {
+            let count = usize::from(*data.get(offset)?);
+            Some((count, offset.checked_add(1)?))
+        };
+        assert_eq!(super::repeat_run(&[0xe4], 0, byte), Some((1, 1)));
+        assert_eq!(super::repeat_run(&[0xe5], 0, byte), Some((2, 1)));
+        assert_eq!(super::repeat_run(&[0xe6], 0, byte), Some((3, 1)));
+        assert_eq!(super::repeat_run(&[0xe7, 0x04], 0, byte), Some((4, 2)));
+        assert_eq!(super::repeat_run(&[0xe7, 0x00], 0, byte), None);
+        assert_eq!(super::repeat_run(&[0xe7, 0x04], 0, |_, _| None), None);
+        assert_eq!(super::repeat_run(&[0x05], 0, byte), None);
     }
 
     #[test]

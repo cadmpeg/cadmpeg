@@ -122,7 +122,7 @@ fn decode_scalar_run(
 ) -> Option<(f64, usize, usize)> {
     let mut view = View::over_retained(body).child(offset, body.len())?;
     let head = view.u8()?;
-    if let Some((repeat, end)) = psb::repeat_run(body, offset) {
+    if let Some((repeat, end)) = psb::repeat_run(body, offset, psb::compact_repeat_count) {
         (!matches!(lane, ScalarLane::SurfaceRow) || repeat <= 127).then_some(())?;
         return Some((previous?, repeat, end));
     }

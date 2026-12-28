@@ -107,7 +107,9 @@ fn type_count(data: &[u8]) -> Option<usize> {
     let mut preceding = None;
     for &token in types.window() {
         let width = match token {
-            0xe4..=0xe6 if preceding == Some(b'C') => usize::from(token - 0xe3),
+            0xe4..=0xe6 if preceding == Some(b'C') => {
+                crate::psb::repeat_run(std::slice::from_ref(&token), 0, |_, _| None)?.0
+            }
             0xe4..=0xe6 => return None,
             _ => 1,
         };

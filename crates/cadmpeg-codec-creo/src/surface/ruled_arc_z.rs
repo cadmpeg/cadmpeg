@@ -368,12 +368,12 @@ fn decode_compact_vec3(body: &[u8], start: usize) -> Option<([f64; 3], usize)> {
                 cursor += 1;
             }
             0xe4 | 0xe5 => {
-                let count = usize::from(token - 0xe3);
+                let (count, end) = psb::repeat_run(body, cursor, |_, _| None)?;
                 let prev = *values.get(slot.checked_sub(1)?)?;
                 let next = slot.checked_add(count)?;
                 values.get_mut(slot..next)?.fill(prev);
                 slot = next;
-                cursor += 1;
+                cursor = end;
             }
             _ => return None,
         }

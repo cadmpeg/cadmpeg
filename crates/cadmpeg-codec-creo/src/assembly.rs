@@ -393,7 +393,10 @@ fn frame_slots(view: &mut View<'_>, slots: &mut [f64]) -> Result<(), RowFault> {
             let previous = *slots
                 .get(filled.checked_sub(1).ok_or(Broken)?)
                 .ok_or(Broken)?;
-            let end = filled.checked_add(usize::from(head - 0xe3)).ok_or(Broken)?;
+            let at = view.read_len().checked_sub(1).ok_or(Broken)?;
+            let (count, _) =
+                crate::psb::repeat_run(view.window(), at, |_, _| None).ok_or(Broken)?;
+            let end = filled.checked_add(count).ok_or(Broken)?;
             slots.get_mut(filled..end).ok_or(Broken)?.fill(previous);
             filled = end;
             continue;

@@ -7021,7 +7021,11 @@ fn envelope_scalar_slots(
                 refuse(refusal, slots.len());
                 return None;
             };
-            let end = slots.len() + usize::from(head - 0xe3);
+            let Some((repeat, _)) = crate::psb::repeat_run(body, cursor, |_, _| None) else {
+                refuse(refusal, slots.len());
+                return None;
+            };
+            let end = slots.len() + repeat;
             if end > count {
                 refuse(refusal, slots.len());
                 return None;

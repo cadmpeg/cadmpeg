@@ -135,11 +135,11 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
     }
     let value = match head {
         0x19..=0x4a => lattice(head, view)?,
-        0xe4..=0xe6 => return Some((previous?, usize::from(head.checked_sub(0xe3)?))),
-        0xe7 => {
-            let (count, end) = psb::reference_id(body, view.position()).ok()?;
+        0xe4..=0xe7 => {
+            let at = view.position().checked_sub(1)?;
+            let (count, end) = psb::repeat_run(body, at, psb::reference_repeat_count)?;
             view.seek(end)?;
-            return Some((previous?, usize::try_from(count).ok()?));
+            return Some((previous?, count));
         }
         _ => leading_bytes(&scalar::dict_head(head)?.to_be_bytes(), view.take(6)?)?,
     };
