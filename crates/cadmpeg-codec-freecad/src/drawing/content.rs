@@ -3,19 +3,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::error::readable;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
     CurveSource, CurveVisibility, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition,
-    DrawingId, Placed, ProjectionGroup, SheetSize, TitleBlockField,
+    DrawingId, Placed, ProjectionGroup, TitleBlockField,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::drawing_formats::child;
@@ -26,7 +23,6 @@ pub(crate) fn enrich(
     ctx: &DecodeContext<'_>,
     model: &mut Model,
     properties: &[PropertyRecord],
-    data: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let by_owner = crate::native::properties_by_owner(properties);
@@ -68,44 +64,6 @@ pub(crate) fn enrich(
                 }
             }
             template.fields = fields;
-            let carrier = super::stored_property(owned, "PageResult")
-                .or(super::stored_property(owned, "Template"));
-            if let Some(property) = carrier {
-                let size = if let [name] = property.side_entries() {
-                    if let Some(bytes) = data.get(name.as_str()) {
-                        match std::str::from_utf8(bytes.window()) {
-                            Ok(text) => readable(ctx.parse_xml(text, "drawing sheet SVG"))?
-                                .and_then(|xml| sheet_size(xml.root_element())),
-                            Err(_) => None,
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                match (size, template.size) {
-                    (Some(size), stored) => {
-                        template.size = Some(size);
-                        if let Some(stored) = stored.filter(|stored| *stored != size) {
-                            let length = |length: PositiveLength| {
-                                NativeOption::Length(Dimension::Literal(Length::from(length)))
-                            };
-                            drawing.source_settings.extend([
-                                (cadmpeg_ir::codec_name!("fcstd:Width"), length(stored.width)),
-                                (
-                                    cadmpeg_ir::codec_name!("fcstd:Height"),
-                                    length(stored.height),
-                                ),
-                            ]);
-                        }
-                    }
-                    (None, Some(_)) => {}
-                    (None, None) => losses.push(
-                        FreecadLossCode::DrawingSheetNotTransferred.note(property.id.clone()),
-                    ),
-                }
-            }
         }
         for property in owned {
             let Some((record_tag, source, loss)) = curve_list(property) else {
@@ -239,33 +197,6 @@ fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, F
 
 pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
     curve_list(property).is_some()
-}
-
-fn sheet_size(root: roxmltree::Node<'_, '_>) -> Option<SheetSize> {
-    if !root.has_tag_name("svg") {
-        return None;
-    }
-    Some(SheetSize {
-        width: svg_length(root.attribute("width")?)?,
-        height: svg_length(root.attribute("height")?)?,
-    })
-}
-
-fn svg_length(text: &str) -> Option<PositiveLength> {
-    let text = text.trim();
-    for (unit, factor) in [
-        ("mm", 1.0),
-        ("cm", 10.0),
-        ("in", 25.4),
-        ("pt", 25.4 / 72.0),
-        ("pc", 25.4 / 6.0),
-        ("px", 25.4 / 96.0),
-    ] {
-        if let Some(number) = text.strip_suffix(unit) {
-            return PositiveLength::new(number.trim().parse::<f64>().ok()? * factor);
-        }
-    }
-    None
 }
 
 fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {

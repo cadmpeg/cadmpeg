@@ -1046,13 +1046,7 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "drawings", &drawings)?;
             }
-            drawing::content::enrich(
-                ctx,
-                &mut ir.model,
-                &graph.properties,
-                &scan.data,
-                &mut scan.losses,
-            )?;
+            drawing::content::enrich(ctx, &mut ir.model, &graph.properties, &mut scan.losses)?;
             if keeps_native {
                 namespace.set_arena(ctx, "annotations", &annotations)?;
                 application::install(
