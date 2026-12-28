@@ -1748,7 +1748,8 @@ fn serialize_projected_surface_named_value<S: serde::Serializer>(
         SurfaceNamedValueProjection::CubicKnots(knots) => {
             let mut map = serializer.serialize_map(Some(7))?;
             map.serialize_entry("value_kind", "cubic_knots")?;
-            map.serialize_entry("compact_values", &&[][..])?;
+            let empty_compact: &[u32] = &[];
+            map.serialize_entry("compact_values", &empty_compact)?;
             map.serialize_entry("scalar_dimensions", &Option::<u32>::None)?;
             map.serialize_entry("scalar_count", &Some(8_u32))?;
             map.serialize_entry("scalar_values", &ScalarValues::Sequence(knots))?;
@@ -1804,7 +1805,13 @@ fn serialize_surface_named_value<S: serde::Serializer>(
 ) -> Result<S::Ok, S::Error> {
     use crate::surface::SurfaceNamedValue;
     use serde::ser::SerializeMap;
-    let mut one = [0_u32];
+    let stored_one;
+    let stored_one_slice: &[u32] = if let SurfaceNamedValue::CompactInt(value) = value {
+        stored_one = [*value];
+        &stored_one
+    } else {
+        &[]
+    };
     let (kind, compact, dimensions, count, scalars, tokens, opaque) = match value {
         SurfaceNamedValue::Empty => (
             "empty",
@@ -1815,18 +1822,15 @@ fn serialize_surface_named_value<S: serde::Serializer>(
             ScalarTokens::Empty,
             &[][..],
         ),
-        SurfaceNamedValue::CompactInt(value) => {
-            one = [*value];
-            (
-                "compact_int",
-                one.as_slice(),
-                None,
-                None,
-                ScalarValues::Empty,
-                ScalarTokens::Empty,
-                &[][..],
-            )
-        }
+        SurfaceNamedValue::CompactInt(_) => (
+            "compact_int",
+            stored_one_slice,
+            None,
+            None,
+            ScalarValues::Empty,
+            ScalarTokens::Empty,
+            &[][..],
+        ),
         SurfaceNamedValue::CompactIntArray(values) => (
             "compact_int_array",
             values.as_slice(),
