@@ -267,6 +267,8 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         )),
     ));
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let transferred = crate::decode::with_service_context(|ctx| {
         transfer_topology_bound_planes(
             ctx,
@@ -274,6 +276,7 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
             &std::collections::BTreeSet::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
@@ -314,12 +317,14 @@ fn unique_native_conic_loop_places_its_plane_surface() {
                 )),
             ),
         )?;
+        let carrier_state = crate::decode::analytic::carriers::PlacedCarrierState::new(&scan)?;
         transfer_topology_bound_planes(
             ctx,
             &scan,
             &mut ir,
             &mut annotations,
             &std::collections::BTreeSet::new(),
+            &carrier_state,
             &mut carriers,
         )?;
         retain_unresolved_surface_carriers(ctx, &scan, &mut ir, &mut annotations, &mut carriers)
@@ -337,6 +342,8 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         .topology_rows
         .push(scan.curves.topology_rows[0].clone());
     ir.geometry.surfaces.clear();
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     assert_eq!(
         crate::decode::with_service_context(|ctx| transfer_topology_bound_planes(
             ctx,
@@ -344,6 +351,7 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
             &std::collections::BTreeSet::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
         .expect("valid source object identity"),
@@ -421,6 +429,8 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
         ));
     }
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     assert_eq!(
         crate::decode::with_service_context(|ctx| transfer_topology_bound_planes(
             ctx,
@@ -428,6 +438,7 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
             &std::collections::BTreeSet::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
         .expect("valid source object identity"),

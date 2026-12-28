@@ -34,6 +34,16 @@ const MAX_DEPTH: usize = 64;
 // resource-cap: MAX_REFERENCES = 2
 const MAX_REFERENCES: usize = 64;
 
+const FUNCTION_NAMES: &[&str] = &[
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "sign", "floor", "ceil",
+    "round", "trunc", "min", "max", "hypot", "pow", "mod", "exp", "ln", "log", "log10", "sinh",
+    "cosh", "tanh", "asinh", "acosh", "atanh",
+];
+
+pub(super) fn is_reserved_name(name: &str) -> bool {
+    matches!(name, "pi" | "PI" | "mil") || symbol(name).is_some() || FUNCTION_NAMES.contains(&name)
+}
+
 pub(super) fn symbol(name: &str) -> Option<UnitSymbol> {
     Some(match name {
         "mm" => UnitSymbol::Mm,

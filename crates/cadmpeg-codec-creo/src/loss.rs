@@ -101,6 +101,7 @@ pub(crate) enum CreoLossCode {
     AngularPcurvePairUnresolved,
     SampledPcurveEvaluationUnresolved,
     VisibGeomCurveUntransferred,
+    NovisGeomCurveUntransferred,
     CrossSectionCurveBodyOpaque,
     RoundCarrierOwnerUnresolved,
     PeriodicTwinCarrierAssumed,
@@ -302,6 +303,7 @@ impl CreoLossCode {
                 "geometry.sampled-pcurve-evaluation-unresolved"
             }
             Self::VisibGeomCurveUntransferred => "geometry.visibgeom-curve-untransferred",
+            Self::NovisGeomCurveUntransferred => "geometry.novisgeom-curve-untransferred",
             Self::CrossSectionCurveBodyOpaque => "curve.cross-section-body-opaque",
             Self::RoundCarrierOwnerUnresolved => "geometry.round-carrier-owner-unresolved",
             Self::PeriodicTwinCarrierAssumed => "geometry.periodic-twin-carrier-assumed",
@@ -522,6 +524,7 @@ impl CreoLossCode {
             | Self::HoleGeneratorUnresolved
             | Self::SampledPcurveEvaluationUnresolved
             | Self::VisibGeomCurveUntransferred
+            | Self::NovisGeomCurveUntransferred
             | Self::CrossSectionCurveBodyOpaque
             | Self::RoundCarrierOwnerUnresolved
             | Self::PeriodicTwinCarrierAssumed
@@ -676,6 +679,7 @@ impl CreoLossCode {
             | Self::HoleGeneratorUnresolved
             | Self::SampledPcurveEvaluationUnresolved
             | Self::VisibGeomCurveUntransferred
+            | Self::NovisGeomCurveUntransferred
             | Self::CrossSectionCurveBodyOpaque
             | Self::RoundCarrierOwnerUnresolved
             | Self::LegacySurfaceCarrierUnresolved
@@ -901,6 +905,7 @@ mod tests {
                 "geometry.angular-pcurve-pair-unresolved",
                 "geometry.sampled-pcurve-evaluation-unresolved",
                 "geometry.visibgeom-curve-untransferred",
+                "geometry.novisgeom-curve-untransferred",
                 "curve.cross-section-body-opaque",
                 "geometry.round-carrier-owner-unresolved",
                 "geometry.periodic-twin-carrier-assumed",

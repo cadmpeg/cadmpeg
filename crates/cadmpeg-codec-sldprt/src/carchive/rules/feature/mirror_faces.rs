@@ -1,11 +1,10 @@
 //! The face list a body mirror (`moMirrorSolid_c`) can write after its mark record.
 
 use super::super::super::reader::{bad, Ptr, Reader, Res};
-use super::isclass;
+use super::{isclass, PMARK_FACES};
 
 const FACE_LIST_LEAD: usize = 40;
 const FACE_LIST_TAIL: usize = 18;
-const FACE_LIST_LIMIT: u32 = 64;
 
 /// The face count of a face list at the reader's position: 40 zero bytes, a little-endian u32
 /// count and a `moCompFace_c`.
@@ -13,7 +12,7 @@ fn face_count_at(r: &Reader<'_>) -> Option<u32> {
     r.zeros(r.p, FACE_LIST_LEAD)
         .then(|| r.pu32(r.p + FACE_LIST_LEAD).ok())
         .flatten()
-        .filter(|n| (1..=FACE_LIST_LIMIT).contains(n))
+        .filter(|n| (1..=PMARK_FACES).contains(n))
         .filter(|_| isclass(r, r.p + FACE_LIST_LEAD + 4, &["moCompFace_c"]).unwrap_or(false))
 }
 

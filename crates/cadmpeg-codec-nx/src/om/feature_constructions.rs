@@ -14,7 +14,7 @@ use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use super::model_objects::{
     parse_axis_object, parse_datum_plane, parse_direction_vector, parse_section_sketch_refs,
-    read_om_scalar, ExpressionObjectTable, ExtLinkTable, ModelObjectTable,
+    read_om_scalar, resolve_unique_model, ExpressionObjectTable, ExtLinkTable, ModelObjectTable,
 };
 use super::reference_index::PayloadIndexToken;
 use super::scalar::ShiftedBinary64;
@@ -198,26 +198,6 @@ pub(crate) struct ResolvedThicken {
 fn class_name<'a>(types: &[TypeDefinition<'a>], ordinal: u8) -> Option<&'a str> {
     let idx = usize::from(ordinal).checked_sub(1)?;
     types.get(idx).map(|def| def.name)
-}
-
-fn resolve_unique_model<T>(
-    tables: &[ModelObjectTable<'_>],
-    oid: u32,
-    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
-) -> Option<T> {
-    let mut found = None;
-    for table in tables {
-        let Some(index) = table.index_by_oid(oid) else {
-            continue;
-        };
-        if let Some(value) = decode(table, index) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
-        }
-    }
-    found
 }
 
 fn resolve_expression_name<'a>(

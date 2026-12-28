@@ -978,7 +978,7 @@ pub(in crate::families) fn try_decode_zero_entity(
     let wire_counts = if topology_counts.is_some() {
         WireTransferCounts::default()
     } else {
-        match transfer_closed_wire_loops(
+        match crate::families::pass_or_limit(transfer_closed_wire_loops(
             &mut admission,
             &mut ir,
             &mut annotations,
@@ -986,10 +986,9 @@ pub(in crate::families) fn try_decode_zero_entity(
             &support_curve_ids,
             ownership_root.as_ref(),
             refusal,
-        ) {
+        ))? {
             Ok(counts) => counts,
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Some(Err(error)),
-            Err(_) => return None,
+            Err(error) => return Some(Err(error)),
         }
     };
 

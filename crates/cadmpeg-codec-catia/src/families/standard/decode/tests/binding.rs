@@ -793,6 +793,6 @@ fn select_journal_or_trim_plane_flags_perpendicular_disagreement() {
     )
     .expect("perpendicular plane");
     let (selected, disagreed) = select_journal_or_trim_plane(Some(approx.clone()), Some(&journal));
-    assert!(disagreed);
+    assert!(disagreed.is_some());
     assert_eq!(selected, Some(approx));
 }

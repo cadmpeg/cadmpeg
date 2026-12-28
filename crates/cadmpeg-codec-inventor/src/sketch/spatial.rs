@@ -316,7 +316,8 @@ pub(crate) fn inventory(
     document: &RseInventory<'_>,
 ) -> Result<Inventory, CodecError> {
     let mut inventory = Inventory::default();
-    for (segment, version, table) in document.record_tables(&[SegmentKind::PmDc]) {
+    for (segment, version, table) in document.record_tables(&[SegmentKind::PmDc, SegmentKind::AmDc])
+    {
         if !matches!(version, 15..=31) {
             continue;
         }

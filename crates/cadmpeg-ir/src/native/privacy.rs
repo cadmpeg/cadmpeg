@@ -99,12 +99,11 @@ pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
     if !capturing() {
         return;
     }
-    let Ok(value) = serde_json::from_str::<Value>(json) else {
+    let Ok(mut value) = super::replay::value(json) else {
         return;
     };
-    let mut fields = RecordFields::default();
-    let mut lanes: Vec<Vec<u8>> = Vec::new();
-    let mut element_widths: BTreeMap<String, bool> = BTreeMap::new();
+    let mut string_paths: Vec<(String, String)> = Vec::new();
+    let mut number_arrays: Vec<(String, String, Vec<u16>)> = Vec::new();
     let mut pending = vec![(&value, String::new())];
     while let Some((item, path)) = pending.pop() {
         match item {
@@ -127,26 +126,7 @@ pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
                         })
                         .collect::<Vec<_>>()
                         .join("/");
-                    let narrow = match element_widths.get(&shape) {
-                        Some(&narrow) => narrow,
-                        None => {
-                            let first = format!("{path}/0");
-                            let Some(refusal) =
-                                refusal::<T>(&value, &first, WIDE_NUMBER.into(), json.len())
-                            else {
-                                return;
-                            };
-                            element_widths.insert(shape, refusal != Refusal::None);
-                            refusal != Refusal::None
-                        }
-                    };
-                    if narrow {
-                        let narrow: Option<Vec<u8>> =
-                            units.iter().map(|&unit| u8::try_from(unit).ok()).collect();
-                        lanes.extend(narrow);
-                        lanes.push(units.iter().flat_map(|unit| unit.to_le_bytes()).collect());
-                        fields.payloads.insert(path);
-                    }
+                    number_arrays.push((path, shape, units));
                     continue;
                 }
                 for (index, value) in values.iter().enumerate() {
@@ -154,19 +134,47 @@ pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
                 }
             }
             Value::String(text) if path != "/id" => {
-                match refusal::<T>(&value, &path, PROBE.into(), json.len()) {
-                    None => return,
-                    Some(Refusal::None) => {}
-                    Some(Refusal::Value) => {
-                        fields.tokens.insert(path);
-                    }
-                    Some(Refusal::Payload) => {
-                        lanes.push(payload_bytes(text));
-                        fields.payloads.insert(path);
-                    }
-                }
+                string_paths.push((path, text.clone()));
             }
             _ => {}
+        }
+    }
+    let mut fields = RecordFields::default();
+    let mut lanes: Vec<Vec<u8>> = Vec::new();
+    let mut element_widths: BTreeMap<String, bool> = BTreeMap::new();
+    for (path, shape, units) in number_arrays {
+        let narrow = match element_widths.get(&shape) {
+            Some(&narrow) => narrow,
+            None => {
+                let first = format!("{path}/0");
+                let Some(refusal) =
+                    refusal::<T>(&mut value, &first, WIDE_NUMBER.into(), json.len())
+                else {
+                    return;
+                };
+                element_widths.insert(shape, refusal != Refusal::None);
+                refusal != Refusal::None
+            }
+        };
+        if narrow {
+            let narrow: Option<Vec<u8>> =
+                units.iter().map(|&unit| u8::try_from(unit).ok()).collect();
+            lanes.extend(narrow);
+            lanes.push(units.iter().flat_map(|unit| unit.to_le_bytes()).collect());
+            fields.payloads.insert(path);
+        }
+    }
+    for (path, text) in string_paths {
+        match refusal::<T>(&mut value, &path, PROBE.into(), json.len()) {
+            None => return,
+            Some(Refusal::None) => {}
+            Some(Refusal::Value) => {
+                fields.tokens.insert(path);
+            }
+            Some(Refusal::Payload) => {
+                lanes.push(payload_bytes(&text));
+                fields.payloads.insert(path);
+            }
         }
     }
     fields.tokens.retain(|path| {
@@ -228,7 +236,7 @@ enum Refusal {
 
 /// Reads `record` with `probe` at `path`; `None` when the probe limit is spent.
 fn refusal<T: DeserializeOwned>(
-    record: &Value,
+    record: &mut Value,
     path: &str,
     probe: Value,
     bytes: usize,
@@ -236,9 +244,13 @@ fn refusal<T: DeserializeOwned>(
     if !take_probe(bytes) {
         return None;
     }
-    let mut probed = record.clone();
-    *probed.pointer_mut(path)? = probe;
-    if cadmpeg_core::serde_erase::from_json_value::<T>(&probed).is_ok() {
+    let slot = record.pointer_mut(path)?;
+    let original = std::mem::replace(slot, probe);
+    let ok = cadmpeg_core::serde_erase::from_json_value::<T>(record).is_ok();
+    if let Some(slot) = record.pointer_mut(path) {
+        *slot = original;
+    }
+    if ok {
         return Some(Refusal::None);
     }
     let payload = CAPTURE.with(|capture| {

@@ -388,13 +388,13 @@ impl RevisionG2BlendConstruction {
             Some(second),
             Some(cache),
         ) = (
-            FiniteReal::array(wire.leading_parameters),
-            FiniteReal::optional(wire.center_range),
-            FiniteReal::array(wire.radii),
-            FiniteReal::optional(wire.u_range),
-            FiniteReal::optional(wire.v_range),
-            FiniteReal::array([wire.shape_parameter, wire.shape_length]),
-            FiniteReal::lanes(wire.discontinuities),
+            FiniteReal::admit(wire.leading_parameters),
+            FiniteReal::admit(wire.center_range),
+            FiniteReal::admit(wire.radii),
+            FiniteReal::admit(wire.u_range),
+            FiniteReal::admit(wire.v_range),
+            FiniteReal::admit([wire.shape_parameter, wire.shape_length]),
+            FiniteReal::admit(wire.discontinuities),
             first.admit(),
             second.admit(),
             wire.cache.admit(),
@@ -622,7 +622,7 @@ impl RevisionCompoundLoftConstruction {
             Some(entries),
             Some(direction),
         ) = (
-            FiniteReal::lanes(wire.discontinuities),
+            FiniteReal::admit(wire.discontinuities),
             wire.tail.admit(),
             wire.cache.admit(),
             wire.base_profile
@@ -783,7 +783,7 @@ impl<T> RevisionCompoundLoftTail<T> {
                 upper: FiniteReal::new(upper)?,
             },
             Self::Curve { interval, curve } => RevisionCompoundLoftTail::Curve {
-                interval: FiniteReal::array(interval)?,
+                interval: FiniteReal::admit(interval)?,
                 curve,
             },
         })
