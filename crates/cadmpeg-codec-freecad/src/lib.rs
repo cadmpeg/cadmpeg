@@ -22,6 +22,7 @@ mod design;
 mod dialect;
 mod drawing;
 mod drawing_content;
+mod drawing_formats;
 mod drawing_roles;
 mod element_map;
 mod enumeration;

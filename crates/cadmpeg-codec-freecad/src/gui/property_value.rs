@@ -4,7 +4,7 @@
 use cadmpeg_core::CodecError;
 
 use super::techdraw::validate_gui_techdraw_list;
-use crate::drawing::formats::record_tag;
+use crate::drawing_formats::record_tag;
 use crate::native::parse_bool;
 use crate::property_type::property_type;
 

@@ -184,7 +184,7 @@ pub(super) fn options(
         .filter_map(|field| {
             let stored = records
                 .iter()
-                .map(|record| super::content::child(*record, field.name))
+                .map(|record| child(*record, field.name))
                 .collect::<Vec<_>>();
             if stored.iter().all(Option::is_none) {
                 return None;
@@ -238,6 +238,13 @@ fn vector(node: Node<'_, '_>) -> Option<NativeOption> {
         .and_then(|((x, y), z)| FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }))
         .map(NativeOption::Vector)
         .or_else(|| Some(NativeOption::text(texts.join(" "))))
+}
+
+pub(crate) fn child<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    name: &str,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    node.children().find(|n| n.has_tag_name(name))
 }
 
 #[cfg(test)]

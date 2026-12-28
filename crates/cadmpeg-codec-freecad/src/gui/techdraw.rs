@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use roxmltree::Node;
 
 use super::property_value::{gui_list_count, sole_gui_list, validate_gui_records};
-use crate::drawing::formats::{field, fields, Field, Form, Place};
+use crate::drawing_formats::{field, fields, Field, Form, Place};
 use crate::native::parse_bool;
 
 const BASE_GEOMETRY: &[Field] = &[
