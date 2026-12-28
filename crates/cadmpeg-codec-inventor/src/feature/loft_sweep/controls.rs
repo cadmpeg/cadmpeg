@@ -12,7 +12,10 @@ use crate::feature::{
 use crate::pmdc::{type_id_string, PmDcReference};
 
 use super::projection::zero_control;
-use super::{FACE_LOOP_PARTICIPANT_TYPE, LOFT_MODE_TYPE, SECTION_CONDITION_TYPE, SECTION_TYPE};
+use super::{
+    FACE_LOOP_GROUP_TYPE, FACE_LOOP_PARTICIPANT_TYPE, LOFT_MODE_TYPE, SECTION_CONDITION_TYPE,
+    SECTION_TYPE,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeReason {
@@ -298,23 +301,86 @@ fn admit<'a>(
     Ok((admitted, op))
 }
 
-pub(crate) fn face_loop_participant<'a>(
+pub(crate) fn face_loop_participant<'a, 't>(
     label: &crate::label::PmDcFeatureLabel,
     sketch_ordinal: u32,
-    type_at: impl Fn(u32) -> Option<&'a str>,
+    type_at: impl Fn(u32) -> Option<&'t str>,
+    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
 ) -> bool {
     let [first, last] = label.participants.references() else {
         return false;
     };
     let others = [first, last]
         .into_iter()
-        .filter_map(|reference| reference.record_ordinal())
-        .filter(|ordinal| *ordinal != sketch_ordinal)
+        .filter(|reference| reference.record_ordinal() != Some(sketch_ordinal))
         .collect::<Vec<_>>();
-    let [other] = others.as_slice() else {
+    let [participant_ref] = others.as_slice() else {
         return false;
     };
-    type_at(*other) == Some(type_id_string(FACE_LOOP_PARTICIPANT_TYPE).as_str())
+    let Some(participant_ordinal) = participant_ref.record_ordinal() else {
+        return false;
+    };
+    let participant_type = type_id_string(FACE_LOOP_PARTICIPANT_TYPE);
+    let group_type = type_id_string(FACE_LOOP_GROUP_TYPE);
+    let face_item_type = type_id_string(crate::feature::FACE_ITEM_TYPE);
+    let edge_item_type = type_id_string(crate::feature::EDGE_ITEM_TYPE);
+    if type_at(participant_ordinal) != Some(participant_type.as_str()) {
+        return false;
+    }
+    let Some(participant) = property(**participant_ref) else {
+        return false;
+    };
+    let PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+        face_item,
+        edge_items,
+        group,
+        value: 1,
+    } = &participant.kind
+    else {
+        return false;
+    };
+    if participant.identity.type_id.as_str() != participant_type
+        || face_item.record_ordinal().and_then(&type_at) != Some(face_item_type.as_str())
+        || edge_items.references().is_empty()
+        || !edge_items.references().iter().all(|reference| {
+            reference.record_ordinal().and_then(&type_at) == Some(edge_item_type.as_str())
+        })
+        || group.record_ordinal().and_then(&type_at) != Some(group_type.as_str())
+    {
+        return false;
+    }
+    let Some(group_record) = property(*group) else {
+        return false;
+    };
+    let PmDcFeaturePropertyKind::LoftFaceLoopGroup {
+        state: -1,
+        items,
+        owner,
+    } = &group_record.kind
+    else {
+        return false;
+    };
+    if group_record.identity.type_id.as_str() != group_type
+        || owner.record_ordinal() != Some(participant_ordinal)
+    {
+        return false;
+    }
+    let expected = std::iter::once(face_item.record_ordinal())
+        .chain(
+            edge_items
+                .references()
+                .iter()
+                .copied()
+                .map(PmDcReference::record_ordinal),
+        )
+        .collect::<Vec<_>>();
+    let actual = items
+        .references()
+        .iter()
+        .copied()
+        .map(PmDcReference::record_ordinal)
+        .collect::<Vec<_>>();
+    expected.iter().all(Option::is_some) && actual == expected
 }
 
 pub(crate) fn wrapper_used_earlier(

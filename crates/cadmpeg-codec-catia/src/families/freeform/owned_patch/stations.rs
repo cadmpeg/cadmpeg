@@ -446,19 +446,22 @@ fn arc_parameter(
     first_arc: usize,
     extrapolation_sites: usize,
 ) -> Option<f64> {
-    let arc = usize::from(code.checked_sub(1)? / 4)
-        .checked_add(extrapolation_sites)?
-        .checked_sub(first_arc)?;
+    let shifted = i64::from(code.checked_sub(1)? / 4)
+        .checked_add(1)?
+        .checked_add(i64::try_from(extrapolation_sites).ok()?)?
+        .checked_sub(i64::try_from(first_arc).ok()?)?;
+    let arc = crate::families::knot_lane::arc_start(0, u32::try_from(shifted).ok()?)?;
     parameter_on_arc(t, knots, arc)
 }
 
 fn parameter_on_arc(t: f64, knots: &[f64], arc: usize) -> Option<f64> {
-    let a = *knots.get(arc)?;
-    let b = *knots.get(arc + 1)?;
-    if !t.is_finite() || t < -STATION_TOLERANCE || t > (b - a) + STATION_TOLERANCE {
-        return None;
-    }
-    Some(a + t.clamp(0.0, b - a))
+    crate::families::knot_lane::arc_local(
+        *knots.get(arc)?,
+        *knots.get(arc + 1)?,
+        t,
+        STATION_TOLERANCE,
+        true,
+    )
 }
 
 fn incidence_parameter(

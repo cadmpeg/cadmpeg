@@ -69,7 +69,7 @@ fn a_decoded_roster_owner_is_valid_and_keeps_every_body() {
     let binding = listed(&result);
     assert!(binding.body.is_some());
     assert_eq!(component(&binding), Some(u64::from(COMPONENT)));
-    assert!(binding.component_owner.unwrap().roster.is_some());
+    assert!(binding.state.component_owner.unwrap().roster.is_some());
     assert_valid_bindings(&result);
 }
 
@@ -132,7 +132,7 @@ fn a_decoded_roster_owner_is_assumed_only_where_its_product_definition_holds_the
             ..Default::default()
         };
         let result = decode(&design, &[0, 1]);
-        let body = listed(&result).body.unwrap();
+        let body = listed(&result).state.body.unwrap();
         let held = result
             .ir()
             .model

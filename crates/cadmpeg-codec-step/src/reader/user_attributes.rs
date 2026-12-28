@@ -215,7 +215,10 @@ pub(super) fn decode(
             }
             _ => continue,
         };
-        if name.trim().is_empty() || pmi_words::is_semantic_text(&name) {
+        if name.trim().is_empty()
+            || pmi_words::is_semantic_text(&name)
+            || pmi_words::is_general_tolerance_property(&name)
+        {
             continue;
         }
         let unread = |reason: &str| {
