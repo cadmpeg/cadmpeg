@@ -403,13 +403,14 @@ impl Read<'_> {
         self.held(record, |exact, lane, span| exact.fill(&lane.id, span))
     }
 
-    pub(in crate::design_v11) fn mirror_plane(
+    /// The mirror plane that the object of the mirror `record` holds.
+    pub(in crate::design_v11) fn mirror(
         &self,
         record: &records::Feature,
-    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+    ) -> Option<&crate::carchive::reader::WalkedMirror> {
         let exact = self.objects.witnessed.exact_profiles;
-        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
-        exact.mirror_plane(&lane.id, &record.name)
+        let lane = self.lane(|lane| exact.mirror(&lane.id, &record.name).is_some())?;
+        exact.mirror(&lane.id, &record.name)
     }
 
     /// The references that place the plane object that the mirror `record` names.
@@ -417,12 +418,12 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
-        let crate::carchive::reader::WalkedEntity::Datum(number) = self.mirror_plane(record)?
+        let crate::carchive::reader::WalkedEntity::Datum(number) = &self.mirror(record)?.plane
         else {
             return None;
         };
         let exact = self.objects.witnessed.exact_profiles;
-        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
+        let lane = self.lane(|lane| exact.mirror(&lane.id, &record.name).is_some())?;
         exact.numbered_plane(&lane.id, *number)
     }
 
