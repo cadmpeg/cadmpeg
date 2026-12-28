@@ -859,66 +859,93 @@ impl Lanes {
     fn add<const RATIONAL: bool>(&mut self, blend: f64, lanes: &Self) {
         self.add_with_mag::<RATIONAL>(blend, blend.abs(), lanes);
     }
+
+    /// Sums, then magnitudes, of one polynomial partial.
+    #[inline]
+    fn add_polynomial(
+        &mut self,
+        blend: f64,
+        mag: f64,
+        along_sum: &[f64; 3],
+        along_mag: &[f64; 3],
+        unit_sum: f64,
+        unit_mag: f64,
+    ) {
+        self.sum[0] += blend * along_sum[0];
+        self.sum[1] += blend * along_sum[1];
+        self.sum[2] += blend * along_sum[2];
+        self.sum[3] += blend * unit_sum;
+        self.magnitude[0] += mag * along_mag[0];
+        self.magnitude[1] += mag * along_mag[1];
+        self.magnitude[2] += mag * along_mag[2];
+        self.magnitude[3] += mag * unit_mag;
+    }
 }
 
-#[inline(never)]
-fn contract_fixed<
-    P: GridPole,
+#[inline(always)]
+fn read_pole<P: GridPole, const RATIONAL: bool>(pole: P) -> ([f64; 3], f64) {
+    let point = pole.point();
+    let weight = if RATIONAL { pole.weight() } else { 1.0 };
+    ([point.x, point.y, point.z], weight)
+}
+
+/// One tensor-product contraction.
+///
+/// `CHECK` applies the normal-range pole test. `ABS` forces absolute basis
+/// weights; with `ABS` false the point lane (`S == 1`, `L == 1`) blends
+/// magnitudes by the signed weight and copies the homogeneous sum into the
+/// magnitude afterwards. `UNROLL_POLY` writes the six polynomial partials of a
+/// full jet without the `LEVELS` loop. `CAP_V` sizes the v-basis scratch;
+/// `u_sup` and `v_sup` are the live supports.
+#[inline(always)]
+fn contract_kernel<
+    const CHECK: bool,
+    const ABS: bool,
+    const UNROLL_POLY: bool,
     const RATIONAL: bool,
     const S: usize,
     const L: usize,
     const N: usize,
     const M: usize,
-    const U_SUP: usize,
-    const V_SUP: usize,
+    const CAP_V: usize,
 >(
-    rows: &[Vec<P>],
-    bases: &[AxisBasis<N, M>; 2],
+    u_basis: &AxisBasis<N, M>,
+    v_basis: &AxisBasis<N, M>,
+    u_sup: usize,
+    v_sup: usize,
+    pole_at: impl Fn(usize, usize) -> ([f64; 3], f64),
 ) -> Option<([Lanes; S], [f64; 3])> {
-    if U_SUP > N || V_SUP > N {
-        return None;
-    }
-    let [u_basis, v_basis] = bases;
-    let u_first = u_basis.first();
-    let v_first = v_basis.first();
-    let rows: &[Vec<P>; U_SUP] = rows.get(u_first..u_first + U_SUP)?.try_into().ok()?;
-    for row in rows {
-        if row.len() < v_first + V_SUP {
-            return None;
-        }
-    }
-    let reference = rows[u_basis.largest()][v_first + v_basis.largest()].point();
-    let reference = [reference.x, reference.y, reference.z];
-    let mut v_lv = [[0.0_f64; V_SUP]; L];
-    let mut v_ab = [[0.0_f64; V_SUP]; L];
+    const POINT_FAST: bool = !ABS && S == 1 && L == 1;
+    let (reference, _) = pole_at(u_basis.largest(), v_basis.largest());
+    let mut v_lv = [[0.0_f64; CAP_V]; L];
+    let mut v_ab = [[0.0_f64; CAP_V]; L];
     for level in 0..L {
-        let src = &v_basis.levels[level][..V_SUP];
-        v_lv[level].copy_from_slice(src);
-        if !(S == 1 && L == 1) {
-            for (dst, &val) in v_ab[level].iter_mut().zip(src) {
-                *dst = val.abs();
+        v_lv[level][..v_sup].copy_from_slice(&v_basis.levels[level][..v_sup]);
+        if !POINT_FAST {
+            for (dst, src) in v_ab[level][..v_sup].iter_mut().zip(&v_lv[level][..v_sup]) {
+                *dst = src.abs();
             }
         }
     }
     let mut sums = [Lanes::default(); S];
     let mut admitted = true;
     if RATIONAL {
-        for (a, row) in rows.iter().enumerate() {
-            let cols: &[P; V_SUP] = row[v_first..v_first + V_SUP].try_into().ok()?;
+        for a in 0..u_sup {
             let mut along = [Lanes::default(); L];
-            for (b, pole) in cols.iter().enumerate() {
-                let point = pole.point();
-                let weight = pole.weight();
-                admitted &= in_weight_range(weight)
-                    & in_coord_range_or_zero(point.x)
-                    & in_coord_range_or_zero(point.y)
-                    & in_coord_range_or_zero(point.z);
-                let sx = (point.x - reference[0]) * weight;
-                let sy = (point.y - reference[1]) * weight;
-                let sz = (point.z - reference[2]) * weight;
+            for b in 0..v_sup {
+                let (point, weight) = pole_at(a, b);
+                if CHECK {
+                    admitted &= in_weight_range(weight)
+                        & in_coord_range_or_zero(point[0])
+                        & in_coord_range_or_zero(point[1])
+                        & in_coord_range_or_zero(point[2]);
+                }
+                let sx = (point[0] - reference[0]) * weight;
+                let sy = (point[1] - reference[1]) * weight;
+                let sz = (point[2] - reference[2]) * weight;
                 let s = [sx, sy, sz, weight];
                 let m = [sx.abs(), sy.abs(), sz.abs(), weight];
-                if S == 1 && L == 1 {
+                if POINT_FAST {
                     let blend = v_lv[0][b];
                     for (dst, &val) in along[0].sum.iter_mut().zip(&s) {
                         *dst += blend * val;
@@ -931,14 +958,18 @@ fn contract_fixed<
                         let blend = v_lv[level][b];
                         let mag = v_ab[level][b];
                         let dst = &mut along[level];
-                        for lane in 0..4 {
-                            dst.sum[lane] += blend * s[lane];
-                            dst.magnitude[lane] += mag * m[lane];
-                        }
+                        dst.sum[0] += blend * s[0];
+                        dst.sum[1] += blend * s[1];
+                        dst.sum[2] += blend * s[2];
+                        dst.sum[3] += blend * s[3];
+                        dst.magnitude[0] += mag * m[0];
+                        dst.magnitude[1] += mag * m[1];
+                        dst.magnitude[2] += mag * m[2];
+                        dst.magnitude[3] += mag * m[3];
                     }
                 }
             }
-            if S == 1 && L == 1 {
+            if POINT_FAST {
                 let blend = u_basis.levels[0][a];
                 for (dst, &val) in sums[0].sum.iter_mut().zip(&along[0].sum) {
                     *dst += blend * val;
@@ -975,7 +1006,7 @@ fn contract_fixed<
                 }
             }
         }
-        if S == 1 && L == 1 {
+        if POINT_FAST {
             sums[0].magnitude[3] = sums[0].sum[3];
         }
     } else {
@@ -984,31 +1015,32 @@ fn contract_fixed<
         for level in 0..L {
             let mut s = 0.0_f64;
             let mut m = 0.0_f64;
-            for (&val, &ab) in v_lv[level].iter().zip(&v_ab[level]) {
+            for (&val, &ab) in v_lv[level][..v_sup].iter().zip(&v_ab[level][..v_sup]) {
                 s += val;
-                if !(S == 1 && L == 1) {
+                if !POINT_FAST {
                     m += ab;
                 }
             }
             unit_sum[level] = s;
-            unit_mag[level] = if S == 1 && L == 1 { s } else { m };
+            unit_mag[level] = if POINT_FAST { s } else { m };
         }
-        for (a, row) in rows.iter().enumerate() {
-            let cols: &[P; V_SUP] = row[v_first..v_first + V_SUP].try_into().ok()?;
+        for a in 0..u_sup {
             let mut along_sum = [[0.0_f64; 3]; L];
             let mut along_mag = [[0.0_f64; 3]; L];
-            for (b, pole) in cols.iter().enumerate() {
-                let point = pole.point();
-                admitted &= in_coord_range_or_zero(point.x)
-                    & in_coord_range_or_zero(point.y)
-                    & in_coord_range_or_zero(point.z);
-                let dx = point.x - reference[0];
-                let dy = point.y - reference[1];
-                let dz = point.z - reference[2];
+            for b in 0..v_sup {
+                let (point, _) = pole_at(a, b);
+                if CHECK {
+                    admitted &= in_coord_range_or_zero(point[0])
+                        & in_coord_range_or_zero(point[1])
+                        & in_coord_range_or_zero(point[2]);
+                }
+                let dx = point[0] - reference[0];
+                let dy = point[1] - reference[1];
+                let dz = point[2] - reference[2];
                 let adx = dx.abs();
                 let ady = dy.abs();
                 let adz = dz.abs();
-                if S == 1 && L == 1 {
+                if POINT_FAST {
                     let blend = v_lv[0][b];
                     along_sum[0][0] += blend * dx;
                     along_sum[0][1] += blend * dy;
@@ -1029,7 +1061,7 @@ fn contract_fixed<
                     }
                 }
             }
-            if S == 1 && L == 1 {
+            if POINT_FAST {
                 let blend = u_basis.levels[0][a];
                 sums[0].sum[0] += blend * along_sum[0][0];
                 sums[0].sum[1] += blend * along_sum[0][1];
@@ -1038,6 +1070,30 @@ fn contract_fixed<
                 sums[0].magnitude[0] += blend * along_mag[0][0];
                 sums[0].magnitude[1] += blend * along_mag[0][1];
                 sums[0].magnitude[2] += blend * along_mag[0][2];
+            } else if UNROLL_POLY {
+                let u0 = u_basis.levels[0][a];
+                let u1 = u_basis.levels[1][a];
+                let u2 = u_basis.levels[2][a];
+                let au0 = u0.abs();
+                let au1 = u1.abs();
+                let au2 = u2.abs();
+                for (sum, (blend, mag, v_level)) in sums.iter_mut().zip([
+                    (u0, au0, 0),
+                    (u1, au1, 0),
+                    (u0, au0, 1),
+                    (u2, au2, 0),
+                    (u1, au1, 1),
+                    (u0, au0, 2),
+                ]) {
+                    sum.add_polynomial(
+                        blend,
+                        mag,
+                        &along_sum[v_level],
+                        &along_mag[v_level],
+                        unit_sum[v_level],
+                        unit_mag[v_level],
+                    );
+                }
             } else {
                 let mut u_lv = [0.0_f64; L];
                 let mut u_ab = [0.0_f64; L];
@@ -1047,24 +1103,57 @@ fn contract_fixed<
                     u_ab[level] = val.abs();
                 }
                 for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
-                    let blend = u_lv[u_level];
-                    let mag = u_ab[u_level];
-                    sum.sum[0] += blend * along_sum[v_level][0];
-                    sum.sum[1] += blend * along_sum[v_level][1];
-                    sum.sum[2] += blend * along_sum[v_level][2];
-                    sum.sum[3] += blend * unit_sum[v_level];
-                    sum.magnitude[0] += mag * along_mag[v_level][0];
-                    sum.magnitude[1] += mag * along_mag[v_level][1];
-                    sum.magnitude[2] += mag * along_mag[v_level][2];
-                    sum.magnitude[3] += mag * unit_mag[v_level];
+                    sum.add_polynomial(
+                        u_lv[u_level],
+                        u_ab[u_level],
+                        &along_sum[v_level],
+                        &along_mag[v_level],
+                        unit_sum[v_level],
+                        unit_mag[v_level],
+                    );
                 }
             }
         }
-        if S == 1 && L == 1 {
+        if POINT_FAST {
             sums[0].magnitude[3] = sums[0].sum[3];
         }
     }
     admitted.then_some((sums, reference))
+}
+
+#[inline(never)]
+fn contract_fixed<
+    P: GridPole,
+    const RATIONAL: bool,
+    const S: usize,
+    const L: usize,
+    const N: usize,
+    const M: usize,
+    const U_SUP: usize,
+    const V_SUP: usize,
+>(
+    rows: &[Vec<P>],
+    bases: &[AxisBasis<N, M>; 2],
+) -> Option<([Lanes; S], [f64; 3])> {
+    if U_SUP > N || V_SUP > N {
+        return None;
+    }
+    let [u_basis, v_basis] = bases;
+    let u_first = u_basis.first();
+    let v_first = v_basis.first();
+    let rows: &[Vec<P>; U_SUP] = rows.get(u_first..u_first + U_SUP)?.try_into().ok()?;
+    for row in rows {
+        if row.len() < v_first + V_SUP {
+            return None;
+        }
+    }
+    contract_kernel::<true, false, false, RATIONAL, S, L, N, M, V_SUP>(
+        u_basis,
+        v_basis,
+        U_SUP,
+        V_SUP,
+        |a, b| read_pole::<P, RATIONAL>(rows[a][v_first + b]),
+    )
 }
 
 /// Stack-allocated local control net for a single `(u_span, v_span)` on
@@ -1164,200 +1253,20 @@ fn contract_from_patch_fixed<
         return None;
     }
     let [u_basis, v_basis] = bases;
-    let reference = patch.poles[u_basis.largest()][v_basis.largest()];
-    let mut v_lv = [[0.0_f64; V_SUP]; L];
-    let mut v_ab = [[0.0_f64; V_SUP]; L];
-    for level in 0..L {
-        let src = &v_basis.levels[level][..V_SUP];
-        v_lv[level].copy_from_slice(src);
-        if !(S == 1 && L == 1) {
-            for (dst, &val) in v_ab[level].iter_mut().zip(src) {
-                *dst = val.abs();
-            }
-        }
-    }
-    let mut sums = [Lanes::default(); S];
-    if RATIONAL {
-        for a in 0..U_SUP {
-            let mut along = [Lanes::default(); L];
-            for b in 0..V_SUP {
-                let point = patch.poles[a][b];
-                let weight = patch.weights[a][b];
-                let sx = (point[0] - reference[0]) * weight;
-                let sy = (point[1] - reference[1]) * weight;
-                let sz = (point[2] - reference[2]) * weight;
-                let mx = sx.abs();
-                let my = sy.abs();
-                let mz = sz.abs();
-                if S == 1 && L == 1 {
-                    let blend = v_lv[0][b];
-                    along[0].sum[0] += blend * sx;
-                    along[0].sum[1] += blend * sy;
-                    along[0].sum[2] += blend * sz;
-                    along[0].sum[3] += blend * weight;
-                    along[0].magnitude[0] += blend * mx;
-                    along[0].magnitude[1] += blend * my;
-                    along[0].magnitude[2] += blend * mz;
-                } else {
-                    for (level, along) in along.iter_mut().enumerate() {
-                        let blend = v_lv[level][b];
-                        let mag = v_ab[level][b];
-                        along.sum[0] += blend * sx;
-                        along.sum[1] += blend * sy;
-                        along.sum[2] += blend * sz;
-                        along.sum[3] += blend * weight;
-                        along.magnitude[0] += mag * mx;
-                        along.magnitude[1] += mag * my;
-                        along.magnitude[2] += mag * mz;
-                        along.magnitude[3] += mag * weight;
-                    }
-                }
-            }
-            if S == 1 && L == 1 {
-                let blend = u_basis.levels[0][a];
-                sums[0].sum[0] += blend * along[0].sum[0];
-                sums[0].sum[1] += blend * along[0].sum[1];
-                sums[0].sum[2] += blend * along[0].sum[2];
-                sums[0].sum[3] += blend * along[0].sum[3];
-                sums[0].magnitude[0] += blend * along[0].magnitude[0];
-                sums[0].magnitude[1] += blend * along[0].magnitude[1];
-                sums[0].magnitude[2] += blend * along[0].magnitude[2];
-            } else if S == 6 && L == 3 {
-                let u0 = u_basis.levels[0][a];
-                let u1 = u_basis.levels[1][a];
-                let u2 = u_basis.levels[2][a];
-                let au0 = u0.abs();
-                let au1 = u1.abs();
-                let au2 = u2.abs();
-                sums[0].add_with_mag::<true>(u0, au0, &along[0]);
-                sums[1].add_with_mag::<true>(u1, au1, &along[0]);
-                sums[2].add_with_mag::<true>(u0, au0, &along[1]);
-                sums[3].add_with_mag::<true>(u2, au2, &along[0]);
-                sums[4].add_with_mag::<true>(u1, au1, &along[1]);
-                sums[5].add_with_mag::<true>(u0, au0, &along[2]);
-            } else {
-                let mut u_lv = [0.0_f64; L];
-                let mut u_ab = [0.0_f64; L];
-                for level in 0..L {
-                    let val = u_basis.levels[level][a];
-                    u_lv[level] = val;
-                    u_ab[level] = val.abs();
-                }
-                for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
-                    sum.add_with_mag::<true>(u_lv[u_level], u_ab[u_level], &along[v_level]);
-                }
-            }
-        }
-        if S == 1 && L == 1 {
-            sums[0].magnitude[3] = sums[0].sum[3];
-        }
-    } else {
-        let mut unit_sum = [0.0_f64; L];
-        let mut unit_mag = [0.0_f64; L];
-        for level in 0..L {
-            let mut s = 0.0_f64;
-            let mut m = 0.0_f64;
-            for (&val, &ab) in v_lv[level].iter().zip(&v_ab[level]) {
-                s += val;
-                if !(S == 1 && L == 1) {
-                    m += ab;
-                }
-            }
-            unit_sum[level] = s;
-            unit_mag[level] = if S == 1 && L == 1 { s } else { m };
-        }
-        for a in 0..U_SUP {
-            let mut along_sum = [[0.0_f64; 3]; L];
-            let mut along_mag = [[0.0_f64; 3]; L];
-            for b in 0..V_SUP {
-                let point = patch.poles[a][b];
-                let dx = point[0] - reference[0];
-                let dy = point[1] - reference[1];
-                let dz = point[2] - reference[2];
-                let adx = dx.abs();
-                let ady = dy.abs();
-                let adz = dz.abs();
-                if S == 1 && L == 1 {
-                    let blend = v_lv[0][b];
-                    along_sum[0][0] += blend * dx;
-                    along_sum[0][1] += blend * dy;
-                    along_sum[0][2] += blend * dz;
-                    along_mag[0][0] += blend * adx;
-                    along_mag[0][1] += blend * ady;
-                    along_mag[0][2] += blend * adz;
-                } else {
-                    for level in 0..L {
-                        let blend = v_lv[level][b];
-                        let mag = v_ab[level][b];
-                        along_sum[level][0] += blend * dx;
-                        along_sum[level][1] += blend * dy;
-                        along_sum[level][2] += blend * dz;
-                        along_mag[level][0] += mag * adx;
-                        along_mag[level][1] += mag * ady;
-                        along_mag[level][2] += mag * adz;
-                    }
-                }
-            }
-            if S == 1 && L == 1 {
-                let blend = u_basis.levels[0][a];
-                sums[0].sum[0] += blend * along_sum[0][0];
-                sums[0].sum[1] += blend * along_sum[0][1];
-                sums[0].sum[2] += blend * along_sum[0][2];
-                sums[0].sum[3] += blend * unit_sum[0];
-                sums[0].magnitude[0] += blend * along_mag[0][0];
-                sums[0].magnitude[1] += blend * along_mag[0][1];
-                sums[0].magnitude[2] += blend * along_mag[0][2];
-            } else if S == 6 && L == 3 {
-                let u0 = u_basis.levels[0][a];
-                let u1 = u_basis.levels[1][a];
-                let u2 = u_basis.levels[2][a];
-                let au0 = u0.abs();
-                let au1 = u1.abs();
-                let au2 = u2.abs();
-                for (sum, (blend, mag, v_level)) in sums.iter_mut().zip([
-                    (u0, au0, 0),
-                    (u1, au1, 0),
-                    (u0, au0, 1),
-                    (u2, au2, 0),
-                    (u1, au1, 1),
-                    (u0, au0, 2),
-                ]) {
-                    sum.sum[0] += blend * along_sum[v_level][0];
-                    sum.sum[1] += blend * along_sum[v_level][1];
-                    sum.sum[2] += blend * along_sum[v_level][2];
-                    sum.sum[3] += blend * unit_sum[v_level];
-                    sum.magnitude[0] += mag * along_mag[v_level][0];
-                    sum.magnitude[1] += mag * along_mag[v_level][1];
-                    sum.magnitude[2] += mag * along_mag[v_level][2];
-                    sum.magnitude[3] += mag * unit_mag[v_level];
-                }
-            } else {
-                let mut u_lv = [0.0_f64; L];
-                let mut u_ab = [0.0_f64; L];
-                for level in 0..L {
-                    let val = u_basis.levels[level][a];
-                    u_lv[level] = val;
-                    u_ab[level] = val.abs();
-                }
-                for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
-                    let blend = u_lv[u_level];
-                    let mag = u_ab[u_level];
-                    sum.sum[0] += blend * along_sum[v_level][0];
-                    sum.sum[1] += blend * along_sum[v_level][1];
-                    sum.sum[2] += blend * along_sum[v_level][2];
-                    sum.sum[3] += blend * unit_sum[v_level];
-                    sum.magnitude[0] += mag * along_mag[v_level][0];
-                    sum.magnitude[1] += mag * along_mag[v_level][1];
-                    sum.magnitude[2] += mag * along_mag[v_level][2];
-                    sum.magnitude[3] += mag * unit_mag[v_level];
-                }
-            }
-        }
-        if S == 1 && L == 1 {
-            sums[0].magnitude[3] = sums[0].sum[3];
-        }
-    }
-    Some((sums, reference))
+    contract_kernel::<
+        false,
+        false,
+        { !RATIONAL && S == 6 && L == 3 },
+        RATIONAL,
+        S,
+        L,
+        CUBIC_SUPPORT,
+        M,
+        V_SUP,
+    >(u_basis, v_basis, U_SUP, V_SUP, |a, b| {
+        let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
+        (patch.poles[a][b], weight)
+    })
 }
 
 #[inline]
@@ -1459,101 +1368,26 @@ fn contract_generic<
     bases: &[AxisBasis<N, M>; 2],
 ) -> Option<([Lanes; S], [f64; 3])> {
     let [u_basis, v_basis] = bases;
-    let columns = v_basis.first()..v_basis.first() + v_basis.degree + 1;
-    let rows = rows.get(u_basis.first()..u_basis.first() + u_basis.degree + 1)?;
-    let reference = rows
-        .get(u_basis.largest())?
-        .get(columns.start + v_basis.largest())?
-        .point();
-    let reference = [reference.x, reference.y, reference.z];
-    let mut sums = [Lanes::default(); S];
-    let mut admitted = true;
-    if RATIONAL {
-        for (a, row) in rows.iter().enumerate() {
-            let mut along = [Lanes::default(); L];
-            for (b, pole) in row.get(columns.clone())?.iter().enumerate() {
-                let point = pole.point();
-                let weight = pole.weight();
-                admitted &= in_weight_range(weight)
-                    & in_coord_range_or_zero(point.x)
-                    & in_coord_range_or_zero(point.y)
-                    & in_coord_range_or_zero(point.z);
-                let sx = (point.x - reference[0]) * weight;
-                let sy = (point.y - reference[1]) * weight;
-                let sz = (point.z - reference[2]) * weight;
-                let mx = sx.abs();
-                let my = sy.abs();
-                let mz = sz.abs();
-                for (level, along) in along.iter_mut().enumerate() {
-                    let blend = v_basis.levels[level][b];
-                    let mag = blend.abs();
-                    along.sum[0] += blend * sx;
-                    along.sum[1] += blend * sy;
-                    along.sum[2] += blend * sz;
-                    along.sum[3] += blend * weight;
-                    along.magnitude[0] += mag * mx;
-                    along.magnitude[1] += mag * my;
-                    along.magnitude[2] += mag * mz;
-                    along.magnitude[3] += mag * weight;
-                }
-            }
-            for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
-                sum.add::<true>(u_basis.levels[u_level][a], &along[v_level]);
-            }
-        }
-    } else {
-        let mut unit_sum = [0.0_f64; L];
-        let mut unit_mag = [0.0_f64; L];
-        for level in 0..L {
-            let mut s = 0.0_f64;
-            let mut m = 0.0_f64;
-            for &value in v_basis.level(level) {
-                s += value;
-                m += value.abs();
-            }
-            unit_sum[level] = s;
-            unit_mag[level] = m;
-        }
-        for (a, row) in rows.iter().enumerate() {
-            let mut along_sum = [[0.0_f64; 3]; L];
-            let mut along_mag = [[0.0_f64; 3]; L];
-            for (b, pole) in row.get(columns.clone())?.iter().enumerate() {
-                let point = pole.point();
-                admitted &= in_coord_range_or_zero(point.x)
-                    & in_coord_range_or_zero(point.y)
-                    & in_coord_range_or_zero(point.z);
-                let dx = point.x - reference[0];
-                let dy = point.y - reference[1];
-                let dz = point.z - reference[2];
-                let adx = dx.abs();
-                let ady = dy.abs();
-                let adz = dz.abs();
-                for level in 0..L {
-                    let blend = v_basis.levels[level][b];
-                    let mag = blend.abs();
-                    along_sum[level][0] += blend * dx;
-                    along_sum[level][1] += blend * dy;
-                    along_sum[level][2] += blend * dz;
-                    along_mag[level][0] += mag * adx;
-                    along_mag[level][1] += mag * ady;
-                    along_mag[level][2] += mag * adz;
-                }
-            }
-            for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
-                let blend = u_basis.levels[u_level][a];
-                let mag = blend.abs();
-                sum.sum[0] += blend * along_sum[v_level][0];
-                sum.sum[1] += blend * along_sum[v_level][1];
-                sum.sum[2] += blend * along_sum[v_level][2];
-                sum.sum[3] += blend * unit_sum[v_level];
-                sum.magnitude[0] += mag * along_mag[v_level][0];
-                sum.magnitude[1] += mag * along_mag[v_level][1];
-                sum.magnitude[2] += mag * along_mag[v_level][2];
-                sum.magnitude[3] += mag * unit_mag[v_level];
-            }
+    let u_sup = u_basis.degree + 1;
+    let v_sup = v_basis.degree + 1;
+    if u_sup > N || v_sup > N {
+        return None;
+    }
+    let u_first = u_basis.first();
+    let v_first = v_basis.first();
+    let window = rows.get(u_first..u_first + u_sup)?;
+    for row in window {
+        if row.len() < v_first + v_sup {
+            return None;
         }
     }
-    admitted.then_some((sums, reference))
+    contract_kernel::<true, true, false, RATIONAL, S, L, N, M, N>(
+        u_basis,
+        v_basis,
+        u_sup,
+        v_sup,
+        |a, b| read_pole::<P, RATIONAL>(window[a][v_first + b]),
+    )
 }
 
 #[inline]
@@ -2604,25 +2438,24 @@ fn grid_first_from_cached<P: GridPole, const RATIONAL: bool>(
             }
             let u_s = u_slopes[a];
             let u_sm = u_s.abs();
-            sums[DU].sum[0] += u_s * along_sum[0][0];
-            sums[DU].sum[1] += u_s * along_sum[0][1];
-            sums[DU].sum[2] += u_s * along_sum[0][2];
-            sums[DU].sum[3] += u_s * unit_sum_0;
-            sums[DU].magnitude[0] += u_sm * along_mag[0][0];
-            sums[DU].magnitude[1] += u_sm * along_mag[0][1];
-            sums[DU].magnitude[2] += u_sm * along_mag[0][2];
-            sums[DU].magnitude[3] += u_sm * unit_mag_0;
-
+            sums[DU].add_polynomial(
+                u_s,
+                u_sm,
+                &along_sum[0],
+                &along_mag[0],
+                unit_sum_0,
+                unit_mag_0,
+            );
             let u_v = cache.u_values[a];
             let u_vm = u_v.abs();
-            sums[DV].sum[0] += u_v * along_sum[1][0];
-            sums[DV].sum[1] += u_v * along_sum[1][1];
-            sums[DV].sum[2] += u_v * along_sum[1][2];
-            sums[DV].sum[3] += u_v * unit_sum_1;
-            sums[DV].magnitude[0] += u_vm * along_mag[1][0];
-            sums[DV].magnitude[1] += u_vm * along_mag[1][1];
-            sums[DV].magnitude[2] += u_vm * along_mag[1][2];
-            sums[DV].magnitude[3] += u_vm * unit_mag_1;
+            sums[DV].add_polynomial(
+                u_v,
+                u_vm,
+                &along_sum[1],
+                &along_mag[1],
+                unit_sum_1,
+                unit_mag_1,
+            );
         }
     }
     let acceptance = acceptance_for(u_deg, v_deg)?;
