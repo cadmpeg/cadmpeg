@@ -257,16 +257,7 @@ impl CarrierEquation {
         if let Self::Plane(plane) = self {
             let (origin, normal) = plane.directed()?;
             let distance = point.vector_from(origin).dot(*normal.as_raw());
-            let scale = point
-                .x
-                .abs()
-                .max(point.y.abs())
-                .max(point.z.abs())
-                .max(origin.x.abs())
-                .max(origin.y.abs())
-                .max(origin.z.abs())
-                .max(1.0);
-            return Some((distance, Some(scale)));
+            return Some((distance, None));
         }
         let form = self.revolved_form()?;
         let radius = match form.profile {
@@ -472,7 +463,7 @@ pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 
                             .map(f64::abs)
                             .fold(1.0, f64::max);
                         (dot(plane.normal, point) - dot(plane.normal, plane.origin)).abs()
-                            <= EPS_PLANE_RESIDUAL * scale
+                            <= EPS_PLANE_RESIDUAL.max(EPS_NEAR_ZERO * scale)
                     })
                 {
                     return Some(point);
@@ -1881,5 +1872,37 @@ mod tests {
         for (actual, expected) in solved.into_iter().zip(target) {
             assert!((actual - expected).abs() <= 1.0e-9 * expected.abs());
         }
+        let mut inconsistent = planes.to_vec();
+        inconsistent.push(PlaneEquation {
+            origin: [target[0], target[1], target[2] + 1.0e-3 * 1.0e12],
+            normal: [0.0, 0.0, 1.0],
+        });
+        assert!(
+            super::solve_planes(&inconsistent).is_none(),
+            "plane off by 1e-3 * scale must be rejected"
+        );
+        let scale = 1.0e6_f64;
+        let small_offset = [
+            PlaneEquation {
+                origin: [scale, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+            },
+            PlaneEquation {
+                origin: [0.0, scale, 0.0],
+                normal: [0.0, 1.0, 0.0],
+            },
+            PlaneEquation {
+                origin: [0.0, 0.0, scale],
+                normal: [0.0, 0.0, 1.0],
+            },
+            PlaneEquation {
+                origin: [scale, scale, scale + 1.0e-4],
+                normal: [0.0, 0.0, 1.0],
+            },
+        ];
+        assert!(
+            super::solve_planes(&small_offset).is_none(),
+            "plane off by 1e-4 mm at 1e6 mm scale must be rejected"
+        );
     }
 }

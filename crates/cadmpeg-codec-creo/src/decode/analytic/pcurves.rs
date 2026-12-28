@@ -1223,53 +1223,34 @@ fn sampled_planar_circle_carrier(
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = geometry else {
         return None;
     };
-    let points: Vec<[f64; 2]> = samples
+    let point2s: Vec<Point2> = samples
         .samples
         .iter()
-        .map(|sample| sample[face_index])
+        .map(|sample| Point2::new(sample[face_index][0], sample[face_index][1]))
         .collect();
-    if points.len() < 4 || points.iter().flatten().any(|value| !value.is_finite()) {
+    if point2s.len() < 4
+        || point2s
+            .iter()
+            .any(|point| !point.u.is_finite() || !point.v.is_finite())
+    {
         return None;
     }
-    let first = points[0];
-    let second = *points.iter().max_by(|left, right| {
-        let distance = |point: &[f64; 2]| {
-            let dx = point[0] - first[0];
-            let dy = point[1] - first[1];
-            dx * dx + dy * dy
-        };
-        distance(left).total_cmp(&distance(right))
-    })?;
-    let span = (second[0] - first[0]).hypot(second[1] - first[1]);
-    if span <= EPS_NEAR_ZERO {
-        return None;
-    }
-    let max_area_point = points.iter().copied().max_by(|left, right| {
-        let area = |point: &[f64; 2]| {
-            ((second[0] - first[0]) * (point[1] - first[1])
-                - (second[1] - first[1]) * (point[0] - first[0]))
-                .abs()
-        };
-        area(left).total_cmp(&area(right))
-    })?;
-    let max_area = ((second[0] - first[0]) * (max_area_point[1] - first[1])
-        - (second[1] - first[1]) * (max_area_point[0] - first[0]))
-        .abs();
-    let sagitta = max_area / span;
-    if !sagitta.is_finite()
+    let (triangle, span, sagitta) = crate::curve::widest_circle_triangle(&point2s)?;
+    let max_area = sagitta * span;
+    if span <= EPS_NEAR_ZERO
+        || !sagitta.is_finite()
         || max_area <= EPS_NEAR_ZERO * span * span
         || sagitta <= SAMPLED_PLANAR_CIRCLE_SAGITTA_RATIO * EPS_SAMPLED_PLANAR_CIRCLE
     {
         return None;
     }
-    let point2s: Vec<Point2> = points.iter().map(|&[u, v]| Point2::new(u, v)).collect();
-    let (center, radius) = crate::curve::fit_planar_circle(&point2s, |radius| {
-        if radius <= EPS_NEAR_ZERO || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT {
-            -1.0
-        } else {
-            EPS_SAMPLED_PLANAR_CIRCLE
-        }
-    })?;
+    let (center, radius, best_error) = crate::curve::fit_planar_circle(&point2s, triangle)?;
+    if radius <= EPS_NEAR_ZERO
+        || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT
+        || best_error > EPS_SAMPLED_PLANAR_CIRCLE
+    {
+        return None;
+    }
     let Point2 {
         u: center_u,
         v: center_v,
@@ -1551,7 +1532,11 @@ fn candidate_agrees_with_geometry(
                 if delta > std::f64::consts::PI {
                     delta -= std::f64::consts::TAU;
                 }
-                PCURVE_CARRIER_SAMPLE_PARAMETERS.map(|f| t0 + f * delta)
+                if delta.abs() <= EPS_NEAR_ZERO {
+                    [0.0, 0.2, 0.4, 0.6, 0.8].map(|f| t0 + f * std::f64::consts::TAU)
+                } else {
+                    PCURVE_CARRIER_SAMPLE_PARAMETERS.map(|f| t0 + f * delta)
+                }
             }
             _ => PCURVE_CARRIER_SAMPLE_PARAMETERS,
         },

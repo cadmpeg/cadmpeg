@@ -314,7 +314,7 @@ pub(super) fn fc05_model_frame(
     }
 }
 
-const EPS_FC05_CAP_FRAME: f64 = 1.0e-9;
+pub(super) const EPS_FC05_CAP_FRAME: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 pub(super) struct Fc05CapPairFrame {
@@ -416,4 +416,3 @@ fn stated_carrier<T, E: std::fmt::Display>(
         })
         .ok()
 }
-

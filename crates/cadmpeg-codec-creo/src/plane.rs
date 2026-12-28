@@ -57,7 +57,12 @@ pub(crate) struct PlaneChart {
 
 #[derive(Default)]
 pub(crate) struct PlaneCandidateMemo(
-    pub(crate) Option<OnceCell<BTreeMap<u32, Vec<PlaneCandidate>>>>,
+    pub(crate)  Option<
+        OnceCell<(
+            BTreeMap<u32, Vec<PlaneCandidate>>,
+            std::collections::BTreeSet<u32>,
+        )>,
+    >,
 );
 
 impl PlaneCandidateMemo {

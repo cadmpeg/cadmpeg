@@ -8060,13 +8060,9 @@ fn fc05_scalar(body: &[u8], offset: usize) -> Option<(f64, usize)> {
     )
 }
 
-/// Fits a 2D circle to `points` using the widest triangle and least-squares
-/// refinement (`circle::fitted`), returning the better fit when its maximum
-/// radial error satisfies `tolerance(radius)`.
-pub(crate) fn fit_planar_circle(
-    points: &[Point2],
-    tolerance: impl FnOnce(f64) -> f64,
-) -> Option<(cadmpeg_ir::units::FinitePoint2, f64)> {
+/// Returns the widest triangle `(first, second, third)` in `points` along with
+/// its chord `span` and `sagitta`.
+pub(crate) fn widest_circle_triangle(points: &[Point2]) -> Option<([Point2; 3], f64, f64)> {
     let first = *points.first()?;
     let second = *points.iter().max_by(|left, right| {
         let distance = |point: &Point2| {
@@ -8076,6 +8072,7 @@ pub(crate) fn fit_planar_circle(
         };
         distance(left).total_cmp(&distance(right))
     })?;
+    let span = (second.u - first.u).hypot(second.v - first.v);
     let third = *points.iter().max_by(|left, right| {
         let area = |point: &Point2| {
             ((second.u - first.u) * (point.v - first.v)
@@ -8084,6 +8081,18 @@ pub(crate) fn fit_planar_circle(
         };
         area(left).total_cmp(&area(right))
     })?;
+    let max_area = ((second.u - first.u) * (third.v - first.v)
+        - (second.v - first.v) * (third.u - first.u))
+        .abs();
+    Some(([first, second, third], span, max_area / span))
+}
+
+/// Fits a 2D circle to `points` seeded by `triangle` (`circle::through`) and
+/// refined with `circle::fitted`, returning `(center, radius, max_error)`.
+pub(crate) fn fit_planar_circle(
+    points: &[Point2],
+    [first, second, third]: [Point2; 3],
+) -> Option<(cadmpeg_ir::units::FinitePoint2, f64, f64)> {
     let max_radial_error = |center: cadmpeg_ir::units::FinitePoint2, radius: f64| -> f64 {
         let center = center.get();
         points
@@ -8101,7 +8110,9 @@ pub(crate) fn fit_planar_circle(
             best_error = fitted_error;
         }
     }
-    (best_error.is_finite() && best_error <= tolerance(radius)).then_some((center, radius))
+    best_error
+        .is_finite()
+        .then_some((center, radius, best_error))
 }
 
 pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circle> {
@@ -8159,20 +8170,20 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
             .iter()
             .map(|point| Point2::new(point.0, point.1))
             .collect();
-        let Some((center, radius)) =
-            fit_planar_circle(&point2s, |radius| EPS_CIRCLE_RESIDUAL * radius)
-        else {
+        let Some((triangle, _, _)) = widest_circle_triangle(&point2s) else {
             continue;
         };
+        let Some((center, radius, max_residual)) = fit_planar_circle(&point2s, triangle) else {
+            continue;
+        };
+        if max_residual > EPS_CIRCLE_RESIDUAL * radius {
+            continue;
+        }
         let Point2 {
             u: center_x,
             v: center_z,
         } = center.get();
         let first = points[0];
-        let max_residual = points
-            .iter()
-            .map(|point| ((point.0 - center_x).hypot(point.1 - center_z) - radius).abs())
-            .fold(0.0, f64::max);
         let angle_0 = (first.1 - center_z).atan2(first.0 - center_x);
         let parameter_0 = first.2;
         let wrapped_distance = |left: f64, right: f64| {

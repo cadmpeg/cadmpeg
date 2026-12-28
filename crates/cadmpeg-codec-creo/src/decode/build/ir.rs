@@ -526,6 +526,12 @@ fn transfer_placed_planes(
             )));
         }
     }
+    for surface_id in crate::decode::analytic::planes::placed_plane_contradictions(scan)? {
+        losses.push(CreoLossCode::PlaneLocalSystemUnresolved.note(format!(
+            "Plane {surface_id} stored frame branches contradict adjacent pcurve constraints; \
+             its plane remains unresolved"
+        )));
+    }
     for (
         surface_id,
         crate::decode::analytic::planes::PlacedPlaneSurface {

@@ -561,6 +561,26 @@ fn point_on_carrier_scales_plane_and_floors_origin_apex_cone() {
             normal,
         })
     ));
+    assert!(
+        !point_on_carrier(
+            [target[0] + 1.0e3, target[1], target[2]],
+            CarrierEquation::Plane(PlaneEquation {
+                origin: target,
+                normal,
+            })
+        ),
+        "1 m off-plane at 1e10 mm must be rejected"
+    );
+    assert!(
+        !point_on_carrier(
+            [1.0e6 + 0.1, 0.0, 0.0],
+            CarrierEquation::Plane(PlaneEquation {
+                origin: [1.0e6, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+            })
+        ),
+        "0.1 mm off-plane at 1e6 mm must be rejected"
+    );
 
     let apex_cone = ConeEquation::new(
         [0.0, 0.0, 0.0],
@@ -607,6 +627,27 @@ fn solve_carriers_merges_near_equal_points_at_large_coordinates() {
             .expect("solve carriers");
     assert_eq!(diagnostics.unique_solutions, 1);
     assert!(point.is_some());
+
+    // Negative bounds for unique_carrier_points: distinct vertices stay unmerged while small-part floor holds.
+    assert_eq!(
+        super::super::unique_carrier_points(vec![[1.0e6, 0.0, 0.0], [1.0e6 + 1.0e-4, 0.0, 0.0]])
+            .len(),
+        2
+    );
+    assert_eq!(
+        super::super::unique_carrier_points(vec![[1.0e12, 0.0, 0.0], [1.0e12 + 1.0e9, 0.0, 0.0]])
+            .len(),
+        2
+    );
+    assert_eq!(
+        super::super::unique_carrier_points(vec![[1.0, 0.0, 0.0], [1.0 + 5.0e-8, 0.0, 0.0]]).len(),
+        1
+    );
+    assert_eq!(
+        super::super::unique_carrier_points(vec![[1.0e12, 0.0, 0.0], [1.0e12 + 1.0e-3, 0.0, 0.0]])
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -675,13 +716,42 @@ fn contradicted_stored_frame_branches_are_not_committed() {
         face_1_endpoints: [[0.0, 0.0], [0.0, 1.0]],
         offset: 11,
     });
+    // Non-contradicted neighbor face 4 sharing an edge with face 1 and fixed plane 2 must not be emptied.
+    let mut neighbor_frame = scan.planes.local_systems[0].clone();
+    neighbor_frame.surface_id = 4;
+    scan.planes.local_systems.push(neighbor_frame);
+    candidates.insert(4, options.0[..options.1].to_vec());
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 12,
+        faces: [std::num::NonZeroU32::new(4), std::num::NonZeroU32::new(2)],
+        face_0_endpoints: [[1.0, 0.0], [1.0, 1.0]],
+        face_1_endpoints: [[0.0, 0.0], [0.0, 1.0]],
+        offset: 12,
+    });
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 13,
+        faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(4)],
+        face_0_endpoints: [[1.0, 0.0], [1.0, 1.0]],
+        face_1_endpoints: [[1.0, 0.0], [1.0, 1.0]],
+        offset: 13,
+    });
     let before = candidates[&1].len();
-    select_stored_frame_branches(&scan, &mut candidates, &std::collections::BTreeMap::new())
-        .expect("select stored frame branches");
+    let contradicted =
+        select_stored_frame_branches(&scan, &mut candidates, &std::collections::BTreeMap::new())
+            .expect("select stored frame branches");
     assert_eq!(before, 2);
     assert!(
-        candidates[&1].len() != 1,
-        "contradicted branch must not be committed"
+        contradicted.contains(&1),
+        "face 1 must be reported contradicted"
+    );
+    assert!(
+        candidates[&1].is_empty(),
+        "contradicted face must have no committed branch"
+    );
+    assert_eq!(
+        candidates[&4].len(),
+        1,
+        "contradiction on face 1 must not cascade to uncontradicted neighbor face 4"
     );
 }
 

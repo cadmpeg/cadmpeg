@@ -16,14 +16,36 @@ use crate::decode::analytic::planes::fc05_cylinder_resolved_plane_witness;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::uniqueness::UniqueById;
 
-use super::{fc05_cap_pair_model_frame, fc05_model_frame, stated_carrier};
+use super::{fc05_cap_pair_model_frame, fc05_model_frame, stated_carrier, EPS_FC05_CAP_FRAME};
 
-const EPS_FC05_CAP_FRAME: f64 = 1.0e-9;
-
-pub(in crate::decode) struct Fc05CircleCylinder {
+pub(in crate::decode) struct Fc05CircleCap {
     pub(in crate::decode) cylinder_id: u32,
     pub(in crate::decode) axis_index: Axis,
-    pub(in crate::decode) legacy: CylinderEquation,
+    pub(in crate::decode) cap_offset: f64,
+    pub(in crate::decode) reference: [f64; 2],
+    pub(in crate::decode) axis_sign: Sign,
+}
+
+impl Fc05CircleCap {
+    pub(in crate::decode) fn cylinder(
+        &self,
+        circle: &crate::curve::Fc05Circle,
+        axis_sign: Sign,
+    ) -> CylinderEquation {
+        let (origin, axis, ref_direction) = fc05_model_frame(
+            self.axis_index,
+            self.cap_offset,
+            circle.center_row_frame,
+            self.reference,
+            axis_sign,
+        );
+        CylinderEquation {
+            origin,
+            axis,
+            ref_direction,
+            radius: circle.radius_mm,
+        }
+    }
 }
 
 /// Resolves an FC05 circle record to its unique adjacent cylinder and cap
@@ -33,7 +55,7 @@ pub(in crate::decode) fn fc05_circle_model_cylinder(
     scan: &ContainerScan,
     circle: &crate::curve::Fc05Circle,
     topology_rows: &UniqueById<'_, crate::curve::CurveTopologyRow>,
-) -> Option<Fc05CircleCylinder> {
+) -> Option<Fc05CircleCap> {
     let topology = topology_rows.get(circle.curve_id)?;
     let cap = crate::uniqueness::exactly_one(topology.bounded_face_ids().filter_map(|face| {
         crate::surface::unique_surface_row(&scan.surfaces.rows, face)
@@ -58,173 +80,119 @@ pub(in crate::decode) fn fc05_circle_model_cylinder(
             reference_direction_row_frame,
         } => (reference_direction_row_frame, Sign::from(sense).reversed()),
     };
-    let (origin, axis, ref_direction) = fc05_model_frame(
-        axis_index,
-        cap.origin[axis_index.index()],
-        circle.center_row_frame,
-        reference,
-        axis_sign,
-    );
-    Some(Fc05CircleCylinder {
+    Some(Fc05CircleCap {
         cylinder_id,
         axis_index,
-        legacy: CylinderEquation {
-            origin,
-            axis,
-            ref_direction,
-            radius: circle.radius_mm,
-        },
+        cap_offset: cap.origin[axis_index.index()],
+        reference,
+        axis_sign,
     })
 }
 
-struct Fc05CapSpec {
-    curve_id: u32,
-    offset: usize,
-    cap_offset: f64,
+struct Fc05Sink<'a, 'c> {
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'c>,
+    ir: &'a mut CadIr,
+    annotations: &'a mut AnnotationBuilder,
+    losses: &'a mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    source_carriers: &'a mut SourceUnitCarriers,
 }
 
-#[derive(Clone, Copy)]
-struct Fc05TransferSpec<'a> {
-    cylinder_id: u32,
-    axis_index: Axis,
-    legacy: CylinderEquation,
-    surface_origin_override: Option<f64>,
-    surface_offset: usize,
-    surface_tag: &'static str,
-    caps: &'a [Fc05CapSpec],
-    surface_before_caps: bool,
-}
-
-fn admit_fc05_cylinder_and_caps(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    source_carriers: &mut SourceUnitCarriers,
-    spec: Fc05TransferSpec<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let Fc05TransferSpec {
-        cylinder_id,
-        axis_index,
-        legacy,
-        surface_origin_override,
-        surface_offset,
-        surface_tag,
-        caps,
-        surface_before_caps,
-    } = spec;
-    let (witness, position_assumed) =
-        fc05_cylinder_resolved_plane_witness(scan, cylinder_id, legacy, ir, source_carriers);
-    let mut surface_origin = witness.origin;
-    if let Some(axis_origin) = surface_origin_override {
-        surface_origin[axis_index.index()] = axis_origin;
-    }
-    let admit_surface = |ir: &mut CadIr,
-                         annotations: &mut AnnotationBuilder,
-                         losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-                         source_carriers: &mut SourceUnitCarriers|
-     -> Result<bool, cadmpeg_core::CodecError> {
+impl Fc05Sink<'_, '_> {
+    fn admit_surface(
+        &mut self,
+        cylinder_id: u32,
+        surface_origin: [f64; 3],
+        witness: CylinderEquation,
+        offset: usize,
+        tag: &'static str,
+        position_assumed: bool,
+    ) -> Result<bool, cadmpeg_core::CodecError> {
         let surface_id = crate::identity::compose_checked::<SurfaceId>(
             &crate::identity::VISIBGEOM_SURFACE,
             cylinder_id,
         )?;
-        if source_carriers.holds_surface(&surface_id) {
-            return Ok(false);
-        }
         let Some(cylinder_surface) = stated_carrier(
-            losses,
+            self.losses,
             crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
             format_args!("surface row {cylinder_id}"),
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::from(surface_origin),
                 Vector3::from(witness.axis),
                 Vector3::from(witness.ref_direction),
-                legacy.radius,
+                witness.radius,
             ),
         ) else {
             return Ok(false);
         };
-        source_carriers.admit_row_surface(
-            ctx,
-            ir,
-            annotations,
+        if !self.source_carriers.admit_row_surface(
+            self.ctx,
+            self.ir,
+            self.annotations,
             surface_id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
             CarrierRecord {
                 section: "VisibGeom",
-                offset: surface_offset,
-                tag: surface_tag,
+                offset,
+                tag,
                 object: format_args!("VisibGeom:{cylinder_id}"),
             },
-        )?;
+        )? {
+            return Ok(false);
+        }
         if position_assumed {
-            losses.push(
+            self.losses.push(
                 crate::loss::CreoLossCode::CylinderPositionAssumed.note(format!(
                     "Cylinder {cylinder_id} has different positions in its cap circle at byte \
-                 {surface_offset} and in its reference circle, and no plane decides; the cap \
-                 circle is used"
+                     {offset} and in its reference circle, and no plane decides; the cap \
+                     circle is used"
                 )),
             );
         }
         Ok(true)
-    };
-    let admit_caps = |ir: &mut CadIr,
-                      annotations: &mut AnnotationBuilder,
-                      losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-                      source_carriers: &mut SourceUnitCarriers|
-     -> Result<bool, cadmpeg_core::CodecError> {
-        let mut admitted_or_present = false;
-        for cap in caps {
-            let id = crate::identity::compose_checked::<CurveId>(
-                &crate::identity::VISIBGEOM_CURVE,
-                cap.curve_id,
-            )?;
-            if source_carriers.holds_curve(&id) {
-                admitted_or_present = true;
-                continue;
-            }
-            let mut center = witness.origin;
-            center[axis_index.index()] = cap.cap_offset;
-            let Some(circle_curve) = stated_carrier(
-                losses,
-                crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
-                format_args!("curve row {}", cap.curve_id),
-                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                    Point3::from(center),
-                    Vector3::from(witness.axis),
-                    Vector3::from(witness.ref_direction),
-                    legacy.radius,
-                ),
-            ) else {
-                continue;
-            };
-            source_carriers.admit_row_curve(
-                ctx,
-                ir,
-                annotations,
-                id,
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                CarrierRecord {
-                    section: "VisibGeom",
-                    offset: cap.offset,
-                    tag: "fc05_cap_circle",
-                    object: format_args!("VisibGeom:{}", cap.curve_id),
-                },
-            )?;
-            admitted_or_present = true;
-        }
-        Ok(admitted_or_present)
-    };
-    if surface_before_caps {
-        if !admit_surface(ir, annotations, losses, source_carriers)? {
-            return Ok(());
-        }
-        admit_caps(ir, annotations, losses, source_carriers)?;
-    } else if admit_caps(ir, annotations, losses, source_carriers)? {
-        admit_surface(ir, annotations, losses, source_carriers)?;
     }
-    Ok(())
+
+    fn admit_cap(
+        &mut self,
+        curve_id: u32,
+        offset: usize,
+        center: [f64; 3],
+        witness: CylinderEquation,
+    ) -> Result<bool, cadmpeg_core::CodecError> {
+        let id = crate::identity::compose_checked::<CurveId>(
+            &crate::identity::VISIBGEOM_CURVE,
+            curve_id,
+        )?;
+        if self.source_carriers.holds_curve(&id) {
+            return Ok(true);
+        }
+        let Some(circle_curve) = stated_carrier(
+            self.losses,
+            crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
+            format_args!("curve row {curve_id}"),
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::from(center),
+                Vector3::from(witness.axis),
+                Vector3::from(witness.ref_direction),
+                witness.radius,
+            ),
+        ) else {
+            return Ok(false);
+        };
+        self.source_carriers.admit_row_curve(
+            self.ctx,
+            self.ir,
+            self.annotations,
+            id,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
+            CarrierRecord {
+                section: "VisibGeom",
+                offset,
+                tag: "fc05_cap_circle",
+                object: format_args!("VisibGeom:{curve_id}"),
+            },
+        )?;
+        Ok(true)
+    }
 }
 
 /// Transfers single FC05 cap circles and FC05 cylinder cap pairs into neutral
@@ -239,66 +207,46 @@ pub(in crate::decode) fn transfer_fc05_cap_cylinders(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let topology_rows = UniqueById::new(&scan.curves.topology_rows, |row| row.id);
+    let mut sink = Fc05Sink {
+        ctx,
+        ir,
+        annotations,
+        losses,
+        source_carriers,
+    };
     for circle in &scan.curves.fc05_circles {
-        let Some(resolved) = fc05_circle_model_cylinder(scan, circle, &topology_rows) else {
+        let Some(cap) = fc05_circle_model_cylinder(scan, circle, &topology_rows) else {
             continue;
         };
         let pair_frame = scan
             .curves
             .fc05_cylinder_cap_pairs
             .iter()
-            .find(|pair| pair.surface_id == resolved.cylinder_id)
+            .find(|pair| pair.surface_id == cap.cylinder_id)
             .and_then(|pair| fc05_cap_pair_model_frame(scan, pair));
-        let (legacy, surface_origin_override) = if let Some(frame) = pair_frame {
-            let (origin, axis, ref_direction) = fc05_model_frame(
-                resolved.axis_index,
-                resolved.legacy.origin[resolved.axis_index.index()],
-                circle.center_row_frame,
-                match circle.angle_parameter {
-                    crate::curve::Fc05AngleParameterRelation::Inconsistent => {
-                        circle.sample_direction_row_frame.get()
-                    }
-                    crate::curve::Fc05AngleParameterRelation::Consistent {
-                        reference_direction_row_frame,
-                        ..
-                    } => reference_direction_row_frame,
-                },
-                frame.axis_sign,
-            );
-            (
-                CylinderEquation {
-                    origin,
-                    axis,
-                    ref_direction,
-                    radius: circle.radius_mm,
-                },
-                Some(frame.origin[resolved.axis_index.index()]),
-            )
-        } else {
-            (resolved.legacy, None)
-        };
-        let cap = Fc05CapSpec {
-            curve_id: circle.curve_id,
-            offset: circle.offset,
-            cap_offset: legacy.origin[resolved.axis_index.index()],
-        };
-        admit_fc05_cylinder_and_caps(
-            ctx,
+        let axis_sign = pair_frame.map_or(cap.axis_sign, |frame| frame.axis_sign);
+        let legacy = cap.cylinder(circle, axis_sign);
+        let (witness, position_assumed) = fc05_cylinder_resolved_plane_witness(
             scan,
-            ir,
-            annotations,
-            losses,
-            source_carriers,
-            Fc05TransferSpec {
-                cylinder_id: resolved.cylinder_id,
-                axis_index: resolved.axis_index,
-                legacy,
-                surface_origin_override,
-                surface_offset: circle.offset,
-                surface_tag: "fc05_axis_cylinder",
-                caps: &[cap],
-                surface_before_caps: false,
-            },
+            cap.cylinder_id,
+            legacy,
+            sink.ir,
+            sink.source_carriers,
+        );
+        if !sink.admit_cap(circle.curve_id, circle.offset, witness.origin, witness)? {
+            continue;
+        }
+        let mut surface_origin = witness.origin;
+        if let Some(frame) = pair_frame {
+            surface_origin[cap.axis_index.index()] = frame.origin[cap.axis_index.index()];
+        }
+        sink.admit_surface(
+            cap.cylinder_id,
+            surface_origin,
+            witness,
+            circle.offset,
+            "fc05_axis_cylinder",
+            position_assumed,
         )?;
     }
     for pair in &scan.curves.fc05_cylinder_cap_pairs {
@@ -311,50 +259,42 @@ pub(in crate::decode) fn transfer_fc05_cap_cylinders(
             ref_direction: frame.ref_direction,
             radius: pair.radius_mm,
         };
-        let caps: Vec<Fc05CapSpec> = pair
-            .cap_edges
-            .iter()
-            .map(|edge| {
-                let cap_offset =
-                    crate::surface::unique_outline_plane(&scan.planes.outlines, edge.cap_plane_id)
-                        .map_or_else(
-                            || {
-                                frame.origin[frame.axis_index.index()]
-                                    + frame.axis_sign.scale() * edge.cap_ordinate_row_frame
-                            },
-                            |plane| plane.origin[frame.axis_index.index()],
-                        );
-                let offset = scan
-                    .curves
-                    .fc05_circles
-                    .iter()
-                    .find(|circle| circle.curve_id == edge.curve_id)
-                    .map_or(pair.offset, |circle| circle.offset);
-                Fc05CapSpec {
-                    curve_id: edge.curve_id,
-                    offset,
-                    cap_offset,
-                }
-            })
-            .collect();
-        admit_fc05_cylinder_and_caps(
-            ctx,
+        let (witness, position_assumed) = fc05_cylinder_resolved_plane_witness(
             scan,
-            ir,
-            annotations,
-            losses,
-            source_carriers,
-            Fc05TransferSpec {
-                cylinder_id: pair.surface_id,
-                axis_index: frame.axis_index,
-                legacy,
-                surface_origin_override: None,
-                surface_offset: pair.offset,
-                surface_tag: "fc05_cap_pair_cylinder",
-                caps: &caps,
-                surface_before_caps: true,
-            },
-        )?;
+            pair.surface_id,
+            legacy,
+            sink.ir,
+            sink.source_carriers,
+        );
+        if !sink.admit_surface(
+            pair.surface_id,
+            witness.origin,
+            witness,
+            pair.offset,
+            "fc05_cap_pair_cylinder",
+            position_assumed,
+        )? {
+            continue;
+        }
+        for edge in &pair.cap_edges {
+            let mut center = witness.origin;
+            center[frame.axis_index.index()] =
+                crate::surface::unique_outline_plane(&scan.planes.outlines, edge.cap_plane_id)
+                    .map_or_else(
+                        || {
+                            frame.origin[frame.axis_index.index()]
+                                + frame.axis_sign.scale() * edge.cap_ordinate_row_frame
+                        },
+                        |plane| plane.origin[frame.axis_index.index()],
+                    );
+            let offset = scan
+                .curves
+                .fc05_circles
+                .iter()
+                .find(|circle| circle.curve_id == edge.curve_id)
+                .map_or(pair.offset, |circle| circle.offset);
+            sink.admit_cap(edge.curve_id, offset, center, witness)?;
+        }
     }
     Ok(())
 }

@@ -48,7 +48,20 @@ const EPS_FC05_CAP_AXIS: f64 = 1.0e-9;
 pub(in crate::decode) fn point_on_carrier(point: [f64; 3], carrier: CarrierEquation) -> bool {
     carrier
         .distance_and_radius(point)
-        .is_some_and(|(distance, radius)| distance.abs() <= EPS_ON_CARRIER * radius.unwrap_or(1.0))
+        .is_some_and(|(distance, radius)| {
+            let tolerance = match carrier {
+                CarrierEquation::Plane(plane) => {
+                    let scale = point
+                        .into_iter()
+                        .chain(plane.origin)
+                        .map(f64::abs)
+                        .fold(1.0, f64::max);
+                    EPS_ON_CARRIER.max(EPS_NEAR_ZERO * scale)
+                }
+                _ => EPS_ON_CARRIER * radius.unwrap_or(1.0),
+            };
+            distance.abs() <= tolerance
+        })
 }
 
 fn tangent_sphere_point(first: SphereEquation, second: SphereEquation) -> Option<[f64; 3]> {
@@ -103,6 +116,21 @@ pub(super) struct CarrierSolveDiagnostics {
     pub(super) triple_intersections: usize,
     pub(super) valid_candidates: usize,
     pub(super) unique_solutions: usize,
+}
+
+fn unique_carrier_points(candidates: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
+    let mut unique = Vec::<[f64; 3]>::new();
+    for candidate in candidates {
+        if !unique.iter().any(|known| {
+            known.iter().zip(candidate).all(|(left, right)| {
+                (left - right).abs()
+                    <= EPS_POINT_UNIQUE.max(EPS_NEAR_ZERO * left.abs().max(right.abs()))
+            })
+        }) {
+            unique.push(candidate);
+        }
+    }
+    unique
 }
 
 pub(super) fn solve_carriers_with_diagnostics(
@@ -291,16 +319,7 @@ pub(super) fn solve_carriers_with_diagnostics(
             .all(|carrier| point_on_carrier(*point, *carrier))
     });
     diagnostics.valid_candidates = candidates.len();
-    let mut unique = Vec::<[f64; 3]>::new();
-    for candidate in candidates {
-        if !unique.iter().any(|known| {
-            known.iter().zip(candidate).all(|(left, right)| {
-                (left - right).abs() <= EPS_POINT_UNIQUE * left.abs().max(right.abs()).max(1.0)
-            })
-        }) {
-            unique.push(candidate);
-        }
-    }
+    let unique = unique_carrier_points(candidates);
     diagnostics.unique_solutions = unique.len();
     let point = match unique.as_slice() {
         [point] => Some(*point),
@@ -730,16 +749,17 @@ fn fc05_cylinder_branch_witnesses(
     let topology_rows =
         crate::uniqueness::UniqueById::new(&scan.curves.topology_rows, |row| row.id);
     for circle in &scan.curves.fc05_circles {
-        let Some(resolved) =
+        let Some(cap) =
             super::super::surfaces::fc05::fc05_circle_model_cylinder(scan, circle, &topology_rows)
         else {
             continue;
         };
-        if cylinder_frames.contains_key(&resolved.cylinder_id) {
+        if cylinder_frames.contains_key(&cap.cylinder_id) {
             continue;
         }
-        let witness = fc05_cylinder_model_witness(scan, resolved.cylinder_id, resolved.legacy);
-        cylinder_frames.insert(resolved.cylinder_id, witness);
+        let legacy = cap.cylinder(circle, cap.axis_sign);
+        let witness = fc05_cylinder_model_witness(scan, cap.cylinder_id, legacy);
+        cylinder_frames.insert(cap.cylinder_id, witness);
     }
 
     let mut witnesses = BTreeMap::<u32, Vec<super::equations::CylinderEquation>>::new();
@@ -1112,21 +1132,32 @@ fn unique_tangent_candidate(
 fn retain_arc_consistent_side(
     filtered: &mut BTreeMap<u32, Vec<PlaneCandidate>>,
     variable_domains: &BTreeMap<u32, Vec<PlaneCandidate>>,
-    face: u32,
-    other_face: u32,
+    contradicted: &mut BTreeSet<u32>,
+    (face, other_face): (u32, u32),
     agrees: impl Fn(PlaneCandidate, PlaneCandidate) -> bool,
 ) -> bool {
-    if !variable_domains.contains_key(&face) {
+    if !variable_domains.contains_key(&face)
+        || contradicted.contains(&face)
+        || contradicted.contains(&other_face)
+    {
         return false;
     }
     let (Some(domain), Some(other)) = (filtered.get(&face), filtered.get(&other_face)) else {
         return false;
     };
+    if other.is_empty() {
+        return false;
+    }
     let retained: Vec<_> = domain
         .iter()
         .copied()
         .filter(|candidate| other.iter().any(|other| agrees(*candidate, *other)))
         .collect();
+    if retained.is_empty() {
+        contradicted.insert(face);
+        filtered.insert(face, Vec::new());
+        return false;
+    }
     let changed = retained.len() != domain.len();
     filtered.insert(face, retained);
     changed
@@ -1136,7 +1167,7 @@ fn select_stored_frame_branches(
     scan: &ContainerScan,
     candidates: &mut BTreeMap<u32, Vec<PlaneCandidate>>,
     held_planes: &BTreeMap<u32, PlaneEquation>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<BTreeSet<u32>, cadmpeg_core::CodecError> {
     let cylinder_witnesses = fc05_cylinder_branch_witnesses(scan);
     let mut variable_domains = BTreeMap::<u32, Vec<PlaneCandidate>>::new();
     let mut origin_domains = BTreeMap::<u32, Vec<PlaneCandidate>>::new();
@@ -1196,7 +1227,7 @@ fn select_stored_frame_branches(
         }
     }
     if variable_domains.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
 
     let mut domains = BTreeMap::new();
@@ -1241,14 +1272,15 @@ fn select_stored_frame_branches(
     let constraints = stored_frame_branch_constraints(scan, &domains)?;
 
     let mut filtered = domains;
+    let mut contradicted = BTreeSet::new();
     loop {
         let mut changed = false;
         for constraint in &constraints {
             changed |= retain_arc_consistent_side(
                 &mut filtered,
                 &variable_domains,
-                constraint.faces[0],
-                constraint.faces[1],
+                &mut contradicted,
+                (constraint.faces[0], constraint.faces[1]),
                 |candidate, other| {
                     pcurve_candidates_agree(candidate, other, constraint.endpoint_sets)
                 },
@@ -1256,8 +1288,8 @@ fn select_stored_frame_branches(
             changed |= retain_arc_consistent_side(
                 &mut filtered,
                 &variable_domains,
-                constraint.faces[1],
-                constraint.faces[0],
+                &mut contradicted,
+                (constraint.faces[1], constraint.faces[0]),
                 |candidate, other| {
                     pcurve_candidates_agree(other, candidate, constraint.endpoint_sets)
                 },
@@ -1268,13 +1300,17 @@ fn select_stored_frame_branches(
         }
     }
     for surface_id in variable_domains.keys().copied() {
+        if contradicted.contains(&surface_id) {
+            candidates.insert(surface_id, Vec::new());
+            continue;
+        }
         let Some([candidate]) = filtered.get(&surface_id).map(Vec::as_slice) else {
             continue;
         };
         let selected = vec![*candidate];
         candidates.insert(surface_id, selected);
     }
-    Ok(())
+    Ok(contradicted)
 }
 
 fn round_edge_endpoint_plane_score(
@@ -1284,17 +1320,10 @@ fn round_edge_endpoint_plane_score(
     envelopes
         .iter()
         .filter(|envelope| {
-            envelope.vertices.into_iter().any(|point| {
-                let scale = point
-                    .into_iter()
-                    .chain(candidate.equation.origin)
-                    .map(f64::abs)
-                    .fold(1.0, f64::max);
-                (dot(candidate.equation.normal, point)
-                    - dot(candidate.equation.normal, candidate.equation.origin))
-                .abs()
-                    <= EPS_ON_CARRIER * scale
-            })
+            envelope
+                .vertices
+                .into_iter()
+                .any(|point| point_on_carrier(point, CarrierEquation::Plane(candidate.equation)))
         })
         .count()
 }
@@ -1435,9 +1464,9 @@ fn select_round_edge_origin_branches(
     }
 }
 
-fn plane_candidates(
+fn plane_candidates_and_contradictions(
     scan: &ContainerScan,
-) -> Result<BTreeMap<u32, Vec<PlaneCandidate>>, cadmpeg_core::CodecError> {
+) -> Result<(BTreeMap<u32, Vec<PlaneCandidate>>, BTreeSet<u32>), cadmpeg_core::CodecError> {
     let mut matrix_frame_ids = BTreeSet::new();
     for id in scan
         .planes
@@ -1653,7 +1682,7 @@ fn plane_candidates(
         }];
         candidates.insert(plane.surface_id, options);
     }
-    select_stored_frame_branches(scan, &mut candidates, &held_planes)?;
+    let contradicted = select_stored_frame_branches(scan, &mut candidates, &held_planes)?;
     select_round_edge_origin_branches(scan, &mut candidates);
     for frame in scan.planes.local_systems.iter().filter(|frame| {
         frame.classification == crate::surface::LocalSystemClassification::StoredRow
@@ -1679,7 +1708,14 @@ fn plane_candidates(
     let repeated_rows =
         cadmpeg_core::decode::repeated_keys(scan.surfaces.rows.iter().map(|row| row.id));
     candidates.retain(|id, _| !repeated_rows.contains(id));
-    Ok(candidates)
+    Ok((candidates, contradicted))
+}
+
+#[cfg(test)]
+fn plane_candidates(
+    scan: &ContainerScan,
+) -> Result<BTreeMap<u32, Vec<PlaneCandidate>>, cadmpeg_core::CodecError> {
+    Ok(plane_candidates_and_contradictions(scan)?.0)
 }
 
 fn frame_bound_outline_plane_candidate(
@@ -1783,14 +1819,15 @@ fn held_coordinate_plane(envelope: &crate::surface::PlaneEnvelopeRecord) -> Opti
 
 fn memoized_plane_candidates<'s>(
     scan: &'s ContainerScan<'_>,
-) -> Result<Cow<'s, BTreeMap<u32, Vec<PlaneCandidate>>>, cadmpeg_core::CodecError> {
+) -> Result<Cow<'s, (BTreeMap<u32, Vec<PlaneCandidate>>, BTreeSet<u32>)>, cadmpeg_core::CodecError>
+{
     let Some(memo) = &scan.plane_candidates.0 else {
-        return plane_candidates(scan).map(Cow::Owned);
+        return plane_candidates_and_contradictions(scan).map(Cow::Owned);
     };
     if let Some(candidates) = memo.get() {
         return Ok(Cow::Borrowed(candidates));
     }
-    let candidates = plane_candidates(scan)?;
+    let candidates = plane_candidates_and_contradictions(scan)?;
     Ok(Cow::Borrowed(memo.get_or_init(|| candidates)))
 }
 
@@ -1800,9 +1837,16 @@ fn collect_placed_planes<T>(
 ) -> Result<BTreeMap<u32, T>, cadmpeg_core::CodecError> {
     let memo = memoized_plane_candidates(scan)?;
     Ok(memo
+        .0
         .iter()
         .filter_map(|(id, candidates)| resolve(candidates).map(|value| (*id, value)))
         .collect())
+}
+
+pub(in crate::decode) fn placed_plane_contradictions(
+    scan: &ContainerScan,
+) -> Result<BTreeSet<u32>, cadmpeg_core::CodecError> {
+    Ok(memoized_plane_candidates(scan)?.1.clone())
 }
 
 pub(in crate::decode) fn placed_planes(
