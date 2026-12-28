@@ -72,14 +72,10 @@ pub(in super::super) fn feature_edge_selection(
             seen.insert(*id);
         }
     }
+    let present_edges: BTreeSet<&EdgeId> = ir.geometry.edges.iter().map(|edge| &edge.id).collect();
     let present = edges
         .iter()
-        .filter(|edge| {
-            ir.geometry
-                .edges
-                .iter()
-                .any(|candidate| candidate.id == **edge)
-        })
+        .filter(|edge| present_edges.contains(edge))
         .count();
     if unique && present == edges.len() {
         return Ok(Some(Edges::Current {
