@@ -192,6 +192,12 @@ pub(super) fn summarize(scan: &Scan) -> Result<ContainerSummary, CodecError> {
     let container_kind = classification.container_kind();
     let (dialects, mut losses) = classification.into_report_parts();
     losses.extend(scan.container.deviation_losses());
+    for entry in scan.container.bounded_indexed_om_entries() {
+        losses.push(
+            crate::loss::NxLossCode::SourceScanBounded
+                .note(container::indexed_om_search_bound_reason(&entry.name)),
+        );
+    }
     Ok(ContainerSummary::new(
         dialects,
         container_kind,

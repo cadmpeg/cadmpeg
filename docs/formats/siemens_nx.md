@@ -2739,7 +2739,7 @@ A topology record that depends on a given-up record is dropped alongside it and 
 
 ### Container and object-model parts
 
-When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message.
+When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message. Inspection reports `source.scan-bounded` for that entry, naming the entry path and the same work bound.
 
 When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
 

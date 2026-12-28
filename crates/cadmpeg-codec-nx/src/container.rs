@@ -241,6 +241,14 @@ impl Region {
     }
 }
 
+pub(crate) fn indexed_om_search_bound_reason(entry_name: &str) -> String {
+    format!(
+        "The indexed object-model section search in {entry_name} reached its work bound of {}; \
+         its remaining sections were skipped.",
+        crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
+    )
+}
+
 impl<'a> Container<'a> {
     pub(crate) fn deviation_losses(&self) -> impl Iterator<Item = LossNote> + '_ {
         let deviations: &[String] = match &self.layout {
