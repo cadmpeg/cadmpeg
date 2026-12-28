@@ -2,12 +2,13 @@
 //! Native geometry statements from complete object property lists.
 
 use cadmpeg_ir::design::feature::{FeatureOperation, NativeGeometry};
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use crate::native::{ObjectRecord, PropertyRecord};
 use crate::test_support::brep_text::CYLINDER;
-use crate::test_support::test_archive::{assert_valid_document, decode_entries};
+use crate::test_support::test_archive::{archive_entries, assert_valid_document, decode_entries};
 use crate::test_support::{feature_of, native_arena};
+use crate::FcstdCodec;
 
 const PROXY: &str = r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Path.Base.PropertyBag" class="PropertyBag"/></Property>"#;
 const SHAPE: &str = r#"<Property name="Shape" type="Part::PropertyPartShape"><Part file="Object.Shape.brp"/></Property>"#;
@@ -18,6 +19,7 @@ const UNKNOWN: &str = r#"<Property name="Custom" type="Custom::Unknown"><Value/>
 const LINK: &str =
     r#"<Property name="Support" type="App::PropertyLink"><Link value=""/></Property>"#;
 const GEOMETRY: &str = r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>"#;
+const MESH: &str = r#"<Property name="Tool" type="Mesh::PropertyMeshKernel"><Mesh file="Object.Tool.bms"/></Property>"#;
 
 fn geometry(ir: &CadIr, name: &str) -> Option<NativeGeometry> {
     let FeatureOperation::Native { geometry, .. } = &feature_of(ir, name).definition.operation
@@ -27,10 +29,10 @@ fn geometry(ir: &CadIr, name: &str) -> Option<NativeGeometry> {
     *geometry
 }
 
-fn synthetic(properties: &[&str], shape: Option<&[u8]>) -> CadIr {
+fn document(properties: &[&str]) -> String {
     let count = properties.len();
     let properties = properties.concat();
-    let document = format!(
+    format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2"><Object type="PartDesign::Body" name="Body"/><Object type="App::FeaturePython" name="Object"/></Objects>
 <ObjectData Count="2">
@@ -41,7 +43,11 @@ fn synthetic(properties: &[&str], shape: Option<&[u8]>) -> CadIr {
 <Object name="Object"><Properties Count="{count}">{properties}</Properties></Object>
 </ObjectData>
 </Document>"#
-    );
+    )
+}
+
+fn synthetic(properties: &[&str], shape: Option<&[u8]>) -> CadIr {
+    let document = document(properties);
     let mut entries = vec![("Document.xml", document.as_bytes())];
     if let Some(shape) = shape {
         entries.push(("Object.Shape.brp", shape));
@@ -74,6 +80,44 @@ fn native_geometry_with_a_read_shape_stays_unknown() {
         let ir = synthetic(&properties, Some(CYLINDER.as_bytes()));
         assert_eq!(ir.geometry.bodies.len(), 1);
         assert_eq!(geometry(&ir, "Object"), None);
+    }
+}
+
+#[test]
+fn native_geometry_of_a_member_that_does_not_open_is_not_none() {
+    for (properties, member, expected) in [
+        (
+            vec![PROXY, LABEL, SHAPE],
+            "Object.Shape.brp",
+            Some(NativeGeometry::Unread),
+        ),
+        (
+            vec![LABEL, SHAPE],
+            "Object.Shape.brp",
+            Some(NativeGeometry::Unread),
+        ),
+        (vec![PROXY, LABEL, MESH], "Object.Tool.bms", None),
+    ] {
+        let document = document(&properties);
+        let archive = archive_entries(&[
+            ("Document.xml", document.as_bytes()),
+            (member, CYLINDER.as_bytes()),
+        ]);
+        let damaged = super::unreadable_shapes::corrupt(&archive, &[member]);
+        let decoded = FcstdCodec
+            .decode(
+                &mut std::io::Cursor::new(damaged),
+                &DecodeOptions::default(),
+            )
+            .expect("the rest of the document decodes");
+        assert_valid_document(decoded.ir());
+        assert!(
+            native_arena::<PropertyRecord>(decoded.ir(), "properties")
+                .iter()
+                .all(|property| !matches!(property.name.as_str(), "Shape" | "Tool")),
+            "{member}: the property is dropped"
+        );
+        assert_eq!(geometry(decoded.ir(), "Object"), expected, "{properties:?}");
     }
 }
 

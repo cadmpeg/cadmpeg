@@ -805,8 +805,9 @@ one of that property: `Length.Value` in a formula of a box is the box's own leng
 
 CADIR decision: a native CAM property bag states `geometry: None` when its full property list
 has no shape, geometry, object-link, unknown-type, or unreadable property. A shape-list property
-also prevents this statement. A native object with a `Part::PropertyPartShape` property whose
-payload is missing or unread states `geometry: Unread`. A decoded shape leaves the field absent.
+also prevents this statement, and so does a geometry property whose archive member does not open. A
+native object with a `Part::PropertyPartShape` property whose payload is missing, does not open, or
+is unread states `geometry: Unread`. A decoded shape leaves the field absent.
 Object labels and the object type alone establish neither value.
 
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a

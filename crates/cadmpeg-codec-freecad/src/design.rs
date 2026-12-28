@@ -132,6 +132,7 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
     pub(crate) topology: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
+    pub(crate) dropped: &'a crate::persistence::DroppedGeometry,
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +173,7 @@ pub(crate) fn transfer(
         extensions,
         products,
         topology,
+        dropped,
     } = graph;
     let attachment_owners = extensions
         .iter()
@@ -448,7 +450,7 @@ pub(crate) fn transfer(
             suppressed: bool_property(ctx, &owned, "Suppressed")?,
             refine: cleanup.refine,
             fuzzy: cleanup.fuzzy,
-            geometry: native_geometry(object, &owned, &payloads_by_property, payloads),
+            geometry: native_geometry(object, &owned, dropped, &payloads_by_property, payloads),
             operation,
             state: feature_state(ctx, object.id(), &owned)?,
             outputs,
@@ -1477,6 +1479,7 @@ fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> boo
 fn native_geometry(
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
+    dropped: &crate::persistence::DroppedGeometry,
     payloads_by_property: &HashMap<&str, Vec<usize>>,
     payloads: &[ShapePayloadMeta],
 ) -> Option<cadmpeg_ir::design::feature::NativeGeometry> {
@@ -1484,6 +1487,9 @@ fn native_geometry(
 
     use crate::native::PropertyFamily;
 
+    if dropped.shape_owners.contains(object.id().as_str()) {
+        return Some(NativeGeometry::Unread);
+    }
     let mut shapes = properties
         .iter()
         .filter(|property| property.type_name == "Part::PropertyPartShape")
@@ -1502,6 +1508,7 @@ fn native_geometry(
             .then_some(NativeGeometry::Unread);
     }
     (is_property_bag(object, properties)
+        && !dropped.other_owners.contains(object.id().as_str())
         && properties.iter().all(|property| {
             !matches!(
                 property.family,
