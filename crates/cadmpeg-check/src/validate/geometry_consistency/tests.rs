@@ -507,7 +507,7 @@ fn a_check_started_under_a_decided_run_keeps_its_procedural_findings() {
     let check = || {
         let nested = check_with_schedule(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::native::view::NativeView::new(&ir, None),
+            cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
             ir.geometry.clone(),
             None,
             NestRules::All { caches: true },

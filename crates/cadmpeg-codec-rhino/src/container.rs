@@ -1297,7 +1297,7 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     }
     let matched = dialect_match(scan);
     let ScanFindings { losses, notes } = scan_findings(scan, &matched);
-    ContainerSummary::classified(
+    ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched),
         cadmpeg_ir::ContainerKind::ThreeDmChunks,
         entries,
@@ -1447,7 +1447,7 @@ pub(crate) fn inspect(
             &mut notes,
             format_args!("archive version {}", header.archive_version.value()),
         );
-        return Ok(ContainerSummary::classified(
+        return Ok(ContainerSummary::new(
             cadmpeg_core::dialect::DialectLayers::of(matched),
             cadmpeg_ir::ContainerKind::ThreeDmChunks,
             Vec::new(),

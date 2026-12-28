@@ -19,9 +19,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
 use std::collections::{BTreeMap, BTreeSet};
 

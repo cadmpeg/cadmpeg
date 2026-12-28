@@ -774,7 +774,7 @@ fn each_kind_of_retained_kernel_record_has_its_own_loss() {
         let id = cadmpeg_ir::ids::UnknownId::try_from(*id).unwrap();
         brep.retained_kinds.insert(id.clone(), *kind);
         brep.unknowns
-            .push(cadmpeg_ir::unknown::UnknownRecord::retained(
+            .push(cadmpeg_ir::native::unknown::UnknownRecord::retained(
                 id,
                 0,
                 Vec::new(),

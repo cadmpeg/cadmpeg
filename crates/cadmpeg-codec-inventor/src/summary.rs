@@ -80,7 +80,7 @@ pub(crate) fn summary(
         container.rse.segments.len(),
         container.rse.databases.len(),
     );
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialects,
         cadmpeg_ir::ContainerKind::Cfb,
         entries,

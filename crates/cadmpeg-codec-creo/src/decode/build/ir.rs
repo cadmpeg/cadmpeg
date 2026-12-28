@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
@@ -20,7 +21,6 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
@@ -727,15 +727,15 @@ pub(in super::super) fn build_ir(
     if native_arenas {
         attach_expanded_sections(ctx, token, scan, &mut ir, &mut annotations)?;
     }
-    emit_geometry_arenas(
+    transfer_losses.extend(emit_geometry_arenas(
         ctx,
         token,
         scan,
         &mut ir,
         &mut annotations,
         &brep_diagnostics,
-        &mut transfer_losses,
-    )?;
+        &mut source_carriers,
+    )?);
     let length_unit_conflict = scan.framing.unit_heap_conflict.as_ref();
     if (length_scale_mm.is_none() || length_unit_conflict.is_some())
         && (!ir.geometry.vertices.is_empty()

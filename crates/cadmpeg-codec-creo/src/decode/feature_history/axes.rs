@@ -213,15 +213,7 @@ pub(super) fn feature_revolution_axis_for_transfer(
         .filter(|transform| transform.feature_id == Some(feature_id));
     let transform = transforms.next().filter(|_| transforms.next().is_none());
     let axis = match definition.zip(transform) {
-        Some((definition, transform)) => revolution_axis_for_transfer(
-            ctx,
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            (definition, transform),
-            extent,
-        )?,
+        Some((definition, transform)) => resolved_revolution_axis(ctx, definition, transform)?,
         None => None,
     };
     if let Some(axis) = axis {
@@ -288,41 +280,27 @@ pub(in super::super) fn geometry_generator_features(
         datum_feature_ids.insert(datum.feature_id);
     }
     let mut generators = BTreeMap::<u32, GeometryGeneratorFeature>::new();
-    for row in &scan.surfaces.rows {
-        if row.feature_id == 0 {
-            continue;
+    let mut record = |feature_id: u32, offset: usize, surface: Option<u32>, curve: Option<u32>| {
+        if feature_id == 0 {
+            return;
         }
-        let generator = match generators.entry(row.feature_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(GeometryGeneratorFeature {
-                    feature_id: row.feature_id,
-                    offset: row.offset,
-                    surface_ids: Vec::new(),
-                    curve_ids: Vec::new(),
-                })
-            }
-        };
-        generator.offset = generator.offset.min(row.offset);
-        generator.surface_ids.push(row.id);
+        let generator = generators
+            .entry(feature_id)
+            .or_insert_with(|| GeometryGeneratorFeature {
+                feature_id,
+                offset,
+                surface_ids: Vec::new(),
+                curve_ids: Vec::new(),
+            });
+        generator.offset = generator.offset.min(offset);
+        generator.surface_ids.extend(surface);
+        generator.curve_ids.extend(curve);
+    };
+    for row in &scan.surfaces.rows {
+        record(row.feature_id, row.offset, Some(row.id), None);
     }
     for row in &scan.curves.topology_rows {
-        if row.feature_id == 0 {
-            continue;
-        }
-        let generator = match generators.entry(row.feature_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(GeometryGeneratorFeature {
-                    feature_id: row.feature_id,
-                    offset: row.offset,
-                    surface_ids: Vec::new(),
-                    curve_ids: Vec::new(),
-                })
-            }
-        };
-        generator.offset = generator.offset.min(row.offset);
-        generator.curve_ids.push(row.id);
+        record(row.feature_id, row.offset, None, Some(row.id));
     }
     let mut output = Vec::new();
     for generator in generators.into_values() {
@@ -338,34 +316,39 @@ pub(in super::super) fn geometry_generator_features(
     output
 }
 
-pub(in super::super) fn model_feature_ids(
+pub(in super::super) fn model_feature_order(
     scan: &ContainerScan,
-) -> Result<BTreeSet<IrFeatureId>, CodecError> {
-    let mut ids = BTreeSet::new();
+) -> Result<BTreeMap<IrFeatureId, usize>, CodecError> {
+    let mut order = BTreeMap::new();
     let mut numeric_ids = BTreeSet::new();
     for feature_id in scan
-        .features
-        .operations
+        .planes
+        .datums
         .iter()
-        .map(|operation| operation.feature_id)
-        .chain(scan.features.rows.iter().map(|row| row.feature_id))
-        .chain(scan.planes.datums.iter().map(|datum| datum.feature_id))
+        .map(|datum| datum.feature_id)
         .chain(
             geometry_generator_features(scan)
                 .into_iter()
                 .map(|generator| generator.feature_id),
         )
+        .chain(
+            scan.features
+                .operations
+                .iter()
+                .map(|operation| operation.feature_id),
+        )
+        .chain(scan.features.rows.iter().map(|row| row.feature_id))
     {
-        if numeric_ids.contains(&feature_id) {
+        if !numeric_ids.insert(feature_id) {
             continue;
         }
-        numeric_ids.insert(feature_id);
         let text = format!("creo:model:feature#{feature_id}");
         let id = IrFeatureId::mint(text)
             .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
-        ids.insert(id);
+        let index = order.len();
+        order.insert(id, index);
     }
-    Ok(ids)
+    Ok(order)
 }
 
 #[cfg(test)]

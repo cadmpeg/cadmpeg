@@ -31,7 +31,7 @@
 use std::ops::Range;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 use crate::{Carrier, OwnedSchemaToken};
 

@@ -59,6 +59,104 @@ pub(super) fn write_contract_tolerance<F, P>(
     write_revision_form_tolerance(contract.and_then(CacheContract::form_mut).map(cache), write)
 }
 
+pub(super) fn resolve_fit_tolerance<P>(
+    revision: Option<&RevisionCacheForm<P>>,
+    legacy: Option<LegacyCache>,
+    from_legacy: fn(LegacyCache) -> FitTolerance,
+) -> Option<FitTolerance> {
+    revision.map_or_else(|| legacy.map(from_legacy), RevisionCacheForm::fit_tolerance)
+}
+
+pub(super) enum AsmCacheSlot<'a> {
+    Legacy(&'a mut Option<LegacyCache>),
+    Revision,
+    Absent,
+}
+
+pub(super) fn asm_legacy_cache_slot<'a>(
+    asm_slot: AsmCacheSlot<'a>,
+    fallback: &'a mut Option<LegacyCache>,
+) -> Option<LegacyCacheSlot<'a>> {
+    match asm_slot {
+        AsmCacheSlot::Legacy(slot) => Some(LegacyCacheSlot::Optional(slot)),
+        AsmCacheSlot::Revision => None,
+        AsmCacheSlot::Absent => Some(LegacyCacheSlot::Optional(fallback)),
+    }
+}
+
+/// Emit `legacy_cache(&self)` and `legacy_cache_slot_mut(&mut self)` from one
+/// listing of an enum's variant groups.
+macro_rules! dispatch_legacy_cache {
+    (
+        home;
+        direct: [$($direct:ident),* $(,)?];
+        optional: [$($opt:ident),* $(,)?];
+        inline: [$($inline:ident),* $(,)?];
+        write_none: [$($wf_pat:pat),* $(,)?];
+        read_only: [$($ro_variant:ident { $ro_field:ident, .. } => $ro_expr:expr),* $(,)?];
+        none: [$($none:pat),* $(,)?];
+    ) => {
+        /// Solved-cache fit contract this construction states outside a
+        /// revision-gated cache form.
+        #[must_use]
+        pub fn legacy_cache(&self) -> Option<LegacyCache> {
+            match self {
+                $(Self::$direct(payload) => payload.legacy_cache(),)*
+                $(Self::$opt(payload) => payload.legacy_cache(),)*
+                $(Self::$inline { cache, .. } => *cache,)*
+                $(Self::$ro_variant { $ro_field, .. } => $ro_expr,)*
+                $($none => None,)*
+            }
+        }
+
+        pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut dyn LegacyCacheHome> {
+            match self {
+                $(Self::$direct(payload) => Some(payload.legacy_cache_slot_mut()),)*
+                $(Self::$opt(payload) => payload.legacy_cache_slot_mut(),)*
+                $($wf_pat => None,)*
+                $(Self::$inline { cache, .. } => Some(cache),)*
+                $(Self::$ro_variant { .. } => None,)*
+                $($none => None,)*
+            }
+        }
+    };
+    (
+        slot;
+        direct: [$($direct:ident),* $(,)?];
+        optional: [$($opt:ident),* $(,)?];
+        optional_named: [$($opt_name:ident { $opt_field:ident }),* $(,)?];
+        pass: [$($pass:ident),* $(,)?];
+        inline: [$($inline:ident),* $(,)?];
+        none: [$($none:pat),* $(,)?];
+    ) => {
+        /// Solved-cache fit contract this construction states outside a
+        /// revision-gated cache form.
+        #[must_use]
+        pub fn legacy_cache(&self) -> Option<LegacyCache> {
+            match self {
+                $(Self::$direct(payload) => payload.legacy_cache(),)*
+                $(Self::$opt(payload) => payload.legacy_cache(),)*
+                $(Self::$opt_name { $opt_field } => $opt_field.legacy_cache(),)*
+                $(Self::$pass(payload) => payload.legacy_cache(),)*
+                $(Self::$inline { cache, .. } => *cache,)*
+                $($none => None,)*
+            }
+        }
+
+        pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
+            match self {
+                $(Self::$direct(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),)*
+                $(Self::$opt(payload) => payload.legacy_cache_slot_mut().map(LegacyCacheSlot::Optional),)*
+                $(Self::$opt_name { $opt_field } => $opt_field.legacy_cache_slot_mut().map(LegacyCacheSlot::Optional),)*
+                $(Self::$pass(payload) => payload.legacy_cache_slot_mut(),)*
+                $(Self::$inline { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),)*
+                $($none => None,)*
+            }
+        }
+    };
+}
+pub(super) use dispatch_legacy_cache;
+
 /// A finite, non-negative fit tolerance.
 #[derive(
     Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,

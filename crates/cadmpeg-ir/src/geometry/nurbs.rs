@@ -25,12 +25,29 @@ pub(super) mod admitted;
 
 use crate::math::{Point2, Point3};
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::units::FinitePoint3;
+use crate::units::{FinitePoint2, FinitePoint3};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// Non-empty knot spans `(offset, [start, end])` inside `knots[first..=last]`.
+pub(crate) fn nonzero_knot_spans(
+    knots: &[f64],
+    first: usize,
+    last: usize,
+) -> Option<impl Iterator<Item = (usize, [f64; 2])> + '_> {
+    Some(
+        knots
+            .get(first..=last)?
+            .windows(2)
+            .enumerate()
+            .filter_map(|(offset, pair)| {
+                (pair[0] < pair[1]).then_some((offset, [pair[0], pair[1]]))
+            }),
+    )
+}
 
 /// The knots of the spline of degree one that has its poles at `parameters`:
 /// the parameters with both ends doubled.
@@ -160,11 +177,7 @@ pub trait KnotValue: knot_value_sealed::Sealed {
     /// Number of knots before cardinality validation.
     fn knot_count(&self) -> usize;
     /// Admit raw knots or keep an admitted knot vector.
-    fn admit<E>(
-        self,
-        raw: impl FnOnce(Vec<f64>) -> Result<KnotVector, E>,
-        finite: impl FnOnce(Vec<FiniteReal>) -> Result<KnotVector, E>,
-    ) -> Result<KnotVector, E>;
+    fn admit(self, prefix: &str) -> Result<KnotVector, NurbsError>;
 }
 
 impl KnotValue for Vec<f64> {
@@ -172,12 +185,8 @@ impl KnotValue for Vec<f64> {
         Vec::len(self)
     }
 
-    fn admit<E>(
-        self,
-        raw: impl FnOnce(Vec<f64>) -> Result<KnotVector, E>,
-        _finite: impl FnOnce(Vec<FiniteReal>) -> Result<KnotVector, E>,
-    ) -> Result<KnotVector, E> {
-        raw(self)
+    fn admit(self, prefix: &str) -> Result<KnotVector, NurbsError> {
+        build_raw_knots(self, prefix)
     }
 }
 
@@ -186,12 +195,8 @@ impl KnotValue for Vec<FiniteReal> {
         Vec::len(self)
     }
 
-    fn admit<E>(
-        self,
-        _raw: impl FnOnce(Vec<f64>) -> Result<KnotVector, E>,
-        finite: impl FnOnce(Vec<FiniteReal>) -> Result<KnotVector, E>,
-    ) -> Result<KnotVector, E> {
-        finite(self)
+    fn admit(self, prefix: &str) -> Result<KnotVector, NurbsError> {
+        build_finite_knots(self, prefix)
     }
 }
 
@@ -200,11 +205,7 @@ impl KnotValue for KnotVector {
         self.0.len()
     }
 
-    fn admit<E>(
-        self,
-        _raw: impl FnOnce(Vec<f64>) -> Result<KnotVector, E>,
-        _finite: impl FnOnce(Vec<FiniteReal>) -> Result<KnotVector, E>,
-    ) -> Result<KnotVector, E> {
+    fn admit(self, _prefix: &str) -> Result<KnotVector, NurbsError> {
         Ok(self)
     }
 }
@@ -221,23 +222,160 @@ fn build_finite_knots(knots: Vec<FiniteReal>, prefix: &str) -> Result<KnotVector
 }
 
 pub(super) fn admit_knots<K: KnotValue>(knots: K, prefix: &str) -> Result<KnotVector, NurbsError> {
-    knots.admit(
-        |values| build_raw_knots(values, prefix),
-        |values| build_finite_knots(values, prefix),
-    )
+    knots.admit(prefix)
 }
 
-/// One rational pole in model space: its position and its weight.
+/// Space metadata shared by 2D and 3D NURBS poles.
+pub trait PoleSpace: Copy {
+    /// Field name used in weight-lane refusal messages.
+    const LANE_FIELD: &'static str;
+    /// JSON Schema name for a weighted pole in this space.
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_NAME: &'static str;
+    /// JSON Schema description for a weighted pole in this space.
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str;
+    /// JSON Schema description for a weighted pole position in this space.
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str;
+    /// JSON Schema name for a pole lane in this space.
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_NAME: &'static str;
+    /// JSON Schema description for a pole lane in this space.
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str;
+    /// JSON Schema descriptions for the polynomial and rational arms.
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2];
+}
+
+impl PoleSpace for Point3 {
+    const LANE_FIELD: &'static str = "poles";
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_NAME: &'static str = "WeightedPole3";
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str =
+        "One rational pole in model space: its position and its weight.";
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str = "Pole position in model space.";
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_NAME: &'static str = "NurbsPoles3";
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str =
+        "The poles of a NURBS curve, stating the curve's rational form.\n\nA rational pole carries its weight in its own row, so a weight list that\ndoes not cover the poles has no spelling, and \"the curve is polynomial\" has\nexactly one spelling.";
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2] = [
+        "A polynomial curve: its poles carry no weight.",
+        "A rational curve: every pole carries its weight.",
+    ];
+}
+
+impl PoleSpace for FinitePoint3 {
+    const LANE_FIELD: &'static str = Point3::LANE_FIELD;
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_NAME: &'static str = Point3::WEIGHTED_SCHEMA_NAME;
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str = Point3::WEIGHTED_SCHEMA_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str = Point3::WEIGHTED_POINT_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_NAME: &'static str = Point3::POLES_SCHEMA_NAME;
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str = Point3::POLES_SCHEMA_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2] = Point3::POLES_ARM_DESCRIPTIONS;
+}
+
+impl PoleSpace for Point2 {
+    const LANE_FIELD: &'static str = "pcurve poles";
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_NAME: &'static str = "WeightedPole2";
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str =
+        "One rational pole in parameter space: its position and its weight.";
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str = "Pole position in parameter space.";
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_NAME: &'static str = "PcurveNurbsPoles";
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str = "The poles of a parameter-space NURBS curve.";
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2] = [
+        "A polynomial pcurve: its poles carry no weight.",
+        "A rational pcurve: every pole carries its weight.",
+    ];
+}
+
+impl PoleSpace for FinitePoint2 {
+    const LANE_FIELD: &'static str = Point2::LANE_FIELD;
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_NAME: &'static str = Point2::WEIGHTED_SCHEMA_NAME;
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str = Point2::WEIGHTED_SCHEMA_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str = Point2::WEIGHTED_POINT_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_NAME: &'static str = Point2::POLES_SCHEMA_NAME;
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str = Point2::POLES_SCHEMA_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2] = Point2::POLES_ARM_DESCRIPTIONS;
+}
+
+/// One rational pole: its position and its weight.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
-pub struct WeightedPole3<P = Point3> {
-    /// Pole position in model space.
+pub struct WeightedPole<P = Point3> {
+    /// Pole position.
     pub point: P,
     /// Rational weight at this pole.
     pub weight: NonZeroReal,
 }
+
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WeightedPoleSchema<P> {
+    /// Pole position.
+    pub point: P,
+    /// Rational weight at this pole.
+    pub weight: NonZeroReal,
+}
+
+#[cfg(feature = "schema")]
+impl<P: PoleSpace + JsonSchema> JsonSchema for WeightedPole<P> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        P::WEIGHTED_SCHEMA_NAME.into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        format!("{}::{}", module_path!(), P::WEIGHTED_SCHEMA_NAME).into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let mut schema = WeightedPoleSchema::<P>::json_schema(generator);
+        schema.insert(
+            "description".to_owned(),
+            P::WEIGHTED_SCHEMA_DESCRIPTION.into(),
+        );
+        if let Some(point) = schema
+            .get_mut("properties")
+            .and_then(|props| props.get_mut("point"))
+            .and_then(|field| field.as_object_mut())
+        {
+            point.insert(
+                "description".to_owned(),
+                P::WEIGHTED_POINT_DESCRIPTION.into(),
+            );
+        }
+        schema
+    }
+}
+
+/// One rational pole in model space: its position and its weight.
+pub type WeightedPole3<P = Point3> = WeightedPole<P>;
 
 /// The poles of a NURBS curve, stating the curve's rational form.
 ///
@@ -252,11 +390,10 @@ pub struct WeightedPole3<P = Point3> {
     cadmpeg_derive::DeserializeTagged,
     cadmpeg_derive::StructuralOrd,
 )]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
-pub enum NurbsPoles3<P = Point3> {
+pub enum NurbsPoles<P = Point3> {
     /// A polynomial curve: its poles carry no weight.
     Polynomial {
         /// Poles in parameter order.
@@ -265,9 +402,53 @@ pub enum NurbsPoles3<P = Point3> {
     /// A rational curve: every pole carries its weight.
     Rational {
         /// Pole rows in parameter order.
-        points: Vec<WeightedPole3<P>>,
+        points: Vec<WeightedPole<P>>,
     },
 }
+
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+#[derive(JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NurbsPolesSchema<P: PoleSpace + JsonSchema> {
+    /// A polynomial curve: its poles carry no weight.
+    Polynomial {
+        /// Poles in parameter order.
+        points: Vec<P>,
+    },
+    /// A rational curve: every pole carries its weight.
+    Rational {
+        /// Pole rows in parameter order.
+        points: Vec<WeightedPole<P>>,
+    },
+}
+
+#[cfg(feature = "schema")]
+impl<P: PoleSpace + JsonSchema> JsonSchema for NurbsPoles<P> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        P::POLES_SCHEMA_NAME.into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        format!("{}::{}", module_path!(), P::POLES_SCHEMA_NAME).into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let mut schema = NurbsPolesSchema::<P>::json_schema(generator);
+        schema.insert("description".to_owned(), P::POLES_SCHEMA_DESCRIPTION.into());
+        if let Some(arms) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut()) {
+            for (arm, desc) in arms.iter_mut().zip(P::POLES_ARM_DESCRIPTIONS) {
+                if let Some(obj) = arm.as_object_mut() {
+                    obj.insert("description".to_owned(), desc.into());
+                }
+            }
+        }
+        schema
+    }
+}
+
+/// The poles of a model-space NURBS curve, stating the curve's rational form.
+pub type NurbsPoles3<P = Point3> = NurbsPoles<P>;
 
 pub(super) mod sealed {
     pub trait Sealed {}
@@ -277,42 +458,85 @@ pub(super) mod sealed {
     impl Sealed for crate::units::FinitePoint2 {}
     impl Sealed for f64 {}
     impl Sealed for crate::scalar::FiniteReal {}
+    impl Sealed for crate::scalar::NonZeroReal {}
+    impl<P: Sealed, S: Sealed> Sealed for (P, S) {}
+}
+
+/// A raw, finite, or admitted weight value passed into a NURBS lane builder.
+pub trait WeightValue: sealed::Sealed + Copy {
+    /// Admit a weight at `index` in `field`.
+    fn admit(self, field: &str, index: usize) -> Result<NonZeroReal, NurbsError>;
+}
+
+fn check_weight(
+    field: &str,
+    index: usize,
+    weight: f64,
+    admitted: Option<NonZeroReal>,
+) -> Result<NonZeroReal, NurbsError> {
+    admitted.ok_or_else(|| NurbsError::UnusableWeight {
+        field: field.to_owned(),
+        index,
+        weight,
+    })
+}
+
+impl WeightValue for f64 {
+    fn admit(self, field: &str, index: usize) -> Result<NonZeroReal, NurbsError> {
+        check_weight(field, index, self, NonZeroReal::new(self))
+    }
+}
+
+impl WeightValue for FiniteReal {
+    fn admit(self, field: &str, index: usize) -> Result<NonZeroReal, NurbsError> {
+        check_weight(field, index, self.get(), NonZeroReal::from_finite(self))
+    }
+}
+
+impl WeightValue for NonZeroReal {
+    fn admit(self, _field: &str, _index: usize) -> Result<NonZeroReal, NurbsError> {
+        Ok(self)
+    }
+}
+
+/// Generic container parameterized by its pole type.
+pub trait PoleContainer<P> {
+    /// The same container holding `Q` poles.
+    type Mapped<Q>;
+
+    /// Re-type an already admitted container without moving its elements.
+    fn identity(self) -> Self::Mapped<P>;
+}
+
+impl<P> PoleContainer<P> for NurbsPoles<P> {
+    type Mapped<Q> = NurbsPoles<Q>;
+
+    fn identity(self) -> Self::Mapped<P> {
+        self
+    }
+}
+
+impl<P> PoleContainer<P> for NurbsPoleGrid<P> {
+    type Mapped<Q> = NurbsPoleGrid<Q>;
+
+    fn identity(self) -> Self::Mapped<P> {
+        self
+    }
 }
 
 /// A pole value a producer hands a NURBS store: a raw value, which the store
 /// admits in its own refusal order, or an admitted value, which it keeps.
 pub trait PoleValue<T>: sealed::Sealed + Copy {
-    /// Whether pole admission retains the input vector storage.
     /// The admitted value, absent when a raw value is not finite.
     fn admit(self) -> Option<T>;
 
-    /// Admit a curve lane through its explicit conversion policy.
+    /// Admit a pole container through its explicit conversion policy.
     /// An implementation may keep storage whose positions are already admitted.
-    fn admit_curve_poles<E>(
-        poles: NurbsPoles3<Self>,
-        convert: impl FnOnce(NurbsPoles3<Self>) -> Result<NurbsPoles3<T>, E>,
-    ) -> Result<NurbsPoles3<T>, E> {
+    fn admit_poles<C: PoleContainer<Self>, E>(
+        poles: C,
+        convert: impl FnOnce(C) -> Result<C::Mapped<T>, E>,
+    ) -> Result<C::Mapped<T>, E> {
         convert(poles)
-    }
-
-    /// Admit a parameter-space lane through its explicit conversion policy.
-    /// An implementation may keep storage whose positions are already admitted.
-    fn admit_pcurve_poles<E>(
-        poles: super::pcurve::PcurveNurbsPoles<Self>,
-        convert: impl FnOnce(
-            super::pcurve::PcurveNurbsPoles<Self>,
-        ) -> Result<super::pcurve::PcurveNurbsPoles<T>, E>,
-    ) -> Result<super::pcurve::PcurveNurbsPoles<T>, E> {
-        convert(poles)
-    }
-
-    /// Admit a surface grid through its explicit conversion policy.
-    /// An implementation may keep storage whose positions are already admitted.
-    fn admit_surface_poles<E>(
-        grid: NurbsPoleGrid<Self>,
-        convert: impl FnOnce(NurbsPoleGrid<Self>) -> Result<NurbsPoleGrid<T>, E>,
-    ) -> Result<NurbsPoleGrid<T>, E> {
-        convert(grid)
     }
 }
 
@@ -327,28 +551,52 @@ impl PoleValue<FinitePoint3> for FinitePoint3 {
         Some(self)
     }
 
-    fn admit_curve_poles<E>(
-        poles: NurbsPoles3<Self>,
-        _convert: impl FnOnce(NurbsPoles3<Self>) -> Result<NurbsPoles3<FinitePoint3>, E>,
-    ) -> Result<NurbsPoles3<FinitePoint3>, E> {
-        Ok(poles)
-    }
-
-    fn admit_surface_poles<E>(
-        grid: NurbsPoleGrid<Self>,
-        _convert: impl FnOnce(NurbsPoleGrid<Self>) -> Result<NurbsPoleGrid<FinitePoint3>, E>,
-    ) -> Result<NurbsPoleGrid<FinitePoint3>, E> {
-        Ok(grid)
+    fn admit_poles<C: PoleContainer<Self>, E>(
+        poles: C,
+        _convert: impl FnOnce(C) -> Result<C::Mapped<FinitePoint3>, E>,
+    ) -> Result<C::Mapped<FinitePoint3>, E> {
+        Ok(poles.identity())
     }
 }
 
-pub(super) fn map_pole<P: PoleValue<T>, T>(point: P) -> Result<T, NurbsError> {
-    match point.admit() {
-        Some(point) => Ok(point),
-        None => Err(NurbsError::Structure(
-            "control_points contains a non-finite point".to_owned(),
-        )),
+impl PoleValue<FinitePoint2> for Point2 {
+    fn admit(self) -> Option<FinitePoint2> {
+        FinitePoint2::new(self)
     }
+}
+
+impl PoleValue<FinitePoint2> for FinitePoint2 {
+    fn admit(self) -> Option<FinitePoint2> {
+        Some(self)
+    }
+
+    fn admit_poles<C: PoleContainer<Self>, E>(
+        poles: C,
+        _convert: impl FnOnce(C) -> Result<C::Mapped<FinitePoint2>, E>,
+    ) -> Result<C::Mapped<FinitePoint2>, E> {
+        Ok(poles.identity())
+    }
+}
+
+impl<P: PoleValue<FinitePoint2>, S: PoleValue<FiniteReal>> PoleValue<(FinitePoint2, FiniteReal)>
+    for (P, S)
+{
+    fn admit(self) -> Option<(FinitePoint2, FiniteReal)> {
+        self.0.admit().zip(self.1.admit())
+    }
+}
+
+pub(super) fn map_pole_with<P: PoleValue<T>, T>(
+    point: P,
+    message: &'static str,
+) -> Result<T, NurbsError> {
+    point
+        .admit()
+        .ok_or_else(|| NurbsError::Structure(message.to_owned()))
+}
+
+pub(super) fn map_pole<P: PoleValue<T>, T>(point: P) -> Result<T, NurbsError> {
+    map_pole_with(point, "control_points contains a non-finite point")
 }
 
 pub(super) fn pair_weights<P, W, T, E>(
@@ -364,27 +612,136 @@ pub(super) fn pair_weights<P, W, T, E>(
         .collect()
 }
 
-fn weighted_poles<P, W, E>(
+pub(super) fn pair_optional_weights<P, W: WeightValue, WP, Out>(
+    items: Vec<P>,
+    weights: Option<Vec<W>>,
+    field: &str,
+    polynomial: impl FnOnce(Vec<P>) -> Out,
+    rational: impl FnOnce(Vec<WP>) -> Out,
+    mut make_weighted: impl FnMut(P, NonZeroReal) -> WP,
+) -> Result<Out, NurbsError> {
+    let Some(weights) = weights else {
+        return Ok(polynomial(items));
+    };
+    require_weight_lane(field, items.len(), weights.len())?;
+    let paired = pair_weights(items, weights, |index, item, value| {
+        Ok::<_, NurbsError>(make_weighted(item, value.admit(field, index)?))
+    })?;
+    Ok(rational(paired))
+}
+
+fn weighted_poles<P, W: WeightValue>(
     points: Vec<P>,
     weights: Vec<W>,
-    mut weight: impl FnMut(usize, W) -> Result<NonZeroReal, E>,
-) -> Result<Vec<WeightedPole3<P>>, E> {
+    field: &str,
+) -> Result<Vec<WeightedPole<P>>, NurbsError> {
     pair_weights(points, weights, |index, point, value| {
-        Ok(WeightedPole3 {
+        Ok(WeightedPole {
             point,
-            weight: weight(index, value)?,
+            weight: value.admit(field, index)?,
         })
     })
 }
 
-impl NurbsPoles3<FinitePoint3> {
-    /// The poles with raw positions, for a reader that edits or writes them.
-    #[must_use]
-    pub fn to_raw(&self) -> NurbsPoles3 {
+pub(super) trait PoleStorage<P> {
+    fn for_each_point<E>(&self, map: impl FnMut(usize, P) -> Result<(), E>) -> Result<(), E>;
+    fn for_each_point_mut<E>(
+        &mut self,
+        map: impl FnMut(usize, &mut P) -> Result<(), E>,
+    ) -> Result<(), E>;
+}
+
+impl<P: Copy> PoleStorage<P> for NurbsPoles<P> {
+    fn for_each_point<E>(&self, mut map: impl FnMut(usize, P) -> Result<(), E>) -> Result<(), E> {
+        match self {
+            Self::Polynomial { points } => points
+                .iter()
+                .copied()
+                .enumerate()
+                .try_for_each(|(i, p)| map(i, p)),
+            Self::Rational { points } => points
+                .iter()
+                .enumerate()
+                .try_for_each(|(i, pole)| map(i, pole.point)),
+        }
+    }
+
+    fn for_each_point_mut<E>(
+        &mut self,
+        mut map: impl FnMut(usize, &mut P) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.points_mut()
+            .enumerate()
+            .try_for_each(|(i, p)| map(i, p))
+    }
+}
+
+impl<P: Copy> PoleStorage<P> for NurbsPoleGrid<P> {
+    fn for_each_point<E>(&self, mut map: impl FnMut(usize, P) -> Result<(), E>) -> Result<(), E> {
+        match self {
+            Self::Polynomial { rows } => rows
+                .iter()
+                .flatten()
+                .copied()
+                .enumerate()
+                .try_for_each(|(i, p)| map(i, p)),
+            Self::Rational { rows } => rows
+                .iter()
+                .flatten()
+                .enumerate()
+                .try_for_each(|(i, pole)| map(i, pole.point)),
+        }
+    }
+
+    fn for_each_point_mut<E>(
+        &mut self,
+        mut map: impl FnMut(usize, &mut P) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::Polynomial { rows } => rows
+                .iter_mut()
+                .flatten()
+                .enumerate()
+                .try_for_each(|(i, p)| map(i, p)),
+            Self::Rational { rows } => rows
+                .iter_mut()
+                .flatten()
+                .enumerate()
+                .try_for_each(|(i, pole)| map(i, &mut pole.point)),
+        }
+    }
+}
+
+fn map_weighted_poles<P, Q, E>(
+    points: Vec<WeightedPole<P>>,
+    point: &mut impl FnMut(P) -> Result<Q, E>,
+) -> Result<Vec<WeightedPole<Q>>, E> {
+    points
+        .into_iter()
+        .map(|pole| {
+            Ok(WeightedPole {
+                point: point(pole.point)?,
+                weight: pole.weight,
+            })
+        })
+        .collect()
+}
+
+impl<P: Copy> NurbsPoles<P> {
+    fn to_raw_with<Q>(&self, map: impl FnMut(P) -> Q) -> NurbsPoles<Q> {
+        let mut map = map;
         let Ok(raw) = self
             .clone()
-            .try_map_points(|point| Ok::<_, std::convert::Infallible>(point.get()));
+            .try_map_points(|point| Ok::<_, std::convert::Infallible>(map(point)));
         raw
+    }
+}
+
+impl NurbsPoles<FinitePoint3> {
+    /// The poles with raw positions, for a reader that edits or writes them.
+    #[must_use]
+    pub fn to_raw(&self) -> NurbsPoles<Point3> {
+        self.to_raw_with(FinitePoint3::get)
     }
 
     /// Raw pole positions in parameter order, for a reader that computes with
@@ -395,45 +752,44 @@ impl NurbsPoles3<FinitePoint3> {
     }
 }
 
-impl<P> NurbsPoles3<P> {
-    /// Pair a source's pole lane with its weight lane. A store admits the
-    /// positions it is handed.
-    ///
-    /// A source that states poles and weights as two arrays pairs them here,
-    /// once, at the decode boundary.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a weight lane that does not cover the poles, naming both counts,
-    /// and a weight that is zero or non-finite, naming its index.
-    pub fn from_lanes(points: Vec<P>, weights: Option<Vec<f64>>) -> Result<Self, NurbsError> {
-        pair_curve_lanes(points, weights, |index, weight| {
-            admit_weight("poles", index, weight)
-        })
+impl NurbsPoles<FinitePoint2> {
+    /// The poles with raw positions, for a reader that edits or writes them.
+    #[must_use]
+    pub fn to_raw(&self) -> NurbsPoles<Point2> {
+        self.to_raw_with(FinitePoint2::get)
     }
 
-    /// Pair poles with finite weights, checking only lane length and nonzero weights.
-    pub fn from_finite_lanes(
-        points: Vec<P>,
-        weights: Option<Vec<FiniteReal>>,
-    ) -> Result<Self, NurbsError> {
-        pair_curve_lanes(points, weights, |index, weight| {
-            admit_finite_weight("poles", index, weight)
-        })
+    /// Raw pole positions in parameter order, for a reader that computes with
+    /// or writes them.
+    #[must_use]
+    pub fn raw_points(&self) -> Vec<Point2> {
+        self.points().into_iter().map(FinitePoint2::get).collect()
+    }
+}
+
+impl<P> NurbsPoles<P> {
+    pub(super) fn points_mut(&mut self) -> impl Iterator<Item = &mut P> {
+        let (points, poles) = match self {
+            Self::Polynomial { points } => (Some(points), None),
+            Self::Rational { points } => (None, Some(points)),
+        };
+        let poles = poles.into_iter().flatten().map(|pole| &mut pole.point);
+        points.into_iter().flatten().chain(poles)
     }
 
-    /// Pair a pole lane with an admitted weight lane. The weight type states
-    /// the weight contract; a store admits the positions it is handed.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a weight lane that does not cover the poles, naming both
-    /// counts.
-    pub fn from_checked_lanes(
+    fn pair_lanes<W: WeightValue>(
         points: Vec<P>,
-        weights: Option<Vec<NonZeroReal>>,
+        weights: Option<Vec<W>>,
+        field: &str,
     ) -> Result<Self, NurbsError> {
-        pair_curve_lanes(points, weights, |_, weight| Ok(weight))
+        pair_optional_weights(
+            points,
+            weights,
+            field,
+            |points| Self::Polynomial { points },
+            |points| Self::Rational { points },
+            |point, weight| WeightedPole { point, weight },
+        )
     }
 
     /// Count poles.
@@ -464,30 +820,60 @@ impl<P> NurbsPoles3<P> {
         }
     }
 
-    fn try_map_points<Q, E>(
+    pub(super) fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
-    ) -> Result<NurbsPoles3<Q>, E> {
+    ) -> Result<NurbsPoles<Q>, E> {
         Ok(match self {
-            Self::Polynomial { points } => NurbsPoles3::Polynomial {
+            Self::Polynomial { points } => NurbsPoles::Polynomial {
                 points: points.into_iter().map(point).collect::<Result<_, E>>()?,
             },
-            Self::Rational { points } => NurbsPoles3::Rational {
-                points: points
-                    .into_iter()
-                    .map(|pole| {
-                        Ok(WeightedPole3 {
-                            point: point(pole.point)?,
-                            weight: pole.weight,
-                        })
-                    })
-                    .collect::<Result<_, E>>()?,
+            Self::Rational { points } => NurbsPoles::Rational {
+                points: map_weighted_poles(points, &mut point)?,
             },
         })
     }
 }
 
-impl<P: Copy> NurbsPoles3<P> {
+impl<P: PoleSpace> NurbsPoles<P> {
+    /// Pair a source's pole lane with its weight lane. A store admits the
+    /// positions it is handed.
+    ///
+    /// A source that states poles and weights as two arrays pairs them here,
+    /// once, at the decode boundary.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a weight lane that does not cover the poles, naming both counts,
+    /// and a weight that is zero or non-finite, naming its index.
+    pub fn from_lanes(points: Vec<P>, weights: Option<Vec<f64>>) -> Result<Self, NurbsError> {
+        Self::pair_lanes(points, weights, P::LANE_FIELD)
+    }
+
+    /// Pair poles with finite weights, checking only lane length and nonzero weights.
+    pub fn from_finite_lanes(
+        points: Vec<P>,
+        weights: Option<Vec<FiniteReal>>,
+    ) -> Result<Self, NurbsError> {
+        Self::pair_lanes(points, weights, P::LANE_FIELD)
+    }
+
+    /// Pair a pole lane with an admitted weight lane. The weight type states
+    /// the weight contract; a store admits the positions it is handed.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a weight lane that does not cover the poles, naming both
+    /// counts.
+    pub fn from_checked_lanes(
+        points: Vec<P>,
+        weights: Option<Vec<NonZeroReal>>,
+    ) -> Result<Self, NurbsError> {
+        Self::pair_lanes(points, weights, P::LANE_FIELD)
+    }
+}
+
+impl<P: Copy> NurbsPoles<P> {
     /// One borrowed pole position in parameter order.
     #[must_use]
     pub fn point_at(&self, index: usize) -> Option<P> {
@@ -537,6 +923,7 @@ impl<P: Copy> NurbsPoles3<P> {
     cadmpeg_derive::StructuralOrd,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(bound = "P: PoleSpace + JsonSchema"))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
@@ -553,24 +940,17 @@ pub enum NurbsPoleGrid<P = Point3> {
     },
 }
 
-pub(crate) fn pair_curve_lanes<P, W>(
+pub(crate) fn pair_curve_lanes<P, W: WeightValue>(
     points: Vec<P>,
     weights: Option<Vec<W>>,
-    mut weight: impl FnMut(usize, W) -> Result<NonZeroReal, NurbsError>,
-) -> Result<NurbsPoles3<P>, NurbsError> {
-    let Some(weights) = weights else {
-        return Ok(NurbsPoles3::Polynomial { points });
-    };
-    require_weight_lane("poles", points.len(), weights.len())?;
-    Ok(NurbsPoles3::Rational {
-        points: weighted_poles(points, weights, &mut weight)?,
-    })
+    field: &str,
+) -> Result<NurbsPoles<P>, NurbsError> {
+    NurbsPoles::pair_lanes(points, weights, field)
 }
 
-fn pair_grid_lanes<P, W>(
+fn pair_grid_lanes<P, W: WeightValue>(
     rows: Vec<Vec<P>>,
     weights: Option<Vec<Vec<W>>>,
-    mut weight: impl FnMut(usize, W) -> Result<NonZeroReal, NurbsError>,
 ) -> Result<NurbsPoleGrid<P>, NurbsError> {
     let Some(weights) = weights else {
         return Ok(NurbsPoleGrid::Polynomial { rows });
@@ -579,7 +959,7 @@ fn pair_grid_lanes<P, W>(
     let mut output = Vec::new();
     for (row, weights) in rows.into_iter().zip(weights) {
         require_weight_lane("pole grid row", row.len(), weights.len())?;
-        output.push(weighted_poles(row, weights, &mut weight)?);
+        output.push(weighted_poles(row, weights, "pole grid row")?);
     }
     Ok(NurbsPoleGrid::Rational { rows: output })
 }
@@ -606,6 +986,13 @@ impl NurbsPoleGrid<FinitePoint3> {
 }
 
 impl<P> NurbsPoleGrid<P> {
+    fn from_weight_lanes<W: WeightValue>(
+        rows: Vec<Vec<P>>,
+        weights: Option<Vec<Vec<W>>>,
+    ) -> Result<Self, NurbsError> {
+        pair_grid_lanes(rows, weights)
+    }
+
     /// Pair a source's pole grid with its weight grid. A store admits the
     /// positions it is handed.
     ///
@@ -618,9 +1005,7 @@ impl<P> NurbsPoleGrid<P> {
         rows: Vec<Vec<P>>,
         weights: Option<Vec<Vec<f64>>>,
     ) -> Result<Self, NurbsError> {
-        pair_grid_lanes(rows, weights, |index, weight| {
-            admit_weight("pole grid row", index, weight)
-        })
+        Self::from_weight_lanes(rows, weights)
     }
 
     /// Pair a pole grid with finite weights, checking grid shape and nonzero weights.
@@ -628,9 +1013,7 @@ impl<P> NurbsPoleGrid<P> {
         rows: Vec<Vec<P>>,
         weights: Option<Vec<Vec<FiniteReal>>>,
     ) -> Result<Self, NurbsError> {
-        pair_grid_lanes(rows, weights, |index, weight| {
-            admit_finite_weight("pole grid row", index, weight)
-        })
+        Self::from_weight_lanes(rows, weights)
     }
 
     /// Pair a pole grid with an admitted weight grid. The weight type states
@@ -644,7 +1027,7 @@ impl<P> NurbsPoleGrid<P> {
         rows: Vec<Vec<P>>,
         weights: Option<Vec<Vec<NonZeroReal>>>,
     ) -> Result<Self, NurbsError> {
-        pair_grid_lanes(rows, weights, |_, weight| Ok(weight))
+        Self::from_weight_lanes(rows, weights)
     }
 
     /// Number of grid rows, the pole count along u.
@@ -692,16 +1075,7 @@ impl<P> NurbsPoleGrid<P> {
             Self::Rational { rows } => NurbsPoleGrid::Rational {
                 rows: rows
                     .into_iter()
-                    .map(|row| {
-                        row.into_iter()
-                            .map(|pole| {
-                                Ok(WeightedPole3 {
-                                    point: point(pole.point)?,
-                                    weight: pole.weight,
-                                })
-                            })
-                            .collect()
-                    })
+                    .map(|row| map_weighted_poles(row, &mut point))
                     .collect::<Result<_, E>>()?,
             },
         })
@@ -839,8 +1213,9 @@ impl crate::one_zero::OneZero for NurbsSurface {
 }
 
 /// Polynomial tensor-product B-spline surface with a rectangular control grid.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(try_from = "BsplineSurfaceWire")]
 #[derive(cadmpeg_derive::Identities)]
 pub struct BsplineSurface {
     u_degree: u32,
@@ -851,6 +1226,31 @@ pub struct BsplineSurface {
     v_knots: KnotVector,
     #[cfg_attr(feature = "schema", schemars(with = "Vec<Vec<Point3>>"))]
     control_points: Vec<Vec<FinitePoint3>>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct BsplineSurfaceWire {
+    u_degree: u32,
+    v_degree: u32,
+    u_knots: Vec<f64>,
+    v_knots: Vec<f64>,
+    control_points: Vec<Vec<Point3>>,
+}
+
+impl TryFrom<BsplineSurfaceWire> for BsplineSurface {
+    type Error = NurbsError;
+
+    fn try_from(wire: BsplineSurfaceWire) -> Result<Self, Self::Error> {
+        Self::new(
+            wire.u_degree,
+            wire.v_degree,
+            wire.u_knots,
+            wire.v_knots,
+            wire.control_points,
+        )
+    }
 }
 
 impl BsplineSurface {
@@ -930,32 +1330,6 @@ fn bspline_axis_knots(
         checked_knot_count(axis, count, degree)?,
     )?;
     build_raw_knots(knots, "")
-}
-
-impl<'de> Deserialize<'de> for BsplineSurface {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            u_degree: u32,
-            v_degree: u32,
-            u_knots: Vec<f64>,
-            v_knots: Vec<f64>,
-            control_points: Vec<Vec<Point3>>,
-        }
-        let wire = Wire::deserialize(deserializer)?;
-        BsplineSurface::new(
-            wire.u_degree,
-            wire.v_degree,
-            wire.u_knots,
-            wire.v_knots,
-            wire.control_points,
-        )
-        .map_err(serde::de::Error::custom)
-    }
 }
 
 /// Structural error in a NURBS knot or pole carrier.
@@ -1065,29 +1439,7 @@ pub(crate) fn admit_weight(
     index: usize,
     weight: f64,
 ) -> Result<NonZeroReal, NurbsError> {
-    if let Some(admitted) = NonZeroReal::new(weight) {
-        return Ok(admitted);
-    }
-    Err(NurbsError::UnusableWeight {
-        field: field.to_owned(),
-        index,
-        weight,
-    })
-}
-
-pub(super) fn admit_finite_weight(
-    field: &str,
-    index: usize,
-    weight: FiniteReal,
-) -> Result<NonZeroReal, NurbsError> {
-    if let Some(admitted) = NonZeroReal::from_finite(weight) {
-        return Ok(admitted);
-    }
-    Err(NurbsError::UnusableWeight {
-        field: field.to_owned(),
-        index,
-        weight: weight.get(),
-    })
+    WeightValue::admit(weight, field, index)
 }
 
 fn require_finite_scalars(prefix: &str, values: &[f64]) -> Result<(), NurbsError> {
@@ -1132,6 +1484,22 @@ pub(super) fn require_curve_cardinality(
         knot_count,
         checked_knot_count("curve", pole_count, degree)?,
     )
+}
+
+pub(super) fn validate_curve_header(
+    degree: u32,
+    knot_count: usize,
+    pole_count: usize,
+    point_field: &str,
+    zero_degree_error: Option<&'static str>,
+) -> Result<(), NurbsError> {
+    require_curve_cardinality(degree, knot_count, pole_count, point_field)?;
+    if degree == 0 {
+        if let Some(message) = zero_degree_error {
+            return Err(NurbsError::Structure(message.to_owned()));
+        }
+    }
+    Ok(())
 }
 
 /// One parameter axis of a tensor-product NURBS surface.
@@ -1256,7 +1624,7 @@ impl NurbsSurface {
             v_knots.knot_count(),
             &poles,
         )?;
-        let poles = P::admit_surface_poles(poles, |poles| poles.try_map_points(map_pole))?;
+        let poles = P::admit_poles(poles, |poles| poles.try_map_points(map_pole))?;
         let u_knots = admit_knots(u_knots, "u_")?;
         let v_knots = admit_knots(v_knots, "v_")?;
         Ok(NurbsSurface {
@@ -1319,6 +1687,26 @@ impl NurbsSurface {
         self.inner.poles.v_count()
     }
 
+    fn from_weight_lanes<P: PoleValue<FinitePoint3>, W: WeightValue, U: KnotValue, V: KnotValue>(
+        u: NurbsSurfaceAxis<U>,
+        v: NurbsSurfaceAxis<V>,
+        lanes: NurbsSurfaceLanes<P, W>,
+        normal_reversed: bool,
+    ) -> Result<Self, NurbsError> {
+        let poles = pair_grid_lanes(lanes.control_points, lanes.weights)?;
+        NurbsSurface::new(u, v, poles, normal_reversed)
+    }
+
+    /// Pair raw pole and weight grids, then build the surface.
+    pub fn from_lanes<P: PoleValue<FinitePoint3>, U: KnotValue, V: KnotValue>(
+        u: NurbsSurfaceAxis<U>,
+        v: NurbsSurfaceAxis<V>,
+        lanes: NurbsSurfaceLanes<P>,
+        normal_reversed: bool,
+    ) -> Result<Self, NurbsError> {
+        Self::from_weight_lanes(u, v, lanes, normal_reversed)
+    }
+
     /// Build from finite knots, poles, and weights. Only relationships and
     /// the nonzero weight condition are checked.
     pub fn from_finite_lanes(
@@ -1327,14 +1715,7 @@ impl NurbsSurface {
         lanes: NurbsSurfaceLanes<FinitePoint3, FiniteReal>,
         normal_reversed: bool,
     ) -> Result<Self, NurbsError> {
-        let NurbsSurfaceLanes {
-            control_points,
-            weights,
-        } = lanes;
-        let poles = pair_grid_lanes(control_points, weights, |index, weight| {
-            admit_finite_weight("pole grid row", index, weight)
-        })?;
-        NurbsSurface::new(u, v, poles, normal_reversed)
+        Self::from_weight_lanes(u, v, lanes, normal_reversed)
     }
 
     /// Build a NURBS surface from knot axes, a pole grid and an admitted weight grid.
@@ -1351,12 +1732,7 @@ impl NurbsSurface {
         lanes: NurbsSurfaceLanes<P, NonZeroReal>,
         normal_reversed: bool,
     ) -> Result<Self, NurbsError> {
-        let NurbsSurfaceLanes {
-            control_points,
-            weights,
-        } = lanes;
-        let poles = pair_grid_lanes(control_points, weights, |_, weight| Ok(weight))?;
-        NurbsSurface::new(u, v, poles, normal_reversed)
+        Self::from_weight_lanes(u, v, lanes, normal_reversed)
     }
 
     /// Control grid rows, with the surface's rational form and admitted
@@ -1427,31 +1803,15 @@ impl NurbsSurface {
         &mut self,
         map: impl Fn(usize, FinitePoint3) -> Result<FinitePoint3, E>,
     ) -> Result<(), E> {
-        match &self.inner.poles {
-            NurbsPoleGrid::Polynomial { rows } => {
-                for (index, point) in rows.iter().flatten().copied().enumerate() {
-                    map(index, point)?;
-                }
-            }
-            NurbsPoleGrid::Rational { rows } => {
-                for (index, pole) in rows.iter().flatten().enumerate() {
-                    map(index, pole.point)?;
-                }
-            }
-        }
-        match &mut Arc::make_mut(&mut self.inner).poles {
-            NurbsPoleGrid::Polynomial { rows } => {
-                for (index, point) in rows.iter_mut().flatten().enumerate() {
-                    *point = map(index, *point)?;
-                }
-            }
-            NurbsPoleGrid::Rational { rows } => {
-                for (index, pole) in rows.iter_mut().flatten().enumerate() {
-                    pole.point = map(index, pole.point)?;
-                }
-            }
-        }
-        Ok(())
+        self.inner
+            .poles
+            .for_each_point(|index, point| map(index, point).map(drop))?;
+        Arc::make_mut(&mut self.inner)
+            .poles
+            .for_each_point_mut(|index, point| {
+                *point = map(index, *point)?;
+                Ok(())
+            })
     }
 
     /// Rational weight rows in control-grid order.
@@ -1552,49 +1912,165 @@ pub enum SurfaceParameterAxis {
     V,
 }
 
-/// A NURBS curve knot/pole payload.
-#[derive(Clone, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
-#[identities(none)]
-pub struct NurbsCurve {
-    inner: Arc<NurbsCurveInner>,
+/// Marker trait equal to `schemars::JsonSchema` when the `schema` feature is enabled.
+#[cfg(feature = "schema")]
+pub trait MaybeJsonSchema: JsonSchema {}
+#[cfg(feature = "schema")]
+impl<T: JsonSchema> MaybeJsonSchema for T {}
+/// Marker trait equal to `schemars::JsonSchema` when the `schema` feature is enabled.
+#[cfg(not(feature = "schema"))]
+pub trait MaybeJsonSchema {}
+#[cfg(not(feature = "schema"))]
+impl<T> MaybeJsonSchema for T {}
+
+/// Space-specific contract for a unified [`SplineCurve`].
+pub trait CurvePole:
+    PoleSpace
+    + PoleValue<Self>
+    + std::fmt::Debug
+    + PartialEq
+    + Serialize
+    + crate::structural_order::StructuralOrd
+    + 'static
+{
+    /// Raw coordinate type used on the wire.
+    type Raw: PoleSpace + PoleValue<Self> + Serialize + MaybeJsonSchema;
+    /// Name used in `Debug` and JSON Schema.
+    const TYPE_NAME: &'static str;
+    /// Refusal message when degree is zero, or `None` when degree zero is allowed.
+    const ZERO_DEGREE_ERROR: Option<&'static str>;
+    /// Module-qualified schema identifier.
+    #[cfg(feature = "schema")]
+    const SCHEMA_ID: &'static str;
+    /// JSON Schema description for this curve type.
+    #[cfg(feature = "schema")]
+    const SCHEMA_DESCRIPTION: &'static str;
+    /// JSON Schema field descriptions for `(degree, knots, poles, periodic)`.
+    #[cfg(feature = "schema")]
+    const FIELD_DESCRIPTIONS: [&'static str; 4];
+
+    /// Convert an admitted pole to its raw wire coordinate.
+    fn to_raw(self) -> Self::Raw;
+    /// Whether any coordinate of this pole is `-0.0`.
+    fn has_negative_zero(self) -> bool;
+    /// Lift this pole into 3D model space for homogeneous spline operations.
+    fn to_point3(self) -> Point3;
+    /// Convert a [`homogeneous::HomogeneousSpline`] back into this curve type.
+    fn from_homogeneous(
+        spline: homogeneous::HomogeneousSpline,
+    ) -> Result<SplineCurve<Self>, NurbsError>;
+}
+
+impl CurvePole for FinitePoint3 {
+    type Raw = Point3;
+    const TYPE_NAME: &'static str = "NurbsCurve";
+    const ZERO_DEGREE_ERROR: Option<&'static str> = None;
+    #[cfg(feature = "schema")]
+    const SCHEMA_ID: &'static str = concat!(module_path!(), "::NurbsCurve");
+    #[cfg(feature = "schema")]
+    const SCHEMA_DESCRIPTION: &'static str = "A NURBS curve knot/pole payload.";
+    #[cfg(feature = "schema")]
+    const FIELD_DESCRIPTIONS: [&'static str; 4] = [
+        "Curve degree.",
+        "Full knot vector.",
+        "Poles in parameter order, with the curve's rational form.",
+        "Whether the curve is periodic.",
+    ];
+
+    fn to_raw(self) -> Point3 {
+        self.get()
+    }
+
+    fn has_negative_zero(self) -> bool {
+        point3_has_negative_zero(self)
+    }
+
+    fn to_point3(self) -> Point3 {
+        self.get()
+    }
+
+    fn from_homogeneous(
+        spline: homogeneous::HomogeneousSpline,
+    ) -> Result<SplineCurve<Self>, NurbsError> {
+        spline.into_curve().map(|curve| curve.0)
+    }
+}
+
+impl CurvePole for FinitePoint2 {
+    type Raw = Point2;
+    const TYPE_NAME: &'static str = "PcurveNurbs";
+    const ZERO_DEGREE_ERROR: Option<&'static str> = Some("pcurve NURBS degree must be positive");
+    #[cfg(feature = "schema")]
+    const SCHEMA_ID: &'static str = concat!(module_path!(), "::PcurveNurbs");
+    #[cfg(feature = "schema")]
+    const SCHEMA_DESCRIPTION: &'static str =
+        "Checked two-dimensional NURBS payload for pcurves and sketch curves.";
+    #[cfg(feature = "schema")]
+    const FIELD_DESCRIPTIONS: [&'static str; 4] = [
+        "Polynomial degree.",
+        "Knots in parameter order, repeated by multiplicity.",
+        "Poles in parameter order.",
+        "Whether the NURBS parameterization is periodic.",
+    ];
+
+    fn to_raw(self) -> Point2 {
+        self.get()
+    }
+
+    fn has_negative_zero(self) -> bool {
+        let p = self.get();
+        is_negative_zero(p.u) || is_negative_zero(p.v)
+    }
+
+    fn to_point3(self) -> Point3 {
+        let p = self.get();
+        Point3::new(p.u, p.v, 0.0)
+    }
+
+    fn from_homogeneous(
+        spline: homogeneous::HomogeneousSpline,
+    ) -> Result<SplineCurve<Self>, NurbsError> {
+        spline.into_pcurve().map(|pcurve| pcurve.0)
+    }
+}
+
+/// A NURBS curve knot/pole payload shared by model-space curves and pcurves.
+#[derive(Clone)]
+pub struct SplineCurve<P: CurvePole> {
+    pub(super) inner: Arc<SplineCurveInner<P>>,
 }
 
 /// A NURBS curve knot/pole payload.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-struct NurbsCurveInner {
-    /// Curve degree.
-    degree: u32,
-    /// Full knot vector.
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<f64>"))]
-    knots: KnotVector,
-    /// Poles in parameter order, with the curve's rational form.
-    #[cfg_attr(feature = "schema", schemars(with = "NurbsPoles3"))]
-    poles: NurbsPoles3<FinitePoint3>,
-    /// Whether the curve is periodic.
-    periodic: bool,
+#[derive(
+    Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities,
+)]
+#[serde(transparent)]
+#[identities(none)]
+pub struct NurbsCurve(pub(super) SplineCurve<FinitePoint3>);
+
+impl std::ops::Deref for NurbsCurve {
+    type Target = SplineCurve<FinitePoint3>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for NurbsCurve {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl std::fmt::Debug for NurbsCurve {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NurbsCurve")
-            .field("degree", &self.inner.degree)
-            .field("knots", &self.inner.knots)
-            .field("poles", &self.inner.poles)
-            .field("periodic", &self.inner.periodic)
-            .finish()
+        std::fmt::Debug::fmt(&self.0, f)
     }
 }
 
-impl PartialEq for NurbsCurve {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.inner, &other.inner) || *self.inner == *other.inner
-    }
-}
-
-impl Serialize for NurbsCurve {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        NurbsCurveInner::serialize(&self.inner, serializer)
+impl crate::one_zero::OneZero for NurbsCurve {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
     }
 }
 
@@ -1609,25 +2085,150 @@ impl JsonSchema for NurbsCurve {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        NurbsCurveInner::json_schema(generator)
+        SplineCurve::<FinitePoint3>::json_schema(generator)
     }
 }
 
-impl NurbsCurveInner {
+impl<'de> Deserialize<'de> for NurbsCurve {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = SplineWire::<Point3>::deserialize(deserializer)?;
+        SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
+pub(super) struct SplineCurveInner<P: CurvePole>
+where
+    P: Serialize + crate::structural_order::StructuralOrd,
+{
+    /// Curve degree.
+    pub(super) degree: u32,
+    /// Full knot vector.
+    pub(super) knots: KnotVector,
+    /// Poles in parameter order, with the curve's rational form.
+    pub(super) poles: NurbsPoles<P>,
+    /// Whether the curve is periodic.
+    pub(super) periodic: bool,
+}
+
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+#[derive(JsonSchema)]
+pub struct SplineCurveSchema<R: PoleSpace + JsonSchema> {
+    /// Curve degree.
+    pub degree: u32,
+    /// Full knot vector.
+    pub knots: Vec<f64>,
+    /// Poles in parameter order, with the curve's rational form.
+    pub poles: NurbsPoles<R>,
+    /// Whether the curve is periodic.
+    pub periodic: bool,
+}
+
+impl<P: CurvePole> std::fmt::Debug for SplineCurve<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(P::TYPE_NAME)
+            .field("degree", &self.inner.degree)
+            .field("knots", &self.inner.knots)
+            .field("poles", &self.inner.poles)
+            .field("periodic", &self.inner.periodic)
+            .finish()
+    }
+}
+
+impl<P: CurvePole> PartialEq for SplineCurve<P> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner) || *self.inner == *other.inner
+    }
+}
+
+impl<P: CurvePole> Serialize for SplineCurve<P>
+where
+    P: Serialize + crate::structural_order::StructuralOrd,
+{
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SplineCurveInner::serialize(&self.inner, serializer)
+    }
+}
+
+impl<P: CurvePole> crate::structural_order::StructuralOrd for SplineCurve<P>
+where
+    P: Serialize + crate::structural_order::StructuralOrd,
+{
+    fn structural_cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.inner.structural_cmp(&other.inner)
+    }
+}
+
+impl<P: CurvePole> crate::schema::rewrite::typed::RewriteIdentities for SplineCurve<P> {
+    fn visit_identity_references(
+        &self,
+        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        Ok(())
+    }
+
+    fn rewrite_identities(
+        self,
+        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        _map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
+    ) -> Result<Self, cadmpeg_core::CodecError> {
+        Ok(self)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl<P: CurvePole> JsonSchema for SplineCurve<P>
+where
+    P: Serialize + crate::structural_order::StructuralOrd,
+    P::Raw: JsonSchema,
+{
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        P::TYPE_NAME.into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        P::SCHEMA_ID.into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let mut schema = SplineCurveSchema::<P::Raw>::json_schema(generator);
+        schema.insert("description".to_owned(), P::SCHEMA_DESCRIPTION.into());
+        if let Some(props) = schema.get_mut("properties").and_then(|v| v.as_object_mut()) {
+            for (name, desc) in ["degree", "knots", "poles", "periodic"]
+                .into_iter()
+                .zip(P::FIELD_DESCRIPTIONS)
+            {
+                if let Some(field) = props.get_mut(name).and_then(|v| v.as_object_mut()) {
+                    field.insert("description".to_owned(), desc.into());
+                }
+            }
+        }
+        schema
+    }
+}
+
+impl<P: CurvePole> SplineCurveInner<P>
+where
+    P: Serialize + crate::structural_order::StructuralOrd,
+{
     fn has_negative_zero(&self) -> bool {
         knots_have_negative_zero(&self.knots)
             || match &self.poles {
-                NurbsPoles3::Polynomial { points } => {
-                    points.iter().copied().any(point3_has_negative_zero)
+                NurbsPoles::Polynomial { points } => {
+                    points.iter().copied().any(CurvePole::has_negative_zero)
                 }
-                NurbsPoles3::Rational { points } => points.iter().any(|pole| {
-                    point3_has_negative_zero(pole.point) || is_negative_zero(pole.weight.get())
+                NurbsPoles::Rational { points } => points.iter().any(|pole| {
+                    pole.point.has_negative_zero() || is_negative_zero(pole.weight.get())
                 }),
             }
     }
 }
 
-impl crate::one_zero::OneZero for NurbsCurve {
+impl<P: CurvePole + crate::one_zero::OneZero> crate::one_zero::OneZero for SplineCurve<P> {
     fn one_zero(&mut self) {
         if self.inner.has_negative_zero() {
             let inner = Arc::make_mut(&mut self.inner);
@@ -1637,30 +2238,10 @@ impl crate::one_zero::OneZero for NurbsCurve {
     }
 }
 
-impl NurbsCurve {
-    /// Copy the curve and map the copied pole positions. A non-finite result
-    /// leaves the source untouched and returns no curve.
-    pub fn map_control_points(&self, mut map: impl FnMut(Point3) -> Point3) -> Option<Self> {
-        let mut mapped = (*self.inner).clone();
-        match &mut mapped.poles {
-            NurbsPoles3::Polynomial { points } => {
-                for point in points {
-                    let next = FinitePoint3::new(map(point.get()))?;
-                    *point = next;
-                }
-            }
-            NurbsPoles3::Rational { points } => {
-                for pole in points {
-                    let next = FinitePoint3::new(map(pole.point.get()))?;
-                    pole.point = next;
-                }
-            }
-        }
-        Some(NurbsCurve {
-            inner: Arc::new(mapped),
-        })
-    }
-
+impl<P: CurvePole> SplineCurve<P>
+where
+    P: Serialize + crate::structural_order::StructuralOrd,
+{
     /// Build a NURBS curve with consistent knot, pole, and weight cardinalities.
     ///
     /// Raw pole positions are admitted; admitted positions are kept, so a
@@ -1669,25 +2250,82 @@ impl NurbsCurve {
     /// # Errors
     ///
     /// Refuses a pole or knot count that does not follow from the degree, a
-    /// non-finite raw pole coordinate and then a non-finite or decreasing
-    /// knot.
-    pub fn new<P: PoleValue<FinitePoint3>, K: KnotValue>(
+    /// zero degree where forbidden, a non-finite raw pole coordinate and then
+    /// a non-finite or decreasing knot.
+    pub fn new<Q: PoleValue<P>, K: KnotValue>(
         degree: u32,
         knots: K,
-        poles: NurbsPoles3<P>,
+        poles: NurbsPoles<Q>,
         periodic: bool,
     ) -> Result<Self, NurbsError> {
-        require_curve_cardinality(degree, knots.knot_count(), poles.count(), "control_points")?;
-        let poles = P::admit_curve_poles(poles, |poles| poles.try_map_points(map_pole))?;
+        validate_curve_header(
+            degree,
+            knots.knot_count(),
+            poles.count(),
+            "control_points",
+            P::ZERO_DEGREE_ERROR,
+        )?;
+        let poles = Q::admit_poles(poles, |poles| poles.try_map_points(map_pole))?;
         let knots = admit_knots(knots, "")?;
-        Ok(NurbsCurve {
-            inner: Arc::new(NurbsCurveInner {
+        Ok(Self {
+            inner: Arc::new(SplineCurveInner {
                 degree,
                 knots,
                 poles,
                 periodic,
             }),
         })
+    }
+
+    fn from_weight_lanes<Q: PoleValue<P>, W: WeightValue, K: KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<W>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        let poles = pair_curve_lanes(control_points, weights, P::LANE_FIELD)?;
+        Self::new(degree, knots, poles, periodic)
+    }
+
+    /// Pair raw pole and weight lanes, then build the curve.
+    pub fn from_lanes<Q: PoleValue<P>, K: KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<f64>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        Self::from_weight_lanes(degree, knots, control_points, weights, periodic)
+    }
+
+    /// Build from finite knots, poles, and weights. Only relationships and
+    /// the nonzero weight condition are checked.
+    pub fn from_finite_lanes(
+        degree: u32,
+        knots: Vec<FiniteReal>,
+        control_points: Vec<P>,
+        weights: Option<Vec<FiniteReal>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        Self::from_weight_lanes(degree, knots, control_points, weights, periodic)
+    }
+
+    /// Build a NURBS curve from knots, a pole lane and an admitted weight lane.
+    /// An admitted knot vector is kept; raw knots are admitted by [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses a weight lane that does not cover the poles, a pole count
+    /// inconsistent with the degree, or a non-finite or decreasing raw knot.
+    pub fn from_checked_lanes<Q: PoleValue<P>, K: KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<NonZeroReal>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        Self::from_weight_lanes(degree, knots, control_points, weights, periodic)
     }
 
     /// Curve degree.
@@ -1700,96 +2338,16 @@ impl NurbsCurve {
         &self.inner.knots
     }
 
-    /// Move the curve lanes to a caller that will rebuild a checked curve.
-    pub fn into_parts(self) -> (u32, KnotVector, NurbsPoles3<FinitePoint3>, bool) {
-        let inner = Arc::unwrap_or_clone(self.inner);
-        (inner.degree, inner.knots, inner.poles, inner.periodic)
-    }
-
-    /// Atomically edit knot values and preserve their invariants.
-    pub fn edit_knots(&mut self, edit: impl FnOnce(&mut [f64])) -> Result<(), NurbsError> {
-        let mut values = self.inner.knots.as_slice().to_vec();
-        edit(&mut values);
-        let knots = build_raw_knots(values, "")?;
-        Arc::make_mut(&mut self.inner).knots = knots;
-        Ok(())
-    }
-
-    /// Replace the knot vector of an owned curve without copying its poles.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a knot count inconsistent with the degree and pole count, a
-    /// non-finite knot, or a decreasing pair.
-    pub fn with_knots(mut self, knots: Vec<f64>) -> Result<Self, NurbsError> {
-        require_curve_cardinality(
-            self.inner.degree,
-            knots.len(),
-            self.inner.poles.count(),
-            "control_points",
-        )?;
-        Arc::make_mut(&mut self.inner).knots = build_raw_knots(knots, "")?;
-        Ok(self)
-    }
-
-    /// Build from finite knots, poles, and weights. Only relationships and
-    /// the nonzero weight condition are checked.
-    pub fn from_finite_lanes(
-        degree: u32,
-        knots: Vec<FiniteReal>,
-        control_points: Vec<FinitePoint3>,
-        weights: Option<Vec<FiniteReal>>,
-        periodic: bool,
-    ) -> Result<Self, NurbsError> {
-        let poles = pair_curve_lanes(control_points, weights, |index, weight| {
-            admit_finite_weight("poles", index, weight)
-        })?;
-        NurbsCurve::new(degree, knots, poles, periodic)
-    }
-
-    /// Build a NURBS curve from knots, a pole lane and an admitted weight lane.
-    /// An admitted knot vector is kept; raw knots are admitted by [`Self::new`].
-    ///
-    /// # Errors
-    ///
-    /// Refuses a weight lane that does not cover the poles, a pole count
-    /// inconsistent with the degree, or a non-finite or decreasing raw knot.
-    pub fn from_checked_lanes<P: PoleValue<FinitePoint3>, K: KnotValue>(
-        degree: u32,
-        knots: K,
-        control_points: Vec<P>,
-        weights: Option<Vec<NonZeroReal>>,
-        periodic: bool,
-    ) -> Result<Self, NurbsError> {
-        let poles = pair_curve_lanes(control_points, weights, |_, weight| Ok(weight))?;
-        NurbsCurve::new(degree, knots, poles, periodic)
-    }
-
     /// Poles in parameter order, with the curve's rational form and admitted
     /// positions.
-    pub fn pole_rows(&self) -> &NurbsPoles3<FinitePoint3> {
+    pub fn pole_rows(&self) -> &NurbsPoles<P> {
         &self.inner.poles
     }
 
     /// Control points in parameter order.
     #[must_use]
-    pub fn control_points(&self) -> Vec<FinitePoint3> {
+    pub fn control_points(&self) -> Vec<P> {
         self.inner.poles.points()
-    }
-
-    /// Number of poles.
-    pub fn pole_count(&self) -> usize {
-        self.inner.poles.count()
-    }
-
-    /// Each pole with its weight, one on a polynomial curve, in parameter
-    /// order.
-    pub fn weighted_poles(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
-        let poles = self.pole_rows();
-        (0..poles.count()).filter_map(|index| {
-            let weight = poles.weight_at(index).unwrap_or(1.0);
-            Some((poles.point_at(index)?.get(), weight))
-        })
     }
 
     /// Map pole positions in order after every result passes admission.
@@ -1797,40 +2355,24 @@ impl NurbsCurve {
     /// Pole weights and knots stay in place.
     pub fn try_map_control_points<E>(
         &mut self,
-        map: impl Fn(usize, FinitePoint3) -> Result<FinitePoint3, E>,
+        map: impl Fn(usize, P) -> Result<P, E>,
     ) -> Result<(), E> {
-        match &self.inner.poles {
-            NurbsPoles3::Polynomial { points } => {
-                for (index, point) in points.iter().copied().enumerate() {
-                    map(index, point)?;
-                }
-            }
-            NurbsPoles3::Rational { points } => {
-                for (index, pole) in points.iter().enumerate() {
-                    map(index, pole.point)?;
-                }
-            }
-        }
-        match &mut Arc::make_mut(&mut self.inner).poles {
-            NurbsPoles3::Polynomial { points } => {
-                for (index, point) in points.iter_mut().enumerate() {
-                    *point = map(index, *point)?;
-                }
-            }
-            NurbsPoles3::Rational { points } => {
-                for (index, pole) in points.iter_mut().enumerate() {
-                    pole.point = map(index, pole.point)?;
-                }
-            }
-        }
-        Ok(())
+        self.inner
+            .poles
+            .for_each_point(|index, point| map(index, point).map(drop))?;
+        Arc::make_mut(&mut self.inner)
+            .poles
+            .for_each_point_mut(|index, point| {
+                *point = map(index, *point)?;
+                Ok(())
+            })
     }
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
         match &self.inner.poles {
-            NurbsPoles3::Polynomial { .. } => None,
-            NurbsPoles3::Rational { points } => {
+            NurbsPoles::Polynomial { .. } => None,
+            NurbsPoles::Rational { points } => {
                 Some(points.iter().map(|pole| pole.weight).collect())
             }
         }
@@ -1862,23 +2404,126 @@ impl NurbsCurve {
     }
 }
 
-impl<'de> Deserialize<'de> for NurbsCurve {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            degree: u32,
-            knots: Vec<f64>,
-            poles: NurbsPoles3,
-            periodic: bool,
-        }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "P: ::serde::de::DeserializeOwned"))]
+pub(super) struct SplineWire<P = Point3> {
+    pub(super) degree: u32,
+    pub(super) knots: Vec<f64>,
+    pub(super) poles: NurbsPoles<P>,
+    pub(super) periodic: bool,
+}
 
-        let wire = Wire::deserialize(deserializer)?;
-        NurbsCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic)
-            .map_err(serde::de::Error::custom)
+impl NurbsCurve {
+    /// Build a NURBS curve with consistent knot, pole, and weight cardinalities.
+    pub fn new<P: PoleValue<FinitePoint3>, K: KnotValue>(
+        degree: u32,
+        knots: K,
+        poles: NurbsPoles<P>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::new(degree, knots, poles, periodic).map(Self)
+    }
+
+    /// Pair raw pole and weight lanes, then build the curve.
+    pub fn from_lanes<Q: PoleValue<FinitePoint3>, K: KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<f64>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// Build from finite knots, poles, and weights.
+    pub fn from_finite_lanes(
+        degree: u32,
+        knots: Vec<FiniteReal>,
+        control_points: Vec<FinitePoint3>,
+        weights: Option<Vec<FiniteReal>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_finite_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// Build from knots, a pole lane, and an admitted weight lane.
+    pub fn from_checked_lanes<Q: PoleValue<FinitePoint3>, K: KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<NonZeroReal>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_checked_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// The clamped part of this curve over `range`.
+    pub fn restricted(
+        &self,
+        range: [f64; 2],
+        slack: f64,
+    ) -> Result<Self, homogeneous::RestrictionError> {
+        self.0.restricted(range, slack).map(Self)
+    }
+
+    /// Copy the curve and map the copied pole positions. A non-finite result
+    /// leaves the source untouched and returns no curve.
+    pub fn map_control_points(&self, mut map: impl FnMut(Point3) -> Point3) -> Option<Self> {
+        let mut mapped = (*self.0.inner).clone();
+        for point in mapped.poles.points_mut() {
+            *point = FinitePoint3::new(map(point.get()))?;
+        }
+        Some(NurbsCurve(SplineCurve {
+            inner: Arc::new(mapped),
+        }))
+    }
+
+    /// Move the curve lanes to a caller that will rebuild a checked curve.
+    pub fn into_parts(self) -> (u32, KnotVector, NurbsPoles3<FinitePoint3>, bool) {
+        let inner = Arc::unwrap_or_clone(self.0.inner);
+        (inner.degree, inner.knots, inner.poles, inner.periodic)
+    }
+
+    /// Atomically edit knot values and preserve their invariants.
+    pub fn edit_knots(&mut self, edit: impl FnOnce(&mut [f64])) -> Result<(), NurbsError> {
+        let mut values = self.0.inner.knots.as_slice().to_vec();
+        edit(&mut values);
+        let knots = build_raw_knots(values, "")?;
+        Arc::make_mut(&mut self.0.inner).knots = knots;
+        Ok(())
+    }
+
+    /// Replace the knot vector of an owned curve without copying its poles.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a knot count inconsistent with the degree and pole count, a
+    /// non-finite knot, or a decreasing pair.
+    pub fn with_knots(mut self, knots: Vec<f64>) -> Result<Self, NurbsError> {
+        require_curve_cardinality(
+            self.0.inner.degree,
+            knots.len(),
+            self.0.inner.poles.count(),
+            "control_points",
+        )?;
+        Arc::make_mut(&mut self.0.inner).knots = build_raw_knots(knots, "")?;
+        Ok(self)
+    }
+
+    /// Number of poles.
+    pub fn pole_count(&self) -> usize {
+        self.0.inner.poles.count()
+    }
+
+    /// Each pole with its weight, one on a polynomial curve, in parameter
+    /// order.
+    pub fn weighted_poles(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        let poles = self.pole_rows();
+        (0..poles.count()).filter_map(|index| {
+            let weight = poles.weight_at(index).unwrap_or(1.0);
+            Some((poles.point_at(index)?.get(), weight))
+        })
     }
 }
 

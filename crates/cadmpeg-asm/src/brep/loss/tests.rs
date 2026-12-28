@@ -84,7 +84,7 @@ fn cached_construction_kinds_resolve_aliases_and_keep_one_loss() {
 #[test]
 fn settle_losses_excludes_only_carrier_records_and_includes_support_charts() {
     use cadmpeg_ir::ids::UnknownId;
-    use cadmpeg_ir::unknown::UnknownRecord;
+    use cadmpeg_ir::native::unknown::UnknownRecord;
 
     let ir = cadmpeg_test_support::intersection::unbound_support(false, true);
     let mut brep = crate::brep::AsmBrep::default();

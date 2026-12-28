@@ -955,7 +955,7 @@ pub(crate) fn summarize(
         });
     }
     let notes = vec![format!("source_bytes={}", scan.source.len())];
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(primary),
         cadmpeg_ir::ContainerKind::FixedAscii,
         entries,
