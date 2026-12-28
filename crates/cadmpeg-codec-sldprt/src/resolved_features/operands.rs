@@ -1,10 +1,11 @@
 //! Scalar operand marker resolution over the link graph.
 
-use super::relation_table::{ArrayKind, LaneHandles};
+use super::relation_table::LaneHandles;
 use super::selections::{
     operand_accepts_marker, operand_allows_compatible_ordinal_fallback,
     operand_uses_compatible_ordinal,
 };
+use crate::design_read::relations::ArrayKind;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity, SketchInputKind,
@@ -504,7 +505,7 @@ pub(super) fn linked_coordinate_line_endpoints<'a>(
     {
         return None;
     }
-    (first.id() != second.id()).then_some([first, second])
+    super::typed_relations::distinct_endpoints([first, second])
 }
 
 pub(super) fn coordinate_line_endpoints_with_linked_point<'a>(

@@ -318,6 +318,11 @@ impl std::fmt::Display for NonWhitespaceChar {
 #[serde(transparent)]
 pub struct NonBlankString(String);
 
+/// Unicode `White_Space` characters matching `char::is_whitespace` (unlike ECMAScript `\s`).
+#[cfg(feature = "schema")]
+pub const UNICODE_WHITESPACE_CLASS: &str =
+    r"\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
+
 #[cfg(feature = "schema")]
 impl JsonSchema for NonBlankString {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -325,11 +330,11 @@ impl JsonSchema for NonBlankString {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        // Unicode White_Space matches char::is_whitespace; ECMAScript \s does not.
+        let pattern = format!("[^{UNICODE_WHITESPACE_CLASS}]");
         schemars::json_schema!({
             "description": "A source string that holds at least one non-whitespace character.",
             "type": "string",
-            "pattern": r"[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+            "pattern": pattern
         })
     }
 }
@@ -764,22 +769,14 @@ macro_rules! codec_id {
 
 /// Whether `value` can be an exact decimal halfway value at the last digit of
 /// `text`, where a formatter that rounds half to even and one that rounds half
-/// away from zero disagree.
+/// away from zero disagree. Widening a finite `f32` via `f64::from` preserves
+/// its exact lowest bit (and fixes subnormal `f32` exponents).
 #[inline]
 pub fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
     let bits = value.to_bits();
     let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
     let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
     ends_halfway(exp - 52 + tz, text)
-}
-
-/// Binary32 counterpart to [`maybe_halfway_tie_f64`].
-#[inline]
-pub fn maybe_halfway_tie_f32(value: f32, text: &str) -> bool {
-    let bits = value.to_bits();
-    let exp = i32::from(u16::try_from((bits >> 23) & 0xff).unwrap_or(0)) - 127;
-    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
-    ends_halfway(exp - 23 + tz, text)
 }
 
 #[inline]

@@ -1,6 +1,6 @@
 //! Tests for the `assembly` module.
 
-use super::{chamfer_identity_tail_losses, stopped_chamfer_operand_loss};
+use super::{chamfer_identity_tail_losses, helix_range_losses, stopped_chamfer_operand_loss};
 use crate::carchive::reader::MarkOwner;
 use crate::loss::SldprtLossCode;
 use crate::records::ArchiveParameterClass;
@@ -22,6 +22,19 @@ fn lanes_of(bytes: &[u8]) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNot
         super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut [])
             .expect("lane assembly succeeds");
     (lanes, losses)
+}
+
+#[test]
+fn helix_range_records_emit_the_native_range_table_loss() {
+    let losses = helix_range_losses(
+        "Config-0",
+        vec![(Some(12), vec![vec![0.002], vec![0.004, 1.5]])],
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        SldprtLossCode::FeatureHelixRangeTableNative.kind()
+    );
 }
 
 #[test]

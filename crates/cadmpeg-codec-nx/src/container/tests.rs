@@ -417,6 +417,134 @@ fn extref_string_table_search_matches_the_per_marker_walk() {
 }
 
 #[test]
+fn container_rejects_truncated_and_out_of_bounds_file_payloads() {
+    // Footerless SPLMSSTR truncated partway through a file entry payload.
+    let mut footerless = without_footer(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_bytes::zlib_compress(
+                &crate::test_support::test_streams::partition_stream(),
+            ),
+        ),
+        ("/Root/vendor/private", vec![1, 2, 3, 4, 5, 6, 7, 8]),
+    ]));
+    footerless.truncate(footerless.len() - 3);
+    assert!(
+        container::scan_bytes(footerless).is_err(),
+        "truncated payload in footerless SPLMSSTR must not become a Directory silently"
+    );
+
+    // Footed SPLMSSTR whose directory entry extends beyond data.len().
+    let mut footed = single_part_prt();
+    let entry_name = b"/Root/UG_PART/UG_PART";
+    let pos = footed
+        .windows(entry_name.len())
+        .position(|w| w == entry_name)
+        .unwrap()
+        + entry_name.len();
+    let huge_len = cadmpeg_core::decode::u64_from_index(footed.len() + 100);
+    footed[pos + 8..pos + 16].copy_from_slice(&huge_len.to_le_bytes());
+    assert!(
+        container::scan_bytes(footed).is_err(),
+        "out-of-bounds payload in footed SPLMSSTR must not become a Directory silently"
+    );
+}
+
+#[test]
+fn container_ignores_non_canonical_external_references_entries() {
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/ExternalReferencesBackup", vec![1u8])]);
+    let container = container::scan_bytes(file.as_slice()).unwrap();
+    assert!(!container.has_external_references());
+    assert!(container.external_reference_payloads().is_empty());
+
+    let result = decode_prt(file);
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::NxLossCode::AssemblyComponentsExternal.kind()));
+}
+
+#[test]
+fn an_extref_record_keeps_its_readable_entries_before_bytes_of_another_form() {
+    let stream = crate::test_support::test_streams::external_reference_stream();
+    // Record 6 has bytes 51..97: a marker, the count, one entry and the closing marker.
+    let first = super::parse_extref_records(&stream).remove(0);
+    let read = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut record = stream[51..97].to_vec();
+        change(&mut record);
+        let parsed = super::extref_entries::parse_record(&record).expect("a handle-set record");
+        let entries = super::extref_entries::record_entries(&record);
+        let tails = parsed
+            .entries
+            .iter()
+            .map(|entry| (entry.entry_offset, entry.id_slots, entry.tail_byte_len))
+            .collect::<Vec<_>>();
+        (parsed.declared_count, tails, entries)
+    };
+    let tail = first.tail_byte_len;
+    assert_eq!(
+        read(&|_| {}),
+        (
+            2,
+            vec![(0, first.id_slots, tail)],
+            Some(vec![first.id_slots])
+        )
+    );
+    // The five-byte tail token `ff`, whose value can hold the entry marker.
+    assert_eq!(
+        read(&|record| {
+            record.splice(45..45, [0xff, 0xd3, 0x01, 0x43, 0xf8]);
+        }),
+        (
+            2,
+            vec![(0, first.id_slots, tail + 5)],
+            Some(vec![first.id_slots])
+        )
+    );
+    // A count that names another number of entries.
+    for count in [0_u16, 1, 3] {
+        assert_eq!(
+            read(&|record| record[4..6].copy_from_slice(&count.to_be_bytes())),
+            (count, vec![(0, first.id_slots, tail + 1)], None)
+        );
+    }
+    // A tail byte that starts no token.
+    assert_eq!(
+        read(&|record| record.extend([0x05, 0x80, 0x01])),
+        (2, vec![(0, first.id_slots, tail + 4)], None)
+    );
+}
+
+#[test]
+fn extref_record_parses_all_entries_when_declared_count_exceeds_two() {
+    let mut p = crate::test_support::test_streams::external_reference_stream();
+    // Build a second entry right after record 6's first entry (bytes 57..96).
+    let entry_1 = p[57..96].to_vec();
+    let mut entry_2 = entry_1.clone();
+    // Change entry 2's four id_slots to [1, 2, 3, 0].
+    for (slot_idx, slot) in [1_u32, 2, 3, 0].into_iter().enumerate() {
+        let start = 1 + slot_idx * 4;
+        entry_2[start..start + 4].copy_from_slice(&slot.to_le_bytes());
+    }
+    // Insert entry_2 before the closing marker byte at index 96 and bump declared_count 2 -> 3.
+    p[55..57].copy_from_slice(&3_u16.to_be_bytes());
+    p.splice(96..96, entry_2);
+    let records = super::parse_extref_records(&p);
+    assert_eq!(
+        records.len(),
+        2,
+        "must parse both entries of declared_count=3"
+    );
+    assert_eq!(records[0].entry_ordinal, 0);
+    assert_eq!(records[0].id_slots, [0, 1, 2, 3]);
+    assert_eq!(records[0].offset, 51);
+    assert_eq!(records[1].entry_ordinal, 1);
+    assert_eq!(records[1].id_slots, [1, 2, 3, 0]);
+    assert_eq!(records[1].offset, 90);
+}
+
+#[test]
 fn a_directory_path_holds_the_stream_names_of_an_embedded_ole_document() {
     let names = [
         "/Root/UG_PART/UG_PART",

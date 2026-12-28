@@ -4,16 +4,20 @@
 use super::composite::{bounded_nurbs_for_curve_with_tolerance, CompositeIndex};
 use super::curve_uses::range_ends_at;
 use super::geometry::{
-    curve_is_line, linear_nurbs_parameters, linear_nurbs_points,
-    planar_polyline_has_self_intersection, planar_polylines_intersect, plane_coordinates,
-    source_object, BoundaryEndpoint, BoundaryVertexDerivation, BoundaryVertexSourceEndpoint,
-    DeclaredInterval, ProjectionOutcome,
+    curve_is_line, linear_nurbs_parameters, linear_nurbs_points, planar_polylines_intersect,
+    plane_coordinates, source_object, BoundaryEndpoint, BoundaryVertexDerivation,
+    BoundaryVertexSourceEndpoint, DeclaredInterval, ProjectionOutcome,
 };
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
+use crate::parameter::pointers::{
+    CurveUses, BOUNDARY_SUPPORT, BOUNDED_BOUNDARIES, BOUNDED_COUNT, BOUNDED_SUPPORT,
+    CURVE_ON_SURFACE_CURVE, CURVE_ON_SURFACE_PCURVE, CURVE_ON_SURFACE_SUPPORT,
+    TRIMMED_INNER_BOUNDARIES, TRIMMED_INNER_COUNT, TRIMMED_OUTER_BOUNDARY, TRIMMED_SUPPORT,
+};
 use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
@@ -24,7 +28,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::geometry::nurbs::bezier::{self, HomogeneousBezierSpan};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
-use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3};
+use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
@@ -731,7 +735,7 @@ fn parameter_curve_carrier_id(
 ) -> Option<CurveId> {
     let entry = entries.get(&sequence).copied()?;
     let carrier_sequence = if entry.entity_type == 142 && entry.form == 0 {
-        pointer(records.get(&sequence)?, 3)?
+        pointer(records.get(&sequence)?, CURVE_ON_SURFACE_PCURVE)?
     } else {
         sequence
     };
@@ -740,7 +744,7 @@ fn parameter_curve_carrier_id(
     )))
 }
 
-fn surface_parameter_bound_intervals(
+pub(super) fn surface_parameter_bound_intervals(
     bounds: Option<[Option<f64>; 4]>,
     surface_id: &SurfaceId,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -1283,23 +1287,15 @@ struct NonSimpleRing;
 
 impl SimpleRing {
     fn new(points: Vec<[f64; 2]>) -> Result<Self, NonSimpleRing> {
-        if points.len() < 4 || points.first() != points.last() {
-            return Err(NonSimpleRing);
-        }
-        for point in &points {
-            if point.iter().any(|coordinate| !coordinate.is_finite()) {
-                return Err(NonSimpleRing);
-            }
-        }
-        for segment in points.windows(2) {
-            if segment[0] == segment[1] {
-                return Err(NonSimpleRing);
-            }
-        }
-        if super::geometry::closed_polyline_has_duplicate(&points, |left, right| left == right) {
-            return Err(NonSimpleRing);
-        }
-        if planar_polyline_has_self_intersection(&points) {
+        if points.len() < 4
+            || points
+                .iter()
+                .flatten()
+                .any(|coordinate| !coordinate.is_finite())
+            || !super::geometry::closed_polyline_is_simple(&points, &points, 0.0, |point| {
+                cadmpeg_ir::math::Point3::new(point[0], point[1], 0.0)
+            })
+        {
             return Err(NonSimpleRing);
         }
         Ok(Self(points))
@@ -1464,7 +1460,7 @@ fn pcurve_within_declared_bounds(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PcurveBounds {
+pub(super) enum PcurveBounds {
     Within,
     Outside,
     /// Restricting its Bézier spans would exceed [`MAX_BEZIER_BLENDS`].
@@ -1477,6 +1473,40 @@ type SharedPcurveGeometry = Result<Option<Vec<((PcurveGeometry, [f64; 2]), Curve
 struct SharedPcurves {
     geometry: BTreeMap<(CurveId, u32), SharedPcurveGeometry>,
     bounds: BTreeMap<(CurveId, u32), PcurveBounds>,
+}
+
+impl SharedPcurves {
+    /// The parameter curves that the curve `curve_id` states on the support
+    /// surface `surface_sequence`, or the reason why it states none.
+    fn resolve(
+        &mut self,
+        shared_ctx: &TrimmingReadContext<'_, '_, '_>,
+        support: &PcurveSupport<'_>,
+        (curve_id, surface_sequence): (&CurveId, u32),
+        ctx: &DecodeContext<'_>,
+    ) -> Result<SharedPcurveGeometry, CodecError> {
+        let slot = match (self.geometry).entry((curve_id.clone(), surface_sequence)) {
+            Entry::Occupied(resolved) => return Ok(resolved.get().clone()),
+            Entry::Vacant(slot) => slot,
+        };
+        let index = shared_ctx
+            .composite_index
+            .get_or_init(|| CompositeIndex::from_ir(shared_ctx.ir));
+        let resolved = match (PcurveCollection {
+            index: shared_ctx.carrier_index,
+            support,
+            tolerance: Some(shared_ctx.global.minimum_resolution_mm()),
+            ctx,
+            composite_index: Some(index),
+            collected: BTreeMap::new(),
+        })
+        .collect(curve_id, 0)
+        {
+            Ok(resolved) => Ok(resolved),
+            Err(error) => Err(error.non_resource()?.to_string()),
+        };
+        Ok(slot.insert(resolved).clone())
+    }
 }
 
 #[cfg(test)]
@@ -1540,7 +1570,7 @@ fn shift_pcurve_axis(
     Some(PcurveGeometry::Nurbs { nurbs: shifted })
 }
 
-fn pcurve_bounds_on_support(
+pub(super) fn pcurve_bounds_on_support(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
     (geometry, range): (&PcurveGeometry, [f64; 2]),
@@ -1604,61 +1634,22 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
             if boundary.surface != self.surface_sequence {
                 return Ok(None);
             }
-            let expanded = expand_degraded_boundary_segments(
-                &boundary.segments,
-                self.reading_agreement,
-                self.shared_ctx.carrier_index,
-                self.shared_ctx.edges_by_curve,
-                self.shared_ctx.entries,
-                self.shared_ctx.records,
-            );
-            let boundary_tolerance = match self.reading_agreement {
-                BoundaryAgreement::Resolution => self.carrier_agreement_tolerance,
-                BoundaryAgreement::Measured => self.carrier_agreement_tolerance.max(
-                    BOUNDARY_GAP_FRACTION
-                        * boundary_extent(
-                            &expanded,
-                            self.shared_ctx.carrier_index,
-                            self.shared_ctx.edges_by_curve,
-                            ctx,
-                        )?,
-                ),
-            };
+            let (expanded, boundary_tolerance) =
+                (self.shared_ctx).boundary_segments(boundary, self.reading_agreement, ctx)?;
             let mut segments = Vec::with_capacity(expanded.len());
             for segment in expanded {
                 let mut pcurves = Vec::new();
                 for pcurve_id in &segment.pcurves {
-                    let resolved = match self
-                        .shared_pcurves
-                        .geometry
-                        .entry((pcurve_id.clone(), self.surface_sequence))
-                    {
-                        Entry::Occupied(resolved) => resolved.get().clone(),
-                        Entry::Vacant(slot) => {
-                            let index = self
-                                .shared_ctx
-                                .composite_index
-                                .get_or_init(|| CompositeIndex::from_ir(self.shared_ctx.ir));
-                            let resolved = match (PcurveCollection {
-                                index: self.shared_ctx.carrier_index,
-                                support: &PcurveSupport {
-                                    surface_id: self.surface_id,
-                                    geometry: self.support_geometry,
-                                    factor: self.factor,
-                                },
-                                tolerance: Some(self.carrier_agreement_tolerance),
-                                ctx,
-                                composite_index: Some(index),
-                                collected: BTreeMap::new(),
-                            })
-                            .collect(pcurve_id, 0)
-                            {
-                                Ok(resolved) => Ok(resolved),
-                                Err(error) => Err(error.non_resource()?.to_string()),
-                            };
-                            slot.insert(resolved).clone()
-                        }
-                    };
+                    let resolved = self.shared_pcurves.resolve(
+                        self.shared_ctx,
+                        &PcurveSupport {
+                            surface_id: self.surface_id,
+                            geometry: self.support_geometry,
+                            factor: self.factor,
+                        },
+                        (pcurve_id, self.surface_sequence),
+                        ctx,
+                    )?;
                     match resolved {
                         Ok(Some(pieces)) => {
                             pcurves.extend(pieces.into_iter().map(|(geom_range, _)| geom_range));
@@ -2026,7 +2017,7 @@ fn pcurve_excess_is_coincident(
     Ok(true)
 }
 
-fn periodic_surface_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
+pub(super) fn periodic_surface_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
             [surface.u_periodic(), surface.v_periodic()]
@@ -2568,16 +2559,25 @@ fn support_evaluation_domain(
     Ok(nurbs_support_domain(index, surface_id))
 }
 
+/// The knot domain of `nurbs` on each axis.
+pub(super) fn knot_domains(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
+    [
+        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
+        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
+    ]
+}
+
 /// The knot domain of the NURBS surface `surface_id` on its two axes.
-fn nurbs_support_domain(index: &ModelIndex<'_>, surface_id: &SurfaceId) -> Option<[[f64; 2]; 2]> {
+pub(super) fn nurbs_support_domain(
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+) -> Option<[[f64; 2]; 2]> {
     let surface = index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
     let SolvedSurfaceGeometry::Nurbs(nurbs) = surface.geometry.solved()? else {
         return None;
     };
-    Some([
-        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count())?,
-        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count())?,
-    ])
+    let [u, v] = knot_domains(nurbs);
+    Some([u?, v?])
 }
 
 pub(super) fn mapped_pcurve_ends(
@@ -2735,7 +2735,7 @@ fn boundary_extent(
                 let parameter =
                     start + (end - start) * f64::from(step) / f64::from(BOUNDARY_EXTENT_STEPS);
                 let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, parameter),
+                    cadmpeg_ir::eval::decode::curve_point(ctx, geometry, parameter),
                 )?)?
                 else {
                     continue;
@@ -2958,6 +2958,34 @@ struct TrimmingReadContext<'a, 'idx, 'entry> {
     composite_index: &'idx std::sync::OnceLock<CompositeIndex>,
 }
 
+impl TrimmingReadContext<'_, '_, '_> {
+    /// The segments of `boundary` and the distance up to which they agree.
+    fn boundary_segments(
+        &self,
+        boundary: &BoundaryDefinition,
+        agreement: BoundaryAgreement,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(Vec<ResolvedBoundarySegment>, f64), CodecError> {
+        let segments = expand_degraded_boundary_segments(
+            &boundary.segments,
+            agreement,
+            self.carrier_index,
+            self.edges_by_curve,
+            self.entries,
+            self.records,
+        );
+        let resolution = self.global.minimum_resolution_mm();
+        let tolerance = match agreement {
+            BoundaryAgreement::Resolution => resolution,
+            BoundaryAgreement::Measured => resolution.max(
+                BOUNDARY_GAP_FRACTION
+                    * boundary_extent(&segments, self.carrier_index, self.edges_by_curve, ctx)?,
+            ),
+        };
+        Ok((segments, tolerance))
+    }
+}
+
 #[derive(Clone, Copy)]
 enum PlanarBudgetCheck<'a> {
     Live(&'a super::geometry::PlanarPairBudget),
@@ -3018,7 +3046,6 @@ fn stage_trimmed_entry_reading<'entry>(
     let mut losses = Vec::new();
     let mut recorded_points = Vec::new();
     let mut recorded_surface = None;
-    let ir = shared_ctx.ir;
     let entries = shared_ctx.entries;
     let records = shared_ctx.records;
     let global = shared_ctx.global;
@@ -3030,13 +3057,7 @@ fn stage_trimmed_entry_reading<'entry>(
 
     let factor = global.length_factor_mm();
     let carrier_agreement_tolerance = global.minimum_resolution_mm();
-    let Some(record) = records.get(&entry.sequence).copied() else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("Parameter Data record is missing"),
-        );
+    let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
         return Ok(TrimmedEntryOutcome {
             losses,
             recorded_points,
@@ -3057,7 +3078,7 @@ fn stage_trimmed_entry_reading<'entry>(
         explicit_outer_sequence,
         mut valid,
     ) = if surface_kind == BoundarySurfaceKind::Trimmed {
-        let Some(surface) = pointer(record, 1) else {
+        let Some(surface) = pointer(record, TRIMMED_SUPPORT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -3091,7 +3112,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 staged: None,
             });
         };
-        let Some(inner_count) = record.count(3) else {
+        let Some(inner_count) = record.count(TRIMMED_INNER_COUNT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -3109,7 +3130,7 @@ fn stage_trimmed_entry_reading<'entry>(
         let mut sequences = Vec::new();
         let mut explicit_outer_sequence = None;
         if has_explicit_outer {
-            let Some(outer) = pointer(record, 4) else {
+            let Some(outer) = pointer(record, TRIMMED_OUTER_BOUNDARY) else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -3171,7 +3192,7 @@ fn stage_trimmed_entry_reading<'entry>(
         }
         let mut valid = true;
         for index in 0..inner_count {
-            let Some(sequence) = pointer(record, 5 + index) else {
+            let Some(sequence) = pointer(record, TRIMMED_INNER_BOUNDARIES + index) else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -3223,7 +3244,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 staged: None,
             });
         };
-        let Some(surface) = pointer(record, 2) else {
+        let Some(surface) = pointer(record, BOUNDED_SUPPORT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -3238,7 +3259,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 staged: None,
             });
         };
-        let Some(count) = record.count(3).filter(|count| *count > 0) else {
+        let Some(count) = record.count(BOUNDED_COUNT).filter(|count| *count > 0) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -3256,7 +3277,7 @@ fn stage_trimmed_entry_reading<'entry>(
         let mut sequences = Vec::new();
         let mut valid = true;
         for index in 0..count {
-            let Some(sequence) = pointer(record, 4 + index) else {
+            let Some(sequence) = pointer(record, BOUNDED_BOUNDARIES + index) else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -3428,21 +3449,8 @@ fn stage_trimmed_entry_reading<'entry>(
                 valid = false;
                 break;
             }
-            let expanded_segments = expand_degraded_boundary_segments(
-                &boundary.segments,
-                reading.agreement,
-                carrier_index,
-                edges_by_curve,
-                entries,
-                records,
-            );
-            let boundary_tolerance = match reading.agreement {
-                BoundaryAgreement::Resolution => carrier_agreement_tolerance,
-                BoundaryAgreement::Measured => carrier_agreement_tolerance.max(
-                    BOUNDARY_GAP_FRACTION
-                        * boundary_extent(&expanded_segments, carrier_index, edges_by_curve, ctx)?,
-                ),
-            };
+            let (expanded_segments, boundary_tolerance) =
+                shared_ctx.boundary_segments(boundary, reading.agreement, ctx)?;
             let mut boundary_gap = 0.0_f64;
             for raw_seg in &boundary.segments {
                 if let Some(mc) = raw_seg.model_curve {
@@ -3469,35 +3477,16 @@ fn stage_trimmed_entry_reading<'entry>(
                 let mut pcurve_refusal = None;
                 let mut missing_pcurve = None;
                 for pcurve_id in &segment.pcurves {
-                    let resolved = match shared_pcurves
-                        .geometry
-                        .entry((pcurve_id.clone(), surface_sequence))
-                    {
-                        Entry::Occupied(resolved) => resolved.get().clone(),
-                        Entry::Vacant(slot) => {
-                            let index = shared_ctx
-                                .composite_index
-                                .get_or_init(|| CompositeIndex::from_ir(ir));
-                            let resolved = match (PcurveCollection {
-                                index: carrier_index,
-                                support: &PcurveSupport {
-                                    surface_id: &surface_id,
-                                    geometry: &support_geometry,
-                                    factor,
-                                },
-                                tolerance: Some(carrier_agreement_tolerance),
-                                ctx,
-                                composite_index: Some(index),
-                                collected: BTreeMap::new(),
-                            })
-                            .collect(pcurve_id, 0)
-                            {
-                                Ok(resolved) => Ok(resolved),
-                                Err(error) => Err(error.non_resource()?.to_string()),
-                            };
-                            slot.insert(resolved).clone()
-                        }
-                    };
+                    let resolved = shared_pcurves.resolve(
+                        shared_ctx,
+                        &PcurveSupport {
+                            surface_id: &surface_id,
+                            geometry: &support_geometry,
+                            factor,
+                        },
+                        (pcurve_id, surface_sequence),
+                        ctx,
+                    )?;
                     match resolved {
                         Ok(Some(pieces)) => {
                             if let Some(pcurves) = pcurves.as_mut() {
@@ -4567,13 +4556,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 142 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(preference) = record
@@ -4588,7 +4571,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(surface) = pointer(record, 2) else {
+        let Some(surface) = pointer(record, CURVE_ON_SURFACE_SUPPORT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -4597,9 +4580,9 @@ pub(super) fn project(
             );
             continue;
         };
-        let pcurve = pointer(record, 3);
+        let pcurve = pointer(record, CURVE_ON_SURFACE_PCURVE);
         if record
-            .integer(3)
+            .integer(CURVE_ON_SURFACE_PCURVE)
             .is_none_or(|value| value != 0 && pcurve.is_none())
         {
             super::push_geometry_loss(
@@ -4610,8 +4593,8 @@ pub(super) fn project(
             );
             continue;
         }
-        let raw_model_curve = record.integer(4);
-        let model_curve = pointer(record, 4);
+        let raw_model_curve = record.integer(CURVE_ON_SURFACE_CURVE);
+        let model_curve = pointer(record, CURVE_ON_SURFACE_CURVE);
         if raw_model_curve.is_none_or(|value| value != 0 && model_curve.is_none()) {
             super::push_geometry_loss(
                 &mut losses,
@@ -4674,13 +4657,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 141 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(boundary_type) = record.integer(1).filter(|value| matches!(value, 0 | 1)) else {
@@ -4701,7 +4678,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(surface) = pointer(record, 3) else {
+        let Some(surface) = pointer(record, BOUNDARY_SUPPORT) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -4710,7 +4687,10 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(segment_count) = record.count(4).filter(|count| *count > 0) else {
+        let Some(segment_count) = record
+            .count(CurveUses::BOUNDARY.count)
+            .filter(|count| *count > 0)
+        else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -4719,7 +4699,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let mut index = 5;
+        let mut index = CurveUses::BOUNDARY.first();
         let mut segments = Vec::new();
         let mut valid = true;
         for _ in 0..segment_count {
@@ -4747,7 +4727,10 @@ pub(super) fn project(
                     break;
                 }
             };
-            let Some(pcurve_count) = record.count(index + 2) else {
+            let Some(pcurve_count) = CurveUses::BOUNDARY
+                .pcurve_count(index)
+                .and_then(|at| record.count(at))
+            else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -4766,7 +4749,10 @@ pub(super) fn project(
             }
             let mut pcurves = Vec::new();
             for pcurve_index in 0..pcurve_count {
-                let Some(pcurve) = pointer(record, index + 3 + pcurve_index) else {
+                let Some(pcurve) = CurveUses::BOUNDARY
+                    .pcurve(index, pcurve_index)
+                    .and_then(|at| pointer(record, at))
+                else {
                     pcurves.clear();
                     break;
                 };
@@ -4815,7 +4801,11 @@ pub(super) fn project(
                     _ => Preference::Either,
                 },
             });
-            index += 3 + pcurve_count;
+            let Some(next) = CurveUses::BOUNDARY.next(index, pcurve_count) else {
+                valid = false;
+                break;
+            };
+            index = next;
         }
         if valid {
             boundaries.insert(entry.sequence, BoundaryDefinition { surface, segments });

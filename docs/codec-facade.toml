@@ -43,6 +43,7 @@ hidden = [
     "FcstdDocumentBuilder",
     "FcstdPropertyValue",
     "FcstdPropertyOwner",
+    "plan_brep_file",
 ]
 fuzz = "absent"
 fuzz_reason = "focused targets call FcstdCodec::decode"
@@ -103,6 +104,8 @@ id = "step"
 names = [
     "StepCodec",
     "StepWriteOptions",
+    "StepXmlWriteOptions",
+    "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",
     "ShellRoles",
@@ -257,6 +260,6 @@ fuzz_reason = "the codec target calls CgrCodec directly"
 
 [[crate]]
 id = "brep"
-names = ["BrepCodec"]
+names = ["BrepCodec", "BrepEncoder"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls BrepCodec directly"

@@ -326,18 +326,17 @@ fn record<'a>(
 }
 
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    const RULE: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("appearance_attributes.native-ref-does-not-resolve");
     for binding in &ir.model.appearance_bindings {
-        let Some(target) = binding.native_ref.as_ref() else {
-            continue;
-        };
-        if !ids.native_record_owns(target.as_str()) {
-            error(
-                findings,
+        if let Some(target) = binding.native_ref.as_ref() {
+            crate::validate::check_native_ref(
+                ids,
+                Check::Design,
+                &RULE,
                 binding.id.as_str(),
-                cadmpeg_ir::rule!(
-                    "appearance_attributes.native-ref-does-not-resolve",
-                    "native_ref `{target}` does not resolve"
-                ),
+                target,
+                findings,
             );
         }
     }

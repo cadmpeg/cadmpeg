@@ -432,7 +432,7 @@ fn project(
                 }
                 let Some(tool_scale) = tool_scale else {
                     losses.push(F3dLossCode::CamToolUnitUnread.note(format!(
-                        "Tool {} cutter {field}: unit {}",
+                        "Tool {} cutter {field}: unit {:?}",
                         tool.id,
                         tool_unit.map_or("", |parameter| parameter.value.as_str())
                     )));

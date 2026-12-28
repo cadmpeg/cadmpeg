@@ -2,11 +2,11 @@
 //! Analytic face supports restated as exact rational B-spline surfaces, which
 //! a trimmed surface (Type 144 over Type 128) can bound.
 
-use super::covered_uses::{over, referenced_pcurves, visit_pole_use_lists, visit_pole_uses};
+use super::covered_uses::{over, referenced_pcurves, visit_pole_use_lists};
 use super::degrade::{naming, Unwritten};
 use super::same_range;
-use super::{edge_span, flatten_curve, solved_curve, TopologyIndex};
-use crate::entities::curve_conversion::{turn_arc, ANGULAR_TOLERANCE, TURN_ARCS};
+use super::{coedge_nurbs, TopologyIndex};
+use crate::entities::curve_conversion::{turn_arc, ANGULAR_TOLERANCE};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -24,7 +24,7 @@ use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Face, LoopBoundary, LoopRing, PcurveUse, Sense};
+use cadmpeg_ir::topology::{Face, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -72,13 +72,6 @@ pub(super) fn rational_analytic_supports<'ir>(
             continue;
         };
         let restated = restated?;
-        if restated
-            .pcurves
-            .keys()
-            .any(|pcurve| pcurves.contains_key(pcurve))
-        {
-            continue;
-        }
         surfaces.push((surface, restated.surface));
         pcurves.extend(restated.pcurves);
         model_space.extend(restated.model_space);
@@ -174,36 +167,9 @@ fn model_space_boundaries(ir: &mut CadIr, faces: &[ModelSpaceFace]) -> Vec<LossN
         let Some(&face) = owners.get(loop_.id.as_str()) else {
             continue;
         };
-        match &mut loop_.boundary {
-            LoopBoundary::Vertex { pcurves, .. } => remove(pcurves, face),
-            LoopBoundary::Ring(ring) => {
-                let mut vertex_uses = ring.vertex_uses().to_vec();
-                for vertex_use in &mut vertex_uses {
-                    remove(&mut vertex_use.pcurves, face);
-                }
-                if let Ok(replaced) = LoopRing::new(ring.coedges().to_vec(), vertex_uses) {
-                    *ring = replaced;
-                }
-            }
-        }
+        visit_pole_use_lists(loop_, |uses| remove(uses, face));
     }
-    let geometry = &ir.geometry;
-    let referenced = geometry
-        .coedges
-        .iter()
-        .flat_map(|coedge| coedge.pcurves.iter())
-        .chain(geometry.loops.iter().flat_map(|loop_| {
-            match &loop_.boundary {
-                LoopBoundary::Vertex { pcurves, .. } => pcurves.iter().collect::<Vec<_>>(),
-                LoopBoundary::Ring(ring) => ring
-                    .vertex_uses()
-                    .iter()
-                    .flat_map(|vertex_use| vertex_use.pcurves.iter())
-                    .collect(),
-            }
-        }))
-        .map(|pcurve_use| pcurve_use.pcurve.as_str().to_owned())
-        .collect::<BTreeSet<_>>();
+    let referenced = referenced_pcurves(&ir.geometry);
     let notes = removed
         .iter()
         .filter(|(pcurve, _)| !referenced.contains(pcurve.as_str()))
@@ -324,6 +290,19 @@ pub(super) fn face_sides(
     Some((shifts, reach))
 }
 
+/// The direction in which a closed loop runs about a period when it travels
+/// `travel` along it: 1, -1, or 0 for a loop that makes no whole turn.
+pub(super) fn winding(travel: f64) -> i32 {
+    let turns = (travel / TAU).round();
+    if turns >= 1.0 {
+        1
+    } else if turns <= -1.0 {
+        -1
+    } else {
+        0
+    }
+}
+
 fn poles(form: &RevolvedForm) -> Vec<f64> {
     match form.profile {
         RevolvedProfile::Ruled { radius, slope, .. } if slope != 0.0 => vec![-radius / slope],
@@ -386,7 +365,7 @@ fn face_copy(ir: &mut CadIr, copy: &FaceCopy) {
         .iter_mut()
         .filter(|loop_| copy.loops.contains(loop_.id.as_str()))
     {
-        visit_pole_uses(loop_, moved);
+        loop_.boundary.vertex_pcurves_mut().for_each(moved);
     }
 }
 
@@ -617,16 +596,7 @@ fn face_images(
             }
             images.push(image);
         }
-        let winding = travel.map(|travel| {
-            let turns = (travel / TAU).round();
-            if turns >= 1.0 {
-                1
-            } else if turns <= -1.0 {
-                -1
-            } else {
-                0
-            }
-        });
+        let winding = travel.map(winding);
         loops.push(LoopImages {
             images,
             chain,
@@ -873,11 +843,11 @@ fn restated_support(
             for mut image in loop_images.images {
                 let source = image.id.clone();
                 if let Some(piece) = image.piece {
-                    format!(
-                        "iges:writer:pcurve#{}@{face_key}/{piece}",
-                        source.replace('#', "/")
-                    )
-                    .clone_into(&mut image.id);
+                    image.id = crate::ids::writer_id(
+                        "pcurve",
+                        &source,
+                        format_args!("@{face_key}/{piece}"),
+                    );
                 }
                 if chain.len() < loop_images.chain {
                     chain.push((image.id.clone(), image.traversed_ends(), image.turned));
@@ -904,9 +874,10 @@ fn restated_support(
                     }
                     Some(first) if same_ends(*first, ends) => {}
                     Some(_) => {
-                        let id = PcurveId::try_from(format!(
-                            "iges:writer:pcurve#{}@{face_key}",
-                            image.id.replace('#', "/"),
+                        let id = PcurveId::try_from(crate::ids::writer_id(
+                            "pcurve",
+                            &image.id,
+                            format_args!("@{face_key}"),
                         ))
                         .ok()?;
                         copies.push(FaceCopy {
@@ -1251,14 +1222,7 @@ fn edge_heights(
         let loop_ = index.records.loops(loop_id.as_str())?;
         for coedge_id in loop_.coedges() {
             let coedge = index.records.coedges(coedge_id.as_str())?;
-            let edge = index.records.edges(coedge.edge.as_str())?;
-            let curve = index.records.curves(edge.curve()?.as_str())?;
-            let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
-            let span = edge_span(ctx, index, edge, &geometry).ok()?;
-            let nurbs = geometry
-                .solved()?
-                .to_nurbs(span.range.get(), TURN_ARCS)
-                .ok()?;
+            let (_, nurbs, _) = coedge_nurbs(ctx, index, coedge)?;
             heights.extend(nurbs.control_points().into_iter().map(|point| {
                 let point = point.get();
                 Vector3::new(

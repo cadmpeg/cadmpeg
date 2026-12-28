@@ -3,7 +3,7 @@
 
 use super::branch_items::BranchItems;
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{checked_token_frame_end, token_offsets, PayloadIndexToken};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeleteReferences<B> {
@@ -18,18 +18,15 @@ impl<B> DeleteReferences<B> {
         control: u8,
         slots: BranchItems<Option<(PayloadIndexToken, B)>>,
     ) -> Result<Self, &'static str> {
-        let width = slots
-            .as_slice()
-            .iter()
-            .map(|slot| {
-                slot.as_ref().map_or(1, |(token, _)| {
-                    cadmpeg_core::decode::u64_from_index(token.raw().len())
-                })
-            })
-            .sum::<u64>();
-        offset
-            .checked_add(8 + width)
-            .ok_or("source_offset: DELETE frame overflows")?;
+        checked_token_frame_end(
+            offset,
+            8,
+            slots
+                .as_slice()
+                .iter()
+                .map(|slot| slot.as_ref().map(|(token, _)| token)),
+            "source_offset: DELETE frame overflows",
+        )?;
         Ok(Self {
             offset,
             control,
@@ -46,17 +43,9 @@ impl<B> DeleteReferences<B> {
     pub(crate) fn slots(&self) -> &[Option<(PayloadIndexToken, B)>] {
         self.slots.as_slice()
     }
-    pub(crate) fn names_no_object(&self) -> bool {
-        self.slots.as_slice().iter().all(Option::is_none)
-    }
     pub(crate) fn reference_offsets(&self) -> impl Iterator<Item = u64> + Clone + '_ {
-        let mut at = self.offset + 7;
-        self.slots.as_slice().iter().map(move |slot| {
-            let offset = at;
-            at += slot.as_ref().map_or(1, |(token, _)| {
-                cadmpeg_core::decode::u64_from_index(token.raw().len())
-            });
-            offset
+        token_offsets(self.slots.as_slice(), self.offset + 7, |slot| {
+            slot.as_ref().map_or(1, |(token, _)| token.raw().len())
         })
     }
 }
@@ -64,25 +53,13 @@ impl<B> DeleteReferences<B> {
 impl DeleteReferences<()> {
     pub(crate) fn read(record: OperationPayload<'_>) -> Option<Self> {
         let bytes = record.payload();
-        let shape = || {
-            if record.name() != "DELETE" || bytes.get(1..6) != Some(&[0, 0, 1, 0, 1]) {
-                return None;
-            }
-            let count = bytes.get(6)?.checked_sub(1)?;
-            if count == 0 {
-                return None;
-            }
-            let mut at = 7;
-            for _ in 0..count {
-                if bytes.get(at) == Some(&0xff) {
-                    at += 1;
-                } else {
-                    at += PayloadIndexToken::read(bytes.get(at..)?)?.raw().len();
-                }
-            }
-            (bytes.get(at) == Some(&0)).then_some(count)
-        };
-        let count = shape()?;
+        if record.name() != "DELETE" || bytes.get(1..6) != Some(&[0, 0, 1, 0, 1]) {
+            return None;
+        }
+        let count = bytes.get(6)?.checked_sub(1)?;
+        if count == 0 {
+            return None;
+        }
         let mut slots = Vec::new();
         let mut at = 7;
         for _ in 0..count {
@@ -90,11 +67,14 @@ impl DeleteReferences<()> {
                 at += 1;
                 None
             } else {
-                let token = bytes.get(at..).and_then(PayloadIndexToken::read)?;
+                let token = PayloadIndexToken::read(bytes.get(at..)?)?;
                 at += token.raw().len();
                 Some((token, ()))
             };
             slots.push(slot);
+        }
+        if bytes.get(at) != Some(&0) {
+            return None;
         }
         BranchItems::new(slots).ok().and_then(|slots| {
             Self::new(

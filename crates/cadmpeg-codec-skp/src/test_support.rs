@@ -6,9 +6,10 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+use cadmpeg_ir::assets::PNG_MAGIC;
+
 use crate::classic::{CDIB_MARKER, VERSION_MAP_MARKER, VERSION_MAP_TERMINATOR};
 use crate::mfc::MFC_UTF16_MARKER;
-use crate::thumbnail::PNG_SIGNATURE;
 use crate::vff::VFF_MAGIC;
 
 pub(crate) fn push_mfc_utf16(out: &mut Vec<u8>, text: &str) {
@@ -43,7 +44,7 @@ pub(crate) fn skp_preamble(version: &str) -> Vec<u8> {
 }
 
 pub(crate) fn minimal_png() -> Vec<u8> {
-    let mut png = Vec::from(PNG_SIGNATURE);
+    let mut png = Vec::from(PNG_MAGIC);
     png.extend_from_slice(&[
         0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
         0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,

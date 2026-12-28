@@ -434,6 +434,10 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "libm",
+ "roxmltree",
+ "serde_json",
+ "zip",
 ]
 
 [[package]]

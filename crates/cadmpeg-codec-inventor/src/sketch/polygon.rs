@@ -18,7 +18,7 @@ use super::{
     PmDcSketchEntityKind, SketchInventory,
 };
 
-const TOLERANCE_CM: f64 = 1e-6;
+use crate::units::EPS_POINT_CM;
 
 pub(crate) struct EstablishedPolygons<'a> {
     pub(crate) entities: HashSet<(&'a str, u32)>,
@@ -181,7 +181,7 @@ fn regular_sides(
         .iter()
         .map(|vertex| distance(*vertex, center))
         .collect::<Vec<_>>();
-    if span(&radii) > TOLERANCE_CM || radii.iter().any(|radius| *radius <= TOLERANCE_CM) {
+    if span(&radii) > EPS_POINT_CM || radii.iter().any(|radius| *radius <= EPS_POINT_CM) {
         return None;
     }
     let mut order = (0..vertices.len()).collect::<Vec<_>>();
@@ -206,12 +206,12 @@ fn regular_sides(
         if step <= 0.0 {
             step += std::f64::consts::TAU;
         }
-        if (step - turn).abs() * radius > TOLERANCE_CM {
+        if (step - turn).abs() * radius > EPS_POINT_CM {
             return None;
         }
         steps.push(step);
     }
-    if span(&edges) > TOLERANCE_CM || span(&steps) * radius > TOLERANCE_CM {
+    if span(&edges) > EPS_POINT_CM || span(&steps) * radius > EPS_POINT_CM {
         return None;
     }
     let mut lines = Vec::new();
@@ -365,7 +365,7 @@ fn distance(start: [f64; 2], end: [f64; 2]) -> f64 {
 }
 
 fn near(left: [f64; 2], right: [f64; 2]) -> bool {
-    distance(left, right) <= TOLERANCE_CM
+    distance(left, right) <= EPS_POINT_CM
 }
 
 fn angle(point: [f64; 2], center: [f64; 2]) -> f64 {

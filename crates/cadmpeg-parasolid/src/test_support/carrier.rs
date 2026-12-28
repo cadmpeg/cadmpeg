@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded carrier-form transmit streams built from the emitter field order.
 //!
-//! The typed node field sequences mirror
-//! [`crate::xt::encode::body::write_body`]: a BODY carries six header
+//! The typed node field sequences use the embedded carrier form: a BODY carries six header
 //! references, two resolutions, three body links, its state, owner, body kind,
 //! nominal state, seven ownership references, and four index-map cells; a SHELL
 //! carries eight references; a REGION five references and its kind byte; a FACE

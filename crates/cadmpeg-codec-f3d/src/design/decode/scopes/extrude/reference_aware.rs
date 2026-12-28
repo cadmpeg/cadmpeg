@@ -204,18 +204,18 @@ pub(super) fn stores(
 ) -> Option<bool> {
     let DesignExtrudePrologue::ReferenceAware {
         reference,
-        operation_offset,
-        side_extent_discriminators: codes,
-        side_extent_discriminator_offsets: [first_offset, second_offset],
+        common,
         first_side_target_ordinal,
         distance_tail,
         opaque_distance_word,
         extent: stated,
-        ..
     } = prologue
     else {
         return None;
     };
+    let operation_offset = common.operation_offset;
+    let codes = common.side_extent_discriminators;
+    let [first_offset, second_offset] = common.side_extent_discriminator_offsets;
     let is_typed = scope.has_typed_references();
     let operation_at = index_from_u64(operation_offset)?;
     let operation = operation_at.checked_sub(start)?;
@@ -267,12 +267,7 @@ pub(super) fn stores(
     });
     Some(
         prefix_stores(start, is_typed, operation, reference)
-            && reference.is_none_or(|reference| {
-                scope
-                    .reference_members()
-                    .values()
-                    .any(|member| *member == reference.record_index)
-            })
+            && reference.is_none_or(|reference| scope.names_record(reference.record_index))
             && present <= 7 * slot
             && present.is_multiple_of(slot)
             && second_side == Some(second)
