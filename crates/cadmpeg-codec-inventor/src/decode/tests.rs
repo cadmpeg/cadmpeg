@@ -680,7 +680,11 @@ fn an_undecoded_kernel_carrier_is_given_up_as_untyped_model_content() {
     };
     let sphere = acis_sphere_kernel_stream(21_800);
     assert!(marks(&sphere).is_empty());
-    let given_up = marks(&sphere[..sphere.len() / 2]);
+    let start = cadmpeg_asm::acis_header::parse(&sphere)
+        .unwrap()
+        .record_stream_start(&sphere)
+        .unwrap();
+    let given_up = marks(&sphere[..start + 4]);
     assert_eq!(given_up.len(), 1);
     assert!(given_up[0].0.starts_with("inventor:source:part#"));
     assert_eq!(given_up[0].1, [cadmpeg_core::decode::ArenaClass::Model]);

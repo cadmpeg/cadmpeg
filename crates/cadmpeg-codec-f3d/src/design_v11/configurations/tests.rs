@@ -14,7 +14,7 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{evaluations, resolved};
+use super::{parameter_values, resolved, ParameterValueSource};
 
 fn id(name: &str) -> ParameterId {
     ParameterId::mint(format!("test:values:parameter#{name}")).unwrap()
@@ -83,9 +83,15 @@ fn evaluated(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect();
-    evaluations(overrides, &scoped, parameters, &[])
-        .get(&id(name))
-        .cloned()
+    parameter_values(
+        overrides,
+        &scoped,
+        parameters,
+        &[],
+        ParameterValueSource::EvaluatedOnly,
+    )
+    .get(&id(name))
+    .cloned()
 }
 
 #[test]
@@ -140,5 +146,18 @@ fn an_override_with_a_value_alone_keeps_the_inherited_expression() {
     assert_eq!(
         resolved(&[&child, &parent]),
         overriding("a", Some(next_to("b")), Some(8.0))
+    );
+}
+
+#[test]
+fn spelled_converts_non_fusion_units() {
+    let names = HashMap::new();
+    let yd = Expression::Neutral(Neutral(Node::literal(1.0, UnitSymbol::Yd.into()).unwrap()));
+    assert_eq!(super::spelled(&yd, &names).as_deref(), Some("914.4 mm"));
+    let rev = Expression::Neutral(Neutral(Node::literal(0.5, UnitSymbol::Rev.into()).unwrap()));
+    let printed = super::spelled(&rev, &names).expect("0.5 rev should convert to rad");
+    assert!(
+        printed.ends_with(" rad"),
+        "expected radians for 0.5 rev, got {printed:?}"
     );
 }

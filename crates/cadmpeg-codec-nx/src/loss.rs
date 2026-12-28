@@ -118,6 +118,8 @@ cadmpeg_ir::loss_codes! {
     TopologyBodyFieldsUnprojected => ("topology.body-fields-unprojected", Warning, TopologyNotTransferred),
     TopologyBodyChildPartsAssumed => ("topology.body-child-parts-assumed", Warning, TopologyNotTransferred),
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
+    /// A Parasolid GROUP has an ambiguous node identity or a broken membership chain.
+    GroupMembershipUnresolved => ("topology.group-membership-unresolved", Warning, TopologyNotTransferred),
     TopologyWireNotTransferred => ("topology.wire-not-transferred", Warning, TopologyNotTransferred),
     TopologyCoedgeCurveUnresolved => ("topology.coedge-curve-unresolved", Warning, TopologyNotTransferred),
     GeometryPcurveNotTransferred => ("geometry.pcurve-not-transferred", Warning, PcurveOmitted),
@@ -390,6 +392,7 @@ mod tests {
                 "topology.body-fields-unprojected",
                 "topology.body-child-parts-assumed",
                 "topology.record-unresolved",
+                "topology.group-membership-unresolved",
                 "topology.wire-not-transferred",
                 "topology.coedge-curve-unresolved",
                 "geometry.pcurve-not-transferred",

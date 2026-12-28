@@ -786,25 +786,6 @@ pub(in crate::decode) fn solve_topological_vertices(
     })
 }
 
-pub(in crate::decode) fn solved_topological_vertices(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &CadIr,
-    carriers: &BTreeMap<u32, CarrierEquation>,
-    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<BTreeMap<u32, [f64; 3]>, cadmpeg_core::CodecError> {
-    Ok(solve_topological_vertices(
-        ctx,
-        scan,
-        ir,
-        carriers,
-        nurbs_endpoint_witnesses,
-        source_carriers,
-    )?
-    .points)
-}
-
 #[cfg(test)]
 mod topological_tests;
 

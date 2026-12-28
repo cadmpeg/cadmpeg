@@ -11,10 +11,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::{
-    bounded_nearest_intervals, curve_tangent_solved, finite_or_refusal,
-    interval_distance_to_parameter, nearest_boundary_witness, nurbs_curve_parameter_domain,
-    nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point, BoundaryWitness,
-    MAX_NURBS_SEARCH_INTERVALS,
+    bounded_nearest_intervals, curve_derivative, finite_or_refusal, interval_distance_to_parameter,
+    nearest_boundary_witness, nurbs_curve_parameter_domain, nurbs_curve_speed_bound_about,
+    nurbs_curve_witness_near_point, BoundaryWitness, MAX_NURBS_SEARCH_INTERVALS,
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -365,10 +364,11 @@ impl<'curve> CurveInverter<'curve> {
         if self.curve.periodic() && parameter.get() == upper {
             return Ok(ControlFlow::Break(Search::Stateless));
         }
-        let Some(tangent) = finite_or_refusal(curve_tangent_solved(
+        let Some(tangent) = finite_or_refusal(curve_derivative(
             EvaluationAdmission::Standard,
             self.geometry,
             parameter.get(),
+            cadmpeg_ir::eval::CurveDerivative::First,
         ))?
         else {
             return Ok(ControlFlow::Break(Search::Witness(None)));

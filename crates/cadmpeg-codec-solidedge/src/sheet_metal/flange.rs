@@ -36,7 +36,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::ScalarSlot::{self, Double, JDim};
-use crate::slots::{is, named, SIDE_AGAINST, SIDE_ALONG};
+use crate::slots::{is, named, single_side};
 use crate::units::MM_PER_M;
 
 const FUNCTION: &str = "JMMultiFlangeFunction";
@@ -284,22 +284,24 @@ fn relief(
         if governed && matches!(slots.bound(after, bound), Ok(false)) {
             overrides.push(name);
         }
-        if metres < 0.0 {
-            unread(losses, object, &format!("the {what} {metres} is negative"));
-            return None;
+        match nonnegative_length(metres, what) {
+            Err(reason) => {
+                unread(losses, object, &reason);
+                None
+            }
+            Ok(Dimension::Literal(length)) if length.get() == 0.0 => {
+                zeros.push(name);
+                reported(
+                    losses,
+                    object,
+                    &format!(
+                        "the {what} is zero, which the relief cannot hold; it stays a native option"
+                    ),
+                );
+                None
+            }
+            Ok(_) => positive_length(metres, what).ok(),
         }
-        if metres == 0.0 {
-            zeros.push(name);
-            reported(
-                losses,
-                object,
-                &format!(
-                    "the {what} is zero, which the relief cannot hold; it stays a native option"
-                ),
-            );
-            return None;
-        }
-        positive_length(metres, what).ok()
     };
     let width = length(flange_slots::RELIEF_WIDTH, "relief width", "relief_width");
     let depth = length(
@@ -534,18 +536,14 @@ fn flange(
         object,
         slots.scalar(flange_slots::SIDE, "side", Double),
     );
-    match side {
-        Some(side) if is(side, SIDE_ALONG) => {}
-        Some(side) if is(side, SIDE_AGAINST) => unread(
+    match side.map(single_side) {
+        Some(Ok(false)) => {}
+        Some(Ok(true)) => unread(
             losses,
             object,
             "the side value 1 turns the flange against the base face normal, which the flange does not state",
         ),
-        Some(side) => unread(
-            losses,
-            object,
-            &format!("the side value {side} is not 1 or 2"),
-        ),
+        Some(Err(reason)) => unread(losses, object, &reason),
         None => {}
     }
     let position = take(
