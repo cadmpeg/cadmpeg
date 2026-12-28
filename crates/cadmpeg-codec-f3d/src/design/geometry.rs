@@ -294,6 +294,50 @@ impl ProfileForks {
 }
 
 impl ProfileGeometryWork {
+    /// Run `run` on a leading prefix of `items` in parallel, merging the work
+    /// of each committed item in order.
+    pub(super) fn fork_prefix<I: Sync, T: Send>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        items: &[I],
+        run: impl Fn(&DecodeContext<'_>, &Self, &I) -> Option<T> + Sync,
+    ) -> Vec<T> {
+        let workers = cadmpeg_core::parallelism().min(items.len());
+        if workers < 2 {
+            return Vec::new();
+        }
+        let Some(forks) = self.forks(workers) else {
+            return Vec::new();
+        };
+        let results = ctx.fork_prefix(workers, items, |local_ctx, item| {
+            let local = forks.local();
+            let value = run(local_ctx, &local, item)?;
+            Some((value, local.completed(&forks)?))
+        });
+        results
+            .into_iter()
+            .map(|(value, used)| {
+                self.merge(&used);
+                value
+            })
+            .collect()
+    }
+
+    /// Commit one completed fork and merge its spent work into `self`.
+    pub(super) fn commit_fork<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        result: Option<cadmpeg_core::decode::Forked<(T, SelectionWork)>>,
+    ) -> Option<T> {
+        let result = result?;
+        if !ctx.commit_fork(&result) {
+            return None;
+        }
+        let (value, used) = result.value;
+        self.merge(&used);
+        Some(value)
+    }
+
     pub(super) fn forks(&self, workers: usize) -> Option<ProfileForks> {
         if self.notes.get() != ProfileNotes::NONE {
             return None;
@@ -3284,11 +3328,13 @@ pub(super) fn arrangement_regions_holding_named_curves(
         }
     }
     let mut selected = Vec::new();
+    let mut island_absence_assumed = false;
     for (named, index) in rings.iter().zip(chosen) {
         let face = &faces[index];
-        if face.encloses_island() || face.island_absence_assumed || selected.contains(&index) {
+        if face.encloses_island() || selected.contains(&index) {
             return Ok(None);
         }
+        island_absence_assumed |= face.island_absence_assumed;
         let mut group = vec![index];
         let mut at = 0;
         while at < group.len() {
@@ -3313,11 +3359,11 @@ pub(super) fn arrangement_regions_holding_named_curves(
                                 || later.contains(*curve)
                                 || ignored.contains(*curve)
                         })
-                        && !faces[other].encloses_island()
-                        && !faces[other].island_absence_assumed;
+                        && !faces[other].encloses_island();
                     if !joins {
                         return Ok(None);
                     }
+                    island_absence_assumed |= faces[other].island_absence_assumed;
                     group.push(other);
                 }
             }
@@ -3344,6 +3390,9 @@ pub(super) fn arrangement_regions_holding_named_curves(
     }
     if chosen_side.is_some() {
         work.note(ProfileNotes::REVOLVE_AXIS_SIDE);
+    }
+    if island_absence_assumed {
+        work.note(ProfileNotes::ISLAND_ABSENCE);
     }
     Ok(Some(regions))
 }
@@ -5104,7 +5153,7 @@ fn analytic_segment_for_entity(
 }
 
 /// The part of a line, a circle or an arc between two of its parameters.
-fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Option<PlanarSegment> {
+pub(super) fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Option<PlanarSegment> {
     match geometry.curve()? {
         line @ PlanarCurve::Line { .. } => Some(PlanarSegment::Line {
             start: line_or_arc_point(line, from)?,
