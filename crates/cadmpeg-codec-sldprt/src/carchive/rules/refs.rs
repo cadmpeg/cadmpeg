@@ -1,9 +1,14 @@
 //! Face, edge, loop and vertex references.
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
-use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
+use super::feature::{
+    before_named_string, class_ends_with, is_version, isclass, objat, two_handle_at, M12345,
+    TWO_HANDLE_RUN,
+};
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
+use crate::layout::three_sentinel_box_block as sentinel_box;
+use crate::word::LONG_TAG_WORD;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
@@ -19,39 +24,16 @@ pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
 }
 
 pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
-    let Ok(word) = r.pu16(at) else {
-        return false;
-    };
-    let class = if word == 0xffff {
-        let Ok(count) = r.pu16(at + 4) else {
-            return false;
-        };
-        r.slice(at + 6, usize::from(count))
-    } else if let Some(class) = r.tagged_class_at(at) {
-        class.as_bytes()
-    } else {
-        return false;
-    };
-    class.ends_with(b"IdRep_c") || class.ends_with(b"IdRep2_c")
+    class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])
 }
 
 fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pu16(at)
-        .ok()
-        .filter(|&word| word != 0 && word < 0x7fff)
-        .and_then(|word| r.objs.get(&u32::from(word)))
+    r.back_ref_class(at)
         .is_some_and(|class| class.ends_with("IdRep_c") || class.ends_with("IdRep2_c"))
 }
 
 const EXTRA_HOP_ZEROS: usize = 16;
 const EXTRA_HOPS: usize = 256;
-
-const REFERENCE_VERSION_MIN: u32 = 3000;
-const REFERENCE_VERSION_MAX: u32 = 40000;
-
-fn reference_version(word: u32) -> bool {
-    (REFERENCE_VERSION_MIN..=REFERENCE_VERSION_MAX).contains(&word) && word.is_multiple_of(100)
-}
 
 const TRAILER_LEAD: usize = 8;
 const SHORT_TRAILER_LEADS: [usize; 2] = [2, 4];
@@ -250,7 +232,11 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         r.skip(LAST_HOP_SEPARATOR.len());
         separated = true;
     }
-    if !r.zeros(r.p, 8) && r.zeros(r.p, 2) && back_ref_hop_at(r, r.p + 2) && r.zeros(r.p + 4, 8) {
+    if !r.zeros(r.p, 8)
+        && r.zeros(r.p, 2)
+        && back_ref_hop_at(r, r.p + 2)
+        && r.zeros(r.tag_end(r.p + 2), 8)
+    {
         // u16 `0` and a further hop written as a back-reference before the trailer.
         r.skip(2);
         r.ptr(None)?;
@@ -292,7 +278,7 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         None
     };
     let padded = !r.st.reference.unpadded_face;
-    if nv.is_some_and(reference_version) && r.zeros(r.p + 4, 4) {
+    if nv.is_some_and(is_version) && r.zeros(r.p + 4, 4) {
         r.skip(8);
         if r.st.face && padded && r.zeros(r.p, 4) {
             r.skip(4);
@@ -384,7 +370,7 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(8);
     let nv = r.pu32(r.p)?;
-    if reference_version(nv) && r.zeros(r.p + 4, 4) {
+    if is_version(nv) && r.zeros(r.p + 4, 4) {
         r.skip(8);
     }
     let k = r.u32()?;
@@ -420,10 +406,7 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
         }
         return Ok(());
     }
-    let mut z = 0;
-    while r.byte(r.p + z)? == 0 {
-        z += 1;
-    }
+    let z = r.zero_run(r.p, usize::MAX);
     let long = r.p + z;
     if r.eq(long, &[1, 0, 0, 0])
         && r.ffs(long + 8, 4)
@@ -464,15 +447,12 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
         r.u32()?;
         return r.expect_zeros(8, "ref block 8 zero after the version");
     }
-    let mut m = M12345.to_vec();
-    m.extend_from_slice(&[0; 4]);
-    if !r.eq(r.p, &m) && words_before_version(r) {
+    if !r.eq(r.p, &M12345) && words_before_version(r) {
         // Three u32 and u32 `0` in place of the -12345 run, then the version.
         r.skip(REF_BLOCK_RUN);
-    } else {
-        r.expect_bytes(&m, "ref block -12345")?;
+        return version_tail(r);
     }
-    version_tail(r)
+    handle_run(r)
 }
 
 /// The bytes of a handle-only reference before its back-reference.
@@ -493,59 +473,58 @@ pub(crate) fn handle_only(r: &mut Reader<'_>) -> Res<()> {
     r.skip(HANDLE_ONLY_LEAD.len());
     r.ptr(None)?;
     r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
-    r.skip(M12345.len());
-    r.expect_zeros(4, "handle-only reference u32 0")?;
-    version_tail(r)
+    handle_run(r)
 }
 
-/// The version that follows a handle run, twelve zero bytes and, in one form,
-/// i32 `-1`.
-fn version_tail(r: &mut Reader<'_>) -> Res<()> {
-    r.u32()?;
-    r.expect_zeros(12, "handle block 12 zero")?;
-    if r.ffs(r.p, 4) {
-        r.skip(4);
-    }
+/// Reads the handle run at the reader's position; see [`handle_run_end`].
+pub(crate) fn handle_run(r: &mut Reader<'_>) -> Res<()> {
+    r.p = handle_run_end(r, r.p).ok_or_else(|| bad(format!("handle run at +{}", r.p)))?;
     Ok(())
 }
 
-/// The zero bytes before a mark record's back-reference count after its GUID entries.
-const PMARK_GUID_REFS_LEAD: usize = 8;
-const PMARK_GUID_REFS_TAIL: usize = 4;
-/// The most back-references after a mark record's GUID entries.
-const PMARK_GUID_REFS: u16 = 4096;
+/// Reads the version that follows a handle run, and its tail; see [`version_tail_end`].
+pub(crate) fn version_tail(r: &mut Reader<'_>) -> Res<()> {
+    r.p = version_tail_end(r, r.p).ok_or_else(|| bad(format!("handle version at +{}", r.p)))?;
+    Ok(())
+}
 
-/// The back-references at `at` after a mark record's GUID entries and where they end: eight
-/// zero bytes, a u16 count, that many back-references to earlier objects (a u16, or `ff 7f` and
-/// a u32) and four zero bytes.
-pub(crate) fn pmark_guid_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>, usize)> {
-    let n = r.pu16(at + PMARK_GUID_REFS_LEAD).ok()?;
-    if !r.zeros(at, PMARK_GUID_REFS_LEAD) || !(1..=PMARK_GUID_REFS).contains(&n) {
+/// Where the handle run at `at` ends: three i32 `-12345`, u32 `0` and the version with its tail.
+pub(crate) fn handle_run_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    (r.eq(at + sentinel_box::SENTINELS, &sentinel_box::SENTINELS_VALUE)
+        && r.zeros(at + sentinel_box::ZERO, 4))
+    .then(|| version_tail_end(r, at + sentinel_box::VERSION))
+    .flatten()
+}
+
+/// Where the tail of the handle block version at `at` ends: twelve zero bytes and, in one form,
+/// i32 `-1`.
+fn version_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let end = at + sentinel_box::BOX - sentinel_box::VERSION;
+    r.zeros(at + 4, end - at - 4)
+        .then(|| end + if r.ffs(end, 4) { 4 } else { 0 })
+}
+
+/// The zero bytes before the back-reference count of a mark record's close.
+const PMARK_CLOSE_REFS_LEAD: usize = 8;
+const PMARK_CLOSE_REFS_TAIL: usize = 4;
+const PMARK_CLOSE_REFS: u16 = 4096;
+
+/// The back-references that close the mark record at `at` and where they end: eight zero bytes, a
+/// u16 count, that many back-references to earlier objects (a u16, or `ff 7f` and a u32) and four
+/// zero bytes.
+pub(crate) fn pmark_close_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>, usize)> {
+    let n = r.pu16(at + PMARK_CLOSE_REFS_LEAD).ok()?;
+    if !r.zeros(at, PMARK_CLOSE_REFS_LEAD) || !(1..=PMARK_CLOSE_REFS).contains(&n) {
         return None;
     }
-    let mut q = at + PMARK_GUID_REFS_LEAD + 2;
+    let mut q = at + PMARK_CLOSE_REFS_LEAD + 2;
     let mut refs = Vec::new();
     for _ in 0..n {
-        let w = r.pu16(q).ok()?;
-        let index = if w == 0x7fff {
-            let long = r.pu32(q + 2).ok()?;
-            q += 6;
-            long
-        } else {
-            q += 2;
-            u32::from(w)
-        };
-        if index == 0
-            || index & 0x8000_0000 != 0
-            || (w != 0x7fff && w & 0x8000 != 0)
-            || index >= r.counter
-        {
-            return None;
-        }
-        refs.push(index);
+        refs.push(r.back_ref_at(q).filter(|&index| index < r.counter)?);
+        q = r.tag_end(q);
     }
-    r.zeros(q, PMARK_GUID_REFS_TAIL)
-        .then_some((refs, q + PMARK_GUID_REFS_TAIL))
+    r.zeros(q, PMARK_CLOSE_REFS_TAIL)
+        .then_some((refs, q + PMARK_CLOSE_REFS_TAIL))
 }
 
 const DERIVED_FIELDS_REACH: usize = 256;
@@ -580,8 +559,6 @@ pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
 const SELECTOR_WORD_IDS: u32 = 4096;
 const SELECTOR_WORDS_REACH: usize = 200;
 
-const LONG_TAG: u16 = 0x7fff;
-
 /// The next object after a body selector at the reader's position and the words that follow it:
 /// a u32 count, that many u32 identifiers, three u32, then words without `ff` bytes.
 pub(crate) fn selector_words_end(r: &Reader<'_>) -> Option<usize> {
@@ -597,9 +574,9 @@ pub(crate) fn selector_words_end(r: &Reader<'_>) -> Option<usize> {
         return None;
     }
     let words = r.p + 4 + 4 * ids + 12;
-    if (r.p..words)
-        .any(|q| r.pu16(q).is_ok_and(|word| word == LONG_TAG) && r.tagged_class_at(q).is_some())
-    {
+    if (r.p..words).any(|q| {
+        r.pu16(q).is_ok_and(|word| word == LONG_TAG_WORD) && r.tagged_class_at(q).is_some()
+    }) {
         // A long class tag opens an object among these bytes: they are no selector.
         return None;
     }
@@ -619,10 +596,7 @@ const COUNTED_WORD_MAX: u32 = 0xffff;
 /// The end of zero bytes, a u16 count and that many small u32 at the reader's position (a
 /// framed block's index list): no objects among them.
 pub(crate) fn counted_words_end(r: &Reader<'_>) -> Option<usize> {
-    let start = (0..=COUNTED_WORDS_LEAD)
-        .take_while(|&z| r.zeros(r.p, z))
-        .last()
-        .map(|z| r.p + z)?;
+    let start = r.p + r.zero_run(r.p, COUNTED_WORDS_LEAD);
     let n = r.pu16(start).ok().filter(|&n| n >= COUNTED_WORDS_MIN)?;
     let words = start + 2;
     let end = words + 4 * usize::from(n);
@@ -631,3 +605,6 @@ pub(crate) fn counted_words_end(r: &Reader<'_>) -> Option<usize> {
         && !r.zeros(words, 4 * usize::from(n)))
     .then_some(end)
 }
+
+#[cfg(test)]
+mod tests;
