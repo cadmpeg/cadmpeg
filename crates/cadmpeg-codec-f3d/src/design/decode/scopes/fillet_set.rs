@@ -267,7 +267,7 @@ struct StoredSet {
     group_record_index: u32,
     law: DesignFilletSetLaw,
     tangency_weight_owner_record_index: Option<u32>,
-    tangent_chain: bool,
+    tangent_chain: Option<bool>,
     curvature_continuity: Option<bool>,
     ordinal: u32,
 }
@@ -289,7 +289,7 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let constant = flag(flags::CONSTANT)?;
     let reversed = flag(flags::OFFSET_REVERSAL)?;
     let curvature_continuity = flag(flags::CURVATURE_CONTINUITY)?;
-    let tangent_chain = flag(flags::TANGENT_CHAIN)?;
+    let tangent_chain = Some(flag(flags::TANGENT_CHAIN)?);
     let mut members = Members(view);
     let chord = members.reference()?.record();
     let group_record_index = members.reference()?.record()?;
@@ -464,14 +464,21 @@ fn earlier_constant_set(
     }
     let end = members.0.position();
     lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
+    let len = end.checked_sub(start)?;
+    let after_owner = start + layout.radius_owner + MARKED_REFERENCE_LEN;
+    let is_short = layout.unset_fields
+        && !layout.weight
+        && len == layout.frame_length(0)
+        && tangent_chain == 0
+        && zeros_in(bytes, after_owner..end);
     Some(StoredSet {
-        len: end.checked_sub(start)?,
+        len,
         group_record_index,
         law: DesignFilletSetLaw::Constant {
             radius_owner_record_index,
         },
         tangency_weight_owner_record_index,
-        tangent_chain: tangent_chain == 1,
+        tangent_chain: (!is_short).then_some(tangent_chain == 1),
         curvature_continuity: None,
         ordinal,
     })
@@ -521,7 +528,7 @@ fn fillet_set(
                     group_record_index: set.group_record_index,
                     law: set.law,
                     tangency_weight_owner_record_index: set.tangency_weight_owner_record_index,
-                    tangent_chain: Some(set.tangent_chain),
+                    tangent_chain: set.tangent_chain,
                     curvature_continuity: set.curvature_continuity,
                 },
                 set.ordinal,

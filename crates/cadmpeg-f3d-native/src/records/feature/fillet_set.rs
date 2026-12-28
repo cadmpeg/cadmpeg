@@ -71,10 +71,14 @@ pub struct DesignFilletSetList {
 }
 
 impl DesignFilletSetList {
-    pub fn projects_unweighted_sets(&self, groups: impl IntoIterator<Item = u32>) -> bool {
-        self.sets
+    pub fn projects_short_sets(&self, groups: impl IntoIterator<Item = u32>) -> bool {
+        let mut unweighted = self
+            .sets
             .iter()
-            .any(DesignFilletSet::is_unweighted_constant)
+            .filter(|set| set.is_unweighted_constant())
+            .peekable();
+        unweighted.peek().is_some()
+            && unweighted.all(DesignFilletSet::is_short_constant)
             && self.supports_set_law_projection()
             && groups
                 .into_iter()
@@ -273,6 +277,12 @@ impl DesignFilletSet {
     pub fn is_unweighted_constant(&self) -> bool {
         matches!(self.law, DesignFilletSetLaw::Constant { .. })
             && self.tangency_weight_owner_record_index.is_none()
+    }
+
+    /// Whether the set has the short constant form, which states no tangent
+    /// chain.
+    pub fn is_short_constant(&self) -> bool {
+        self.is_unweighted_constant() && self.tangent_chain.is_none()
     }
 
     pub fn frame_length_matches_law(&self) -> bool {

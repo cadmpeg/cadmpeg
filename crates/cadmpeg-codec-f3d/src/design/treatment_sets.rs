@@ -6,9 +6,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::Quantity;
 
-use crate::design::decode::operands::fillets::{
-    fillet_edge_and_face_groups, reference_order_sets, TableEntry, TableSet,
-};
+use crate::design::decode::operands::fillets::fillet_edge_and_face_groups;
 use crate::design::decode::scopes::chamfer_set::{ANGLE_KINDS, DISTANCE_KINDS};
 use cadmpeg_f3d_native::records::feature::chamfer_set::{
     DesignChamferScope, DesignChamferSet, DesignChamferSetSpec,
@@ -38,9 +36,6 @@ pub(crate) enum Scalar<'a> {
 pub(crate) trait Records<'a> {
     /// The operand groups that have members, in reference order.
     fn groups(&self) -> Vec<&'a Group>;
-
-    /// The records of the reference table of the scope, in stored order.
-    fn reference_table(&self) -> Vec<u32>;
 
     /// The groups whose law the owners give, in order.
     fn radius_groups(&self) -> Vec<&'a DesignFilletRadiusGroup>;
@@ -95,40 +90,13 @@ pub(crate) fn rounds<'a>(
             stored: Some(set),
         })
         .collect::<Vec<_>>();
-    if rounds.iter().any(|round| {
-        round
-            .stored
-            .is_some_and(DesignFilletSet::is_unweighted_constant)
-    }) {
-        let table = table_sets(records)
-            .into_iter()
-            .filter_map(|(group, radius, weight)| Some(((group.record_index, radius), weight?)))
-            .collect::<HashMap<_, _>>();
-        for round in &mut rounds {
-            let set = round.stored.filter(|set| set.is_unweighted_constant());
-            if let Some(weight) = set.and_then(|set| paired_weight(set, &table)) {
-                round.weight = Some(Scalar::Owner(weight));
-            }
-        }
-    }
-    if rounds.iter().all(|round| {
-        round
-            .stored
-            .is_some_and(DesignFilletSet::is_unweighted_constant)
-    }) {
-        let paired = rounds
-            .iter()
-            .filter_map(|round| records.scalar_record(round.weight?))
-            .collect::<HashSet<_>>();
-        let mut weights = records.ordered(&["TangencyWeight"], Quantity::REAL);
-        weights.retain(|weight| {
-            let record = records.scalar_record(*weight);
-            record.is_none_or(|record| !paired.contains(&record))
-        });
-        let mut order = (0..rounds.len())
-            .filter(|index| rounds[*index].weight.is_none())
-            .collect::<Vec<_>>();
-        if weights.len() == order.len() {
+    if rounds
+        .iter()
+        .all(|round| round.stored.is_some_and(DesignFilletSet::is_short_constant))
+    {
+        let weights = records.ordered(&["TangencyWeight"], Quantity::REAL);
+        if weights.len() == rounds.len() {
+            let mut order = (0..rounds.len()).collect::<Vec<_>>();
             order.sort_by_key(|index| {
                 rounds[*index]
                     .group
@@ -137,6 +105,23 @@ pub(crate) fn rounds<'a>(
             for (index, weight) in order.into_iter().zip(weights) {
                 rounds[index].weight = Some(weight);
             }
+        }
+    }
+    let group_weights = records
+        .radius_groups()
+        .into_iter()
+        .filter_map(|assigned| {
+            let weight = assigned.tangency_weight_parameter_record_index?;
+            Some((assigned.group_record_index, records.owner(weight)?))
+        })
+        .collect::<HashMap<_, _>>();
+    for round in &mut rounds {
+        let set = round
+            .stored
+            .filter(|set| set.is_unweighted_constant() && !set.is_short_constant());
+        if let Some(set) = set {
+            let weight = group_weights.get(&set.group_record_index);
+            round.weight = weight.copied().map(Scalar::Owner);
         }
     }
     for assignment in records.radius_groups() {
@@ -168,52 +153,6 @@ pub(crate) fn rounds<'a>(
         }
     }
     rounds
-}
-
-/// The constant sets that the reference table of the scope states by the order
-/// of its entries, with the owner records of their parameters.
-fn table_sets<'a>(records: &impl Records<'a>) -> Vec<TableSet<'a, u32>> {
-    let owners = |roles: &[&str], quantity| {
-        let scalars = records.ordered(roles, quantity);
-        let owners = scalars
-            .into_iter()
-            .filter_map(|scalar| records.scalar_record(scalar));
-        owners.collect::<HashSet<_>>()
-    };
-    let groups = records.groups();
-    let groups = groups
-        .into_iter()
-        .map(|group| (group.record_index, group))
-        .collect::<HashMap<_, _>>();
-    let weights = owners(&["TangencyWeight"], Quantity::REAL);
-    let radii = owners(&["Radius", "radius"], Quantity::LENGTH);
-    let entries = records.reference_table().into_iter().filter_map(|record| {
-        if let Some(group) = groups.get(&record) {
-            return Some(TableEntry::Group(group));
-        }
-        records.scalar_record(Scalar::Owner(record))?;
-        Some(if weights.contains(&record) {
-            TableEntry::Weight(record)
-        } else if radii.contains(&record) {
-            TableEntry::Radius(record)
-        } else {
-            TableEntry::Other
-        })
-    });
-    reference_order_sets(entries).unwrap_or_default()
-}
-
-/// The weight that `table` pairs with the edge group and the radius of a set
-/// that names none.
-fn paired_weight(set: &DesignFilletSet, table: &HashMap<(u32, u32), u32>) -> Option<u32> {
-    let DesignFilletSetLaw::Constant {
-        radius_owner_record_index,
-    } = &set.law
-    else {
-        return None;
-    };
-    let key = (set.group_record_index, *radius_owner_record_index);
-    table.get(&key).copied()
 }
 
 fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {

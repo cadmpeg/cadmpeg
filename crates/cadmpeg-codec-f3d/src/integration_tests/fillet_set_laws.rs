@@ -234,7 +234,6 @@ fn the_reference_table_gives_a_set_the_weight_that_it_does_not_name() {
             weights,
             is_radius_first: false,
             is_crossed: false,
-            has_empty_face_groups: false,
             is_last_weight_unlisted: false,
             is_radius_shared: false,
         };
@@ -254,99 +253,56 @@ fn the_reference_table_gives_a_set_the_weight_that_it_does_not_name() {
     }
 }
 
-#[test]
-fn a_weight_that_the_reference_table_does_not_pair_is_charged() {
-    let by_order = F3dLossCode::FeatureFilletSetInputUnresolved;
-    let omitted = F3dLossCode::FeatureDesignOperandOmitted;
-    for (layouts, is_radius_first, is_crossed, expected, code) in [
-        ([4, 4], true, false, [Some(1.1), Some(0.9)], by_order),
-        ([9, 4], true, false, [Some(0.9), None], omitted),
-        ([9, 4], false, true, [Some(1.1), Some(1.1)], omitted),
-        ([9, 9], false, true, [Some(1.1), Some(1.1)], omitted),
-    ] {
-        let paired = PairedWeights {
-            layouts,
-            weights: [Some(0.9), Some(1.1)],
-            is_radius_first,
-            is_crossed,
-            has_empty_face_groups: false,
-            is_last_weight_unlisted: false,
-            is_radius_shared: false,
-        };
-        let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
-        let (ir, sets, losses) = read(&bytes);
-        let weights = sets.iter().map(|set| {
-            let weight = &set["section"]["weight"];
-            (!weight.is_null()).then(|| scalar(&ir, weight))
-        });
-        assert_eq!(weights.collect::<Vec<_>>(), expected, "{layouts:?}");
-        let charged = losses.iter().any(|loss| loss.code == code.kind());
-        assert!(charged, "{layouts:?}");
-    }
-}
-
-#[test]
-fn a_set_that_the_reference_table_does_not_pair_takes_the_remaining_weight() {
-    let paired = PairedWeights {
-        layouts: [4, 4],
-        weights: [Some(0.9), Some(1.1)],
-        is_radius_first: false,
-        is_crossed: false,
-        has_empty_face_groups: false,
-        is_last_weight_unlisted: true,
-        is_radius_shared: false,
-    };
-    let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
-    let (ir, sets, losses) = read(&bytes);
-    let weights = sets
-        .iter()
-        .map(|set| scalar(&ir, &set["section"]["weight"]))
-        .collect::<Vec<_>>();
-    assert_eq!(weights, [0.9, 1.1]);
-    let code = F3dLossCode::FeatureFilletSetInputUnresolved.kind();
-    assert!(losses.iter().any(|loss| loss.code == code));
-}
-
-#[test]
-fn the_reference_table_gives_one_weight_to_the_sets_of_an_edge_and_a_face_group() {
-    let paired = PairedWeights {
-        layouts: [4, 4],
-        weights: [Some(0.9), None],
-        is_radius_first: false,
-        is_crossed: false,
-        has_empty_face_groups: false,
-        is_last_weight_unlisted: false,
-        is_radius_shared: true,
-    };
+fn paired_weights(paired: PairedWeights) -> (Vec<Option<f64>>, Vec<LossNote>) {
     let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
     let (ir, sets, losses) = read(&bytes);
     let weights = sets.iter().map(|set| {
         let weight = &set["section"]["weight"];
         (!weight.is_null()).then(|| scalar(&ir, weight))
     });
-    assert_eq!(weights.collect::<Vec<_>>(), [Some(0.9), Some(0.9)]);
-    let code = F3dLossCode::FeatureFilletSetVersionAssumed.kind();
-    assert!(losses.iter().any(|loss| loss.code == code));
+    (weights.collect(), losses)
 }
 
 #[test]
-fn a_face_group_without_members_gives_no_set() {
-    let paired = PairedWeights {
-        layouts: [4, 4],
-        weights: [Some(0.9), Some(1.1)],
-        is_radius_first: false,
-        is_crossed: false,
-        has_empty_face_groups: true,
-        is_last_weight_unlisted: false,
-        is_radius_shared: false,
-    };
-    let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
-    let (ir, sets, _) = read(&bytes);
-    let weights = sets
-        .iter()
-        .map(|set| scalar(&ir, &set["section"]["weight"]))
-        .collect::<Vec<_>>();
-    assert_eq!(weights, [0.9, 1.1]);
+fn a_set_that_names_no_weight_takes_the_weight_of_its_radius_group() {
+    let assumed = F3dLossCode::FeatureFilletSetVersionAssumed;
+    let conflict = F3dLossCode::FeatureFilletSetConflict;
+    let omitted = F3dLossCode::FeatureDesignOperandOmitted;
+    for (layouts, is_radius_first, is_crossed, is_last_weight_unlisted, expected, code) in [
+        ([4, 4], true, false, false, [Some(1.1), Some(0.9)], assumed),
+        ([9, 4], true, false, false, [Some(0.9), Some(0.9)], conflict),
+        ([9, 4], false, true, false, [Some(1.1), Some(1.1)], conflict),
+        ([4, 4], false, false, true, [Some(0.9), None], omitted),
+    ] {
+        let (weights, losses) = paired_weights(PairedWeights {
+            layouts,
+            weights: [Some(0.9), Some(1.1)],
+            is_radius_first,
+            is_crossed,
+            is_last_weight_unlisted,
+            is_radius_shared: false,
+        });
+        assert_eq!(weights, expected, "{layouts:?}");
+        let charged = losses.iter().any(|loss| loss.code == code.kind());
+        assert!(charged, "{layouts:?}");
+    }
+}
+
+#[test]
+fn the_sets_of_an_edge_and_a_face_group_share_one_weight() {
+    for is_radius_first in [false, true] {
+        let (weights, losses) = paired_weights(PairedWeights {
+            layouts: [4, 4],
+            weights: [Some(0.9), None],
+            is_radius_first,
+            is_crossed: false,
+            is_last_weight_unlisted: false,
+            is_radius_shared: true,
+        });
+        assert_eq!(weights, [Some(0.9), Some(0.9)], "{is_radius_first}");
+        let code = F3dLossCode::FeatureFilletSetVersionAssumed.kind();
+        assert!(losses.iter().any(|loss| loss.code == code));
+    }
 }
 
 #[test]

@@ -299,6 +299,28 @@ fn the_type_version_of_a_set_selects_its_layout() {
 }
 
 #[test]
+fn a_set_without_a_flag_an_ordinal_and_unset_bytes_has_the_short_form() {
+    let version = &VERSIONS[1];
+    let short = [0, 1].map(|place| {
+        let mut frame = version.set(place, 0);
+        frame[68..80].fill(0);
+        frame
+    });
+    let is_short = |sets: &[Vec<u8>; 2]| {
+        let (list, notes) = read(version.number, &RUN, sets).expect("a list of two sets");
+        assert!(notes.earlier_form_assumed);
+        let short = list.sets.iter().map(|set| set.is_short_constant());
+        (short.collect::<Vec<_>>(), list.projects_short_sets(GROUPS))
+    };
+    assert_eq!(is_short(&short), (vec![true, true], true));
+    for at in [23, 68, 76] {
+        let mut sets = short.clone();
+        sets[0][at] = 1;
+        assert_eq!(is_short(&sets), (vec![false, true], false), "{at}");
+    }
+}
+
+#[test]
 fn a_set_in_the_layout_of_another_version_is_read_and_charged() {
     for stored in &VERSIONS {
         for number in VERSIONS.iter().map(|version| version.number).chain([10]) {

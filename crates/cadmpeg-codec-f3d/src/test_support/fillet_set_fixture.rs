@@ -96,9 +96,6 @@ pub(crate) struct PairedWeights {
     pub(crate) is_radius_first: bool,
     /// Each set names the weight that the table pairs with the second.
     pub(crate) is_crossed: bool,
-    /// The reference table lists a face group without members after each edge
-    /// group.
-    pub(crate) has_empty_face_groups: bool,
     /// The reference table does not list the weight of the second set.
     pub(crate) is_last_weight_unlisted: bool,
     /// The second set names a face group that the reference table lists after
@@ -241,13 +238,6 @@ impl Stream {
                 let [_, face_group, face] = set_records(1);
                 self.references
                     .extend([u64::from(face_group), u64::from(face)]);
-            }
-            if paired.has_empty_face_groups {
-                let face_group = group + 50;
-                self.references.push(u64::from(face_group));
-                let body = operand_group(face_group, &[], FACE_ROLE);
-                self.append(Kind::Group, face_group, &body);
-                indexed_header(&mut self.bytes, *b"259", face_group);
             }
             let is_listed = ordinal == 0 || !paired.is_last_weight_unlisted;
             let weight = weight.filter(|_| is_listed).map(|_| u64::from(group + 13));
