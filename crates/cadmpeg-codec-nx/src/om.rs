@@ -447,7 +447,7 @@ pub(crate) fn offset_store_named_point<'a>(
             return candidate;
         }
         let old_len = bytes.len();
-        let from = old_len.saturating_sub(NAMED_POINT_JOIN_OVERLAP);
+        let from = old_len.checked_sub(NAMED_POINT_JOIN_OVERLAP).unwrap_or(0);
         names.retain(|name| name.offset() < from);
         bytes.extend_from_slice(block);
         names.extend(
