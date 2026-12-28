@@ -5771,23 +5771,9 @@ fn completed_pcurve_departure(
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
             / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
         let t = low + (high - low) * fraction;
-        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-            geometry_budget.ctx,
-            pcurve,
-            t,
-        ))?
+        let Some(point) =
+            pcurve_surface_point_with_budget(index, surface, None, pcurve, t, geometry_budget)?
         else {
-            return Ok(None);
-        };
-        let point = super::blend::decoded_surface_point_inner_with_budget(
-            index,
-            surface,
-            uv.u,
-            uv.v,
-            0,
-            geometry_budget,
-        )?;
-        let Some(point) = point else {
             return Ok(None);
         };
         let Some(t) = FiniteReal::new(t) else {
