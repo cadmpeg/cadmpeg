@@ -3,8 +3,8 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::{design::ids::SketchId, geometry::analytic::OrderedMajorRadius};
 use cadmpeg_parasolid::xt::encode::metres;
 use std::collections::BTreeMap;
@@ -247,8 +247,8 @@ impl TryFrom<&SketchGeometry> for PatchCurve {
 struct CurvePatch {
     carrier_attr: u32,
     geometry: PatchCurve,
-    origin: cadmpeg_ir::units::FinitePoint3,
-    u_axis: cadmpeg_ir::units::FiniteVector3,
+    origin: cadmpeg_ir::scalar::FinitePoint3,
+    u_axis: cadmpeg_ir::scalar::FiniteVector3,
     v_axis: Vector3,
 }
 
@@ -303,7 +303,7 @@ fn patch_direct_curve_body(
             ));
         }
     };
-    let center = cadmpeg_ir::units::FinitePoint3::new(lift_point(
+    let center = cadmpeg_ir::scalar::FinitePoint3::new(lift_point(
         center_2d.get(),
         request.origin.get(),
         request.u_axis.get(),
@@ -489,16 +489,16 @@ fn patch_direct_ellipse(
         u_axis.y * major_angle_value.cos() + request.v_axis.y * major_angle_value.sin(),
         u_axis.z * major_angle_value.cos() + request.v_axis.z * major_angle_value.sin(),
     );
-    let frame = cadmpeg_ir::units::UnitVector3::new(major_direction)
+    let frame = cadmpeg_ir::scalar::UnitVector3::new(major_direction)
         .and_then(|major_direction| {
-            cadmpeg_ir::units::OrthonormalFrame3::from_units(axis, major_direction)
+            cadmpeg_ir::scalar::OrthonormalFrame3::from_units(axis, major_direction)
         })
         .ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(
                 "EllipseCurve.axis/major_direction must form an orthonormal frame",
             )
         })?;
-    let center_3d = cadmpeg_ir::units::FinitePoint3::new(center_3d)
+    let center_3d = cadmpeg_ir::scalar::FinitePoint3::new(center_3d)
         .ok_or_else(|| cadmpeg_core::CodecError::malformed("EllipseCurve.center must be finite"))?;
     let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
         cadmpeg_ir::geometry::analytic::EllipseCurve::new(center_3d, frame, radii),

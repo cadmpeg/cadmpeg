@@ -12,9 +12,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::design::names::CodecId;
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{CodecId, NonBlankString};
 use std::fmt;
 
 /// Source-container metadata preserved for reporting.
@@ -538,6 +537,86 @@ pub enum Exactness {
     /// Origin or trustworthiness could not be established.
     Unknown,
 }
+
+/// Every identity a source records for a document link, and the object
+/// inside the document that the link names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct ExternalDocument {
+    /// The document's path.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path"
+    )]
+    pub path: Option<NonBlankString>,
+    /// The document's identity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_document_id"
+    )]
+    pub document_id: Option<NonBlankString>,
+    /// The document's version.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_version"
+    )]
+    pub version: Option<NonBlankString>,
+    /// The document's stamp.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_stamp"
+    )]
+    pub stamp: Option<NonBlankString>,
+    /// The object inside the document that the link names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_object"
+    )]
+    pub object: Option<NonBlankString>,
+}
+
+impl ExternalDocument {
+    /// A document named by its path; no identity where the path is blank.
+    pub fn path(path: impl Into<String>) -> Self {
+        Self {
+            path: NonBlankString::new(path),
+            ..Self::default()
+        }
+    }
+
+    /// A document named by its identity; no identity where it is blank.
+    pub fn document_id(document_id: impl Into<String>) -> Self {
+        Self {
+            document_id: NonBlankString::new(document_id),
+            ..Self::default()
+        }
+    }
+
+    /// The same document with the object the link names inside it; no
+    /// object where it is blank.
+    #[must_use]
+    pub fn with_object(self, object: impl Into<String>) -> Self {
+        Self {
+            object: NonBlankString::new(object),
+            ..self
+        }
+    }
+}
+
+cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");
+cadmpeg_core::named_optional_field!(deserialize_document_id, NonBlankString, "document_id");
+cadmpeg_core::named_optional_field!(deserialize_version, NonBlankString, "version");
+cadmpeg_core::named_optional_field!(deserialize_stamp, NonBlankString, "stamp");
+cadmpeg_core::named_optional_field!(deserialize_object, NonBlankString, "object");
 
 #[cfg(test)]
 mod tests {

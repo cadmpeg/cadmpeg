@@ -164,7 +164,7 @@ fn cuboid_volume_model(side: Option<f64>, edge: Option<f64>, corner: f64) -> f64
         .find(|point| point.position().get() == cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
     {
         point.set_position(
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, corner))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, corner))
                 .expect("finite"),
         );
     }

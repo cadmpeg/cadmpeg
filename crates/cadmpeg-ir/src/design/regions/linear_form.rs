@@ -9,8 +9,8 @@ use crate::design::construction::FrameValue;
 use crate::design::ops::sketch::PlanarCurve;
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::FinitePoint2;
 use crate::scalar::{Angle, PositiveLength};
-use crate::units::FinitePoint2;
 
 /// The function `constant + slope[0] * u + slope[1] * v` of the coordinates
 /// `(u, v)` of a sketch.

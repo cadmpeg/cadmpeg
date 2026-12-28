@@ -380,10 +380,10 @@ fn generated_revolution_spline_surfaces_decode_and_write_source_less() {
         let angular_interval = definition_payload.angular_interval().endpoints();
         let angular_parameter_interval = definition_payload
             .angular_parameter_interval()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
         let parameter_interval = definition_payload
             .parameter_interval()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
         let transposed = definition_payload.transposed();
         let None = definition_payload.revision_form() else {
             panic!("expected revolution surface construction")
@@ -1185,7 +1185,7 @@ fn generated_t_spline_surface_decodes_and_writes_inline_subtransform() {
     assert_eq!(
         native
             .parameter_ranges()
-            .map(|range| range.map(cadmpeg_ir::topology::ParameterInterval::endpoints)),
+            .map(|range| range.map(cadmpeg_ir::scalar::ParameterInterval::endpoints)),
         [Some([-20.0, 30.0]), Some([-40.0, 50.0])]
     );
     assert_eq!((native.type_code(), native.trailing_value()), (7, 9));

@@ -11,8 +11,8 @@ use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 use frame::FiniteFrame;
 
 use cadmpeg_core::text::NonBlankString;

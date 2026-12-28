@@ -11,7 +11,7 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use std::collections::BTreeMap;
 
 fn enrich_history_revolution_inputs_test(
@@ -71,7 +71,7 @@ fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
     assert_eq!(
         common_generated_surface_axis(&[first.clone(), second]),
         Some(AxisValue {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             direction: UnitVector3::X_AXIS,
         })
     );
@@ -462,7 +462,7 @@ fn a_point_far_along_a_principal_axis_lies_on_it_by_its_angle() {
             crate::records::SketchInputKind::Point,
         );
         marker.feature_ref = Some("profile".into());
-        marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(point);
+        marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new(point);
         markers.push(marker.with_test_identity(u32::try_from(index).ok(), None));
     }
     for offset in line_offsets {

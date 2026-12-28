@@ -19,13 +19,14 @@ use cadmpeg_ir::ids::{
     ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::dialect::StepSchema;
 use crate::export::write_step_outcome_with_workers;
@@ -1027,7 +1028,7 @@ fn cylinder_with_interior_hole_keeps_hole_as_inner_bound() {
             e_bot.clone(),
             EdgeCarrier::Bounded(
                 c_bot,
-                cadmpeg_ir::topology::ParameterInterval::new([TAU - 0.2, TAU + 0.2]).unwrap(),
+                cadmpeg_ir::scalar::ParameterInterval::new([TAU - 0.2, TAU + 0.2]).unwrap(),
             ),
         )
     });
@@ -1038,7 +1039,7 @@ fn cylinder_with_interior_hole_keeps_hole_as_inner_bound() {
             e_right.clone(),
             EdgeCarrier::Bounded(
                 l_right_id,
-                cadmpeg_ir::topology::ParameterInterval::new([0.0, 2.0]).unwrap(),
+                cadmpeg_ir::scalar::ParameterInterval::new([0.0, 2.0]).unwrap(),
             ),
         )
     });
@@ -1049,7 +1050,7 @@ fn cylinder_with_interior_hole_keeps_hole_as_inner_bound() {
             e_top.clone(),
             EdgeCarrier::Bounded(
                 c_top,
-                cadmpeg_ir::topology::ParameterInterval::new([TAU - 0.2, TAU + 0.2]).unwrap(),
+                cadmpeg_ir::scalar::ParameterInterval::new([TAU - 0.2, TAU + 0.2]).unwrap(),
             ),
         )
     });
@@ -1060,7 +1061,7 @@ fn cylinder_with_interior_hole_keeps_hole_as_inner_bound() {
             e_left.clone(),
             EdgeCarrier::Bounded(
                 l_left_id,
-                cadmpeg_ir::topology::ParameterInterval::new([0.0, 2.0]).unwrap(),
+                cadmpeg_ir::scalar::ParameterInterval::new([0.0, 2.0]).unwrap(),
             ),
         )
     });

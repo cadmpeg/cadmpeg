@@ -531,12 +531,17 @@ const DERIVED_FIELDS_REACH: usize = 256;
 
 pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
     let feature = r.ptr(None)?;
+    // The words after a component of another document are values: none of them opens an object.
+    let in_context = r
+        .trace
+        .last()
+        .is_some_and(|object| &*object.class == "moContextUnitComponent_c");
     if r.ffs(r.p, 4) && isclass(r, r.p + 4, &["moFR_c"])? {
         // i32 `-1` after the feature's component.
         r.skip(4);
     } else if let Some(at) = (r.p..r.p + DERIVED_FIELDS_REACH)
         .find(|&q| r.ffs(q, 4) && isclass(r, q + 4, &["moFR_c"]).unwrap_or(false))
-        .filter(|&at| !(r.p..at).any(|q| objat(r, q)))
+        .filter(|&at| in_context || !(r.p..at).any(|q| objat(r, q)))
     {
         // The feature's words and handle block, which end with i32 `-1`, before its `moFR_c`.
         r.p = at + 4;

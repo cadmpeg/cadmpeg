@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::ids::{CurveId, PcurveId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 use crate::ids::{self, kind};

@@ -5,8 +5,8 @@ use super::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurf
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
+use crate::scalar::{FinitePoint3, OrthonormalFrame3};
 use crate::scalar::{NonNegativeLength, NonZeroLength, PositiveLength};
-use crate::units::{FinitePoint3, OrthonormalFrame3};
 
 /// Rounding steps of the largest term within which an origin lies on the
 /// offset construction.

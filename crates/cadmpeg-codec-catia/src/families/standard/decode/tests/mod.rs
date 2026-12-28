@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 
 fn edge_curve_in(
@@ -128,7 +128,7 @@ fn checked_circle(
     radius: f64,
 ) -> crate::families::standard::records::StandardCurveGeometry {
     crate::families::standard::records::StandardCurveGeometry::Circle {
-        center: cadmpeg_ir::units::FinitePoint3::new(center).expect("finite circle center"),
+        center: cadmpeg_ir::scalar::FinitePoint3::new(center).expect("finite circle center"),
         radius: cadmpeg_ir::scalar::PositiveLength::new(radius).expect("positive circle radius"),
     }
 }

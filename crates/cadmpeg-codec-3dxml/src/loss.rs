@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Stable `3DXML` transfer-loss vocabulary.
+//! Stable `3DXML` / `3DEXPERIENCE` `.3dxc` transfer-loss vocabulary.
 
 use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
 
@@ -15,6 +15,9 @@ pub(crate) enum ThreeDxmlLossCode {
     BodyDecodePending,
     AssemblyDecodePending,
     MaterialDecodePending,
+    AuthoredBrepOpaque,
+    AuthoredTessellationOpaque,
+    ProductStructureIncomplete,
 }
 }
 
@@ -45,6 +48,17 @@ impl ThreeDxmlLossCode {
             Self::MaterialDecodePending => (
                 "material.decode-pending",
                 LossTaxonomy::MaterialNotTransferred,
+            ),
+            Self::AuthoredBrepOpaque => {
+                ("authored.brep-opaque", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::AuthoredTessellationOpaque => (
+                "authored.tessellation-opaque",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::ProductStructureIncomplete => (
+                "assembly.structure-incomplete",
+                LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
         }
     }
@@ -91,6 +105,18 @@ mod tests {
             (
                 ThreeDxmlLossCode::MaterialDecodePending,
                 "material.decode-pending",
+            ),
+            (
+                ThreeDxmlLossCode::AuthoredBrepOpaque,
+                "authored.brep-opaque",
+            ),
+            (
+                ThreeDxmlLossCode::AuthoredTessellationOpaque,
+                "authored.tessellation-opaque",
+            ),
+            (
+                ThreeDxmlLossCode::ProductStructureIncomplete,
+                "assembly.structure-incomplete",
             ),
         ];
         assert_eq!(ThreeDxmlLossCode::ALL.len(), expected.len());

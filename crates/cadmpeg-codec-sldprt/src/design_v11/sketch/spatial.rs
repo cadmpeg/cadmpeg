@@ -24,8 +24,8 @@ use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::records::{self, Records};
 use super::relations::{self, native_name, operand_options, Minted};
@@ -291,7 +291,7 @@ impl SketchPlaces<Spatial> for Places<'_> {
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     use super::{arc_curve, record};
 

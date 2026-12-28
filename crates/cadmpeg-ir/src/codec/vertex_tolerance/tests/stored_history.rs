@@ -17,10 +17,10 @@ use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 use crate::math::{Point3, Vector3};
 use crate::report::loss::decode::DecodeLossCode;
 use crate::report::loss::LossNote;
+use crate::scalar::FinitePoint3;
 use crate::test_support::design::{document, id};
 use crate::test_support::renamed_topology;
 use crate::topology::Coedge;
-use crate::units::FinitePoint3;
 
 pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     let mut ir = document();

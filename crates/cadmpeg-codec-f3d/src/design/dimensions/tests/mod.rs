@@ -162,8 +162,8 @@ pub(super) fn ellipse(
         id,
         crate::design::sketches::SketchGeometry::Curve(
             cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
-                center: cadmpeg_ir::units::FinitePoint2::new(center).unwrap(),
-                major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+                center: cadmpeg_ir::scalar::FinitePoint2::new(center).unwrap(),
+                major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
                 radii: [
                     cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
                     cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),

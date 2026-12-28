@@ -181,7 +181,7 @@ pub(super) fn classify(
 }
 
 fn size(points: &[[f64; 2]]) -> f64 {
-    let [low, high] = cadmpeg_ir::math::planar::bounds(points);
+    let [low, high] = cadmpeg_ir::numeric::planar::bounds(points);
     (high[0] - low[0]).hypot(high[1] - low[1])
 }
 

@@ -10,9 +10,7 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve,
 };
-use crate::geometry::procedural_curves::{
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-};
+use crate::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, MAX_GEOMETRY_NESTING,
@@ -20,9 +18,10 @@ use crate::geometry::{
 use crate::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
+use crate::scalar::DirectedParameterRange;
+use crate::scalar::FinitePoint2;
 use crate::topology::PcurveUse;
 use crate::transform::Transform2;
-use crate::units::FinitePoint2;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
@@ -617,8 +616,8 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
 }
 
 fn departure_from_supports(fitted: &NurbsCurve, steps: u32) -> f64 {
-    let domain = crate::eval::nurbs_curve_parameter_domain(fitted)
-        .map(crate::topology::IncreasingParameterInterval::endpoints)
+    let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(fitted)
+        .map(crate::scalar::IncreasingParameterInterval::endpoints)
         .unwrap();
     (0..=steps)
         .map(|i| {
@@ -774,7 +773,7 @@ fn plane_projection_retains_conic_carriers() {
     use crate::geometry::analytic::PlaneSurface;
     use crate::geometry::SolvedSurfaceGeometry;
     use crate::math::Vector3;
-    use crate::units::OrthonormalFrame3;
+    use crate::scalar::OrthonormalFrame3;
     let origin = Point3::new(0.0, 0.0, 0.0);
     let z = Vector3::new(0.0, 0.0, 1.0);
     let x = Vector3::new(1.0, 0.0, 0.0);

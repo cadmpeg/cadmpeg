@@ -4,8 +4,8 @@ use super::*;
 
 fn split_spherical_cap() -> DecodedFace<'static> {
     use crate::checked::{ExactHypotUnitVector3, UnitFrame3};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::FinitePoint3;
     let axis_x = ExactHypotUnitVector3::from_scaled([1.0, 0.0, 0.0], 1.0).expect("axis_x");
     let axis_y = ExactHypotUnitVector3::from_scaled([0.0, 1.0, 0.0], 1.0).expect("axis_y");
     let axis_z = ExactHypotUnitVector3::from_scaled([0.0, 0.0, 1.0], 1.0).expect("axis_z");

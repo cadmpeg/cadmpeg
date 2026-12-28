@@ -8,9 +8,9 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::Face;
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::FaceCarrier;
@@ -914,7 +914,7 @@ mod tests {
             .into_iter()
             .map(|mesh| {
                 mesh.into_iter()
-                    .map(cadmpeg_ir::units::FinitePoint3::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -1003,7 +1003,7 @@ mod tests {
                     .expect("point id");
                 ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
                     point.clone(),
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
                     None,
                 ));
                 ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
@@ -1153,7 +1153,7 @@ mod tests {
                 let position = cadmpeg_ir::math::Point3::new(x, y, z);
                 *point = cadmpeg_ir::topology::Point::new(
                     point.id.clone(),
-                    cadmpeg_ir::units::FinitePoint3::new(position).expect("finite"),
+                    cadmpeg_ir::scalar::FinitePoint3::new(position).expect("finite"),
                     None,
                 );
             }

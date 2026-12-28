@@ -435,7 +435,7 @@ pub(crate) fn parse_state_record<T>(
     Ok(value)
 }
 
-fn header_with_stamps(
+pub(crate) fn header_with_stamps(
     cursor: &mut Cursor<'_>,
     version: u8,
     stamp_count: usize,

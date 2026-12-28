@@ -233,7 +233,7 @@ mod cones;
 fn positional_frames_admit_by_the_ir_orthonormal_frame_measurement() {
     use crate::surface::PositionalFrame;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::units::OrthonormalFrame3;
+    use cadmpeg_ir::scalar::OrthonormalFrame3;
 
     let near = 1.0 + 9.0e-10;
     let far = 1.0 + 2.0e-9;
