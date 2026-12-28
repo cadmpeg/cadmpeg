@@ -169,35 +169,42 @@ impl Joint {
 
 const AXES: [FrameAxis; 3] = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
 const AXIS_DOT_TOLERANCE: f64 = 1e-12;
+const PARALLEL_AXIS_SINE: f64 = 1e-6;
 
 fn turns(motion: &JointMotion, axis: FrameAxis) -> bool {
     motion.leaves(DriveAxis::Rotation { axis }) != Some(false)
 }
 
 /// Whether `axis` of `second` opposes `axis` of `first`, or `None` when the
-/// dot product is non-finite or perpendicular within [`AXIS_DOT_TOLERANCE`].
+/// axis vectors are degenerate or not parallel within [`PARALLEL_AXIS_SINE`].
 pub fn frame_alignment(
     first: &Transform,
     second: &Transform,
     axis: FrameAxis,
 ) -> Option<Alignment> {
-    Some(if reversed(&[*first, *second], axis)? {
-        Alignment::Opposed
-    } else {
-        Alignment::Aligned
-    })
+    let raw_a = axis_direction(first, axis);
+    let raw_b = axis_direction(second, axis);
+    if !raw_a.dot(raw_b).is_finite() {
+        return None;
+    }
+    let [a, b] = [raw_a, raw_b].map(crate::units::UnitVector3::normalized);
+    match crate::geometry::parallel::directions(a?, b?, PARALLEL_AXIS_SINE)? {
+        crate::topology::Sense::Reversed => Some(Alignment::Opposed),
+        crate::topology::Sense::Forward => Some(Alignment::Aligned),
+    }
+}
+
+fn axis_direction(frame: &Transform, axis: FrameAxis) -> Vector3 {
+    let [x, y, z] = frame.affine_rows().map(|row| match axis {
+        FrameAxis::X => row[0],
+        FrameAxis::Y => row[1],
+        FrameAxis::Z => row[2],
+    });
+    Vector3::new(x, y, z)
 }
 
 fn reversed([first, second]: &[Transform; 2], axis: FrameAxis) -> Option<bool> {
-    let direction = |frame: &Transform| {
-        let [x, y, z] = frame.affine_rows().map(|row| match axis {
-            FrameAxis::X => row[0],
-            FrameAxis::Y => row[1],
-            FrameAxis::Z => row[2],
-        });
-        Vector3::new(x, y, z)
-    };
-    let dot = direction(first).dot(direction(second));
+    let dot = axis_direction(first, axis).dot(axis_direction(second, axis));
     if !dot.is_finite() || dot.abs() <= AXIS_DOT_TOLERANCE {
         return None;
     }

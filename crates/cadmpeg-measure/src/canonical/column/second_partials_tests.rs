@@ -141,7 +141,9 @@ fn nurbs_surface_second_partials_fast_matches_ir_within_1e12_for_no_more_work() 
                     let exact = eval
                         .work
                         .evaluate(eval.ctx, |admission| {
-                            cadmpeg_ir::eval::nurbs_surface_second_partials(admission, surf, u, v)
+                            cadmpeg_ir::eval::nurbs_surface_second_partials(
+                                admission, surf, u, v, None,
+                            )
                         })
                         .unwrap();
                     let ir_charged = eval.work.slice().consumed() - before_ir;

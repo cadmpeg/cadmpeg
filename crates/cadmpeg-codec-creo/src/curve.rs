@@ -8060,6 +8060,61 @@ fn fc05_scalar(body: &[u8], offset: usize) -> Option<(f64, usize)> {
     )
 }
 
+/// Returns the widest triangle `(first, second, third)` in `points` along with
+/// its chord `span` and `sagitta`.
+pub(crate) fn widest_circle_triangle(points: &[Point2]) -> Option<([Point2; 3], f64, f64)> {
+    let first = *points.first()?;
+    let second = *points.iter().max_by(|left, right| {
+        let distance = |point: &Point2| {
+            let du = point.u - first.u;
+            let dv = point.v - first.v;
+            du * du + dv * dv
+        };
+        distance(left).total_cmp(&distance(right))
+    })?;
+    let span = (second.u - first.u).hypot(second.v - first.v);
+    let third = *points.iter().max_by(|left, right| {
+        let area = |point: &Point2| {
+            ((second.u - first.u) * (point.v - first.v)
+                - (second.v - first.v) * (point.u - first.u))
+                .abs()
+        };
+        area(left).total_cmp(&area(right))
+    })?;
+    let max_area = ((second.u - first.u) * (third.v - first.v)
+        - (second.v - first.v) * (third.u - first.u))
+        .abs();
+    Some(([first, second, third], span, max_area / span))
+}
+
+/// Fits a 2D circle to `points` seeded by `triangle` (`circle::through`) and
+/// refined with `circle::fitted`, returning `(center, radius, max_error)`.
+pub(crate) fn fit_planar_circle(
+    points: &[Point2],
+    [first, second, third]: [Point2; 3],
+) -> Option<(cadmpeg_ir::units::FinitePoint2, f64, f64)> {
+    let max_radial_error = |center: cadmpeg_ir::units::FinitePoint2, radius: f64| -> f64 {
+        let center = center.get();
+        points
+            .iter()
+            .map(|point| ((point.u - center.u).hypot(point.v - center.v) - radius).abs())
+            .fold(0.0_f64, f64::max)
+    };
+    let (mut center, mut radius) = circle::through(first, second, third)?;
+    let mut best_error = max_radial_error(center, radius);
+    if let Some((fitted_center, fitted_radius)) = circle::fitted(points) {
+        let fitted_error = max_radial_error(fitted_center, fitted_radius);
+        if fitted_error.is_finite() && fitted_error < best_error {
+            center = fitted_center;
+            radius = fitted_radius;
+            best_error = fitted_error;
+        }
+    }
+    best_error
+        .is_finite()
+        .then_some((center, radius, best_error))
+}
+
 pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circle> {
     let mut circles = Vec::new();
     for record in crate::identity::uniquely_identified_rows(parameters, |record| record.curve_id) {
@@ -8111,27 +8166,24 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
         {
             continue;
         }
-        let first = points[0];
-        let middle = points[points.len() / 2];
-        let last = points[points.len() - 1];
-        let Some((center, radius)) = circle::through(
-            Point2::new(first.0, first.1),
-            Point2::new(middle.0, middle.1),
-            Point2::new(last.0, last.1),
-        ) else {
+        let point2s: Vec<Point2> = points
+            .iter()
+            .map(|point| Point2::new(point.0, point.1))
+            .collect();
+        let Some((triangle, _, _)) = widest_circle_triangle(&point2s) else {
             continue;
         };
+        let Some((center, radius, max_residual)) = fit_planar_circle(&point2s, triangle) else {
+            continue;
+        };
+        if max_residual > EPS_CIRCLE_RESIDUAL * radius {
+            continue;
+        }
         let Point2 {
             u: center_x,
             v: center_z,
         } = center.get();
-        let max_residual = points
-            .iter()
-            .map(|point| ((point.0 - center_x).hypot(point.1 - center_z) - radius).abs())
-            .fold(0.0, f64::max);
-        if max_residual > EPS_CIRCLE_RESIDUAL * radius {
-            continue;
-        }
+        let first = points[0];
         let angle_0 = (first.1 - center_z).atan2(first.0 - center_x);
         let parameter_0 = first.2;
         let wrapped_distance = |left: f64, right: f64| {

@@ -262,7 +262,7 @@ fn interior_contact(
             .zip(f64_from_index(2 * MEASURES))
             .map_or(0.5, |(step, steps)| step / steps);
         let parameter = range[0] + (range[1] - range[0]) * fraction;
-        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             sides.ctx, curve, parameter,
         ))?
         .map(cadmpeg_ir::units::FinitePoint3::get) else {
@@ -321,12 +321,10 @@ fn measured(
     owner: Option<BorderSide>,
 ) -> Result<Option<Section>, ResourceLimit> {
     let point_at = |parameter: f64| -> Result<Option<(f64, Point3)>, ResourceLimit> {
-        Ok(
-            finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
-                sides.ctx, &curve, parameter,
-            ))?
-            .map(|point| (parameter, point.get())),
-        )
+        Ok(finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+            sides.ctx, &curve, parameter,
+        ))?
+        .map(|point| (parameter, point.get())))
     };
     let mut distance = 0.0_f64;
     let mut near = vec![None; sides.supports.len()];

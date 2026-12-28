@@ -305,11 +305,16 @@ fn sanitize(
             if keep {
                 return;
             }
-            if is_guid_hyphenated(text) {
-                let ordinal = replacements.len();
+            if !crate::native::privacy::has_path_shape(text)
+                && crate::native::privacy::has_guid_shape(text)
+            {
+                let ordinal = replacements.len() + 1;
                 *text = replacements
                     .entry(text.clone())
-                    .or_insert_with(|| format!("00000000-0000-0000-0000-{ordinal:012x}"))
+                    .or_insert_with(|| {
+                        let stand_in = format!("00000000-0000-4000-8000-{ordinal:012x}");
+                        crate::native::privacy::replace_guid(text, &stand_in).unwrap_or(stand_in)
+                    })
                     .clone();
                 return;
             }

@@ -92,11 +92,10 @@ impl ItemTails<'_> {
     }
 
     fn is_base(&self, target: u64) -> bool {
-        self.types.get(&target).is_some_and(|registered| {
-            registered
-                .iter()
-                .any(|guid| family::from_type_guid(guid) == Some(DesignFeatureKind::BaseFeature))
-        })
+        self.types
+            .of(target)
+            .iter()
+            .any(|guid| family::from_type_guid(guid) == Some(DesignFeatureKind::BaseFeature))
     }
 }
 

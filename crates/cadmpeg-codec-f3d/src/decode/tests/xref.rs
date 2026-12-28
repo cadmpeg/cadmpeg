@@ -51,7 +51,7 @@ fn superseded_xref_placements_have_a_distinct_loss_note() {
         .iter()
         .find(|loss| loss.code == F3dLossCode::XrefPlacementSuperseded.kind())
         .expect("superseded placement loss");
-    assert_eq!(loss.message, "2 structured placement record(s) for external occurrence part.f3d and role role-guid were superseded by scope-bound Component Insert carrier(s)");
+    assert_eq!(loss.message, "2 structured placement record(s) for external occurrence \"part.f3d\" and role role-guid were superseded by scope-bound Component Insert carrier(s)");
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn xref_loss_notes_state_the_file_name_of_a_stored_path() {
     assert_eq!(report.losses.len(), 2);
     for loss in &report.losses {
         assert!(
-            loss.message.contains("external occurrence part.f3d "),
+            loss.message.contains("external occurrence \"part.f3d\" "),
             "{}",
             loss.message
         );

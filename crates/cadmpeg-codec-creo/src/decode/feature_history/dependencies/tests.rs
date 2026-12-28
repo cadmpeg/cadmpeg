@@ -44,7 +44,7 @@ fn reconciled(
 ) -> Reconciled {
     let mut carriers = SourceUnitCarriers::default();
     for feature in features {
-        carriers.admit_feature(feature).expect("feature admission");
+        carriers.admit_feature(feature);
     }
     super::reconcile_feature_links(scan, &CadIr::empty(), &mut carriers, prototype_dependencies)
         .expect("feature link reconciliation");

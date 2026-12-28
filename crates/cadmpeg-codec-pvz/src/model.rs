@@ -168,28 +168,24 @@ pub(crate) fn occurrences(
                  each root",
                 roots.len()
             )));
-            let mut document =
-                ProductDefinition::root(crate::ids::document(), ExternalDocument::default());
-            for root in roots.iter().copied() {
-                if emitted >= max_occurrences {
-                    unplaced += 1;
-                    continue;
-                }
-                let id = crate::ids::occurrence(emitted);
-                ir.model.occurrences.push(Occurrence::new(
-                    id.clone(),
-                    crate::ids::definition(root),
-                    Some(Transform::identity()),
-                ));
-                document.occurrences.push(id);
-                emitted += 1;
-                ctx.admit_entities(
-                    u64_from_index(ir.entity_count()),
-                    &mut admitted,
-                    "pvz_occurrence",
-                )?;
+            let root_ids: Vec<_> = roots.iter().copied().map(crate::ids::definition).collect();
+            let base = emitted;
+            if let Some(stopped) = ir.place_multiple_roots(
+                ctx,
+                crate::ids::document(),
+                &root_ids,
+                &mut cadmpeg_ir::products::RootPlacement {
+                    max_occurrences,
+                    admitted: &mut admitted,
+                    label: "pvz_occurrence",
+                },
+                |slot| crate::ids::occurrence(base + slot),
+            )? {
+                emitted = base + stopped;
+                unplaced += roots.len() - stopped;
+            } else {
+                emitted = base + roots.len();
             }
-            ir.model.product_definitions.push(document);
             ctx.admit_entities(
                 u64_from_index(ir.entity_count()),
                 &mut admitted,

@@ -1165,7 +1165,7 @@ pub(crate) fn emit_topology(
                 ));
                 curve_indices.insert(carrier.clone(), ir.geometry.curves.len() - 1);
 
-                let _attached = procedural_admission.add_curve(
+                let _attached = procedural_admission.add(
                     &mut ir.geometry,
                     &carrier.clone(),
                     ProceduralCurve::new(
@@ -4361,7 +4361,7 @@ impl OffsetEmitter<'_> {
                 .map_err(cadmpeg_core::CodecError::malformed)?;
         }
         let procedural = ProceduralSurface::new(procedural_id, definition, None);
-        let _attached = self.procedural_admission.add_surface(
+        let _attached = self.procedural_admission.add(
             &mut self.ir.geometry,
             &surface_id.clone(),
             procedural,

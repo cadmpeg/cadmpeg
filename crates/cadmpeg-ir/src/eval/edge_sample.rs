@@ -4,9 +4,9 @@
 use cadmpeg_core::decode::ResourceLimit;
 
 use super::admission::EvaluationAdmission;
-use super::decode::curve_point_solved;
+use super::decode::curve_point;
 use super::edge_range::bounded_domain;
-use super::{curve_tangent_solved, finite_or_refusal};
+use super::{curve_derivative, finite_or_refusal};
 use crate::geometry::{Curve, SolvedCurveGeometry};
 use crate::topology::Edge;
 use crate::units::{FinitePoint3, UnitVector3};
@@ -33,7 +33,7 @@ pub fn middle(
     [start, end]: [f64; 2],
 ) -> Result<Option<(FinitePoint3, Option<UnitVector3>)>, ResourceLimit> {
     let parameter = start.midpoint(end);
-    let Some(point) = finite_or_refusal(curve_point_solved(
+    let Some(point) = finite_or_refusal(curve_point(
         EvaluationAdmission::Standard,
         carrier,
         parameter,
@@ -41,10 +41,11 @@ pub fn middle(
     else {
         return Ok(None);
     };
-    let tangent = finite_or_refusal(curve_tangent_solved(
+    let tangent = finite_or_refusal(curve_derivative(
         EvaluationAdmission::Standard,
         carrier,
         parameter,
+        crate::eval::CurveDerivative::First,
     ))?
     .and_then(UnitVector3::normalized_nonzero);
     Ok(Some((point, tangent)))

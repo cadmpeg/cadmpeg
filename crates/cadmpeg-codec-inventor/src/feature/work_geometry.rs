@@ -19,7 +19,7 @@ pub(crate) const AXIS_NATIVE_KIND: &str = "WorkAxis";
 pub(crate) const POINT_NATIVE_KIND: &str = "WorkPoint";
 pub(crate) const FRAME_NATIVE_KIND: &str = "UserCoordinateSystem";
 
-fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
+pub(crate) fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(point_mm(origin))
 }
 
