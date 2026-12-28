@@ -5,7 +5,7 @@ use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::{pattern_operands, PatternDirection, PatternOperands};
 use crate::records::{

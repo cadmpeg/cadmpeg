@@ -339,7 +339,7 @@ pub(crate) fn write_with_moved_point(
         let mut ir = decoded.ir_mut();
         let position = moved(ir.geometry.points[0].position().get());
         ir.geometry.points[0].set_position(
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
         );
     }
     let mut encoded = Vec::new();

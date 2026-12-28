@@ -754,8 +754,8 @@ fn an_unparameterized_arc_crossing_pi_and_negative_axis_projects_ccw() {
 fn an_ellipse_edge_is_bounded_at_the_nearest_points_of_its_vertices() {
     use cadmpeg_ir::geometry::analytic::EllipseCurve;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::math::planar::ellipse;
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::numeric::planar::ellipse;
 
     let (radii, tolerance) = ([20.0, 1.0], 0.1);
     let curve = EllipseCurve::try_new(

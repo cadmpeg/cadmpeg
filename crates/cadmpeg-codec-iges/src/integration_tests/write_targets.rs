@@ -15,8 +15,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{BodyKind, FaceBoundary, FaceLoops, LoopBoundary, Point};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
 use cadmpeg_test_support::golden::Harness;

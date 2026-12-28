@@ -8,11 +8,11 @@ use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::{Curve, InlineCurve, InlineSurface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeEnds, Face, Loop, LoopBoundary, Point, Sense, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{EntityPool, LiveState, PagedBits};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;

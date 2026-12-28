@@ -826,6 +826,15 @@ impl std::hash::Hash for IdentityKey {
 
 rewrite_scalar!(IdentityKey);
 
+macro_rules! no_numbers {
+    ($($type:ty),*) => {$(
+        impl crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {}
+        }
+    )*};
+}
+no_numbers!(Identity, IdentityKey, NativeId);
+
 impl IdentityKey {
     fn from_u64_inline(value: u64) -> Self {
         Self::decimal_inline(false, value)

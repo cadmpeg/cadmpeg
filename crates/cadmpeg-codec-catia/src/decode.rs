@@ -409,7 +409,7 @@ fn nested_spine_conflict(
         .map(|point| point.position().get());
     let stored = stored
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect::<Vec<_>>();
     Ok(
         (!points_lie_on_rows(transferred, &stored, NESTED_SPINE_ROW_REACH_MM))

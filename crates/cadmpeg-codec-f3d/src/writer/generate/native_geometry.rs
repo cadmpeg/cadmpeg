@@ -25,8 +25,8 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -4828,7 +4828,7 @@ fn native_support_pcurve_with_offset(
         native_support_pcurve_for_range(support, domain.geometry(geometry), domain.range())?;
     native.try_map_control_points(|_, point| {
         let point = point.get();
-        cadmpeg_ir::units::FinitePoint2::new(Point2::new(point.u - offset[0], point.v - offset[1]))
+        cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(point.u - offset[0], point.v - offset[1]))
             .ok_or_else(|| CodecError::malformed("pcurve UV offset subtraction overflows"))
     })?;
     domain.place(native)

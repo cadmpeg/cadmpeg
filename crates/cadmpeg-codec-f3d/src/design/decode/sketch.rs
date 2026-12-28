@@ -59,9 +59,9 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use std::collections::{HashMap, HashSet};
 
@@ -4086,7 +4086,7 @@ fn decode_sketch_curve_identities_with_frames(
                         )
                 })
                 .is_some_and(|((x, y), z)| {
-                    cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+                    cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
                         .is_some()
                 }),
             Some(SketchCurveGeometry::Arc { .. }) => true,

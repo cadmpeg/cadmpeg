@@ -4,7 +4,7 @@
 use cadmpeg_asm::sab::Token;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::node::{Node, NodeKind};

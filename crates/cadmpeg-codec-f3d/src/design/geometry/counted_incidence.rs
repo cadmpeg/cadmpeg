@@ -15,11 +15,11 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
-use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
-use cadmpeg_ir::math::planar::{
+use cadmpeg_ir::numeric::planar::segment::{spans_cover, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{
     circle_touch, line_circle_touch, line_projection_parameter, same_circle,
 };
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 

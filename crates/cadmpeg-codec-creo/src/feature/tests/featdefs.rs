@@ -324,7 +324,7 @@ fn scan_solves_featdefs_trim_vertex_line_intersection() {
     assert_eq!(
         vertex
             .section_coordinates
-            .map(cadmpeg_ir::units::FinitePoint2::get),
+            .map(cadmpeg_ir::scalar::FinitePoint2::get),
         Some(cadmpeg_ir::math::Point2::new(1.0, 1.0))
     );
 }

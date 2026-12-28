@@ -9,9 +9,9 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
 };
+use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::CadIr;
 
 use super::charges::{Charged, Charges};

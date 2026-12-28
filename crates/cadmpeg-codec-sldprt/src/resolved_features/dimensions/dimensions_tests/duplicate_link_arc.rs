@@ -31,7 +31,7 @@ fn duplicate_link_declared_entity_handle_selects_valid_arc_carrier() {
             constructed_marker = constructed_marker.with_test_identity(object_index, local_id);
             constructed_marker.state_value = None;
             constructed_marker.coordinates_m =
-                coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+                coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
             constructed_marker.links = None;
             constructed_marker
         };

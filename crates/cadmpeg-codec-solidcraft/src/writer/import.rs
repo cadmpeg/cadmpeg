@@ -109,7 +109,8 @@ mod tests {
 
     #[test]
     fn construction_carriers_allow_step_import_only_at_info_severity() {
-        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+        use cadmpeg_ir::scalar::ParameterInterval;
+        use cadmpeg_ir::topology::CoedgeUseCurve;
 
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let mut local = ir.geometry.curves[0].clone();

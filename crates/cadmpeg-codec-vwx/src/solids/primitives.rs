@@ -22,13 +22,13 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 /// Maximum vertex count accepted in a single mesh record (`40` or `85`).
 // resource-cap: MAX_MESH_VERTICES = 4
@@ -898,7 +898,7 @@ pub(crate) fn emit_nurbs_wire_111(
 ) -> Result<BodyId, String> {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
-    use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
+    use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 
     let pieces = parse_nurbs_curve_111(raw, ab)?;
     let mut edges = Vec::with_capacity(pieces.len());
@@ -1085,7 +1085,7 @@ pub(crate) fn emit_nurbs_surface_113(
                 loop_ok = false;
                 break;
             };
-            let Some(domain) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
                 nurbs.degree(),
                 nurbs.knots(),
                 nurbs.pole_rows().count(),

@@ -10,10 +10,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
@@ -1842,7 +1842,7 @@ pub(crate) struct B2Class25Descriptor {
 
 fn parameter_in_closed_range(value: f64, range: [f64; 2]) -> bool {
     range[0] < range[1]
-        && cadmpeg_ir::math::parameter_in_domain(value, range, EPS_B2_RECORD_COARSE_GEOMETRY)
+        && cadmpeg_ir::scalar::parameter_in_domain(value, range, EPS_B2_RECORD_COARSE_GEOMETRY)
 }
 
 pub(in crate::families) fn b2_cone_point(cone: &ConeChart, uv: [f64; 2]) -> Option<Point3> {

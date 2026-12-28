@@ -408,7 +408,7 @@ fn the_edge_tables_give_the_handle_width_of_the_frame_vectors() {
     assert_eq!(
         vectors
             .into_iter()
-            .map(|vector| vector.map(cadmpeg_ir::units::FiniteVector::get))
+            .map(|vector| vector.map(cadmpeg_ir::scalar::FiniteVector::get))
             .collect::<Vec<_>>(),
         [Some([0.0, 1.0, 0.0])]
     );
@@ -435,7 +435,7 @@ fn fbb_topology_reads_u8_mesh_and_edge_handles() {
         })
         .expect("compute the standard face frame vectors")
         .into_iter()
-        .map(|vector| vector.map(cadmpeg_ir::units::FiniteVector::get))
+        .map(|vector| vector.map(cadmpeg_ir::scalar::FiniteVector::get))
         .collect::<Vec<_>>(),
         [Some([0.0, 0.0, 1.0])]
     );
@@ -464,7 +464,7 @@ fn fbb_frame_vectors_concatenate_unique_population_chains() {
         })
         .expect("compute the standard face frame vectors")
         .into_iter()
-        .map(|vector| vector.map(cadmpeg_ir::units::FiniteVector::get))
+        .map(|vector| vector.map(cadmpeg_ir::scalar::FiniteVector::get))
         .collect::<Vec<_>>(),
         [Some([0.0, 0.0, 1.0]), Some([0.0, 0.0, 1.0]),]
     );

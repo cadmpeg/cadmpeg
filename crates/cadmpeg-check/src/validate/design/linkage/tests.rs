@@ -15,9 +15,9 @@ use cadmpeg_ir::document::{ArenaName, CadIr, ScopeViolation};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::test_support::design::{configuration, document, feature, id, unresolved};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::NativeRecord;
 
 const SCOPE_RULES: [&str; 3] = [

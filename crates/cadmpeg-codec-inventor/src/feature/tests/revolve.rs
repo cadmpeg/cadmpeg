@@ -12,8 +12,8 @@ fn revolve_signature(
     operation: &Operation,
 ) -> (
     &ProfileRead,
-    cadmpeg_ir::units::FinitePoint3,
-    cadmpeg_ir::units::NonzeroVector3,
+    cadmpeg_ir::scalar::FinitePoint3,
+    cadmpeg_ir::scalar::NonzeroVector3,
     cadmpeg_ir::scalar::PositiveAngle,
     BodyBoolean,
 ) {
@@ -376,7 +376,7 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
         };
         let axis = cadmpeg_ir::design::construction::AxisValue {
             origin,
-            direction: cadmpeg_ir::units::UnitVector3::normalized(direction.get())
+            direction: cadmpeg_ir::scalar::UnitVector3::normalized(direction.get())
                 .expect("a nonzero axis direction"),
         };
         let profile = [Point3::new(15.0, 0.0, 0.0), Point3::new(25.0, 3.0, 0.0)];

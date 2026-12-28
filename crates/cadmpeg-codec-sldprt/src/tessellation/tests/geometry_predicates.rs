@@ -6,8 +6,8 @@ use super::super::{
     EPS_DISPLAY_QUANTIZATION, MAX_PLANAR_TRIM_ARC_SEGMENTS,
 };
 use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_ir::math::planar::segments_intersect;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segments_intersect;
 const EPS_DISTANCE: f64 = 1e-7;
 #[test]
 fn numerical_audit_tessellation_keeps_small_crossings_and_triangles() {
@@ -53,7 +53,7 @@ fn numerical_audit_tessellation_keeps_translated_area() {
         let p = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
             .map(|p| Point2::new(offset + p[0], offset + p[1]));
         assert_eq!(
-            cadmpeg_ir::math::planar::polygon_area_twice(&p)
+            cadmpeg_ir::numeric::planar::polygon_area_twice(&p)
                 .map(cadmpeg_ir::scalar::FiniteReal::get),
             Some(2.)
         );

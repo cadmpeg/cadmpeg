@@ -172,7 +172,7 @@ fn range_stated_by_vertices(
     let SolvedCurveGeometry::Nurbs(nurbs) = geometry else {
         return Ok(true);
     };
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
         return Ok(false);
     };
     let [low, high] = domain.endpoints();

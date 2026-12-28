@@ -10,8 +10,8 @@
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::{Face, Sense};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::names::class;
 use super::Reader;

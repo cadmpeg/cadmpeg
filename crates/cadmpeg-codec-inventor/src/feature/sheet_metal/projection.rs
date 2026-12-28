@@ -546,9 +546,9 @@ fn plate_values(
                 .as_ref()?
                 .unit()
         },
-        cadmpeg_ir::units::UnitVector3::normalized(*axes.normal.as_raw())
+        cadmpeg_ir::scalar::UnitVector3::normalized(*axes.normal.as_raw())
             .refuse(PlateRefusal::Profile)?,
-        cadmpeg_ir::units::UnitVector3::normalized(*axes.u_axis.as_raw())
+        cadmpeg_ir::scalar::UnitVector3::normalized(*axes.u_axis.as_raw())
             .refuse(PlateRefusal::Profile)?,
     )
 }

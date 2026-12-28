@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design::profiles::SketchProfileBoundaryUse;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::f64::consts::{PI, TAU};
 
 fn usage(name: usize, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {

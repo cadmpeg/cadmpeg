@@ -54,7 +54,7 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
     let points: Vec<_> = body
         .vertices()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect();
     assert_eq!(
         points,
@@ -69,8 +69,8 @@ fn cylinder_mesh_options_include_cylinder_radius() {
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
     use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, LoopBoundary, LoopRing};
-    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let cyl = CylinderSurface::new(
@@ -139,8 +139,8 @@ fn uncached_axis_revolution_mesh_options_include_profile_radius() {
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
     use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, LoopBoundary, LoopRing};
-    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let body = ir.geometry.bodies[0].clone();

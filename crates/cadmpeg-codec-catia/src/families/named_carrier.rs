@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::plane_record::plane_record;

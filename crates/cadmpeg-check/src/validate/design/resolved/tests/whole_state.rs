@@ -25,10 +25,10 @@ use cadmpeg_ir::queries::states::state::{RefGraph, State};
 use cadmpeg_ir::queries::states::walk::Bottom;
 use cadmpeg_ir::queries::states::{records, Arena, Located, Resolver};
 use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::test_support::design::{document, id};
 use cadmpeg_ir::test_support::renamed_topology;
-use cadmpeg_ir::units::FinitePoint3;
 
 fn topology(records: &BTreeMap<&str, Located<'_>>) -> Topology {
     let mut topology = Topology::default();

@@ -80,13 +80,13 @@ fn certified_pieces_separated_matches_every_pair_test() {
 fn certified_pieces_separated_rejects_exact_lines_that_share_an_endpoint() {
     let shared = Point2::new(1.0, 1.0);
     let left = [super::super::CertifiedPiece::Exact(
-        cadmpeg_ir::math::planar::segment::PlanarSegment::Line {
+        cadmpeg_ir::numeric::planar::segment::PlanarSegment::Line {
             start: Point2::new(0.0, 0.0),
             end: shared,
         },
     )];
     let right = [super::super::CertifiedPiece::Exact(
-        cadmpeg_ir::math::planar::segment::PlanarSegment::Line {
+        cadmpeg_ir::numeric::planar::segment::PlanarSegment::Line {
             start: shared,
             end: Point2::new(2.0, 0.0),
         },
