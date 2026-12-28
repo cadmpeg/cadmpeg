@@ -570,19 +570,23 @@ pub(super) fn emit_geometry_arenas(
     let mut surface_parameters = surface_parameter_records(
         scan,
         &scan.surfaces.rows,
-        &scan.surfaces.parameters,
+        scan.surfaces.parameters.iter(),
         "visibgeom",
         &mut losses,
     );
+    let mut datum_rows = Vec::new();
+    let mut datum_parameters = Vec::new();
     for plane in &scan.planes.datum_boundary_planes {
-        surface_parameters.extend(surface_parameter_records(
-            scan,
-            std::slice::from_ref(&plane.row),
-            std::slice::from_ref(&plane.parameter),
-            "actdatums",
-            &mut losses,
-        ));
+        datum_rows.push(plane.row.clone());
+        datum_parameters.push(&plane.parameter);
     }
+    surface_parameters.extend(surface_parameter_records(
+        scan,
+        &datum_rows,
+        datum_parameters.iter().copied(),
+        "actdatums",
+        &mut losses,
+    ));
     emit_uniform(
         ctx,
         token,
@@ -601,7 +605,7 @@ pub(super) fn emit_geometry_arenas(
     let nonvisible_surface_parameters = surface_parameter_records(
         scan,
         &scan.surfaces.nonvisible_rows,
-        &scan.surfaces.nonvisible_parameters,
+        scan.surfaces.nonvisible_parameters.iter(),
         "novisgeom",
         &mut losses,
     );
@@ -623,7 +627,7 @@ pub(super) fn emit_geometry_arenas(
     let cross_section_surface_parameters = surface_parameter_records(
         scan,
         &scan.surfaces.cross_section_rows,
-        &scan.surfaces.cross_section_parameters,
+        scan.surfaces.cross_section_parameters.iter(),
         "cross_section_geometry",
         &mut losses,
     );

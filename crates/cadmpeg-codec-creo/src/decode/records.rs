@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
 
 use cadmpeg_core::CodecError;
@@ -833,12 +833,28 @@ pub(super) struct CreoFeaturePlacementInstructionRecord<'a> {
     source_section: &'a str,
 }
 
+fn repeated_number_id(prefix: &str, number: u32, offset: usize, unique: &HashSet<u32>) -> String {
+    if unique.contains(&number) {
+        format!("{prefix}{number}")
+    } else {
+        format!("{prefix}{number}-{offset:020}")
+    }
+}
+
 pub(super) fn feature_entity_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureEntityRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(
+        scan.features.entities.iter().map(|entity| entity.entity_id),
+    );
     let mut records = Vec::new();
     for entity in &scan.features.entities {
-        let id = format!("creo:allfeatur:entity#{}", entity.entity_id);
+        let id = repeated_number_id(
+            "creo:allfeatur:entity#",
+            entity.entity_id,
+            entity.offset,
+            &unique,
+        );
         records.push(CreoFeatureEntityRecord {
             id,
             entity_id: entity.entity_id,
@@ -1320,9 +1336,20 @@ pub(super) fn face_component_records<'a>(
 pub(super) fn fc_curve_coordinate_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFcCurveCoordinateRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(
+        scan.curves
+            .fc_coordinates
+            .iter()
+            .map(|record| record.curve_id),
+    );
     let mut records = Vec::new();
     for record in &scan.curves.fc_coordinates {
-        let id = format!("creo:curve:fc_coordinates#{}", record.curve_id);
+        let id = repeated_number_id(
+            "creo:curve:fc_coordinates#",
+            record.curve_id,
+            record.offset,
+            &unique,
+        );
         records.push(CreoFcCurveCoordinateRecord {
             id,
             curve_id: record.curve_id,
@@ -1341,9 +1368,20 @@ pub(super) fn fc_curve_coordinate_records<'a>(
 pub(super) fn prototype_pcurve_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoPrototypePcurveRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(
+        scan.curves
+            .prototype_pcurves
+            .iter()
+            .map(|record| record.curve_id),
+    );
     let mut records = Vec::new();
     for record in &scan.curves.prototype_pcurves {
-        let id = format!("creo:curve:prototype_pcurve#{}", record.curve_id);
+        let id = repeated_number_id(
+            "creo:curve:prototype_pcurve#",
+            record.curve_id,
+            record.offset,
+            &unique,
+        );
         records.push(CreoPrototypePcurveRecord {
             id,
             curve_id: record.curve_id,
@@ -1359,9 +1397,20 @@ pub(super) fn prototype_pcurve_records<'a>(
 pub(super) fn curve_prototype_topology_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoCurvePrototypeTopologyRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(
+        scan.curves
+            .prototype_topology
+            .iter()
+            .map(|record| record.curve_id),
+    );
     let mut records = Vec::new();
     for record in &scan.curves.prototype_topology {
-        let id = format!("creo:curve:prototype_topology#{}", record.curve_id);
+        let id = repeated_number_id(
+            "creo:curve:prototype_topology#",
+            record.curve_id,
+            record.offset,
+            &unique,
+        );
         records.push(CreoCurvePrototypeTopologyRecord {
             id,
             curve_id: record.curve_id,
@@ -1966,9 +2015,11 @@ pub(super) fn surface_row_records<'a>(
     rows: &'a [crate::surface::SurfaceRow],
     namespace: &str,
 ) -> Vec<CreoSurfaceRowRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(rows.iter().map(|row| row.id));
+    let prefix = format!("creo:{namespace}:surface_row#");
     let mut records = Vec::new();
     for row in rows {
-        let id = format!("creo:{namespace}:surface_row#{}", row.id);
+        let id = repeated_number_id(&prefix, row.id, row.offset, &unique);
         records.push(CreoSurfaceRowRecord {
             id,
             surface_id: row.id,
@@ -2204,38 +2255,16 @@ mod surface_projection_tests {
     }
 }
 
-struct CurveOccurrenceIdentity {
-    curve_id: u32,
-    offset: usize,
-    unique: bool,
-}
-
-impl std::fmt::Display for CurveOccurrenceIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.unique {
-            write!(formatter, "{}", self.curve_id)
-        } else {
-            write!(formatter, "{}-{:020}", self.curve_id, self.offset)
-        }
-    }
-}
-
 pub(super) fn curve_parameter_records<'a>(
     scan: &'a ContainerScan,
     parameters: &'a [crate::curve::CurveParameterRecord],
     id_namespace: &str,
 ) -> Vec<CreoCurveParameterRecord<'a>> {
     let unique = cadmpeg_core::decode::unique_keys(parameters.iter().map(|record| record.curve_id));
+    let prefix = format!("creo:{id_namespace}:curve_parameter#");
     let mut records = Vec::new();
     for record in parameters {
-        let id = format!(
-            "creo:{id_namespace}:curve_parameter#{}",
-            CurveOccurrenceIdentity {
-                curve_id: record.curve_id,
-                offset: record.offset,
-                unique: unique.contains(&record.curve_id),
-            }
-        );
+        let id = repeated_number_id(&prefix, record.curve_id, record.offset, &unique);
         records.push(CreoCurveParameterRecord {
             id,
             curve_id: record.curve_id,
@@ -2265,13 +2294,11 @@ pub(super) fn cross_section_curve_row_records<'a>(
         cadmpeg_core::decode::unique_keys(scan.curves.cross_section_rows.iter().map(|row| row.id));
     let mut records = Vec::new();
     for row in &scan.curves.cross_section_rows {
-        let id = format!(
-            "creo:cross_section_geometry:curve_row#{}",
-            CurveOccurrenceIdentity {
-                curve_id: row.id,
-                offset: row.offset,
-                unique: unique.contains(&row.id),
-            }
+        let id = repeated_number_id(
+            "creo:cross_section_geometry:curve_row#",
+            row.id,
+            row.offset,
+            &unique,
         );
         records.push(CreoCrossSectionCurveRowRecord {
             id,
@@ -2298,16 +2325,10 @@ pub(super) fn curve_topology_row_records<'a>(
     id_namespace: &str,
 ) -> Vec<CreoCurveTopologyRowRecord<'a>> {
     let unique = cadmpeg_core::decode::unique_keys(rows.iter().map(|row| row.id));
+    let prefix = format!("creo:{id_namespace}:curve_topology#");
     let mut records = Vec::new();
     for row in rows {
-        let id = format!(
-            "creo:{id_namespace}:curve_topology#{}",
-            CurveOccurrenceIdentity {
-                curve_id: row.id,
-                offset: row.offset,
-                unique: unique.contains(&row.id),
-            }
-        );
+        let id = repeated_number_id(&prefix, row.id, row.offset, &unique);
         records.push(CreoCurveTopologyRowRecord {
             id,
             curve_id: row.id,
@@ -2358,10 +2379,13 @@ pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
 pub(super) fn surface_parameter_records<'a>(
     scan: &'a ContainerScan,
     rows: &'a [crate::surface::SurfaceRow],
-    parameters: &'a [crate::surface::SurfaceParameterRecord],
+    parameters: impl IntoIterator<Item = &'a crate::surface::SurfaceParameterRecord> + Copy,
     namespace: &str,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<CreoSurfaceParameterRecord<'a>> {
+    let unique =
+        cadmpeg_core::decode::unique_keys(parameters.into_iter().map(|record| record.surface_id));
+    let prefix = format!("creo:{namespace}:surface_parameter#");
     let mut records = Vec::new();
     for record in parameters {
         let Some(row) = crate::surface::unique_surface_row(rows, record.surface_id) else {
@@ -2389,7 +2413,7 @@ pub(super) fn surface_parameter_records<'a>(
             crate::surface::SurfaceBodyBoundary::NamedRecord => "named_record",
             crate::surface::SurfaceBodyBoundary::SectionEnd => "section_end",
         };
-        let id = format!("creo:{namespace}:surface_parameter#{}", record.surface_id);
+        let id = repeated_number_id(&prefix, record.surface_id, record.offset, &unique);
         records.push(CreoSurfaceParameterRecord {
             id,
             surface_id: record.surface_id,
@@ -2569,8 +2593,15 @@ pub(super) fn pcurve_endpoint_records(
     scan: &ContainerScan,
 ) -> Vec<(CreoPcurveEndpointRecord, usize)> {
     let mut records = Vec::new();
+    let positional =
+        cadmpeg_core::decode::unique_keys(scan.curves.pcurves.iter().map(|pcurve| pcurve.curve_id));
     for pcurve in &scan.curves.pcurves {
-        let id = format!("creo:visibgeom:pcurve_endpoints#{}", pcurve.curve_id);
+        let id = repeated_number_id(
+            "creo:visibgeom:pcurve_endpoints#",
+            pcurve.curve_id,
+            pcurve.offset,
+            &positional,
+        );
         records.push((
             CreoPcurveEndpointRecord {
                 id,
@@ -2583,10 +2614,18 @@ pub(super) fn pcurve_endpoint_records(
             pcurve.offset,
         ));
     }
+    let prototypes = cadmpeg_core::decode::unique_keys(
+        scan.curves
+            .bound_prototype_pcurves
+            .iter()
+            .map(|pcurve| pcurve.curve_id),
+    );
     for pcurve in &scan.curves.bound_prototype_pcurves {
-        let id = format!(
-            "creo:visibgeom:prototype_pcurve_endpoints#{}",
-            pcurve.curve_id
+        let id = repeated_number_id(
+            "creo:visibgeom:prototype_pcurve_endpoints#",
+            pcurve.curve_id,
+            pcurve.offset,
+            &prototypes,
         );
         records.push((
             CreoPcurveEndpointRecord {
@@ -3360,8 +3399,13 @@ mod tests {
             body_offset: 20,
         }];
         let mut losses = Vec::new();
-        let records =
-            super::surface_parameter_records(&scan, &rows, &parameters, "visibgeom", &mut losses);
+        let records = super::surface_parameter_records(
+            &scan,
+            &rows,
+            parameters.iter(),
+            "visibgeom",
+            &mut losses,
+        );
         assert_eq!(records.len(), 0);
         assert_eq!(losses.len(), 1);
         assert_eq!(
@@ -3410,8 +3454,13 @@ mod tests {
         )];
         let parameters = [surface_parameter(7, 20), surface_parameter(7, 48)];
         let mut losses = Vec::new();
-        let records =
-            super::surface_parameter_records(&scan, &rows, &parameters, "visibgeom", &mut losses);
+        let records = super::surface_parameter_records(
+            &scan,
+            &rows,
+            parameters.iter(),
+            "visibgeom",
+            &mut losses,
+        );
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(records.len(), 2);
         assert_ne!(records[0].id, records[1].id);
