@@ -12,65 +12,54 @@ use cadmpeg_ir::appearance::Appearance;
 use crate::framing::RecordFrame;
 use crate::{take_lp_utf8, RECORD_MARKER};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StatedText(Option<String>);
+
+type CatalogMap = HashMap<(String, String), Option<StatedText>>;
+
+fn merge_map(target: &mut CatalogMap, source: CatalogMap) {
+    for (key, value) in source {
+        match value {
+            Some(text) => insert_consistent(target, key, text),
+            None => {
+                target.insert(key, None);
+            }
+        }
+    }
+}
+
+fn lookup<'a>(map: &'a CatalogMap, asset_id: &str, schema: &str) -> Option<&'a str> {
+    map.get(&(asset_id.to_owned(), schema.to_owned()))
+        .and_then(Option::as_ref)
+        .and_then(|text| text.0.as_deref())
+}
+
 /// Aggregated unambiguous categories and descriptions from one or more
 /// `DefinitionIteratorProperties.bin` streams.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefinitionCatalog {
-    categories: HashMap<(String, String), Option<Option<String>>>,
-    descriptions: HashMap<(String, String), Option<Option<String>>>,
+    categories: CatalogMap,
+    descriptions: CatalogMap,
 }
 
 impl DefinitionCatalog {
-    /// Decodes and merges every record frame into this catalog.
-    pub fn extend_frames(&mut self, frames: &[RecordFrame]) -> Result<(), CodecError> {
-        for frame in frames {
-            let (entry, description) = decode_definition_entry(frame.bytes())?;
-            let key = (entry.asset_id, entry.schema);
-            let description =
-                (!description.trim().is_empty()).then(|| description.trim().to_owned());
-            insert_consistent(&mut self.categories, key.clone(), entry.category);
-            insert_consistent(&mut self.descriptions, key, description);
-        }
-        Ok(())
-    }
-
     /// Merges entries from `other`, collapsing any conflicting values to `None`.
     pub fn merge(&mut self, other: Self) {
-        for (key, value) in other.categories {
-            match value {
-                Some(category) => insert_consistent(&mut self.categories, key, category),
-                None => {
-                    self.categories.insert(key, None);
-                }
-            }
-        }
-        for (key, value) in other.descriptions {
-            match value {
-                Some(description) => insert_consistent(&mut self.descriptions, key, description),
-                None => {
-                    self.descriptions.insert(key, None);
-                }
-            }
-        }
+        merge_map(&mut self.categories, other.categories);
+        merge_map(&mut self.descriptions, other.descriptions);
     }
 
     /// Returns the unambiguous category stated for `(asset_id, schema)`.
     #[must_use]
     pub fn category(&self, asset_id: &str, schema: &str) -> Option<&str> {
-        self.categories
-            .get(&(asset_id.to_owned(), schema.to_owned()))
-            .and_then(Option::as_ref)
-            .and_then(Option::as_deref)
+        lookup(&self.categories, asset_id, schema)
     }
 
     /// Returns the unambiguous trimmed non-empty description stated for
     /// `(asset_id, schema)`.
     #[must_use]
     pub fn description(&self, asset_id: &str, schema: &str) -> Option<&str> {
-        self.descriptions
-            .get(&(asset_id.to_owned(), schema.to_owned()))
-            .and_then(Option::as_ref)
-            .and_then(Option::as_deref)
+        lookup(&self.descriptions, asset_id, schema)
     }
 
     /// Assigns unambiguous schema and category metadata to appearances whose
@@ -81,7 +70,7 @@ impl DefinitionCatalog {
         }
         let mut by_asset = HashMap::<&str, Vec<(&str, Option<&str>)>>::new();
         for ((asset_id, schema), category) in &self.categories {
-            let category = category.as_ref().and_then(Option::as_deref);
+            let category = category.as_ref().and_then(|text| text.0.as_deref());
             by_asset
                 .entry(asset_id.as_str())
                 .or_default()
@@ -115,7 +104,17 @@ impl DefinitionCatalog {
 /// [`DefinitionCatalog`].
 pub fn decode_definition_catalog(frames: &[RecordFrame]) -> Result<DefinitionCatalog, CodecError> {
     let mut catalog = DefinitionCatalog::default();
-    catalog.extend_frames(frames)?;
+    for frame in frames {
+        let (entry, description) = decode_definition_entry(frame.bytes())?;
+        let key = (entry.asset_id, entry.schema);
+        let description = (!description.trim().is_empty()).then(|| description.trim().to_owned());
+        insert_consistent(
+            &mut catalog.categories,
+            key.clone(),
+            StatedText(entry.category),
+        );
+        insert_consistent(&mut catalog.descriptions, key, StatedText(description));
+    }
     Ok(catalog)
 }
 
@@ -298,7 +297,7 @@ mod tests {
             cadmpeg_core::collections::insert_consistent(
                 &mut catalog.categories,
                 (entry.asset_id, entry.schema),
-                entry.category,
+                super::StatedText(entry.category),
             );
         }
         assert_eq!(catalog.categories.len(), 1);
@@ -308,7 +307,7 @@ mod tests {
         cadmpeg_core::collections::insert_consistent(
             &mut catalog.categories,
             (entry.asset_id, entry.schema),
-            entry.category,
+            super::StatedText(entry.category),
         );
         assert_eq!(catalog.category("Prism-256", "PrismMetalSchema"), None);
 
@@ -317,7 +316,7 @@ mod tests {
         cadmpeg_core::collections::insert_consistent(
             &mut catalog.categories,
             (entry.asset_id, entry.schema),
-            entry.category,
+            super::StatedText(entry.category),
         );
         assert_eq!(catalog.categories.len(), 2);
         assert_eq!(
