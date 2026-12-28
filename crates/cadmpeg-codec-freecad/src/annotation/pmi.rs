@@ -15,7 +15,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{DeviationPair, Tolerance};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId};
@@ -838,10 +838,9 @@ impl Reader<'_, '_> {
             DimensionType::Area => PmiDimensionKind::Area {
                 holes_excluded: self.facts.flag("UseActualArea"),
             },
-            DimensionType::Other(value) => PmiDimensionKind::Native(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: value.clone(),
-            }),
+            DimensionType::Other(value) => {
+                PmiDimensionKind::Native(crate::facts::native_name_from(value.clone()))
+            }
         }
     }
 
@@ -1017,12 +1016,13 @@ impl Reader<'_, '_> {
                         left_out.push(format!("References2D {}", link_text(link)));
                     }
                 }
-                targets.extend(elements.into_iter().map(|name| PmiTarget::ViewElement {
-                    view: view.clone(),
-                    element: Some(ViewElementRef::Native(NativeName {
-                        codec: cadmpeg_ir::codec_id!("fcstd"),
-                        value: NativeNameValue::Text(name),
-                    })),
+                targets.extend(elements.into_iter().filter_map(|name| {
+                    Some(PmiTarget::ViewElement {
+                        view: view.clone(),
+                        element: Some(ViewElementRef::Native(crate::facts::native_name(
+                            name.as_str(),
+                        )?)),
+                    })
                 }));
             }
         }

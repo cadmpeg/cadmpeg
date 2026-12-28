@@ -238,14 +238,12 @@ impl Layout<'_, '_> {
     }
 
     fn linear(&mut self, first: &ReadLinear, second: Option<&ReadLinear>) -> Option<LinearLayout> {
-        Some(LinearLayout {
-            second: match second {
-                Some(second) => Some(self.linear_run(second, "2")?),
-                None => None,
-            },
-            seed_only: second.map(|_| Dimension::Literal(false)),
-            ..LinearLayout::new(self.linear_run(first, "")?)
-        })
+        let first = self.linear_run(first, "")?;
+        let second = match second {
+            Some(second) => Some(self.linear_run(second, "2")?),
+            None => None,
+        };
+        Some(super::linear_layout(first, second))
     }
 
     fn linear_run(&mut self, read: &ReadLinear, suffix: &str) -> Option<LinearRun> {

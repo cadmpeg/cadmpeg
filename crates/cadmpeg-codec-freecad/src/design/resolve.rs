@@ -777,11 +777,9 @@ mod tests {
     use std::collections::{BTreeMap, HashMap};
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
-    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::selection::{
@@ -805,10 +803,7 @@ mod tests {
         let sk_id = SketchId::mint("fcstd:design:sketch#Sketch2").unwrap();
 
         let pick = Picked {
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: NativeNameValue::Text(NonBlankString::new("Face1".to_owned()).unwrap()),
-            }),
+            native: crate::facts::native_name("Face1"),
             ..Picked::new(PickTarget::Native {
                 within: Some(NativeOwner::Feature(pad_id.clone())),
             })

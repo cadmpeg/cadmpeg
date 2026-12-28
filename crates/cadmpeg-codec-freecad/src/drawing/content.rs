@@ -343,6 +343,8 @@ fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<Draw
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_ir::drawings::CurveSource;
+
     use super::boolean;
 
     #[test]
@@ -352,5 +354,27 @@ mod tests {
         let root = doc.root_element();
         assert_eq!(boolean(root, "Visible"), Some(true));
         assert_eq!(boolean(root, "Hidden"), Some(false));
+    }
+
+    #[test]
+    fn cosmetic_edge_refuses_a_decimal_source() {
+        let xml = r#"<CosmeticEdge>
+            <Visible value="True"/>
+            <GeometryType value="7"/>
+            <Source value="1.0"/>
+            <ExtractType value="0"/>
+            <GeomType value="7"/>
+            <Reversed value="False"/>
+            <HLRVisible value="True"/>
+            <Points>
+                <Point X="0" Y="0" Z="0"/>
+                <Point X="10" Y="0" Z="0"/>
+            </Points>
+        </CosmeticEdge>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        assert!(
+            super::cosmetic(doc.root_element(), CurveSource::Cosmetic).is_none(),
+            "Source 1.0 is not an integer code"
+        );
     }
 }
