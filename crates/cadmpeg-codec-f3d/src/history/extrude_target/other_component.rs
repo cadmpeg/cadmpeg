@@ -32,7 +32,7 @@ use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
@@ -187,14 +187,9 @@ pub(crate) fn bind(
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
-    for (id, face) in faces {
-        let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
-            continue;
-        };
-        if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
-            extrude.extrude_limit_faces.push(face);
-        }
-    }
+    super::apply_extrude_state(scopes, faces, |extrude, face| {
+        extrude.extrude_limit_faces.push(face);
+    });
 }
 
 impl Inputs<'_> {

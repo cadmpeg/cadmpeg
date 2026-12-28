@@ -3226,6 +3226,7 @@ fn extend_related_design_records(
             operands: &design.design_edge_operands,
             recipes: &prereqs.construction_recipes,
             tags: geometry.persistent_subentity_tags,
+            primary_brep: geometry.primary_brep,
         },
         &design.asm_histories,
         timelines,
@@ -3241,6 +3242,7 @@ fn extend_related_design_records(
             recipes: &design.design_body_recipe_operands,
             owners: &owner_sources,
             histories: &design.asm_histories,
+            primary_brep: geometry.primary_brep,
         },
         &mut scope_histories,
     );

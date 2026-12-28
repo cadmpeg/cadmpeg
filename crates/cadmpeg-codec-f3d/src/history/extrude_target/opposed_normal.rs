@@ -26,7 +26,7 @@ use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::{
     DesignExtrudeCapSide, DesignExtrudeOpposedNormal,
 };
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeOperation};
-use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -96,14 +96,9 @@ fn opposite(left: Vector3, right: Vector3) -> bool {
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], normals: OpposedNormals) {
-    for (id, opposed) in normals {
-        let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
-            continue;
-        };
-        if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
-            extrude.extrude_opposed_normal = Some(opposed);
-        }
-    }
+    super::apply_extrude_state(scopes, normals, |extrude, opposed| {
+        extrude.extrude_opposed_normal = Some(opposed);
+    });
 }
 
 fn turned(placement: SketchPlacementMatrix, axis: Vector3) -> Vector3 {

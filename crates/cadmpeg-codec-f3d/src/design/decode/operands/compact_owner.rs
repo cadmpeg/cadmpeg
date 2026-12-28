@@ -308,6 +308,7 @@ mod tests {
                     recipes: &[],
                     owners: &selected,
                     histories: &histories,
+                    primary_brep: None,
                 },
                 &mut bindings,
             );
