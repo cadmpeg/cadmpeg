@@ -791,11 +791,13 @@ impl DesignFaceRecipeStructure {
     }
 }
 
-fn serialize_face_recipe_postlude<S: serde::Serializer>(
-    value: &Option<i32>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    value
+fn serialize_face_recipe_postlude<V, S>(value: &V, serializer: S) -> Result<S::Ok, S::Error>
+where
+    V: Copy + Into<Option<i32>>,
+    S: serde::Serializer,
+{
+    (*value)
+        .into()
         .map(|value| [-1, value, -1, 0, 0, -1])
         .serialize(serializer)
 }

@@ -528,7 +528,7 @@ impl Serialize for DesignEdgeOperand {
             recipe_structure: self.recipe_structure.as_ref(),
             two_clause_edge_slot: self.two_clause_edge_slot.0,
             resolution: &self.resolution,
-            resolved_axis: self.resolved_axis,
+            resolved_axis: EdgeResolvedAxisWire::from_axis(self.resolved_axis.as_ref()),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset(),
         }
@@ -690,8 +690,8 @@ crate::wire_forms::wire_forms! {
         #[serde(flatten)]
         pub resolution: DesignEdgeOperandResolution => &'a DesignEdgeOperandResolution,
         /// Selected historical carrier axis, when exact.
-        #[serde(flatten, serialize_with = "serialize_edge_resolved_axis", deserialize_with = "deserialize_edge_resolved_axis")]
-        pub resolved_axis: Option<DesignAxis>,
+        #[serde(flatten, deserialize_with = "deserialize_edge_resolved_axis")]
+        pub resolved_axis: Option<DesignAxis> => EdgeResolvedAxisWire,
         /// Identity of the indexed record following the operand frame.
         pub next_record_index: u32,
         /// Byte offset of the indexed record following the operand frame.
@@ -722,16 +722,13 @@ struct EdgeResolvedAxisWire {
     resolved_axis_direction: Option<FiniteVector3>,
 }
 
-#[allow(clippy::ref_option)]
-fn serialize_edge_resolved_axis<S: serde::Serializer>(
-    axis: &Option<DesignAxis>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    EdgeResolvedAxisWire {
-        resolved_axis_origin: axis.map(|axis| axis.origin),
-        resolved_axis_direction: axis.map(|axis| FiniteVector3::from(axis.direction)),
+impl EdgeResolvedAxisWire {
+    fn from_axis(axis: Option<&DesignAxis>) -> Self {
+        Self {
+            resolved_axis_origin: axis.map(|axis| axis.origin),
+            resolved_axis_direction: axis.map(|axis| FiniteVector3::from(axis.direction)),
+        }
     }
-    .serialize(serializer)
 }
 
 fn deserialize_edge_resolved_axis<'de, D: serde::Deserializer<'de>>(

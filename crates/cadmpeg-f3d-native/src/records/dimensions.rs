@@ -491,11 +491,15 @@ mod annotation_geometry_index {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::num::NonZeroU32;
 
-    pub(super) fn serialize<S: Serializer>(
-        index: &Option<NonZeroU32>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        index.map_or(0, NonZeroU32::get).serialize(serializer)
+    pub(super) fn serialize<V, S>(index: &V, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        V: Copy + Into<Option<NonZeroU32>>,
+        S: Serializer,
+    {
+        (*index)
+            .into()
+            .map_or(0, NonZeroU32::get)
+            .serialize(serializer)
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
