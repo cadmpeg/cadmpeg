@@ -988,10 +988,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    pub(super) fn scope_at(&self, stream: &str, record: u32) -> Option<&'a DesignParameterScope> {
-        *self.index.scopes.get(&(stream, record))?
-    }
-
     pub(super) fn scope(
         &self,
         scope: &'a DesignParameterScope,

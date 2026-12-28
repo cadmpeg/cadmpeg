@@ -6,7 +6,7 @@ use super::*;
 use crate::design_v11::body::tests::mirror_plane_placement::{
     owner, placed_at, whole, with_part, PART_UUID, ROOT_UUID, ROOT_XZ,
 };
-use crate::design_v11::body::tests::{scope_at, work_plane, SCOPE, STREAM};
+use crate::design_v11::body::tests::{scope_at, work_plane, SCOPE};
 use crate::test_support::origin_types::origin_point_row;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::ids::ContainerId;
@@ -37,8 +37,13 @@ fn document(in_part: bool, plane_owner: &str) -> Document {
 
 fn entity(document: &Document, record: u32) -> Entity {
     let holder = document.id();
+    let sketch = document
+        .records
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.record_index == SCOPE)
+        .expect("the sketch");
     document.with_read(|read, _, _| {
-        let sketch = read.scope_at(STREAM, SCOPE).expect("the sketch");
         read.datum_entity((&holder, sketch), record, document.component.as_ref())
     })
 }
