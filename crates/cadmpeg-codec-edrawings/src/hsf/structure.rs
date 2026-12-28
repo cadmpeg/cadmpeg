@@ -181,6 +181,14 @@ pub(super) struct LibraryBody {
     pub(super) slots: Vec<u32>,
 }
 
+/// The matrix that a node states.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum NodeMatrix {
+    Finite(Transform),
+    /// A value of the matrix is not finite.
+    NotFinite,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Node {
     pub(super) seg_id: SegmentId,
@@ -188,7 +196,7 @@ pub(super) struct Node {
     pub(super) includes_parent: Option<usize>,
     pub(super) parent: Option<usize>,
     pub(super) is_instance: bool,
-    pub(super) matrix: Option<Transform>,
+    pub(super) matrix: Option<NodeMatrix>,
     pub(super) body_path_ids: Vec<u32>,
     pub(super) refname_slot: Option<u32>,
     pub(super) name_slot: Option<u32>,
@@ -1113,15 +1121,18 @@ impl Extractor<'_, '_, '_> {
                                 if std::mem::replace(&mut seen_matrix, true) {
                                     return true;
                                 }
-                                let placed = column_transform(&matrix, 1.0).and_then(|inner| {
-                                    match target.matrix {
-                                        Some(outer) => outer.compose(inner).ok(),
-                                        None => Some(inner),
+                                let stated = column_transform(&matrix, 1.0);
+                                let placed = match (target.matrix, stated) {
+                                    (None, Some(inner)) => Some(NodeMatrix::Finite(inner)),
+                                    (None, None) => Some(NodeMatrix::NotFinite),
+                                    (Some(NodeMatrix::Finite(outer)), Some(inner)) => {
+                                        outer.compose(inner).ok().map(NodeMatrix::Finite)
                                     }
-                                });
-                                let overflows = placed.is_none();
+                                    (Some(_), _) => None,
+                                };
+                                let unusable = placed.is_none();
                                 target.matrix = placed.or(target.matrix);
-                                overflows
+                                unusable
                             })
                     } else {
                         !is_drawing_2d && !is_drawing_3d && (body.is_some() || node.is_some())

@@ -141,7 +141,16 @@ fn cell_grid_indexes_cells_and_neighbors_respect_i64_bounds() {
     assert_eq!(members, [0, 1]);
     assert_eq!(grid.in_cell([1, 0]).collect::<Vec<_>>(), [2]);
     assert_eq!(neighbor_cells([0, 0]).count(), 9);
-    assert_eq!(neighbor_cells([i64::MIN, i64::MAX]).count(), 4);
-    assert!(neighbor_cells([i64::MIN, i64::MAX]).all(|[x, y]| x >= i64::MIN && y <= i64::MAX));
+    let mut at_corner: Vec<_> = neighbor_cells([i64::MIN, i64::MAX]).collect();
+    at_corner.sort_unstable();
+    assert_eq!(
+        at_corner,
+        [
+            [i64::MIN, i64::MAX - 1],
+            [i64::MIN, i64::MAX],
+            [i64::MIN + 1, i64::MAX - 1],
+            [i64::MIN + 1, i64::MAX],
+        ]
+    );
     assert_eq!(range_cells([2, 0], [1, 3]).count(), 0);
 }

@@ -819,7 +819,9 @@ fn a_nested_matrix_keeps_f64_precision_and_canceling_terms_stay_exact() {
     let expected = super::column_transform(&translation([3.0e38_f32, 0.0, 0.0]), 1.0).unwrap();
     assert_eq!(
         structure.nodes[0].matrix,
-        Some(expected.compose(expected).unwrap())
+        Some(super::NodeMatrix::Finite(
+            expected.compose(expected).unwrap()
+        ))
     );
     assert_eq!(structure.ignored_matrices, 0);
 
@@ -839,7 +841,9 @@ fn a_nested_matrix_keeps_f64_precision_and_canceling_terms_stay_exact() {
         .close()
         .raw(b"z");
     let (_, structure) = collect(cancel.bytes(), Grammar::new(19, 10));
-    let composed = structure.nodes[0].matrix.expect("finite composed matrix");
+    let Some(super::NodeMatrix::Finite(composed)) = structure.nodes[0].matrix else {
+        panic!("finite composed matrix");
+    };
     assert_eq!(composed.translation().get().x, 1.0_f64);
 }
 
@@ -861,7 +865,10 @@ fn nested_segment_matrices_compose_in_f64_without_intermediate_f32_rounding() {
         .raw(b"z");
     let (_, structure) = collect(stream.bytes(), Grammar::new(19, 10));
     let want_t = step_t.compose(step_t).unwrap();
-    let got = structure.nodes[0].matrix.unwrap().translation().get();
+    let Some(super::NodeMatrix::Finite(got)) = structure.nodes[0].matrix else {
+        panic!("finite composed matrix");
+    };
+    let got = got.translation().get();
     let want = want_t.translation().get();
     let drift = (got - want).norm();
     assert!(

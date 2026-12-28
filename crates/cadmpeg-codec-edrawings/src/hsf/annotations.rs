@@ -1129,8 +1129,8 @@ impl Projector<'_, '_> {
             let placement = matrix.and_then(|matrix| {
                 let [.., x, y, z] = matrix.map(|value| f64::from(value) * self.unit_scale);
                 let origin = FinitePoint3::new(Point3::new(x, y, z))?;
-                let t = column_transform(&matrix, 1.0)?;
-                Some(build_placement(origin, None, None, Some(t)))
+                let matrix = column_transform(&matrix, 1.0);
+                Some(build_placement(origin, None, None, matrix))
             });
             if matrix.is_some() && !matches!(placement, Some(Placement::Plane { .. })) {
                 self.counters.non_rigid_picture_matrices += 1;
