@@ -4979,6 +4979,8 @@ mod tests {
                 "writer.appearance-guid-allocated",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
+                "source.kernel-records-unread",
+                "geometry.shared-pcurve-unit-conflict",
                 "source.dialect-layer-collision",
                 "brep.text-header-noncanonical",
                 "brep.header-tolerance-unresolved",
