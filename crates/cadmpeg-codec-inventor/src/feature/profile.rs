@@ -42,7 +42,7 @@ const CUSTOM_NAMING_FAMILY: &str = "INV_NMX_GEN_TAG";
 const CURVE_LINK_ENTITY_TYPE: u32 = 2;
 const BLOCK_INSTANCE_LINK_ENTITY_TYPE: u32 = 0x0800_0000;
 const BLOCK_CURVE_FIRST_ID_OFFSET: i64 = 1;
-pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = 1.0e-5;
+pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = crate::units::EPS_POINT_MM;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::feature) struct EdgeName {

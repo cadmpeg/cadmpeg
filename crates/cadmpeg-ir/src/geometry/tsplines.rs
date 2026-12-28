@@ -278,7 +278,7 @@ impl TSplineSurfaceConstruction {
                 .map_err(ProceduralGeometryError::Payload)
         });
         let parameter_ranges = [u?, v?];
-        let discontinuities = FiniteReal::lanes(discontinuities).ok_or(
+        let discontinuities = FiniteReal::admit(discontinuities).ok_or(
             ProceduralGeometryError::Payload("T-spline discontinuities must be finite"),
         )?;
         let cache = cache
