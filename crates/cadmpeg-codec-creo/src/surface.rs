@@ -2384,13 +2384,9 @@ impl PlaneEnvelopeRecord {
         }
     }
 
-    /// The plane at the one coordinate on which the corners are equal, when
-    /// they are proven to differ on the other two.
+    /// The plane at the one coordinate that [`sole_held_axis`] proves.
     pub(crate) fn held_plane(&self) -> Option<OutlinePlane> {
         let axis = sole_held_axis(self.corner_coordinate_equal)?;
-        (0..3)
-            .all(|other| other == axis || self.corner_coordinate_equal[other] == Some(false))
-            .then_some(())?;
         let coordinate = self.corners_3d()[0][axis]?;
         Some(OutlinePlane::held(
             self.surface_id,
@@ -2445,8 +2441,10 @@ pub(crate) fn unique_outline_plane(
     exactly_one(planes.iter().filter(|plane| plane.surface_id == surface_id))
 }
 
-/// The one axis on which the two corners of a flat box are equal.
+/// The one axis on which the two corners of a flat box are equal, when they are
+/// proven to differ on the other two.
 pub(crate) fn sole_held_axis(equal: [Option<bool>; 3]) -> Option<usize> {
+    (!equal.contains(&None)).then_some(())?;
     exactly_one((0..3).filter(|axis| equal[*axis] == Some(true)))
 }
 
