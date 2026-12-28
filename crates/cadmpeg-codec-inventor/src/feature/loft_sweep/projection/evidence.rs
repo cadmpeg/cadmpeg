@@ -261,7 +261,7 @@ pub(in crate::feature::loft_sweep) fn sweep(
                     return None;
                 }
             }
-            _ => return None,
+            Swept::Side { .. } => return None,
         }
     }
     if caps.len() != 2

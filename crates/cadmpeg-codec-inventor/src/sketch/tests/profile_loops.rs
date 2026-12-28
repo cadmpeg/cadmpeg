@@ -111,12 +111,13 @@ fn a_curve_with_a_free_end_leaves_the_loop_that_it_hangs_on() {
 #[test]
 fn coincident_curves_with_distinct_point_records_close_into_a_profile() {
     let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0)];
-    let entities = (0..4_u32)
-        .map(|i| {
-            let a = corners[i as usize];
-            let b = corners[((i + 1) % 4) as usize];
+    let entities = corners
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| {
+            let b = corners[(i + 1) % 4];
             let mut line = test_entity(
-                i,
+                u32::try_from(i).expect("corner index"),
                 PlanarCurve::Line {
                     start: finite_point(a.0, a.1),
                     end: finite_point(b.0, b.1),

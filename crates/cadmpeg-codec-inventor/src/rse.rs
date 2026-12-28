@@ -930,7 +930,7 @@ fn frame_segment_records<'a>(
                                 }
                             }
                         }
-                        _ => RecordFrameState::Unavailable(
+                        SegmentMetaState::Malformed { .. } => RecordFrameState::Unavailable(
                             "malformed container: RSe record framing requires parsed segment metadata".into()
                         ),
                     };
