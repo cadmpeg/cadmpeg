@@ -19,7 +19,8 @@ use super::{millimetre_parameter, EPS_DIMENSION_PROJECTION_LINEAR};
 use crate::design::dimensions::outside_frames::add_relations;
 use crate::design::dimensions::{frame_readings, DimensionConstraintInputs, TypedFrameConflicts};
 use crate::design::sketches::{
-    SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
+    AngleSweep, OffsetParameter, SketchConstraint, SketchConstraintDefinition, SketchEntity,
+    SketchGeometry, SketchOffsetPair,
 };
 use crate::design::test_support::{annotation_frame_of, parameter_owner_wire, AnnotationFrameSpec};
 use crate::layout::sketch_item_dimension_frame_radial as radial;
@@ -666,73 +667,158 @@ fn a_distance_with_its_members_in_either_order_is_one_relation() {
     ));
 }
 
+/// DR-1285: the relations of one distance that a frame and the document state in
+/// two forms, and relations that differ.
 #[test]
-fn a_line_end_and_the_point_at_its_position_are_one_member_of_a_distance() {
+fn a_frame_outside_the_payloads_reports_only_a_relation_that_differs() {
     let document = Diameters::new(&[(20, 5.0)], &[(101, 5.0)]);
     let frame = frame(20, 101, false, annotation(0, 0.25));
     let parameter = neutral_parameter_id(&document.parameters[0]);
     let own = neutral_sketch_id(&placement());
     let id = |name: &str| SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap();
-    let at = |name: &str, u, v| {
-        let geometry = SketchGeometry::point(Point2::new(u, v)).unwrap();
-        SketchEntity::new(id(name), own.clone(), geometry)
+    let entity = |name: &str, geometry: Option<SketchGeometry>| {
+        SketchEntity::new(id(name), own.clone(), geometry.unwrap())
     };
-    let line = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(3.0, 4.0)).unwrap();
+    let at = |u, v| SketchGeometry::point(Point2::new(u, v));
+    let line = |start: [f64; 2], end: [f64; 2]| {
+        SketchGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+    };
     let entities = [
-        SketchEntity::new(id("line"), own.clone(), line),
-        at("start", 0.0, 0.0),
-        at("end", 3.0, 4.0),
-        at("other", 5.0, 0.0),
+        entity("line", line([0.0, 0.0], [3.0, 4.0])),
+        entity("beside", line([10.0, 0.0], [13.0, 4.0])),
+        entity("third", line([20.0, 0.0], [23.0, 4.0])),
+        entity("start", at(0.0, 0.0)),
+        entity("twin", at(0.0, 0.0)),
+        entity("end", at(3.0, 4.0)),
+        entity("other", at(5.0, 0.0)),
     ];
-    let constraint = |id: &str, native_ref: &str, definition| SketchConstraint {
-        id: SketchConstraintId::mint(format!("synthetic:test:constraint#{id}")).unwrap(),
-        sketch: own.clone(),
-        definition,
-        driving: None,
-        native_ref: Some(native_ref.to_owned()),
-    };
-    let settled = constraint(
-        "settled",
-        "companion",
-        SketchConstraintDefinition::DistanceLoci {
-            first: SketchLocus::Start(id("line")),
-            second: SketchLocus::End(id("line")),
-            parameter: parameter.clone(),
-        },
-    );
-    let points = |first, second| [first, second].map(|name| SketchLocus::Entity(id(name)));
-    let aligned = |[first, second]: [SketchLocus; 2]| SketchConstraintDefinition::DistanceLoci {
-        first,
-        second,
+    let point = |name: &str| SketchLocus::Entity(id(name));
+    let between = |[first, second]: [&str; 2]| SketchConstraintDefinition::DistanceLoci {
+        first: point(first),
+        second: point(second),
         parameter: parameter.clone(),
     };
-    let [first, second] = points("start", "end");
+    let distance = |members: [&str; 2]| SketchConstraintDefinition::Distance {
+        entities: members.map(id).to_vec(),
+        parameter: parameter.clone(),
+    };
+    let offset = |pairs: &[[&str; 2]]| SketchConstraintDefinition::Offset {
+        pairs: pairs
+            .iter()
+            .map(|[source, result]| SketchOffsetPair {
+                source: id(source),
+                result: id(result),
+                source_reversed: false,
+            })
+            .collect(),
+        distance: Length::new(8.0).unwrap(),
+        parameter: Some(OffsetParameter {
+            id: parameter.clone(),
+            negated: false,
+        }),
+    };
+    let angle = |first: &str, second: &str, sweep| SketchConstraintDefinition::Angle {
+        first: id(first),
+        second: id(second),
+        sweep,
+        parameter: parameter.clone(),
+    };
+    let sector = Some(AngleSweep {
+        second_reversed: false,
+        clockwise: false,
+    });
+    let length = SketchConstraintDefinition::DistanceLoci {
+        first: SketchLocus::Start(id("line")),
+        second: SketchLocus::End(id("line")),
+        parameter: parameter.clone(),
+    };
     let horizontal = SketchConstraintDefinition::HorizontalDistance {
-        first,
-        second,
+        first: point("start"),
+        second: point("end"),
         parameter: parameter.clone(),
     };
-    for (stated, reported) in [
-        (aligned(points("start", "end")), false),
-        (aligned(points("end", "start")), false),
-        (aligned(points("start", "other")), true),
-        (aligned(points("other", "end")), true),
-        (horizontal, true),
+    let group = offset(&[["line", "beside"], ["beside", "third"]]);
+    let open = angle("line", "beside", None);
+    let conflicts = |kept: bool, sector: bool| TypedFrameConflicts {
+        kept: kept.then(|| frame.id.clone()).into_iter().collect(),
+        unused_sectors: sector.then(|| frame.id.clone()).into_iter().collect(),
+        ..TypedFrameConflicts::default()
+    };
+    for (settled, stated, expected) in [
+        (&length, between(["start", "end"]), conflicts(false, false)),
+        (&length, between(["end", "start"]), conflicts(false, false)),
+        (&length, between(["start", "other"]), conflicts(true, false)),
+        (&length, between(["other", "end"]), conflicts(true, false)),
+        (&length, horizontal, conflicts(true, false)),
+        (
+            &between(["start", "other"]),
+            between(["other", "twin"]),
+            conflicts(false, false),
+        ),
+        (
+            &distance(["start", "beside"]),
+            distance(["beside", "twin"]),
+            conflicts(false, false),
+        ),
+        (
+            &distance(["start", "beside"]),
+            distance(["beside", "end"]),
+            conflicts(true, false),
+        ),
+        (
+            &group,
+            distance(["beside", "line"]),
+            conflicts(false, false),
+        ),
+        (
+            &group,
+            offset(&[["beside", "third"]]),
+            conflicts(false, false),
+        ),
+        (&group, distance(["line", "third"]), conflicts(true, false)),
+        (
+            &offset(&[["line", "beside"]]),
+            group.clone(),
+            conflicts(true, false),
+        ),
+        (
+            &open,
+            angle("line", "beside", sector),
+            conflicts(false, true),
+        ),
+        (
+            &open,
+            angle("beside", "line", sector),
+            conflicts(false, true),
+        ),
+        (&open, open.clone(), conflicts(false, false)),
+        (
+            &open,
+            angle("line", "third", sector),
+            conflicts(true, false),
+        ),
     ] {
-        let (constraints, conflicts) =
-            document.with_inputs(std::slice::from_ref(&frame), |inputs| {
-                add_relations(
-                    &DimensionConstraintInputs {
-                        entities: &entities,
-                        ..*inputs
-                    },
-                    (vec![settled.clone()], TypedFrameConflicts::default()),
-                    vec![constraint("stated", &frame.id, stated.clone())],
-                    &HashSet::new(),
-                    EPS_DIMENSION_PROJECTION_LINEAR,
-                )
-            });
+        let constraint = |id: &str, native_ref: &str, definition| SketchConstraint {
+            id: SketchConstraintId::mint(format!("synthetic:test:constraint#{id}")).unwrap(),
+            sketch: own.clone(),
+            definition,
+            driving: None,
+            native_ref: Some(native_ref.to_owned()),
+        };
+        let settled = constraint("settled", "companion", settled.clone());
+        let (constraints, found) = document.with_inputs(std::slice::from_ref(&frame), |inputs| {
+            add_relations(
+                &DimensionConstraintInputs {
+                    entities: &entities,
+                    ..*inputs
+                },
+                (vec![settled.clone()], TypedFrameConflicts::default()),
+                vec![constraint("stated", &frame.id, stated.clone())],
+                &HashSet::new(),
+                EPS_DIMENSION_PROJECTION_LINEAR,
+            )
+        });
         assert_eq!(constraints, std::slice::from_ref(&settled));
-        assert_eq!(!conflicts.kept.is_empty(), reported, "{stated:?}");
+        assert_eq!(found, expected, "{settled:?} {stated:?}");
     }
 }

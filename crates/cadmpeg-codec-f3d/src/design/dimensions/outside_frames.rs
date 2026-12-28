@@ -12,12 +12,13 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 
 use super::{
-    constraint_parameters, is_outside_each_payload, measured_value, owned_parameters,
-    repeated_measure_members, repeats_size, same_statement, text_style, DimensionConstraintInputs,
-    RepeatedMeasure, ReplacedMeasures, TypedFrameConflicts, DRIVEN_TEXT_STYLE, MM_PER_CM,
+    angle_statement, constraint_parameters, is_outside_each_payload, measured_value,
+    owned_parameters, repeated_measure_members, repeats_size, same_statement, text_style,
+    DimensionConstraintInputs, RepeatedMeasure, ReplacedMeasures, TypedFrameConflicts,
+    DRIVEN_TEXT_STYLE, MM_PER_CM,
 };
 use crate::design::sketches::{
-    SketchConstraint, SketchConstraintDefinition as Definition, SketchEntity,
+    SketchAxis, SketchConstraint, SketchConstraintDefinition as Definition, SketchEntity,
 };
 use crate::design::solved_relation::points_close;
 
@@ -51,6 +52,47 @@ fn measured_entities(definition: &Definition) -> Option<Vec<&SketchEntityId>> {
     })
 }
 
+/// The pairs of members whose distance a relation states, and the axis along
+/// which it measures them. `None` for another definition.
+fn measured_pairs(definition: &Definition) -> Option<(Option<SketchAxis>, Vec<[SketchLocus; 2]>)> {
+    let entity = |id: &SketchEntityId| SketchLocus::Entity(id.clone());
+    let (axis, [first, second]) = match definition {
+        Definition::Offset { pairs, .. } => {
+            let pairs = pairs
+                .iter()
+                .map(|pair| [entity(&pair.source), entity(&pair.result)]);
+            return Some((None, pairs.collect()));
+        }
+        Definition::Distance { entities, .. } => {
+            let [first, second] = entities.as_slice() else {
+                return None;
+            };
+            (None, [entity(first), entity(second)])
+        }
+        Definition::DistanceLoci { first, second, .. } => (None, [first.clone(), second.clone()]),
+        Definition::HorizontalDistance { first, second, .. } => (
+            Some(SketchAxis::Horizontal),
+            [first.clone(), second.clone()],
+        ),
+        Definition::VerticalDistance { first, second, .. } => {
+            (Some(SketchAxis::Vertical), [first.clone(), second.clone()])
+        }
+        _ => return None,
+    };
+    Some((axis, vec![[first, second]]))
+}
+
+/// Whether `stated` is the angle `settled` with a sector that `settled` does not
+/// have.
+fn adds_a_sector(settled: &Definition, stated: &Definition) -> bool {
+    let (Some((parameter, lines, None)), Some((of, between, Some(_)))) =
+        (angle_statement(settled), angle_statement(stated))
+    else {
+        return false;
+    };
+    of == parameter && between == lines
+}
+
 /// Which relations the frames outside the payloads may state.
 struct Admission<'a> {
     spatial: &'a HashSet<SketchId>,
@@ -78,37 +120,44 @@ impl Admission<'_> {
         }
     }
 
-    /// Whether two constraints state one relation. A line end and a point at its
-    /// position are the same member of a distance.
-    fn state_one_relation(
+    /// Whether two members of a distance are one entity, or points or line ends
+    /// at one position.
+    fn is_one_member(&self, a: &SketchLocus, b: &SketchLocus, linear_tolerance: f64) -> bool {
+        a == b
+            || self
+                .position(a)
+                .zip(self.position(b))
+                .is_some_and(|(a, b)| points_close(a, b, linear_tolerance))
+    }
+
+    /// Whether the relation `settled` states the relation `stated` of a frame. An
+    /// offset states the distance of each of its pairs.
+    fn agrees(
         &self,
-        a: &SketchConstraint,
-        b: &SketchConstraint,
+        settled: &SketchConstraint,
+        stated: &SketchConstraint,
         linear_tolerance: f64,
     ) -> bool {
-        if same_statement(&a.definition, &b.definition) {
+        if same_statement(&settled.definition, &stated.definition) {
             return true;
         }
-        let positions = |constraint: &SketchConstraint| {
-            let (Definition::DistanceLoci { first, second, .. }
-            | Definition::HorizontalDistance { first, second, .. }
-            | Definition::VerticalDistance { first, second, .. }) = &constraint.definition
-            else {
-                return None;
-            };
-            Some([self.position(first)?, self.position(second)?])
-        };
-        let (Some([first, second]), Some(others)) = (positions(a), positions(b)) else {
+        let (Some((axis, pairs)), Some((stated_axis, stated_pairs))) = (
+            measured_pairs(&settled.definition),
+            measured_pairs(&stated.definition),
+        ) else {
             return false;
         };
-        let are_at = |[third, fourth]: [Point2; 2]| {
-            points_close(first, third, linear_tolerance)
-                && points_close(second, fourth, linear_tolerance)
-        };
-        a.sketch == b.sketch
-            && std::mem::discriminant(&a.definition) == std::mem::discriminant(&b.definition)
-            && constraint_parameters(&a.definition).eq(constraint_parameters(&b.definition))
-            && (are_at(others) || are_at([others[1], others[0]]))
+        let is_one = |a: &SketchLocus, b: &SketchLocus| self.is_one_member(a, b, linear_tolerance);
+        settled.sketch == stated.sketch
+            && axis == stated_axis
+            && constraint_parameters(&settled.definition)
+                .eq(constraint_parameters(&stated.definition))
+            && stated_pairs.iter().all(|[first, second]| {
+                pairs.iter().any(|[third, fourth]| {
+                    is_one(first, third) && is_one(second, fourth)
+                        || is_one(first, fourth) && is_one(second, third)
+                })
+            })
     }
 
     fn is_of_group(&self, constraint: &SketchConstraint) -> bool {
@@ -230,11 +279,15 @@ pub(super) fn add_relations(
             .iter()
             .all(|parameter| statements.get(parameter) == Some(&1));
         if !is_only || !admission.admits(&constraint, &settled) {
-            if !settled.is_empty()
-                && !settled
-                    .iter()
-                    .any(|other| admission.state_one_relation(other, &constraint, linear_tolerance))
+            let is_stated = settled
+                .iter()
+                .any(|other| admission.agrees(other, &constraint, linear_tolerance));
+            if settled
+                .iter()
+                .any(|other| adds_a_sector(&other.definition, &constraint.definition))
             {
+                conflicts.unused_sectors.push(frame);
+            } else if !settled.is_empty() && !is_stated {
                 conflicts.kept.push(frame);
             }
             continue;
@@ -270,6 +323,7 @@ pub(super) fn add_relations(
     });
     constraints.extend(added);
     conflicts.kept.sort();
+    conflicts.unused_sectors.sort();
     conflicts.replaced.sort_by(|a, b| a.frame.cmp(&b.frame));
     conflicts.other_values = frames_of_other_values(inputs, &constraints, linear_tolerance);
     conflicts

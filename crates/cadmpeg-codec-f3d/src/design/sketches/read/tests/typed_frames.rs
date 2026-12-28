@@ -7,6 +7,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{line, placement, read, Sources};
+use crate::design::dimensions::TypedFrameConflicts;
 use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
 use crate::design::test_support::{
     annotation_frame, annotation_frame_of, typed_annotation_of, AnnotationFrameSpec,
@@ -537,5 +538,34 @@ fn a_driven_frame_outside_the_payloads_reports_a_value_that_the_kept_relation_do
         let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
         let expected = reported.then(|| F3dLossCode::DimensionCompanionRelationAssumed.kind());
         assert_eq!(codes, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn each_conflict_of_a_typed_frame_charges_its_loss() {
+    let frames = vec!["frame".to_owned()];
+    for conflicts in [
+        TypedFrameConflicts {
+            kept: frames.clone(),
+            ..TypedFrameConflicts::default()
+        },
+        TypedFrameConflicts {
+            other_values: frames.clone(),
+            ..TypedFrameConflicts::default()
+        },
+        TypedFrameConflicts {
+            unused_sectors: frames.clone(),
+            ..TypedFrameConflicts::default()
+        },
+    ] {
+        let mut losses = Vec::new();
+        super::super::charge_typed_frame_conflicts(&conflicts, &mut losses);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert_eq!(
+            loss.code,
+            F3dLossCode::DimensionCompanionRelationAssumed.kind()
+        );
     }
 }

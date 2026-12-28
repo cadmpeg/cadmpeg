@@ -234,6 +234,8 @@ pub(crate) struct TypedFrameConflicts {
     /// The frames whose measured value is not the value that the kept relation
     /// of their parameter measures.
     pub(crate) other_values: Vec<String>,
+    /// The frames that state the sector of an angle whose kept relation has none.
+    pub(crate) unused_sectors: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1023,6 +1025,7 @@ fn merge_typed_frame_constraints(
                 .map(|(frame, measures)| ReplacedMeasures { frame, measures })
                 .collect(),
             other_values: Vec::new(),
+            unused_sectors: Vec::new(),
         },
     )
 }

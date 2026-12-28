@@ -235,6 +235,14 @@ fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Ve
         losses,
     );
     charge_frames(
+        conflicts.unused_sectors.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} states the sector of an angle whose kept relation has none; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "state the sector of an angle whose kept relation has none; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
         conflicts.replaced.iter().map(|replaced| {
             let measures = replaced
                 .measures
