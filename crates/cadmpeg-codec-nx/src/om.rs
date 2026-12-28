@@ -1422,63 +1422,58 @@ pub(crate) fn hole_package_construction_group_lane(
     if record.name() != "HOLE PACKAGE" {
         return None;
     }
-    let mut candidate = None;
-    for start in record
-        .payload()
-        .len()
-        .checked_sub(PREFIX.len())
-        .into_iter()
-        .flat_map(|last| 0..last)
-    {
-        if record.payload().get(start..start + PREFIX.len()) != Some(&PREFIX) {
-            continue;
-        }
-        let Some(lane) = (|| {
-            let selector = NonZeroU8::new(*record.payload().get(start + 5)?)?;
-            let branch = NonZeroU8::new(*record.payload().get(start + 7)?)?;
-            if record.payload().get(start + 6) != Some(&0)
-                || record.payload().get(start + 8..start + 12) != Some(&ZEROES)
-            {
-                return None;
-            }
-            let mut at = start + 12;
-            let references = std::array::from_fn::<_, 4, _>(|ordinal| {
-                if ordinal == 2 {
-                    if record.payload().get(at) != Some(&branch.get())
-                        || record.payload().get(at + 1..at + 5) != Some(&ZEROES)
+    unique_candidate(
+        record
+            .payload()
+            .len()
+            .checked_sub(PREFIX.len())
+            .into_iter()
+            .flat_map(|last| 0..last)
+            .filter_map(|start| {
+                if record.payload().get(start..start + PREFIX.len()) != Some(&PREFIX) {
+                    return None;
+                }
+                (|| {
+                    let selector = NonZeroU8::new(*record.payload().get(start + 5)?)?;
+                    let branch = NonZeroU8::new(*record.payload().get(start + 7)?)?;
+                    if record.payload().get(start + 6) != Some(&0)
+                        || record.payload().get(start + 8..start + 12) != Some(&ZEROES)
                     {
                         return None;
                     }
-                    at += 5;
-                }
-                let reference_offset = at;
-                let (object_index, width) = payload_object_index(record.payload().get(at..)?)?;
-                at += width;
-                Some(PayloadObjectReference {
-                    offset: record.payload_offset() + reference_offset,
-                    token: object_index,
-                })
-            });
-            let [a, b, c, d] = references;
-            let references = [a?, b?, c?, d?];
-            if record.payload().get(at..at + SUFFIX.len()) != Some(&SUFFIX) {
-                return None;
-            }
-            Some(HolePackageConstructionGroupLane {
-                offset: start,
-                selector,
-                branch,
-                references,
-            })
-        })() else {
-            continue;
-        };
-        if candidate.is_some() {
-            return None;
-        }
-        candidate = Some(lane);
-    }
-    candidate
+                    let mut at = start + 12;
+                    let references = std::array::from_fn::<_, 4, _>(|ordinal| {
+                        if ordinal == 2 {
+                            if record.payload().get(at) != Some(&branch.get())
+                                || record.payload().get(at + 1..at + 5) != Some(&ZEROES)
+                            {
+                                return None;
+                            }
+                            at += 5;
+                        }
+                        let reference_offset = at;
+                        let (object_index, width) =
+                            payload_object_index(record.payload().get(at..)?)?;
+                        at += width;
+                        Some(PayloadObjectReference {
+                            offset: record.payload_offset() + reference_offset,
+                            token: object_index,
+                        })
+                    });
+                    let [a, b, c, d] = references;
+                    let references = [a?, b?, c?, d?];
+                    if record.payload().get(at..at + SUFFIX.len()) != Some(&SUFFIX) {
+                        return None;
+                    }
+                    Some(HolePackageConstructionGroupLane {
+                        offset: start,
+                        selector,
+                        branch,
+                        references,
+                    })
+                })()
+            }),
+    )
 }
 
 pub(crate) fn sketch_payload_references(
@@ -2378,45 +2373,38 @@ pub(crate) fn data_block_object_frames(bytes: &[u8]) -> Vec<LocatedCompactIndex>
 }
 
 pub(crate) fn expression_declaration_name(bytes: &[u8]) -> Option<ExpressionDeclarationName<'_>> {
-    let mut declaration = None;
     let mut literal = None;
     let mut multiple_literals = false;
-    for at in bytes
-        .len()
-        .checked_sub(4)
-        .into_iter()
-        .flat_map(|last| 0..last)
-    {
-        if bytes[at] != 0x04 {
-            continue;
-        }
-        let declared = usize::from(bytes[at + 1]);
-        if declared < 4 {
-            continue;
-        }
-        let Some(end) = at.checked_add(declared) else {
-            continue;
-        };
-        let Some(raw) = bytes.get(at + 2..end) else {
-            continue;
-        };
-        if bytes.get(end) != Some(&0) {
-            continue;
-        }
-        let Ok(value) = std::str::from_utf8(raw) else {
-            continue;
-        };
-        let Some(name) = ParameterName::<_, u32>::parse(value) else {
-            if crate::formula::constant(value).is_some() && literal.replace(value).is_some() {
-                multiple_literals = true;
-            }
-            continue;
-        };
-        if declaration.replace((at, name)).is_some() {
-            return None;
-        }
-    }
-    let (offset, name) = declaration?;
+    let (offset, name) = unique_candidate(
+        bytes
+            .len()
+            .checked_sub(4)
+            .into_iter()
+            .flat_map(|last| 0..last)
+            .filter_map(|at| {
+                if bytes[at] != 0x04 {
+                    return None;
+                }
+                let declared = usize::from(bytes[at + 1]);
+                if declared < 4 {
+                    return None;
+                }
+                let end = at.checked_add(declared)?;
+                let raw = bytes.get(at + 2..end)?;
+                if bytes.get(end) != Some(&0) {
+                    return None;
+                }
+                let value = std::str::from_utf8(raw).ok()?;
+                let Some(name) = ParameterName::<_, u32>::parse(value) else {
+                    if crate::formula::constant(value).is_some() && literal.replace(value).is_some()
+                    {
+                        multiple_literals = true;
+                    }
+                    return None;
+                };
+                Some((at, name))
+            }),
+    )?;
     let literal = (!multiple_literals).then_some(literal).flatten();
     Some(ExpressionDeclarationName {
         offset,
@@ -2427,14 +2415,10 @@ pub(crate) fn expression_declaration_name(bytes: &[u8]) -> Option<ExpressionDecl
 }
 
 fn expression_declaration_cache(bytes: &[u8]) -> Option<FiniteReal> {
-    let mut found = None;
-    for offset in 0..bytes.len() {
-        let candidate = expression_cache_lane(&bytes[offset..]);
-        if candidate.is_some() && found.replace(candidate?.0).is_some() {
-            return None;
-        }
-    }
-    found
+    unique_candidate(
+        (0..bytes.len())
+            .filter_map(|offset| expression_cache_lane(&bytes[offset..]).map(|(value, _)| value)),
+    )
 }
 
 fn expression_cache_lane(bytes: &[u8]) -> Option<(FiniteReal, usize)> {
@@ -2444,33 +2428,26 @@ fn expression_cache_lane(bytes: &[u8]) -> Option<(FiniteReal, usize)> {
         [0x22, 0x01, 0x82, 0xc8, 0x01, ..] => &[(5, 1)],
         _ => return None,
     };
-    let mut found = None;
-    for &(mut at, count) in forms {
-        let parsed = (|| {
-            let mut first = None;
-            for index in 0..count {
-                let tail = bytes.get(at..)?;
-                let (value, width) = match tail.first()? {
-                    0 => (Some(FiniteReal::ZERO), 1),
-                    1 => (Some(FiniteReal::ONE), 1),
-                    2 => (FiniteReal::new(2.0), 1),
-                    _ => {
-                        let atom = pattern::PatternAtom::read(tail)?;
-                        (Some(atom.value()), atom.raw().len())
-                    }
-                };
-                if index == 0 {
-                    first = value;
+    unique_candidate(forms.iter().filter_map(|&(mut at, count)| {
+        let mut first = None;
+        for index in 0..count {
+            let tail = bytes.get(at..)?;
+            let (value, width) = match tail.first()? {
+                0 => (Some(FiniteReal::ZERO), 1),
+                1 => (Some(FiniteReal::ONE), 1),
+                2 => (FiniteReal::new(2.0), 1),
+                _ => {
+                    let atom = pattern::PatternAtom::read(tail)?;
+                    (Some(atom.value()), atom.raw().len())
                 }
-                at += width;
+            };
+            if index == 0 {
+                first = value;
             }
-            matches!(bytes.get(at..at + 2), Some([0xf0, 0x00 | 0x01])).then_some((first?, at + 2))
-        })();
-        if parsed.is_some() && found.replace(parsed?).is_some() {
-            return None;
+            at += width;
         }
-    }
-    found
+        matches!(bytes.get(at..at + 2), Some([0xf0, 0x00 | 0x01])).then_some((first?, at + 2))
+    }))
 }
 
 pub(crate) struct UnindexedExpressionCache<'a> {
@@ -2888,7 +2865,9 @@ fn operation_state_journal_groups_before_boundary(
     (!groups.is_empty()).then_some(groups)
 }
 
-fn unique_candidate<T>(candidates: impl IntoIterator<Item = T>) -> Option<T> {
+/// The one value `candidates` yields, or `None` when it yields nothing or a second value.
+/// Stops reading at that second value.
+pub(crate) fn unique_candidate<T>(candidates: impl IntoIterator<Item = T>) -> Option<T> {
     let mut candidate = None;
     for next in candidates {
         if candidate.is_some() {
@@ -3361,19 +3340,20 @@ fn section_record_area_pointer(
     schema_start: usize,
     section_end: usize,
 ) -> Option<(usize, usize)> {
-    let mut matches = (schema_start..section_end.checked_sub(3)?).filter_map(|at| {
-        let relative = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-        let target = section_offset.checked_add(relative)?;
-        (target >= at.checked_add(4)? && target.checked_add(15)? <= section_end).then_some(())?;
-        ProductRecord::read(
-            bytes.get(target.checked_add(12)?..section_end)?,
-            ProductRecordForm::Modern,
-        )
-        .is_some()
-        .then_some((target, at))
-    });
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
+    unique_candidate(
+        (schema_start..section_end.checked_sub(3)?).filter_map(|at| {
+            let relative = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+            let target = section_offset.checked_add(relative)?;
+            (target >= at.checked_add(4)? && target.checked_add(15)? <= section_end)
+                .then_some(())?;
+            ProductRecord::read(
+                bytes.get(target.checked_add(12)?..section_end)?,
+                ProductRecordForm::Modern,
+            )
+            .is_some()
+            .then_some((target, at))
+        }),
+    )
 }
 
 fn legacy_feature_record_area_pointer(

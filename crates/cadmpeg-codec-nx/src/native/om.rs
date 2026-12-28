@@ -4755,7 +4755,7 @@ pub(super) fn expressions(
             let declaration = declarations_by_name
                 .get(&(entry.name.as_str(), expression.name.as_str()))
                 .and_then(|candidates| {
-                    let mut matches = candidates.iter().copied().filter(|declaration| {
+                    crate::om::unique_candidate(candidates.iter().copied().filter(|declaration| {
                         indexed_record.is_none_or(|(_, section_ordinal, _)| {
                             declaration
                                 .record
@@ -4766,9 +4766,7 @@ pub(super) fn expressions(
                                 .and_then(|ordinal| ordinal.parse::<usize>().ok())
                                 == Some(section_ordinal)
                         })
-                    });
-                    let first = matches.next()?;
-                    matches.next().is_none().then_some(first)
+                    }))
                 });
             let value = expression.constant_value();
             let source_table_text =

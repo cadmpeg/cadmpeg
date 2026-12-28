@@ -348,35 +348,20 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         }
         let section_ordinal = Some(section_ordinal);
 
-        let mut candidate = None;
-        let mut ambiguous = false;
-        for (ordinal, (entry, section)) in indexed.iter().enumerate() {
-            if section_ordinal != Some(ordinal) {
-                continue;
-            }
-            let Some((_, _, records)) = section.as_offset_only() else {
-                continue;
-            };
-            let (Some(preceding), Some(target)) = (
-                records.get(target_ordinal - 2),
-                records.get(target_ordinal - 1),
-            ) else {
-                continue;
-            };
-            let Some(lane) = crate::om::point_feature_scalar_lane(preceding.bytes, target.bytes)
-            else {
-                continue;
-            };
-            if candidate.is_some() {
-                ambiguous = true;
-                break;
-            }
-            candidate = Some((ordinal, *entry, preceding, target, lane));
-        }
-        if ambiguous {
-            continue;
-        }
-        let Some((section_ordinal, entry, preceding, target, lane)) = candidate else {
+        let Some((section_ordinal, entry, preceding, target, lane)) =
+            crate::om::unique_candidate(indexed.iter().enumerate().filter_map(
+                |(ordinal, (entry, section))| {
+                    if section_ordinal != Some(ordinal) {
+                        return None;
+                    }
+                    let (_, _, records) = section.as_offset_only()?;
+                    let preceding = records.get(target_ordinal - 2)?;
+                    let target = records.get(target_ordinal - 1)?;
+                    let lane = crate::om::point_feature_scalar_lane(preceding.bytes, target.bytes)?;
+                    Some((ordinal, *entry, preceding, target, lane))
+                },
+            ))
+        else {
             continue;
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);

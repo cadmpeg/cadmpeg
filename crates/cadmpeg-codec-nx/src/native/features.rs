@@ -4680,12 +4680,11 @@ pub(super) fn feature_operation_terminal_frames(
                 .and_then(|offset| u64::try_from(offset).ok())
                 .and_then(|offset| entry_offset.checked_add(offset))
                 .and_then(|offset| {
-                    let mut matches = common_frames.iter().filter(|common| {
+                    crate::om::unique_candidate(common_frames.iter().filter(|common| {
                         common.operation_record == operation_record
                             && common.frame.offset() == offset
-                    });
-                    let common = matches.next()?;
-                    matches.next().is_none().then_some(common.id.as_str())
+                    }))
+                    .map(|common| common.id.as_str())
                 });
             let Some(offset) = u64::try_from(decoded.frame.offset())
                 .ok()
@@ -4977,12 +4976,10 @@ fn unique_offset_store_body_frame<'a>(
     data_block_use: &FeatureBodyDataBlockUse,
     object_frames: &'a [DataBlockObjectFrame],
 ) -> Option<&'a DataBlockObjectFrame> {
-    let mut matches = object_frames.iter().filter(|frame| {
+    crate::om::unique_candidate(object_frames.iter().filter(|frame| {
         frame.data_block == data_block_use.data_block
             && frame.object.atom.value() == reference.body.value()
-    });
-    let frame = matches.next()?;
-    matches.next().is_none().then_some(frame)
+    }))
 }
 
 pub(super) fn feature_body_segment_uses(
@@ -6864,24 +6861,15 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
         let Some((first_store, first_ordinal)) = block_key(first_block) else {
             continue;
         };
-        let mut candidate = None;
-
-        for point in points {
+        let Some(point) = crate::om::unique_candidate(points.iter().filter(|point| {
             let Some(last_block) = point.data_blocks.last() else {
-                continue;
+                return false;
             };
             let Some((point_store, point_ordinal)) = block_key(last_block) else {
-                continue;
+                return false;
             };
-            if point_store == first_store
-                && point_ordinal.checked_add(1) == Some(first_ordinal)
-                && candidate.replace(point).is_some()
-            {
-                candidate = None;
-                break;
-            }
-        }
-        let Some(point) = candidate else {
+            point_store == first_store && point_ordinal.checked_add(1) == Some(first_ordinal)
+        })) else {
             continue;
         };
         let operation_key = (*operation_label)
