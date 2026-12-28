@@ -23,7 +23,7 @@ use crate::native::StructuralIssueRecord;
 use crate::records::meta_section_part;
 use crate::rse::{Family, SegmentKind, SegmentMetaState};
 
-pub(crate) use records::Record;
+pub(crate) use records::{Fields, Record};
 pub(crate) use validate::validate_native;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,11 +164,12 @@ pub(crate) fn inventory<'a>(
 ) -> Result<Inventory<'a>, CodecError> {
     let mut inventory = Inventory::default();
     let mut offsets = BTreeMap::new();
-    let drawing_document = container
-        .rse
-        .segments
-        .iter()
-        .any(|segment| segment.kind == SegmentKind::Drawing(Family::Document));
+    let drawing_document = container.rse.segments.iter().any(|segment| {
+        matches!(
+            segment.kind,
+            SegmentKind::Drawing(family) if family != Family::Application
+        )
+    });
     for segment in &container.rse.segments {
         let token = segment.pair.token.as_str();
         let drawing = drawing_document && matches!(segment.kind, SegmentKind::Drawing(_));

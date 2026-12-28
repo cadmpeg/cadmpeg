@@ -322,10 +322,16 @@ impl Scene<'_, '_> {
         let Some(record) = self.records.get(object) else {
             return Ok(());
         };
+        let link_array = matches!(record.node, ProductNode::Occurrence(_))
+            && self
+                .own_occurrences
+                .get(object)
+                .is_some_and(|parent| self.children.contains_key(parent.id.as_str()));
         if !matches!(
             record.node,
             ProductNode::Part(_) | ProductNode::LinkGroup { .. } | ProductNode::Array(_)
-        ) {
+        ) && !link_array
+        {
             sink.loss(self.ctx, object)?;
             return Ok(());
         }

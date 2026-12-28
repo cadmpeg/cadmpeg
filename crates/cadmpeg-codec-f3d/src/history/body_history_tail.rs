@@ -549,18 +549,39 @@ fn collect_with_work(
             let (heavy_groups, balanced_groups) = groups.split_at(heavy_split);
             let mut results = Vec::with_capacity(groups.len());
             let mut ok = true;
-            for &(history_index, ref group_jobs) in heavy_groups {
-                let Some(group_tails) = eval_group_with_precompute(
-                    changes,
-                    histories,
-                    &unique_histories,
-                    (history_index, group_jobs),
-                    (&pool, limit, workers),
-                ) else {
-                    ok = false;
-                    break;
-                };
-                results.push(group_tails);
+            if heavy_groups.len() >= 2 {
+                let inner_workers = (workers / heavy_groups.len()).max(1);
+                let heavy_results = Schedule::at_once(workers).map(heavy_groups.len(), |g| {
+                    let (history_index, group_jobs) = &heavy_groups[g];
+                    eval_group_with_precompute(
+                        changes,
+                        histories,
+                        &unique_histories,
+                        (*history_index, group_jobs),
+                        (&pool, limit, inner_workers),
+                    )
+                });
+                for result in heavy_results {
+                    let Some(group_tails) = result else {
+                        ok = false;
+                        break;
+                    };
+                    results.push(group_tails);
+                }
+            } else {
+                for &(history_index, ref group_jobs) in heavy_groups {
+                    let Some(group_tails) = eval_group_with_precompute(
+                        changes,
+                        histories,
+                        &unique_histories,
+                        (history_index, group_jobs),
+                        (&pool, limit, workers),
+                    ) else {
+                        ok = false;
+                        break;
+                    };
+                    results.push(group_tails);
+                }
             }
             if ok && !balanced_groups.is_empty() {
                 let balanced_results = Schedule::at_once(workers).map(balanced_groups.len(), |g| {

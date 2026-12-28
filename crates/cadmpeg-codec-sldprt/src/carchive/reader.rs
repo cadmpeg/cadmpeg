@@ -5,6 +5,7 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use super::surface_words::CLOSED_CLASSES;
 use crate::word::{
     self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
 };
@@ -1132,6 +1133,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) favflag: Option<usize>,
     pub(crate) open: Vec<(Arc<str>, usize)>,
     pub(crate) checkpoints: Vec<Checkpoint>,
+    /// Where each profile-family object and each object of [`CLOSED_CLASSES`] ends, by its tag
+    /// position.
     pub(crate) ends: LayeredMap<usize, usize>,
     pub(crate) profile_bodies: Vec<ProfileBody>,
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
@@ -1293,6 +1296,14 @@ impl Default for TablePatternSkipped {
     }
 }
 
+/// The reference that places a table-driven pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableReference {
+    Centroid,
+    SketchPoint { sketch: u32, slot: u16 },
+    Unread,
+}
+
 /// The walked fields of a table-driven pattern (`moTablePattern_c`, sldprt.md §2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TablePatternData {
@@ -1302,8 +1313,7 @@ pub(crate) struct TablePatternData {
     pub(crate) coordinate_system: Option<u32>,
     /// The world-space reference point in metres from the trailing triple.
     pub(crate) reference_point: [f64; 3],
-    /// Whether a non-null selected reference point object (`moPointRef_w`) was present.
-    pub(crate) has_selected_reference_point: bool,
+    pub(crate) reference: TableReference,
     /// Skipped one-based table row indices, or `Unread` when the skip array could not be decoded.
     pub(crate) skipped_instances: TablePatternSkipped,
 }
@@ -2644,7 +2654,10 @@ impl<'b> Reader<'b> {
         self.depth -= 1;
         self.check_depth_stop()?;
         let value = value?;
-        if PROFILE_FAMILY.contains(&&*class) || &*class == SPLIT_PROJECTION_CLASS {
+        if PROFILE_FAMILY.contains(&&*class)
+            || CLOSED_CLASSES.contains(&&*class)
+            || &*class == SPLIT_PROJECTION_CLASS
+        {
             self.ends.insert(at, self.p);
         }
         self.note_nested(&class, at);
@@ -3197,6 +3210,15 @@ impl<'b> Reader<'b> {
             .iter()
             .map(|(_, hop)| hop.list())
             .collect()
+    }
+
+    /// The lists of the hops read in `span` that name a face and have a list, in stream order.
+    pub(crate) fn faces_in(&self, span: std::ops::Range<usize>) -> Vec<Vec<u32>> {
+        let [first, last] =
+            [span.start, span.end].map(|at| self.hop_reads.partition_point(|(end, _)| *end <= at));
+        let hops = self.hop_reads.get(first..last).unwrap_or_default().iter();
+        let faces = hops.filter(|(_, hop)| !hop.names_edge());
+        faces.filter_map(|(_, hop)| hop.list()).collect()
     }
 
     pub(crate) fn note_edge_ref(&mut self, marker: usize, entries: u32, from: usize) {
