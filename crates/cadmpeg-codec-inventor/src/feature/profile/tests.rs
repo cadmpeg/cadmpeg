@@ -1118,3 +1118,24 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
         .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
         .is_none());
 }
+
+#[test]
+fn ring_nesting_refuses_crossing_loops() {
+    let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        let corners = [
+            Point2::new(x0, y0),
+            Point2::new(x1, y0),
+            Point2::new(x1, y1),
+            Point2::new(x0, y1),
+        ];
+        (0..4)
+            .map(|i| LoopCurve::Line {
+                start: corners[i],
+                end: corners[(i + 1) % 4],
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        super::ring_nesting(&[rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 5.0, 15.0, 15.0)]).is_none()
+    );
+}

@@ -3973,9 +3973,6 @@ fn chordal_hole_constraint(
         minimum = Some(minimum.map_or(distance, |current| current.min(distance)));
     }
     let minimum = minimum?;
-    if minimum >= hole.radius - tolerance {
-        return Some((hole, hole));
-    }
 
     let mut boundary_angles = Vec::new();
     for point in points {
@@ -3986,27 +3983,24 @@ fn chordal_hole_constraint(
     }
     boundary_angles.sort_by(f64::total_cmp);
     boundary_angles.dedup_by(|left, right| (*left - *right).abs() <= tolerance / hole.radius);
-    if boundary_angles.len() < 3 {
-        return None;
-    }
-    let last = boundary_angles.last()?;
-    let wrap_gap = boundary_angles[0] + std::f64::consts::TAU - *last;
-    let maximum_gap = boundary_angles
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .chain(std::iter::once(wrap_gap))
-        .reduce(f64::max)?;
-    if maximum_gap > std::f64::consts::PI {
-        return None;
-    }
-    let maximum_sagitta = hole.radius * (1.0 - (maximum_gap / 2.0).cos());
-    let inward_deflection = hole.radius - minimum;
-    if inward_deflection > maximum_sagitta + tolerance {
-        return None;
-    }
+    let sagitta = match boundary_angles.as_slice() {
+        [first, .., last] if boundary_angles.len() >= 3 => boundary_angles
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .chain(std::iter::once(first + std::f64::consts::TAU - last))
+            .reduce(f64::max)
+            .filter(|gap| *gap <= std::f64::consts::PI)
+            .map(|gap| hole.radius * (1.0 - (gap / 2.0).cos())),
+        _ => None,
+    };
+    let sagitta = if minimum >= hole.radius - tolerance {
+        sagitta.unwrap_or(0.0)
+    } else {
+        sagitta.filter(|sagitta| hole.radius - minimum <= sagitta + tolerance)?
+    };
     Some((
         CircularHole {
-            radius: hole.radius - maximum_sagitta,
+            radius: hole.radius - sagitta,
             ..hole
         },
         hole,

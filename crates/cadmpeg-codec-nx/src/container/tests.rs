@@ -317,22 +317,54 @@ fn container_ignores_non_canonical_external_references_entries() {
 }
 
 #[test]
-fn extref_record_rejects_declared_count_below_two() {
-    for bad_count in [0_u16, 1_u16] {
-        let mut p = crate::test_support::test_streams::external_reference_stream();
-        // Record 6 starts at byte 51: [1, 0, 0, 0] + declared_count:u16 BE.
-        p[55..57].copy_from_slice(&bad_count.to_be_bytes());
-        let records = super::parse_extref_records(&p);
-        assert!(
-            records.is_empty(),
-            "parse_extref_records must reject declared_count={bad_count}"
-        );
-        let record_entries = super::extref_entries::record_entries(&p[51..96]);
-        assert!(
-            record_entries.is_none(),
-            "record_entries must reject declared_count={bad_count}"
+fn an_extref_record_keeps_its_readable_entries_before_bytes_of_another_form() {
+    let stream = crate::test_support::test_streams::external_reference_stream();
+    // Record 6 has bytes 51..97: a marker, the count, one entry and the closing marker.
+    let first = super::parse_extref_records(&stream).remove(0);
+    let read = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut record = stream[51..97].to_vec();
+        change(&mut record);
+        let parsed = super::extref_entries::parse_record(&record).expect("a handle-set record");
+        let entries = super::extref_entries::record_entries(&record);
+        let tails = parsed
+            .entries
+            .iter()
+            .map(|entry| (entry.entry_offset, entry.id_slots, entry.tail_byte_len))
+            .collect::<Vec<_>>();
+        (parsed.declared_count, tails, entries)
+    };
+    let tail = first.tail_byte_len;
+    assert_eq!(
+        read(&|_| {}),
+        (
+            2,
+            vec![(0, first.id_slots, tail)],
+            Some(vec![first.id_slots])
+        )
+    );
+    // The five-byte tail token `ff`, whose value can hold the entry marker.
+    assert_eq!(
+        read(&|record| {
+            record.splice(45..45, [0xff, 0xd3, 0x01, 0x43, 0xf8]);
+        }),
+        (
+            2,
+            vec![(0, first.id_slots, tail + 5)],
+            Some(vec![first.id_slots])
+        )
+    );
+    // A count that names another number of entries.
+    for count in [0_u16, 1, 3] {
+        assert_eq!(
+            read(&|record| record[4..6].copy_from_slice(&count.to_be_bytes())),
+            (count, vec![(0, first.id_slots, tail + 1)], None)
         );
     }
+    // A tail byte that starts no token.
+    assert_eq!(
+        read(&|record| record.extend([0x05, 0x80, 0x01])),
+        (2, vec![(0, first.id_slots, tail + 4)], None)
+    );
 }
 
 #[test]

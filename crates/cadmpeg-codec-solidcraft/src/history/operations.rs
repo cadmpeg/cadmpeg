@@ -11,7 +11,7 @@
 //! body names.
 
 use cadmpeg_ir::math::array::cross;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
@@ -74,6 +74,8 @@ pub(super) struct Inputs<'i> {
     pub(super) bodies: &'i super::bind::BodyNames,
     /// The count of the selections that are only native text.
     pub(super) unread: Cell<usize>,
+    /// Unknown non-null fields left out of a typed operation.
+    pub(super) omitted: RefCell<Vec<String>>,
 }
 
 /// Whether each field of `record` that has a value is a field of every feature
@@ -838,8 +840,32 @@ impl Inputs<'_> {
             axis = axis.map(|component| -component);
         }
         let span = super::linked_angle(self.scope, angle, total.abs())?;
+        let mut axis_construction = make::axis(origin, axis)?;
+        let mut axis_extras = serde_json::Map::new();
+        for (key, value) in pattern.as_object().into_iter().flatten() {
+            if value.is_null()
+                || matches!(
+                    key.as_str(),
+                    "type" | "origin" | "axis" | "count" | "angle" | "alignment" | "reversed"
+                )
+            {
+                continue;
+            }
+            if key.starts_with("axis_") || key == "reference" {
+                axis_extras.insert(key.clone(), value.clone());
+            } else {
+                self.omitted.borrow_mut().push(key.clone());
+            }
+        }
+        if !axis_extras.is_empty() {
+            if let Some(selection) = self.unread(&Value::Object(axis_extras)) {
+                axis_construction
+                    .inputs
+                    .push(ConstructionInput::coincident(selection));
+            }
+        }
         Some(PatternLayout::Circular(CircularLayout::new(
-            make::axis(origin, axis)?,
+            axis_construction,
             PatternRun::new(
                 Spacing::Span {
                     count: Some(count),

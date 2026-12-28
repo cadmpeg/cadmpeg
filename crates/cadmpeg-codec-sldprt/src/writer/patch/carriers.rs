@@ -61,11 +61,7 @@ pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> Stati
         .map(|node| (&node.id, node.native_ref.as_str()))
         .collect::<HashMap<_, _>>();
     let of_lane = |lane: &FeatureInputLane| {
-        let names = lane
-            .names
-            .iter()
-            .map(|name| (name.id.as_str(), name.value.as_str()))
-            .collect::<HashMap<_, _>>();
+        let names = crate::resolved_features::scalars::name_values(lane);
         let objects = FeatureObjects::new(&native.feature_histories, lane);
         let mut named = HashMap::<_, Vec<_>>::new();
         for (at, scalar) in lane.scalars.iter().enumerate() {
@@ -297,6 +293,7 @@ impl Patcher<'_> {
             self.ctx,
             &self.native.feature_histories,
             &mut self.source.parameters,
+            crate::design_v11::length_unit(&self.image.scan),
         )?;
         for (before, parameter) in driven {
             let value = self

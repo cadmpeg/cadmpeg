@@ -89,6 +89,7 @@ pub(crate) fn parse(
 struct Sizing {
     diameter: PositiveLength,
     pitch: PositiveLength,
+    decimal_comma_assumed: bool,
 }
 
 #[derive(Default)]
@@ -97,6 +98,7 @@ pub(crate) struct Fields {
     pub(crate) pitch: Option<PositiveLength>,
     pub(crate) standard: Option<NonBlankString>,
     pub(crate) designation: Option<NonBlankString>,
+    pub(crate) decimal_comma_assumed: bool,
 }
 
 pub(crate) fn fields(
@@ -113,6 +115,9 @@ pub(crate) fn fields(
         pitch: sizing.as_ref().map(|value| value.pitch),
         standard: NonBlankString::new(definition.standard.clone()),
         designation: NonBlankString::new(definition.designation.clone()),
+        decimal_comma_assumed: sizing
+            .as_ref()
+            .is_some_and(|value| value.decimal_comma_assumed),
     }
 }
 
@@ -123,6 +128,7 @@ pub(crate) struct HoleThreadFields {
     pub(crate) class: Option<NonBlankString>,
     pub(crate) minor_diameter: Option<PositiveLength>,
     pub(crate) pitch: Option<PositiveLength>,
+    pub(crate) decimal_comma_assumed: bool,
 }
 
 impl HoleThreadFields {
@@ -138,7 +144,18 @@ pub(crate) fn hole_fields(
     hole_diameter: PositiveLength,
 ) -> Option<HoleThreadFields> {
     let definition = definition(source, label, definitions, super::HOLE_CLASS_ID)?;
-    let minor_diameter = decimal(&definition.values[5]).and_then(|value| {
+    let scale = match Designation::read(&definition.designation) {
+        Some(Designation::Unified { .. }) => MILLIMETRES_PER_INCH,
+        _ => 1.0,
+    };
+    let mut ambiguous = false;
+    let mut read = |text: &str| {
+        let parsed = parse_decimal(text)?;
+        ambiguous |= parsed.ambiguous_comma;
+        Some(parsed.value)
+    };
+    let minor_diameter = read(&definition.values[5]).and_then(|value| {
+        let value = value * scale;
         let tolerance = MINOR_DIAMETER_TOLERANCE * hole_diameter.get().max(1.0);
         if (value - hole_diameter.get()).abs() <= tolerance {
             PositiveLength::new(value)
@@ -146,8 +163,12 @@ pub(crate) fn hole_fields(
             None
         }
     });
-    let pitch = decimal(&definition.values[7])
-        .and_then(|count| designation_pitch(&definition.designation, count))
+    let pitch = read(&definition.values[7])
+        .and_then(|count| {
+            let (value, stated_ambiguous) = designation_pitch(&definition.designation, count)?;
+            ambiguous |= stated_ambiguous;
+            Some(value)
+        })
         .and_then(PositiveLength::new);
     Some(HoleThreadFields {
         standard: NonBlankString::new(definition.standard.clone()),
@@ -155,24 +176,54 @@ pub(crate) fn hole_fields(
         class: NonBlankString::new(definition.class.clone()),
         minor_diameter,
         pitch,
+        decimal_comma_assumed: ambiguous,
     })
 }
 
-fn decimal(text: &str) -> Option<f64> {
-    let mut separator = false;
+/// A positive finite decimal read from thread or hole-note text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Decimal {
+    pub(crate) value: f64,
+    /// True when the text used a comma followed by exactly three digits, which
+    /// could be read as either a decimal separator or thousands grouping.
+    pub(crate) ambiguous_comma: bool,
+}
+
+pub(crate) fn parse_decimal(text: &str) -> Option<Decimal> {
+    let mut separator = None;
     let mut digits = 0usize;
-    for byte in text.bytes() {
+    for (index, byte) in text.bytes().enumerate() {
         match byte {
             b'0'..=b'9' => digits += 1,
-            b'.' | b',' if !separator => separator = true,
+            b'.' | b',' if separator.is_none() => separator = Some((index, byte)),
             _ => return None,
         }
     }
     if digits == 0 {
         return None;
     }
-    let value: f64 = text.replace(',', ".").parse().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
+    let normalized = if matches!(separator, Some((_, b','))) {
+        text.replace(',', ".")
+    } else {
+        text.to_owned()
+    };
+    let value: f64 = normalized.parse().ok()?;
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    let ambiguous_comma = matches!(
+        separator,
+        Some((index, b',')) if index > 0 && text.len() - index - 1 == 3
+    );
+    Some(Decimal {
+        value,
+        ambiguous_comma,
+    })
+}
+
+#[cfg(test)]
+fn decimal(text: &str) -> Option<f64> {
+    parse_decimal(text).map(|parsed| parsed.value)
 }
 
 pub(crate) enum Designation<'a> {
@@ -192,12 +243,13 @@ impl<'a> Designation<'a> {
     }
 }
 
-fn designation_pitch(designation: &str, count: f64) -> Option<f64> {
+fn designation_pitch(designation: &str, count: f64) -> Option<(f64, bool)> {
     let (stated, pitch) = match Designation::read(designation)? {
         Designation::Metric { pitch, .. } => (pitch, count),
         Designation::Unified { count: stated, .. } => (stated, MILLIMETRES_PER_INCH / count),
     };
-    (decimal(stated)? == count).then_some(pitch)
+    let stated = parse_decimal(stated)?;
+    (stated.value == count).then_some((pitch, stated.ambiguous_comma))
 }
 
 fn definition<'a>(
@@ -244,22 +296,28 @@ impl DefinitionPayload {
         {
             return None;
         }
-        let nominal = decimal(&self.nominal_size)?;
-        let pitch = decimal(&self.values[7])?;
+        let mut ambiguous = false;
+        let mut read = |text: &str| {
+            let parsed = parse_decimal(text)?;
+            ambiguous |= parsed.ambiguous_comma;
+            Some(parsed.value)
+        };
+        let nominal = read(&self.nominal_size)?;
+        let pitch = read(&self.values[7])?;
         let metric = (self.standard == "ANSI Metric M Profile"
             && matches!(form, 0x00ca | 0x10ca | 0x10ce | 0x10ea | 0x10ee))
             || (self.standard == "ISO Metric profile" && matches!(form, 0x00ca | 0x10ee));
         let unified = self.standard == "ANSI Unified Screw Threads" && form == 0x18f2;
         let (stated_nominal, stated_pitch, scale) = match Designation::read(&self.designation)? {
             Designation::Metric { diameter, pitch } if metric => {
-                (decimal(diameter)?, decimal(pitch)?, None)
+                (read(diameter)?, read(pitch)?, None)
             }
             Designation::Unified { size, count } if unified => {
                 let size = match size.split_once('/') {
-                    Some((numerator, denominator)) => decimal(numerator)? / decimal(denominator)?,
-                    None => decimal(size)?,
+                    Some((numerator, denominator)) => read(numerator)? / read(denominator)?,
+                    None => read(size)?,
                 };
-                (size, decimal(count)?, Some(MILLIMETRES_PER_INCH))
+                (size, read(count)?, Some(MILLIMETRES_PER_INCH))
             }
             _ => return None,
         };
@@ -273,6 +331,7 @@ impl DefinitionPayload {
         Some(Sizing {
             diameter: PositiveLength::new(diameter)?,
             pitch: PositiveLength::new(pitch)?,
+            decimal_comma_assumed: ambiguous,
         })
     }
 }
@@ -292,6 +351,12 @@ pub(crate) fn hole_partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss
 pub(crate) fn layout_native_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::InventorLossCode::FeatureThreadDefinitionLayoutNative.counted(count, |count| format!(
         "Retained {count} Inventor thread-definition record(s) whose payload does not consume exactly under the stated grammar; they stay native."
+    ))
+}
+
+pub(crate) fn decimal_comma_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    crate::loss::InventorLossCode::FeatureThreadDecimalCommaAssumed.counted(count, |count| format!(
+        "{count} Inventor thread definition(s) contained a comma followed by three digits; assumed decimal comma rather than thousands grouping."
     ))
 }
 

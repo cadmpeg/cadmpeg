@@ -1076,9 +1076,17 @@ impl<'a> DecodeContext<'a> {
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let identity = &object.identity;
-        let decoded =
-            crate::polyedge::decode(self.expand, object.class_data_range.clone(), self.archive())
-                .map_err(crate::geometry_error::GeometryError::from);
+        let mut warnings = crate::loss::Diagnostics::new();
+        let decoded = crate::polyedge::decode(
+            self.expand,
+            object.class_data_range.clone(),
+            self.archive(),
+            &mut warnings,
+        )
+        .map_err(crate::geometry_error::GeometryError::from);
+        for warning in &warnings {
+            self.scan_diagnostic(source_order, warning);
+        }
         let Some(polyedge) = self.decoded_payload(source_order, "polyedge", decoded)? else {
             return Ok(());
         };
@@ -2171,8 +2179,12 @@ impl<'a> DecodeContext<'a> {
         for source in document_data.opaque_records {
             self.retain_opaque_record(&source)?;
         }
-        let presentation =
-            crate::presentation::install(ctx, self.token, self.scan, self.session.document_mut()?)?;
+        let presentation = crate::presentation::install(
+            self.expand,
+            self.token,
+            self.scan,
+            self.session.document_mut()?,
+        )?;
         self.charge_unstored_dimension_styles()?;
         self.report.typed_losses.extend(presentation.losses);
         given_up.extend(presentation.given_up);
@@ -5845,7 +5857,9 @@ fn build_ir(scan: &Scan<'_>) -> CadIr {
         if let Some(linear) = source_units.absolute_tolerance_millimeters() {
             ir.tolerances.linear = linear;
         }
-        ir.tolerances.angular = source_units.angular_tolerance;
+        if let Some(angular) = source_units.angular_tolerance {
+            ir.tolerances.angular = angular;
+        }
     }
     ir
 }
@@ -5921,14 +5935,20 @@ fn full_source_attributes(
         if let Some(scale) = units.millimeters_per_unit() {
             attribute!("millimeters_per_unit", scale);
         }
-        attribute!("absolute_tolerance_native", units.absolute_tolerance.get());
+        if let Some(absolute) = units.absolute_tolerance {
+            attribute!("absolute_tolerance_native", absolute.get());
+        }
         if let Some(value) = units.absolute_tolerance_millimeters() {
             attribute!("absolute_tolerance_millimeters", value.get());
         } else {
             attribute!("absolute_tolerance_millimeters", "unresolved");
         }
-        attribute!("angular_tolerance", units.angular_tolerance.get());
-        attribute!("relative_tolerance", units.relative_tolerance.get());
+        if let Some(angular) = units.angular_tolerance {
+            attribute!("angular_tolerance", angular.get());
+        }
+        if let Some(relative) = units.relative_tolerance {
+            attribute!("relative_tolerance", relative.get());
+        }
         if let Some(display) = units.distance_display {
             attribute!("distance_display_mode", display.mode);
             attribute!("distance_display_precision", display.precision);
@@ -5967,6 +5987,18 @@ fn full_source_attributes(
     }
     if let Some(url) = &settings.model_url {
         text_attribute!("model_url", url);
+    }
+    if let Some([x, y, z]) = settings.model_basepoint {
+        attribute!("model_basepoint_file_units", format_args!("{x},{y},{z}"));
+    }
+    if let Some(anchor) = &settings.earth_anchor {
+        attribute!(
+            "earth_anchor_position",
+            format_args!(
+                "{},{},{}",
+                anchor.latitude, anchor.longitude, anchor.elevation
+            )
+        );
     }
     let unique_layer_indices =
         cadmpeg_core::decode::unique_keys(scan.metadata.layers.iter().map(|layer| layer.index));
