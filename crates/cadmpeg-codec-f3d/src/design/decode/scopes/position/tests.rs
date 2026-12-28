@@ -6,6 +6,14 @@ fn read(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<DesignCapturedPositions> {
+    read_marked(bytes, scope, types).map(|(positions, _)| positions)
+}
+
+fn read_marked(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+) -> Option<(DesignCapturedPositions, bool)> {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     crate::test_support::with_decode_context(|ctx| {
         decode(ctx, bytes, &records, scope, types, None).unwrap()
@@ -93,7 +101,7 @@ fn a_zero_marker_wrapper_joins_the_keys_of_each_path_record_that_it_names() {
             assert!(positions.valid_for_scope(&scope));
             let joined = "the path records of one wrapper are read as one path";
             let assumed = |bytes: &[u8], positions| {
-                assumptions(bytes, &scope, &types, positions)
+                assumptions(bytes, &scope, &types, positions, false)
                     .is_some_and(|loss| loss.message.contains(joined))
             };
             assert!(assumed(&bytes, &positions));
@@ -118,13 +126,21 @@ fn a_wrapper_that_ends_the_stream_yields_to_one_with_a_record_after_it() {
         &[&[OCCURRENCE_KEY]],
     );
     let closing = bytes.split_off(bytes.len() - 11);
-    let single = read(&[bytes.as_slice(), &closing].concat(), &scope, &types).unwrap();
+    let (single, set_aside) =
+        read_marked(&[bytes.as_slice(), &closing].concat(), &scope, &types).unwrap();
+    assert!(!set_aside);
     assert_eq!(single.rows[0].path_index, Some(0));
-    assert!(assumptions(&bytes, &scope, &types, &single)
+    assert!(assumptions(&bytes, &scope, &types, &single, false)
         .is_none_or(|loss| !loss.message.contains("one wrapper")));
     let envelope = bytes[scope_bytes.len()..].to_vec();
     bytes.extend(envelope);
-    assert_eq!(read(&bytes, &scope, &types), Some(single));
+    let (positions, set_aside) = read_marked(&bytes, &scope, &types).unwrap();
+    assert_eq!(positions, single);
+    assert!(set_aside);
+    assert!(assumptions(&bytes, &scope, &types, &positions, set_aside)
+        .unwrap()
+        .message
+        .contains("has priority over one whose wrapper ends the stream"));
     bytes.extend(closing);
     let repeated = read(&bytes, &scope, &types).unwrap();
     assert!(repeated.rows[0].path_index.is_none());

@@ -881,6 +881,53 @@ fn an_archive_joint_whose_path_stops_inside_an_insert_is_kept() {
 }
 
 #[test]
+fn an_archive_joint_that_names_an_insert_stays_beside_an_unread_path() {
+    use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for keyed_by_insert in [true, false] {
+        let (mut model, mut joints, insertion) = standalone_joint_model(Vec::new());
+        let id = |name: &str| {
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{name}")).unwrap()
+        };
+        let (local, child) = (id("local"), id("local:child"));
+        let mut placed = model.occurrences[0].clone();
+        placed.id = local.clone();
+        model.occurrences.push(placed);
+        joints[0].connectors[1].operand = Operand::occurrence(
+            local.clone(),
+            "local-key".to_owned(),
+            vec!["unread-key".to_owned()],
+        );
+        let decoded = joints.clone();
+        let mut children = KeyedChildren::new();
+        children.insert(local, "another-key", &child);
+        let inserted = keyed_by_insert.then_some(&insertion).into_iter().collect();
+        let mut losses = Vec::new();
+        rebind_joints(
+            &mut JointRows {
+                occurrences: &model.occurrences,
+                inserted: &inserted,
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
+            JointRebind::All,
+            &mut losses,
+        );
+        let code = if keyed_by_insert {
+            assert_eq!(joints, decoded);
+            crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed
+        } else {
+            assert!(joints.is_empty());
+            crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved
+        };
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code, code.kind());
+    }
+}
+
+#[test]
 fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
     use cadmpeg_ir::ids::OccurrenceId;
     const FIRST: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";

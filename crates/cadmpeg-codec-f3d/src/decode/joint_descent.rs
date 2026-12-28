@@ -103,18 +103,27 @@ pub(crate) fn rebind_joint_descent(
         &external,
         member_roots,
     );
-    let root_keys = ir
-        .model
-        .occurrences
-        .iter()
-        .filter_map(|occurrence| {
-            let native = occurrence.native_ref.as_ref()?.as_str();
-            Some((
-                occurrence.id.clone(),
-                keys.key(native)?.to_ascii_lowercase(),
-            ))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut root_keys = RootKeys::default();
+    for occurrence in &ir.model.occurrences {
+        let Some(native) = occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
+            continue;
+        };
+        let settled = keys.settled_member_key(native);
+        if let Some(key) = settled {
+            root_keys
+                .settled
+                .insert(occurrence.id.clone(), key.to_ascii_lowercase());
+        }
+        if let Some(key) = settled.or_else(|| keys.key(native)) {
+            root_keys
+                .all
+                .insert(occurrence.id.clone(), key.to_ascii_lowercase());
+        }
+    }
     let inserted = ir
         .model
         .occurrences
@@ -159,11 +168,19 @@ pub(crate) fn rebind_joint_descent(
     Ok(())
 }
 
+/// The occurrence keys of the linked members. The settled keys select first, and
+/// the keys that yield only where the settled keys select no one member.
+#[derive(Default)]
+pub(crate) struct RootKeys {
+    pub(crate) settled: BTreeMap<OccurrenceId, String>,
+    pub(crate) all: BTreeMap<OccurrenceId, String>,
+}
+
 pub(crate) fn bind_linked_operand(
     operand: &mut cadmpeg_f3d_native::records::feature::scope_joint::Operand,
     joint: &str,
     assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
-    root_keys: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
+    root_keys: &RootKeys,
     children: &KeyedOccurrences<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
@@ -173,25 +190,32 @@ pub(crate) fn bind_linked_operand(
     else {
         return;
     };
-    let keyed = assets.iter().any(|(root, asset)| {
-        asset.eq_ignore_ascii_case(document.as_str()) && root_keys.contains_key(root)
-    });
-    let mut candidates = std::collections::BTreeSet::new();
-    for (root, asset) in assets {
-        if !asset.eq_ignore_ascii_case(document.as_str()) {
-            continue;
+    let select = |root_keys: &BTreeMap<OccurrenceId, String>| {
+        let keyed = assets.iter().any(|(root, asset)| {
+            asset.eq_ignore_ascii_case(document.as_str()) && root_keys.contains_key(root)
+        });
+        let mut candidates = std::collections::BTreeSet::new();
+        for (root, asset) in assets {
+            if !asset.eq_ignore_ascii_case(document.as_str()) {
+                continue;
+            }
+            if keyed
+                && !root_keys
+                    .get(root)
+                    .is_some_and(|key| key.eq_ignore_ascii_case(&operand.object))
+            {
+                continue;
+            }
+            let descent = children.descend(root, &operand.subelements);
+            if descent.consumed == operand.subelements.len() {
+                candidates.insert(descent.occurrence.clone());
+            }
         }
-        if keyed
-            && !root_keys
-                .get(root)
-                .is_some_and(|key| key.eq_ignore_ascii_case(&operand.object))
-        {
-            continue;
-        }
-        let descent = children.descend(root, &operand.subelements);
-        if descent.consumed == operand.subelements.len() {
-            candidates.insert(descent.occurrence.clone());
-        }
+        candidates
+    };
+    let mut candidates = select(&root_keys.settled);
+    if candidates.len() != 1 {
+        candidates = select(&root_keys.all);
     }
     if candidates.len() == 1 {
         if let Some(occurrence) = candidates.into_iter().next() {
@@ -393,7 +417,7 @@ pub(crate) fn retain_complete_joint(
         }
     }
     if mode == JointRebind::CompleteScopes
-        || (nested_in_insert || has_external_operand(joint))
+        || (names_insert(joint, inserted) || has_external_operand(joint))
             && has_qualified_operands(joint, instances)
     {
         losses.push(F3dLossCode::AssemblyJointSourceBindingAssumed.note(format!(
@@ -417,6 +441,15 @@ fn stops_inside_insert(
             &connector.operand.container,
             OperandContainer::Occurrence { occurrence, .. }
                 if inserted.contains(occurrence) && !connector.operand.subelements.is_empty()
+        )
+    })
+}
+
+fn names_insert(joint: &ScopeJoint, inserted: &std::collections::BTreeSet<&OccurrenceId>) -> bool {
+    joint.connectors.iter().any(|connector| {
+        matches!(
+            &connector.operand.container,
+            OperandContainer::Occurrence { occurrence, .. } if inserted.contains(occurrence)
         )
     })
 }

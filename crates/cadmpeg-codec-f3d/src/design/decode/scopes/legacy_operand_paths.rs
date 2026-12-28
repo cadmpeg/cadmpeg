@@ -490,22 +490,16 @@ pub(super) fn exact_legacy_class_388_operand_paths(
     let operand_path = |relative_offset: usize| {
         let (locator_record_index, locator_reference_offset) =
             exact_same_segment_record_reference(bytes, scope_at.checked_add(relative_offset)?)?;
-        unique_envelope(
-            bytes,
-            records,
-            locator_record_index,
-            search_start,
-            |locator_at| {
-                exact_legacy_class_388_operand_path_envelope(
-                    bytes,
-                    records,
-                    scope,
-                    locator_record_index,
-                    locator_reference_offset,
-                    locator_at,
-                )
-            },
-        )
+        unique_envelope(records, locator_record_index, search_start, |locator_at| {
+            exact_legacy_class_388_operand_path_envelope(
+                bytes,
+                records,
+                scope,
+                locator_record_index,
+                locator_reference_offset,
+                locator_at,
+            )
+        })
     };
     let paths = [
         operand_path(class_388_assemble::OPERAND_PATH_LOCATOR_REFERENCES)?,

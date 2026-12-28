@@ -439,6 +439,7 @@ mod tests {
                     offset: 40,
                 }),
                 carrier_moved: false,
+                key_yields: false,
                 placement: None,
             });
         }

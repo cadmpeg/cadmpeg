@@ -84,41 +84,52 @@ pub(super) fn envelope_search_start(scope: &DesignParameterScope) -> Option<usiz
         .checked_add(crate::layout::indexed_design_record_header::LEN)
 }
 
-/// The one path that `parse` reads for a record. A path whose wrapper has a
-/// record after it has priority over a path whose wrapper ends the stream.
 pub(super) fn unique_envelope(
-    bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
     start: usize,
     mut parse: impl FnMut(usize) -> Option<DesignAssemblyOperandPath>,
 ) -> Option<DesignAssemblyOperandPath> {
-    let ends_stream = |path: &DesignAssemblyOperandPath| {
-        usize::try_from(path.link().wrapper_byte_offset)
-            .ok()
-            .and_then(|at| next_indexed_record_offset(bytes, at.checked_add(1)?))
-            .is_none()
-    };
-    let mut found: Option<(bool, DesignAssemblyOperandPath)> = None;
-    let mut repeated = false;
+    let mut found = None;
     for &at in records.offsets(record_index) {
         if at < start {
             continue;
         }
-        let Some(path) = parse(at) else {
-            continue;
-        };
-        let last = ends_stream(&path);
-        match &found {
-            Some((held_last, _)) if *held_last == last => repeated = true,
-            Some((false, _)) => {}
-            _ => {
-                repeated = false;
-                found = Some((last, path));
+        if let Some(path) = parse(at) {
+            if found.replace(path).is_some() {
+                return None;
             }
         }
     }
-    found.filter(|_| !repeated).map(|(_, path)| path)
+    found
+}
+
+/// The one locator path of a Position row, and whether it has priority over a
+/// path whose wrapper ends the stream.
+fn position_envelope(
+    bytes: &[u8],
+    offsets: impl Iterator<Item = usize>,
+    parse: impl FnMut(usize) -> Option<DesignAssemblyOperandPath>,
+) -> Option<(DesignAssemblyOperandPath, bool)> {
+    let (mut followed, mut last) = ((None, 0_usize), (None, 0_usize));
+    for path in offsets.filter_map(parse) {
+        let ends_stream = usize::try_from(path.link().wrapper_byte_offset)
+            .ok()
+            .and_then(|at| next_indexed_record_offset(bytes, at.checked_add(1)?))
+            .is_none();
+        let (held, count) = if ends_stream {
+            &mut last
+        } else {
+            &mut followed
+        };
+        *held = Some(path);
+        *count += 1;
+    }
+    match (followed, last) {
+        ((Some(path), 1), (_, set_aside)) => Some((path, set_aside != 0)),
+        ((None, _), (Some(path), 1)) => Some((path, false)),
+        _ => None,
+    }
 }
 
 pub(super) fn separate_envelopes<'p>(
@@ -160,7 +171,7 @@ fn referenced_operand_path(
     let ((locator_record_index, locator_reference_offset), start) =
         local_record_reference(bytes, reference_at, typed_references)
             .zip(envelope_search_start(scope))?;
-    unique_envelope(bytes, records, locator_record_index, start, |locator_at| {
+    unique_envelope(records, locator_record_index, start, |locator_at| {
         exact_assembly_operand_path_envelope(
             bytes,
             scope,
@@ -201,6 +212,7 @@ pub(super) fn exact_rigid_group_member_paths(
     separate_envelopes(bytes, leading.iter().chain(&paths)).then_some(paths)
 }
 
+/// The locator path of a Position row, with the mark of [`position_envelope`].
 pub(super) fn exact_position_operand_path(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -208,7 +220,7 @@ pub(super) fn exact_position_operand_path(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     target: &Located<u32>,
-) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
+) -> Result<Option<(DesignAssemblyOperandPath, bool)>, CodecError> {
     let Some(position) = super::position::registered(scope, types) else {
         return Ok(None);
     };
@@ -225,7 +237,8 @@ pub(super) fn exact_position_operand_path(
         return Ok(None);
     };
     let mut refused = None;
-    let path = unique_envelope(bytes, records, target.value, start, |at| {
+    let offsets = records.offsets(target.value).iter().copied();
+    let path = position_envelope(bytes, offsets.filter(|at| *at >= start), |at| {
         exact_assembly_operand_path_envelope(
             bytes,
             scope,
@@ -552,8 +565,8 @@ fn exact_assembly_operand_path_envelope(
         record_at = next;
     };
     let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
-    let wrapper_end =
-        next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?).unwrap_or(bytes.len());
+    let wrapper_end = next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)
+        .or_else(|| position_identity.then_some(bytes.len()))?;
     let (path_references, path_references_end) = located_references_at(
         bytes,
         wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_WORD)?,

@@ -15,6 +15,8 @@ fn carried<'a>(keys: BTreeMap<&'a str, (Option<&'a str>, &'a str)>) -> OperandKe
     OperandKeys {
         keys,
         inserted: BTreeSet::new(),
+        yielding: BTreeSet::new(),
+        members: BTreeMap::new(),
     }
 }
 
@@ -69,48 +71,142 @@ fn identity_and_native_key_matches_on_distinct_children_leave_the_path_unconsume
     assert_eq!(descent.ambiguous, Some("xref-0-0"));
 }
 
+const STREAM: &str = "f3d:Design/BulkStream.dat";
+const KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+const OWN: &str = "11111111-2222-3333-4444-555555555555";
+const ROLE: &str = "cccccccc-dddd-eeee-ffff-000000000000";
+
+fn insert(record: u32, carrier: u32, yields: bool) -> DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    let mut scope = DesignParameterScope::try_empty(
+        &format!("{STREAM}:design-parameter-scope#{record}"),
+        DesignFeatureKind::ComponentInsert,
+        record,
+    )
+    .unwrap();
+    if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
+        slot.construction = Some(
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "relation_record_index": 8, "carrier_record_index": carrier,
+                "neutron_role": ROLE, "neutron_role_offset": 259,
+                "occurrence_key": KEY, "occurrence_key_offset": 40, "key_yields": yields,
+                "transform": cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+            }))
+            .unwrap(),
+        );
+    }
+    scope
+}
+
+fn reference(own: Option<&str>) -> XrefReference {
+    let mut reference: XrefReference =
+        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "id": "f3d:xref:reference#0", "ordinal": 0,
+            "from": "root.f3d", "relative_path": "part.f3d",
+            "neutron_role": ROLE, "neutron_data": "",
+            "placement_source": {"stream": STREAM, "carrier_record_index": 7}
+        }))
+        .unwrap();
+    reference.placement_source.as_mut().unwrap().occurrence_guid =
+        own.map(|own| own.to_owned().try_into().unwrap());
+    reference.transform = Some(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap(),
+    );
+    reference
+}
+
 #[test]
-fn an_insert_key_yields_to_each_other_placed_record_with_the_same_key() {
-    const STREAM: Option<&str> = Some("f3d:Design/BulkStream.dat");
+fn a_yielding_key_gives_way_to_each_other_placed_record_of_its_document() {
     let placed = |name: &str| {
         let mut placed = occurrence(name);
         placed.native_ref = Some(cadmpeg_ir::ids::Identity::new(format!("f3d:{name}")).unwrap());
         placed
     };
+    let stream = Some(STREAM);
     let rows = [
-        ("f3d:local", (STREAM, "KEY")),
-        ("f3d:insert", (STREAM, "key")),
-        ("f3d:other", (Some("f3d:Other/BulkStream.dat"), "key")),
-        ("f3d:twin-a", (STREAM, "twin")),
-        ("f3d:twin-b", (STREAM, "twin")),
+        ("f3d:local", (stream, "KEY")),
+        ("f3d:insert", (stream, "key")),
+        ("f3d:beside", (Some("f3d:Other/BulkStream.dat"), "key")),
+        (
+            "f3d:member",
+            (Some("f3d:part@Design/BulkStream.dat"), "key"),
+        ),
+        ("f3d:twin-a", (stream, "twin")),
+        ("f3d:twin-b", (stream, "twin")),
+        ("f3d:settled-a", (stream, "settled")),
+        ("f3d:settled-b", (stream, "settled")),
     ];
-    let keys = |occurrences: &[Occurrence]| {
+    let yielding = BTreeSet::from([
+        "f3d:insert",
+        "f3d:beside",
+        "f3d:member",
+        "f3d:twin-a",
+        "f3d:twin-b",
+    ]);
+    let keyed = |occurrences: &[Occurrence]| {
+        let mut inserted = yielding.clone();
+        inserted.extend(["f3d:settled-a", "f3d:settled-b"]);
         let keys = OperandKeys {
             keys: BTreeMap::from(rows),
-            inserted: BTreeSet::from(["f3d:insert", "f3d:other", "f3d:twin-a", "f3d:twin-b"]),
+            inserted,
+            yielding: yielding.clone(),
+            members: BTreeMap::new(),
         }
         .among(occurrences);
         rows.map(|(id, _)| (keys.key(id).is_some(), keys.is_inserted(id)))
     };
-    let all = ["local", "insert", "other", "twin-a", "twin-b"].map(placed);
+    const KEPT: (bool, bool) = (true, true);
+    const GONE: (bool, bool) = (false, false);
+    let all = rows.map(|(id, _)| placed(id.strip_prefix("f3d:").unwrap()));
     assert_eq!(
-        keys(&all),
-        [
-            (true, false),
-            (false, false),
-            (true, true),
-            (false, false),
-            (false, false),
-        ]
+        keyed(&all),
+        [(true, false), GONE, GONE, KEPT, GONE, GONE, KEPT, KEPT]
     );
     assert_eq!(
-        keys(&["insert", "insert", "twin-a"].map(placed)),
-        [
-            (true, false),
-            (true, true),
-            (true, true),
-            (true, true),
-            (true, true),
-        ]
+        keyed(&["insert", "insert", "twin-a"].map(placed)),
+        [(true, false), KEPT, KEPT, KEPT, KEPT, KEPT, KEPT, KEPT]
     );
+}
+
+#[test]
+fn an_attributed_insert_keeps_its_key_and_another_insert_yields_it() {
+    let own = reference(Some(KEY));
+    for (yields, expected) in [(false, Some(KEY)), (true, None)] {
+        let scopes = [insert(100, 9, yields)];
+        let keys = OperandKeys::new(&[], std::slice::from_ref(&own), &scopes);
+        assert_eq!(keys.key(&scopes[0].id), expected);
+        assert_eq!(keys.key(&own.id), Some(KEY));
+    }
+    let twins = [insert(100, 8, false), insert(200, 9, false)];
+    let placed = twins.each_ref().map(|scope| {
+        let mut placed = occurrence(&scope.record_index.to_string());
+        placed.native_ref = Some(cadmpeg_ir::ids::Identity::new(scope.id.clone()).unwrap());
+        placed
+    });
+    let keys = OperandKeys::new(&[], &[], &twins).among(&placed);
+    assert!(twins.iter().all(|scope| keys.key(&scope.id) == Some(KEY)));
+}
+
+#[test]
+fn a_reference_takes_the_key_of_its_insert_only_without_a_key_of_its_own() {
+    for (own, yields, key, settled) in [
+        (None, true, KEY, None),
+        (None, false, KEY, Some(KEY)),
+        (Some(OWN), true, OWN, Some(OWN)),
+        (Some(OWN), false, OWN, Some(KEY)),
+    ] {
+        let references = [reference(own)];
+        let scopes = [insert(100, 7, yields)];
+        let keys = OperandKeys::new(&[], &references, &scopes);
+        assert_eq!(keys.key(&references[0].id), Some(key));
+        assert_eq!(keys.settled_member_key(&references[0].id), settled);
+        assert_eq!(keys.key(&scopes[0].id), (!yields).then_some(KEY));
+    }
 }

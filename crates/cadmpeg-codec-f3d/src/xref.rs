@@ -710,7 +710,7 @@ fn single_match(matches: Vec<&XrefReference>) -> InsertReferenceMatch<'_> {
 }
 
 pub(crate) fn component_insert_scope_reference<'a>(
-    references: &'a [XrefReference],
+    references: impl IntoIterator<Item = &'a XrefReference>,
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
 ) -> InsertReferenceMatch<'a> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
@@ -726,7 +726,7 @@ pub(crate) fn component_insert_scope_reference<'a>(
         return InsertReferenceMatch::None;
     };
     let matches = references
-        .iter()
+        .into_iter()
         .filter(|reference| {
             reference.placement_source.as_ref().is_some_and(|source| {
                 source.stream == stream && source.carrier_record_index == carrier
@@ -737,7 +737,7 @@ pub(crate) fn component_insert_scope_reference<'a>(
 }
 
 pub(crate) fn component_insert_reference<'a>(
-    references: &'a [XrefReference],
+    references: impl IntoIterator<Item = &'a XrefReference>,
     stream: &str,
     construction: &DesignComponentInsertConstruction,
 ) -> InsertReferenceMatch<'a> {
@@ -746,7 +746,7 @@ pub(crate) fn component_insert_reference<'a>(
         .as_ref()
         .is_some_and(|placement| placement.carrier_offset.is_none());
     let matches = references
-        .iter()
+        .into_iter()
         .filter(|reference| {
             reference.neutron_role.as_str() == construction.neutron_role
                 && reference.placement_source.as_ref().is_some_and(|source| {

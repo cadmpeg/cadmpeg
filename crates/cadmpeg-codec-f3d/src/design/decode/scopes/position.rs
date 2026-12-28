@@ -116,6 +116,7 @@ pub(super) fn assumptions(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     positions: &DesignCapturedPositions,
+    path_set_aside: bool,
 ) -> Option<LossNote> {
     let registered = names_registered_records(positions, types);
     let mut assumed = Vec::new();
@@ -159,6 +160,12 @@ pub(super) fn assumptions(
                 .to_owned(),
         );
     }
+    if path_set_aside {
+        assumed.push(
+            "a locator path with a record after its wrapper has priority over one whose wrapper ends the stream (DR-550)"
+                .to_owned(),
+        );
+    }
     if positions.rows.iter().any(|row| row.flag) {
         assumed.push("the set flag byte of a row does not change the row".to_owned());
     }
@@ -195,6 +202,8 @@ fn attempt(
     }
 }
 
+/// The captured positions of `scope`, and whether the reading sets aside a
+/// locator path whose wrapper ends the stream.
 pub(in crate::design) fn decode(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -202,7 +211,8 @@ pub(in crate::design) fn decode(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     operation_base: Option<u32>,
-) -> Result<Option<DesignCapturedPositions>, CodecError> {
+) -> Result<Option<(DesignCapturedPositions, bool)>, CodecError> {
+    let set_aside = std::cell::Cell::new(false);
     let Some(version) = registered(scope, types) else {
         return Ok(None);
     };
@@ -228,28 +238,30 @@ pub(in crate::design) fn decode(
             rows,
             paths: Vec::new(),
         };
-        with_paths(ctx, bytes, records, scope, types, positions)
+        with_paths(ctx, (bytes, records), scope, types, positions, &set_aside)
     };
     let general = attempt(ctx, |ctx| match read_prefix(ctx, bounded, scope, version) {
         Some((prefix, view, count)) => read(ctx, Some(prefix), view, count),
         None => Ok(None),
     })?;
-    if general.is_some() {
-        return Ok(general);
+    if let Some(positions) = general {
+        return Ok(Some((positions, set_aside.get())));
     }
-    match single_row(bounded, end, scope, version) {
-        Some((view, count)) => attempt(ctx, |ctx| read(ctx, None, view, count)),
-        None => Ok(None),
-    }
+    set_aside.set(false);
+    let Some((view, count)) = single_row(bounded, end, scope, version) else {
+        return Ok(None);
+    };
+    let single = attempt(ctx, |ctx| read(ctx, None, view, count))?;
+    Ok(single.map(|positions| (positions, set_aside.get())))
 }
 
 fn with_paths(
     ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
+    (bytes, records): (&[u8], &IndexedRecordOffsets),
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     mut positions: DesignCapturedPositions,
+    set_aside: &std::cell::Cell<bool>,
 ) -> Result<Option<DesignCapturedPositions>, CodecError> {
     let mut by_target = std::collections::BTreeMap::new();
     for position in &mut positions.rows {
@@ -264,7 +276,8 @@ fn with_paths(
                     types,
                     &position.target,
                 )?;
-                let index = path.map(|path| {
+                let index = path.map(|(path, preferred)| {
+                    set_aside.set(set_aside.get() || preferred);
                     let index = positions.paths.len();
                     positions.paths.push(path);
                     index

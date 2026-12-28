@@ -4253,6 +4253,7 @@ mod tests {
                     neutron_role_offset: 0,
                     occurrence_key: None,
                     carrier_moved: false,
+                    key_yields: false,
                     placement: None,
                 },
             );

@@ -29,45 +29,27 @@ pub(crate) fn insert_key(scope: &DesignParameterScope) -> Option<(&str, &str)> {
     Some((scope.id.as_str(), scope.component_insert_occurrence_key()?))
 }
 
-/// The record that takes the key of an insert, and the key: the reference that
-/// the insert joins, or the scope. A reference with a key of its own takes
-/// none. An insert that joins no reference gives its key to none when a
-/// reference has the same key. An insert that agrees with several references has
-/// no occurrence and no key.
-pub(crate) fn placed_insert_key<'a>(
-    references: &'a [XrefReference],
-    scope: &'a DesignParameterScope,
-) -> Option<(&'a str, &'a str)> {
-    let (id, key) = insert_key(scope)?;
-    match crate::xref::component_insert_scope_reference(references, scope) {
-        InsertReferenceMatch::One(reference) => {
-            return reference_key(reference)
-                .is_none()
-                .then_some((reference.id.as_str(), key));
-        }
-        InsertReferenceMatch::Ambiguous(_) => return None,
-        InsertReferenceMatch::None => {}
-    }
-    let stream = cadmpeg_f3d_native::ids::native_stream(id)?;
-    let referenced = references.iter().any(|reference| {
-        reference
-            .placement_source
-            .as_ref()
-            .is_some_and(|source| source.stream == stream)
-            && reference_key(reference).is_some_and(|(_, own)| own.eq_ignore_ascii_case(key))
-    });
-    (!referenced).then_some((id, key))
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyMode {
     NativeOnly,
     NativeAndSegment,
 }
 
+/// The keys of the occurrences. An insert gives its key to its own occurrence or
+/// to the reference that it joins. A key that yields names an occurrence only
+/// while no other record of the document has it.
 pub(crate) struct OperandKeys<'a> {
     keys: BTreeMap<&'a str, (Option<&'a str>, &'a str)>,
+    /// The records whose key an insert gives.
     inserted: BTreeSet<&'a str>,
+    yielding: BTreeSet<&'a str>,
+    /// The keys that the inserts give to linked members in place of their own.
+    members: BTreeMap<&'a str, &'a str>,
+}
+
+fn document_key(stream: Option<&str>, key: &str) -> (String, String) {
+    let document = stream.map_or("", cadmpeg_f3d_native::ids::document_prefix);
+    (document.to_owned(), key.to_ascii_lowercase())
 }
 
 impl<'a> OperandKeys<'a> {
@@ -76,31 +58,97 @@ impl<'a> OperandKeys<'a> {
         references: &'a [XrefReference],
         scopes: &'a [DesignParameterScope],
     ) -> Self {
-        let carriers = carriers.iter().map(|carrier| {
-            let (id, key) = carrier_key(carrier);
-            (id, (cadmpeg_f3d_native::ids::native_stream(id), key))
-        });
-        let inserts = scopes
+        let mut keys = carriers
             .iter()
-            .filter_map(|scope| {
-                let (id, key) = placed_insert_key(references, scope)?;
-                Some((id, (cadmpeg_f3d_native::ids::native_stream(&scope.id), key)))
+            .map(|carrier| {
+                let (id, key) = carrier_key(carrier);
+                (id, (cadmpeg_f3d_native::ids::native_stream(id), key))
             })
-            .collect::<Vec<_>>();
-        let inserted = inserts.iter().map(|(id, _)| *id).collect();
-        let references = references.iter().filter_map(|reference| {
-            let (id, key) = reference_key(reference)?;
-            let stream = reference.placement_source.as_ref()?.stream.as_str();
-            Some((id, (Some(stream), key)))
-        });
+            .collect::<BTreeMap<_, _>>();
+        let mut referenced = BTreeSet::new();
+        let mut by_carrier = HashMap::<_, Vec<&XrefReference>>::new();
+        for reference in references {
+            let Some(source) = &reference.placement_source else {
+                continue;
+            };
+            by_carrier
+                .entry((source.stream.as_str(), source.carrier_record_index))
+                .or_default()
+                .push(reference);
+            if let Some((id, key)) = reference_key(reference) {
+                let stream = Some(source.stream.as_str());
+                referenced.insert(document_key(stream, key));
+                keys.insert(id, (stream, key));
+            }
+        }
+        let mut inserted = BTreeSet::new();
+        let mut members = BTreeMap::new();
+        let mut given = BTreeMap::<_, Vec<_>>::new();
+        for scope in scopes {
+            let Some((id, key)) = insert_key(scope) else {
+                continue;
+            };
+            let stream = cadmpeg_f3d_native::ids::native_stream(id);
+            let yields = scope.component_insert_key_yields();
+            if !yields {
+                keys.insert(id, (stream, key));
+                inserted.insert(id);
+            }
+            let carrier = scope.component_insert_construction().map_or_else(
+                || scope.component_insert_placement()?.carrier_record_index,
+                |construction| Some(construction.carrier_record_index),
+            );
+            let placed = carrier
+                .and_then(|carrier| {
+                    let stream = stream.unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+                    by_carrier.get(&(stream, u64::from(carrier)))
+                })
+                .into_iter()
+                .flatten()
+                .copied();
+            let record = match crate::xref::component_insert_scope_reference(placed, scope) {
+                InsertReferenceMatch::One(reference) => {
+                    if !yields {
+                        members.insert(reference.id.as_str(), key);
+                    }
+                    if reference_key(reference).is_some() {
+                        continue;
+                    }
+                    reference.id.as_str()
+                }
+                InsertReferenceMatch::None
+                    if yields && !referenced.contains(&document_key(stream, key)) =>
+                {
+                    id
+                }
+                InsertReferenceMatch::None | InsertReferenceMatch::Ambiguous(_) => continue,
+            };
+            given.entry(record).or_default().push((stream, key));
+        }
+        let mut yielding = BTreeSet::new();
+        for (record, stated) in given {
+            let [first, rest @ ..] = stated.as_slice() else {
+                continue;
+            };
+            if rest
+                .iter()
+                .all(|(_, key)| key.eq_ignore_ascii_case(first.1))
+            {
+                keys.insert(record, *first);
+                inserted.insert(record);
+                yielding.insert(record);
+            }
+        }
         Self {
-            keys: carriers.chain(inserts).chain(references).collect(),
+            keys,
             inserted,
+            yielding,
+            members,
         }
     }
 
-    /// These keys without each insert key that another placed record of the
-    /// same stream has, so that an insert makes no other occurrence ambiguous.
+    /// These keys without each yielding key that another placed record of the
+    /// same document has.
     pub(crate) fn among(mut self, occurrences: &[Occurrence]) -> Self {
         let mut owners = HashMap::<_, BTreeSet<&str>>::new();
         for occurrence in occurrences {
@@ -112,18 +160,27 @@ impl<'a> OperandKeys<'a> {
                 continue;
             };
             owners
-                .entry((*stream, key.to_ascii_lowercase()))
+                .entry(document_key(*stream, key))
                 .or_default()
                 .insert(*id);
         }
         for ids in owners.values().filter(|ids| ids.len() > 1) {
             for id in ids {
-                if self.inserted.remove(id) {
+                if self.yielding.remove(id) {
+                    self.inserted.remove(id);
                     self.keys.remove(id);
                 }
             }
         }
         self
+    }
+
+    /// The key of the linked member that `record` places, when it does not yield.
+    pub(crate) fn settled_member_key(&self, record: &str) -> Option<&'a str> {
+        self.members
+            .get(record)
+            .copied()
+            .or_else(|| self.key(record).filter(|_| !self.yielding.contains(record)))
     }
 
     pub(crate) fn key(&self, record: &str) -> Option<&'a str> {

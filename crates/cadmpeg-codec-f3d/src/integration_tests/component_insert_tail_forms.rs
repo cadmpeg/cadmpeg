@@ -269,8 +269,12 @@ fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
         (unposed, unposed_scope, Some(REPEATED), false),
         (differing, differing_scope, Some(REPEATED), false),
     ] {
-        let (construction, _) = tail_form(&bytes, &scope).unwrap();
+        let (construction, form) = tail_form(&bytes, &scope).unwrap();
         assert!(!construction.carrier_moved);
+        assert_eq!(
+            construction.key_yields,
+            expected.is_some() && !matches!(form.frame_length, 403)
+        );
         assert_eq!(
             construction
                 .occurrence_key

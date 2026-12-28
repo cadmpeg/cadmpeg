@@ -304,6 +304,9 @@ pub struct DesignComponentInsertConstruction {
     /// Whether an attributed carrier of the 400-byte matrix scope stores another
     /// pose than the scope: the occurrence moved after the insertion.
     pub carrier_moved: bool,
+    /// Whether the occurrence key yields to an equal key of another record. The
+    /// key of an attributed carrier that gives the role does not yield.
+    pub key_yields: bool,
     /// Explicit scope-local placement and its optional repeated carrier location.
     /// Absence is the encoded identity form.
     pub placement: Option<DesignComponentInsertMatrix>,
@@ -375,6 +378,9 @@ struct DesignComponentInsertConstructionWire {
     /// pose than the scope.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     carrier_moved: bool,
+    /// Whether the occurrence key yields to an equal key of another record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    key_yields: bool,
     /// Row-major local occurrence transform in centimetres.
     transform: SketchPlacementMatrix,
     /// Byte offset of the first scope-local transform scalar. `None` is the
@@ -411,6 +417,8 @@ impl Serialize for DesignComponentInsertConstruction {
             occurrence_key_offset: Option<u64>,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             carrier_moved: bool,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            key_yields: bool,
             transform: SketchPlacementMatrix,
             #[serde(skip_serializing_if = "Option::is_none")]
             transform_offset: Option<u64>,
@@ -426,6 +434,7 @@ impl Serialize for DesignComponentInsertConstruction {
             occurrence_key: self.occurrence_key.as_ref().map(|key| &key.value),
             occurrence_key_offset: self.occurrence_key.as_ref().map(|key| key.offset),
             carrier_moved: self.carrier_moved,
+            key_yields: self.key_yields,
             transform: *self.transform(),
             transform_offset: self.transform_offset(),
             carrier_transform_offset: self.carrier_transform_offset(),
@@ -455,6 +464,9 @@ impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertCon
         if wire.carrier_moved && (placement.is_none() || wire.carrier_transform_offset.is_some()) {
             return Err("carrier_moved requires a transform that only the scope stores".into());
         }
+        if wire.key_yields && occurrence_key.is_none() {
+            return Err("key_yields requires occurrence_key".into());
+        }
         Ok(Self {
             relation_record_index: wire.relation_record_index,
             carrier_record_index: wire.carrier_record_index,
@@ -463,6 +475,7 @@ impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertCon
             neutron_role_offset: wire.neutron_role_offset,
             occurrence_key,
             carrier_moved: wire.carrier_moved,
+            key_yields: wire.key_yields,
             placement,
         })
     }
@@ -483,6 +496,7 @@ impl From<DesignComponentInsertConstruction> for DesignComponentInsertConstructi
             occurrence_key: record.occurrence_key.as_ref().map(|key| key.value.clone()),
             occurrence_key_offset: record.occurrence_key.as_ref().map(|key| key.offset),
             carrier_moved: record.carrier_moved,
+            key_yields: record.key_yields,
             transform,
             transform_offset,
             carrier_transform_offset,

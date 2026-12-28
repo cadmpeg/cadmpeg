@@ -313,6 +313,44 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
     }
 }
 
+#[test]
+fn a_decode_charges_the_assumed_key_of_an_identity_insertion_carrier() {
+    let record = u32::try_from(RECORD).unwrap();
+    let mut bulk =
+        crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, record);
+    let base = u64::try_from(bulk.len()).unwrap();
+    let (insert, [relation, scope]) = unbound_matrix_insert(record, record + 1, [4.0, 5.0, 6.0]);
+    bulk.extend(insert);
+    let meta = super::design_metastream_with_records(
+        &[
+            (
+                super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+                "",
+                2,
+                "Component",
+                &[RECORD],
+            ),
+            (relation.0, "", 1, "Fusion", &[relation.1]),
+            (scope.0, "", 1, "Fusion", &[scope.1]),
+        ],
+        &[
+            (RECORD, 0),
+            (relation.1, base + relation.2),
+            (scope.1, base + scope.2),
+        ],
+    );
+    let decoded = decode(super::document_with_streams(ROLE, &meta, &bulk));
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    assert_eq!(
+        native.design_parameter_scopes[0].component_insert_occurrence_key(),
+        Some("66666666-7777-8888-9999-aaaaaaaaaaaa")
+    );
+    assert!(charged(
+        &decoded,
+        F3dLossCode::FeatureComponentInsertKeyAssumed
+    ));
+}
+
 fn paired_frame_rejected(ir: &cadmpeg_ir::CadIr) -> bool {
     crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, ir))
         .unwrap()

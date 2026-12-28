@@ -800,23 +800,23 @@ fn decode_header_chunk(
         }
         if type_info.is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
         {
-            scope.captured_positions = super::position::decode(
+            let captured = super::position::decode(
                 ctx,
                 bytes,
                 records,
                 &scope,
                 stream_types,
                 stream_ctx.operation_base,
-            )?
-            .map(Box::new);
-            losses.extend(match &scope.captured_positions {
-                Some(positions) => {
-                    super::position::assumptions(bytes, &scope, stream_types, positions)
+            )?;
+            losses.extend(match &captured {
+                Some((positions, set_aside)) => {
+                    super::position::assumptions(bytes, &scope, stream_types, positions, *set_aside)
                 },
                 None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
                     "Position scope {} has no admitted captured-position envelope, or its rows, joints and paths exceed the retained budget; the decoder retains its native scope.", scope.id
                 ))),
             });
+            scope.captured_positions = captured.map(|(positions, _)| Box::new(positions));
         }
         let normal = super::super::patch::surface_patch_normal(bytes, &scope, type_info);
         let selection =

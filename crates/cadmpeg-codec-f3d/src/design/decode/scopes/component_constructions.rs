@@ -609,13 +609,15 @@ fn component_insert_construction_as(
         }
         let (neutron_role, neutron_role_offset, carrier_transform_offset) =
             placements.into_iter().next()?;
-        if occurrence_key.is_none() {
+        let key_yields = occurrence_key.is_none();
+        if key_yields {
             occurrence_key =
                 match carrier_occurrence_key(bytes, records, carrier_record_index, relation_at) {
                     Ok(key) => key,
                     Err(error) => return Some(Err(error)),
                 };
         }
+        let key_yields = key_yields && occurrence_key.is_some();
         Some(Ok(DesignComponentInsertConstruction {
             relation_record_index,
             carrier_record_index,
@@ -624,6 +626,7 @@ fn component_insert_construction_as(
             neutron_role_offset: u64::try_from(neutron_role_offset).ok()?,
             occurrence_key,
             carrier_moved,
+            key_yields,
             placement: match (transform_at, carrier_transform_offset) {
                 (Some(offset), carrier_offset) => {
                     Some(assembly_features::DesignComponentInsertMatrix {

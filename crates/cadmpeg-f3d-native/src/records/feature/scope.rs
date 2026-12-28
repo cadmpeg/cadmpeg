@@ -4916,6 +4916,13 @@ impl DesignParameterScope {
             .map(|key| key.value.as_str())
     }
 
+    /// Whether the occurrence key of a `Component Insert` yields to an equal key
+    /// of another record.
+    pub fn component_insert_key_yields(&self) -> bool {
+        self.component_insert_construction()
+            .is_none_or(|construction| construction.key_yields)
+    }
+
     pub fn component_insert_placement(&self) -> Option<&DesignComponentInsertPlacement> {
         match &self.payload {
             DesignScopePayload::ComponentInsert(value) => value.unresolved_placement.as_ref(),

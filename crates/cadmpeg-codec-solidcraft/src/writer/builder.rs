@@ -753,6 +753,8 @@ struct FeatureWrite<'a> {
     start: usize,
     omitted: BTreeSet<FeatureId>,
     suppressed: BTreeSet<FeatureId>,
+    /// The assembly features that no record states, each with its reason.
+    refused: BTreeMap<FeatureId, String>,
     independent: Option<IndependentResults<'a>>,
     failed_at: &'a std::cell::Cell<usize>,
     ctx: &'a DecodeContext<'a>,
@@ -884,6 +886,14 @@ fn serialize_features(
         .enumerate()
         .skip(write.start)
         .filter_map(|(index, item)| {
+            if let Some(reason) = write
+                .refused
+                .get(&item.feature.id)
+                .filter(|_| !write.omitted.contains(&item.feature.id))
+            {
+                write.failed_at.set(index);
+                return Some(Err(CodecError::NotImplemented(reason.clone())));
+            }
             if unconfined.contains(&item.feature.id) {
                 write.failed_at.set(index);
                 return Some(Err(refuse(
@@ -2217,6 +2227,7 @@ fn build_document(
         .chain(lowered.features.iter().map(|item| &item.feature))
         .any(|feature| is_joint(feature) && !suppressed.contains(&feature.id));
     let mut omitted = BTreeSet::new();
+    let mut refused = BTreeMap::new();
     let mut joint_targets: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
     let placements: BTreeMap<_, _> = ir
         .model
@@ -2228,17 +2239,36 @@ fn build_document(
         if suppressed.contains(&item.feature.id) {
             continue;
         }
-        if is_omitted_timeline_marker(ir, item, &lowered.lineage.parameters, &assembly, has_joints)?
-        {
+        let omits = |has_joints| {
+            let parameters = &lowered.lineage.parameters;
+            is_omitted_timeline_marker(ir, item, parameters, &assembly, has_joints)
+        };
+        let is_omitted = match omits(has_joints) {
+            // A position capture that only a joint prevents.
+            Err(CodecError::NotImplemented(reason))
+                if has_assembly && has_joints && matches!(omits(false), Ok(true)) =>
+            {
+                refused.insert(item.feature.id.clone(), reason);
+                false
+            }
+            omits => omits?,
+        };
+        if is_omitted {
             omit_marker(item, &mut lowered.lineage, &assembly);
             omitted.insert(item.feature.id.clone());
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
             let name = item.feature.name.as_deref().unwrap_or("Joint");
-            let (mut record, loss) =
-                super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
-                    placements.get(id).copied().flatten()
-                })?;
+            let stated = super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
+                placements.get(id).copied().flatten()
+            });
+            let (mut record, loss) = match stated {
+                Err(CodecError::NotImplemented(reason)) if has_assembly => {
+                    refused.insert(item.feature.id.clone(), reason);
+                    continue;
+                }
+                stated => stated?,
+            };
             lowered.lineage.losses.borrow_mut().extend(loss);
             record["suppressed"] = json!(item.suppressed);
             joints.push(record);
@@ -2265,6 +2295,7 @@ fn build_document(
         start: 0,
         omitted,
         suppressed,
+        refused,
         independent,
         failed_at: &failed_at,
         ctx,

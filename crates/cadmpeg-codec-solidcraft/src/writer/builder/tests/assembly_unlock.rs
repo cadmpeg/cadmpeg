@@ -549,7 +549,7 @@ fn inactive_or_unrepresented_markers_cannot_fall_back() {
 }
 
 #[test]
-fn capture_position_with_a_later_joint_is_refused() {
+fn capture_position_with_a_later_joint_imports_the_bodies() {
     let (mut ir, _) = assembly_cube(false);
     add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
     design::push_feature(
@@ -557,8 +557,37 @@ fn capture_position_with_a_later_joint_is_refused() {
         "Joint",
         FeatureOperation::Joint(Box::new(joint_from_source())),
     );
-    let err = document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap_err();
+    let err = document(&ir, Encoding::Json, None).unwrap_err();
     assert!(err.to_string().contains("test:opaque"), "{err}");
+    let (output, _, imported, _, losses) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    assert_eq!(names_of(&output), ["Import1"]);
+    assert_eq!(output["assembly"]["joints"][0]["kind"], "rigid");
+    let position = design::feature_id("Position");
+    assert!(losses.iter().any(|loss| {
+        loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains(position.as_str())
+    }));
+}
+
+#[test]
+fn an_assembly_joint_without_a_record_imports_the_bodies() {
+    let (mut ir, _) = assembly_cube(false);
+    let mut joint = joint_from_source();
+    joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+    design::push_feature(&mut ir, "Joint", FeatureOperation::Joint(Box::new(joint)));
+    assert!(document(&ir, Encoding::Json, None).is_err());
+    let (output, _, imported, _, losses) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    assert_eq!(names_of(&output), ["Import1"]);
+    assert!(output.get("assembly").is_none());
+    let joint = design::feature_id("Joint");
+    assert!(losses.iter().any(|loss| {
+        loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains(joint.as_str())
+    }));
 }
 
 #[test]

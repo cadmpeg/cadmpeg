@@ -397,6 +397,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
                     offset: 0,
                 }),
                 carrier_moved: false,
+                key_yields: false,
                 placement: None,
             },
         );
