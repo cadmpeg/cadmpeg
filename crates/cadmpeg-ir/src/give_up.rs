@@ -681,7 +681,10 @@ pub(crate) fn restate_expression_records(
     ir: &mut CadIr,
     records: &BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
 ) -> Vec<crate::arenas::Seed> {
-    if !records.values().any(|bound| *bound == crate::bounds::Bound::Expression) {
+    if !records
+        .values()
+        .any(|bound| *bound == crate::bounds::Bound::Expression)
+    {
         return Vec::new();
     }
     ir.finalize();

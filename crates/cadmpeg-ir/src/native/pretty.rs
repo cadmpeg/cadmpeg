@@ -453,7 +453,9 @@ mod tests {
                 workers,
             );
             let result = crate::hash::finite_json::write_json_erased(
-                CanonicalAdmission::limited(&ctx, "walk document digest"), crate::hash::finite_json::JsonFloats::Canonical, None,
+                CanonicalAdmission::limited(&ctx, "walk document digest"),
+                crate::hash::finite_json::JsonFloats::Canonical,
+                None,
                 &mut out,
                 &|serializer| serde::Serialize::serialize(&[[[&records]]], serializer),
             );
