@@ -275,8 +275,6 @@ impl ProceduralSurfaceDefinition {
 }
 
 impl ProceduralSurfaceDefinition {
-    /// Solved-cache fit contract this construction states outside a
-    /// revision-gated cache form.
     super::legacy_cache::dispatch_legacy_cache!(
         slot;
         direct: [Compound, CompoundLoft, ScaledCompoundLoft, Skin, Net, G2Blend, Subset];

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{multiply_divide, power_of_two_bound, power_of_two_product, reflected_knots};
-use crate::math::{Point3, Vector3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
 use cadmpeg_core::decode::index_from_u32;
 
@@ -492,7 +492,7 @@ impl HomogeneousSpline {
     ///
     /// Refuses a pole that is not finite and a weight of zero.
     pub fn into_curve(self) -> Result<NurbsCurve, NurbsError> {
-        let poles = NurbsPoles3::from_lanes(self.points().collect(), self.weights())?;
+        let poles = NurbsPoles::from_lanes(self.points().collect(), self.weights())?;
         NurbsCurve::new(self.degree, self.knots, poles, self.periodic)
     }
 
@@ -507,7 +507,7 @@ impl HomogeneousSpline {
             .points()
             .map(|point| Point2::new(point.x, point.y))
             .collect();
-        let poles = PcurveNurbsPoles::from_lanes(points, self.weights())?;
+        let poles = NurbsPoles::from_lanes(points, self.weights())?;
         PcurveNurbs::new(self.degree, self.knots, poles, self.periodic)
     }
 }

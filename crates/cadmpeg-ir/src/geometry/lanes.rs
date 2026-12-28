@@ -16,13 +16,15 @@ use super::legacy_cache::{CacheContract, FitTolerance, LegacyCache};
 use super::lofts::CompoundLoftScales;
 use super::pcurve::PcurveGeometry;
 use super::procedural_curves::DeformableCurveSource;
-use super::revision_forms::{LegacyExtensionFlags, RevisionCacheForm, VariableBlendSurfaceSubtype};
+use super::revision_forms::RevisionCacheForm;
 use super::surface_curves::{ProjectionRole, SpringLayout};
 use super::variable_blends::{
     EdgeOffsetDiscriminator, VariableBlendBareCrossSection, VariableBlendConvexity,
     VariableBlendInterpolationPoint, VariableBlendRenderMode, VariableBlendSupportKind,
-    VariableBlendTerminal, VariableBlendValue, VariableBlendValuePayload,
+    VariableBlendSurfaceSubtype, VariableBlendTerminal, VariableBlendValue,
+    VariableBlendValuePayload,
 };
+use super::LegacyExtensionFlags;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::{FiniteReal, PositiveI64};
@@ -121,7 +123,6 @@ pass_through!(
     VariableBlendRenderMode,
     VariableBlendSupportKind,
     VariableBlendSurfaceSubtype,
-    cadmpeg_core::NonBlankString,
 );
 
 impl<T: LaneValue> LaneValue for Option<T> {
@@ -218,11 +219,21 @@ impl<P: LaneValue> RevisionCacheForm<P> {
     }
 }
 
-impl<P: LaneValue> RevisionCacheForm<P::Admitted> {
+impl RevisionCacheForm<super::revision_forms::RevisionSurfaceParameterization<FiniteReal>> {
     /// The form with a raw parameterization.
     #[must_use]
-    pub fn to_raw(&self) -> RevisionCacheForm<P> {
-        <RevisionCacheForm<P> as LaneValue>::to_raw_lane(self)
+    pub fn to_raw(&self) -> RevisionCacheForm {
+        <RevisionCacheForm as LaneValue>::to_raw_lane(self)
+    }
+}
+
+impl RevisionCacheForm<super::surface_curves::CacheFirstCurveParameterization<FiniteReal>> {
+    /// The form with a raw parameterization.
+    #[must_use]
+    pub fn to_raw(
+        &self,
+    ) -> RevisionCacheForm<super::surface_curves::CacheFirstCurveParameterization> {
+        <RevisionCacheForm<super::surface_curves::CacheFirstCurveParameterization> as LaneValue>::to_raw_lane(self)
     }
 }
 

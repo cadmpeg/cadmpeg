@@ -1808,10 +1808,19 @@ pub enum SurfaceParameterAxis {
     V,
 }
 
+#[cfg(feature = "schema")]
+pub trait MaybeJsonSchema: JsonSchema {}
+#[cfg(feature = "schema")]
+impl<T: JsonSchema> MaybeJsonSchema for T {}
+#[cfg(not(feature = "schema"))]
+pub trait MaybeJsonSchema {}
+#[cfg(not(feature = "schema"))]
+impl<T> MaybeJsonSchema for T {}
+
 /// Space-specific contract for a unified [`SplineCurve`].
 pub trait CurvePole: PoleSpace + PoleValue<Self> + std::fmt::Debug + PartialEq + 'static {
     /// Raw coordinate type used on the wire.
-    type Raw: PoleSpace + PoleValue<Self> + Serialize;
+    type Raw: PoleSpace + PoleValue<Self> + Serialize + MaybeJsonSchema;
     /// Name used in `Debug` and JSON Schema.
     const TYPE_NAME: &'static str;
     /// Refusal message when degree is zero, or `None` when degree zero is allowed.
@@ -1900,7 +1909,6 @@ pub type NurbsCurve = SplineCurve<FinitePoint3>;
 pub(super) struct SplineCurveInner<P: CurvePole>
 where
     P: Serialize + crate::structural_order::StructuralOrd,
-    P::Raw: JsonSchema,
 {
     /// Curve degree.
     pub(super) degree: u32,
@@ -1934,7 +1942,6 @@ impl<P: CurvePole> PartialEq for SplineCurve<P> {
 impl<P: CurvePole> Serialize for SplineCurve<P>
 where
     P: Serialize + crate::structural_order::StructuralOrd,
-    P::Raw: JsonSchema,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         SplineCurveInner::serialize(&self.inner, serializer)
@@ -1944,7 +1951,6 @@ where
 impl<P: CurvePole> crate::structural_order::StructuralOrd for SplineCurve<P>
 where
     P: Serialize + crate::structural_order::StructuralOrd,
-    P::Raw: JsonSchema,
 {
     fn structural_cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.inner.structural_cmp(&other.inner)
@@ -1991,7 +1997,6 @@ where
 impl<P: CurvePole> SplineCurveInner<P>
 where
     P: Serialize + crate::structural_order::StructuralOrd,
-    P::Raw: JsonSchema,
 {
     fn has_negative_zero(&self) -> bool {
         knots_have_negative_zero(&self.knots)
@@ -2009,7 +2014,6 @@ where
 impl<P: CurvePole> crate::one_zero::OneZero for SplineCurve<P>
 where
     P: Serialize + crate::structural_order::StructuralOrd + crate::one_zero::OneZero,
-    P::Raw: JsonSchema,
 {
     fn one_zero(&mut self) {
         if self.inner.has_negative_zero() {
@@ -2023,7 +2027,6 @@ where
 impl<P: CurvePole> SplineCurve<P>
 where
     P: Serialize + crate::structural_order::StructuralOrd,
-    P::Raw: JsonSchema,
 {
     /// Build a NURBS curve with consistent knot, pole, and weight cardinalities.
     ///
@@ -2199,7 +2202,7 @@ struct SplineWire<P> {
 impl<'de, P: CurvePole> Deserialize<'de> for SplineCurve<P>
 where
     P: Serialize + crate::structural_order::StructuralOrd,
-    P::Raw: JsonSchema + Deserialize<'de>,
+    P::Raw: Deserialize<'de>,
 {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
