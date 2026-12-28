@@ -554,6 +554,7 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
         f3d_with_appearance_record_and_assets, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
     };
     use crate::test_support::protein_fixture::GENERATED_COLOR;
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire;
 
     const UNDECODED: &str = "00000000-2222-3333-4444-555555555555";
     const OWN_UNDECODED: &str = "22222222-2222-3333-4444-555555555555";
@@ -577,7 +578,9 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
         let mut native = f3d_native(result.ir());
         for binding in &mut native.design_body_bindings {
             if snapshot {
-                binding.blob_name = binding.blob_name.replace(".smbh", ".smb");
+                let mut wire = DesignBodyBindingWire::from(binding.clone());
+                wire.blob_name = wire.blob_name.replace(".smbh", ".smb");
+                *binding = wire.try_into().unwrap();
             }
             assert_eq!(binding.of_snapshot_map(), snapshot);
         }
