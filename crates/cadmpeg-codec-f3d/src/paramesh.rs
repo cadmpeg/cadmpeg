@@ -290,25 +290,22 @@ impl MeshAttribute {
 
 /// Read one bounded protobuf varint.
 fn take_varint(message: &[u8], at: &mut usize) -> Result<u64, CodecError> {
-    let mut value = 0u64;
-    for ordinal in 0..10u32 {
-        let byte = *message
-            .get(*at)
-            .ok_or_else(|| CodecError::malformed("paramesh protobuf varint is truncated"))?;
-        *at += 1;
-        if ordinal == 9 && byte > 1 {
-            return Err(CodecError::malformed(
-                "paramesh protobuf varint exceeds u64",
-            ));
+    let tail = message
+        .get(*at..)
+        .ok_or_else(|| CodecError::malformed("paramesh protobuf varint is truncated"))?;
+    let mut view = cadmpeg_core::decode::View::over_retained(tail);
+    let value = view.req_uleb128().map_err(|error| {
+        if matches!(
+            error.kind,
+            cadmpeg_core::decode::ParseErrorKind::UnexpectedEof { .. }
+        ) {
+            CodecError::malformed("paramesh protobuf varint is truncated")
+        } else {
+            CodecError::malformed("paramesh protobuf varint exceeds u64")
         }
-        value |= u64::from(byte & 0x7f) << (ordinal * 7);
-        if byte < 0x80 {
-            return Ok(value);
-        }
-    }
-    Err(CodecError::malformed(
-        "paramesh protobuf varint exceeds ten bytes",
-    ))
+    })?;
+    *at += view.position();
+    Ok(value)
 }
 
 /// One protobuf field value; fixed32 and fixed64 wire values are skipped.

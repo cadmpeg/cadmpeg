@@ -1819,6 +1819,30 @@ pub(super) fn design_angle(parameter: &DesignParameter) -> Option<cadmpeg_ir::sc
     )?)
 }
 
+pub(crate) fn parallel_vectors(
+    first: Vector3,
+    second: Vector3,
+    cos_eps: f64,
+) -> Option<cadmpeg_ir::topology::Sense> {
+    parallel::directions(
+        UnitVector3::new(first)?,
+        UnitVector3::new(second)?,
+        (2.0 * cos_eps).sqrt(),
+    )
+}
+
+pub(crate) fn placement_basis(
+    placement: &DesignSketchPlacement,
+    foot_origin: bool,
+) -> (Point3, [Vector3; 3]) {
+    let rows = placement.transform();
+    let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
+    (
+        placement_origin(placement, foot_origin),
+        [column(0), column(1), column(2)],
+    )
+}
+
 pub(crate) fn placement_origin(placement: &DesignSketchPlacement, foot_origin: bool) -> Point3 {
     let matrix = placement.transform();
     let [x, y, z] = [0, 1, 2].map(|row| matrix[row][3] * PLACEMENT_ORIGIN_SCALE);

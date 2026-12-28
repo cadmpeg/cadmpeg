@@ -423,23 +423,44 @@ pub(super) fn sweep_with_start(
     Some((sweep, start))
 }
 
+pub(super) fn apply_extrude_state<T>(
+    scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    items: impl IntoIterator<Item = (String, T)>,
+    mut apply: impl FnMut(&mut cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope, T),
+) {
+    for (id, value) in items {
+        let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
+            continue;
+        };
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(Some(
+            extrude,
+        )) = scope.payload_mut()
+        {
+            apply(extrude, value);
+        }
+    }
+}
+
 pub(super) fn changed_faces(
     history: &AsmHistory,
     current: &AsmDeltaState,
     previous: &AsmDeltaState,
 ) -> Option<Vec<i64>> {
-    let interval = history.interval(current, previous.state_id)?;
-    let mut changed = Vec::new();
-    let mut seen = HashSet::new();
-    for transition in interval.transitions().rev() {
-        let faces = &transition.topology.faces;
-        for slot in faces.inserted.iter().chain(&faces.updated) {
-            if seen.insert(*slot) {
-                changed.push(*slot);
+    super::face_boundaries::fold_family_deltas(
+        history,
+        current,
+        previous.state_id,
+        true,
+        |delta| &delta.faces,
+        |(changed, seen): &mut (Vec<i64>, HashSet<i64>), faces| {
+            for slot in faces.inserted.iter().chain(&faces.updated) {
+                if seen.insert(*slot) {
+                    changed.push(*slot);
+                }
             }
-        }
-    }
-    Some(changed)
+        },
+    )
+    .map(|(changed, _)| changed)
 }
 
 fn selected_group_faces<'a>(

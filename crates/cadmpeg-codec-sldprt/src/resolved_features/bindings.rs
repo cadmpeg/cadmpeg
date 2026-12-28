@@ -502,10 +502,7 @@ fn bind_detached_spatial_relation_objects(
     if ranges.is_empty() {
         return Vec::new();
     }
-    let mut names = HashMap::new();
-    for name in &lane.names {
-        names.insert(name.id.as_str(), name.value.as_str());
-    }
+    let names = super::scalars::name_values(lane);
     let is_dimension_name = |name: &str| {
         name.strip_prefix('D').is_some_and(|suffix| {
             !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())

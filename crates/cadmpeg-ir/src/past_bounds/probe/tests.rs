@@ -7,12 +7,14 @@ use cadmpeg_core::serde_erase::SerAdapter;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{probe, Floats};
-use crate::bounds::{Measure, Measured, MAX_DOCUMENT_DEPTH, MAX_EXPRESSION_DEPTH};
+use super::probe;
+use crate::arena_records::probe::Floats;
+use crate::bounds::{MAX_DOCUMENT_DEPTH, MAX_EXPRESSION_DEPTH};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Neutral;
 use crate::hash::finite_json::admission::CanonicalAdmission;
 use crate::hash::finite_json::{write_json_erased, CanonicalJsonError, JsonFloats};
+use crate::past_bounds::{Measure, Measured};
 
 fn nest(depth: usize) -> Value {
     (0..depth).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
@@ -191,7 +193,7 @@ fn parallel_probe_matches_serial_depth_and_non_finite() {
                     &self,
                     serializer: S,
                 ) -> Result<S::Ok, S::Error> {
-                    crate::document::records::records_with_standard_for_test(self.0, serializer, 4)
+                    crate::arena_records::records_with_standard_for_test(self.0, serializer, 4)
                 }
             }
             struct Geom<'a>(&'a [Value]);
@@ -228,7 +230,7 @@ fn parallel_probe_matches_serial_depth_and_non_finite() {
                     &self,
                     serializer: S,
                 ) -> Result<S::Ok, S::Error> {
-                    crate::document::records::records_with_standard_for_test(self.0, serializer, 4)
+                    crate::arena_records::records_with_standard_for_test(self.0, serializer, 4)
                 }
             }
             struct Geom<'a>(&'a [FloatRow]);

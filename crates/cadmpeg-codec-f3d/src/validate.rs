@@ -108,6 +108,7 @@ fn native_edge_recipe_faces(native: &native::F3dNative) -> history::edge_recipe_
         operands: &native.design_edge_operands,
         recipes: &native.construction_recipes,
         tags: &native.persistent_subentity_tags,
+        primary_brep: None,
     }
 }
 

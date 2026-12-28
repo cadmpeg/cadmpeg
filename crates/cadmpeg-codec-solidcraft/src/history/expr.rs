@@ -61,7 +61,7 @@ pub(super) fn symbol(name: &str) -> Option<UnitSymbol> {
     })
 }
 
-fn unit(name: &str) -> Option<(Kind, f64)> {
+pub(super) fn unit(name: &str) -> Option<(Kind, f64)> {
     if name == "mil" {
         return Some((Kind::Length, 0.0254));
     }
@@ -290,6 +290,9 @@ pub(super) struct Scope {
     values: RefCell<BTreeMap<String, Known>>,
     /// The parameters that the compound expressions of one feature need.
     formulas: RefCell<BTreeMap<ParameterId, Formula>>,
+    rounded_counts: Cell<usize>,
+    unit_param_assumed: Cell<bool>,
+    power_sign_assumed: Cell<bool>,
 }
 
 /// A parameter that the document does not store: a compound expression of a
@@ -353,7 +356,31 @@ impl Scope {
             feature: Cell::default(),
             values: RefCell::default(),
             formulas: RefCell::default(),
+            rounded_counts: Cell::default(),
+            unit_param_assumed: Cell::default(),
+            power_sign_assumed: Cell::default(),
         }
+    }
+
+    pub(super) fn note_rounded_count(&self) {
+        self.rounded_counts.set(self.rounded_counts.get() + 1);
+    }
+
+    pub(super) fn take_assumptions(&self) -> (usize, bool, bool) {
+        (
+            self.rounded_counts.take(),
+            self.unit_param_assumed.take(),
+            self.power_sign_assumed.take(),
+        )
+    }
+
+    fn unit_if_not_param(&self, name: &str) -> Option<(Kind, f64)> {
+        let found = unit(name)?;
+        if self.parameters.contains_key(name) {
+            self.unit_param_assumed.set(true);
+            return None;
+        }
+        Some(found)
     }
 
     pub(super) fn eval(&self, text: &str, kind: Kind) -> Option<f64> {
@@ -563,8 +590,12 @@ impl Parser<'_> {
     }
 
     fn power(&mut self, depth: usize) -> Option<Parsed> {
+        let starts_with_minus = self.peek() == Some(&Token::Operator('-'));
         let base = self.unary(depth + 1)?;
         if self.peek() == Some(&Token::Operator('^')) {
+            if starts_with_minus {
+                self.scope.power_sign_assumed.set(true);
+            }
             self.at += 1;
             let exponent = self.power(depth + 1)?;
             let value = Value {
@@ -608,12 +639,12 @@ impl Parser<'_> {
     fn postfix(&mut self, depth: usize) -> Option<Parsed> {
         let mut parsed = self.primary(depth + 1)?;
         while let Some(Token::Name(name)) = self.peek() {
-            let Some((kind, size)) = unit(name) else {
-                break;
-            };
             if parsed.value.kind != Kind::Unitless {
                 break;
             }
+            let Some((kind, size)) = self.scope.unit_if_not_param(name) else {
+                break;
+            };
             parsed.node = parsed
                 .node
                 .and_then(|node| with_unit(*node, symbol(name)?).map(Box::new));
@@ -678,19 +709,17 @@ impl Parser<'_> {
                         value: Value::num(PI),
                         node: self.project.then(|| Box::new(Node::Constant(Constant::Pi))),
                     }),
-                    _ => match unit(&name) {
-                        Some((kind, size)) if !self.scope.parameters.contains_key(&name) => {
-                            Some(Parsed {
-                                value: Value { v: size, kind },
-                                node: symbol(&name).filter(|_| self.project).and_then(|symbol| {
-                                    Some(Box::new(Node::Number {
-                                        value: NonNegativeReal::new(1.0)?,
-                                        unit: Unit::from(symbol),
-                                    }))
-                                }),
-                            })
-                        }
-                        _ => {
+                    _ => match self.scope.unit_if_not_param(&name) {
+                        Some((kind, size)) => Some(Parsed {
+                            value: Value { v: size, kind },
+                            node: symbol(&name).filter(|_| self.project).and_then(|symbol| {
+                                Some(Box::new(Node::Number {
+                                    value: NonNegativeReal::new(1.0)?,
+                                    unit: Unit::from(symbol),
+                                }))
+                            }),
+                        }),
+                        None => {
                             let Known { value, chain } =
                                 self.scope.reference(&name, self.references)?;
                             self.chain = self.chain.max(chain);

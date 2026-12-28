@@ -344,13 +344,8 @@ fn ring(
         side.forward = direction;
     }
     let points = super::polygon(&sides)?;
-    let center = *points.first()?;
-    let area = points
-        .iter()
-        .zip(points.iter().cycle().skip(1))
-        .map(|(&a, &b)| det(delta(center, a), delta(center, b)))
-        .sum::<f64>();
-    if !area.is_finite() || area.abs() <= UV_AREA {
+    let area = cadmpeg_ir::math::planar::polygon_area_twice(&points)?.get();
+    if area.abs() <= UV_AREA {
         return None;
     }
     if (area > 0.0) != forward {

@@ -159,7 +159,7 @@ fn assert_resolves(result: &DecodeResult) {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).unwrap();
     assert_eq!(
         result.source_fidelity().content_digest,
-        Some(cadmpeg_ir::hash::content_digest(&ctx, ir).unwrap())
+        Some(cadmpeg_ir::document_digest::content_digest(&ctx, ir).unwrap())
     );
 }
 
