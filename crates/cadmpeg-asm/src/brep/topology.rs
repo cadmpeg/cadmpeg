@@ -890,7 +890,7 @@ pub(super) fn ring_coedges_dense(
     out
 }
 
-fn sibling_chain_dense(
+pub(super) fn sibling_chain_dense(
     first: Option<i64>,
     kind_ok: impl Fn(RecordKind) -> bool,
     owned: impl Fn(usize, &Record) -> bool,
