@@ -4,7 +4,7 @@
 use cadmpeg_container::ZipCompression;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
-use serde::{de::Error as _, ser::SerializeStruct, Deserialize, Serialize};
+use serde::{ser::SerializeStruct, Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProteinRecord {

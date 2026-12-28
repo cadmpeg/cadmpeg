@@ -621,12 +621,15 @@ impl<'a> RseInventory<'a> {
                     .and_then(|descriptor| snapshot.stream_by_id(descriptor.stream))
             });
             if let Some(target) = target {
-                streams.add([PartOutcome::damaged(
+                let error = CodecError::malformed(
+                    "RSe databases declare disagreeing schemas; assuming schema 31",
+                );
+                streams.inventory(
+                    snapshot,
+                    target,
                     stream_part(target, "rse-table"),
-                    &CodecError::malformed(
-                        "RSe databases declare disagreeing schemas; assuming schema 31",
-                    ),
-                )]);
+                    Some(&error),
+                )?;
             }
         }
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {

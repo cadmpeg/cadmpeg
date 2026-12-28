@@ -1555,7 +1555,7 @@ mod tests {
 
         assert_eq!(
             projection.unresolved_default,
-            Some(DefaultUnresolvedCause::FallbackColorsAbsent)
+            Some(super::DefaultUnresolvedCause::FallbackColorsAbsent)
         );
         assert!(projection.bindings.is_empty());
         assert!(projection.appearances.is_empty());
@@ -1597,7 +1597,7 @@ mod tests {
 
         assert_eq!(
             projection.unresolved_default,
-            Some(DefaultUnresolvedCause::CatalogJoinAmbiguous)
+            Some(super::DefaultUnresolvedCause::CatalogJoinAmbiguous)
         );
         assert!(projection.bindings.is_empty());
         assert!(projection.appearances.is_empty());

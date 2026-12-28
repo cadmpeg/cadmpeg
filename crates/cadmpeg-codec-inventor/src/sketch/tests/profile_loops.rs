@@ -313,13 +313,11 @@ fn placement_axes_rejects_scaled_transform() {
 fn build_profiles_joins_host_and_placed_block_curves_by_coordinates() {
     let mut arc = test_entity(
         0,
-        PlanarCurve::Circle {
+        PlanarCurve::Arc {
             center: finite_point(5.0, 0.0),
             radius: PositiveLength::new(5.0).expect("radius"),
-            range: Some([
-                Angle::new(0.0).expect("start"),
-                Angle::new(std::f64::consts::PI).expect("end"),
-            ]),
+            start: Angle::new(0.0).expect("start"),
+            end: Angle::new(std::f64::consts::PI).expect("end"),
         },
     );
     arc.endpoint_refs = vec!["block:0".to_owned(), "block:1".to_owned()];

@@ -144,7 +144,9 @@ impl AssemblyPlacementRecordWire {
     }
 }
 
-fn digest_view(view: View<'_>) -> (u64, cadmpeg_ir::hash::digest::Sha256Digest) {
+fn digest_view(
+    view: cadmpeg_core::decode::View<'_>,
+) -> (u64, cadmpeg_ir::hash::digest::Sha256Digest) {
     let bytes = view.window();
     (
         cadmpeg_core::decode::u64_from_index(bytes.len()),

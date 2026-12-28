@@ -2772,40 +2772,43 @@ pub(crate) fn exclude_face_placed(
     reads
         .projected_edges
         .retain(|(native, _)| !removed_entities.contains(native));
-    projection.unresolved_sketches = projection
-        .unresolved_sketches
-        .checked_sub(removed_partial)
-        .ok_or_else(|| CodecError::malformed("Inventor excluded count exceeds prior count"))?;
-    projection.unresolved_construction = projection
-        .unresolved_construction
-        .checked_sub(removed_construction)
-        .ok_or_else(|| CodecError::malformed("Inventor excluded count exceeds prior count"))?;
+    let sub_excluded = |count: &mut usize, removed: usize| -> Result<(), CodecError> {
+        *count = count
+            .checked_sub(removed)
+            .ok_or_else(|| CodecError::malformed("Inventor excluded count exceeds prior count"))?;
+        Ok(())
+    };
+    sub_excluded(&mut projection.unresolved_sketches, removed_partial)?;
+    sub_excluded(
+        &mut projection.unresolved_construction,
+        removed_construction,
+    )?;
     for id in &face_ids {
         if let Some(removed) = projection.sketch_losses.remove(id) {
-            projection.native_carrier_conflicts = projection
-                .native_carrier_conflicts
-                .saturating_sub(removed.carrier_conflicts);
-            projection.native_degenerate_lines = projection
-                .native_degenerate_lines
-                .saturating_sub(removed.degenerate_lines);
-            projection.native_rounded_lines = projection
-                .native_rounded_lines
-                .saturating_sub(removed.rounded_lines);
-            projection.relation_map_native = projection
-                .relation_map_native
-                .saturating_sub(removed.relation_map_native);
-            projection.relation_parameter_native = projection
-                .relation_parameter_native
-                .saturating_sub(removed.relation_parameter_native);
-            projection.unprojected_paired = projection
-                .unprojected_paired
-                .saturating_sub(removed.unprojected_paired);
+            sub_excluded(
+                &mut projection.native_carrier_conflicts,
+                removed.carrier_conflicts,
+            )?;
+            sub_excluded(
+                &mut projection.native_degenerate_lines,
+                removed.degenerate_lines,
+            )?;
+            sub_excluded(&mut projection.native_rounded_lines, removed.rounded_lines)?;
+            sub_excluded(
+                &mut projection.relation_map_native,
+                removed.relation_map_native,
+            )?;
+            sub_excluded(
+                &mut projection.relation_parameter_native,
+                removed.relation_parameter_native,
+            )?;
+            sub_excluded(
+                &mut projection.unprojected_paired,
+                removed.unprojected_paired,
+            )?;
         }
     }
-    projection.unresolved_projection_sources = projection
-        .unresolved_projection_sources
-        .checked_sub(give_back)
-        .ok_or_else(|| CodecError::malformed("Inventor excluded count exceeds prior count"))?;
+    sub_excluded(&mut projection.unresolved_projection_sources, give_back)?;
     projection.assembly_face_sketches += face_sketches;
     projection.assembly_face_entities += face_entities;
     projection.assembly_face_constraints += face_constraints;
