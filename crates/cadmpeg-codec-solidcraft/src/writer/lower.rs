@@ -22,7 +22,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::configured::{ConfiguredFeature, ConfiguredParameter};
 use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
-use cadmpeg_ir::queries::state_view::ResolvedState;
+use cadmpeg_ir::queries::state_view::{EvaluationResolver, ResolvedState};
 use cadmpeg_ir::queries::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
@@ -741,6 +741,7 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
 
 pub(super) fn identity_state(
     ir: &CadIr,
+    states: &mut EvaluationResolver<'_>,
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
     position: &Position,
@@ -751,7 +752,7 @@ pub(super) fn identity_state(
             && e.configuration.as_ref() == configuration
             && e.of == Evaluated::State(position.clone())
     })?;
-    ir.resolved_evaluation_state(&evaluation.id, limits).ok()
+    states.resolve(&evaluation.id, limits).ok()
 }
 
 #[cfg(test)]

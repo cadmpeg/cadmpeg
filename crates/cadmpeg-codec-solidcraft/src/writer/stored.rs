@@ -14,7 +14,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
-use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::queries::state_view::{CurrentResult, EvaluationResolver};
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
 
@@ -47,6 +47,7 @@ pub(super) struct StoredRequest<'a> {
 
 pub(super) fn import(
     ctx: &DecodeContext<'_>,
+    states: &mut EvaluationResolver<'_>,
     request: &StoredRequest<'_>,
 ) -> Result<StoredImport, CodecError> {
     if !request.tessellations.is_empty() {
@@ -66,15 +67,7 @@ pub(super) fn import(
     let scope = request
         .scope
         .ok_or_else(|| refuse("stored feature has no design scope"))?;
-    let topology = source_topology(
-        &ctx.policy().limits,
-        request.ir,
-        scope,
-        request.configuration,
-        request.feature_id,
-        request.bodies,
-        request.has_later_features,
-    )?;
+    let topology = source_topology(&ctx.policy().limits, states, request, scope)?;
     let subset = selected_bodies(ctx, &topology, request.bodies)?;
     let names = request
         .body_counter
@@ -100,15 +93,13 @@ pub(super) fn import(
 
 fn source_topology(
     limits: &ResourceLimits,
-    ir: &CadIr,
+    states: &mut EvaluationResolver<'_>,
+    request: &StoredRequest<'_>,
     scope: &ProductDefinitionId,
-    configuration: Option<&ConfigurationId>,
-    feature_id: &FeatureId,
-    bodies: &[BodyId],
-    has_later_features: bool,
 ) -> Result<Topology, CodecError> {
-    let position = Position::After(Member::Feature(feature_id.clone()));
-    if let Some((_, state)) = ir
+    let (ir, configuration) = (request.ir, request.configuration);
+    let position = Position::After(Member::Feature(request.feature_id.clone()));
+    if let Some((_, state)) = states
         .usable_state_at(scope, configuration, [&position], limits)
         .map_err(CodecError::ResourceLimit)?
     {
@@ -130,7 +121,7 @@ fn source_topology(
                     CurrentResult::Stated(current) => {
                         current.status == EvaluationStatus::Current
                             && current.poses.is_empty()
-                            && bodies.iter().all(|id| current.bodies.contains(id))
+                            && request.bodies.iter().all(|id| current.bodies.contains(id))
                     }
                     CurrentResult::RollbackUnstated(_) => false,
                 });
@@ -140,7 +131,7 @@ fn source_topology(
             return Err(refuse("stored feature has no pre-modification body state"));
         }
     }
-    if !has_later_features {
+    if !request.has_later_features {
         return Ok(ir.geometry.clone());
     }
     Err(refuse("stored feature has no pre-modification body state"))

@@ -8,6 +8,7 @@
 //! held before later features changed them. `SolidCraft` evaluates the history
 //! on open and rebuilds the cache. Feature dimensions preserve parameter bindings.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -43,7 +44,7 @@ use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::history::DependencyNode;
-use cadmpeg_ir::queries::state_view::ResolvedState;
+use cadmpeg_ir::queries::state_view::{EvaluationResolver, ResolvedState};
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -782,18 +783,19 @@ type GeneratedDocument = (
     Vec<cadmpeg_ir::report::loss::LossNote>,
 );
 
-struct FeatureWrite<'a> {
+struct FeatureWrite<'a, 'ir> {
     start: usize,
     omitted: BTreeSet<FeatureId>,
     suppressed: BTreeSet<FeatureId>,
     independent: Option<IndependentResults<'a>>,
     failed_at: &'a std::cell::Cell<usize>,
     ctx: &'a DecodeContext<'a>,
+    states: &'a RefCell<EvaluationResolver<'ir>>,
     encoding: Encoding,
     exporter: Option<crate::StepExporter>,
 }
 
-impl FeatureWrite<'_> {
+impl FeatureWrite<'_, '_> {
     fn independent_result(&self, item: &LoweredFeature) -> Option<&IndependentResult<'_>> {
         self.independent.as_ref()?.get(&item.feature.id)
     }
@@ -895,7 +897,7 @@ fn made_body<'a>(
 fn serialize_features(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
-    write: &FeatureWrite<'_>,
+    write: &FeatureWrite<'_, '_>,
     assembly: &AssemblyPlan,
     body_components: &mut BTreeMap<String, u64>,
 ) -> Result<SerializedFeatures, CodecError> {
@@ -1080,7 +1082,7 @@ fn serialize_features(
                         "SolidCraft body counter is unavailable after a feature that allocates bodies",
                     ));
                 }
-                let imported = super::stored::import(write.ctx, &super::stored::StoredRequest {
+                let imported = super::stored::import(write.ctx, &mut write.states.borrow_mut(), &super::stored::StoredRequest {
                     ir,
                     scope: if independent.is_some() { item.feature.component.as_ref() } else { lowered.scope.as_ref() },
                     configuration: lowered.configuration.as_ref(),
@@ -1253,6 +1255,7 @@ fn serialize_features(
                 if let Some(scope) = &lowered.scope {
                     if let Some(state) = super::lower::identity_state(
                         ir,
+                        &mut write.states.borrow_mut(),
                         scope,
                         lowered.configuration.as_ref(),
                         &position,
@@ -1517,6 +1520,7 @@ fn assembly_body_groups<'a>(
 /// than the writer counts needs a stated state.
 fn features_make_several_bodies(
     ir: &CadIr,
+    states: &RefCell<EvaluationResolver<'_>>,
     assembly: &AssemblyPlan,
     lowered: &LoweredDesign,
     counts: &[BodyCount],
@@ -1565,7 +1569,8 @@ fn features_make_several_bodies(
     // The bodies after each earlier feature that the writer does not count.
     let uncounted = earlier.iter().try_fold(0, |before, count| {
         let after = Position::After(Member::Feature(count.feature.clone()));
-        let state = ir.usable_state_at(definition, configuration, &[after], limits);
+        let mut states = states.borrow_mut();
+        let state = states.usable_state_at(definition, configuration, [&after], limits);
         let Some((_, state)) = state.ok().flatten() else {
             let is_known = is_cut && !count.can_lose && (before == 0 || !count.followed);
             return is_known.then_some(before);
@@ -1585,7 +1590,9 @@ fn features_make_several_bodies(
         return false;
     }
     let after = Position::After(Member::Feature(last.feature.clone()));
-    let stated = super::lower::identity_state(ir, definition, configuration, &after, limits);
+    let states = &mut states.borrow_mut();
+    let stated =
+        super::lower::identity_state(ir, states, definition, configuration, &after, limits);
     stated.map_or(!is_cut || !last.can_lose, |state| {
         state.records().bodies.len() == bodies.len()
     })
@@ -1606,7 +1613,7 @@ fn component_imports(
     ir: &CadIr,
     groups: &BTreeMap<u64, &cadmpeg_ir::products::ProductDefinition>,
     lowered: &LoweredDesign,
-    write: &FeatureWrite<'_>,
+    write: &FeatureWrite<'_, '_>,
 ) -> Result<ComponentImports, CodecError> {
     if lowered.features.iter().any(|item| item.rolled_back) {
         return Err(refuse("assembly STEP import cannot preserve rollback"));
@@ -1649,6 +1656,7 @@ fn component_imports(
         );
         let mut import = super::stored::import(
             write.ctx,
+            &mut final_state.evaluation_resolver(),
             &super::stored::StoredRequest {
                 ir: &final_state,
                 scope: Some(&product.id),
@@ -1698,7 +1706,7 @@ fn assembly_imports(
     ir: &CadIr,
     groups: &BTreeMap<u64, &cadmpeg_ir::products::ProductDefinition>,
     lowered: &mut LoweredDesign,
-    write: &FeatureWrite<'_>,
+    write: &FeatureWrite<'_, '_>,
     body_components: &mut BTreeMap<String, u64>,
     failure: Option<(usize, &CodecError)>,
 ) -> Result<WrittenTimeline, CodecError> {
@@ -1725,7 +1733,7 @@ fn assembly_imports(
 fn freeze_all(
     ir: &CadIr,
     lowered: &LoweredDesign,
-    write: &FeatureWrite<'_>,
+    write: &FeatureWrite<'_, '_>,
     (at, reason): (usize, &CodecError),
     records: &[Value],
 ) -> Option<FreezeCut> {
@@ -1748,7 +1756,7 @@ fn component_cut(
     ir: &CadIr,
     groups: &BTreeMap<u64, &cadmpeg_ir::products::ProductDefinition>,
     lowered: &LoweredDesign,
-    write: &mut FeatureWrite<'_>,
+    write: &mut FeatureWrite<'_, '_>,
     assembly: &AssemblyPlan,
     body_components: &mut BTreeMap<String, u64>,
     (at, reason): (usize, &CodecError),
@@ -1891,7 +1899,7 @@ fn built_on(base: &LoweredDesign, bodies: usize, end: usize, imports: usize) -> 
 fn bodies_alone(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
-    write: &FeatureWrite<'_>,
+    write: &FeatureWrite<'_, '_>,
     failure: (usize, &CodecError),
 ) -> Result<WrittenTimeline, CodecError> {
     lowered.lineage.body_ids.clear();
@@ -2319,6 +2327,7 @@ fn build_document(
     }
     omitted.extend(suppressed.iter().cloned());
     let failed_at = std::cell::Cell::new(0);
+    let states = RefCell::new(ir.evaluation_resolver());
     let mut write = FeatureWrite {
         start: 0,
         omitted,
@@ -2326,6 +2335,7 @@ fn build_document(
         independent,
         failed_at: &failed_at,
         ctx,
+        states: &states,
         encoding,
         exporter: step_exporter,
     };
@@ -2418,7 +2428,7 @@ fn build_document(
                         || {
                             let limits = &ctx.policy().limits;
                             features_make_several_bodies(
-                                ir, &assembly, &lowered, counts, limits, false,
+                                ir, &states, &assembly, &lowered, counts, limits, false,
                             )
                         },
                     )?;
@@ -2674,7 +2684,7 @@ fn body_names(topology: &Topology) -> Vec<String> {
 fn history_free(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
-    write: &FeatureWrite<'_>,
+    write: &FeatureWrite<'_, '_>,
 ) -> Result<WrittenTimeline, CodecError> {
     let bodies = &ir.geometry.bodies;
     if bodies.is_empty()
@@ -2759,7 +2769,7 @@ fn require_owned_bodies(
 /// is an import.
 fn live_timeline(
     lowered: &LoweredDesign,
-    write: &FeatureWrite<'_>,
+    write: &FeatureWrite<'_, '_>,
     done: SerializedFeatures,
 ) -> Result<WrittenTimeline, CodecError> {
     let mut emitted = emitted_names(&done.sources, &done.records);
@@ -2808,7 +2818,7 @@ type HoldsBodies<'a> = dyn Fn(
 fn part_cut(
     ir: &CadIr,
     lowered: &LoweredDesign,
-    write: &mut FeatureWrite<'_>,
+    write: &mut FeatureWrite<'_, '_>,
     assembly: &AssemblyPlan,
     body_components: &mut BTreeMap<String, u64>,
     (at, reason): (usize, &CodecError),
@@ -2816,7 +2826,7 @@ fn part_cut(
     let CodecError::NotImplemented(reason) = reason else {
         return Ok(None);
     };
-    let limits = &write.ctx.policy().limits;
+    let (limits, states) = (&write.ctx.policy().limits, write.states);
     write.failed_at.set(at);
     let cut = prefix_cut(
         ir,
@@ -2832,7 +2842,7 @@ fn part_cut(
                 let total = lineage.live_total.unwrap_or_else(|| lineage.body_total());
                 !total.has_copies && total.count == ir.geometry.bodies.len()
             } else {
-                features_make_several_bodies(ir, assembly, trial, counts, limits, true)
+                features_make_several_bodies(ir, states, assembly, trial, counts, limits, true)
             };
             if !holds_each {
                 return Err(refuse("a cut leaves out a body"));
@@ -2857,7 +2867,7 @@ fn part_cut(
 fn prefix_cut(
     ir: &CadIr,
     lowered: &LoweredDesign,
-    write: &mut FeatureWrite<'_>,
+    write: &mut FeatureWrite<'_, '_>,
     assembly: &AssemblyPlan,
     body_components: &mut BTreeMap<String, u64>,
     native_err: CodecError,
