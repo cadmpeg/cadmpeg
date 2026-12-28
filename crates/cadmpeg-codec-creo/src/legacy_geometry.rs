@@ -198,12 +198,10 @@ pub(crate) fn scan(
         )
     }));
     // A run-length array states any number of values in a few bytes, and the readers expand it.
-    let values = real_fields
-        .values()
-        .flatten()
-        .map(|record| u64_from_index(record.payload.element_count()))
-        .fold(0_u64, u64::saturating_add);
-    ctx.charge_entities(values, "Creo legacy geometry values")?;
+    for record in real_fields.values().flatten() {
+        let values = u64_from_index(record.payload.element_count());
+        ctx.charge_entities(values, "Creo legacy geometry values")?;
+    }
     let mut unread = Vec::new();
     let index = LegacyGeometryIndex {
         objects: &objects,
