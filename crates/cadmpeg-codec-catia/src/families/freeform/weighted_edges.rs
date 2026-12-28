@@ -9,17 +9,16 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::sense_at_vertices;
-use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
@@ -39,6 +38,7 @@ use crate::families::consolidated::parameter_representation::{
 use crate::families::consolidated::plane_record::plane_record;
 use crate::families::consolidated::records::class25;
 use crate::families::spline_record::ChartSpline;
+use crate::nurbs::{set_support_range, support_context};
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
@@ -1016,6 +1016,33 @@ impl FileEdgeTables {
     }
 }
 
+/// The definition of a curve that has no solved form, if its records can still
+/// state one: no pcurve of the definition is bound on a face of the edge.
+fn open_procedure(
+    ir: &CadIr,
+    curve: &Curve,
+    coedges: &[usize],
+    procedures: &HashMap<ProceduralCurveId, usize>,
+) -> Option<usize> {
+    let CurveGeometry::Procedural {
+        construction,
+        cache: None | Some(SolvedCurveGeometry::Unknown { .. }),
+    } = &curve.geometry
+    else {
+        return None;
+    };
+    let procedure = *procedures.get(construction)?;
+    let context = support_context(ir.geometry.procedural_curves[procedure].definition())?;
+    let bound = context.sides().iter().any(|side| side.pcurve.is_some())
+        && coedges
+            .iter()
+            .any(|&coedge| !ir.geometry.coedges[coedge].pcurves.is_empty());
+    let breaks = context
+        .discontinuities()
+        .is_some_and(|lanes| lanes.iter().any(|lane| !lane.is_empty()));
+    (!bound && !breaks).then_some(procedure)
+}
+
 pub(in crate::families) fn attach_with_journal(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
@@ -1121,28 +1148,10 @@ pub(in crate::families) fn attach_with_journal(
             continue;
         };
         let curve = &ir.geometry.curves[curve_index];
-        let CurveGeometry::Procedural {
-            construction,
-            cache: None | Some(SolvedCurveGeometry::Unknown { .. }),
-        } = &curve.geometry
-        else {
+        let coedges = edge_coedges.get(&edge.id).map_or(&[][..], Vec::as_slice);
+        let Some(procedure_index) = open_procedure(ir, curve, coedges, &procedure_indices) else {
             continue;
         };
-        let Some(procedure_index) = procedure_indices.get(construction).copied() else {
-            continue;
-        };
-        let ProceduralCurveDefinition::Intersection { context, .. } =
-            ir.geometry.procedural_curves[procedure_index].definition()
-        else {
-            continue;
-        };
-        if context.sides().iter().any(|side| side.pcurve.is_some())
-            || context
-                .discontinuities()
-                .is_some_and(|lanes| lanes.iter().any(|lane| !lane.is_empty()))
-        {
-            continue;
-        }
         let Some(tag) = source_tag(curve.source_object.as_ref(), "edge-support") else {
             continue;
         };
@@ -1694,25 +1703,7 @@ pub(in crate::families) fn attach_with_journal(
         ir.geometry.edges[plan.edge].set_param_range(Some(plan.curve_range));
         annotations.derived(&ir.geometry.edges[plan.edge].id, "carrier")?;
         let procedure = &mut ir.geometry.procedural_curves[plan.procedure];
-        let ProceduralCurveDefinition::Intersection {
-            context,
-            asm,
-            cache,
-        } = procedure.definition()
-        else {
-            continue;
-        };
-        let Ok(context) = IntcurveSupportContext::without_discontinuities(
-            context.sides().clone(),
-            plan.curve_range.endpoints(),
-        ) else {
-            continue;
-        };
-        procedure.replace_definition(ProceduralCurveDefinition::Intersection {
-            context,
-            asm: asm.clone(),
-            cache: *cache,
-        });
+        set_support_range(procedure, plan.curve_range);
         annotations.derived(&procedure.id, "definition")?;
         for pcurve in &plan.face_pcurves {
             if pcurve.terminal_inferred {
@@ -1851,18 +1842,20 @@ mod tests {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
     use cadmpeg_ir::ids::{
-        CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId, ShellId, SurfaceId,
-        VertexId,
+        CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId, ShellId,
+        SurfaceId, VertexId,
     };
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::topology::{
-        Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
-        Sense, Vertex,
+        Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+        ParameterInterval, PcurveUse, Point, Sense, Vertex,
     };
 
     use crate::families::b2::records::b2_cylinders_from_records;
@@ -2015,6 +2008,65 @@ mod tests {
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("no resource error")
+    }
+
+    #[test]
+    fn an_edge_stays_open_until_a_stored_pcurve_is_on_one_of_its_faces() {
+        let mut ir = CadIr::empty();
+        let surface = SurfaceId::mint("catia:test:face#0").expect("sid");
+        push_one_edge(
+            &mut ir,
+            &surface,
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        );
+        let line = || {
+            PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("line"),
+            )
+        };
+        let off_face = SurfaceId::mint("catia:test:off-face#0").expect("sid");
+        let mut sides: [IntcurveSupportSide; 2] =
+            std::array::from_fn(|_| IntcurveSupportSide::new());
+        sides[0] = IntcurveSupportSide {
+            surface: Some(off_face),
+            pcurve: Some(line().into()),
+            ..IntcurveSupportSide::new()
+        };
+        ir.geometry.procedural_curves[0].replace_definition(
+            ProceduralCurveDefinition::SurfaceCurve {
+                family: SurfaceCurveFamily::Parametric {
+                    context: IntcurveSupportContext::without_discontinuities(sides, [2.0, 3.0])
+                        .expect("context"),
+                    tail: None,
+                },
+                fit_tolerance: None,
+            },
+        );
+        let procedures = HashMap::from([(ir.geometry.procedural_curves[0].id.clone(), 0)]);
+        let open =
+            |ir: &CadIr| super::open_procedure(ir, &ir.geometry.curves[0], &[0], &procedures);
+        assert_eq!(open(&ir), Some(0));
+
+        let range = ParameterInterval::new([0.0, 4.0]).expect("range");
+        crate::nurbs::set_support_range(&mut ir.geometry.procedural_curves[0], range);
+        let context = crate::nurbs::support_context(ir.geometry.procedural_curves[0].definition())
+            .expect("context");
+        assert_eq!(context.parameter_range(), range);
+        let kept = context.sides()[0].pcurve.as_ref().expect("stored pcurve");
+        assert_eq!(
+            kept.parameter_range.map(|range| range.endpoints()),
+            Some([2.0, 3.0])
+        );
+
+        ir.geometry.coedges[0].pcurves.push(
+            PcurveUse::over(
+                PcurveId::mint("catia:test:pcurve#0").expect("pid"),
+                [2.0, 3.0],
+                false,
+            )
+            .expect("use"),
+        );
+        assert_eq!(open(&ir), None);
     }
 
     #[test]

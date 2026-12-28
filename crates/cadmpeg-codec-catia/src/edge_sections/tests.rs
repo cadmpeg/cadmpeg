@@ -908,7 +908,7 @@ fn state_pcurve(ir: &mut CadIr, pcurve: PcurveGeometry, range: [f64; 2]) {
 }
 
 fn context(ir: &CadIr) -> &IntcurveSupportContext {
-    super::support_context(ir.geometry.procedural_curves[0].definition()).expect("context")
+    crate::nurbs::support_context(ir.geometry.procedural_curves[0].definition()).expect("context")
 }
 
 fn line_pcurve(origin: Point2, direction: Point2) -> PcurveGeometry {

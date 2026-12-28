@@ -19,9 +19,8 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
-use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{CurveId, FaceId, PcurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
@@ -35,6 +34,7 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::loss::CatiaLossCode;
+use crate::nurbs::support_context;
 use crate::places::first_by_id;
 
 mod exact;
@@ -715,16 +715,6 @@ fn trace(outlines: &Outlines, target: &Target<'_>) -> Option<Trace> {
         other.map(|other| other.face),
         target.ends,
     )
-}
-
-const fn support_context(
-    definition: &ProceduralCurveDefinition,
-) -> Option<&IntcurveSupportContext> {
-    match definition {
-        ProceduralCurveDefinition::Intersection { context, .. } => Some(context),
-        ProceduralCurveDefinition::SurfaceCurve { family, .. } => Some(family.context()),
-        _ => None,
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -1486,26 +1476,7 @@ fn store(
     }
     if let Some(construction) = construction {
         let procedure = &mut ir.geometry.procedural_curves[construction];
-        let context = support_context(procedure.definition())
-            .filter(|context| context.parameter_range() != found.range)
-            .and_then(|context| {
-                let stored = DirectedParameterRange::new(context.parameter_range().endpoints());
-                let mut sides = context.sides().clone();
-                for pcurve in sides.iter_mut().filter_map(|side| side.pcurve.as_mut()) {
-                    pcurve.parameter_range = pcurve.parameter_range.or(stored.ok());
-                }
-                IntcurveSupportContext::without_discontinuities(sides, found.range.endpoints()).ok()
-            });
-        if let Some(context) = context {
-            procedure.edit_definition(|definition| match definition {
-                ProceduralCurveDefinition::Intersection { context: held, .. }
-                | ProceduralCurveDefinition::SurfaceCurve {
-                    family: SurfaceCurveFamily::Parametric { context: held, .. },
-                    ..
-                } => *held = context,
-                _ => {}
-            });
-        }
+        crate::nurbs::set_support_range(procedure, found.range);
         if let Some(fit) = found.fit {
             procedure
                 .set_cache_fit_tolerance(Some(fit))
