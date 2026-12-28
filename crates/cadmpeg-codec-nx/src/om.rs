@@ -1940,30 +1940,40 @@ pub(crate) fn extrude_payload_header(record: OperationPayload<'_>) -> Option<Ext
     })
 }
 
+fn read_payload_scalar_triple(
+    bytes: &[u8],
+    mut at: usize,
+) -> Option<([PayloadScalarAtom; 3], usize)> {
+    let mut read = || {
+        let atom = PayloadScalarAtom::read(bytes.get(at..)?)?;
+        at += atom.raw().len();
+        Some(atom)
+    };
+    let atoms = [read()?, read()?, read()?];
+    Some((atoms, at))
+}
+
+fn counted_member_header(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    if bytes.get(at) != Some(&0x01) {
+        return None;
+    }
+    let count = usize::from(*bytes.get(at + 1)?);
+    (count >= 2).then_some((count, at + 2))
+}
+
 pub(crate) fn operation_body_members(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBodyMemberGroup> {
     let mut groups = Vec::new();
     for (body_ordinal, reference) in operation_body_reference_candidates(record).enumerate() {
         let group = (|| {
-            let token = reference.offset - record.offset();
-            let end = token + reference.object_index.raw().len();
+            let end = reference.offset - record.offset() + reference.object_index.raw().len();
             if record.bytes().get(end..end + 2) != Some(&[0xff, 0x11]) {
                 return None;
             }
-            let mut at = end + 2;
-            for _ in 0..3 {
-                let atom = record.bytes().get(at..).and_then(PayloadScalarAtom::read)?;
-                at += atom.raw().len();
-            }
-            if record.bytes().get(at) != Some(&0x01) {
-                return None;
-            }
-            let count = record.bytes().get(at + 1).copied().map(usize::from)?;
-            if count < 2 {
-                return None;
-            }
-            at += 2;
+            let (_, mut at) = read_payload_scalar_triple(record.bytes(), end + 2)?;
+            let (count, next) = counted_member_header(record.bytes(), at)?;
+            at = next;
             let mut members = Vec::new();
             for _ in 0..count - 1 {
                 if record.bytes().get(at) != Some(&0x2e) {
@@ -2004,26 +2014,13 @@ pub(crate) fn operation_body_11_continuations(
     let mut continuations = Vec::new();
     for (body_ordinal, reference) in operation_body_reference_candidates(record).enumerate() {
         let continuation = (|| {
-            let token = reference.offset - record.offset();
-            let end = token + reference.object_index.raw().len();
+            let end = reference.offset - record.offset() + reference.object_index.raw().len();
             if record.bytes().get(end..end + 2) != Some(&[0xff, 0x11]) {
                 return None;
             }
-            let mut at = end + 2;
-            for _ in 0..3 {
-                let width = PayloadScalarAtom::read(record.bytes().get(at..)?)?
-                    .raw()
-                    .len();
-                at += width;
-            }
-            if record.bytes().get(at) != Some(&0x01) {
-                return None;
-            }
-            let member_count = usize::from(*record.bytes().get(at + 1)?);
-            if member_count < 2 {
-                return None;
-            }
-            at += 2;
+            let (_, mut at) = read_payload_scalar_triple(record.bytes(), end + 2)?;
+            let (member_count, next) = counted_member_header(record.bytes(), at)?;
+            at = next;
             for _ in 0..member_count - 1 {
                 if record.bytes().get(at) != Some(&0x2e) {
                     return None;
@@ -2077,27 +2074,13 @@ pub(crate) fn operation_body_reference_lanes(
     let mut lanes = Vec::new();
     for (body_ordinal, reference) in operation_body_reference_candidates(record).enumerate() {
         let lane = (|| {
-            let token = reference.offset - record.offset();
-            let end = token + reference.object_index.raw().len();
+            let end = reference.offset - record.offset() + reference.object_index.raw().len();
             let branch = discriminators::OperationBodyReferenceBranch::try_from(
                 *record.bytes().get(end + 1)?,
             )
             .ok()?;
-            let mut at = end + 2;
-            for _ in 0..3 {
-                let width = PayloadScalarAtom::read(record.bytes().get(at..)?)?
-                    .raw()
-                    .len();
-                at += width;
-            }
-            if record.bytes().get(at) != Some(&0x01) {
-                return None;
-            }
-            let count = usize::from(*record.bytes().get(at + 1)?);
-            if count < 2 {
-                return None;
-            }
-            at += 2;
+            let (_, at) = read_payload_scalar_triple(record.bytes(), end + 2)?;
+            let (count, at) = counted_member_header(record.bytes(), at)?;
             let compact =
                 operation_body_reference_lane_values(record, at, count - 1, |bytes, offset| {
                     let atom = CompactIndexAtom::read(bytes)?;
