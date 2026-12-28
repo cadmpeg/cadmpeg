@@ -806,10 +806,9 @@ pub(crate) fn apply_removals(
         .collect::<BTreeSet<_>>();
     let paths = removed
         .iter()
-        .map(|&(stream, target)| CarrierPath {
+        .map(|(stream, target)| CarrierPath {
             stream,
-            target,
-            ancestors: &[],
+            carriers: std::slice::from_ref(target),
         })
         .collect::<Vec<_>>();
     let roots = stream_roots(occurrences, components);
@@ -821,7 +820,7 @@ pub(crate) fn apply_removals(
         references,
         &paths,
         components,
-        |position, path| {
+        |position, path, _| {
             if roots.contains_key(&occurrences[position].id) {
                 placed[path].root = true;
             } else {
