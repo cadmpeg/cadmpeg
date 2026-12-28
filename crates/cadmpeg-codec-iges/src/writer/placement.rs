@@ -20,21 +20,20 @@ use cadmpeg_ir::geometry::placement::composed;
 use cadmpeg_ir::geometry::placement::image::{
     curve_image, solved_surface_image, surface_image, Linear, ParameterMap, UvMap,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::body_placement::{
+use cadmpeg_ir::queries::body_placement::{
     placed_records, stretch_tolerances, BodyCopies, SharedRecord,
 };
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_ir::topology::reversal::reverse_uses;
-use cadmpeg_ir::topology::{
-    Body, BodyKind, IncreasingParameterInterval, ParameterInterval, PcurveUse, Sense,
-};
+use cadmpeg_ir::topology::{Body, BodyKind, PcurveUse, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};

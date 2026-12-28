@@ -4,10 +4,10 @@
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
-use cadmpeg_ir::math::planar::{
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::{
     align_polygons_periodic, holes_nest_once, polygon_boundaries_intersect,
 };
-use cadmpeg_ir::math::{Point2, Point3};
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
@@ -151,7 +151,7 @@ fn polygon_metrics(polygons: &[Vec<Point2>]) -> (f64, f64, Vec<f64>) {
 }
 
 fn polygon_area(polygon: &[Point2]) -> f64 {
-    cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+    cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
         * 0.5
 }
@@ -184,7 +184,7 @@ pub(crate) fn holes_lie_inside(mut polygons: Vec<Vec<Point2>>, periods: [Option<
 
 fn project_axial(
     origin: Point3,
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    frame: &cadmpeg_ir::scalar::OrthonormalFrame3,
     boundaries: &[impl AsRef<[Point3]>],
 ) -> Option<Vec<Vec<Point2>>> {
     let (reference, binormal, axis) = frame_axes(frame);
@@ -233,7 +233,7 @@ fn project_axial(
 }
 
 fn frame_axes(
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    frame: &cadmpeg_ir::scalar::OrthonormalFrame3,
 ) -> (
     cadmpeg_ir::math::Vector3,
     cadmpeg_ir::math::Vector3,
@@ -583,16 +583,16 @@ mod tests {
 
     #[test]
     fn single_loop_on_closed_surface_stays_unstated() {
-        let frame = cadmpeg_ir::units::OrthonormalFrame3::completing(
-            cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
+        let frame = cadmpeg_ir::scalar::OrthonormalFrame3::completing(
+            cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
                 .expect("x"),
-            cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
+            cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
                 .expect("y"),
         )
         .expect("frame");
         let sphere = SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(
             cadmpeg_ir::geometry::analytic::SphereSurface::new(
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("center"),
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("center"),
                 frame,
                 cadmpeg_ir::scalar::NonZeroLength::new(5.0).expect("radius"),
             ),

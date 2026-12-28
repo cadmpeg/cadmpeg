@@ -159,7 +159,7 @@ fn radial_construction_center(
     }
     center
         .coordinates_m
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 
 fn fold_radial_construction_state<'a>(
@@ -179,7 +179,7 @@ fn fold_radial_construction_state<'a>(
         };
         let Some([ru, rv]) = radial
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -244,7 +244,7 @@ fn unique_native_radial_witness(
 ) -> bool {
     let Some([cu, cv]) = center
         .coordinates_m
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
     else {
         return false;
     };
@@ -262,7 +262,7 @@ fn unique_native_radial_witness(
         .filter(|candidate| {
             let Some([ru, rv]) = candidate
                 .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)
+                .map(cadmpeg_ir::scalar::FiniteVector::get)
             else {
                 return false;
             };
@@ -309,7 +309,7 @@ fn dimensioned_arc_native_geometry(
     let inline = usize::try_from(marker.offset())
         .ok()
         .and_then(|offset| inline_arc_coordinates(&lane.native_payload, offset))
-        .map(|coordinates| coordinates.map(cadmpeg_ir::units::FiniteVector::get));
+        .map(|coordinates| coordinates.map(cadmpeg_ir::scalar::FiniteVector::get));
     let [center, start, end] = if let Some(coordinates) = inline {
         coordinates
     } else if let [first, second] = endpoints.as_slice() {
@@ -325,7 +325,7 @@ fn dimensioned_arc_native_geometry(
         if unique_native_radial_witness(lane, marker, expected_radius) {
             let center = marker
                 .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)?;
+                .map(cadmpeg_ir::scalar::FiniteVector::get)?;
             return Some(DimensionedCurveNative::Circle { center });
         }
         return None;
@@ -425,7 +425,7 @@ fn unique_declared_entity_handle_circular_carrier<'a>(
         }
         let Some(center) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -494,7 +494,7 @@ fn indexed_relation_carrier<'a>(
     if let Some((marker, center)) = declared_slot_handle_dimension_center(lanes, feature, operand) {
         let center = center
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)?;
+            .map(cadmpeg_ir::scalar::FiniteVector::get)?;
         return Some(DimensionedRelationCarrier {
             marker,
             geometry: DimensionedCarrierGeometry::Center(center),
@@ -508,7 +508,7 @@ fn indexed_relation_carrier<'a>(
         )?;
         let center = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)?;
+            .map(cadmpeg_ir::scalar::FiniteVector::get)?;
         return Some(DimensionedRelationCarrier {
             marker,
             geometry: DimensionedCarrierGeometry::Center(center),
@@ -523,7 +523,7 @@ fn indexed_relation_carrier<'a>(
         let marker = declared_entity_handle_point_dimension_center(lanes, feature, operand)?;
         let center = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)?;
+            .map(cadmpeg_ir::scalar::FiniteVector::get)?;
         return Some(DimensionedRelationCarrier {
             marker,
             geometry: DimensionedCarrierGeometry::Center(center),
@@ -656,7 +656,7 @@ fn indexed_relation_carrier<'a>(
         None => {
             let center = marker
                 .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)?;
+                .map(cadmpeg_ir::scalar::FiniteVector::get)?;
             DimensionedCarrierGeometry::Center(center)
         }
     };

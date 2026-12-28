@@ -23,4 +23,7 @@ mod brep;
 #[cfg(feature = "onshape")]
 mod onshape;
 
+#[cfg(all(feature = "u3d", feature = "prc"))]
+mod u3d_prc;
+
 mod scan;

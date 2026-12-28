@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 use super::nurbs::NurbsSurface;
 use super::revolved::RevolvedForm;
 use super::SolvedSurfaceGeometry;
-use crate::eval::nurbs_domain_knots;
+use crate::geometry::nurbs::nurbs_domain_knots;
 use crate::math::period::{nearest_lift, whole_periods};
 use crate::math::Point2;
 

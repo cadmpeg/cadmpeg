@@ -1,7 +1,7 @@
 //! The macro feature rule: a feature whose parts hold identity hops, strings, a frame and a
 //! component or a mesh.
 
-use super::super::reader::{bad, MeshSource, Reader, Res, V};
+use super::super::reader::{bad, MacroMesh, MeshSource, Reader, Res, V};
 use super::feature::{
     block, body_selector, f64s, feature, isclass, objat, M12345, PLANE_SELECTOR_TAIL, PMARK,
 };
@@ -9,6 +9,7 @@ use super::sketch;
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::macro_curve_component_tail as curve_tail;
 use crate::layout::three_sentinel_box_block as sentinel_box;
+use crate::layout::{macro_mesh_face, macro_mesh_vertex};
 use crate::word::tagword;
 
 const MACRO_HEAD: usize = 58;
@@ -139,11 +140,11 @@ fn feature_numbers(value: &V, numbers: &mut Vec<u32>) {
 /// u32 vertex indices).
 fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
     let mut counts = Vec::new();
-    let mut raw_counts = [0_u32; 2];
-    for (slot, (stride, what)) in [(MESH_VERTEX, "mesh vertex"), (MESH_FACE, "mesh face")]
-        .into_iter()
-        .enumerate()
-    {
+    let mut mesh = MacroMesh::default();
+    for (table, stride, what) in [
+        (&mut mesh.vertices, macro_mesh_vertex::LEN, "mesh vertex"),
+        (&mut mesh.faces, macro_mesh_face::LEN, "mesh face"),
+    ] {
         let n = r.u32()?;
         if r.u32()? != n {
             return Err(bad(format!("{what} counts differ at +{}", r.p)));
@@ -156,18 +157,13 @@ fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
         if n != 0 && !r.eq(r.p, &[3, 0, 0, 0]) {
             return Err(bad(format!("{what} record at +{}", r.p)));
         }
+        *table = (r.p, n);
         r.skip(len);
-        raw_counts[slot] = n;
         counts.push(V::from(n));
     }
-    r.macro_meshes.push((raw_counts[0], raw_counts[1]));
+    r.macro_meshes.push(mesh);
     Ok(V::map([("mesh", V::List(counts))]))
 }
-
-/// The bytes one mesh vertex writes: u32 `3` and three f64.
-const MESH_VERTEX: usize = 28;
-/// The bytes one mesh face writes: u32 `3` and three u32.
-const MESH_FACE: usize = 16;
 
 /// One macro-feature part: 58 bytes, a mark record, twelve strings, u32 `0`,
 /// a 3x3 rotation, u32 `1` or `0`, an identifier, a translation, a scale, zero
@@ -359,7 +355,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::macro_mesh;
+    use super::{macro_mesh, MacroMesh};
     use crate::test_support::carchive::reader_over;
     use cadmpeg_test_support::bytes::push_fields;
 
@@ -383,7 +379,11 @@ mod tests {
         let mut reader = reader_over(&ctx, &bytes);
         let snap = reader.snapshot();
         macro_mesh(&mut reader).expect("macro mesh reads");
-        assert_eq!(reader.macro_meshes, vec![(2, 1)]);
+        let mesh = MacroMesh {
+            vertices: (8, 2),
+            faces: (72, 1),
+        };
+        assert_eq!(reader.macro_meshes, [mesh]);
         reader.restore(snap);
         assert!(reader.macro_meshes.is_empty());
     }

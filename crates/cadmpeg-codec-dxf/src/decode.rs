@@ -8,8 +8,8 @@ use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, ContainerSummary, SourceFidelity};
 
 use crate::dialect;

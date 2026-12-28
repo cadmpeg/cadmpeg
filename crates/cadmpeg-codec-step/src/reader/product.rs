@@ -11,12 +11,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 use cadmpeg_ir::unknown::part::Cause;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::ids;
 use crate::loss::StepLossCode;
@@ -421,7 +420,7 @@ pub(super) fn decode(
                 ctx,
                 document.clone(),
                 &root_ids,
-                &mut cadmpeg_ir::products::RootPlacement {
+                &mut cadmpeg_ir::changes::products::RootPlacement {
                     max_occurrences,
                     admitted: admitted_ir_entities,
                     label: "step_assembly_occurrence",

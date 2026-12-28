@@ -36,6 +36,7 @@ pub mod arenas;
 pub mod assets;
 pub mod attributes;
 pub mod bounds;
+pub mod brep;
 pub(crate) mod bytes;
 pub mod changes;
 pub mod codec;
@@ -70,6 +71,7 @@ pub mod native;
 pub mod native_refs;
 #[doc(hidden)]
 pub mod normalize;
+pub mod numeric;
 mod one_zero;
 pub mod part21;
 mod past_bounds;
@@ -100,11 +102,13 @@ pub use annotations::{AnnotationBuilder, Annotations, ExactnessNote};
 pub use cadmpeg_core::codec_id;
 pub use codec::{Codec, CodecBackend, Confidence, DecodeFailure, DecodeOptions, DecodeResult};
 pub use container::{ContainerKind, ContainerSummary};
+pub use design::nested_override::RepresentationRef;
+pub use design::parameter::{FitStandard, FitZone, LimitsAndFits};
 pub use diff::{
     diff, ArenaDiff, ArenaKind, AttributeChange, DialectsChange, IrDiff, ModifiedEntity,
     NonEmptyFields, SourceDiff,
 };
-pub use document::{ArenaHome, ArenaName, CadIr, ScopeViolation, SourceMeta, IR_VERSION};
+pub use document::{ArenaHome, ArenaName, CadIr, ScopeViolation, IR_VERSION};
 pub use ids::{is_valid_identity, IdentityError};
 pub use native::unknown::{NativeUnknownRecord, UnknownRecord};
 pub use native::{
@@ -112,21 +116,21 @@ pub use native::{
 };
 pub use pmi::{
     AngleSelection, DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier,
-    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
-    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
+    GeometricToleranceKind, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDefinition,
+    PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation,
+    PresentationForm, TextStyle, ViewElementRef,
 };
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{
-    ExternalDocument, GeneratedFrom, InstanceBodies, JointId, ListedContent, MemberAction,
-    MemberRule, Occurrence, ProductDefinition, ProductDefinitionKind, Representation,
-    RepresentationContent, RepresentationDetail, RepresentationMember, RepresentationRef, Storage,
+    GeneratedFrom, InstanceBodies, JointId, ListedContent, MemberAction, MemberRule, Occurrence,
+    ProductDefinition, ProductDefinitionKind, Representation, RepresentationContent,
+    RepresentationDetail, RepresentationMember, Storage,
 };
 /// Source location attached to a [`report::loss::LossNote`].
 pub use provenance::{
-    AnnotationLocation, AnnotationProvenance, EmptyStreamName, Exactness, Provenance,
-    SourceGeometryRole, SourceLocation, SourceObjectAssociation, SourceProvenance,
-    StaticStreamName, StreamName,
+    AnnotationLocation, AnnotationProvenance, EmptyStreamName, Exactness, ExternalDocument,
+    Provenance, SourceGeometryRole, SourceLocation, SourceMeta, SourceObjectAssociation,
+    SourceProvenance, StaticStreamName, StreamName,
 };
 pub use read::{CadirRead, ReadFailure, ReadOptions};
 

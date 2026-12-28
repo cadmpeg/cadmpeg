@@ -6,7 +6,8 @@ use super::{
 };
 use crate::assembly::{placement, project};
 use crate::loss::SldprtLossCode;
-use cadmpeg_ir::products::{ExternalDocument, Storage};
+use cadmpeg_ir::products::Storage;
+use cadmpeg_ir::ExternalDocument;
 
 #[test]
 fn a_sub_assembly_placed_twice_states_its_children_once() {

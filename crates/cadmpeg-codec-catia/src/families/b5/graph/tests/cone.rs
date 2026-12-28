@@ -167,3 +167,56 @@ fn cone_offset_gate_matches_the_native_negative_axis_normal() {
         )
     );
 }
+
+#[test]
+fn a_cone_takes_a_rounded_apex_and_any_range_in_its_turn() {
+    use std::f64::consts::{FRAC_PI_4, TAU};
+    let to_apex = -10.0 / FRAC_PI_4.cos();
+    for (angular_range, slant_start) in [
+        ([0.0, TAU], to_apex - 2.0e-15 * 10.0),
+        ([0.0, 1.0], -1.0),
+        ([2.0, 3.0], -1.0),
+    ] {
+        let values = [
+            1.0,
+            2.0,
+            3.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            FRAC_PI_4,
+            10.0,
+            angular_range[0],
+            angular_range[1],
+            slant_start,
+            8.0,
+            3.0,
+            1.0,
+            0.0,
+            0.0,
+            TAU,
+        ];
+        let mut payload = vec![0x80];
+        payload.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        let surface = parse_surface(&B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x29,
+            object_id: 7,
+            payload,
+        })
+        .expect("a cone");
+        let B5Surface::Cone {
+            surface: Some(_), ..
+        } = &surface
+        else {
+            panic!("the cone from {slant_start} over {angular_range:?} has a surface");
+        };
+    }
+}

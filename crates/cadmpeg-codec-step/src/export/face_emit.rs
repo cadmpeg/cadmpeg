@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstructi
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -28,6 +28,8 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectionAboveEpsilon;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
@@ -35,7 +37,6 @@ use cadmpeg_ir::topology::{
     Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::DirectionAboveEpsilon;
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::point_uses::span_samples;
 
@@ -45,6 +46,7 @@ use super::edge_split;
 use super::implicit_outer::OuterBound;
 use super::natural_bound;
 use super::pcurves;
+use super::sphere_frame::RevolvedSphere;
 use super::{
     is_neutral_extrusion, single_vertex, will_emit_procedural_curve, will_emit_procedural_surface,
     Chart, FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, Side, WrittenAnalyticSurface,
@@ -157,6 +159,8 @@ pub(crate) struct ModelTables<'a> {
     pub(super) implicit_outer_bounds: FastMap<&'a str, OuterBound>,
     pub(super) seam_rings: FastMap<&'a str, SeamRing<'a>>,
     pub(super) turned_spheres: FastMap<&'a str, SphereSurface>,
+    /// By face: the sphere of a revolved ball, or why it has none.
+    pub(super) revolved_spheres: FastMap<&'a str, Result<RevolvedSphere<'a>, &'static str>>,
     pub(super) collapsed_curveless_coedges: BTreeSet<&'a str>,
     pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
@@ -500,7 +504,7 @@ impl<'a> ModelTables<'a> {
                 uv.u,
                 uv.v,
             ))
-            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+            .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
@@ -541,7 +545,7 @@ impl<'a> ModelTables<'a> {
                 &curve.geometry,
                 parameter,
             ))
-            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+            .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let step = (end - start) * CLOSED_EDGE_PROBE;
         Ok(at(start + step)?
@@ -1452,8 +1456,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     let same_sense = matches!(face.sense, Sense::Forward) != reversed;
     let bound_flag = if reversed { ".F." } else { ".T." };
 
-    let sphere = super::sphere_frame::revolved_sphere(s.tables(), face);
-    let sphere = match sphere {
+    let sphere = match s.tables().revolved_spheres.get(face_id).copied() {
         Some(Ok(sphere)) => Some(sphere),
         Some(Err(reason)) => {
             // The face is written in full, so its shell stays closed.
@@ -1497,6 +1500,15 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         }
         s.note_consumed_curve(sphere.profile);
         s.record_written_procedural_surface(sphere.construction);
+        if sphere.pcurves > 0 {
+            s.loss(
+                StepLossCode::PcurveOnRevolvedSphere,
+                format!(
+                    "face {face_id} was written as a sphere without its {} pcurve(s), which use the chart of its surface of revolution",
+                    sphere.pcurves
+                ),
+            );
+        }
         reference
     } else if let Some(spindle) = &spindle_bound {
         emit_spindle_surface_with(s, surface_id, spindle)
@@ -2020,6 +2032,10 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
     let mut pcurve_refs = Vec::new();
     let mut further = Vec::new();
     for &use_ in associated {
+        // The face reports the pcurves that its sphere leaves out.
+        if let Some(Ok(_)) = s.tables().revolved_spheres.get(use_.face) {
+            continue;
+        }
         let pcurve_id = use_.use_.pcurve.as_str();
         if pcurve_refs.len() == 2 {
             further.push(pcurve_id);

@@ -618,8 +618,8 @@ impl ExternalReferenceRecord {
         }
     }
 
-    pub(crate) fn document(&self) -> cadmpeg_ir::products::ExternalDocument {
-        use cadmpeg_ir::products::ExternalDocument;
+    pub(crate) fn document(&self) -> cadmpeg_ir::ExternalDocument {
+        use cadmpeg_ir::ExternalDocument;
         match &self.identity {
             ExternalReferenceIdentity::Path { path, .. } => ExternalDocument {
                 path: Some(path.clone()),

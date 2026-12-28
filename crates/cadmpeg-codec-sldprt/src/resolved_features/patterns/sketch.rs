@@ -6,7 +6,7 @@ use crate::resolved_features::sweeps::read::class_body;
 use crate::sole::sole;
 use crate::stored;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 pub(super) fn layouts<'a>(object: &Object<'a>, records: &[&'a Feature]) -> Vec<SketchPattern<'a>> {
     let payload = &object.lane.native_payload[..object.end];

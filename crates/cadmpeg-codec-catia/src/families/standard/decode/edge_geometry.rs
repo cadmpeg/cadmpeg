@@ -2,7 +2,7 @@
 //! Standard carrier curves, pcurves, and analytic geometry.
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::document::procedural::ProceduralIndex;
+use cadmpeg_ir::brep::procedural::ProceduralIndex;
 use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
@@ -683,7 +683,7 @@ pub(super) fn standard_native_support_witness(
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.u, uv.v),
             )?)?
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         )
     };
     let Some(first) = lift(0)? else {
@@ -906,7 +906,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
             if !length.is_finite() || length == 0.0 {
                 return Ok(StandardEdgeCurve::ABSENT);
             }
-            let Some(direction) = cadmpeg_ir::units::UnitVector3::new(Vector3::new(
+            let Some(direction) = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(
                 delta.x / length,
                 delta.y / length,
                 delta.z / length,
@@ -987,9 +987,10 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                     let mut ambiguous = false;
                     if selected.is_none() {
                         for candidate_axis in [axis, axis.reversed()] {
-                            let reference = cadmpeg_ir::geometry::derive_reference_direction(
-                                *candidate_axis.as_raw(),
-                            );
+                            let reference =
+                                cadmpeg_ir::scalar::reference::derive_reference_direction(
+                                    *candidate_axis.as_raw(),
+                                );
                             let mut range = standard_circle_param_range(
                                 ctx,
                                 StandardCircleParamRangeInputs {
@@ -1035,7 +1036,9 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         Some((axis, reference, range)) => (axis, reference, Some(range)),
                         None => (
                             axis,
-                            cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+                            cadmpeg_ir::scalar::reference::derive_reference_direction(
+                                *axis.as_raw(),
+                            ),
                             None,
                         ),
                     };
@@ -1778,7 +1781,7 @@ pub(super) fn attach_standard_circles(
         let index = ir.geometry.curves.len();
         let id = standard_id("circle", format_args!("{index}"), CurveId::mint)?;
         let Some(ref_direction) = UnitVector3::new(
-            cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+            cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
         ) else {
             continue;
         };
@@ -2119,8 +2122,8 @@ mod incidence_tests {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
-    use cadmpeg_ir::units::OrthonormalFrame3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::OrthonormalFrame3;
 
     #[test]
     fn two_edges_on_one_ambiguous_support_share_its_surface() {
@@ -2281,8 +2284,8 @@ mod edge_curve_miss_tests {
     use cadmpeg_ir::geometry::Curve;
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
 
     fn line_edge_ir(end: Point3) -> CadIr {

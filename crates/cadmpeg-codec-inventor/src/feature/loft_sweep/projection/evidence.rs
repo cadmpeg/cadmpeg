@@ -11,7 +11,7 @@ use crate::loss::InventorLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface, TorusSurface};
 use cadmpeg_ir::geometry::lofts::LoftMemberForm;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -21,9 +21,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::{BodyKind, Face};
 use cadmpeg_ir::transform::{Transform, Turn};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 

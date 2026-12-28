@@ -14,8 +14,8 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::operation::{self, Effect, ExtrudeExtent, Travel};
 

@@ -686,7 +686,7 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
 fn a_hole_axis_is_a_coincidence_and_no_direction() {
     use cadmpeg_ir::design::ops::dressup::HolePositions;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
     use crate::native::operation::{Hole, HoleHead, HolePosition};
 
@@ -817,7 +817,7 @@ fn resolved_datums_state_their_cached_geometry_while_keeping_unread_inputs() {
     use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
     use cadmpeg_ir::design::ops::datum::DatumElement;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let frame = FrameValue {
@@ -899,7 +899,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
     use cadmpeg_ir::design::options::{Thickness, WallSide};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     use crate::native::operation::{
         Block, FaceOperand, Hole, HoleHead as HeadRecord, PrimitiveMode, Sphere,

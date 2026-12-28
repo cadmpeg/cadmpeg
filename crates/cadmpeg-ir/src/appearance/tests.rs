@@ -47,7 +47,8 @@ fn occurrence_and_record_targets_and_a_bindings_native_ref_read_back() {
 
 #[test]
 fn a_binding_states_its_precedence_and_a_definition_target_by_name() {
-    use super::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
+    use super::{AppearanceBinding, AppearanceTarget};
+    use crate::design::configuration::AppearancePrecedence;
     let wire = cadmpeg_core::json!({
         "id": "test:model:appearance-binding#1",
         "target": {"entity": {"kind": "definition", "value": "test:model:product#assembly"}},
@@ -94,7 +95,7 @@ fn an_arrangement_appearance_states_its_precedence_with_its_appearance() {
         read.appearance
             .as_ref()
             .map(|appearance| appearance.precedence),
-        Some(super::AppearancePrecedence::Outer)
+        Some(crate::design::configuration::AppearancePrecedence::Outer)
     );
     assert_eq!(json::to_value(&read).unwrap(), wire);
 

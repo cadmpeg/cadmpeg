@@ -11,8 +11,8 @@
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::geometry::periods::{ring_band, RingBand};
 use cadmpeg_ir::math::period::whole_periods;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::planar::encloses;
 
 use crate::plane::{cross, length, signed_area, sub, Uv};
 use crate::refusal::Refusal;

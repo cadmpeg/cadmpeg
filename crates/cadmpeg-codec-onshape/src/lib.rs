@@ -98,9 +98,7 @@ impl CodecBackend for OnshapeCodec {
             .take()
             .map(|s| s.attributes)
             .unwrap_or_default();
-        model.ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-            layers, attributes,
-        ));
+        model.ir.source = Some(cadmpeg_ir::SourceMeta::classified(layers, attributes));
         model.body.losses.extend(report.notes);
         model.source_fidelity.decode_digest =
             cadmpeg_ir::SourceFidelity::for_root(root).decode_digest;
