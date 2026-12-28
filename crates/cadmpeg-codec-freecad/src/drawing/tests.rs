@@ -1038,6 +1038,66 @@ fn techdraw_circle_center_line_and_format_loss() {
 }
 
 #[test]
+fn group_and_page_scales_extend_a_center_line() {
+    let line = r##"<CenterLine type="TechDraw::CenterLine"><Start X="0" Y="1" Z="0"/><End X="0" Y="6" Z="0"/><Mode value="0"/><HShift value="0"/><VShift value="0"/><Rotate value="0"/><Extend value="5"/><Type value="1"/><Flip value="0"/><Faces FaceCount="0"/><Edges EdgeCount="0"/><CLPoints CLPointCount="0"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/><GeometryType value="7"/><GeomType value="7"/><ExtractType value="0"/><EdgeClass value="5"/><HLRVisible value="1"/><Reversed value="0"/><Ref3D value="-1"/><Cosmetic value="1"/><Source value="2"/><SourceIndex value="-1"/><CosmeticTag value="test"/><Points PointsCount="2"><Point X="0" Y="-1" Z="0"/><Point X="0" Y="-6" Z="0"/></Points></CenterLine>"##;
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="TechDraw::DrawPage" name="Page" id="1"/>
+ <Object type="TechDraw::DrawProjGroup" name="Group" id="2"/>
+ <Object type="TechDraw::DrawProjGroupItem" name="Item" id="3"/>
+ <Object type="TechDraw::DrawViewPart" name="OnPage" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Page"><Properties Count="2">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="4"/></Property>
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="2"><Link value="Group"/><Link value="OnPage"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Group"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="0.5"/></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="2"/></Property>
+  <Property name="Views" type="App::PropertyLinkList"><LinkList count="1"><Link value="Item"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Item"><Properties Count="2">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="CenterLines" type="TechDraw::PropertyCenterLineList"><CenterLineList count="1">{line}</CenterLineList></Property>
+ </Properties></Object>
+ <Object name="OnPage"><Properties Count="3">
+  <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="3"/></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="CenterLines" type="TechDraw::PropertyCenterLineList"><CenterLineList count="1">{line}</CenterLineList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
+    );
+    let result = decode_document(&document).unwrap();
+    assert!(definition(&result, "Item")["scale"].is_null());
+    assert!(definition(&result, "OnPage")["scale"].is_null());
+    assert_eq!(
+        definition(&result, "Group")["scale"],
+        cadmpeg_core::json!(0.5)
+    );
+    assert_eq!(
+        definition(&result, "Page")["scale"],
+        cadmpeg_core::json!(4.0)
+    );
+    let ends = |name: &str| {
+        let curves = drawing(&result, name).curves();
+        assert_eq!(
+            curves.len(),
+            1,
+            "{name}: Extend 5 uses the scale in force, not the stored Scale 3"
+        );
+        let cadmpeg_ir::drawings::DrawingCurveGeometry::Line { start, end } = &curves[0].geometry
+        else {
+            panic!("{name} center line");
+        };
+        (start.get(), end.get())
+    };
+    assert_eq!(ends("Item"), ([0.0, -9.0], [0.0, 16.0]));
+    assert_eq!(ends("OnPage"), ([0.0, -0.25], [0.0, 7.25]));
+}
+
+#[test]
 fn techdraw_nonempty_saved_geometry_has_loss_without_inferred_value() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="SavedGeometry" type="Part::PropertyTopoShapeList"><ShapeList count="1"><TopoShape file="saved.brp"/></ShapeList></Property></Properties></Object></ObjectData></Document>"#;
     let vertex = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 2 3 4 0 0 1001000 *\n+1 0 *";
