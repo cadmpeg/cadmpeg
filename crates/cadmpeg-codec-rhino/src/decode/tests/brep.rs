@@ -561,3 +561,75 @@ fn a_trim_on_a_revolution_keeps_its_source_angle() {
         }
     }
 }
+
+const ON_UNSET_VALUE: f64 = -1.234_321_012_343_21e308;
+const ON_UNSET_POSITIVE_VALUE: f64 = 1.234_321_012_343_21e308;
+
+fn stage_shaped_plane(
+    data: &[u8],
+    raw: crate::brep::RawBrep,
+    key: &str,
+) -> Result<BrepDraft, crate::geometry_error::GeometryError> {
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate the Brep");
+    with_expand_bytes(data, |expand| {
+        stage_brep(BrepTransferInput {
+            expand,
+            data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key,
+            association: &super::test_association(),
+            display: &ObjectDisplay::default(),
+            scale: MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+    })
+}
+
+fn with_proxy_domain(endpoints: [f64; 2]) -> (Vec<u8>, crate::brep::RawBrep) {
+    let (data, mut raw) = source_shaped_plane_brep();
+    let domain = super::finite_interval(endpoints);
+    raw.edges[0].proxy_domain = domain;
+    raw.trims[0].proxy_domain = domain;
+    (data, raw)
+}
+
+fn assert_omitted_proxy_domain(staged: &BrepDraft) {
+    assert_eq!(staged.kind, BrepTransferKind::FullTopology);
+    let geometry = staged.draft.geometry();
+    let edge = &geometry.edges[0];
+    assert!(edge.carrier.curve().is_some());
+    assert!(edge.carrier.param_range().is_none());
+    let kept = geometry.edges[1]
+        .carrier
+        .param_range()
+        .expect("a stated proxy domain")
+        .get();
+    assert_eq!(kept, [0.0, 1.0]);
+    let use_ = &geometry.coedges[0].pcurves[0];
+    assert!(use_.parameter_range.is_none());
+    let pcurve = geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id == use_.pcurve)
+        .expect("trim pcurve");
+    assert!(pcurve.parameter_range().is_none());
+    assert!(geometry.coedges[1].pcurves[0].parameter_range.is_some());
+}
+
+#[test]
+fn empty_proxy_domain_is_omitted_from_the_edge_and_the_trim() {
+    let (data, raw) = with_proxy_domain([ON_UNSET_VALUE, ON_UNSET_POSITIVE_VALUE]);
+    let staged = stage_shaped_plane(&data, raw, "empty-proxy")
+        .unwrap_or_else(|error| panic!("empty proxy domain refused the Brep: {error}"));
+    assert_omitted_proxy_domain(&staged);
+}
+
+#[test]
+fn unset_proxy_domain_still_stages_the_brep() {
+    let (data, raw) = with_proxy_domain([ON_UNSET_VALUE, ON_UNSET_VALUE]);
+    let staged = stage_shaped_plane(&data, raw, "unset-proxy")
+        .unwrap_or_else(|error| panic!("unset proxy domain refused the Brep: {error}"));
+    assert_omitted_proxy_domain(&staged);
+}
