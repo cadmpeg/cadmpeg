@@ -75,14 +75,13 @@ impl SceneTree {
     }
 
     pub(crate) fn chain_at(&self, offset: usize) -> Option<Vec<SceneNode>> {
-        let mut holding = self
+        let index = self
             .representations
-            .iter()
-            .filter(|representation| representation.span.contains(&offset));
-        let representation = holding.next()?;
-        holding
-            .next()
-            .is_none()
+            .partition_point(|representation| representation.span.end <= offset);
+        let representation = self.representations.get(index)?;
+        representation
+            .span
+            .contains(&offset)
             .then(|| self.chain(representation.node))
     }
 
