@@ -71,6 +71,7 @@ fn code_strings_are_pinned() {
             "export.brep-not-written",
             "export.brep-untrimmed",
             "export.brep-pole-not-written",
+            "export.brep-guide-kept",
             "export.carrier-not-written",
             "export.joint-not-written",
             "export.solver-property-not-written",
