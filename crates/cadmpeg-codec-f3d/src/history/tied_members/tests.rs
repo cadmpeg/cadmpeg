@@ -215,7 +215,7 @@ fn member(record_index: u32, edges: &[i64]) -> DesignEdgeOperand {
         "recipe_prefix_bytes": "",
         "recipe_references": [],
         "recipe_program_offset": 0,
-        "recipe_program": [],
+        "recipe_program": [-1, -1, 2, 0, -1, 1, -1, 2, -1],
         "changed_boundary_edge_slots": [],
         "deleted_boundary_edge_slots": [],
         "next_record_index": record_index + 4,
@@ -247,6 +247,17 @@ fn member(record_index: u32, edges: &[i64]) -> DesignEdgeOperand {
         })
         .collect();
     operand.transition_deleted_edge_slots = vec![17, 18, 19];
+    operand
+}
+
+/// A member that has `edge`, at whose first end four faces meet. The first
+/// clause of its recipe names them all.
+fn member_with_four_faces_at_an_end(record_index: u32, edge: i64) -> DesignEdgeOperand {
+    let mut operand = member(record_index, &[edge]);
+    let side = &mut operand.recipe_structure.as_mut().unwrap().sides[0];
+    side.header_value = 3;
+    side.scalars = vec![2, 1, 0];
+    operand.resolved_edge_slot = Some(edge);
     operand
 }
 
@@ -807,7 +818,11 @@ fn two_members_state_one_edge_where_its_faces_are_the_only_ones_with_their_names
         let (edges, _) = completed_of(&[set()], Some(seen.clone()), operands, &[]);
         edges
     };
-    let mut operands = [member(50, &TIED), member(54, &[19]), member(58, &[19])];
+    let mut operands = [
+        member(50, &TIED),
+        member(54, &[19]),
+        member_with_four_faces_at_an_end(58, 19),
+    ];
     assert_eq!(
         read(&operands),
         [GroupEdges::state(1, [17, 18, 19]).assumed()]
@@ -840,4 +855,27 @@ fn two_members_state_one_edge_where_its_faces_are_the_only_ones_with_their_names
         .preceding_faces
         .push(cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#12").expect("identity grammar"));
     assert_eq!(read(&operands), [GroupEdges::Unread]);
+}
+
+#[test]
+fn a_divided_edge_and_an_edge_that_two_members_name_complete_one_set() {
+    // The blend 20 replaces both pieces, one of them on a consumed face. The
+    // members 54 and 58 named the pieces of edge 19, which is one edge now.
+    let states = divided((0.0, [6.0, 10.0]), [0.0, 10.0]);
+    let seen = seen_with_removed(&states, &[14]);
+    let operands = [
+        member_with_four_faces_at_an_end(54, 19),
+        member(50, &TIED),
+        member(58, &[19]),
+    ];
+    let members: [(u32, &[i64]); 3] = [(54, &[19]), (50, &TIED), (58, &[19])];
+    let stated = GroupEdges::State {
+        state_id: 1,
+        slots: vec![19],
+        unresolved: vec!["f3d:Design/BulkStream.dat:edge-operand#50".into()],
+        inferred: false,
+    };
+    let (edges, losses) = completed_of(&[(&members, stated, 3.0)], Some(seen), &operands, &[]);
+    assert_eq!(edges, [GroupEdges::state(1, [19, 17, 18]).assumed()]);
+    assert_eq!(losses, [treated_pieces_note(&group(43, &[54, 50, 58]))]);
 }
