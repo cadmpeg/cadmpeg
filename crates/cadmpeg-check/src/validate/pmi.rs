@@ -56,6 +56,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
             })
         };
     }
+    let mut known_framed = std::collections::HashSet::new();
     let bodies = typed_identities!(geometry, bodies);
     let faces = typed_identities!(geometry, faces);
     let edges = typed_identities!(geometry, edges);
@@ -555,6 +556,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     stated,
                     &definitions,
                     &drawings,
+                    &mut known_framed,
                     findings,
                 );
                 if let Some(PresentationForm::Dimension(display)) = &presentation.form {
@@ -688,12 +690,19 @@ fn states_two_dimensional(presentation: &cadmpeg_ir::pmi::Presentation) -> bool 
     }
 }
 
-fn check_placement(
-    owner: &str,
-    presentation: &cadmpeg_ir::pmi::Presentation,
+struct FrameLookup<'a, 'b> {
+    definitions: &'b BorrowedIdentities<'b, &'a PmiDefinition>,
+    drawings: &'b BorrowedIdentities<'b, &'a cadmpeg_ir::drawings::Drawing>,
+    known_framed: &'b mut std::collections::HashSet<&'a str>,
+}
+
+fn check_placement<'a>(
+    owner: &'a str,
+    presentation: &'a cadmpeg_ir::pmi::Presentation,
     stated: bool,
-    definitions: &BorrowedIdentities<'_, &PmiDefinition>,
-    drawings: &BorrowedIdentities<'_, &cadmpeg_ir::drawings::Drawing>,
+    definitions: &BorrowedIdentities<'_, &'a PmiDefinition>,
+    drawings: &BorrowedIdentities<'_, &'a cadmpeg_ir::drawings::Drawing>,
+    known_framed: &mut std::collections::HashSet<&'a str>,
     findings: &mut Vec<Finding>,
 ) {
     let framed = match &presentation.placement {
@@ -728,16 +737,13 @@ fn check_placement(
             framed
         }
         Some(Placement::Annotation { on, .. }) => {
-            let mut seen = BTreeSet::from([owner.to_owned()]);
-            referent_gives_frame(
-                owner,
-                on.as_str(),
-                stated,
+            let mut seen = BTreeSet::from([owner]);
+            let mut lookup = FrameLookup {
                 definitions,
                 drawings,
-                &mut seen,
-                findings,
-            )
+                known_framed,
+            };
+            referent_gives_frame(owner, on.as_str(), stated, &mut lookup, &mut seen, findings)
         }
         Some(Placement::Point(_)) | None => false,
     };
@@ -757,65 +763,67 @@ fn check_placement(
     }
 }
 
-fn referent_gives_frame(
-    owner: &str,
-    on: &str,
+fn referent_gives_frame<'a>(
+    owner: &'a str,
+    mut on: &'a str,
     stated: bool,
-    definitions: &BorrowedIdentities<'_, &PmiDefinition>,
-    drawings: &BorrowedIdentities<'_, &cadmpeg_ir::drawings::Drawing>,
-    seen: &mut BTreeSet<String>,
+    lookup: &mut FrameLookup<'a, '_>,
+    seen: &mut BTreeSet<&'a str>,
     findings: &mut Vec<Finding>,
 ) -> bool {
-    if !seen.insert(on.to_owned()) {
-        error(
-            findings,
-            owner,
-            cadmpeg_ir::rule!(
-                "pmi.placement-annotation-cycle",
-                "placement annotation links form a cycle"
-            ),
-        );
-        return false;
-    }
-    let Some(PmiDefinition::Presentation(presentation)) = definitions.get(on).copied() else {
-        error(
-            findings,
-            owner,
-            cadmpeg_ir::rule!(
-                "pmi.placement-annotation-names-no-presentation",
-                "placement names no presentation"
-            ),
-        );
-        return false;
-    };
-    let framed = match &presentation.placement {
-        Some(Placement::Plane { plane, .. }) => plane.is_proper_rigid(),
-        Some(Placement::Drawing { on, .. }) => drawings
-            .get(on.as_str())
-            .copied()
-            .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_placement),
-        Some(Placement::Annotation { on, .. }) => {
-            return referent_gives_frame(
-                owner,
-                on.as_str(),
-                stated,
-                definitions,
-                drawings,
-                seen,
+    loop {
+        if lookup.known_framed.contains(on) {
+            lookup.known_framed.extend(seen.iter().copied());
+            return true;
+        }
+        if !seen.insert(on) {
+            error(
                 findings,
+                owner,
+                cadmpeg_ir::rule!(
+                    "pmi.placement-annotation-cycle",
+                    "placement annotation links form a cycle"
+                ),
+            );
+            return false;
+        }
+        let Some(PmiDefinition::Presentation(presentation)) = lookup.definitions.get(on).copied()
+        else {
+            error(
+                findings,
+                owner,
+                cadmpeg_ir::rule!(
+                    "pmi.placement-annotation-names-no-presentation",
+                    "placement names no presentation"
+                ),
+            );
+            return false;
+        };
+        let framed = match &presentation.placement {
+            Some(Placement::Plane { plane, .. }) => plane.is_proper_rigid(),
+            Some(Placement::Drawing { on, .. }) => lookup
+                .drawings
+                .get(on.as_str())
+                .copied()
+                .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_placement),
+            Some(Placement::Annotation { on: next, .. }) => {
+                on = next.as_str();
+                continue;
+            }
+            Some(Placement::Point(_)) | None => false,
+        };
+        if framed {
+            lookup.known_framed.extend(seen.iter().copied());
+        } else if stated {
+            error(
+                findings,
+                owner,
+                cadmpeg_ir::rule!(
+                    "pmi.placement-annotation-without-frame",
+                    "placement annotation names a presentation that states no frame"
+                ),
             );
         }
-        Some(Placement::Point(_)) | None => false,
-    };
-    if stated && !framed {
-        error(
-            findings,
-            owner,
-            cadmpeg_ir::rule!(
-                "pmi.placement-annotation-without-frame",
-                "placement annotation names a presentation that states no frame"
-            ),
-        );
+        return framed;
     }
-    framed
 }

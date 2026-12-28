@@ -77,3 +77,61 @@ fn display_jt_document_entity_refuses_before_identity_allocation() {
         )
     );
 }
+
+#[test]
+fn display_jt_documents_keeps_valid_document_when_another_header_is_damaged() {
+    let full = crate::test_support::test_streams::display_jt_document(1, &[0; 24]);
+    let mut bad_doc = full[28..].to_vec();
+    // Corrupt the header reserved/version area of the second document so parse_file_header rejects it.
+    for byte in &mut bad_doc[..16] {
+        *byte = b'X';
+    }
+    let second_offset = u32::try_from(full.len()).unwrap();
+    let mut data = full;
+    data.extend_from_slice(&bad_doc);
+    let data_len = cadmpeg_core::decode::u64_from_index(data.len());
+    let container = Container {
+        data: data.into(),
+        layout: crate::container::test_modern_layout(6),
+        entries: vec![DirEntry {
+            name: "/Root/UG_PART/DisplayJT".to_string(),
+            region: Region::Footer,
+            body: DirEntryBody::File {
+                offset: 0,
+                len: data_len,
+            },
+        }],
+        fastload_table: None,
+        indexed_section_layouts: std::sync::OnceLock::new(),
+        om_section_cache: std::sync::OnceLock::new(),
+    };
+    let indices = [super::DisplayJtIndex::new(
+        "nx:display-jt:index#0".into(),
+        1,
+        vec![
+            super::DisplayJtIndexRow {
+                id: "nx:display-jt:index-row#0".into(),
+                ordinal: 0,
+                header_offset: 28,
+                value: std::num::NonZeroU64::new(1).unwrap(),
+                source_offset: 0,
+            },
+            super::DisplayJtIndexRow {
+                id: "nx:display-jt:index-row#1".into(),
+                ordinal: 1,
+                header_offset: second_offset,
+                value: std::num::NonZeroU64::new(1).unwrap(),
+                source_offset: 0,
+            },
+        ],
+        0,
+    )
+    .unwrap()];
+    crate::test_support::with_decode_context(|ctx| {
+        let mut unread = super::DisplayJtUnreadReasons::default();
+        let docs = super::display_jt_documents(ctx, &container, &indices, &mut unread).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].id, "nx:display-jt:document#0");
+        assert_eq!(unread.losses().len(), 1);
+    });
+}

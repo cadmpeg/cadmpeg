@@ -721,7 +721,7 @@ pub(super) fn decode(
             .iter()
             .any(|partial| super::representation::is_representation_name(&partial.name))
         {
-            if let Some(items) = representation_items(record) {
+            if let Some(items) = super::representation::items(record) {
                 for id in items.filter(|id| points.contains_key(id)) {
                     point_carriers.insert(id);
                 }
@@ -998,7 +998,7 @@ pub(super) fn decode(
         let representation_id = named_parameter(record, "PCURVE", 2).and_then(Value::reference);
         let Some(items) = representation_id
             .and_then(|representation| exchange.records().get(representation))
-            .and_then(representation_items)
+            .and_then(super::representation::items)
         else {
             continue;
         };
@@ -2411,7 +2411,7 @@ pub(super) fn decode(
             .and_then(Value::reference)
             .and_then(|representation| exchange.records().get(representation));
         let curve_steps = representation
-            .and_then(representation_items)
+            .and_then(super::representation::items)
             .into_iter()
             .flatten();
         let mut decoded = None;
@@ -2886,7 +2886,7 @@ pub(super) fn associate_free_representation_members(
         .matching_entity_ids(super::representation::is_representation_name)
         .filter_map(|id| exchange.records().get(id))
     {
-        let Some(items) = representation_items(representation) else {
+        let Some(items) = super::representation::items(representation) else {
             continue;
         };
         for member in items {
@@ -2992,15 +2992,6 @@ fn attach_unowned_carrier(
             attach_geometry_source(ir, FreeCarrier::Surface(index.0), source_id, name);
         }
     }
-}
-
-fn representation_items(record: &RawRecord) -> Option<impl Iterator<Item = u64> + '_> {
-    let items = record
-        .partials
-        .iter()
-        .flat_map(|partial| partial.parameters.iter())
-        .find_map(Value::list)?;
-    Some(items.iter().filter_map(Value::reference))
 }
 
 fn representation_item_name(record: &RawRecord) -> Option<&Value> {
@@ -3532,7 +3523,7 @@ fn retained_surface_curve_ids(
         .matching_entity_ids(super::representation::is_representation_name)
         .filter_map(|id| exchange.records().get(id))
     {
-        let Some(items) = representation_items(representation) else {
+        let Some(items) = super::representation::items(representation) else {
             continue;
         };
         for item in items {
@@ -3666,7 +3657,7 @@ fn resolve_unit_scales(
         if let Some(angle) = angle {
             add_unit_candidate(&mut angle_candidates, representation_id, angle);
         }
-        let Some(items) = representation_items(representation) else {
+        let Some(items) = super::representation::items(representation) else {
             continue;
         };
         let mut members = BTreeSet::new();
@@ -4609,41 +4600,29 @@ fn periodic_value(
     }
 }
 
-fn coordinate_rows(
-    record: &RawRecord,
-    scale: f64,
-) -> Option<std::vec::Vec<cadmpeg_ir::units::FinitePoint3>> {
-    for rows in record
+pub(super) fn coordinate_rows(record: &RawRecord, scale: f64) -> Option<Vec<FinitePoint3>> {
+    record
         .partials
         .iter()
         .flat_map(|partial| partial.parameters.iter())
         .filter_map(ValueExt::list)
-    {
-        let mut vertices = Vec::new();
-        let mut valid = true;
-        for row in rows {
-            let point = (|| {
-                let values = row.list()?;
-                if values.len() != 3 {
-                    return None;
-                }
-                FinitePoint3::new(Point3::new(
-                    values[0].number()? * scale,
-                    values[1].number()? * scale,
-                    values[2].number()? * scale,
-                ))
-            })();
-            let Some(point) = point else {
-                valid = false;
-                break;
-            };
-            vertices.push(point);
-        }
-        if valid && !vertices.is_empty() {
-            return Some(vertices);
-        }
-    }
-    None
+        .find_map(|rows| {
+            rows.iter()
+                .map(|row| {
+                    let values = row.list()?;
+                    if values.len() != 3 {
+                        return None;
+                    }
+                    let point = Point3::new(
+                        values[0].number()? * scale,
+                        values[1].number()? * scale,
+                        values[2].number()? * scale,
+                    );
+                    FinitePoint3::new(point)
+                })
+                .collect::<Option<Vec<_>>>()
+                .filter(|vertices| !vertices.is_empty())
+        })
 }
 
 fn named_coordinates(

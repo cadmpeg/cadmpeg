@@ -3746,6 +3746,23 @@ the tolerance. Those of the bounds of a `TOLERANCE_VALUE` are
 dimension, where the bounds agree. Orientations or formats that disagree transfer none
 and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
 
+On AP242 Edition 2 and Edition 3 targets, a product definition's general
+tolerance rule is written as a `PROPERTY_DEFINITION` named `general tolerance`
+attached to that definition's `PRODUCT_DEFINITION_SHAPE`, associated with a
+matching `GENERAL_PROPERTY` and represented by `COMPOUND_REPRESENTATION_ITEM`
+entries (`linear uniform`, `linear iso 2768`, `linear by decimals`,
+`angular uniform`, and `angular by decimals`). A dimension that inherits the
+rule carries a `DESCRIPTIVE_REPRESENTATION_ITEM('dimensional note','general tolerance')`
+in its `SHAPE_DIMENSION_REPRESENTATION` (and, for `by_decimals` rules, a
+`PROPERTY_DEFINITION` named `general tolerance decimals` holding its lookup
+key), keeping inherited, explicit local-override, and unspecified dimensions
+distinct. On AP242 Edition 1 targets, resolvable general-tolerance dimensions
+are flattened to `PLUS_MINUS_TOLERANCE` with `TOLERANCE_VALUE` and the loss of
+inheritance is reported as `export:general_tolerance.dropped` naming the
+dimension and product definition. Missing tables, unsupported nominal ranges,
+and ambiguous or conflicting definitions fail closed without inventing a
+default.
+
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's
 target. An `ALL_AROUND_SHAPE_ASPECT` target specifies all-around scope and
 inherits the four explicit `SHAPE_ASPECT` attributes. This scope is separate
@@ -3828,6 +3845,15 @@ The measure item names distinguish the quantities:
 Names are case-insensitive. Area and volume values use their explicit measure
 units; point coordinates use the representation context's length unit. Derived
 unit factors have total length exponents two for area and three for volume.
+For `VOLUME_MEASURE` and `AREA_MEASURE`, `DeclaredMeasure.precision` is half a
+unit in the last stored decimal digit of the real literal token (scaled by the
+measure unit). For `CARTESIAN_POINT` centroids, `DeclaredMeasure.precision` is
+a single per-axis bound, so the reader states it only when all coordinate
+literals share the same decimal precision (scaled by the length unit) and leaves
+it `None` when they differ, because taking the coarsest literal would loosen
+higher-precision axes while taking the finest would overstate coarser ones.
+Precision literals are read from Part 21 lexer tokens so quoted labels,
+whitespace before `(`, and comments cannot interfere.
 Simple instances list inherited attributes in schema order. Complex
 instances place each attribute in its declaring partial. `REPRESENTATION`
 carries items and context; `REPRESENTATION_ITEM` carries the item name;

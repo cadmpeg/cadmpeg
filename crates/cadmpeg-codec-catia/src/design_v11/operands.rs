@@ -886,18 +886,23 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
+    pub(super) fn settled_plane(&mut self, tool: &Target) -> bool {
+        tool.is_plane()
+            && self
+                .places
+                .of(tool.entity_id)
+                .is_some_and(|position| !position.assumed)
+    }
+
     fn split(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let mut operands = self.tool(record, "SplitPlane")?;
         if operands.tool.is_some() {
             operands.kept_against = switch(record, "SplitType");
         }
-        let settled_plane = operands.tool.as_ref().is_some_and(|tool| {
-            tool.is_plane()
-                && self
-                    .places
-                    .of(tool.entity_id)
-                    .is_some_and(|position| !position.assumed)
-        });
+        let settled_plane = operands
+            .tool
+            .as_ref()
+            .is_some_and(|tool| self.settled_plane(tool));
         if operands.kept_against.is_some() && !settled_plane {
             self.open.surface_sides.push(record.object.id.clone());
         }
@@ -1089,7 +1094,12 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(components) => Some(Heading::Vector(components)),
             None => self.target(along.entity.entity_id)?.map(Heading::Element),
         };
-        if along.is_some() {
+        let settled = reversed.is_some()
+            && matches!(
+                &along,
+                Some(Heading::Element(target)) if self.settled_plane(target)
+            );
+        if along.is_some() && !settled {
             self.open.senses.push(record.object.id.clone());
         }
         Ok((along, reversed))

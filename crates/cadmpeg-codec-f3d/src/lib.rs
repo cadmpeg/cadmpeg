@@ -164,7 +164,7 @@ impl F3dCodec {
             ctx.with_arena(&arena, |ctx| f3z::decode_input_with(ctx, token, root, true))?;
         drop(arena);
         CodecBackend::record_codec_digests(&self, ctx, token, &mut decoded)?;
-        cadmpeg_ir::codec::DecodeResult::from_decoded_with(
+        cadmpeg_ir::codec::DecodeResult::from_decoded(
             ctx,
             decoded,
             <Self as CodecBackend>::FORMAT,
