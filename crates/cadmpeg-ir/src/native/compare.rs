@@ -6,7 +6,8 @@
 //! expected side writes each scalar through the same writer, so equal scalars
 //! have equal text.
 
-use super::{canon, replay, NativeConvertError, NativeRecord, MAX_NATIVE_NESTING_DEPTH};
+use super::{canon, NativeConvertError, NativeRecord};
+use crate::json_text::{replay, MAX_NATIVE_NESTING_DEPTH};
 use cadmpeg_core::decode::{DecodeContext, DepthGuard};
 use serde::{ser, Serialize};
 use std::collections::BTreeSet;
@@ -93,7 +94,7 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
     fn container(self) -> Result<DepthGuard<'a>, Error> {
         if self.remaining == 0 {
             return Err(<Error as ser::Error>::custom(
-                super::nests_too_deep_message(),
+                crate::json_text::nests_too_deep_message(),
             ));
         }
         Ok(self.ctx.enter_nested(OPERATION)?)
@@ -101,10 +102,9 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
     fn child(self, actual: Option<&'a str>) -> Result<Self, Error> {
         Ok(Self {
             actual,
-            remaining: self
-                .remaining
-                .checked_sub(1)
-                .ok_or_else(|| <Error as ser::Error>::custom(super::nests_too_deep_message()))?,
+            remaining: self.remaining.checked_sub(1).ok_or_else(|| {
+                <Error as ser::Error>::custom(crate::json_text::nests_too_deep_message())
+            })?,
             ..self
         })
     }

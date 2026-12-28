@@ -5,7 +5,7 @@ use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::unique_feature_profile_definition;
 use super::axes::model_feature_order;
 use super::dependencies::{
-    surface_merge_quilt_ids, surface_merge_quilt_state_offset, unique_preceding_producer,
+    preceding_other_producer, surface_merge_quilt_ids, surface_merge_quilt_state_offset,
 };
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
@@ -60,7 +60,7 @@ pub(in super::super) fn knit_class_100_operand_entity_ids(
             }
             seen.insert(entry.entity_id);
             let consumer_position = (table.offset, entry.offset, table_index, entry_index);
-            unique_preceding_producer(tables, entry.entity_id, feature_id, move |position| {
+            preceding_other_producer(tables, feature_id, entry.entity_id, move |position| {
                 position < consumer_position
             })?;
             ids.push(entry.entity_id);
@@ -107,10 +107,10 @@ pub(in super::super) fn knit_operand_surface_ids(
     let mut surface_ids = Vec::new();
     let mut seen = BTreeSet::new();
     for quilt_id in quilt_ids {
-        let producer = unique_preceding_producer(
+        let producer = preceding_other_producer(
             &scan.features.entity_tables,
-            *quilt_id,
             feature_id,
+            *quilt_id,
             |(_, entry_offset, _, _)| entry_offset < consumer_offset,
         )?;
         let mut surface_id = None;

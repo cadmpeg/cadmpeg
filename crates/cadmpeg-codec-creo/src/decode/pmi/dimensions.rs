@@ -186,7 +186,11 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        if candidates.len() != 1 {
+        let Some(&(section, element)) = candidates.first() else {
+            unformed.push(record);
+            continue;
+        };
+        if !candidates.iter().all(|(_, other)| *other == element) {
             unformed.push(record);
             continue;
         }
@@ -194,7 +198,6 @@ pub(super) fn transfer(
             conflicting.push(record.clone());
         }
         let mut partial = fields.invalid;
-        let (section, element) = candidates[0];
         let Some(kind_text) = std::str::from_utf8(kind)
             .ok()
             .filter(|text| !text.is_empty())

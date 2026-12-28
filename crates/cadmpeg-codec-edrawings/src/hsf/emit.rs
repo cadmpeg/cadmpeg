@@ -35,6 +35,7 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshColors, Meshed, Tessellation, TessellationMesh,
     TessellationTextureAssignment, TextureCoordinateAddressing, TextureCoordinates,
@@ -48,7 +49,7 @@ use super::appearance::{
     parse_shell_uvs, AppearanceContext, EmittedOccurrence, FinishInputs, PreparedBody,
 };
 use super::shape::{append_shell_with_attrs, MeshData};
-use super::structure::{column_transform, Component, Structure, RIGID_MATRIX_TOL};
+use super::structure::{Component, NodeMatrix, Structure, RIGID_MATRIX_TOL};
 use super::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
 use crate::mesh_brep::{
@@ -282,11 +283,13 @@ fn ancestor_listing<'s>(
 
 /// The occurrence transform of a stream matrix, in millimetres, with a
 /// rounded rotation made exact. `None` when a value is not finite.
-fn placement(matrix: Option<&[f32; 12]>, unit_scale: f64) -> Option<Transform> {
-    let Some(matrix) = matrix else {
-        return Some(Transform::identity());
+fn placement(matrix: Option<NodeMatrix>, unit_scale: f64) -> Option<Transform> {
+    let matrix = match matrix {
+        None => return Some(Transform::identity()),
+        Some(NodeMatrix::NotFinite) => return None,
+        Some(NodeMatrix::Finite(matrix)) => matrix,
     };
-    let stored = column_transform(matrix, unit_scale)?;
+    let stored = matrix.scaled_translation(PositiveReal::new(unit_scale)?)?;
     Some(
         stored
             .nearest_rigid(RIGID_MATRIX_TOL)
@@ -889,9 +892,14 @@ pub(super) fn emit(
     let mut admitted = u64_from_index(ir.entity_count());
     let options = MeshBrepOptions::default();
     let lone_set = matches!(sets.sets.as_slice(), [set] if set.len() == 1);
-    let world = single_node
+    let world = match single_node
         .and_then(|node| structure.nodes.get(node))
-        .and_then(|n| n.matrix);
+        .and_then(|node| node.matrix)
+    {
+        None => Ok(None),
+        Some(NodeMatrix::Finite(matrix)) => Ok(Some(matrix)),
+        Some(NodeMatrix::NotFinite) => Err(MeshBrepError::NonFinitePlacement),
+    };
     for (body_index, scope) in &builds {
         let Some(library) = structure.bodies.get(*body_index) else {
             built.push(None);
@@ -927,7 +935,7 @@ pub(super) fn emit(
             match append_shell_with_attrs(
                 tree,
                 slot,
-                world.as_ref(),
+                world.clone().unwrap_or_default(),
                 unit_scale,
                 (MAX_POSITIONS, MAX_TRIANGLES),
                 &mut mesh,
@@ -1050,7 +1058,10 @@ pub(super) fn emit(
             triangles: &mesh.triangles,
             groups: prepared.has_diff_groups.then_some(tri_groups.as_slice()),
         };
-        match add_mesh_body(ir, &input, options) {
+        match world
+            .clone()
+            .and_then(|_| add_mesh_body(ir, &input, options))
+        {
             Ok(summary) => {
                 totals.bodies += 1;
                 totals.faces += summary.faces;
@@ -1455,7 +1466,7 @@ pub(super) fn emit(
         let owner = successors(node.parent, |&parent| structure.nodes.get(parent)?.parent)
             .find_map(|ancestor| assembly_definition.get(&ancestor).copied())
             .unwrap_or(root_definition);
-        let transform = placement(node.matrix.as_ref(), unit_scale).unwrap_or_else(|| {
+        let transform = placement(node.matrix, unit_scale).unwrap_or_else(|| {
             invalid_placements.push(display_name(tree, structure, index));
             Transform::identity()
         });
@@ -1602,17 +1613,25 @@ mod tests {
         let turned = [
             cosine, sine, 0.0, -sine, cosine, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0,
         ];
-        let stored = super::column_transform(&turned, 10.0).unwrap();
+        let stored = super::super::structure::column_transform(&turned, 10.0).unwrap();
         assert!(!stored.is_proper_rigid());
-        let placed = super::placement(Some(&turned), 10.0).unwrap();
+        let placed = super::placement(
+            super::super::structure::column_transform(&turned, 1.0).map(super::NodeMatrix::Finite),
+            10.0,
+        )
+        .unwrap();
         assert!(placed.is_proper_rigid());
         assert!(placed.agrees_with(stored, 0.0, 1.0e-6));
 
         let mut mirrored = turned;
         mirrored[8] = -1.0;
         assert_eq!(
-            super::placement(Some(&mirrored), 10.0),
-            super::column_transform(&mirrored, 10.0)
+            super::placement(
+                super::super::structure::column_transform(&mirrored, 1.0)
+                    .map(super::NodeMatrix::Finite),
+                10.0
+            ),
+            super::super::structure::column_transform(&mirrored, 10.0)
         );
     }
 

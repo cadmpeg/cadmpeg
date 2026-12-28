@@ -337,6 +337,7 @@ fn the_two_clause_tail_is_read_for_surface_patch_and_surface_extend() {
     ] {
         let operand = decoded(kind.clone()).operand;
         let structure = operand
+            .resolution
             .surface_patch_recipe_structure
             .unwrap_or_else(|| panic!("{kind:?} tail"));
         let [first, second] = &structure.clauses;

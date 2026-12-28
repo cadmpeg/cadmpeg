@@ -15,6 +15,7 @@ fn material_asset_attachment_retains_the_tiff_copy() {
     let scan = crate::scan::Scan {
         container,
         streams: Vec::new(),
+        losses: Vec::new(),
     };
     let copy = cadmpeg_core::decode::u64_from_index(texture.len());
     for (limit, admitted) in [(copy, true), (copy - 1, false)] {
@@ -40,4 +41,30 @@ fn material_asset_attachment_retains_the_tiff_copy() {
             },
         );
     }
+}
+
+#[test]
+fn malformed_preview_jpeg_charges_a_loss() {
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_bytes::zlib_compress(
+                &crate::test_support::test_streams::partition_stream(),
+            ),
+        ),
+        (
+            "/Root/images/preview",
+            vec![0xff, 0xd8, 0xff, 0xc0, 0x00, 0x01],
+        ),
+    ]);
+    let result = crate::test_support::decode_prt(file);
+    assert!(result.ir().model.assets.is_empty());
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.message.to_ascii_lowercase().contains("jpeg")
+                || loss.message.to_ascii_lowercase().contains("preview")
+        }),
+        "expected a loss for malformed preview JPEG, got: {:?}",
+        result.report().losses
+    );
 }

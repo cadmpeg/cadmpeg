@@ -1213,7 +1213,7 @@ fn a_cached_procedural_curve_is_charged_as_reduced_to_its_cache() {
     };
     let charged = charged_messages(&ir, XtLossCode::WriterProceduralReducedToCarrier);
     assert_eq!(charged.len(), 1);
-    assert!(charged[0].contains("Exact"));
+    assert!(charged[0].contains("exact"));
 }
 
 #[test]

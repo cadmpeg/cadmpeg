@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::history::profile_face_groups::bind_profile_face_group_cardinality;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
@@ -145,7 +146,11 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         ];
 
     let roots = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::face_resolve::extrude_profile_group_roots(decode_ctx, &scope, &groups)
+        crate::design::face_resolve::extrude_profile_group_roots(
+            decode_ctx,
+            &scope,
+            &ScopeGroups::of(&groups),
+        )
     })
     .unwrap()
     .expect("valid profile hierarchy");
@@ -159,7 +164,10 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     assert_eq!(
         crate::test_support::with_decode_context(|decode_ctx| {
             crate::design::face_resolve::extrude_profile_group_operand_indices(
-                decode_ctx, roots[0], &groups, &operands,
+                decode_ctx,
+                roots[0],
+                &ScopeGroups::of(&groups),
+                &Operands::of(&operands),
             )
         })
         .unwrap()
@@ -181,7 +189,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         crate::design::face_resolve::extrude_profile_group_roots(
             decode_ctx,
             &scope,
-            &repeated_child,
+            &ScopeGroups::of(&repeated_child),
         )
     })
     .unwrap()
@@ -270,7 +278,11 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     assert_eq!(operands[1].resolved_face_slots, [11]);
     let profile = crate::test_support::with_decode_context(|decode_ctx| {
         crate::design::face_resolve::resolved_extrude_profile_face_group(
-            decode_ctx, &scope, roots[0], &groups, &operands,
+            decode_ctx,
+            &scope,
+            roots[0],
+            &ScopeGroups::of(&groups),
+            &Operands::of(&operands),
         )
     })
     .unwrap()

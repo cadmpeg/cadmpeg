@@ -52,25 +52,26 @@ fn roles_hold(
 }
 
 pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)> {
-    let constraints = inventory
-        .constraints
-        .iter()
-        .filter(|constraint| {
-            matches!(
-                constraint.kind,
-                PmDcSketchConstraintKind::CircleParameter { .. }
-            )
-        })
-        .map(|constraint| {
-            (
+    let constraints = cadmpeg_core::decode::unique_index(
+        inventory
+            .constraints
+            .iter()
+            .filter(|constraint| {
+                matches!(
+                    constraint.kind,
+                    PmDcSketchConstraintKind::CircleParameter { .. }
+                )
+            })
+            .map(|constraint| {
                 (
-                    constraint.identity.segment_token.as_str(),
-                    constraint.identity.record_ordinal,
-                ),
-                constraint,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+                    (
+                        constraint.identity.segment_token.as_str(),
+                        constraint.identity.record_ordinal,
+                    ),
+                    constraint,
+                )
+            }),
+    );
     if constraints.is_empty() {
         return HashSet::new();
     }
@@ -95,6 +96,7 @@ pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)>
             if listed_once.contains(&key)
                 && constraints
                     .get(&key)
+                    .and_then(Option::as_ref)
                     .is_some_and(|constraint| roles_hold(constraint, sketch, &entities))
             {
                 admitted.insert(key);

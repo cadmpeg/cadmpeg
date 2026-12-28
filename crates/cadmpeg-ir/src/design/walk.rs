@@ -189,8 +189,8 @@ use crate::design::construction::{
     AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameValue, InputReference,
     PostStep, ScalarDimension,
 };
-use crate::design::dimension::{Bound, Dimension};
-use crate::design::expr::{Expression, MeasureTarget, Neutral, Node};
+use crate::design::dimension::{Bound, Dimension, ParameterRef};
+use crate::design::expr::{Expression, ExpressionToken, MeasureTarget, Neutral, Node};
 use crate::design::ids::{
     ArrangementId, ConfigurationId, ContainerId, FeatureId, ParameterId, ParameterProgramId,
     SheetMetalRuleId, SketchId, SpatialSketchId, SpreadsheetId,
@@ -199,7 +199,8 @@ use crate::design::names::CodecName;
 use crate::design::options::NativeOptions;
 use crate::design::refs::Member;
 use crate::design::selection::{
-    MemberOrder, Members, Picked, Picks, Propagation, Selection, SetSelection,
+    MemberOrder, Members, OccurrencePath, PickContext, PickDomain, Picked, Picks, Propagation,
+    Selection, SetSelection,
 };
 use crate::design::units::Quantity;
 use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
@@ -278,6 +279,12 @@ pub trait Visit<'a> {
 
     /// A record the value names by a typed id.
     fn reference(&mut self, _: Reference<'a>) -> Result<(), CodecError> {
+        Ok(())
+    }
+
+    /// An occurrence path held in a design record, pick context, or parameter
+    /// reference.
+    fn occurrence_path(&mut self, _: &'a OccurrencePath) -> Result<(), CodecError> {
         Ok(())
     }
 
@@ -433,6 +440,39 @@ impl<O: MemberOrder> Walk for Selection<O> {
         visit: &mut V,
     ) -> Result<(), CodecError> {
         visit.selection(self)?;
+        let mut pending: Vec<&'a Picked> = match &self.picks {
+            Picks::Named(members) => members.as_slice().iter().collect(),
+            Picks::Rule {
+                terms, excluded, ..
+            } => terms
+                .iter()
+                .chain(excluded)
+                .flat_map(|term| term.seeds.as_slice())
+                .collect(),
+            Picks::Unread => Vec::new(),
+        };
+        while let Some(pick) = pending.pop() {
+            match &pick.context {
+                Some(PickContext::Occurrence(path)) => visit.occurrence_path(path)?,
+                Some(PickContext::InContext { own, target, .. }) => {
+                    if let Some(path) = own {
+                        visit.occurrence_path(path)?;
+                    }
+                    if let Some(path) = target {
+                        visit.occurrence_path(path)?;
+                    }
+                }
+                Some(PickContext::Definition(_)) | None => {}
+            }
+            if let Some(PickDomain::Limits { start, end }) = &pick.domain {
+                if let Some(start) = start {
+                    pending.push(start);
+                }
+                if let Some(end) = end {
+                    pending.push(end);
+                }
+            }
+        }
         propagations(self, ctx, visit)
     }
 }
@@ -577,13 +617,31 @@ macro_rules! walk_pair {
 
 macro_rules! walk_neutral {
     (Walk, $operands:ident) => {
-        impl<R> Walk for Neutral<R> {
+        impl<R: Walk> Walk for Neutral<R> {
             fn walk<'a, V: Visit<'a>>(
                 &'a self,
                 ctx: &DecodeContext<'_>,
                 visit: &mut V,
             ) -> Result<(), CodecError> {
-                walk_neutral_body!(self, ctx, visit, $operands, walk,)
+                let mut stack: Vec<&'a Node<R>> = vec![&self.0];
+                while let Some(node) = stack.pop() {
+                    match node {
+                        Node::Reference(reference) => {
+                            reference.walk(ctx, visit)?;
+                            continue;
+                        }
+                        Node::Measure(measure) => {
+                            if let MeasureTarget::Selection(selection) = &measure.of {
+                                selection.walk(ctx, visit)?;
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let operands: Vec<_> = node.$operands().collect();
+                    stack.extend(operands.into_iter().rev());
+                }
+                Ok(())
             }
         }
     };
@@ -594,32 +652,26 @@ macro_rules! walk_neutral {
                 ctx: &DecodeContext<'_>,
                 visit: &mut V,
             ) -> Result<(), CodecError> {
-                walk_neutral_body!(self, ctx, visit, $operands, walk_mut, mut)
+                let mut stack: Vec<&mut Node<R>> = vec![&mut self.0];
+                while let Some(node) = stack.pop() {
+                    if let Node::Measure(measure) = &mut *node {
+                        if let MeasureTarget::Selection(selection) = &mut measure.of {
+                            selection.walk_mut(ctx, visit)?;
+                        }
+                        continue;
+                    }
+                    let operands: Vec<_> = node.$operands().collect();
+                    stack.extend(operands.into_iter().rev());
+                }
+                Ok(())
             }
         }
     };
 }
 
-macro_rules! walk_neutral_body {
-    ($self:ident, $ctx:ident, $visit:ident, $operands:ident, $method:ident, $($mut:tt)?) => {{
-        let mut stack: Vec<&$($mut)? Node<R>> = vec![&$($mut)? $self.0];
-        while let Some(node) = stack.pop() {
-            if let Node::Measure(measure) = &$($mut)? *node {
-                if let MeasureTarget::Selection(selection) = &$($mut)? measure.of {
-                    selection.$method($ctx, $visit)?;
-                }
-                continue;
-            }
-            let operands: Vec<_> = node.$operands().collect();
-            stack.extend(operands.into_iter().rev());
-        }
-        Ok(())
-    }};
-}
-
 macro_rules! walk_expression {
     (Walk) => {
-        impl<R> Walk for Expression<R> {
+        impl<R: Walk> Walk for Expression<R> {
             fn walk<'a, V: Visit<'a>>(
                 &'a self,
                 ctx: &DecodeContext<'_>,
@@ -627,7 +679,12 @@ macro_rules! walk_expression {
             ) -> Result<(), CodecError> {
                 match self {
                     Self::Neutral(neutral) => neutral.walk(ctx, visit),
-                    Self::Source { .. } => Ok(()),
+                    Self::Source {
+                        tokens, unplaced, ..
+                    } => {
+                        tokens.walk(ctx, visit)?;
+                        unplaced.walk(ctx, visit)
+                    }
                 }
             }
         }
@@ -646,6 +703,54 @@ macro_rules! walk_expression {
             }
         }
     };
+}
+
+impl<R> Leaf for ExpressionToken<R> {}
+
+impl<R> WalkMut for ExpressionToken<R> {
+    fn walk_mut<V: VisitMut>(
+        &mut self,
+        _: &DecodeContext<'_>,
+        _: &mut V,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
+
+impl<R: Walk> Walk for ExpressionToken<R> {
+    fn walk<'a, V: Visit<'a>>(
+        &'a self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
+        match self {
+            Self::Text(_) => Ok(()),
+            Self::Reference(reference) => reference.walk(ctx, visit),
+        }
+    }
+}
+
+impl Walk for OccurrencePath {
+    fn walk<'a, V: Visit<'a>>(
+        &'a self,
+        _: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
+        visit.occurrence_path(self)
+    }
+}
+
+impl Walk for ParameterRef {
+    fn walk<'a, V: Visit<'a>>(
+        &'a self,
+        _: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
+        if let Some(path) = &self.through {
+            visit.occurrence_path(path)?;
+        }
+        Ok(())
+    }
 }
 
 walk_expression!(Walk);
@@ -711,6 +816,7 @@ macro_rules! empty {
 }
 
 empty!(bool, u32, CodecName, DefinitionOverride, Picked);
+leaves!(OccurrencePath, ParameterRef);
 
 macro_rules! references {
     ($($id:ty => $kind:ident),* $(,)?) => {
@@ -841,6 +947,82 @@ impl<T: Leaf, O> WalkMut for Members<T, O> {
         _: &DecodeContext<'_>,
         _: &mut V,
     ) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
+
+impl crate::document::Design {
+    /// Visits every occurrence id referenced anywhere in this design's arenas
+    /// through the exhaustive typed design walk, without JSON serialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error from `visitor` or depth exhaustion from `ctx`.
+    #[doc(hidden)]
+    pub fn visit_occurrence_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        use crate::schema::rewrite::typed::RewriteIdentities;
+        struct OccurrenceIds<'f>(&'f mut dyn FnMut(&str) -> Result<(), CodecError>);
+        impl<'a> Visit<'a> for OccurrenceIds<'_> {
+            fn reference(&mut self, reference: Reference<'a>) -> Result<(), CodecError> {
+                if reference.kind == Named::Occurrence {
+                    (self.0)(reference.id)?;
+                }
+                Ok(())
+            }
+            fn occurrence_path(&mut self, path: &'a OccurrencePath) -> Result<(), CodecError> {
+                for step in &path.0 {
+                    if let Some(id) = step.occurrence.occurrence_id() {
+                        (self.0)(id.as_str())?;
+                    }
+                }
+                Ok(())
+            }
+        }
+        let mut visit = OccurrenceIds(visitor);
+        self.scopes.walk(ctx, &mut visit)?;
+        self.containers.walk(ctx, &mut visit)?;
+        self.features.walk(ctx, &mut visit)?;
+        self.sketches.walk(ctx, &mut visit)?;
+        self.sketch_entities.walk(ctx, &mut visit)?;
+        self.sketch_constraints.walk(ctx, &mut visit)?;
+        self.spatial_sketches.walk(ctx, &mut visit)?;
+        self.spatial_sketch_entities.walk(ctx, &mut visit)?;
+        self.spatial_sketch_constraints.walk(ctx, &mut visit)?;
+        self.parameters.walk(ctx, &mut visit)?;
+        self.sheet_metal_rules.walk(ctx, &mut visit)?;
+        self.programs.walk(ctx, &mut visit)?;
+        for config in &self.configurations {
+            config.walk(ctx, &mut visit)?;
+            for feature_override in config.overrides.features.values() {
+                if let Some(definition) = &feature_override.definition {
+                    definition.walk(ctx, &mut visit)?;
+                }
+            }
+        }
+        self.arrangements.walk(ctx, &mut visit)?;
+        self.publications.walk(ctx, &mut visit)?;
+        for evaluation in &self.evaluations {
+            if let Some(content) = &evaluation.content {
+                let delta = &content.delta;
+                delta
+                    .members
+                    .keys()
+                    .try_for_each(|id| id.walk(ctx, &mut visit))?;
+                delta
+                    .instance_bodies
+                    .keys()
+                    .try_for_each(|path| visit.occurrence_path(path))?;
+                delta
+                    .poses
+                    .keys()
+                    .try_for_each(|path| visit.occurrence_path(path))?;
+                delta.records.visit_identity_references(ctx, visit.0)?;
+            }
+        }
         Ok(())
     }
 }

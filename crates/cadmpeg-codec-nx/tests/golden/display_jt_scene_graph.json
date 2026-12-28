@@ -768,6 +768,18 @@
           },
           "message": "The Parasolid stream at stream@119 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "container.display-jt-unread",
+              "kind": "object_records_untransferred",
+              "namespace": "nx"
+            }
+          },
+          "message": "Embedded DisplayJT document nx:display-jt:document#0-row-0 was not fully read: malformed property atom sequence.",
+          "severity": "warning"
         }
       ],
       "notes": [

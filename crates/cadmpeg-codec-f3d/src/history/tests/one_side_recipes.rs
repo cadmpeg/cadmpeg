@@ -245,7 +245,11 @@ fn bind_without_clauses(
             crate::design::edge_resolve::resolved_edge_operand(&operand),
             operand.resolved_edge_slot
         );
-        (operand.clause_edge_slots, operand.resolved_edge_slot, notes)
+        (
+            operand.resolution.clause_edge_slots,
+            operand.resolution.resolved_edge_slot,
+            notes,
+        )
     };
     let fillet = read(DesignFeatureKind::Fillet);
     assert_eq!(read(DesignFeatureKind::Chamfer), fillet);

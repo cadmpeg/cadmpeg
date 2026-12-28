@@ -161,18 +161,28 @@ pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) ->
             Ok(())
         }
         FidelityMode::Table => {
-            println!("stream\toffset\tbytes\tdata\tuntyped\tid");
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            super::write_tsv_row(
+                &mut out,
+                ["stream", "offset", "bytes", "data", "untyped", "id"],
+            )?;
             for (id, record) in payload.retained_records() {
-                println!(
-                    "{}\t{}\t{}\t{}\t{}\t{}",
-                    super::cell(record.stream()),
-                    record.offset(),
-                    record.byte_len(),
-                    if record.data().is_some() { "yes" } else { "no" },
-                    class_list(record.untyped()),
-                    super::cell(id.as_str()),
-                );
+                let offset = record.offset().to_string();
+                let byte_len = record.byte_len().to_string();
+                let untyped = class_list(record.untyped());
+                super::write_tsv_row(
+                    &mut out,
+                    [
+                        record.stream(),
+                        offset.as_str(),
+                        byte_len.as_str(),
+                        if record.data().is_some() { "yes" } else { "no" },
+                        untyped.as_str(),
+                        id.as_str(),
+                    ],
+                )?;
             }
+            std::io::Write::flush(&mut out)?;
             if payload.retained_records().is_empty() {
                 eprintln!("(this sidecar retains no source records)");
             }

@@ -20,6 +20,8 @@ use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputLane;
 use crate::sole::sole;
 
+use crate::word::{class_tag_at, class_tag_bytes};
+
 #[cfg(test)]
 mod tests;
 
@@ -29,9 +31,6 @@ const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
 const RANGE_FORM_WORD: u32 = 1;
 /// The map count u32 and the u16 that open a `ResolvedFeatures` stream.
 const RESOLVED_FEATURES_HEAD: usize = 6;
-const LONG_TAG: u16 = 0x7fff;
-/// The `CArchive` word that opens a class declaration.
-const DECLARATION_TAG: u16 = 0xffff;
 
 pub(crate) type MarkOwners = HashMap<String, HeldMarks>;
 
@@ -391,17 +390,8 @@ fn token_naming_marks(stream: &[u8], count: Option<u32>, chain: &MarkChain) -> O
     let marks = marks.iter().copied().collect::<HashSet<_>>();
     let mut named = BTreeMap::<u32, Named>::new();
     for at in RESOLVED_FEATURES_HEAD..stream.len() {
-        let Some(word) = View::u16_le_at(stream, at) else {
-            break;
-        };
-        let (index, body) = match word {
-            LONG_TAG => match View::u32_le_at(stream, at + 2) {
-                Some(long) if long & 0x8000_0000 != 0 => (long & 0x7fff_ffff, at + 6),
-                _ => continue,
-            },
-            DECLARATION_TAG => continue,
-            word if word & 0x8000 != 0 => (u32::from(word & 0x7fff), at + 2),
-            _ => continue,
+        let Some((index, body)) = class_tag_at(stream, at) else {
+            continue;
         };
         if index == 0 || count.is_some_and(|count| index >= count) {
             continue;
@@ -454,14 +444,7 @@ fn walked_marks(stream: &[u8], owners: &[MarkOwner]) -> Vec<MarkRecord> {
 }
 
 fn mark_records(stream: &[u8], index: u32) -> Vec<MarkRecord> {
-    let tag = match u16::try_from(index) {
-        Ok(short) if short < LONG_TAG => (0x8000 | short).to_le_bytes().to_vec(),
-        _ => {
-            let mut tag = LONG_TAG.to_le_bytes().to_vec();
-            tag.extend_from_slice(&(0x8000_0000 | index).to_le_bytes());
-            tag
-        }
-    };
+    let tag = class_tag_bytes(index);
     let Some(body) = stream.get(RESOLVED_FEATURES_HEAD..) else {
         return Vec::new();
     };

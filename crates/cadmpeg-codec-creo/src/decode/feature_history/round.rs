@@ -395,7 +395,13 @@ pub(in super::super) fn round_constant_radius(
     match dimension_radius {
         RoundDimensionRadius::Constant(radius) => {
             if !dimension_radius_agrees(scan, ir, source_carriers, feature_id, radius) {
-                return Ok(None);
+                source_carriers.push_round_radius_assumed(
+                    feature_id,
+                    format!(
+                        "Round feature {feature_id} keeps stated design radius {} over disagreeing generated surface radii",
+                        radius.get()
+                    ),
+                );
             }
             return Ok(Some(radius.get()));
         }
@@ -409,7 +415,13 @@ pub(in super::super) fn round_constant_radius(
         if complete_direct_placed_cylinder_radius_agreement(scan, ir, source_carriers, feature_id)
             .is_some_and(|agrees| !agrees)
         {
-            return Ok(None);
+            source_carriers.push_round_radius_assumed(
+                feature_id,
+                format!(
+                    "Round feature {feature_id} keeps direct radius {} over disagreeing placed cylinder radii",
+                    radius.get()
+                ),
+            );
         }
         return Ok(Some(radius.get()));
     }
