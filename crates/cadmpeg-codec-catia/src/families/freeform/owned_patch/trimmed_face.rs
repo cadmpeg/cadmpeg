@@ -1291,6 +1291,16 @@ where
                     payload(self.bytes, &records[0])?,
                     sphere.construction_radius.get(),
                 )?;
+                if !crate::analytic::sphere_circle_within_chart(
+                    circle.range,
+                    circle.v0,
+                    sphere.construction_radius.get(),
+                    sphere.azimuth_range.endpoints(),
+                    sphere.chart_origin.get(),
+                    crate::analytic::SPHERE_CIRCLE_TOLERANCE,
+                ) {
+                    return None;
+                }
                 sphere_circle = Some(circle);
                 (circle.pcurve()?, circle.range, circle.native_range())
             }

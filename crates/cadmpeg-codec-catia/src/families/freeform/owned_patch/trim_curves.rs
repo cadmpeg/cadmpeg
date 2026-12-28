@@ -90,6 +90,8 @@ fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeomet
 pub(super) struct SphereCircle {
     /// Increasing chart-U interval of the curve.
     pub(super) range: [f64; 2],
+    /// Lower latitude chart bound (`v0`) of the record.
+    pub(super) v0: f64,
     /// Increasing intrinsic station interval of the curve.
     station_range: [f64; 2],
     pub(super) equator_reflected: bool,
@@ -129,11 +131,11 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
     let mut circle = if reflected {
         sphere_coordinate(&mut view, [1.0, 0.0, 0.0])?;
         let mut first = view;
-        let circle = sphere_equation(&mut view, u.endpoints(), radius, v.upper() - v.lower())?;
+        let circle = sphere_equation(&mut view, u.endpoints(), v.lower(), radius, v.upper() - v.lower())?;
         let length = view.position() - first.position();
         sphere_coordinate(&mut view, [0.0, -1.0, 0.0])?;
         let mut second = view;
-        sphere_equation(&mut view, u.endpoints(), radius, v.upper() - v.lower())?;
+        sphere_equation(&mut view, u.endpoints(), v.lower(), radius, v.upper() - v.lower())?;
         if view.position() - second.position() != length
             || first.take(length)? != second.take(length)?
         {
@@ -141,7 +143,7 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
         }
         circle
     } else {
-        sphere_equation(&mut view, u.endpoints(), radius, v.upper() - v.lower())?
+        sphere_equation(&mut view, u.endpoints(), v.lower(), radius, v.upper() - v.lower())?
     };
     if !view.is_empty() {
         return None;
@@ -174,6 +176,7 @@ fn sphere_coordinate(view: &mut View<'_>, coefficients: [f64; 3]) -> Option<()> 
 fn sphere_equation(
     view: &mut View<'_>,
     range: [f64; 2],
+    v0: f64,
     radius: f64,
     latitude_span: f64,
 ) -> Option<SphereCircle> {
@@ -198,6 +201,7 @@ fn sphere_equation(
     }
     Some(SphereCircle {
         range,
+        v0,
         station_range: range,
         equator_reflected: false,
         radius: scale,
@@ -316,5 +320,13 @@ mod tests {
             assert!((point.u - expected_u).abs() < 1.0e-12);
             assert!((point.v - expected_v).abs() < 1.0e-12);
         }
+    }
+
+    #[test]
+    fn sphere_circle_rejects_offset_v0_and_out_of_range_u_bounds() {
+        let within = crate::analytic::sphere_circle_within_chart;
+        assert!(within([0.0, 2.0], 0.5, 2.0, [0.0, 1.5], 0.5, 1.0e-9));
+        assert!(!within([0.0, 2.0], 0.6, 2.0, [0.0, 1.5], 0.5, 1.0e-9));
+        assert!(!within([0.0, 3.5], 0.5, 2.0, [0.0, 1.5], 0.5, 1.0e-9));
     }
 }
