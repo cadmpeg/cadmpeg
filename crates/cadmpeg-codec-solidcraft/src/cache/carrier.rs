@@ -32,7 +32,7 @@ use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
 use crate::loss::SolidcraftLossCode;

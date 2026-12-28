@@ -3,7 +3,7 @@
 
 use super::{SupportUv, SupportUvLane};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 /// The exact packing marker of a support-UV values array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

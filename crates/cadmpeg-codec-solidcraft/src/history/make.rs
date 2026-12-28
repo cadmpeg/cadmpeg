@@ -17,8 +17,8 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Pic
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use serde_json::Value;
 
 use super::sketch::{Frame, V3};

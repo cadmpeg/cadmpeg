@@ -76,7 +76,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
         for index in 0..2 {
             ir.geometry.points.push(Point::new(
                 points[index].clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
                     0.005
                         + 9.99
                             * cadmpeg_core::convert::f64_from_index(index)
@@ -134,7 +134,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     None,
                     Some(
-                        cadmpeg_ir::units::FiniteVector::new([0.0, 10.0])
+                        cadmpeg_ir::scalar::FiniteVector::new([0.0, 10.0])
                             .expect("finite fixture range"),
                     ),
                     Some(
@@ -167,10 +167,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
             ir.geometry.coedges.push(Coedge {
                 pcurves: vec![PcurveUse {
                     parameter_range: Some(
-                        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-                            0.0, 10.0,
-                        ])
-                        .unwrap(),
+                        cadmpeg_ir::scalar::DirectedParameterRange::new([0.0, 10.0]).unwrap(),
                     ),
                     ..PcurveUse::new(pcurves[index].clone())
                 }],
@@ -237,7 +234,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 10.0])
         );
         assert_eq!(
@@ -326,7 +323,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
         });
         for (point, position) in ir.geometry.points.iter_mut().zip(endpoints) {
             point.set_position(
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
             );
         }
@@ -351,10 +348,8 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
         });
         ir.geometry.edges[0].set_param_range(None);
         for coedge in &mut ir.geometry.coedges {
-            coedge.pcurves[0].parameter_range = Some(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
-                    .unwrap(),
-            );
+            coedge.pcurves[0].parameter_range =
+                Some(cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap());
         }
         for pcurve in &mut ir.geometry.pcurves {
             let cadmpeg_ir::geometry::pcurve::PcurveMetadata::General { form: metadata } =
@@ -368,7 +363,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
                     Ok::<_, &str>(cadmpeg_ir::geometry::pcurve::PcurveGeneralForm::new(
                         previous.wrapper_reversed,
                         replacement.map(|range| {
-                            cadmpeg_ir::units::FiniteVector::new(range)
+                            cadmpeg_ir::scalar::FiniteVector::new(range)
                                 .expect("finite fixture range")
                         }),
                         previous.fit_tolerance(),
@@ -422,7 +417,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
             let endpoints = intersection.endpoints();
             *intersection = cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionConstruction::try_new(
                 supports.clone(),
-                (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
+                (*endpoints).map(cadmpeg_ir::scalar::FinitePoint3::get),
                 10.0,
             )
             .unwrap();

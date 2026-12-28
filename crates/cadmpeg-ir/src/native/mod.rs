@@ -2051,14 +2051,24 @@ mod parallel_tests {
         assert_refused(ns.set_arena(&ctx, "items", &set_records).unwrap_err());
         assert!(set_visits.iter().all(|v| v.load(Ordering::SeqCst) == 2));
 
-        // 3. NativeNamespace::set_arena_forked (multi-record chunked): single pass, no clone,
-        //    refuses 1 byte short.
+        // 3. NativeNamespace::set_arena_forked (multi-record chunked): single pass with room to
+        //    spare, no clone, takes the exact limit, refuses 1 byte short.
         let forked_visits: Vec<AtomicUsize> = ids.iter().map(|_| AtomicUsize::new(0)).collect();
         let forked_records: Vec<PanicOnClone<'_>> = ids
             .iter()
             .zip(&forked_visits)
             .map(|(&id, visits)| PanicOnClone { id, visits })
             .collect();
+        let (arena, policy) = make_ctx(DecodePolicy::service().limits.max_retained_bytes);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
+            .unwrap();
+        assert_eq!(ns.arenas()["items"].len(), 5);
+        assert!(forked_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        // Forks that run at once share what the limit leaves. At the exact limit one of them can
+        // be refused, and its records are then serialized again on the context itself.
         let total_5 = sample_len * 5;
         let (arena, policy) = make_ctx(total_5);
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
@@ -2066,7 +2076,6 @@ mod parallel_tests {
         ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
             .unwrap();
         assert_eq!(ns.arenas()["items"].len(), 5);
-        assert!(forked_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
 
         let (arena, policy) = make_ctx(total_5 - 1);
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();

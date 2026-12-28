@@ -395,8 +395,8 @@ fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
     use cadmpeg_asm::history::MemoryLedger;
     use cadmpeg_ir::ids::PointId;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::Point;
-    use cadmpeg_ir::units::FinitePoint3;
 
     use super::super::row_snapshot::{PagedRowArena, RowOrderKey, SlotRevisionTree};
     use crate::design_v11::states::steps::{Current, Stepper};

@@ -624,7 +624,7 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
         match &definition.storage {
             Storage::External(_) => fields.push("storage.external"),
             Storage::File { document, source } => {
-                if *document != cadmpeg_ir::products::ExternalDocument::default() {
+                if *document != cadmpeg_ir::ExternalDocument::default() {
                     fields.push("storage.document");
                 }
                 if source.is_some() {

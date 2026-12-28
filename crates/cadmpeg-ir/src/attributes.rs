@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::design::ids::SketchId;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::units::Quantity;
-use crate::drawings::DrawingId;
+use crate::ids::DrawingId;
 use crate::ids::{
     AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PmiId, PointId,
     ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
@@ -64,7 +64,7 @@ pub enum AttributeTarget {
     /// Attribute is owned by an occurrence.
     Occurrence(OccurrenceId),
     /// Attribute is owned by a tessellation, by its id.
-    Tessellation(crate::tessellation::TessellationId),
+    Tessellation(crate::ids::TessellationId),
     /// Attribute is owned by a PMI annotation.
     Pmi(PmiId),
     /// Attribute is owned by a drawing record.

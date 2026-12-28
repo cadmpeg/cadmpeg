@@ -13,8 +13,8 @@ use crate::design::ops::sketch::{
 use crate::design::refs::Member;
 use crate::give_up::stand_in;
 use crate::products::{Occurrence, ProductDefinition};
+use crate::scalar::FinitePoint2;
 use crate::test_support::design::{document, id, parameter};
-use crate::units::FinitePoint2;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;

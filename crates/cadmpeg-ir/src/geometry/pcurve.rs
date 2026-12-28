@@ -9,10 +9,10 @@ use super::{depth_above, edit_atomically, placed_carrier};
 use crate::ids::{PcurveId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3};
+use crate::scalar::ParameterInterval;
+use crate::scalar::{FinitePoint2, FiniteVector, NonzeroPoint2};
 use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use crate::topology::ParameterInterval;
 use crate::transform::Transform2;
-use crate::units::{FinitePoint2, FiniteVector, NonzeroPoint2};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 #[cfg(feature = "schema")]
@@ -2043,23 +2043,23 @@ impl PcurveGeometry {
     pub fn parameter_domain(
         &self,
         ctx: &DecodeContext<'_>,
-    ) -> Result<Option<crate::topology::IncreasingParameterInterval>, ResourceLimit> {
+    ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
         let _depth = ctx.enter_nested_limit("pcurve parameter domain nesting")?;
 
         Ok(match self {
-            Self::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
+            Self::Nurbs { nurbs } => crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
                 nurbs.degree(),
                 nurbs.knots(),
                 nurbs.pole_rows().count(),
             ),
-            Self::PolarNurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
+            Self::PolarNurbs { nurbs } => crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
                 nurbs.degree(),
                 nurbs.knots(),
                 nurbs.pole_rows().count(),
             ),
             Self::Trimmed(trimmed_pcurve) => {
                 let [start, end] = trimmed_pcurve.parameter_range().finite_endpoints();
-                match crate::topology::IncreasingParameterInterval::between(start, end) {
+                match crate::scalar::IncreasingParameterInterval::between(start, end) {
                     Some(domain) => Some(domain),
                     None => trimmed_pcurve.basis().parameter_domain(ctx)?,
                 }
@@ -2145,28 +2145,6 @@ impl Pcurve {
     /// Directed native parameter interval on which this pcurve is evaluated.
     pub fn parameter_range(&self) -> Option<FiniteVector<2>> {
         self.metadata.parameter_range()
-    }
-
-    /// The interval that the document states for `use_`, a use of this pcurve:
-    /// that of the use, which runs in the direction of its coedge, else that of
-    /// the pcurve, which does not depend on the coedge.
-    pub fn stated_range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
-        use_.parameter_range
-            .map(super::procedural_curves::DirectedParameterRange::endpoints)
-            .or_else(|| self.parameter_range().map(FiniteVector::get))
-    }
-
-    /// [`Self::stated_range_of`], else the domain of a spline.
-    pub fn range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
-        self.stated_range_of(use_).or_else(|| match &self.geometry {
-            PcurveGeometry::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
-                nurbs.degree(),
-                nurbs.knots(),
-                nurbs.pole_rows().count(),
-            )
-            .map(crate::topology::IncreasingParameterInterval::endpoints),
-            _ => None,
-        })
     }
 
     /// Translation in the support native chart.

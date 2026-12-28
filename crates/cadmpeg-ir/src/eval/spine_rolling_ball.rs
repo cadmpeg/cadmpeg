@@ -32,8 +32,8 @@ use crate::math::natural_cubic::second_derivatives;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::topology::ParameterInterval;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::ParameterInterval;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 
 const SECTION_ITERATIONS: usize = 64;
@@ -1453,7 +1453,7 @@ fn spine_domain(
             Some(([0.0, std::f64::consts::TAU], true, true))
         }
         Some(solved @ SolvedCurveGeometry::Nurbs(nurbs)) => {
-            match super::nurbs_curve_parameter_domain(nurbs) {
+            match crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) {
                 Some(domain) => {
                     let domain = domain.endpoints();
                     Some((domain, false, spine_closes(admission, solved, domain)?))
@@ -1705,7 +1705,7 @@ fn sweep_foot(
         SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Circle(_) => {
             let (domain, closed) = match curve {
                 SolvedCurveGeometry::Nurbs(nurbs) => {
-                    let domain = super::nurbs_curve_parameter_domain(nurbs)
+                    let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
                         .ok_or(EvaluationFailure::NoValue)?
                         .endpoints();
                     let closed = nurbs.periodic() || spine_closes(admission, curve, domain)?;
@@ -2216,7 +2216,7 @@ mod tests {
     use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use crate::ids::{CurveId, SurfaceId};
     use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
 
     fn supports(geometry: &[SurfaceGeometry; 2]) -> [Support<'_, 'static, 'static>; 2] {
         [
@@ -3027,7 +3027,7 @@ mod tests {
     #[test]
     fn a_spine_closes_where_its_domain_ends_at_its_start() {
         let closes = |spine: NurbsCurve| {
-            let domain = crate::eval::nurbs_curve_parameter_domain(&spine).unwrap();
+            let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(&spine).unwrap();
             super::spine_closes(
                 crate::eval::admission::EvaluationAdmission::Standard,
                 &SolvedCurveGeometry::Nurbs(spine),

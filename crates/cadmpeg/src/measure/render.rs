@@ -9,7 +9,7 @@
 use cadmpeg_core::serde_erase::json;
 use std::io::{self, Write};
 
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_measure::report::{
     BodyMeasures, BodyOrientation, CarrierParameters, EdgeMeasures, EdgeParameters, FaceMeasures,
     LoopMeasures, MeasureReport, NormalReading, OccurrenceMeasures, RegionRule, RowPlacement,

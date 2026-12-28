@@ -86,6 +86,8 @@ pub enum DesignExtrudeExtent {
     TwoSidedToTargetsOptionZero,
     TwoSidedToTargetsOptionTwo,
     TwoSidedThroughAllToFace,
+    /// Travel through all material on the first side and a fixed distance on the second side.
+    TwoSidedThroughAllDistance,
     /// Travel one fixed total distance symmetrically around the profile plane.
     SymmetricDistance,
     /// Travel symmetrically through all material on both sides of the profile plane.
@@ -897,6 +899,7 @@ impl DesignExtrudePrologue {
     }
 }
 
+pub mod cap_profile;
 pub mod limit_face;
 pub mod opposed_normal;
 pub mod profile_places;

@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 const POSITION_TOLERANCE: f64 = 1.0e-5;
 

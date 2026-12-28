@@ -4,10 +4,10 @@
 //! A transmit file opens with a text preamble of two banner lines and
 //! `**PART<n>;` sections, and the transmit stream follows the end-of-header
 //! line. The preamble `FORMAT` key names the stream form. A neutral-binary
-//! stream (`.x_b`) decodes through the shared Parasolid driver into boundary
-//! topology and carriers. A text stream (`.x_t`) reads into the
-//! neutral-binary stream that its tokens state and decodes through the same
-//! driver.
+//! stream (`.x_b`, `.xmt_bin`) decodes through the shared Parasolid driver into
+//! boundary topology and carriers. A text stream (`.x_t`, `.xmt_txt`) reads
+//! into the neutral-binary stream that its tokens state and decodes through the
+//! same driver.
 //!
 //! The writer synthesizes `xt:transmit-binary` files from neutral IR: the
 //! preamble with `FORMAT=binary`, then one neutral-binary stream that holds

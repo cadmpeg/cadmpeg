@@ -1109,7 +1109,7 @@ fn parameter_image_samples_short_knot_spans_inside_a_composite_pcurve() {
             )
             .expect("composite pcurve"),
         };
-        let start = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+        let start = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
         vec![BoundaryItem {
             model_curve: None,
             sense: Sense::Forward,
@@ -1177,7 +1177,7 @@ fn parameter_image_samples_short_knot_spans_inside_a_composite_pcurve() {
             )
             .expect("collinear pcurve"),
         };
-        let start = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+        let start = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
         vec![BoundaryItem {
             model_curve: None,
             sense: Sense::Forward,
@@ -1308,7 +1308,7 @@ fn revolved_unit_sphere(normal_reversed: bool) -> SolvedSurfaceGeometry {
     )
     .expect("semicircle");
     let turn = RationalArc::circular([0.0, TAU], [0.0, TAU]).expect("full turn");
-    let axis = cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).expect("z");
+    let axis = cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).expect("z");
     let mut sphere =
         NurbsSurface::revolved(&semicircle, Point3::new(0.0, 0.0, 0.0), axis, turn, true)
             .expect("revolved sphere");
@@ -1330,7 +1330,7 @@ fn revolved_unit_sphere(normal_reversed: bool) -> SolvedSurfaceGeometry {
                     .into_iter()
                     .map(|row| {
                         row.into_iter()
-                            .map(cadmpeg_ir::units::FinitePoint3::get)
+                            .map(cadmpeg_ir::scalar::FinitePoint3::get)
                             .collect()
                     })
                     .collect(),

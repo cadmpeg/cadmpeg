@@ -9,8 +9,8 @@ use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_test_support::ids::mint;
 
 use super::*;
@@ -230,7 +230,7 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
 #[test]
 fn ellipse_and_spline_curves_are_handled_by_material_faces() {
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-    use cadmpeg_ir::units::UnitVector2;
+    use cadmpeg_ir::scalar::UnitVector2;
     let ellipse = |ordinal, center, radii: [f64; 2]| {
         entity(
             ordinal,

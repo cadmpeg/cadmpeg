@@ -24,7 +24,7 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 const SPLIT_PIECE_SIDE_TOLERANCE: f64 = 1.0e-6;
 

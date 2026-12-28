@@ -56,9 +56,9 @@ use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal, PositiveReal, UnitBinary32};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{topology::Color, SourceObjectAssociation};
 
 use std::num::NonZeroU64;
@@ -69,12 +69,12 @@ fn jt_tessellation_id(
     offset: u64,
     object_id: u32,
     path: Option<&str>,
-) -> Result<cadmpeg_ir::tessellation::TessellationId, CodecError> {
+) -> Result<cadmpeg_ir::ids::TessellationId, CodecError> {
     let id = match path {
         Some(path) => format!("nx:display-jt:tessellation#{offset}-{object_id}-path-{path}"),
         None => format!("nx:display-jt:tessellation#{offset}-{object_id}"),
     };
-    cadmpeg_ir::tessellation::TessellationId::mint(id)
+    cadmpeg_ir::ids::TessellationId::mint(id)
         .map_err(|error| CodecError::malformed(format_args!("display-jt tessellation: {error}")))
 }
 
