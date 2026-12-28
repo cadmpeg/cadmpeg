@@ -2063,9 +2063,9 @@ fn plane_for_face(
     }
 }
 
-fn singularity_tolerance(radius: f64) -> f64 {
-    radius.abs() * EPS_STANDARD_DECODE_COARSE_GEOMETRY
-}
+/// The largest share of the distance between the apex of a cone and the farther
+/// end of an edge at which the nearer end lies at the apex.
+const APEX_SHARE: f64 = 1.0e-3;
 
 fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point2; 2]> {
     let apex_height = |end: Point3| {
@@ -2075,7 +2075,9 @@ fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point
         let height = -cone.radius().get() / cone.half_angle().get().tan();
         let axis = *cone.frame().axis().as_raw();
         let apex = cone.origin().get().translated(axis, height);
-        (end.distance(apex) <= singularity_tolerance(cone.radius().get())).then_some(height)
+        let farther = ends[0].distance(apex).max(ends[1].distance(apex));
+        let reach = STANDARD_SURFACE_POINT_TOLERANCE.min(APEX_SHARE * farther);
+        (end.distance(apex) <= reach).then_some(height)
     };
     let beside = |own: Option<Point2>, height: f64, other: Point2| {
         Point2::new(other.u, own.map_or(height, |own| own.v))
@@ -2101,7 +2103,7 @@ fn snap_sphere_pole_azimuths(
         center.translated(axis, radius),
         center.translated(axis, -radius),
     ];
-    let pole_tol = singularity_tolerance(radius);
+    let pole_tol = radius.abs() * EPS_STANDARD_DECODE_COARSE_GEOMETRY;
     let is_start_pole = poles.iter().any(|pole| start.distance(*pole) <= pole_tol);
     let is_end_pole = poles.iter().any(|pole| end.distance(*pole) <= pole_tol);
     if is_start_pole && !is_end_pole {
@@ -2191,6 +2193,24 @@ mod incidence_tests {
         let end = Point3::new(0.0, 0.01, 0.0);
         let uv = super::end_parameters(&cone, [start, end]).expect("cone parameters");
         assert!((uv[0].u - uv[1].u).abs() > 0.5);
+    }
+
+    #[test]
+    fn an_end_at_the_apex_of_a_cone_stated_at_its_apex_takes_the_azimuth_of_the_other() {
+        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                0.0,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        ));
+        let ends = [Point3::new(0.0, 0.0, -1.4e-6), Point3::new(0.0, 3.0, 3.0)];
+        let uv = super::end_parameters(&cone, ends).expect("cone parameters");
+        assert!((uv[0].u - uv[1].u).abs() <= f64::EPSILON);
     }
 
     #[test]
