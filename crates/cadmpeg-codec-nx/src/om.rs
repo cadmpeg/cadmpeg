@@ -3269,10 +3269,7 @@ pub(super) fn section_envelopes(bytes: &[u8]) -> Vec<(usize, usize)> {
     let mut envelopes = Vec::new();
     let mut at = 0usize;
     while at + 16 <= bytes.len() {
-        let Some(relative) = bytes[at..]
-            .windows(4)
-            .position(|window| window == [0xff; 4])
-        else {
+        let Some(relative) = cadmpeg_core::bytes::find(&bytes[at..], &[0xff; 4]) else {
             break;
         };
         let offset = at + relative;
