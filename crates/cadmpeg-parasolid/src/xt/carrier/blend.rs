@@ -4629,8 +4629,15 @@ fn cone_generator_foot_parameters(
     let ratio = cone.ratio().get();
     let angle = (y / ratio).portable_atan2(x);
     let radial = x.hypot(y / ratio);
+    let radius = cone.radius().get();
     let (sine, cosine) = cone.half_angle().get().portable_sin_cos();
-    let along = height * cosine * cosine + (radial - cone.radius().get()) * sine * cosine;
+    let along = height * cosine * cosine + (radial - radius) * sine * cosine;
+    // `along` is `cosine` times the generator parameter whose local radius is
+    // `radius + parameter * sine`. A non-positive cosine or local radius is
+    // past the apex and has no generator foot.
+    if cosine <= 0.0 || radius * cosine + along * sine <= 0.0 {
+        return None;
+    }
     let parameters = Point2::new(angle, along);
     parameters.is_finite().then_some(parameters)
 }
