@@ -481,6 +481,75 @@ fn counted_angular_frame_reads_pi_half_with_ec_and_ee_scalars() {
 }
 
 #[test]
+fn counted_two_chart_frame_reads_tenth_constant_and_four_byte_prefix() {
+    let cache = crate::scalar::ScalarCache::default();
+    let legacy = [
+        0xfc, 0x02, 0xeb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x0c, 0x9a, 0x18, 0xe4, 0x0f, 0x00, 0x0c,
+        0x9a, 0x18, 0xe4,
+    ];
+    assert!(matches!(
+        crate::curve::two_chart_sample_count(&legacy, 2, 2, &cache),
+        Some((2, 8, crate::curve::TwoChartScalarMode::Legacy))
+    ));
+    let mut angular = vec![0xfc, 0x02, 0xeb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x0c, 0x9a];
+    angular.extend_from_slice(&[0x15, 0x18, 0x0f, 0x00, 0x0c, 0x9a, 0x18, 0xe4]);
+    assert!(matches!(
+        crate::curve::two_chart_sample_count(&angular, 2, 2, &cache),
+        Some((2, 8, crate::curve::TwoChartScalarMode::Angular))
+    ));
+    let mut truncated = legacy.to_vec();
+    truncated.pop();
+    assert!(crate::curve::two_chart_sample_count(&truncated, 2, 2, &cache).is_none());
+}
+
+#[test]
+fn named_non_angular_four_column_array_uses_legacy_scalar_mode() {
+    let cache = crate::scalar::ScalarCache::default();
+    let mut payload = b"crv_array\0\xe0\x01crv_id\0\x07\xe0\x01type\0\x02\
+        \xe0\x02crv_pnt_arr\0\xf9\x03\x04"
+        .to_vec();
+    payload.extend_from_slice(&[
+        0x00, 0x0c, 0x9a, 0x18, 0x0f, 0x18, 0x0e, 0x18, 0x0f, 0x18, 0x0f, 0x18, 0x0f, 0x18,
+    ]);
+    payload.extend_from_slice(
+        b"\xe0\x01crv_hdr_geom_ptr[0]\0\x0a\xe0\x01crv_hdr_geom_ptr[1]\0\x0b\
+          \xe0\x01next_crv_hdr_ptr[0]\0\x00\xe0\x01next_crv_hdr_ptr[1]\0\x00",
+    );
+    payload.extend_from_slice(b"topol_ref_data\0");
+    let section = crate::curve::CurveSection::new(&payload, &cache, None);
+    let mut losses = Vec::new();
+    let (samples, angular, legacy_compat) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_from_section(ctx, &section, &mut losses)
+    })
+    .expect("named legacy array");
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].samples.len(), 3);
+    assert_eq!(samples[0].samples[0], [[0.1, 0.0], [1.0, 0.0]]);
+    assert!(angular.is_empty());
+    assert!(legacy_compat.is_empty());
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.kind()));
+
+    let mut bad = payload;
+    let at = bad
+        .windows(b"\xe0\x01crv_hdr_geom_ptr[0]\0".len())
+        .position(|w| w == b"\xe0\x01crv_hdr_geom_ptr[0]\0")
+        .expect("end marker");
+    bad.remove(at - 1);
+    let bad_section = crate::curve::CurveSection::new(&bad, &cache, None);
+    let mut bad_losses = Vec::new();
+    let (bad_samples, _, _) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_from_section(ctx, &bad_section, &mut bad_losses)
+    })
+    .expect("truncated named legacy array");
+    assert!(bad_samples.is_empty());
+    assert!(bad_losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.kind()));
+}
+
+#[test]
 fn prototype_pcurve_endpoints_rejects_null_and_truncated_curve_id() {
     let tail = b"\xe0\x02crv_pnt_arr\0\xf9\x02\x04\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f";
     for (bad_id, suffix) in [(&[0xe1_u8][..], &tail[..]), (&[0x80_u8][..], &[][..])] {
