@@ -736,6 +736,14 @@ impl<'a> LaneObjects<'a> {
     }
 }
 
+/// A stream's name records by their identity.
+pub(crate) fn name_values(lane: &FeatureInputLane) -> HashMap<&str, &str> {
+    lane.names
+        .iter()
+        .map(|name| (name.id.as_str(), name.value.as_str()))
+        .collect()
+}
+
 /// A stream with the index of its object names.
 pub(crate) type NamedLane<'a> = (&'a FeatureInputLane, FeatureObjectNames<'a>);
 

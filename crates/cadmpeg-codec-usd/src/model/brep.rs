@@ -36,7 +36,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, HypotDirection2, UnitVector3};
 
 use crate::brep::{
-    finite_point, rational, AnalyticSurface, Brep, Catalog, CurveKind, Frame, PcurveKind,
+    finite_point, rational, scale as brep_scale, Brep, Catalog, CurveKind, Frame, PcurveKind,
     Reference, SurfaceKind,
 };
 use crate::ids::brep as id;
@@ -92,15 +92,11 @@ fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), 
     Ok((Point3::new(x, y, z), vector(axis), vector(reference)))
 }
 
-fn curve_factor(brep: &Brep, curve: Reference, scale: f64) -> f64 {
-    match curve {
-        (Catalog::Analytic, index) => match brep.analytic_curves.get(index).map(|curve| curve.kind)
-        {
-            Some(CurveKind::Line) => scale,
-            Some(CurveKind::Circle | CurveKind::Ellipse) => brep.angle_scale,
-            Some(CurveKind::Parabola | CurveKind::Hyperbola) | None => 1.0,
-        },
-        (Catalog::Nurbs, _) => 1.0,
+fn unit_factor(brep: &Brep, scale: f64, unit: brep_scale::ParamUnit) -> f64 {
+    match unit {
+        brep_scale::ParamUnit::Length => scale,
+        brep_scale::ParamUnit::Angle => brep.angle_scale,
+        brep_scale::ParamUnit::One => 1.0,
     }
 }
 
@@ -113,25 +109,7 @@ fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
 }
 
 fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
-    let angle = brep.angle_scale;
-    let profile = |record: &AnalyticSurface| {
-        record
-            .profile
-            .map_or(1.0, |profile| curve_factor(brep, profile, scale))
-    };
-    match surface {
-        (Catalog::Analytic, index) => match brep.analytic_surfaces.get(index) {
-            Some(record) => match record.kind {
-                SurfaceKind::Plane => [scale, scale],
-                SurfaceKind::Cylinder | SurfaceKind::Cone => [angle, scale],
-                SurfaceKind::Sphere | SurfaceKind::Torus => [angle, angle],
-                SurfaceKind::Extrusion => [profile(record), scale],
-                SurfaceKind::Revolution => [angle, profile(record)],
-            },
-            None => [1.0, 1.0],
-        },
-        (Catalog::Nurbs, _) => [1.0, 1.0],
-    }
+    brep_scale::chart_units(brep, surface).map(|unit| unit_factor(brep, scale, unit))
 }
 
 fn curve_geometry(
@@ -580,7 +558,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         };
         let carrier = match record.curve {
             Some(curve) => {
-                let factor = curve_factor(brep, curve, scale);
+                let factor = unit_factor(brep, scale, brep_scale::curve_param_unit(brep, curve));
                 let mut range = record.range.map(|value| value * factor);
                 if is_periodic_conic(brep, curve) {
                     let turns = (range[0] / std::f64::consts::TAU).floor();
@@ -794,61 +772,57 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
 #[cfg(test)]
 mod tests;
 
-pub(super) fn decoded(
-    prim: &crate::stage::Prim<'_>,
-    issues: &mut crate::schema::Issues,
-) -> Result<crate::brep::solid::Decoded, crate::brep::solid::Fault> {
-    let packed = crate::brep::solid::read(prim, issues)?;
-    crate::brep::solid::decode(&packed)
+pub(super) struct CachedBrep {
+    has_breps: bool,
+    breps: usize,
+    decoded: Option<Result<crate::brep::solid::Decoded, crate::brep::solid::Fault>>,
+    pub(super) issues: Option<crate::schema::Issues>,
 }
 
-pub(super) fn is_fallback(
-    stage: &crate::stage::Stage<'_>,
+fn decode_brep(
     prim: &crate::stage::Prim<'_>,
-    issues: &mut crate::schema::Issues,
-) -> bool {
-    let Some(name) = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY) else {
-        return false;
+) -> (
+    Result<crate::brep::solid::Decoded, crate::brep::solid::Fault>,
+    usize,
+    crate::schema::Issues,
+) {
+    let mut issues = crate::schema::Issues::default();
+    let (decoded, breps) = match crate::brep::solid::read(prim, &mut issues) {
+        Ok(packed) => (
+            crate::brep::solid::decode(&packed),
+            packed.region_count.len().max(1),
+        ),
+        Err(fault) => (Err(fault), 1),
     };
-    let Some((parent, _)) = prim.path.rsplit_once('/') else {
-        return false;
-    };
-    let sibling = format!("{}/{name}", if parent.is_empty() { "" } else { parent });
-    stage.find(&sibling).is_some_and(|sibling| {
-        sibling.type_name() == Some(crate::brep::solid::PRIM_TYPE)
-            && decoded(sibling, issues).is_ok_and(|decoded| !decoded.breps.is_empty())
-    })
+    (decoded, breps, issues)
 }
 
-/// The `BrepArray` child of a group prim whose other children are all its
-/// fallbacks (spec §17.5), when its B-reps decode.
-pub(super) fn folded(
-    stage: &crate::stage::Stage<'_>,
-    prim: &crate::stage::Prim<'_>,
-    issues: &mut crate::schema::Issues,
-) -> Option<usize> {
-    if !matches!(prim.type_name(), None | Some("Xform")) {
-        return None;
+pub(super) fn merge_issues(dst: &mut crate::schema::Issues, src: Option<crate::schema::Issues>) {
+    if let Some(issues) = src {
+        dst.malformed.extend(issues.malformed);
+        dst.animated.extend(issues.animated);
+        dst.color_spaces.extend(issues.color_spaces);
     }
-    let mut source = None;
-    for child in &prim.children {
-        let child_prim = stage.prims.get(*child)?;
-        if child_prim.type_name() == Some(crate::brep::solid::PRIM_TYPE) && source.is_none() {
-            source = Some(*child);
-        }
+}
+
+fn has_breps(cache: &mut BTreeMap<String, CachedBrep>, prim: &crate::stage::Prim<'_>) -> bool {
+    if let Some(cached) = cache.get(&prim.path) {
+        return cached.has_breps;
     }
-    let source = source?;
-    let name = &stage.prims.get(source)?.name;
-    let all_fallbacks = prim.children.iter().all(|child| {
-        *child == source
-            || stage.prims.get(*child).is_some_and(|child| {
-                child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
-                    || crate::schema::physics::is_primitive_collider(child, issues)
-            })
-    });
-    (all_fallbacks
-        && decoded(stage.prims.get(source)?, issues).is_ok_and(|decoded| !decoded.breps.is_empty()))
-    .then_some(source)
+    let (decoded, breps, issues) = decode_brep(prim);
+    let has_breps = decoded
+        .as_ref()
+        .is_ok_and(|decoded| !decoded.breps.is_empty());
+    cache.insert(
+        prim.path.clone(),
+        CachedBrep {
+            has_breps,
+            breps,
+            decoded: Some(decoded),
+            issues: Some(issues),
+        },
+    );
+    has_breps
 }
 
 fn brep_key(key: &str, ordinal: usize) -> String {
@@ -860,6 +834,48 @@ fn brep_key(key: &str, ordinal: usize) -> String {
 }
 
 impl super::Builder<'_, '_, '_, '_> {
+    pub(super) fn is_fallback_brep(&mut self, prim: &crate::stage::Prim<'_>) -> bool {
+        let Some(name) = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY) else {
+            return false;
+        };
+        let Some((parent, _)) = prim.path.rsplit_once('/') else {
+            return false;
+        };
+        let sibling = format!("{}/{name}", if parent.is_empty() { "" } else { parent });
+        let Some(sibling) = self.stage.find(&sibling) else {
+            return false;
+        };
+        sibling.type_name() == Some(crate::brep::solid::PRIM_TYPE)
+            && has_breps(&mut self.breps, sibling)
+    }
+
+    /// The `BrepArray` child of a group prim whose other children are all its
+    /// fallbacks (spec §17.5), when its B-reps decode.
+    pub(super) fn folded_brep(&mut self, prim: &crate::stage::Prim<'_>) -> Option<usize> {
+        if !matches!(prim.type_name(), None | Some("Xform")) {
+            return None;
+        }
+        let stage = self.stage;
+        let mut source = None;
+        for child in &prim.children {
+            let child_prim = stage.prims.get(*child)?;
+            if child_prim.type_name() == Some(crate::brep::solid::PRIM_TYPE) && source.is_none() {
+                source = Some(*child);
+            }
+        }
+        let source = source?;
+        let source_prim = stage.prims.get(source)?;
+        let name = &source_prim.name;
+        let all_fallbacks = prim.children.iter().all(|child| {
+            *child == source
+                || stage.prims.get(*child).is_some_and(|child| {
+                    child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
+                        || crate::schema::physics::is_primitive_collider(child, &mut self.issues)
+                })
+        });
+        (all_fallbacks && has_breps(&mut self.breps, source_prim)).then_some(source)
+    }
+
     pub(super) fn brep_array(
         &mut self,
         prim: &crate::stage::Prim<'_>,
@@ -868,12 +884,35 @@ impl super::Builder<'_, '_, '_, '_> {
         folded: bool,
     ) -> Result<Vec<cadmpeg_ir::ids::BodyId>, cadmpeg_core::CodecError> {
         let since = self.issues.malformed.len();
-        let (decoded, breps) = match crate::brep::solid::read(prim, &mut self.issues) {
-            Ok(packed) => (
-                crate::brep::solid::decode(&packed),
-                packed.region_count.len().max(1),
-            ),
-            Err(fault) => (Err(fault), 1),
+        let (decoded, breps) = match self.breps.get_mut(&prim.path) {
+            Some(entry) => match entry.decoded.take() {
+                Some(decoded) => {
+                    merge_issues(&mut self.issues, entry.issues.take());
+                    (decoded, entry.breps)
+                }
+                None => {
+                    let (decoded, breps, issues) = decode_brep(prim);
+                    merge_issues(&mut self.issues, Some(issues));
+                    (decoded, breps)
+                }
+            },
+            None => {
+                let (decoded, breps, issues) = decode_brep(prim);
+                let has_breps = decoded
+                    .as_ref()
+                    .is_ok_and(|decoded| !decoded.breps.is_empty());
+                self.breps.insert(
+                    prim.path.clone(),
+                    CachedBrep {
+                        has_breps,
+                        breps,
+                        decoded: None,
+                        issues: None,
+                    },
+                );
+                merge_issues(&mut self.issues, Some(issues));
+                (decoded, breps)
+            }
         };
         let decoded = match decoded {
             Ok(decoded) => decoded,
@@ -897,6 +936,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 .brep_elements
                 .entry(prim.path.clone())
                 .or_default() += decoded.untransferred;
+        }
+        if decoded.underived_pcurves > 0 {
+            *self
+                .tallies
+                .brep_underived_pcurves
+                .entry(prim.path.clone())
+                .or_default() += decoded.underived_pcurves;
         }
         let mut bodies = Vec::new();
         let mut keys: BTreeMap<usize, String> = BTreeMap::new();

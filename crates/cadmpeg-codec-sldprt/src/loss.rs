@@ -334,6 +334,9 @@ pub(crate) enum SldprtLossCode {
     /// The u32 count before the implode member of a configuration body
     /// stream differs from the length the member explodes to (spec §1).
     ContainerBodyCountMismatch,
+    /// A UTF-16LE XML section had an odd trailing byte or unpaired surrogate;
+    /// damaged units were replaced with U+FFFD and any trailing byte ignored.
+    ContainerXmlUtf16Damaged,
     SourcePreservedImageUnavailable,
     SourceDialectUnverified,
     KernelDialectUnverified,
@@ -873,6 +876,7 @@ impl SldprtLossCode {
             Self::ContainerParasolidProbeCapped => "container.parasolid-probe-capped",
             Self::ContainerNoncanonical => "container.noncanonical",
             Self::ContainerBodyCountMismatch => "container.body-count-mismatch",
+            Self::ContainerXmlUtf16Damaged => "container.xml-encoding-damaged",
             Self::SourcePreservedImageUnavailable => "source.preserved-image-unavailable",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
@@ -1377,6 +1381,7 @@ impl SldprtLossCode {
             | Self::MaterialMetadataNotTransferred
             | Self::ContainerNoncanonical
             | Self::ContainerBodyCountMismatch
+            | Self::ContainerXmlUtf16Damaged
             | Self::ContainerParasolidProbeCapped
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
@@ -1859,6 +1864,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftFaceDocumentTailAssumed
             | Self::ContainerNoncanonical
             | Self::ContainerBodyCountMismatch
+            | Self::ContainerXmlUtf16Damaged
             | Self::HistoryRollbackMarkClassInferred => LossTaxonomy::DecodeDiagnostic,
             Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut
@@ -2301,6 +2307,7 @@ mod tests {
                 "container.parasolid-probe-capped",
                 "container.noncanonical",
                 "container.body-count-mismatch",
+                "container.xml-encoding-damaged",
                 "source.preserved-image-unavailable",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",

@@ -4349,10 +4349,11 @@ pub fn clear_off_contract_support_pcurves_with_solves(
                         )
                     };
                     let sides = if let (Some(solves), Some(key)) = (solves, key) {
-                        let sides = run()?;
+                        let (sides, trace) = ctx.record_trace(run);
+                        let sides = sides?;
                         if sides.iter().all(|&side| side < 2) {
                             let mask = sides.iter().fold(0_u8, |mask, &side| mask | (1_u8 << side));
-                            solves.record_support_endpoint_check(ctx, key, mask);
+                            solves.record_support_endpoint_check(ctx, key, mask, trace);
                         }
                         sides
                     } else {
@@ -4452,27 +4453,30 @@ pub fn complete_boundaries(
         ..ProjectedBrep::default()
     };
     let stored_spines = stored_spine_charts(&brep);
-    let refined = refine_intersection_charts(ctx, solves, &mut brep).and_then(|refined| {
-        restate_refined_chart_edges(ctx, solves, &mut brep, &refined, &decode.chart_edges)?;
-        Ok(refined.len())
-    });
-    let blends = complete_blend_surface_caches(ctx, solves, &mut brep, &stored_spines);
-    let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep);
     let mut annotations = AnnotationBuilder::resume(take(&mut decode.annotations));
-    let seams = synthesize_seams(ctx, &mut brep, &mut annotations, policy, stream, admission);
-    let derived = derive_boundary_geometry(
-        ctx,
-        &mut ProjectedSink {
-            brep: &mut brep,
-            annotations: &mut annotations,
-            solves,
-        },
-        admission,
-        policy,
-        XtScopeRole::Stream(0),
-    );
-    let aligned = align_periodic_loop_pcurves(ctx, &mut brep, solves);
-    sort_brep(&mut brep);
+    let completed = (|| -> Result<_, CodecError> {
+        let refined = refine_intersection_charts(ctx, solves, &mut brep).and_then(|refined| {
+            restate_refined_chart_edges(ctx, solves, &mut brep, &refined, &decode.chart_edges)?;
+            Ok(refined.len())
+        })?;
+        let blends = complete_blend_surface_caches(ctx, solves, &mut brep, &stored_spines)?;
+        let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep)?;
+        let seams = synthesize_seams(ctx, &mut brep, &mut annotations, policy, stream, admission)?;
+        let derived = derive_boundary_geometry(
+            ctx,
+            &mut ProjectedSink {
+                brep: &mut brep,
+                annotations: &mut annotations,
+                solves,
+            },
+            admission,
+            policy,
+            XtScopeRole::Stream(0),
+        )?;
+        align_periodic_loop_pcurves(ctx, &mut brep, solves)?;
+        sort_brep(&mut brep);
+        Ok((refined, blends, fitted, seams, derived))
+    })();
     let model = &mut decode.ir.geometry;
     model.bodies = brep.bodies;
     model.regions = brep.regions;
@@ -4489,12 +4493,8 @@ pub fn complete_boundaries(
     model.procedural_curves = brep.procedural_curves;
     model.procedural_surfaces = brep.procedural_surfaces;
     decode.annotations = annotations.build();
-    move_loop_attributes(&mut decode.ir.model.attributes, &seams?);
-    aligned?;
-    let fitted = fitted?;
-    let refined = refined?;
-    let blends = blends?;
-    let derived = derived?;
+    let (refined, blends, fitted, seams, derived) = completed?;
+    move_loop_attributes(&mut decode.ir.model.attributes, &seams);
     crate::xt::driver::complete_blend_boundaries(ctx, decode)?;
     // Every pass that reads the stored charts is done.
     crate::xt::emitted::carrier::run_charts_through_vertices(&mut decode.ir.geometry);
