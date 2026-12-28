@@ -158,14 +158,19 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
         &ir.model.occurrences,
         &records.design_parameter_scopes,
     );
-    let places = Places::new(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &OperandKeys::new(
-            &records.design_component_occurrences,
-            &records.xref_references,
-            &records.design_parameter_scopes,
-        ),
+    let keys = OperandKeys::new(
+        &records.design_component_occurrences,
+        &records.xref_references,
+        &records.design_parameter_scopes,
+    );
+    let places = Places::new(&ir.model.product_definitions, &ir.model.occurrences, &keys);
+    let native = keys.index_with(
+        crate::tree::operand_keys::KeyMode::NativeOnly,
+        ir.model
+            .occurrences
+            .iter()
+            .enumerate()
+            .filter_map(|(at, child)| Some((places.owner(&child.id)?, at, child))),
     );
     let mut assumed = Vec::new();
     let mut linked = Vec::new();
@@ -189,7 +194,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                 .collect::<Vec<_>>();
             let feature_id = item_feature_id(stream, pin.record_index);
             let mut picked = (OccurrencePath(Vec::new()), keys.as_slice());
-            let target = Target::of(&paths, &places, scope, stream, &keys);
+            let target = Target::of(&paths, &places, &native, scope, stream, &keys);
             if let Some(target) = target {
                 read.insert((segment(stream), pin.record_index));
                 let state = timeline.item_tail(pin.record_index);
@@ -275,6 +280,7 @@ impl<'k> Target<'k> {
     fn of(
         paths: &LocalOccurrencePaths,
         places: &Places<'_>,
+        native: &crate::tree::operand_keys::KeyedChildren<&ProductDefinitionId, usize>,
         scope: Option<&ProductDefinitionId>,
         stream: &str,
         keys: &'k [String],
@@ -285,7 +291,10 @@ impl<'k> Target<'k> {
             .iter()
             .find(|occurrence| occurrence.id == start)?;
         let (_, rest) = keys.split_at(consumed);
-        let named = places.below(start, rest);
+        let (named, ambiguous) = places.below_in(native, start, rest);
+        if ambiguous.is_some() {
+            return None;
+        }
         let mut occurrence = start;
         let mut path = scope.and_then(|scope| places.path(&start.id, scope));
         let mut linked = false;

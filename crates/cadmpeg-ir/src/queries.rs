@@ -44,7 +44,7 @@ use crate::design::refs::Member;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::report::check::{Finding, ValidationReport};
 
-pub use effective::ResolvedOccurrence;
+pub use effective::{DisplayQueries, ResolvedOccurrence};
 pub use entities::{ExtentIndex, GlobalRowHandle, TopologyArena};
 
 /// What drives a parameter whose value cannot be set.

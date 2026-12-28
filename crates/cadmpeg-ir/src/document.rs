@@ -2843,6 +2843,24 @@ struct CadIrReadWire {
 }
 
 impl CadIr {
+    /// Visits every typed identity reference in `geometry` and `model` without
+    /// serializing to JSON.
+    #[doc(hidden)]
+    pub fn visit_identity_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        use crate::schema::rewrite::typed::RewriteIdentities;
+        macro_rules! visit_arenas {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+                $(self.$home.$field.visit_identity_references(ctx, visitor)?;)*
+            };
+        }
+        arena_registry!(visit_arenas);
+        Ok(())
+    }
+
     pub(crate) fn serialize_erased(
         &self,
         serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,

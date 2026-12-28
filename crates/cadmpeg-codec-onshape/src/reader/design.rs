@@ -159,39 +159,7 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn independently_projected(record: &Value) -> bool {
-        !features::is_custom(record)
-            && matches!(
-                record.get("featureType").and_then(Value::as_str),
-                Some(
-                    "extrude"
-                        | "revolve"
-                        | "sweep"
-                        | "loft"
-                        | "fillet"
-                        | "chamfer"
-                        | "shell"
-                        | "hole"
-                        | "booleanBodies"
-                        | "moveFace"
-                        | "split"
-                        | "splitPart"
-                        | "deleteFace"
-                        | "linearPattern"
-                        | "circularPattern"
-                        | "deleteBodies"
-                        | "transform"
-                        | "mirror"
-                        | "thicken"
-                        | "draft"
-                        | "rib"
-                        | "enclose"
-                        | "offsetSurface"
-                        | "extendSurface"
-                        | "fill"
-                        | "boundarySurface"
-                        | "ruledSurface"
-                )
-            )
+        operation::independently_projected(record)
     }
 
     fn states(&self, operation: &FeatureOperation, control: Control) -> bool {
@@ -446,6 +414,10 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("scaleFactor", "ScaleFactor", Scalar),
         ],
         Some("cPlane") => &[("offset", "OffsetDistance", Length)],
+        Some("loft") => &[
+            ("startMagnitude", "StartMagnitude", Scalar),
+            ("endMagnitude", "EndMagnitude", Scalar),
+        ],
         _ => &[],
     }
 }
@@ -553,6 +525,8 @@ impl Source<'_> {
                         }
             }
             (Some("cPlane"), "offset") => tag("cplaneType") == Some("OFFSET"),
+            (Some("loft"), "startMagnitude") => tag("startCondition") == Some("NORMAL_TO_PROFILE"),
+            (Some("loft"), "endMagnitude") => tag("endCondition") == Some("NORMAL_TO_PROFILE"),
             _ => true,
         }
     }
@@ -676,26 +650,6 @@ pub(super) fn project<'a>(
         )?
         .id
         .clone();
-    for source in &sources.features {
-        if source.kind() == Some("sheetMetalStart") {
-            ir.design.sheet_metal_rules.push(
-                operation::sheet_metal::rule(source, definition.clone())
-                    .map_err(|reason| malformed(reason.to_string()))?,
-            );
-        }
-    }
-    let stated_sketches: BTreeSet<&str> = ir
-        .design
-        .sketches
-        .iter()
-        .map(|sketch| sketch.id.as_str())
-        .collect();
-    let stated_entities: BTreeMap<&str, &str> = ir
-        .design
-        .sketch_entities
-        .iter()
-        .map(|entity| (entity.id.as_str(), entity.sketch.as_str()))
-        .collect();
     let owned: BTreeMap<(&str, &str), &cadmpeg_ir::design::ids::ParameterId> = history
         .parameters
         .iter()
@@ -711,6 +665,26 @@ pub(super) fn project<'a>(
             };
             Some(((parameter.owner.as_ref()?.as_str(), role), &parameter.id))
         })
+        .collect();
+    for source in &sources.features {
+        if source.kind() == Some("sheetMetalStart") {
+            ir.design.sheet_metal_rules.push(
+                operation::sheet_metal::rule(source, definition.clone(), &owned)
+                    .map_err(|reason| malformed(reason.to_string()))?,
+            );
+        }
+    }
+    let stated_sketches: BTreeSet<&str> = ir
+        .design
+        .sketches
+        .iter()
+        .map(|sketch| sketch.id.as_str())
+        .collect();
+    let stated_entities: BTreeMap<&str, &str> = ir
+        .design
+        .sketch_entities
+        .iter()
+        .map(|entity| (entity.id.as_str(), entity.sketch.as_str()))
         .collect();
     let (parameters, texts) = parameters::project(&history.parameters, &definition, sources);
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
@@ -752,7 +726,6 @@ pub(super) fn project<'a>(
             {
                 matches!(extrude.output.body, Some(BodyForm::Sheet))
             }
-            (Ok(FeatureOperation::Loft(_)), Some(legacy)) if legacy.cause == Cause::Form => true,
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
@@ -892,45 +865,28 @@ pub(super) fn project<'a>(
                 .as_ref()
                 .is_some_and(|captured| captured.definition == id)
         });
-        if retained
-            || ir
-                .model
-                .product_definitions
-                .iter()
-                .any(|definition| definition.id == id)
-        {
-            continue;
+        if !retained {
+            register_external_definition(
+                ctx,
+                ir,
+                id,
+                document,
+                version,
+                element,
+                "Onshape linked definition",
+            )?;
         }
-        ctx.charge_entities(1, "Onshape linked definition")?;
-        ir.model.product_definitions.push(ProductDefinition::new(
-            id,
-            Storage::External(ExternalDocument {
-                document_id: NonBlankString::new(document),
-                version: NonBlankString::new(version),
-                object: NonBlankString::new(element),
-                ..ExternalDocument::default()
-            }),
-        ));
     }
     for ext in &sources.external_variable_studios {
-        if ir
-            .model
-            .product_definitions
-            .iter()
-            .any(|definition| definition.id == ext.definition)
-        {
-            continue;
-        }
-        ctx.charge_entities(1, "Onshape linked variable studio")?;
-        ir.model.product_definitions.push(ProductDefinition::new(
+        register_external_definition(
+            ctx,
+            ir,
             ext.definition.clone(),
-            Storage::External(ExternalDocument {
-                document_id: NonBlankString::new(ext.document_id.clone()),
-                version: NonBlankString::new(ext.version_id.clone()),
-                object: NonBlankString::new(ext.element_id.clone()),
-                ..ExternalDocument::default()
-            }),
-        ));
+            &ext.document_id,
+            &ext.version_id,
+            &ext.element_id,
+            "Onshape linked variable studio",
+        )?;
     }
     let current = install_scope(ir, bar, &definition).map_err(malformed)?;
     ir.separate_unproduced_bodies();
@@ -980,6 +936,36 @@ fn assign_feature_components(
         };
         feature.component = Some(component);
     }
+}
+
+fn register_external_definition(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    id: cadmpeg_ir::ids::ProductDefinitionId,
+    document: &str,
+    version: &str,
+    element: &str,
+    label: &'static str,
+) -> Result<(), CodecError> {
+    if ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| definition.id == id)
+    {
+        return Ok(());
+    }
+    ctx.charge_entities(1, label)?;
+    ir.model.product_definitions.push(ProductDefinition::new(
+        id,
+        Storage::External(ExternalDocument {
+            document_id: NonBlankString::new(document),
+            version: NonBlankString::new(version),
+            object: NonBlankString::new(element),
+            ..ExternalDocument::default()
+        }),
+    ));
+    Ok(())
 }
 
 pub(super) fn external_definition_id(

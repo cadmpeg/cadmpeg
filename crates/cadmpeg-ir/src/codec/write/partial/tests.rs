@@ -4,6 +4,7 @@ use super::without_faces_and_bodies;
 use crate::attributes::{AttributeTarget, SourceAttribute};
 use crate::codec::write::NamedOutside;
 use crate::ids::AttributeId;
+use crate::CadIr;
 use cadmpeg_core::decode::test_support::service_decode_context as context;
 use std::collections::BTreeSet;
 
@@ -185,4 +186,55 @@ fn design_names_entry_keeps_edge_of_dropped_face() {
         written.geometry.edges.iter().any(|e| e.id == kept_edge),
         "edge referenced by design.names was dropped"
     );
+}
+
+#[test]
+fn a_process_state_keeps_the_carriers_its_records_use() {
+    use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
+    use crate::design::refs::EntityRef;
+    use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
+
+    let ir = crate::examples::unit_cube().unwrap();
+    let face = ir.geometry.faces[0].clone();
+    let dropped = face.id.as_str().to_owned();
+    let without = |delta: StateDelta| {
+        let mut ir = ir.clone();
+        let setup = "test:process:setup#1".try_into().unwrap();
+        ir.process.states.push(ProcessState {
+            content: Some(ProcessContent {
+                base: ProcessBase::Design(StateBase::Empty),
+                delta,
+            }),
+            ..ProcessState::new(
+                "test:process:state#1".try_into().unwrap(),
+                ProcessStateOf::Stock(setup),
+                EvaluationStatus::Current,
+            )
+        });
+        without_faces_and_bodies(
+            &context(),
+            &ir,
+            &BTreeSet::from([dropped.as_str()]),
+            &BTreeSet::new(),
+            &mut None,
+        )
+        .unwrap()
+    };
+    let holds = |ir: &CadIr| {
+        ir.geometry
+            .surfaces
+            .iter()
+            .any(|row| row.id == face.surface)
+    };
+    assert!(!holds(&without(StateDelta::default())));
+
+    let mut used = StateDelta::default();
+    used.records.faces.push(face.clone());
+    assert!(holds(&without(used)));
+
+    let mut named = StateDelta::default();
+    named
+        .names
+        .insert(EntityRef::Surface(face.surface.clone()), None);
+    assert!(holds(&without(named)));
 }

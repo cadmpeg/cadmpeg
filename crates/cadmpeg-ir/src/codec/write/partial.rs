@@ -379,21 +379,28 @@ impl NamedOutside {
         for entity in design.names.entries().keys() {
             picks.0(entity.id());
         }
-        for evaluation in &design.evaluations {
-            if let Some(content) = &evaluation.content {
-                content
-                    .delta
-                    .records
-                    .visit_identity_references(ctx, &mut |id| {
-                        picks.0(id);
-                        Ok(())
-                    })?;
-                for entity in content.delta.names.keys() {
-                    picks.0(entity.id());
-                }
-                for removed in &content.delta.removed {
-                    picks.0(removed.id());
-                }
+        let deltas = design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.content.as_ref())
+            .map(|content| &content.delta)
+            .chain(
+                ir.process
+                    .states
+                    .iter()
+                    .filter_map(|state| state.content.as_ref())
+                    .map(|content| &content.delta),
+            );
+        for delta in deltas {
+            delta.records.visit_identity_references(ctx, &mut |id| {
+                picks.0(id);
+                Ok(())
+            })?;
+            for entity in delta.names.keys() {
+                picks.0(entity.id());
+            }
+            for removed in &delta.removed {
+                picks.0(removed.id());
             }
         }
         for setup in &ir.process.setups {
