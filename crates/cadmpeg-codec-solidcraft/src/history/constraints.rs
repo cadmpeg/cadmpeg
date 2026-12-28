@@ -267,7 +267,7 @@ impl SketchScope<'_> {
                     relations.omitted.push((name.clone(), omitted));
                 }
                 self.push(
-                    relations,
+                    &mut relations,
                     &name,
                     SketchRelation::Native {
                         kind: native_kind.clone(),
