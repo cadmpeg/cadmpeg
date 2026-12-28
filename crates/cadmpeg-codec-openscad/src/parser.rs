@@ -1,0 +1,1847 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `OpenSCAD` `.csg` and `.scad` content detection, bounded lexer, recursive-descent
+//! parser, and container summary construction.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::Confidence;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{ContainerKind, ContainerSummary};
+
+use crate::ast::{
+    BinaryOp, BuiltinKind, CallArg, CallModifiers, CallStmt, ControlKind, Expr, FormalParam,
+    ParseStats, ParsedDocument, Span, Stmt, UnaryOp,
+};
+use crate::dialect::{self, OpenScadKind};
+use crate::loss::OpenScadLossCode;
+
+/// Maximum prefix bytes scanned during content detection.
+// resource-cap: MAX_DETECT_BYTES = 2
+const MAX_DETECT_BYTES: usize = 64 * 1024;
+
+/// Maximum tokens scanned during content detection.
+// resource-cap: MAX_DETECT_TOKENS = 2
+const MAX_DETECT_TOKENS: usize = 2_048;
+
+/// Maximum tokens produced when parsing a full document.
+// resource-cap: MAX_TOKENS = 2
+const MAX_TOKENS: usize = 2_000_000;
+
+/// Maximum AST statements retained across a single document.
+// resource-cap: MAX_STATEMENTS = 2
+const MAX_STATEMENTS: usize = 250_000;
+
+/// Maximum expression nodes allocated across a single document.
+// resource-cap: MAX_EXPR_NODES = 2
+const MAX_EXPR_NODES: usize = 1_000_000;
+
+/// Maximum recursive nesting depth for blocks, chained calls, and expressions.
+// resource-cap: MAX_NESTING_DEPTH = 2
+const MAX_NESTING_DEPTH: usize = 64;
+
+/// Base work allowance for scanning and parsing; larger inputs scale with length.
+// resource-cap: MAX_PARSE_WORK = 4
+pub(crate) const MAX_PARSE_WORK: usize = 256 * 1024;
+
+/// Maximum noncanonical syntax notes recorded per document.
+// resource-cap: MAX_SYNTAX_NOTES = 2
+const MAX_SYNTAX_NOTES: usize = 16;
+
+/// Keywords from unrelated programming or markup languages that never appear as
+/// top-level `OpenSCAD` statements.
+const FOREIGN_KEYWORDS: &[&str] = &[
+    "class",
+    "struct",
+    "enum",
+    "impl",
+    "trait",
+    "interface",
+    "package",
+    "namespace",
+    "typedef",
+    "template",
+    "public",
+    "private",
+    "protected",
+    "return",
+    "switch",
+    "case",
+    "while",
+    "void",
+    "int",
+    "float",
+    "double",
+    "char",
+    "const",
+    "var",
+    "def",
+    "fn",
+    "pub",
+    "async",
+    "await",
+    "export",
+    "from",
+    "try",
+    "catch",
+    "throw",
+    "static",
+    "extern",
+    "using",
+    "select",
+    "CREATE",
+    "SELECT",
+];
+
+/// Special `OpenSCAD` variables recognized during detection.
+const OPENSCAD_SPECIAL_VARS: &[&str] = &[
+    "$fn",
+    "$fa",
+    "$fs",
+    "$t",
+    "$vpr",
+    "$vpt",
+    "$vpd",
+    "$vpf",
+    "$children",
+    "$preview",
+];
+
+/// Lexer token kind.
+#[derive(Debug, Clone, PartialEq)]
+enum TokenKind {
+    Ident(String),
+    Number(f64),
+    String(String),
+    AnglePath(String),
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+    Comma,
+    Semi,
+    Colon,
+    Question,
+    Dot,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Caret,
+    Bang,
+    Hash,
+    Assign,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone)]
+struct Token {
+    kind: TokenKind,
+    span: Span,
+}
+
+/// Content-based detection of `OpenSCAD` `.csg` and `.scad` files.
+pub(crate) fn detect(prefix: View<'_>) -> Confidence {
+    let raw = prefix.window();
+    let truncated = raw.len() > MAX_DETECT_BYTES;
+    let slice = if truncated {
+        &raw[..MAX_DETECT_BYTES]
+    } else {
+        raw
+    };
+    let Some(text) = decode_utf8_prefix(slice, truncated) else {
+        return Confidence::No;
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if !is_plausible_openscad_text(text) {
+        return Confidence::No;
+    }
+
+    let lexed = lex_text(text, MAX_DETECT_TOKENS, None);
+    if lexed.tokens.is_empty() {
+        return Confidence::No;
+    }
+    // Reject inputs dominated by unrecognized lexical characters while allowing
+    // genuine OpenSCAD files with isolated syntax faults (such as an
+    // unterminated trailing comment) to decode with `ContainerNoncanonical`.
+    if !truncated
+        && lexed
+            .noncanonical_count
+            .checked_mul(4)
+            .is_none_or(|n| n > lexed.tokens.len())
+    {
+        return Confidence::No;
+    }
+
+    classify_detect_tokens(&lexed.tokens, truncated)
+}
+
+/// Inspects an `OpenSCAD` stream and builds a [`ContainerSummary`].
+pub(crate) fn summary(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+) -> Result<ContainerSummary, CodecError> {
+    let work_bytes = root
+        .window()
+        .len()
+        .checked_mul(4)
+        .ok_or_else(|| CodecError::Malformed("OpenSCAD input length overflow".to_owned()))?;
+    let work = WorkBudget::new(MAX_PARSE_WORK.max(work_bytes));
+    let parsed = parse(ctx, root, &work)?;
+    let declared = declared_entries(&parsed);
+
+    let mut entries = Vec::new();
+    let total_bytes = u64_from_index(root.window().len());
+    let mut root_attrs = BTreeMap::new();
+    root_attrs.insert("kind".to_owned(), parsed.kind.tag().to_owned());
+    root_attrs.insert("units".to_owned(), "mm".to_owned());
+    root_attrs.insert(
+        "statements".to_owned(),
+        parsed.stats.statement_count.to_string(),
+    );
+    entries.push(ContainerEntry {
+        name: match parsed.kind {
+            OpenScadKind::Csg => "csg-tree".to_owned(),
+            OpenScadKind::Scad => "scad-script".to_owned(),
+        },
+        role: ContainerRole::ModelData,
+        storage: EntryStorage::verbatim(VerbatimLabel::Stored, total_bytes),
+        attributes: root_attrs,
+    });
+
+    if parsed.stats.assign_count > 0 {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("records".to_owned(), parsed.stats.assign_count.to_string());
+        entries.push(ContainerEntry {
+            name: "parameters".to_owned(),
+            role: ContainerRole::Metadata,
+            storage: EntryStorage::Directory,
+            attributes: attrs,
+        });
+    }
+    if parsed.stats.module_decl_count > 0 {
+        let mut attrs = BTreeMap::new();
+        attrs.insert(
+            "records".to_owned(),
+            parsed.stats.module_decl_count.to_string(),
+        );
+        entries.push(ContainerEntry {
+            name: "modules".to_owned(),
+            role: ContainerRole::Metadata,
+            storage: EntryStorage::Directory,
+            attributes: attrs,
+        });
+    }
+    if parsed.stats.function_decl_count > 0 {
+        let mut attrs = BTreeMap::new();
+        attrs.insert(
+            "records".to_owned(),
+            parsed.stats.function_decl_count.to_string(),
+        );
+        entries.push(ContainerEntry {
+            name: "functions".to_owned(),
+            role: ContainerRole::Metadata,
+            storage: EntryStorage::Directory,
+            attributes: attrs,
+        });
+    }
+
+    let mut seen_refs = BTreeSet::new();
+    collect_external_paths(&parsed.statements, &mut seen_refs, 0);
+    for path in seen_refs {
+        entries.push(ContainerEntry {
+            name: path,
+            role: ContainerRole::ExternalReference,
+            storage: EntryStorage::Directory,
+            attributes: BTreeMap::new(),
+        });
+    }
+
+    let notes = vec![format!(
+        "{} ({} statement(s), {} parameter(s), {} module(s), {} function(s))",
+        parsed.kind.label(),
+        parsed.stats.statement_count,
+        parsed.stats.assign_count,
+        parsed.stats.module_decl_count,
+        parsed.stats.function_decl_count,
+    )];
+
+    Ok(ContainerSummary::new(
+        dialect::layers(parsed.kind, declared),
+        ContainerKind::Flat,
+        entries,
+        parsed.losses,
+        notes,
+    ))
+}
+
+/// Declared dialect attributes recorded on `DialectMatch`.
+pub(crate) fn declared_entries(parsed: &ParsedDocument) -> Vec<(NonBlankString, String)> {
+    vec![(
+        cadmpeg_core::nonblank_const!("openscad.kind"),
+        parsed.kind.tag().to_owned(),
+    )]
+}
+
+/// Parses an `OpenSCAD` `.csg` or `.scad` document from a root [`View`].
+pub(crate) fn parse(
+    _ctx: &DecodeContext<'_>,
+    root: View<'_>,
+    work: &WorkBudget,
+) -> Result<ParsedDocument, CodecError> {
+    let raw = root.window();
+    if detect(root) == Confidence::No {
+        return Err(CodecError::WrongFormat(
+            "input is not a recognized OpenSCAD .csg or .scad document".to_owned(),
+        ));
+    }
+
+    let mut losses = Vec::new();
+    let (text, utf8_noncanonical) = match std::str::from_utf8(raw) {
+        Ok(s) => (s.to_owned(), false),
+        Err(_) => {
+            losses
+                .push(OpenScadLossCode::ContainerNoncanonical.note(
+                    "input contains invalid UTF-8 sequences; decoded with lossy replacement",
+                ));
+            (String::from_utf8_lossy(raw).into_owned(), true)
+        }
+    };
+    let text_str = text.strip_prefix('\u{feff}').unwrap_or(text.as_str());
+
+    let lexed = lex_text(text_str, MAX_TOKENS, Some(work));
+    if lexed.capped {
+        losses.push(OpenScadLossCode::BodyScanCapped.note(format!(
+            "stopped lexing OpenSCAD tokens after {MAX_TOKENS} tokens or work budget exhaustion"
+        )));
+    }
+    if lexed.noncanonical_count > 0 {
+        losses.push(OpenScadLossCode::ContainerNoncanonical.note(format!(
+            "{} noncanonical lexical token(s) encountered while lexing OpenSCAD input",
+            lexed.noncanonical_count
+        )));
+    }
+
+    let mut parser = Parser {
+        source: text_str,
+        tokens: &lexed.tokens,
+        pos: 0,
+        work,
+        stats: ParseStats {
+            token_count: lexed.tokens.len(),
+            noncanonical_count: lexed.noncanonical_count + usize::from(utf8_noncanonical),
+            capped: lexed.capped,
+            ..ParseStats::default()
+        },
+        syntax_notes: 0,
+        losses,
+    };
+
+    let statements = parser.parse_program();
+    let kind = classify_document_kind(&statements);
+
+    Ok(ParsedDocument {
+        kind,
+        statements,
+        stats: parser.stats,
+        losses: parser.losses,
+    })
+}
+
+fn decode_utf8_prefix(slice: &[u8], truncated: bool) -> Option<&str> {
+    if slice.is_empty() || slice.contains(&0) {
+        return None;
+    }
+    match std::str::from_utf8(slice) {
+        Ok(s) => Some(s),
+        Err(err) => {
+            if truncated && err.error_len().is_none() {
+                std::str::from_utf8(&slice[..err.valid_up_to()]).ok()
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn is_plausible_openscad_text(text: &str) -> bool {
+    // Reject non-whitespace ASCII control bytes.
+    if text
+        .bytes()
+        .any(|b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c)) || b == 0x7f)
+    {
+        return false;
+    }
+
+    let trimmed = text.trim_start();
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    // Reject obvious competing CAD / exchange / markup / data text formats.
+    let first_byte = trimmed.as_bytes()[0];
+    if matches!(first_byte, b'<' | b'[' | b'{') {
+        return false;
+    }
+    if trimmed.starts_with("ISO-10303-21;")
+        || trimmed.starts_with("#usda")
+        || trimmed.starts_with("#sdf")
+        || trimmed.starts_with("#!")
+        || trimmed.starts_with("#include")
+        || trimmed.starts_with("#define")
+        || trimmed.starts_with("#pragma")
+        || trimmed.starts_with("#ifdef")
+        || trimmed.starts_with("#ifndef")
+        || trimmed.starts_with("#if ")
+        || trimmed.starts_with("# ")
+        || trimmed.starts_with("%PDF-")
+        || trimmed.starts_with("CASCADE Topology")
+        || trimmed.starts_with("DBRep_DrawableShape")
+        || trimmed.starts_with("Open CASCADE")
+        || trimmed.starts_with("SolveSpace")
+        || trimmed.starts_with("**PART")
+        || trimmed.starts_with(".HEADER")
+        || trimmed.starts_with(".BOARD_OUTLINE")
+        || trimmed.starts_with(".PLACEMENT")
+        || trimmed.starts_with(".DRILLED_HOLES")
+        || trimmed.starts_with("$$")
+        || trimmed.starts_with("---")
+        || trimmed.starts_with("ply\n")
+        || trimmed.starts_with("ply\r\n")
+        || trimmed.starts_with("mtllib ")
+        || trimmed.starts_with("usemtl ")
+        || trimmed.starts_with("v ")
+        || trimmed.starts_with("AC10")
+    {
+        return false;
+    }
+    // Reject ASCII STL ("solid ..." + "facet normal" or "endsolid").
+    if trimmed.starts_with("solid ")
+        && (trimmed.contains("facet normal") || trimmed.contains("endsolid"))
+    {
+        return false;
+    }
+    // Reject DXF ("0\nSECTION").
+    if is_dxf_prefix(trimmed) {
+        return false;
+    }
+    // Reject 80-column IGES ("...S      1" or "...S0000001") and VDA-FS ("HEADER").
+    if is_iges_or_vda_prefix(text) {
+        return false;
+    }
+    true
+}
+
+fn is_dxf_prefix(trimmed: &str) -> bool {
+    let mut lines = trimmed.lines().map(str::trim);
+    matches!(
+        (lines.next(), lines.next()),
+        (Some("0"), Some("SECTION" | "EOF"))
+    )
+}
+
+fn is_iges_or_vda_prefix(text: &str) -> bool {
+    let Some(first_line) = text.lines().next() else {
+        return false;
+    };
+    let line = first_line.trim_end_matches('\r');
+    if line.len() == 80 {
+        let bytes = line.as_bytes();
+        // IGES Start/Global section column 73 (0-based 72) is 'S' or 'G' followed by 7-digit seq.
+        if matches!(bytes[72], b'S' | b'G')
+            && bytes[73..80]
+                .iter()
+                .all(|b| b.is_ascii_digit() || *b == b' ')
+        {
+            return true;
+        }
+        // VDA-FS 80-column header line (`<name> = HEADER / <n>`).
+        if line.contains("= HEADER /") || line.contains("=HEADER/") {
+            return true;
+        }
+    }
+    false
+}
+
+fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
+    // Check statement-level structure and look for positive OpenSCAD markers
+    // while rejecting foreign programming languages.
+    let mut strong_hits = 0usize;
+    let mut medium_hits = 0usize;
+    let mut i = 0usize;
+    let mut depth = 0usize;
+
+    // First token must be plausible OpenSCAD start.
+    match &tokens[0].kind {
+        TokenKind::Ident(id) if !is_foreign_keyword(id) => {}
+        TokenKind::Star
+        | TokenKind::Bang
+        | TokenKind::Hash
+        | TokenKind::Percent
+        | TokenKind::Semi => {}
+        _ => return Confidence::No,
+    }
+
+    while i < tokens.len() {
+        match &tokens[i].kind {
+            TokenKind::LBrace => {
+                depth = depth.checked_add(1).unwrap_or(depth);
+                i += 1;
+            }
+            TokenKind::RBrace => {
+                if let Some(next) = depth.checked_sub(1) {
+                    depth = next;
+                }
+                i += 1;
+            }
+            TokenKind::Ident(word) => {
+                if depth == 0 && is_foreign_keyword(word) {
+                    return Confidence::No;
+                }
+                // `include <...>` / `use <...>`
+                if matches!(word.as_str(), "include" | "use")
+                    && matches!(
+                        tokens.get(i + 1).map(|t| &t.kind),
+                        Some(TokenKind::AnglePath(_))
+                    )
+                {
+                    strong_hits += 1;
+                    i += 2;
+                    continue;
+                }
+                // `module <name>(...) {`
+                if word == "module" {
+                    if let Some(TokenKind::Ident(_)) = tokens.get(i + 1).map(|t| &t.kind) {
+                        if matches!(tokens.get(i + 2).map(|t| &t.kind), Some(TokenKind::LParen)) {
+                            if let Some(after_paren) = skip_balanced_parens(tokens, i + 2) {
+                                if matches!(
+                                    tokens.get(after_paren).map(|t| &t.kind),
+                                    Some(TokenKind::LBrace | TokenKind::Ident(_) | TokenKind::Semi)
+                                ) || (truncated && after_paren >= tokens.len())
+                                {
+                                    strong_hits += 1;
+                                    i += 2;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    // `module` not followed by `ident(` is not OpenSCAD (e.g. Verilog/JS).
+                    return Confidence::No;
+                }
+                // `function <name>(...) =`
+                if word == "function" {
+                    if let Some(TokenKind::Ident(_)) = tokens.get(i + 1).map(|t| &t.kind) {
+                        if matches!(tokens.get(i + 2).map(|t| &t.kind), Some(TokenKind::LParen)) {
+                            if let Some(after_paren) = skip_balanced_parens(tokens, i + 2) {
+                                if matches!(
+                                    tokens.get(after_paren).map(|t| &t.kind),
+                                    Some(TokenKind::Assign)
+                                ) {
+                                    strong_hits += 1;
+                                    i += 2;
+                                    continue;
+                                }
+                                // `function foo() {` is JavaScript/TypeScript, not OpenSCAD.
+                                if matches!(
+                                    tokens.get(after_paren).map(|t| &t.kind),
+                                    Some(TokenKind::LBrace)
+                                ) {
+                                    return Confidence::No;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Special variable assignment: `$fn = ...;`
+                if OPENSCAD_SPECIAL_VARS.contains(&word.as_str())
+                    && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokenKind::Assign))
+                {
+                    strong_hits += 1;
+                    i += 2;
+                    continue;
+                }
+                // Builtin CSG/transform/boolean call: `name(...)`
+                if let Some(builtin) = BuiltinKind::from_name(word) {
+                    if builtin.is_csg_marker()
+                        && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokenKind::LParen))
+                    {
+                        if let Some(after_paren) = skip_balanced_parens(tokens, i + 1) {
+                            let valid_follow = match tokens.get(after_paren).map(|t| &t.kind) {
+                                Some(
+                                    TokenKind::Semi
+                                    | TokenKind::LBrace
+                                    | TokenKind::Ident(_)
+                                    | TokenKind::Star
+                                    | TokenKind::Bang
+                                    | TokenKind::Hash
+                                    | TokenKind::Percent,
+                                ) => true,
+                                None if truncated => true,
+                                _ => false,
+                            };
+                            if valid_follow {
+                                if matches!(builtin, BuiltinKind::Import | BuiltinKind::Color) {
+                                    medium_hits += 1;
+                                } else {
+                                    strong_hits += 1;
+                                }
+                                i += 2;
+                                continue;
+                            }
+                        } else if truncated {
+                            // Truncated mid-argument list of a known OpenSCAD call (e.g. huge polyhedron).
+                            if matches!(
+                                builtin,
+                                BuiltinKind::Polyhedron
+                                    | BuiltinKind::Multmatrix
+                                    | BuiltinKind::LinearExtrude
+                                    | BuiltinKind::RotateExtrude
+                                    | BuiltinKind::Cylinder
+                                    | BuiltinKind::Cube
+                                    | BuiltinKind::Sphere
+                                    | BuiltinKind::Polygon
+                            ) {
+                                strong_hits += 1;
+                            }
+                        }
+                    } else if matches!(builtin, BuiltinKind::Import) && depth == 0 {
+                        // Bare `import foo` without `(` is Python/JS/Java, not OpenSCAD.
+                        return Confidence::No;
+                    }
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    if strong_hits > 0 {
+        Confidence::High
+    } else if medium_hits > 0 {
+        Confidence::Medium
+    } else {
+        Confidence::No
+    }
+}
+
+fn is_foreign_keyword(word: &str) -> bool {
+    FOREIGN_KEYWORDS.contains(&word)
+}
+
+fn skip_balanced_parens(tokens: &[Token], open_idx: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = open_idx;
+    while i < tokens.len() {
+        match tokens[i].kind {
+            TokenKind::LParen => {
+                depth = depth.checked_add(1)?;
+            }
+            TokenKind::RParen => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return i.checked_add(1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+struct LexResult {
+    tokens: Vec<Token>,
+    noncanonical_count: usize,
+    capped: bool,
+}
+
+fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResult {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut tokens = Vec::new();
+    let mut noncanonical_count = 0usize;
+    let mut capped = false;
+    let mut expect_angle_path = false;
+
+    while i < len {
+        if tokens.len() >= max_tokens {
+            capped = true;
+            break;
+        }
+        if let Some(budget) = work {
+            if !budget.charge() {
+                capped = true;
+                break;
+            }
+        }
+
+        let b = bytes[i];
+        // Whitespace
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Line comment `// ...`
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Block comment `/* ... */`
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut closed = false;
+            while i + 1 < len {
+                if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    i += 2;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                noncanonical_count += 1;
+                i = len;
+            }
+            continue;
+        }
+
+        // Angle-bracket path after `include` or `use`
+        if expect_angle_path && b == b'<' {
+            let start = i;
+            i += 1;
+            let path_start = i;
+            while i < len && bytes[i] != b'>' && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            if i < len && bytes[i] == b'>' {
+                let path = text[path_start..i].trim().to_owned();
+                i += 1;
+                tokens.push(Token {
+                    kind: TokenKind::AnglePath(path),
+                    span: Span { start, end: i },
+                });
+            } else {
+                noncanonical_count += 1;
+            }
+            expect_angle_path = false;
+            continue;
+        }
+        expect_angle_path = false;
+
+        // String literal `"..."`
+        if b == b'"' {
+            let start = i;
+            i += 1;
+            let mut out = String::new();
+            let mut closed = false;
+            while i < len {
+                let ch = bytes[i];
+                if ch == b'"' {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                if ch == b'\\' && i + 1 < len {
+                    i += 1;
+                    match bytes[i] {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        other => {
+                            out.push('\\');
+                            out.push(char::from(other));
+                        }
+                    }
+                    i += 1;
+                } else {
+                    let Some(c) = text[i..].chars().next() else {
+                        break;
+                    };
+                    out.push(c);
+                    i += c.len_utf8();
+                }
+            }
+            if !closed {
+                noncanonical_count += 1;
+            }
+            tokens.push(Token {
+                kind: TokenKind::String(out),
+                span: Span { start, end: i },
+            });
+            continue;
+        }
+
+        // Number literal (`123`, `12.34`, `.5`, `1e-3`)
+        if b.is_ascii_digit() || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
+            let start = i;
+            while i < len && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < len && bytes[i] == b'.' {
+                i += 1;
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if i < len && matches!(bytes[i], b'e' | b'E') {
+                let exp_mark = i;
+                i += 1;
+                if i < len && matches!(bytes[i], b'+' | b'-') {
+                    i += 1;
+                }
+                let digits_start = i;
+                while i < len && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i == digits_start {
+                    i = exp_mark;
+                }
+            }
+            let raw_num = &text[start..i];
+            match raw_num.parse::<f64>() {
+                Ok(v) if v.is_finite() => tokens.push(Token {
+                    kind: TokenKind::Number(v),
+                    span: Span { start, end: i },
+                }),
+                _ => {
+                    noncanonical_count += 1;
+                }
+            }
+            continue;
+        }
+
+        // Identifier (`foo`, `$fn`, `_a1`)
+        if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = text[start..i].to_owned();
+            if matches!(ident.as_str(), "include" | "use") {
+                expect_angle_path = true;
+            }
+            tokens.push(Token {
+                kind: TokenKind::Ident(ident),
+                span: Span { start, end: i },
+            });
+            continue;
+        }
+
+        // Two-character operators
+        let start = i;
+        if i + 1 < len {
+            let pair = (b, bytes[i + 1]);
+            let two = match pair {
+                (b'=', b'=') => Some(TokenKind::Eq),
+                (b'!', b'=') => Some(TokenKind::Ne),
+                (b'<', b'=') => Some(TokenKind::Le),
+                (b'>', b'=') => Some(TokenKind::Ge),
+                (b'&', b'&') => Some(TokenKind::And),
+                (b'|', b'|') => Some(TokenKind::Or),
+                _ => None,
+            };
+            if let Some(kind) = two {
+                i += 2;
+                tokens.push(Token {
+                    kind,
+                    span: Span { start, end: i },
+                });
+                continue;
+            }
+        }
+
+        // Single-character punctuation/operators
+        let single = match b {
+            b'(' => Some(TokenKind::LParen),
+            b')' => Some(TokenKind::RParen),
+            b'[' => Some(TokenKind::LBracket),
+            b']' => Some(TokenKind::RBracket),
+            b'{' => Some(TokenKind::LBrace),
+            b'}' => Some(TokenKind::RBrace),
+            b',' => Some(TokenKind::Comma),
+            b';' => Some(TokenKind::Semi),
+            b':' => Some(TokenKind::Colon),
+            b'?' => Some(TokenKind::Question),
+            b'.' => Some(TokenKind::Dot),
+            b'+' => Some(TokenKind::Plus),
+            b'-' => Some(TokenKind::Minus),
+            b'*' => Some(TokenKind::Star),
+            b'/' => Some(TokenKind::Slash),
+            b'%' => Some(TokenKind::Percent),
+            b'^' => Some(TokenKind::Caret),
+            b'!' => Some(TokenKind::Bang),
+            b'#' => Some(TokenKind::Hash),
+            b'=' => Some(TokenKind::Assign),
+            b'<' => Some(TokenKind::Lt),
+            b'>' => Some(TokenKind::Gt),
+            _ => None,
+        };
+        if let Some(kind) = single {
+            i += 1;
+            tokens.push(Token {
+                kind,
+                span: Span { start, end: i },
+            });
+        } else {
+            noncanonical_count += 1;
+            let step = text[i..].chars().next().map_or(1, char::len_utf8);
+            i += step;
+        }
+    }
+
+    LexResult {
+        tokens,
+        noncanonical_count,
+        capped,
+    }
+}
+
+struct Parser<'a> {
+    source: &'a str,
+    tokens: &'a [Token],
+    pos: usize,
+    work: &'a WorkBudget,
+    stats: ParseStats,
+    syntax_notes: usize,
+    losses: Vec<LossNote>,
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> Option<&'a Token> {
+        self.tokens.get(self.pos)
+    }
+
+    fn peek_kind(&self) -> Option<&'a TokenKind> {
+        self.peek().map(|t| &t.kind)
+    }
+
+    fn peek_kind_at(&self, offset: usize) -> Option<&'a TokenKind> {
+        self.pos
+            .checked_add(offset)
+            .and_then(|idx| self.tokens.get(idx))
+            .map(|t| &t.kind)
+    }
+
+    fn advance(&mut self) -> Option<&'a Token> {
+        let tok = self.tokens.get(self.pos)?;
+        self.pos += 1;
+        Some(tok)
+    }
+
+    fn eat(&mut self, expected: &TokenKind) -> bool {
+        if self.peek_kind() == Some(expected) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn note_syntax(&mut self, msg: impl Into<String>) {
+        self.stats.noncanonical_count += 1;
+        if self.syntax_notes < MAX_SYNTAX_NOTES {
+            self.syntax_notes += 1;
+            self.losses
+                .push(OpenScadLossCode::ContainerNoncanonical.note(msg));
+        }
+    }
+
+    fn note_capped(&mut self, msg: impl Into<String>) {
+        if !self.stats.capped {
+            self.stats.capped = true;
+            self.losses.push(OpenScadLossCode::BodyScanCapped.note(msg));
+        }
+    }
+
+    fn charge_stmt(&mut self) -> bool {
+        if !self.work.charge() || self.stats.statement_count >= MAX_STATEMENTS {
+            self.note_capped(format!(
+                "stopped parsing OpenSCAD statements after {MAX_STATEMENTS} statements or work budget exhaustion"
+            ));
+            return false;
+        }
+        self.stats.statement_count += 1;
+        true
+    }
+
+    fn charge_expr(&mut self) -> bool {
+        if !self.work.charge() || self.stats.expr_node_count >= MAX_EXPR_NODES {
+            self.note_capped(format!(
+                "stopped parsing OpenSCAD expressions after {MAX_EXPR_NODES} nodes or work budget exhaustion"
+            ));
+            return false;
+        }
+        self.stats.expr_node_count += 1;
+        true
+    }
+
+    fn parse_program(&mut self) -> Vec<Stmt> {
+        let mut stmts = Vec::new();
+        while self.pos < self.tokens.len() && !self.stats.capped {
+            if self.eat(&TokenKind::Semi) {
+                continue;
+            }
+            let before = self.pos;
+            if let Some(stmt) = self.parse_stmt(0) {
+                stmts.push(stmt);
+            } else if self.pos == before {
+                self.note_syntax("unexpected token in OpenSCAD top-level statement; skipping");
+                self.pos += 1;
+            }
+        }
+        stmts
+    }
+
+    fn parse_stmt(&mut self, depth: usize) -> Option<Stmt> {
+        if depth >= MAX_NESTING_DEPTH {
+            self.note_capped(format!(
+                "exceeded maximum OpenSCAD statement nesting depth ({MAX_NESTING_DEPTH})"
+            ));
+            self.skip_stmt_recovery();
+            return None;
+        }
+        while self.eat(&TokenKind::Semi) {}
+        let first = self.peek()?;
+        if !self.charge_stmt() {
+            return None;
+        }
+        let start = first.span.start;
+
+        // Block `{ ... }`
+        if self.eat(&TokenKind::LBrace) {
+            let statements = self.parse_block_body(depth + 1);
+            let end = self.prev_end(start);
+            return Some(Stmt::Block {
+                statements,
+                span: Span { start, end },
+            });
+        }
+
+        // Prefix modifiers `*`, `!`, `#`, `%`
+        let modifiers = self.parse_modifiers();
+
+        let Some(tok) = self.peek() else {
+            if modifiers.any() {
+                self.note_syntax("dangling OpenSCAD modifier without target statement");
+            }
+            return None;
+        };
+
+        let TokenKind::Ident(word) = &tok.kind else {
+            if modifiers.any() {
+                self.note_syntax("OpenSCAD modifier not followed by a statement identifier");
+            } else {
+                self.note_syntax("expected OpenSCAD statement");
+                self.skip_stmt_recovery();
+            }
+            return None;
+        };
+
+        // `include <...>` / `use <...>`
+        if !modifiers.any() && matches!(word.as_str(), "include" | "use") {
+            if let Some(TokenKind::AnglePath(path)) = self.peek_kind_at(1) {
+                let is_include = word == "include";
+                let path = path.clone();
+                self.pos += 2;
+                let end = self.prev_end(start);
+                if is_include {
+                    self.stats.include_count += 1;
+                    return Some(Stmt::Include {
+                        path,
+                        span: Span { start, end },
+                    });
+                }
+                self.stats.use_count += 1;
+                return Some(Stmt::Use {
+                    path,
+                    span: Span { start, end },
+                });
+            }
+        }
+
+        // `module <name>(...) <stmt>`
+        if !modifiers.any() && word == "module" {
+            if let Some(TokenKind::Ident(name)) = self.peek_kind_at(1) {
+                let name = name.clone();
+                self.pos += 2;
+                let params = self.parse_formal_params(depth + 1);
+                let body = self.parse_body_stmts(depth + 1);
+                let end = self.prev_end(start);
+                self.stats.module_decl_count += 1;
+                return Some(Stmt::ModuleDecl {
+                    name,
+                    params,
+                    body,
+                    span: Span { start, end },
+                });
+            }
+        }
+
+        // `function <name>(...) = <expr>;`
+        if !modifiers.any() && word == "function" {
+            if let Some(TokenKind::Ident(name)) = self.peek_kind_at(1) {
+                let name = name.clone();
+                self.pos += 2;
+                let params = self.parse_formal_params(depth + 1);
+                if !self.eat(&TokenKind::Assign) {
+                    self.note_syntax("expected '=' in OpenSCAD function declaration");
+                    self.skip_stmt_recovery();
+                    return None;
+                }
+                let expr_start = self.peek().map_or(start, |t| t.span.start);
+                let body = self.parse_expr(depth + 1);
+                let expr_end = self.prev_end(expr_start);
+                let raw_body = self.slice_trimmed(expr_start, expr_end);
+                if !self.eat(&TokenKind::Semi) {
+                    self.note_syntax("expected ';' after OpenSCAD function declaration");
+                }
+                let end = self.prev_end(start);
+                self.stats.function_decl_count += 1;
+                return Some(Stmt::FunctionDecl {
+                    name,
+                    params,
+                    body,
+                    raw_body,
+                    span: Span { start, end },
+                });
+            }
+        }
+
+        // Control statements: `if`, `for`, `intersection_for`, `let`, `assign`
+        let control_kind = match word.as_str() {
+            "if" => Some(ControlKind::If),
+            "for" => Some(ControlKind::For),
+            "intersection_for" => Some(ControlKind::IntersectionFor),
+            "let" => Some(ControlKind::Let),
+            "assign" => Some(ControlKind::AssignLegacy),
+            _ => None,
+        };
+        if let Some(kind) = control_kind {
+            if matches!(self.peek_kind_at(1), Some(TokenKind::LParen)) {
+                self.pos += 1;
+                let header_args = self.parse_call_args(depth + 1);
+                let body = self.parse_body_stmts(depth + 1);
+                let else_body = if matches!(kind, ControlKind::If)
+                    && matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "else")
+                {
+                    self.pos += 1;
+                    Some(self.parse_body_stmts(depth + 1))
+                } else {
+                    None
+                };
+                let end = self.prev_end(start);
+                self.stats.control_count += 1;
+                return Some(Stmt::Control {
+                    kind,
+                    header_args,
+                    body,
+                    else_body,
+                    span: Span { start, end },
+                });
+            }
+        }
+
+        // Assignment: `<ident> = <expr>;`
+        if !modifiers.any() && matches!(self.peek_kind_at(1), Some(TokenKind::Assign)) {
+            let name = word.clone();
+            self.pos += 2;
+            let expr_start = self.peek().map_or(start, |t| t.span.start);
+            let value = self.parse_expr(depth + 1);
+            let expr_end = self.prev_end(expr_start);
+            let raw_expr = self.slice_trimmed(expr_start, expr_end);
+            if !self.eat(&TokenKind::Semi) {
+                self.note_syntax("expected ';' after OpenSCAD variable assignment");
+            }
+            let end = self.prev_end(start);
+            self.stats.assign_count += 1;
+            if name.starts_with('$') {
+                self.stats.special_assign_count += 1;
+            }
+            return Some(Stmt::Assign {
+                name,
+                value,
+                raw_expr,
+                span: Span { start, end },
+            });
+        }
+
+        // Module / CSG call: `[modifiers] <ident>(<args>) (; | { ... } | <child>)`
+        if matches!(self.peek_kind_at(1), Some(TokenKind::LParen)) {
+            let name = word.clone();
+            self.pos += 1;
+            let args = self.parse_call_args(depth + 1);
+            let children = if self.eat(&TokenKind::Semi) {
+                Vec::new()
+            } else {
+                self.parse_body_stmts(depth + 1)
+            };
+            let end = self.prev_end(start);
+            self.stats.call_count += 1;
+            return Some(Stmt::Call(CallStmt {
+                modifiers,
+                name,
+                args,
+                children,
+                span: Span { start, end },
+            }));
+        }
+
+        self.note_syntax(format!(
+            "unrecognized OpenSCAD statement starting with `{word}`"
+        ));
+        self.skip_stmt_recovery();
+        None
+    }
+
+    fn parse_modifiers(&mut self) -> CallModifiers {
+        let mut mods = CallModifiers::default();
+        loop {
+            match self.peek_kind() {
+                Some(TokenKind::Star) => {
+                    mods.set_disable();
+                    self.pos += 1;
+                }
+                Some(TokenKind::Bang) => {
+                    mods.set_show_only();
+                    self.pos += 1;
+                }
+                Some(TokenKind::Hash) => {
+                    mods.set_highlight();
+                    self.pos += 1;
+                }
+                Some(TokenKind::Percent) => {
+                    mods.set_background();
+                    self.pos += 1;
+                }
+                _ => break,
+            }
+        }
+        mods
+    }
+
+    fn parse_body_stmts(&mut self, depth: usize) -> Vec<Stmt> {
+        if self.eat(&TokenKind::Semi) {
+            return Vec::new();
+        }
+        if self.eat(&TokenKind::LBrace) {
+            return self.parse_block_body(depth);
+        }
+        if let Some(child) = self.parse_stmt(depth) {
+            vec![child]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn parse_block_body(&mut self, depth: usize) -> Vec<Stmt> {
+        let mut stmts = Vec::new();
+        while self.pos < self.tokens.len() && !self.stats.capped {
+            if self.eat(&TokenKind::RBrace) {
+                return stmts;
+            }
+            if self.eat(&TokenKind::Semi) {
+                continue;
+            }
+            let before = self.pos;
+            if let Some(stmt) = self.parse_stmt(depth) {
+                stmts.push(stmt);
+            } else if self.pos == before {
+                self.pos += 1;
+            }
+        }
+        if !self.stats.capped {
+            self.note_syntax("unterminated '{' block in OpenSCAD document");
+        }
+        stmts
+    }
+
+    fn parse_formal_params(&mut self, depth: usize) -> Vec<FormalParam> {
+        let mut params = Vec::new();
+        if !self.eat(&TokenKind::LParen) {
+            self.note_syntax("expected '(' in OpenSCAD parameter list");
+            return params;
+        }
+        while self.pos < self.tokens.len() && !self.stats.capped {
+            if self.eat(&TokenKind::RParen) {
+                return params;
+            }
+            let Some(TokenKind::Ident(name)) = self.peek_kind().cloned() else {
+                self.note_syntax("expected parameter name in OpenSCAD parameter list");
+                self.skip_to_rparen();
+                return params;
+            };
+            self.pos += 1;
+            let default = if self.eat(&TokenKind::Assign) {
+                Some(self.parse_expr(depth))
+            } else {
+                None
+            };
+            params.push(FormalParam { name, default });
+            if !self.eat(&TokenKind::Comma) {
+                if !self.eat(&TokenKind::RParen) {
+                    self.note_syntax("expected ',' or ')' in OpenSCAD parameter list");
+                    self.skip_to_rparen();
+                }
+                return params;
+            }
+        }
+        params
+    }
+
+    fn parse_call_args(&mut self, depth: usize) -> Vec<CallArg> {
+        let mut args = Vec::new();
+        if !self.eat(&TokenKind::LParen) {
+            self.note_syntax("expected '(' in OpenSCAD argument list");
+            return args;
+        }
+        while self.pos < self.tokens.len() && !self.stats.capped {
+            if self.eat(&TokenKind::RParen) {
+                return args;
+            }
+            let name = match (self.peek_kind(), self.peek_kind_at(1)) {
+                (Some(TokenKind::Ident(id)), Some(TokenKind::Assign)) => {
+                    let id = id.clone();
+                    self.pos += 2;
+                    Some(id)
+                }
+                _ => None,
+            };
+            let value = self.parse_expr(depth);
+            args.push(CallArg { name, value });
+            if !self.eat(&TokenKind::Comma) {
+                if !self.eat(&TokenKind::RParen) {
+                    self.note_syntax("expected ',' or ')' in OpenSCAD argument list");
+                    self.skip_to_rparen();
+                }
+                return args;
+            }
+        }
+        args
+    }
+
+    fn parse_expr(&mut self, depth: usize) -> Expr {
+        if depth >= MAX_NESTING_DEPTH {
+            self.note_capped(format!(
+                "exceeded maximum OpenSCAD expression nesting depth ({MAX_NESTING_DEPTH})"
+            ));
+            return Expr::Unsupported("max_depth".to_owned());
+        }
+        if !self.charge_expr() {
+            return Expr::Unsupported("capped".to_owned());
+        }
+        // `let(...) expr`
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "let")
+            && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+        {
+            self.pos += 1;
+            let bindings = self.parse_call_args(depth + 1);
+            let body = self.parse_expr(depth + 1);
+            return Expr::Let {
+                bindings,
+                body: Box::new(body),
+            };
+        }
+        // `function(...) expr` anonymous function
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "function")
+            && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+        {
+            self.pos += 1;
+            let _params = self.parse_formal_params(depth + 1);
+            let _body = self.parse_expr(depth + 1);
+            return Expr::Unsupported("function_literal".to_owned());
+        }
+        self.parse_ternary(depth)
+    }
+
+    fn parse_ternary(&mut self, depth: usize) -> Expr {
+        let cond = self.parse_or(depth);
+        if self.eat(&TokenKind::Question) {
+            let then_expr = self.parse_expr(depth + 1);
+            let else_expr = if self.eat(&TokenKind::Colon) {
+                self.parse_expr(depth + 1)
+            } else {
+                self.note_syntax("expected ':' in OpenSCAD ternary expression");
+                Expr::Undef
+            };
+            Expr::Ternary {
+                cond: Box::new(cond),
+                then_expr: Box::new(then_expr),
+                else_expr: Box::new(else_expr),
+            }
+        } else {
+            cond
+        }
+    }
+
+    fn parse_or(&mut self, depth: usize) -> Expr {
+        let mut lhs = self.parse_and(depth);
+        while self.eat(&TokenKind::Or) && !self.stats.capped {
+            if !self.charge_expr() {
+                break;
+            }
+            let rhs = self.parse_and(depth + 1);
+            lhs = Expr::Binary {
+                op: BinaryOp::Or,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            };
+        }
+        lhs
+    }
+
+    fn parse_and(&mut self, depth: usize) -> Expr {
+        let mut lhs = self.parse_equality(depth);
+        while self.eat(&TokenKind::And) && !self.stats.capped {
+            if !self.charge_expr() {
+                break;
+            }
+            let rhs = self.parse_equality(depth + 1);
+            lhs = Expr::Binary {
+                op: BinaryOp::And,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            };
+        }
+        lhs
+    }
+
+    fn parse_equality(&mut self, depth: usize) -> Expr {
+        let mut lhs = self.parse_relational(depth);
+        while !self.stats.capped {
+            let op = match self.peek_kind() {
+                Some(TokenKind::Eq) => BinaryOp::Eq,
+                Some(TokenKind::Ne) => BinaryOp::Ne,
+                _ => break,
+            };
+            self.pos += 1;
+            if !self.charge_expr() {
+                break;
+            }
+            let rhs = self.parse_relational(depth + 1);
+            lhs = Expr::Binary {
+                op,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            };
+        }
+        lhs
+    }
+
+    fn parse_relational(&mut self, depth: usize) -> Expr {
+        let mut lhs = self.parse_additive(depth);
+        while !self.stats.capped {
+            let op = match self.peek_kind() {
+                Some(TokenKind::Lt) => BinaryOp::Lt,
+                Some(TokenKind::Le) => BinaryOp::Le,
+                Some(TokenKind::Gt) => BinaryOp::Gt,
+                Some(TokenKind::Ge) => BinaryOp::Ge,
+                _ => break,
+            };
+            self.pos += 1;
+            if !self.charge_expr() {
+                break;
+            }
+            let rhs = self.parse_additive(depth + 1);
+            lhs = Expr::Binary {
+                op,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            };
+        }
+        lhs
+    }
+
+    fn parse_additive(&mut self, depth: usize) -> Expr {
+        let mut lhs = self.parse_multiplicative(depth);
+        while !self.stats.capped {
+            let op = match self.peek_kind() {
+                Some(TokenKind::Plus) => BinaryOp::Add,
+                Some(TokenKind::Minus) => BinaryOp::Sub,
+                _ => break,
+            };
+            self.pos += 1;
+            if !self.charge_expr() {
+                break;
+            }
+            let rhs = self.parse_multiplicative(depth + 1);
+            lhs = Expr::Binary {
+                op,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            };
+        }
+        lhs
+    }
+
+    fn parse_multiplicative(&mut self, depth: usize) -> Expr {
+        let mut lhs = self.parse_unary(depth);
+        while !self.stats.capped {
+            let op = match self.peek_kind() {
+                Some(TokenKind::Star) => BinaryOp::Mul,
+                Some(TokenKind::Slash) => BinaryOp::Div,
+                Some(TokenKind::Percent) => BinaryOp::Rem,
+                _ => break,
+            };
+            self.pos += 1;
+            if !self.charge_expr() {
+                break;
+            }
+            let rhs = self.parse_unary(depth + 1);
+            lhs = Expr::Binary {
+                op,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            };
+        }
+        lhs
+    }
+
+    fn parse_unary(&mut self, depth: usize) -> Expr {
+        if depth >= MAX_NESTING_DEPTH {
+            self.note_capped(format!(
+                "exceeded maximum OpenSCAD expression nesting depth ({MAX_NESTING_DEPTH})"
+            ));
+            return Expr::Unsupported("max_depth".to_owned());
+        }
+        let op = match self.peek_kind() {
+            Some(TokenKind::Plus) => Some(UnaryOp::Plus),
+            Some(TokenKind::Minus) => Some(UnaryOp::Neg),
+            Some(TokenKind::Bang) => Some(UnaryOp::Not),
+            _ => None,
+        };
+        if let Some(op) = op {
+            self.pos += 1;
+            let operand = self.parse_unary(depth + 1);
+            return Expr::Unary {
+                op,
+                operand: Box::new(operand),
+            };
+        }
+        self.parse_power(depth)
+    }
+
+    fn parse_power(&mut self, depth: usize) -> Expr {
+        let lhs = self.parse_postfix(depth);
+        if self.eat(&TokenKind::Caret) && !self.stats.capped {
+            let rhs = self.parse_unary(depth + 1);
+            Expr::Binary {
+                op: BinaryOp::Pow,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            }
+        } else {
+            lhs
+        }
+    }
+
+    fn parse_postfix(&mut self, depth: usize) -> Expr {
+        let mut expr = self.parse_primary(depth);
+        while !self.stats.capped {
+            if self.eat(&TokenKind::LBracket) {
+                let index = self.parse_expr(depth + 1);
+                if !self.eat(&TokenKind::RBracket) {
+                    self.note_syntax("expected ']' in OpenSCAD index expression");
+                }
+                expr = Expr::Index {
+                    target: Box::new(expr),
+                    index: Box::new(index),
+                };
+            } else if self.eat(&TokenKind::Dot) {
+                if let Some(TokenKind::Ident(field)) = self.peek_kind().cloned() {
+                    self.pos += 1;
+                    expr = Expr::Member {
+                        target: Box::new(expr),
+                        field,
+                    };
+                } else {
+                    self.note_syntax("expected field identifier after '.'");
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        expr
+    }
+
+    fn parse_primary(&mut self, depth: usize) -> Expr {
+        if depth >= MAX_NESTING_DEPTH {
+            self.note_capped(format!(
+                "exceeded maximum OpenSCAD expression nesting depth ({MAX_NESTING_DEPTH})"
+            ));
+            return Expr::Unsupported("max_depth".to_owned());
+        }
+        let Some(tok) = self.peek().cloned() else {
+            self.note_syntax("unexpected end of input in OpenSCAD expression");
+            return Expr::Undef;
+        };
+        match tok.kind {
+            TokenKind::Number(n) => {
+                self.pos += 1;
+                Expr::Number(n)
+            }
+            TokenKind::String(s) => {
+                self.pos += 1;
+                Expr::String(s)
+            }
+            TokenKind::Ident(name) => {
+                self.pos += 1;
+                match name.as_str() {
+                    "true" => Expr::Bool(true),
+                    "false" => Expr::Bool(false),
+                    "undef" => Expr::Undef,
+                    _ if matches!(self.peek_kind(), Some(TokenKind::LParen)) => {
+                        let args = self.parse_call_args(depth + 1);
+                        Expr::Call { name, args }
+                    }
+                    _ => Expr::Ident(name),
+                }
+            }
+            TokenKind::LParen => {
+                self.pos += 1;
+                let inner = self.parse_expr(depth + 1);
+                if !self.eat(&TokenKind::RParen) {
+                    self.note_syntax("expected ')' after grouped OpenSCAD expression");
+                }
+                inner
+            }
+            TokenKind::LBracket => self.parse_bracket_expr(depth + 1),
+            _ => {
+                self.note_syntax("unexpected token in OpenSCAD expression");
+                self.pos += 1;
+                Expr::Unsupported("unexpected_token".to_owned())
+            }
+        }
+    }
+
+    fn parse_bracket_expr(&mut self, depth: usize) -> Expr {
+        self.pos += 1; // consume '['
+        if self.eat(&TokenKind::RBracket) {
+            return Expr::Vector(Vec::new());
+        }
+        // List comprehension: `[for (...) ...]` or `[each ...]` or `[if (...) ...]`
+        if matches!(
+            self.peek_kind(),
+            Some(TokenKind::Ident(w)) if matches!(w.as_str(), "for" | "let" | "if" | "each")
+        ) && matches!(
+            self.peek_kind_at(1),
+            Some(TokenKind::LParen | TokenKind::Ident(_) | TokenKind::LBracket)
+        ) {
+            self.skip_balanced_brackets();
+            return Expr::Unsupported("list_comprehension".to_owned());
+        }
+
+        let first = self.parse_expr(depth);
+        // Range literal: `[start : end]` or `[start : step : end]`
+        if self.eat(&TokenKind::Colon) {
+            let second = self.parse_expr(depth);
+            let (step, end) = if self.eat(&TokenKind::Colon) {
+                let third = self.parse_expr(depth);
+                (Some(Box::new(second)), Box::new(third))
+            } else {
+                (None, Box::new(second))
+            };
+            if !self.eat(&TokenKind::RBracket) {
+                self.note_syntax("expected ']' after OpenSCAD range literal");
+            }
+            return Expr::Range {
+                start: Box::new(first),
+                step,
+                end,
+            };
+        }
+
+        let mut items = vec![first];
+        while self.eat(&TokenKind::Comma) && !self.stats.capped {
+            if self.eat(&TokenKind::RBracket) {
+                return Expr::Vector(items);
+            }
+            items.push(self.parse_expr(depth));
+        }
+        if !self.eat(&TokenKind::RBracket) {
+            self.note_syntax("expected ']' after OpenSCAD vector literal");
+        }
+        Expr::Vector(items)
+    }
+
+    fn skip_balanced_brackets(&mut self) {
+        let mut depth = 1usize;
+        while self.pos < self.tokens.len() && depth > 0 {
+            match self.tokens[self.pos].kind {
+                TokenKind::LBracket => {
+                    if let Some(next) = depth.checked_add(1) {
+                        depth = next;
+                    }
+                }
+                TokenKind::RBracket => {
+                    depth -= 1;
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+    }
+
+    fn skip_to_rparen(&mut self) {
+        let mut depth = 1usize;
+        while self.pos < self.tokens.len() && depth > 0 {
+            match self.tokens[self.pos].kind {
+                TokenKind::LParen => {
+                    if let Some(next) = depth.checked_add(1) {
+                        depth = next;
+                    }
+                }
+                TokenKind::RParen => {
+                    depth -= 1;
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+    }
+
+    fn skip_stmt_recovery(&mut self) {
+        while let Some(tok) = self.advance() {
+            if matches!(tok.kind, TokenKind::Semi | TokenKind::RBrace) {
+                break;
+            }
+        }
+    }
+
+    fn prev_end(&self, fallback: usize) -> usize {
+        self.pos
+            .checked_sub(1)
+            .and_then(|idx| self.tokens.get(idx))
+            .map_or(fallback, |t| t.span.end)
+    }
+
+    fn slice_trimmed(&self, start: usize, end: usize) -> String {
+        if start <= end && end <= self.source.len() {
+            self.source[start..end].trim().to_owned()
+        } else {
+            String::new()
+        }
+    }
+}
+
+fn classify_document_kind(stmts: &[Stmt]) -> OpenScadKind {
+    if contains_script_construct(stmts, 0) {
+        OpenScadKind::Scad
+    } else {
+        OpenScadKind::Csg
+    }
+}
+
+fn contains_script_construct(stmts: &[Stmt], depth: usize) -> bool {
+    if depth >= MAX_NESTING_DEPTH {
+        return false;
+    }
+    for stmt in stmts {
+        match stmt {
+            Stmt::Include { .. }
+            | Stmt::Use { .. }
+            | Stmt::Assign { .. }
+            | Stmt::ModuleDecl { .. }
+            | Stmt::FunctionDecl { .. }
+            | Stmt::Control { .. } => return true,
+            Stmt::Block { statements, .. } => {
+                if contains_script_construct(statements, depth + 1) {
+                    return true;
+                }
+            }
+            Stmt::Call(call) => {
+                match BuiltinKind::from_name(&call.name) {
+                    Some(b) if b.is_csg_evaluated() => {}
+                    _ => return true,
+                }
+                if contains_script_construct(&call.children, depth + 1) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn collect_external_paths(stmts: &[Stmt], out: &mut BTreeSet<String>, depth: usize) {
+    if depth >= MAX_NESTING_DEPTH {
+        return;
+    }
+    for stmt in stmts {
+        match stmt {
+            Stmt::Include { path, .. } | Stmt::Use { path, .. } => {
+                if !path.trim().is_empty() {
+                    out.insert(path.clone());
+                }
+            }
+            Stmt::Call(call) => {
+                if call.name == "import" {
+                    if let Some(path) = extract_import_path(&call.args) {
+                        out.insert(path);
+                    }
+                }
+                collect_external_paths(&call.children, out, depth + 1);
+            }
+            Stmt::Block { statements, .. }
+            | Stmt::ModuleDecl {
+                body: statements, ..
+            } => {
+                collect_external_paths(statements, out, depth + 1);
+            }
+            Stmt::Control {
+                body, else_body, ..
+            } => {
+                collect_external_paths(body, out, depth + 1);
+                if let Some(eb) = else_body {
+                    collect_external_paths(eb, out, depth + 1);
+                }
+            }
+            Stmt::Assign { .. } | Stmt::FunctionDecl { .. } => {}
+        }
+    }
+}
+
+pub(crate) fn extract_import_path(args: &[CallArg]) -> Option<String> {
+    for arg in args {
+        if arg.name.as_deref() == Some("file") {
+            if let Expr::String(s) = &arg.value {
+                if !s.trim().is_empty() {
+                    return Some(s.clone());
+                }
+            }
+        }
+    }
+    if let Some(first) = args.first() {
+        if first.name.is_none() {
+            if let Expr::String(s) = &first.value {
+                if !s.trim().is_empty() {
+                    return Some(s.clone());
+                }
+            }
+        }
+    }
+    None
+}

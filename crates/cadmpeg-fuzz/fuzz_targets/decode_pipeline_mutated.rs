@@ -37,6 +37,11 @@ use cadmpeg_codec_edrawings::EdrawingsCodec;
 use cadmpeg_codec_f3d::F3dCodec;
 #[cfg(feature = "freecad")]
 use cadmpeg_codec_freecad::FcstdCodec;
+#[cfg(feature = "idf")]
+use cadmpeg_codec_idf::IdfCodec;
+
+#[cfg(feature = "idx")]
+use cadmpeg_codec_idx::IdxCodec;
 #[cfg(feature = "ifc")]
 use cadmpeg_codec_ifc::IfcCodec;
 #[cfg(feature = "iges")]
@@ -51,6 +56,8 @@ use cadmpeg_codec_jt::JtCodec;
 use cadmpeg_codec_nx::NxCodec;
 #[cfg(feature = "onshape")]
 use cadmpeg_codec_onshape::OnshapeCodec;
+#[cfg(feature = "openscad")]
+use cadmpeg_codec_openscad::OpenScadCodec;
 #[cfg(feature = "plasticity")]
 use cadmpeg_codec_plasticity::PlasticityCodec;
 #[cfg(feature = "pln")]
@@ -81,6 +88,8 @@ use cadmpeg_codec_solidcraft::SolidcraftCodec;
 use cadmpeg_codec_solidedge::SolidEdgeCodec;
 #[cfg(feature = "step")]
 use cadmpeg_codec_step::StepCodec;
+#[cfg(feature = "u3d")]
+use cadmpeg_codec_u3d::U3dCodec;
 #[cfg(feature = "usd")]
 use cadmpeg_codec_usd::UsdCodec;
 #[cfg(feature = "vwx")]
@@ -205,10 +214,18 @@ fuzz_target!(|data: &[u8]| {
         Box::new(SlvsCodec),
         #[cfg(feature = "ifc")]
         Box::new(IfcCodec),
+        #[cfg(feature = "idf")]
+        Box::new(IdfCodec),
+        #[cfg(feature = "idx")]
+        Box::new(IdxCodec),
+        #[cfg(feature = "openscad")]
+        Box::new(OpenScadCodec),
         #[cfg(feature = "cgr")]
         Box::new(CgrCodec),
         #[cfg(feature = "brep")]
         Box::new(BrepCodec),
+        #[cfg(feature = "u3d")]
+        Box::new(U3dCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]
