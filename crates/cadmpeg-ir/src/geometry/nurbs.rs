@@ -727,21 +727,43 @@ fn map_weighted_poles<P, Q, E>(
         .collect()
 }
 
-impl<P: CurvePole> NurbsPoles<P> {
-    /// The poles with raw positions, for a reader that edits or writes them.
-    #[must_use]
-    pub fn to_raw(&self) -> NurbsPoles<P::Raw> {
+impl<P: Copy> NurbsPoles<P> {
+    fn to_raw_with<Q>(&self, map: impl FnMut(P) -> Q) -> NurbsPoles<Q> {
+        let mut map = map;
         let Ok(raw) = self
             .clone()
-            .try_map_points(|point| Ok::<_, std::convert::Infallible>(point.to_raw()));
+            .try_map_points(|point| Ok::<_, std::convert::Infallible>(map(point)));
         raw
+    }
+}
+
+impl NurbsPoles<FinitePoint3> {
+    /// The poles with raw positions, for a reader that edits or writes them.
+    #[must_use]
+    pub fn to_raw(&self) -> NurbsPoles<Point3> {
+        self.to_raw_with(FinitePoint3::get)
     }
 
     /// Raw pole positions in parameter order, for a reader that computes with
     /// or writes them.
     #[must_use]
-    pub fn raw_points(&self) -> Vec<P::Raw> {
-        self.points().into_iter().map(CurvePole::to_raw).collect()
+    pub fn raw_points(&self) -> Vec<Point3> {
+        self.points().into_iter().map(FinitePoint3::get).collect()
+    }
+}
+
+impl NurbsPoles<FinitePoint2> {
+    /// The poles with raw positions, for a reader that edits or writes them.
+    #[must_use]
+    pub fn to_raw(&self) -> NurbsPoles<Point2> {
+        self.to_raw_with(FinitePoint2::get)
+    }
+
+    /// Raw pole positions in parameter order, for a reader that computes with
+    /// or writes them.
+    #[must_use]
+    pub fn raw_points(&self) -> Vec<Point2> {
+        self.points().into_iter().map(FinitePoint2::get).collect()
     }
 }
 
@@ -2026,8 +2048,6 @@ pub struct NurbsCurve(pub(super) SplineCurve<FinitePoint3>);
 impl_spline_wrapper!(NurbsCurve, FinitePoint3, Point3);
 
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(bound = ""))]
 pub(super) struct SplineCurveInner<P: CurvePole>
 where
     P: Serialize + crate::structural_order::StructuralOrd,
@@ -2035,13 +2055,25 @@ where
     /// Curve degree.
     pub(super) degree: u32,
     /// Full knot vector.
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<f64>"))]
     pub(super) knots: KnotVector,
     /// Poles in parameter order, with the curve's rational form.
-    #[cfg_attr(feature = "schema", schemars(with = "NurbsPoles<P::Raw>"))]
     pub(super) poles: NurbsPoles<P>,
     /// Whether the curve is periodic.
     pub(super) periodic: bool,
+}
+
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+#[derive(JsonSchema)]
+pub struct SplineCurveSchema<R: PoleSpace + JsonSchema> {
+    /// Curve degree.
+    pub degree: u32,
+    /// Full knot vector.
+    pub knots: Vec<f64>,
+    /// Poles in parameter order, with the curve's rational form.
+    pub poles: NurbsPoles<R>,
+    /// Whether the curve is periodic.
+    pub periodic: bool,
 }
 
 impl<P: CurvePole> std::fmt::Debug for SplineCurve<P> {
@@ -2112,7 +2144,7 @@ where
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let mut schema = SplineCurveInner::<P>::json_schema(generator);
+        let mut schema = SplineCurveSchema::<P::Raw>::json_schema(generator);
         schema.insert("description".to_owned(), P::SCHEMA_DESCRIPTION.into());
         if let Some(props) = schema.get_mut("properties").and_then(|v| v.as_object_mut()) {
             for (name, desc) in ["degree", "knots", "poles", "periodic"]
