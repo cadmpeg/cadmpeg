@@ -572,12 +572,19 @@ define_kept! {
 impl<S: JsonSchema> JsonSchema for Kept<S> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let side = S::schema_name();
-        let side = match side.as_ref() {
-            "Dimension_Boolean_ParameterId" => "Side",
-            "Array_of_Nullable_Dimension_Boolean_ParameterId" => "ElementSides",
-            other => other,
-        };
-        format!("Kept_{side}").into()
+        crate::schema_name_mapped(
+            "Kept",
+            &[(
+                side.as_ref(),
+                &[
+                    ("Dimension_Boolean_ParameterId", "Side"),
+                    (
+                        "Array_of_Nullable_Dimension_Boolean_ParameterId",
+                        "ElementSides",
+                    ),
+                ],
+            )],
+        )
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         KeptSchema::<S>::json_schema(generator)

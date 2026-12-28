@@ -23,13 +23,6 @@ pub(crate) mod operands;
 
 use operands::{Bend, ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, PlateSide};
 
-#[derive(Clone, Copy)]
-pub(crate) enum CombineOp {
-    Cut,
-    Join,
-    Intersect,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyBoolean {
     NewBody,
@@ -47,6 +40,16 @@ impl BodyBoolean {
             4 => Self::Intersect,
             _ => return None,
         })
+    }
+
+    pub(crate) fn boolean_op(self) -> Option<cadmpeg_ir::design::options::BooleanOp> {
+        use cadmpeg_ir::design::options::BooleanOp;
+        match self {
+            Self::NewBody => None,
+            Self::Cut => Some(BooleanOp::Cut),
+            Self::Join => Some(BooleanOp::Join),
+            Self::Intersect => Some(BooleanOp::Intersect),
+        }
     }
 }
 
@@ -236,7 +239,7 @@ pub(crate) enum Operation {
     Combine {
         target: BodyOperand,
         tools: BodyOperand,
-        op: CombineOp,
+        op: cadmpeg_ir::design::options::BooleanOp,
         keep_tools: bool,
     },
     Trim {
@@ -371,6 +374,7 @@ pub(crate) enum Operation {
         pitch: Option<PositiveLength>,
         standard: Option<NonBlankString>,
         designation: Option<NonBlankString>,
+        decimal_comma_assumed: bool,
     },
     MirrorBodies {
         source: BodyOperand,

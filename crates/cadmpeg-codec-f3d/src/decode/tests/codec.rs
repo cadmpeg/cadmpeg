@@ -596,7 +596,6 @@ fn historyless_interned_brep_transfers_geometry() {
         start,
         limit,
         cadmpeg_asm::kernel_header::RefWidth::Eight,
-        None,
     )
     .unwrap();
     let mut bytes = crate::test_support::smbh_header_fixture::with_save_format(

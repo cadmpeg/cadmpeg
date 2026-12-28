@@ -23,17 +23,7 @@ use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::ids::TessellationId;
 
 use super::super::EmitterProfile;
-use super::declaration::{declare, pointer, value, variable, Descriptor};
-use super::{metres, node, node_with_count, Sink, Sources};
-
-const MESH: u16 = 201;
-const PSM_MESH: u16 = 189;
-const INTEGER_TOOTH: u16 = 190;
-const INTEGER_COMB: u16 = 191;
-const VECTOR_TOOTH: u16 = 192;
-const VECTOR_COMB: u16 = 193;
-
-pub(super) const MAXIMUM_NODE_TYPE: u16 = MESH;
+use super::{kind, metres, node, node_with_count, Sink, Sources};
 
 const COMB_SHIFT: u32 = 10;
 const COMB_ENCODING: u8 = 1;
@@ -42,67 +32,6 @@ const NO_NORMALS: u8 = 1;
 const VERTEX_NORMALS: u8 = 2;
 const INDEX_BITS: u32 = 32;
 const POSITION_COMPONENTS: usize = 3;
-
-const MESH_FIELDS: [Descriptor; 13] = [
-    value("node_id", "d"),
-    pointer("attributes_features", 1019),
-    pointer("owner", 1007),
-    pointer("next", 1006),
-    pointer("previous", 1006),
-    pointer("geometric_owner", 141),
-    value("sense", "c"),
-    value("mesh_box", "b"),
-    pointer("transform", 100),
-    pointer("rcv_key", 1041),
-    value("rcv_index", "d"),
-    pointer("psm_imesh", 189),
-    pointer("pff_imesh", 188),
-];
-
-const PSM_MESH_FIELDS: [Descriptor; 8] = [
-    value("precision", "u"),
-    pointer("owner", 201),
-    pointer("position_pool", 193),
-    pointer("normal_pool", 193),
-    pointer("position_indices", 191),
-    value("normal_type", "u"),
-    pointer("normal_indices", 191),
-    variable("combs", 1042, ""),
-];
-
-const VECTOR_COMB_FIELDS: [Descriptor; 5] = [
-    value("encoding", "u"),
-    value("n_vectors", "d"),
-    value("n_max_vectors", "d"),
-    value("shift", "d"),
-    variable("teeth", 192, ""),
-];
-
-const INTEGER_COMB_FIELDS: [Descriptor; 6] = [
-    value("encoding", "u"),
-    value("n_integers", "d"),
-    value("n_max_integers", "d"),
-    value("n_bits_per_integer", "d"),
-    value("shift", "d"),
-    variable("teeth", 190, ""),
-];
-
-const VECTOR_TOOTH_FIELDS: [Descriptor; 1] = [variable("values", 0, "f")];
-
-const INTEGER_TOOTH_FIELDS: [Descriptor; 1] = [variable("values", 0, "d")];
-
-pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
-    let (name, description, fields): (&str, &str, &[Descriptor]) = match kind {
-        MESH => ("MESH", "Mesh", &MESH_FIELDS),
-        PSM_MESH => ("PSM_MESH", "PSM Mesh", &PSM_MESH_FIELDS),
-        VECTOR_COMB => ("VECTOR_COMB", "Vector Comb", &VECTOR_COMB_FIELDS),
-        INTEGER_COMB => ("INTEGER_COMB", "Integer Comb", &INTEGER_COMB_FIELDS),
-        VECTOR_TOOTH => ("VECTOR_TOOTH", "Vector Tooth", &VECTOR_TOOTH_FIELDS),
-        INTEGER_TOOTH => ("INTEGER_TOOTH", "Integer Tooth", &INTEGER_TOOTH_FIELDS),
-        _ => return None,
-    };
-    declare(name, description, fields)
-}
 
 #[derive(Clone)]
 pub(super) struct MeshPlan {
@@ -281,7 +210,7 @@ pub(super) fn write(
             bounds[2 * axis + 1] = bounds[2 * axis + 1].max(*value);
         }
     }
-    node(out, MESH, xmt, |f| {
+    node(out, kind::MESH, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
         f.carrier(owner)?;
@@ -295,7 +224,7 @@ pub(super) fn write(
         f.ptr(plan.psm)?;
         f.ptr(1)
     })?;
-    node_with_count(out, PSM_MESH, Some(0), plan.psm, |f| {
+    node_with_count(out, kind::PSM_MESH, Some(0), plan.psm, |f| {
         f.byte(DOUBLE_PRECISION);
         f.ptr(xmt)?;
         f.ptr(plan.positions.comb)?;
@@ -312,57 +241,76 @@ pub(super) fn write(
                 .map_or(1, |normals| normals.indices.comb),
         )
     })?;
-    vector_comb(out, &plan.positions, &positions)?;
-    integer_comb(out, &plan.indices, &indices)?;
+    write_comb(out, &plan.positions, &positions, VECTOR_COMB, |f, value| {
+        f.real(value);
+    })?;
+    write_comb(out, &plan.indices, &indices, INTEGER_COMB, |f, value| {
+        f.u32(value);
+    })?;
     if let Some(normals) = &plan.normals {
         let values = normals.values.concat();
-        vector_comb(out, &normals.pool, &values)?;
-        integer_comb(out, &normals.indices, &indices)?;
-    }
-    Ok(())
-}
-
-fn vector_comb(out: &mut Sink, plan: &CombPlan, values: &[f64]) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len() / POSITION_COMPONENTS)
-        .map_err(|_| CodecError::malformed("XT mesh vector count does not fit u32"))?;
-    comb(out, VECTOR_COMB, plan.comb, &plan.teeth, |f| {
-        f.byte(COMB_ENCODING);
-        f.u32(count);
-        f.u32(capacity(&plan.teeth)?);
-        f.u32(COMB_SHIFT);
-        Ok(())
-    })?;
-    let tooth_reals = tooth_len() * POSITION_COMPONENTS;
-    let length = u32::try_from(tooth_reals)
-        .map_err(|_| CodecError::malformed("XT mesh tooth length does not fit u32"))?;
-    for (tooth, chunk) in plan.teeth.iter().zip(values.chunks(tooth_reals)) {
-        node_with_count(out, VECTOR_TOOTH, Some(length), *tooth, |f| {
-            for index in 0..tooth_reals {
-                f.real(chunk.get(index).copied().unwrap_or(0.0));
-            }
-            Ok(())
+        write_comb(out, &normals.pool, &values, VECTOR_COMB, |f, value| {
+            f.real(value);
+        })?;
+        write_comb(out, &normals.indices, &indices, INTEGER_COMB, |f, value| {
+            f.u32(value);
         })?;
     }
     Ok(())
 }
 
-fn integer_comb(out: &mut Sink, plan: &CombPlan, values: &[u32]) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len())
-        .map_err(|_| CodecError::malformed("XT mesh index count does not fit u32"))?;
-    comb(out, INTEGER_COMB, plan.comb, &plan.teeth, |f| {
+#[derive(Clone, Copy)]
+struct CombSpec {
+    comb_kind: u16,
+    tooth_kind: u16,
+    stride: usize,
+    bits_per_item: Option<u32>,
+    label: &'static str,
+}
+
+const VECTOR_COMB: CombSpec = CombSpec {
+    comb_kind: kind::VECTOR_COMB,
+    tooth_kind: kind::VECTOR_TOOTH,
+    stride: POSITION_COMPONENTS,
+    bits_per_item: None,
+    label: "vector",
+};
+
+const INTEGER_COMB: CombSpec = CombSpec {
+    comb_kind: kind::INTEGER_COMB,
+    tooth_kind: kind::INTEGER_TOOTH,
+    stride: 1,
+    bits_per_item: Some(INDEX_BITS),
+    label: "index",
+};
+
+fn write_comb<T: Copy + Default>(
+    out: &mut Sink,
+    plan: &CombPlan,
+    values: &[T],
+    spec: CombSpec,
+    mut write: impl FnMut(&mut super::Fields<'_>, T),
+) -> Result<(), CodecError> {
+    let count = u32::try_from(values.len() / spec.stride).map_err(|_| {
+        CodecError::malformed(format!("XT mesh {} count does not fit u32", spec.label))
+    })?;
+    comb(out, spec.comb_kind, plan.comb, &plan.teeth, |f| {
         f.byte(COMB_ENCODING);
         f.u32(count);
         f.u32(capacity(&plan.teeth)?);
-        f.u32(INDEX_BITS);
+        if let Some(bits) = spec.bits_per_item {
+            f.u32(bits);
+        }
         f.u32(COMB_SHIFT);
         Ok(())
     })?;
-    let length = u32::try_from(tooth_len())
+    let tooth_items = tooth_len() * spec.stride;
+    let length = u32::try_from(tooth_items)
         .map_err(|_| CodecError::malformed("XT mesh tooth length does not fit u32"))?;
-    for (tooth, chunk) in plan.teeth.iter().zip(values.chunks(tooth_len())) {
-        node_with_count(out, INTEGER_TOOTH, Some(length), *tooth, |f| {
-            for index in 0..tooth_len() {
-                f.u32(chunk.get(index).copied().unwrap_or(0));
+    for (tooth, chunk) in plan.teeth.iter().zip(values.chunks(tooth_items)) {
+        node_with_count(out, spec.tooth_kind, Some(length), *tooth, |f| {
+            for index in 0..tooth_items {
+                write(f, chunk.get(index).copied().unwrap_or_default());
             }
             Ok(())
         })?;

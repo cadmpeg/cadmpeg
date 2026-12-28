@@ -10,7 +10,7 @@ use crate::test_support::decode;
 use cadmpeg_core::decode::DecodeArena;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
-use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -168,7 +168,7 @@ fn boundary_samples(ir: &CadIr) -> Vec<[f64; 3]> {
                 let uv = pcurve_uv(&ctx, &pcurve.geometry, parameter)
                     .expect("a parameter point")
                     .get();
-                let point = surface_point_solved(&ctx, solved, uv.u, uv.v)
+                let point = surface_point(&ctx, solved, uv.u, uv.v)
                     .expect("a point on the support")
                     .get();
                 points.push([point.x, point.y, point.z]);
@@ -195,7 +195,7 @@ fn oriented_normal(ir: &CadIr, face: &Face) -> ([f64; 3], [f64; 3]) {
                 .get()
         });
     let at = |u: f64, v: f64| {
-        let point = surface_point_solved(&ctx, solved, u, v)
+        let point = surface_point(&ctx, solved, u, v)
             .expect("a point on the support")
             .get();
         [point.x, point.y, point.z]
@@ -610,7 +610,7 @@ fn distance_to_curves(
     point: [f64; 3],
 ) -> f64 {
     let distance = |geometry: &SolvedCurveGeometry, parameter: f64| {
-        let at = curve_point_solved(ctx, geometry, parameter)
+        let at = curve_point(ctx, geometry, parameter)
             .expect("a point on the curve")
             .get();
         (at.x - point[0])
@@ -684,7 +684,7 @@ fn a_conic_or_composite_under_a_shearing_map_writes_its_exact_image() {
         for (geometry, [start, end]) in source {
             for step in 0..=16 {
                 let parameter = (f64::from(step) / 16.0).mul_add(end - start, start);
-                let at = curve_point_solved(&ctx, geometry, parameter)
+                let at = curve_point(&ctx, geometry, parameter)
                     .expect("a point on the source curve")
                     .get();
                 let placed = transformed(rows, [at.x, at.y, at.z]);

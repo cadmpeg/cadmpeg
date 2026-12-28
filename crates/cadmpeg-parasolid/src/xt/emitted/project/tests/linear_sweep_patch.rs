@@ -14,10 +14,12 @@ fn patch_point(patch: &SolvedSurfaceGeometry, u: f64, v: f64) -> Point3 {
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("empty test input fits the service policy");
-    crate::xt::emitted::evaluate::nurbs_surface_point(&ctx, surface, u, v)
-        .expect("the evaluation stays in budget")
-        .expect("the patch evaluates")
-        .get()
+    crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::nurbs_surface_point(
+        &ctx, surface, u, v,
+    ))
+    .expect("the evaluation stays in budget")
+    .expect("the patch evaluates")
+    .get()
 }
 
 #[test]

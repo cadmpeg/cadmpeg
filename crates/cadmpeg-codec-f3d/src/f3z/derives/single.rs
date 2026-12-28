@@ -38,7 +38,7 @@ pub(in crate::f3z) fn resolve(
     let table = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
         Ok(Some(table)) => table,
         Ok(None) => return Ok(Followed::default()),
-        Err(failure) if matches!(failure.error, CodecError::ResourceLimit(_)) => {
+        Err(failure) if failure.error.is_fatal() => {
             return Err(failure.error);
         }
         Err(_) => return Ok(Followed::default()),

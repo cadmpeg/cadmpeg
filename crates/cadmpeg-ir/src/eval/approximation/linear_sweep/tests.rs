@@ -152,13 +152,9 @@ fn deviation(ir: &CadIr, surface: &SurfaceId, fitted: NurbsSurface, ranges: [[f6
             let exact =
                 model_surface_point_by_id(EvaluationAdmission::Standard, &index, surface, u, v)
                     .unwrap();
-            let point = crate::eval::decode::surface_point_solved(
-                EvaluationAdmission::Standard,
-                &fitted,
-                u,
-                v,
-            )
-            .unwrap();
+            let point =
+                crate::eval::decode::surface_point(EvaluationAdmission::Standard, &fitted, u, v)
+                    .unwrap();
             largest = largest.max(point.get().distance(exact.get()));
         }
     }

@@ -106,7 +106,7 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
         .or_else(|| decode(body, cache, false).map(|(envelope, _)| envelope))
 }
 
-fn angular_interval_valid(bounds: [f64; 2]) -> bool {
+pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
     let span = bounds[1] - bounds[0];
     span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
 }

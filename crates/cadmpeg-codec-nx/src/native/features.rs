@@ -489,7 +489,7 @@ impl<'a> OperationStores<'a> {
             let store = stores
                 .entry(input.operation_label.as_str())
                 .or_insert(OperationStore::Unnamed);
-            let Some((candidate, _)) = input.data_block.rsplit_once(":block#") else {
+            let Some(candidate) = crate::container::OffsetBlockId::store(&input.data_block) else {
                 continue;
             };
             *store = match *store {
@@ -4903,6 +4903,33 @@ pub(super) fn unique_feature_body_references(
     unique
 }
 
+pub(super) fn segment_body_references<'a>(
+    references: &'a [FeatureBodyReference],
+    data_block_uses: &[FeatureBodyDataBlockUse],
+    segment_uses: &[FeatureBodySegmentUse],
+    inputs: &[FeatureInputBlock],
+    data_blocks: &[crate::native::om::DataBlock],
+) -> BTreeMap<&'a str, &'a FeatureBodyReference> {
+    let unique_references = unique_feature_body_references(references);
+    let offset_store_references = data_block_uses
+        .iter()
+        .map(|use_| use_.feature_body_reference.as_str())
+        .collect::<BTreeSet<_>>();
+    let offset_store_operations = feature_input_store_operations(inputs, data_blocks);
+    let bridged_segment_references = segment_uses
+        .iter()
+        .map(|use_| use_.feature_body_reference.as_str())
+        .collect::<BTreeSet<_>>();
+    unique_references
+        .into_iter()
+        .filter(|(_, reference)| {
+            bridged_segment_references.contains(reference.id.as_str())
+                || (!offset_store_references.contains(reference.id.as_str())
+                    && !offset_store_operations.contains(reference.operation_label.as_str()))
+        })
+        .collect()
+}
+
 pub(super) fn feature_body_reference_occurrences(
     container: &Container,
 ) -> Result<Vec<FeatureBodyReference>, cadmpeg_core::CodecError> {
@@ -5487,7 +5514,7 @@ pub(super) fn feature_datum_csys_constructions(
             };
             let Some(frame) = field.resolve(|index| {
                 let data_block = unique_offset_data_block_id(&indexed, index)?;
-                (data_block.rsplit_once(":block#").map(|(prefix, _)| prefix) == Some(input_prefix))
+                (crate::container::OffsetBlockId::store(&data_block) == Some(input_prefix))
                     .then_some(data_block)
             }) else {
                 return Ok(());
@@ -6342,7 +6369,7 @@ fn offset_data_block_bytes_for_section<'a>(
             .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))
             .ok_or_else(|| CodecError::malformed("NX offset block view source offset overflows"))?;
         blocks.insert(
-            format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
+            crate::container::OffsetBlockId::mint(section_ordinal, block_ordinal),
             (block.bytes, offset),
         );
     }
@@ -6723,7 +6750,8 @@ pub(super) fn offset_store_named_points(
                     .ok_or_else(|| {
                         CodecError::malformed("NX named point block ordinal overflows")
                     })?;
-                let block_id = format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}");
+                let block_id =
+                    crate::container::OffsetBlockId::mint(section_ordinal, block_ordinal);
 
                 data_blocks.push(block_id);
             }
@@ -6791,7 +6819,7 @@ pub(super) fn feature_sketch_named_point_block_uses(
 }
 
 fn block_key(block: &str) -> Option<(&str, u32)> {
-    let (store, ordinal) = block.rsplit_once(":block#")?;
+    let (store, ordinal) = crate::container::OffsetBlockId::split(block)?;
     Some((store, ordinal.parse().ok()?))
 }
 

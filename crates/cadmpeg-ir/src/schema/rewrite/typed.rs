@@ -237,19 +237,6 @@ impl<'ctx> IdentityMap<'ctx> {
 
     /// Replace an identity once and refuse invalid or colliding targets.
     pub fn identity(&mut self, source: &str) -> Result<String, CodecError> {
-        if let Some(limit) = self.resource_refusal {
-            return Err(CodecError::ResourceLimit(limit));
-        }
-        if let Some(bijective) = &self.bijective {
-            if let Some(target) = bijective.apply(source) {
-                if crate::ids::is_valid_identity(&target) {
-                    return Ok(target);
-                }
-                return self.refuse(format_args!(
-                    "identity {source} rewrites to invalid identity {target:?}"
-                ));
-            }
-        }
         self.identity_value(source)
             .map(|target| target.as_str().to_owned())
     }
@@ -420,40 +407,8 @@ rewrite_scalars!(
     ()
 );
 
-impl<const N: usize> RewriteIdentities for crate::scalar::FiniteVector<N> {
-    const HAS_IDENTITY_FIELDS: bool = false;
-    fn visit_identity_references(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
-    fn rewrite_identities(
-        self,
-        _ctx: &DecodeContext<'_>,
-        _map: &mut IdentityMap<'_>,
-    ) -> Result<Self, CodecError> {
-        Ok(self)
-    }
-}
-impl<const N: usize> RewriteIdentities for crate::scalar::NonzeroVector<N> {
-    const HAS_IDENTITY_FIELDS: bool = false;
-    fn visit_identity_references(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
-    fn rewrite_identities(
-        self,
-        _ctx: &DecodeContext<'_>,
-        _map: &mut IdentityMap<'_>,
-    ) -> Result<Self, CodecError> {
-        Ok(self)
-    }
-}
+rewrite_scalar!([const N: usize] crate::scalar::FiniteVector<N>);
+rewrite_scalar!([const N: usize] crate::scalar::NonzeroVector<N>);
 
 impl RewriteIdentities for String {
     fn visit_identity_references(

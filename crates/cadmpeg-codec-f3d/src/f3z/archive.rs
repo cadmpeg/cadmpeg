@@ -412,11 +412,11 @@ pub(super) fn classify_members<'a>(
      -> Result<(), CodecError> {
         let classified = match classified {
             Ok(classified) => classified,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 let message = format!("{error}");
                 let why = format!(
-                    "xref {member_path}: member could not be scanned as an F3D document ({message})"
+                    "xref {member_path:?}: member could not be scanned as an F3D document ({message})"
                 );
                 let mut given = !scan.has_entry(member_path);
                 if opened {
@@ -425,7 +425,7 @@ pub(super) fn classify_members<'a>(
                         ctx,
                         member_path,
                         cause,
-                        if crate::design::decode::record::is_fatal(&error) {
+                        if error.is_fatal() {
                             error
                         } else {
                             cause.error(&why)
@@ -458,7 +458,7 @@ pub(super) fn classify_members<'a>(
             ctx.charge_entities(facts, "cache F3Z member metadata")?;
         }
         for loss in &mut member_losses {
-            loss.message = format!("archive member {member_path}: {}", loss.message);
+            loss.message = format!("archive member {member_path:?}: {}", loss.message);
         }
         losses.append(&mut member_losses);
         losses.extend(merge_member_layers(
@@ -502,7 +502,7 @@ pub(super) fn classify_members<'a>(
             |local, &member_path| {
                 let (opened, result) = classify_one(local, member_path);
                 if local.resource_refusal().is_some()
-                    || matches!(result, Err(CodecError::ResourceLimit(_)))
+                    || matches!(&result, Err(error) if error.is_fatal())
                 {
                     return None;
                 }
@@ -557,7 +557,7 @@ pub(super) fn merge_member_layers(
         if let Err(duplicate) = target.insert(matched) {
             losses.push(
                 F3dLossCode::DialectLayerCollision
-                    .note(duplicate.omission(format_args!("archive member {member_path}"))),
+                    .note(duplicate.omission(format_args!("archive member {member_path:?}"))),
             );
         }
     }

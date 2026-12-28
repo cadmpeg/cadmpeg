@@ -209,20 +209,20 @@ pub(crate) fn record_text<T: Serialize>(copies: &[T]) -> String {
     }
 }
 
-pub(crate) fn records<'a, T: ArenaRecord>(records: &'a [T], id: &str) -> &'a [T] {
+fn record_range<T: ArenaRecord>(records: &[T], id: &str) -> std::ops::Range<usize> {
     let start = records.partition_point(|record| record.record_identity() < id);
     let length = records[start..]
         .iter()
         .take_while(|record| record.record_identity() == id)
         .count();
-    &records[start..start + length]
+    start..start + length
+}
+
+pub(crate) fn records<'a, T: ArenaRecord>(records: &'a [T], id: &str) -> &'a [T] {
+    &records[record_range(records, id)]
 }
 
 pub(crate) fn records_mut<'a, T: ArenaRecord>(records: &'a mut [T], id: &str) -> &'a mut [T] {
-    let start = records.partition_point(|record| record.record_identity() < id);
-    let length = records[start..]
-        .iter()
-        .take_while(|record| record.record_identity() == id)
-        .count();
-    &mut records[start..start + length]
+    let range = record_range(records, id);
+    &mut records[range]
 }

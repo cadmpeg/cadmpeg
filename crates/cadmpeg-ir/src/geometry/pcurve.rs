@@ -33,6 +33,194 @@ fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
     axis.u.portable_hypot(axis.v) > 0.0
 }
 
+struct ConicFrame2 {
+    origin: FinitePoint2,
+    x_axis: FinitePoint2,
+    y_axis: FinitePoint2,
+}
+
+impl ConicFrame2 {
+    fn from_parts(
+        origin: FinitePoint2,
+        x_axis: FinitePoint2,
+        y_axis: FinitePoint2,
+    ) -> Option<Self> {
+        (finite_axis_is_nonzero(x_axis) && finite_axis_is_nonzero(y_axis)).then_some(Self {
+            origin,
+            x_axis,
+            y_axis,
+        })
+    }
+
+    /// Errors: `[center_finite, x_nonzero, x_finite, y_nonzero, y_finite]`.
+    fn try_new(
+        origin: Point2,
+        x_axis: Point2,
+        y_axis: Point2,
+        errors: [&'static str; 5],
+    ) -> Result<Self, &'static str> {
+        if x_axis.u.portable_hypot(x_axis.v) <= 0.0 {
+            return Err(errors[1]);
+        }
+        if y_axis.u.portable_hypot(y_axis.v) <= 0.0 {
+            return Err(errors[3]);
+        }
+        Ok(Self {
+            origin: FinitePoint2::new(origin).ok_or(errors[0])?,
+            x_axis: FinitePoint2::new(x_axis).ok_or(errors[2])?,
+            y_axis: FinitePoint2::new(y_axis).ok_or(errors[4])?,
+        })
+    }
+
+    fn scaled_origin(
+        origin: FinitePoint2,
+        scale: f64,
+        err: &'static str,
+    ) -> Result<FinitePoint2, &'static str> {
+        let origin = origin.get();
+        FinitePoint2::new(Point2::new(origin.u * scale, origin.v * scale)).ok_or(err)
+    }
+}
+
+fn scale_positive(
+    value: PositiveReal,
+    scale: f64,
+    err: &'static str,
+) -> Result<PositiveReal, &'static str> {
+    PositiveReal::new(value.get() * scale).ok_or(err)
+}
+
+/// Errors: `[center_finite, cos_finite, sin_finite, not_both_zero]`.
+fn admit_harmonic_basis(
+    center: Point2,
+    cosine: Point2,
+    sine: Point2,
+    errors: [&'static str; 4],
+) -> Result<(FinitePoint2, FinitePoint2, FinitePoint2), &'static str> {
+    let center = FinitePoint2::new(center).ok_or(errors[0])?;
+    let cosine = FinitePoint2::new(cosine).ok_or(errors[1])?;
+    let sine = FinitePoint2::new(sine).ok_or(errors[2])?;
+    if !(finite_axis_is_nonzero(cosine) || finite_axis_is_nonzero(sine)) {
+        return Err(errors[3]);
+    }
+    Ok((center, cosine, sine))
+}
+
+macro_rules! two_radius_conic_pcurve_impl {
+    (
+        $name:ident ($wire:ident) {
+            errors: $errors:expr,
+            major_err: $major_err:literal,
+            minor_err: $minor_err:literal,
+        }
+    ) => {
+        impl $name {
+            /// Build from admitted finite axes and positive radii. Only the two
+            /// nonzero axis conditions remain to check.
+            pub fn from_parts(
+                center: FinitePoint2,
+                x_axis: FinitePoint2,
+                y_axis: FinitePoint2,
+                major_radius: PositiveReal,
+                minor_radius: PositiveReal,
+            ) -> Option<Self> {
+                let frame = ConicFrame2::from_parts(center, x_axis, y_axis)?;
+                Some(Self {
+                    center: frame.origin,
+                    x_axis: frame.x_axis,
+                    y_axis: frame.y_axis,
+                    major_radius,
+                    minor_radius,
+                })
+            }
+
+            /// Admit finite parameters that satisfy the carrier's numeric contract.
+            pub fn try_new(
+                center: Point2,
+                x_axis: Point2,
+                y_axis: Point2,
+                major_radius: f64,
+                minor_radius: f64,
+            ) -> Result<Self, &'static str> {
+                let frame = ConicFrame2::try_new(center, x_axis, y_axis, $errors)?;
+                let major_radius = PositiveReal::new(major_radius).ok_or($major_err)?;
+                let minor_radius = PositiveReal::new(minor_radius).ok_or($minor_err)?;
+                Ok(Self {
+                    center: frame.origin,
+                    x_axis: frame.x_axis,
+                    y_axis: frame.y_axis,
+                    major_radius,
+                    minor_radius,
+                })
+            }
+
+            fn scaled_isotropic(self, scale: f64) -> Result<Self, &'static str> {
+                let center = ConicFrame2::scaled_origin(self.center, scale, $errors[0])?;
+                let major_radius = scale_positive(self.major_radius, scale, $major_err)?;
+                let minor_radius = scale_positive(self.minor_radius, scale, $minor_err)?;
+                Ok(Self {
+                    center,
+                    major_radius,
+                    minor_radius,
+                    ..self
+                })
+            }
+
+            /// Return the center.
+            #[must_use]
+            pub const fn center(&self) -> &FinitePoint2 {
+                &self.center
+            }
+
+            /// Return the x axis.
+            #[must_use]
+            pub const fn x_axis(&self) -> &FinitePoint2 {
+                &self.x_axis
+            }
+
+            /// Return the y axis.
+            #[must_use]
+            pub const fn y_axis(&self) -> &FinitePoint2 {
+                &self.y_axis
+            }
+
+            /// Return the major radius.
+            #[must_use]
+            pub const fn major_radius(&self) -> PositiveReal {
+                self.major_radius
+            }
+
+            /// Return the minor radius.
+            #[must_use]
+            pub const fn minor_radius(&self) -> PositiveReal {
+                self.minor_radius
+            }
+
+            /// The same conic traversed as `-t`: the second axis changes sign.
+            #[must_use]
+            pub fn reversed_about_zero(&self) -> Self {
+                Self {
+                    y_axis: self.y_axis.negated(),
+                    ..*self
+                }
+            }
+        }
+
+        impl TryFrom<$wire> for $name {
+            type Error = &'static str;
+            fn try_from(wire: $wire) -> Result<Self, Self::Error> {
+                Self::try_new(
+                    wire.center,
+                    wire.x_axis,
+                    wire.y_axis,
+                    wire.major_radius,
+                    wire.minor_radius,
+                )
+            }
+        }
+    };
+}
+
 /// One rational pole in parameter space: its position and its weight.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -367,17 +555,17 @@ impl PolarHarmonicPcurve {
         axial_cos: f64,
         axial_sin: f64,
     ) -> Result<Self, &'static str> {
-        if !(radial_cos.u.portable_hypot(radial_cos.v) > 0.0
-            || radial_sin.u.portable_hypot(radial_sin.v) > 0.0)
-        {
-            return Err("PolarHarmonicPcurve.radial_cos/radial_sin must not both be zero");
-        }
-        let radial_center = FinitePoint2::new(radial_center)
-            .ok_or("PolarHarmonicPcurve.radial_center must be finite")?;
-        let radial_cos =
-            FinitePoint2::new(radial_cos).ok_or("PolarHarmonicPcurve.radial_cos must be finite")?;
-        let radial_sin =
-            FinitePoint2::new(radial_sin).ok_or("PolarHarmonicPcurve.radial_sin must be finite")?;
+        let (radial_center, radial_cos, radial_sin) = admit_harmonic_basis(
+            radial_center,
+            radial_cos,
+            radial_sin,
+            [
+                "PolarHarmonicPcurve.radial_center must be finite",
+                "PolarHarmonicPcurve.radial_cos must be finite",
+                "PolarHarmonicPcurve.radial_sin must be finite",
+                "PolarHarmonicPcurve.radial_cos/radial_sin must not both be zero",
+            ],
+        )?;
         let axial_origin = FiniteReal::new(axial_origin)
             .ok_or("PolarHarmonicPcurve.axial_origin must be finite")?;
         let axial_cos =
@@ -578,6 +766,14 @@ struct CirclePcurveWire {
     radius: f64,
 }
 
+const CIRCLE_FRAME_ERRORS: [&str; 5] = [
+    "CirclePcurve.center must be finite",
+    "CirclePcurve.x_axis must be nonzero",
+    "CirclePcurve.x_axis must be finite",
+    "CirclePcurve.y_axis must be nonzero",
+    "CirclePcurve.y_axis must be finite",
+];
+
 impl CirclePcurve {
     /// Build from admitted finite axes and a positive radius. Only the two
     /// nonzero axis conditions remain to check.
@@ -587,10 +783,11 @@ impl CirclePcurve {
         y_axis: FinitePoint2,
         radius: PositiveReal,
     ) -> Option<Self> {
-        (finite_axis_is_nonzero(x_axis) && finite_axis_is_nonzero(y_axis)).then_some(Self {
-            center,
-            x_axis,
-            y_axis,
+        let frame = ConicFrame2::from_parts(center, x_axis, y_axis)?;
+        Some(Self {
+            center: frame.origin,
+            x_axis: frame.x_axis,
+            y_axis: frame.y_axis,
             radius,
         })
     }
@@ -602,31 +799,24 @@ impl CirclePcurve {
         y_axis: Point2,
         radius: f64,
     ) -> Result<Self, &'static str> {
-        if x_axis.u.portable_hypot(x_axis.v) <= 0.0 {
-            return Err("CirclePcurve.x_axis must be nonzero");
-        }
-        if y_axis.u.portable_hypot(y_axis.v) <= 0.0 {
-            return Err("CirclePcurve.y_axis must be nonzero");
-        }
-        let center = FinitePoint2::new(center).ok_or("CirclePcurve.center must be finite")?;
-        let x_axis = FinitePoint2::new(x_axis).ok_or("CirclePcurve.x_axis must be finite")?;
-        let y_axis = FinitePoint2::new(y_axis).ok_or("CirclePcurve.y_axis must be finite")?;
+        let frame = ConicFrame2::try_new(center, x_axis, y_axis, CIRCLE_FRAME_ERRORS)?;
         let radius =
             PositiveReal::new(radius).ok_or("CirclePcurve.radius must be positive and finite")?;
         Ok(Self {
-            center,
-            x_axis,
-            y_axis,
+            center: frame.origin,
+            x_axis: frame.x_axis,
+            y_axis: frame.y_axis,
             radius,
         })
     }
 
     fn scaled_isotropic(self, scale: f64) -> Result<Self, &'static str> {
-        let center = self.center.get();
-        let center = FinitePoint2::new(Point2::new(center.u * scale, center.v * scale))
-            .ok_or("CirclePcurve.center must be finite")?;
-        let radius = PositiveReal::new(self.radius.get() * scale)
-            .ok_or("CirclePcurve.radius must be positive and finite")?;
+        let center = ConicFrame2::scaled_origin(self.center, scale, CIRCLE_FRAME_ERRORS[0])?;
+        let radius = scale_positive(
+            self.radius,
+            scale,
+            "CirclePcurve.radius must be positive and finite",
+        )?;
         Ok(Self {
             center,
             radius,
@@ -706,123 +896,17 @@ struct EllipsePcurveWire {
     minor_radius: f64,
 }
 
-impl EllipsePcurve {
-    /// Build from admitted finite axes and positive radii. Only the two
-    /// nonzero axis conditions remain to check.
-    pub fn from_parts(
-        center: FinitePoint2,
-        x_axis: FinitePoint2,
-        y_axis: FinitePoint2,
-        major_radius: PositiveReal,
-        minor_radius: PositiveReal,
-    ) -> Option<Self> {
-        (finite_axis_is_nonzero(x_axis) && finite_axis_is_nonzero(y_axis)).then_some(Self {
-            center,
-            x_axis,
-            y_axis,
-            major_radius,
-            minor_radius,
-        })
-    }
-
-    /// Admit finite parameters that satisfy the carrier's numeric contract.
-    pub fn try_new(
-        center: Point2,
-        x_axis: Point2,
-        y_axis: Point2,
-        major_radius: f64,
-        minor_radius: f64,
-    ) -> Result<Self, &'static str> {
-        if x_axis.u.portable_hypot(x_axis.v) <= 0.0 {
-            return Err("EllipsePcurve.x_axis must be nonzero");
-        }
-        if y_axis.u.portable_hypot(y_axis.v) <= 0.0 {
-            return Err("EllipsePcurve.y_axis must be nonzero");
-        }
-        let center = FinitePoint2::new(center).ok_or("EllipsePcurve.center must be finite")?;
-        let x_axis = FinitePoint2::new(x_axis).ok_or("EllipsePcurve.x_axis must be finite")?;
-        let y_axis = FinitePoint2::new(y_axis).ok_or("EllipsePcurve.y_axis must be finite")?;
-        let major_radius = PositiveReal::new(major_radius)
-            .ok_or("EllipsePcurve.major_radius must be positive and finite")?;
-        let minor_radius = PositiveReal::new(minor_radius)
-            .ok_or("EllipsePcurve.minor_radius must be positive and finite")?;
-        Ok(Self {
-            center,
-            x_axis,
-            y_axis,
-            major_radius,
-            minor_radius,
-        })
-    }
-
-    fn scaled_isotropic(self, scale: f64) -> Result<Self, &'static str> {
-        let center = self.center.get();
-        let center = FinitePoint2::new(Point2::new(center.u * scale, center.v * scale))
-            .ok_or("EllipsePcurve.center must be finite")?;
-        let major_radius = PositiveReal::new(self.major_radius.get() * scale)
-            .ok_or("EllipsePcurve.major_radius must be positive and finite")?;
-        let minor_radius = PositiveReal::new(self.minor_radius.get() * scale)
-            .ok_or("EllipsePcurve.minor_radius must be positive and finite")?;
-        Ok(Self {
-            center,
-            major_radius,
-            minor_radius,
-            ..self
-        })
-    }
-
-    /// Return the center.
-    #[must_use]
-    pub const fn center(&self) -> &FinitePoint2 {
-        &self.center
-    }
-
-    /// Return the x axis.
-    #[must_use]
-    pub const fn x_axis(&self) -> &FinitePoint2 {
-        &self.x_axis
-    }
-
-    /// Return the y axis.
-    #[must_use]
-    pub const fn y_axis(&self) -> &FinitePoint2 {
-        &self.y_axis
-    }
-
-    /// Return the major radius.
-    #[must_use]
-    pub const fn major_radius(&self) -> PositiveReal {
-        self.major_radius
-    }
-
-    /// Return the minor radius.
-    #[must_use]
-    pub const fn minor_radius(&self) -> PositiveReal {
-        self.minor_radius
-    }
-
-    /// The same ellipse traversed as `-t`: the second axis changes sign.
-    /// Negation keeps the axis finite and nonzero and every other field is
-    /// kept, so nothing is checked.
-    #[must_use]
-    pub fn reversed_about_zero(&self) -> Self {
-        Self {
-            y_axis: self.y_axis.negated(),
-            ..*self
-        }
-    }
-}
-
-impl TryFrom<EllipsePcurveWire> for EllipsePcurve {
-    type Error = &'static str;
-    fn try_from(wire: EllipsePcurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.center,
-            wire.x_axis,
-            wire.y_axis,
-            wire.major_radius,
-            wire.minor_radius,
-        )
+two_radius_conic_pcurve_impl! {
+    EllipsePcurve (EllipsePcurveWire) {
+        errors: [
+            "EllipsePcurve.center must be finite",
+            "EllipsePcurve.x_axis must be nonzero",
+            "EllipsePcurve.x_axis must be finite",
+            "EllipsePcurve.y_axis must be nonzero",
+            "EllipsePcurve.y_axis must be finite",
+        ],
+        major_err: "EllipsePcurve.major_radius must be positive and finite",
+        minor_err: "EllipsePcurve.minor_radius must be positive and finite",
     }
 }
 
@@ -852,12 +936,17 @@ struct HarmonicPcurveWire {
 impl HarmonicPcurve {
     /// Admit finite parameters that satisfy the carrier's numeric contract.
     pub fn try_new(center: Point2, cosine: Point2, sine: Point2) -> Result<Self, &'static str> {
-        if !(cosine.u.portable_hypot(cosine.v) > 0.0 || sine.u.portable_hypot(sine.v) > 0.0) {
-            return Err("HarmonicPcurve.cosine/sine must not both be zero");
-        }
-        let center = FinitePoint2::new(center).ok_or("HarmonicPcurve.center must be finite")?;
-        let cosine = FinitePoint2::new(cosine).ok_or("HarmonicPcurve.cosine must be finite")?;
-        let sine = FinitePoint2::new(sine).ok_or("HarmonicPcurve.sine must be finite")?;
+        let (center, cosine, sine) = admit_harmonic_basis(
+            center,
+            cosine,
+            sine,
+            [
+                "HarmonicPcurve.center must be finite",
+                "HarmonicPcurve.cosine must be finite",
+                "HarmonicPcurve.sine must be finite",
+                "HarmonicPcurve.cosine/sine must not both be zero",
+            ],
+        )?;
         Ok(Self {
             center,
             cosine,
@@ -936,10 +1025,11 @@ impl ParabolaPcurve {
         y_axis: FinitePoint2,
         focal_distance: PositiveReal,
     ) -> Option<Self> {
-        (finite_axis_is_nonzero(x_axis) && finite_axis_is_nonzero(y_axis)).then_some(Self {
-            vertex,
-            x_axis,
-            y_axis,
+        let frame = ConicFrame2::from_parts(vertex, x_axis, y_axis)?;
+        Some(Self {
+            vertex: frame.origin,
+            x_axis: frame.x_axis,
+            y_axis: frame.y_axis,
             focal_distance,
         })
     }
@@ -951,21 +1041,24 @@ impl ParabolaPcurve {
         y_axis: Point2,
         focal_distance: f64,
     ) -> Result<Self, &'static str> {
-        if x_axis.u.portable_hypot(x_axis.v) <= 0.0 {
-            return Err("ParabolaPcurve.x_axis must be nonzero");
-        }
-        if y_axis.u.portable_hypot(y_axis.v) <= 0.0 {
-            return Err("ParabolaPcurve.y_axis must be nonzero");
-        }
-        let vertex = FinitePoint2::new(vertex).ok_or("ParabolaPcurve.vertex must be finite")?;
-        let x_axis = FinitePoint2::new(x_axis).ok_or("ParabolaPcurve.x_axis must be finite")?;
-        let y_axis = FinitePoint2::new(y_axis).ok_or("ParabolaPcurve.y_axis must be finite")?;
-        let focal_distance = PositiveReal::new(focal_distance)
-            .ok_or("ParabolaPcurve.focal_distance must be positive and finite")?;
-        Ok(Self {
+        let frame = ConicFrame2::try_new(
             vertex,
             x_axis,
             y_axis,
+            [
+                "ParabolaPcurve.vertex must be finite",
+                "ParabolaPcurve.x_axis must be nonzero",
+                "ParabolaPcurve.x_axis must be finite",
+                "ParabolaPcurve.y_axis must be nonzero",
+                "ParabolaPcurve.y_axis must be finite",
+            ],
+        )?;
+        let focal_distance = PositiveReal::new(focal_distance)
+            .ok_or("ParabolaPcurve.focal_distance must be positive and finite")?;
+        Ok(Self {
+            vertex: frame.origin,
+            x_axis: frame.x_axis,
+            y_axis: frame.y_axis,
             focal_distance,
         })
     }
@@ -1061,123 +1154,17 @@ struct HyperbolaPcurveWire {
     minor_radius: f64,
 }
 
-impl HyperbolaPcurve {
-    /// Build from admitted finite axes and positive radii. Only the two
-    /// nonzero axis conditions remain to check.
-    pub fn from_parts(
-        center: FinitePoint2,
-        x_axis: FinitePoint2,
-        y_axis: FinitePoint2,
-        major_radius: PositiveReal,
-        minor_radius: PositiveReal,
-    ) -> Option<Self> {
-        (finite_axis_is_nonzero(x_axis) && finite_axis_is_nonzero(y_axis)).then_some(Self {
-            center,
-            x_axis,
-            y_axis,
-            major_radius,
-            minor_radius,
-        })
-    }
-
-    /// Admit finite parameters that satisfy the carrier's numeric contract.
-    pub fn try_new(
-        center: Point2,
-        x_axis: Point2,
-        y_axis: Point2,
-        major_radius: f64,
-        minor_radius: f64,
-    ) -> Result<Self, &'static str> {
-        if x_axis.u.portable_hypot(x_axis.v) <= 0.0 {
-            return Err("HyperbolaPcurve.x_axis must be nonzero");
-        }
-        if y_axis.u.portable_hypot(y_axis.v) <= 0.0 {
-            return Err("HyperbolaPcurve.y_axis must be nonzero");
-        }
-        let center = FinitePoint2::new(center).ok_or("HyperbolaPcurve.center must be finite")?;
-        let x_axis = FinitePoint2::new(x_axis).ok_or("HyperbolaPcurve.x_axis must be finite")?;
-        let y_axis = FinitePoint2::new(y_axis).ok_or("HyperbolaPcurve.y_axis must be finite")?;
-        let major_radius = PositiveReal::new(major_radius)
-            .ok_or("HyperbolaPcurve.major_radius must be positive and finite")?;
-        let minor_radius = PositiveReal::new(minor_radius)
-            .ok_or("HyperbolaPcurve.minor_radius must be positive and finite")?;
-        Ok(Self {
-            center,
-            x_axis,
-            y_axis,
-            major_radius,
-            minor_radius,
-        })
-    }
-
-    fn scaled_isotropic(self, scale: f64) -> Result<Self, &'static str> {
-        let center = self.center.get();
-        let center = FinitePoint2::new(Point2::new(center.u * scale, center.v * scale))
-            .ok_or("HyperbolaPcurve.center must be finite")?;
-        let major_radius = PositiveReal::new(self.major_radius.get() * scale)
-            .ok_or("HyperbolaPcurve.major_radius must be positive and finite")?;
-        let minor_radius = PositiveReal::new(self.minor_radius.get() * scale)
-            .ok_or("HyperbolaPcurve.minor_radius must be positive and finite")?;
-        Ok(Self {
-            center,
-            major_radius,
-            minor_radius,
-            ..self
-        })
-    }
-
-    /// Return the center.
-    #[must_use]
-    pub const fn center(&self) -> &FinitePoint2 {
-        &self.center
-    }
-
-    /// Return the x axis.
-    #[must_use]
-    pub const fn x_axis(&self) -> &FinitePoint2 {
-        &self.x_axis
-    }
-
-    /// Return the y axis.
-    #[must_use]
-    pub const fn y_axis(&self) -> &FinitePoint2 {
-        &self.y_axis
-    }
-
-    /// Return the major radius.
-    #[must_use]
-    pub const fn major_radius(&self) -> PositiveReal {
-        self.major_radius
-    }
-
-    /// Return the minor radius.
-    #[must_use]
-    pub const fn minor_radius(&self) -> PositiveReal {
-        self.minor_radius
-    }
-
-    /// The same hyperbola traversed as `-t`: the second axis changes sign.
-    /// Negation keeps the axis finite and nonzero and every other field is
-    /// kept, so nothing is checked.
-    #[must_use]
-    pub fn reversed_about_zero(&self) -> Self {
-        Self {
-            y_axis: self.y_axis.negated(),
-            ..*self
-        }
-    }
-}
-
-impl TryFrom<HyperbolaPcurveWire> for HyperbolaPcurve {
-    type Error = &'static str;
-    fn try_from(wire: HyperbolaPcurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.center,
-            wire.x_axis,
-            wire.y_axis,
-            wire.major_radius,
-            wire.minor_radius,
-        )
+two_radius_conic_pcurve_impl! {
+    HyperbolaPcurve (HyperbolaPcurveWire) {
+        errors: [
+            "HyperbolaPcurve.center must be finite",
+            "HyperbolaPcurve.x_axis must be nonzero",
+            "HyperbolaPcurve.x_axis must be finite",
+            "HyperbolaPcurve.y_axis must be nonzero",
+            "HyperbolaPcurve.y_axis must be finite",
+        ],
+        major_err: "HyperbolaPcurve.major_radius must be positive and finite",
+        minor_err: "HyperbolaPcurve.minor_radius must be positive and finite",
     }
 }
 
@@ -1207,12 +1194,17 @@ struct HyperbolicPcurveWire {
 impl HyperbolicPcurve {
     /// Admit finite parameters that satisfy the carrier's numeric contract.
     pub fn try_new(center: Point2, cosine: Point2, sine: Point2) -> Result<Self, &'static str> {
-        if !(cosine.u.portable_hypot(cosine.v) > 0.0 || sine.u.portable_hypot(sine.v) > 0.0) {
-            return Err("HyperbolicPcurve.cosine/sine must not both be zero");
-        }
-        let center = FinitePoint2::new(center).ok_or("HyperbolicPcurve.center must be finite")?;
-        let cosine = FinitePoint2::new(cosine).ok_or("HyperbolicPcurve.cosine must be finite")?;
-        let sine = FinitePoint2::new(sine).ok_or("HyperbolicPcurve.sine must be finite")?;
+        let (center, cosine, sine) = admit_harmonic_basis(
+            center,
+            cosine,
+            sine,
+            [
+                "HyperbolicPcurve.center must be finite",
+                "HyperbolicPcurve.cosine must be finite",
+                "HyperbolicPcurve.sine must be finite",
+                "HyperbolicPcurve.cosine/sine must not both be zero",
+            ],
+        )?;
         Ok(Self {
             center,
             cosine,
@@ -1285,6 +1277,14 @@ struct TrimmedPcurveWire {
     basis: Box<PcurveGeometry>,
 }
 
+fn bounded_basis(
+    basis: Box<PcurveGeometry>,
+    err: &'static str,
+) -> Result<(Box<PcurveGeometry>, usize), &'static str> {
+    let depth = depth_above(basis.nesting_depth()).ok_or(err)?;
+    Ok((basis, depth))
+}
+
 impl TrimmedPcurve {
     /// Build from finite endpoints, checking their order and the basis depth.
     pub fn from_finite_parts(
@@ -1294,8 +1294,10 @@ impl TrimmedPcurve {
     ) -> Result<Self, &'static str> {
         let parameter_range = ParameterInterval::from_finite_endpoints(parameter_range.into())
             .map_err(|_| "TrimmedPcurve.parameter_range must be finite and ordered")?;
-        let depth = depth_above(basis.nesting_depth())
-            .ok_or("TrimmedPcurve.basis nests past the admitted inline basis depth")?;
+        let (basis, depth) = bounded_basis(
+            basis,
+            "TrimmedPcurve.basis nests past the admitted inline basis depth",
+        )?;
         Ok(Self {
             parameter_range,
             same_sense,
@@ -1377,8 +1379,10 @@ impl OffsetPcurve {
         distance: FiniteReal,
         basis: Box<PcurveGeometry>,
     ) -> Result<Self, &'static str> {
-        let depth = depth_above(basis.nesting_depth())
-            .ok_or("OffsetPcurve.basis nests past the admitted inline basis depth")?;
+        let (basis, depth) = bounded_basis(
+            basis,
+            "OffsetPcurve.basis nests past the admitted inline basis depth",
+        )?;
         Ok(Self {
             distance,
             basis,

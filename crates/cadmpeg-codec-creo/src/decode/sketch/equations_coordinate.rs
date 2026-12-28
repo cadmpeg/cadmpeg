@@ -7,13 +7,13 @@ use crate::feature::definitions::VariableType;
 use crate::linear_system::{uniquely_solved_variables, LinearRow, RowReduction};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::equations_scalar::{
-    complete_section_equations, reconcile_equation_value, section_equation_scalar_equality_values,
-    SectionScalarVariable,
+    complete_section_equations, equation_scalar_value, section_equation_scalar_equality_values,
+    variable_row_at, SectionScalarVariable,
 };
 use super::skamp::SectionPointSource;
 use crate::decode::quadratic::Coefficient;
@@ -79,28 +79,22 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
     };
     let incidences = equation_incidences(definition);
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    let row = |ordinal: Option<u32>| {
-        usize::try_from(ordinal?)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-    };
     equations
         .rows_without_opaque_values(variables)
         .filter_map(|equation| {
             if equation.function_id != 6 {
                 return None;
             }
-            let [Some(first_u), Some(first_v), Some(second_u), Some(second_v), Some(radius)] =
-                equation.arguments.as_slice()
+            let [first_u, first_v, second_u, second_v, radius] = equation.arguments.as_slice()
             else {
                 return None;
             };
             let (Some(first_u), Some(first_v), Some(second_u), Some(second_v), Some(radius)) = (
-                row(Some(*first_u)),
-                row(Some(*first_v)),
-                row(Some(*second_u)),
-                row(Some(*second_v)),
-                row(Some(*radius)),
+                variable_row_at(variables, *first_u),
+                variable_row_at(variables, *first_v),
+                variable_row_at(variables, *second_u),
+                variable_row_at(variables, *second_v),
+                variable_row_at(variables, *radius),
             ) else {
                 return None;
             };
@@ -117,13 +111,7 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
             {
                 return None;
             }
-            let radius_equality = scalar_equality_values
-                .get(&(radius.variable_type, radius.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
-            let radius_value =
-                reconcile_equation_value(radius.value.value(), radius_equality).ok()?;
+            let radius_value = equation_scalar_value(&scalar_equality_values, radius).ok()?;
             let stored_distance = radius_value.and_then(PositiveLength::new);
             if radius_value.is_some() && stored_distance.is_none() {
                 return None;
@@ -148,9 +136,7 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
                         let delta = [second[0] - first[0], second[1] - first[1]];
                         let distance = PositiveLength::new(delta[0].hypot(delta[1]))?;
                         if stored_distance.is_some_and(|stored| {
-                            !(FiniteReal::new(stored.get()))
-                                .zip(FiniteReal::new(distance.get()))
-                                .is_some_and(|(first, second)| approximately_equal(first, second))
+                            !approximately_equal(stored.get(), distance.get())
                         }) {
                             return None;
                         }
@@ -196,8 +182,8 @@ pub(in crate::decode) struct SectionRadiusDimension {
 }
 
 fn section_equation_dimension_scalar_value(
+    scalar_equality_values: &BTreeMap<SectionScalarVariable, Result<Option<f64>, ()>>,
     scalar: &crate::feature::definitions::FeatureVariableRow,
-    equality_value: Option<f64>,
     dimension_value: f64,
     strictly_positive: bool,
 ) -> Option<f64> {
@@ -208,14 +194,9 @@ fn section_equation_dimension_scalar_value(
     if !valid(dimension_value) {
         return None;
     }
-    let scalar_value = reconcile_equation_value(scalar.value.value(), equality_value).ok()?;
+    let scalar_value = equation_scalar_value(scalar_equality_values, scalar).ok()?;
     match scalar_value {
-        Some(value)
-            if valid(value)
-                && (FiniteReal::new(value))
-                    .zip(FiniteReal::new(dimension_value))
-                    .is_some_and(|(first, second)| approximately_equal(first, second)) =>
-        {
+        Some(value) if valid(value) && approximately_equal(value, dimension_value) => {
             Some(dimension_value)
         }
         _ => None,
@@ -252,12 +233,12 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
         .rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 3 && equation.arguments.len() == 3)
         .filter_map(|equation| {
-            let [Some(first), Some(second), Some(dimension)] = equation.arguments.as_slice() else {
+            let [first, second, dimension] = equation.arguments.as_slice() else {
                 return None;
             };
-            let first = variables.rows.get(usize::try_from(*first).ok()?)?;
-            let second = variables.rows.get(usize::try_from(*second).ok()?)?;
-            let dimension = variables.rows.get(usize::try_from(*dimension).ok()?)?;
+            let first = variable_row_at(variables, *first)?;
+            let second = variable_row_at(variables, *second)?;
+            let dimension = variable_row_at(variables, *dimension)?;
             if first.variable_type != second.variable_type
                 || !matches!(first.variable_type, VariableType::U | VariableType::V)
                 || dimension.variable_type != VariableType::Dimension
@@ -271,14 +252,9 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
             if !matches!(dimension_row.dimension_type, 1..=5) {
                 return None;
             }
-            let equality_value = scalar_equality_values
-                .get(&(dimension.variable_type, dimension.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
             let value = section_equation_dimension_scalar_value(
+                &scalar_equality_values,
                 dimension,
-                equality_value,
                 crate::decode::feature_history::dimensions::dimension_measurement_value(
                     dimension_row,
                 )?
@@ -318,11 +294,11 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
         .rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 2 && equation.arguments.len() == 2)
         .filter_map(|equation| {
-            let [Some(first), Some(second)] = equation.arguments.as_slice() else {
+            let [first, second] = equation.arguments.as_slice() else {
                 return None;
             };
-            let first = variables.rows.get(usize::try_from(*first).ok()?)?;
-            let second = variables.rows.get(usize::try_from(*second).ok()?)?;
+            let first = variable_row_at(variables, *first)?;
+            let second = variable_row_at(variables, *second)?;
             let (radius, scalar) = match (first.variable_type, second.variable_type) {
                 (VariableType::Radius, VariableType::Dimension) => (first, second),
                 (VariableType::Dimension, VariableType::Radius) => (second, first),
@@ -330,13 +306,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
             };
             let dimension = dimensions.rows.get(usize::try_from(scalar.key).ok()?)?;
             let dimension_value = dimension.value.resolved()?;
-            let radius_equality = scalar_equality_values
-                .get(&(radius.variable_type, radius.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
-            let radius_value =
-                reconcile_equation_value(radius.value.value(), radius_equality).ok()?;
+            let radius_value = equation_scalar_value(&scalar_equality_values, radius).ok()?;
             if dimension.dimension_type != 3
                 || radius_value.is_some_and(|value| {
                     !value.is_finite()
@@ -348,14 +318,9 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
             {
                 return None;
             }
-            let equality_value = scalar_equality_values
-                .get(&(scalar.variable_type, scalar.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
             let value = section_equation_dimension_scalar_value(
+                &scalar_equality_values,
                 scalar,
-                equality_value,
                 dimension_value,
                 true,
             )?;
@@ -452,12 +417,9 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
                 return None;
             }
             let zero_value = |row: &crate::feature::definitions::FeatureVariableRow| {
-                let equality_value = scalar_equality_values
-                    .get(&(row.variable_type, row.key))
-                    .copied()
-                    .unwrap_or(Ok(None))
-                    .ok()?;
-                reconcile_equation_value(row.value.value(), equality_value).ok()?
+                equation_scalar_value(&scalar_equality_values, row)
+                    .ok()
+                    .flatten()
             };
             if zero_value(first_zero) != Some(0.0) || zero_value(second_zero) != Some(0.0) {
                 return None;
@@ -505,10 +467,7 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
         .filter(|equation| equation.function_id == 33 && equation.arguments.len() == 9)
         .filter_map(|equation| {
             let rows: [Option<&crate::feature::definitions::FeatureVariableRow>; 9] =
-                std::array::from_fn(|index| {
-                    let ordinal = equation.arguments[index]?;
-                    variables.rows.get(usize::try_from(ordinal).ok()?)
-                });
+                std::array::from_fn(|index| variable_row_at(variables, equation.arguments[index]));
             let [
                 Some(first_u),
                 Some(first_v),
@@ -545,12 +504,8 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
             {
                 return None;
             }
-            let equality_value = scalar_equality_values
-                .get(&(auxiliary.variable_type, auxiliary.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
-            let auxiliary_value = reconcile_equation_value(auxiliary.value.value(), equality_value).ok()?;
+            let auxiliary_value =
+                equation_scalar_value(&scalar_equality_values, auxiliary).ok()?;
             if auxiliary_value != Some(0.0) {
                 return None;
             }
@@ -1011,11 +966,7 @@ pub(super) fn section_equal_length_coordinate_values(
         candidates
             .entry(missing)
             .and_modify(|candidate| {
-                if candidate.is_some_and(|candidate| {
-                    !(FiniteReal::new(candidate))
-                        .zip(FiniteReal::new(*value))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                }) {
+                if candidate.is_some_and(|candidate| !approximately_equal(candidate, *value)) {
                     *candidate = None;
                 }
             })
@@ -1048,17 +999,16 @@ fn quadratic_roots(
                         .max(1.0)
     });
     roots.sort_by(f64::total_cmp);
-    roots.dedup_by(|first, second| {
-        (FiniteReal::new(*first))
-            .zip(FiniteReal::new(*second))
-            .is_some_and(|(first, second)| approximately_equal(first, second))
-    });
+    roots.dedup_by(|first, second| approximately_equal(*first, *second));
     roots
 }
 
-pub(in crate::decode) fn approximately_equal(first: FiniteReal, second: FiniteReal) -> bool {
-    let scale = first.get().abs().max(second.get().abs()).max(1.0);
-    (first.get() - second.get()).abs() <= EPS_DISTANCE_AGREEMENT * scale
+pub(in crate::decode) fn approximately_equal(first: f64, second: f64) -> bool {
+    if !first.is_finite() || !second.is_finite() {
+        return false;
+    }
+    let scale = first.abs().max(second.abs()).max(1.0);
+    (first - second).abs() <= EPS_DISTANCE_AGREEMENT * scale
 }
 
 pub(in crate::decode) fn solve_section_coordinate_equations(

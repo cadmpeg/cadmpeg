@@ -1145,3 +1145,39 @@ fn a_small_arc_in_parameter_space_keeps_its_sweep() {
         assert!((end - std::f64::consts::PI).abs() < 1.0e-9, "{name}: {end}");
     }
 }
+
+#[test]
+fn full_circle_free_arc_uses_one_shared_vertex_and_point() {
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        100,
+        0,
+        "CIRCLE",
+        "00000000",
+        "100,0,0,0,10,0,10,0;",
+    )]));
+    let edge = result
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == "iges:model:edge#D1")
+        .expect("circle edge");
+    let ends = edge.ends.as_ref().expect("edge ends");
+    assert_eq!(ends.start, ends.end);
+    assert_eq!(result.ir().geometry.points.len(), 1);
+    assert_eq!(result.ir().geometry.vertices.len(), 1);
+}
+
+#[test]
+fn planar_segment_contact_handles_collinear_rounding() {
+    assert!(super::planar_point_on_segment(
+        [0.3, 0.1],
+        [0.0, 0.0],
+        [3.0, 1.0]
+    ));
+    assert!(super::planar_segments_intersect_beyond_endpoint(
+        [[0.0, 0.0], [3.0, 1.0]],
+        [[0.3, 0.1], [0.3, 1.0]],
+        None
+    ));
+}

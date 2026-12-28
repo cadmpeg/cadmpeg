@@ -435,3 +435,13 @@ fn hole_retains_points_and_placed_and_reports_disagreement() {
     );
     let _ = id::<FeatureId>("feature", "unused");
 }
+
+#[test]
+fn hole_points_and_placed_skips_construction_geometry_in_whole_sketch() {
+    let mut ir = hole_with_points_and_placed(vec![[10.0, 20.0, 5.0], [30.0, 40.0, 5.0]], true);
+    let mut construction_point =
+        sketch_entity("ref", PlanarCurve::Point(point(50.0, 60.0)), Vec::new());
+    construction_point.construction = Some(true);
+    ir.design.sketch_entities.push(construction_point);
+    assert_no_design_finding(&ir);
+}

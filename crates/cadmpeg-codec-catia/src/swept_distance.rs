@@ -210,7 +210,7 @@ impl Sweep<'_> {
         use cadmpeg_ir::eval::finite_or_refusal;
         match self {
             Self::Profile(profile, _) => Ok(finite_or_refusal(
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, profile, parameter),
+                cadmpeg_ir::eval::decode::curve_point(ctx, profile, parameter),
             )?
             .map(|point| Section::Swept(point.get()))),
             Self::RollingBall(definition) => {

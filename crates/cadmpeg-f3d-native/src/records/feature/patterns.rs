@@ -819,9 +819,9 @@ impl DesignRectangularPatternConstruction {
     }
 
     pub fn single_run(&self) -> Option<(u32, f64)> {
-        match (self.u_count.get(), self.v_count.get()) {
-            (count @ 2.., 1) => Some((count, self.u_extent)),
-            (1, count @ 2..) => Some((count, self.v_extent)),
+        match self.active_directions() {
+            [true, false] => Some((self.u_count.get(), self.u_extent)),
+            [false, true] => Some((self.v_count.get(), self.v_extent)),
             _ => None,
         }
     }
@@ -1193,6 +1193,36 @@ mod tests {
         let construction = super::DesignRectangularPatternConstruction::try_from(wire(3, 2.0));
         assert_eq!(construction.unwrap().single_run(), Some((3, 2.0)));
         assert!(super::DesignRectangularPatternConstruction::try_from(wire(3, 0.0)).is_err());
+    }
+
+    #[test]
+    fn single_active_axis_accepts_instances_when_other_axis_has_zero_extent() {
+        let wire = super::DesignRectangularPatternConstructionWire {
+            u_count: 3,
+            v_count: 2,
+            u_extent: 10.0,
+            v_extent: 0.0,
+            owner_record_indices: [1, 2, 3, 4],
+            value_offsets: [10, 20, 30, 40],
+            instances: None,
+            instance_search_cap: None,
+            directions: Vec::new(),
+            secondary_direction: None,
+            distribution: None,
+        };
+        let mut construction = super::DesignRectangularPatternConstruction::try_from(wire).unwrap();
+        assert_eq!(construction.active_direction_count(), 1);
+        assert_eq!(construction.single_run(), Some((3, 10.0)));
+        let instances = super::DesignRectangularPatternInstances::try_from(
+            super::DesignRectangularPatternInstancesWire {
+                record_indices: vec![10, 11, 12],
+                transforms: [super::SketchPlacementMatrix::IDENTITY; 3].to_vec(),
+                transform_offsets: vec![100, 200, 300],
+                component_occurrences: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(construction.try_set_instances(Some(instances)), Ok(()));
     }
 
     #[test]

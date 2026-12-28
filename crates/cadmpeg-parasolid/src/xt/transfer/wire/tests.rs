@@ -153,3 +153,48 @@ fn standalone_wire_ring_edge_with_two_null_loop_partner_fins_is_recognized() {
         assert!(!graph.closed_wire_ring_edge(19), "{bad_sense}");
     }
 }
+
+#[test]
+fn a_fin_whose_named_partner_is_not_in_the_stream_gives_no_wire_end() {
+    use crate::test_support::xt_nodes::XtNodes;
+    use crate::xt::layout_profile::ParasolidFixedLayout;
+    use crate::xt::project::ordered_point_candidates;
+    use crate::xt::topology::Graph;
+
+    let ends = |partner: u16| {
+        let mut nodes = XtNodes::new();
+        nodes
+            .fin(19, 1, 24, 24, 31, partner, 15, true)
+            .fin(24, 1, 19, 19, 30, 19, 15, false)
+            .vertex(30, 24, 40)
+            .vertex(31, 19, 41)
+            .point(40, [0.0; 3])
+            .point(41, [0.001, 0.0, 0.0]);
+        let graph = Graph::parse(&nodes.plain_nodes(), &ParasolidFixedLayout);
+        let identity = ParasolidIdentityProfile::new("test");
+        let profiles = XtProfiles::new(&identity, &ParasolidAnnotationProfile);
+        let scope = profiles
+            .identity
+            .scope(crate::xt::identity::XtScopeRole::Stream(0))
+            .expect("the scope");
+        let points = ordered_point_candidates(&graph)
+            .into_iter()
+            .map(|(position, node)| {
+                let id = cadmpeg_ir::ids::PointId::mint(format!("test:s0:point#{}", node.xmt()))
+                    .expect("identity grammar");
+                (node.xmt(), (id, position))
+            })
+            .collect();
+        let sense = Some(cadmpeg_ir::topology::Sense::Forward);
+        super::stored_wire_ends(&graph, &scope, profiles, &points, 19, sense)
+            .map(|ends| ends.map(|end| end.position.get()))
+    };
+    let stated = [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
+    assert_eq!(ends(24), Some(stated));
+    assert_eq!(
+        ends(1),
+        Some(stated),
+        "without a partner the previous FIN opens"
+    );
+    assert_eq!(ends(99), None);
+}

@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -17,7 +18,6 @@ use crate::design::configurations::{
     read, CellValue, ColumnRecords, ConfigurationTargets, OwnFeature, OwnParameter, ParameterCell,
     TableRows,
 };
-use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::rebase::Rebased;
 use crate::design_v11::parameters::formula::Vocabulary;
 use crate::writer::generate::design::parameters::printed_expression;
@@ -287,18 +287,15 @@ impl<'a> Columns<'a> {
         bindings: &Bindings,
         written: Option<&Destinations<'_>>,
     ) -> Result<TableRows, CodecError> {
-        match read(
+        let rows = readable(read(
             &documents.iter().collect::<Vec<_>>(),
             &Bound {
                 columns: self,
                 bindings,
                 written,
             },
-        ) {
-            Ok(projection) => Ok(projection),
-            Err(error) if is_fatal(&error) => Err(error),
-            Err(_) => Ok(TableRows::default()),
-        }
+        ))?;
+        Ok(rows.unwrap_or_default())
     }
 }
 

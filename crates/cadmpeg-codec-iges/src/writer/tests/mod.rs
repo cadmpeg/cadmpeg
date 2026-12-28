@@ -188,7 +188,7 @@ fn pcurve_samples(
                 ends.push([uv.u, uv.v]);
             }
             points.push(
-                cadmpeg_ir::eval::decode::surface_point_solved(&ctx, support, uv.u, uv.v)
+                cadmpeg_ir::eval::decode::surface_point(&ctx, support, uv.u, uv.v)
                     .expect("a point on the support")
                     .get(),
             );

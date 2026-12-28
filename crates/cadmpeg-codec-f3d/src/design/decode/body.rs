@@ -477,16 +477,6 @@ struct BodyMapRecord {
     bindings: Vec<BodyBinding>,
 }
 
-fn entity_has_type(meta: &crate::metastream::MetaStream, entity: u64, type_guid: &str) -> bool {
-    meta.types.iter().any(|design_type| {
-        design_type.is_type(type_guid)
-            && design_type
-                .entities
-                .values()
-                .any(|registered| *registered == entity)
-    })
-}
-
 #[derive(Clone, Copy)]
 enum ReferencePadding {
     None,
@@ -566,7 +556,7 @@ fn reference_has_type(
         .inline_type_guid
         .as_deref()
         .is_none_or(|guid| guid.eq_ignore_ascii_case(expected_type_guid))
-        && entity_has_type(meta, reference.target, expected_type_guid)
+        && crate::metastream::registered_as(&meta.types, reference.target, expected_type_guid)
 }
 
 /// The registration of one body-map carrier family, and the start of its frame.
@@ -747,8 +737,8 @@ fn parse_snapshot_body_map_frame(
         };
         if pairs.chunks_exact(16).any(|pair| {
             View::u64_le_at(pair, 8).is_none_or(|body_entity| {
-                !entity_has_type(
-                    meta,
+                !crate::metastream::registered_as(
+                    &meta.types,
                     body_entity,
                     cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 )
@@ -1413,7 +1403,7 @@ fn push_body_map_bindings(
                     binding.asm_key,
                     selector_ordinal,
                 )
-                .unwrap_or_else(|two| Some(two.first))
+                .map(|found| found.value)
             };
             if let Some(body) = body {
                 let first = lowest.entry(body.clone()).or_insert(binding.asm_key);
@@ -1555,20 +1545,11 @@ fn body_displays(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
 ) -> Result<HashMap<u64, BodyDisplay>, CodecError> {
-    let bodies = metadata
-        .types
-        .iter()
-        .filter(|row| {
-            row.version >= BODY_DISPLAY_FIRST_VERSION
-                && row
-                    .is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
-        })
-        .flat_map(|row| {
-            let version = row.version;
-            row.entities.values().map(move |entity| (*entity, version))
-        })
-        .collect::<HashMap<u64, u32>>();
-    if bodies.is_empty() {
+    let mut versions = metadata
+        .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
+    versions
+        .retain(|_, version| version.is_some_and(|version| version >= BODY_DISPLAY_FIRST_VERSION));
+    if versions.is_empty() {
         return Ok(HashMap::new());
     }
     Ok(
@@ -1581,7 +1562,7 @@ fn body_displays(
                         bytes,
                         frame.start,
                         frame.end,
-                        *bodies.get(&frame.entity_id)?,
+                        (*versions.get(&frame.entity_id)?)?,
                     )?,
                 ))
             })
@@ -2402,15 +2383,20 @@ mod tests {
         );
         with_scan(&archive, |scan| {
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let (selection, bindings) =
-                super::design_model_selection_and_bindings(&ctx, scan).unwrap();
+            let (_, bindings) = super::design_model_selection_and_bindings(&ctx, scan).unwrap();
             assert_eq!(bindings.len(), 1);
             assert_eq!(bindings[0].entity_suffix, 42);
-            let owners = selection
-                .losses
-                .iter()
-                .filter(|loss| loss.code == F3dLossCode::BodyOwnersUnread.kind());
-            assert_eq!(owners.count(), 1);
+            let given_up = crate::design::decode::meta::primary_frames_given_up(scan).unwrap();
+            assert_eq!(
+                given_up
+                    .iter()
+                    .map(crate::design::decode::record::GivenUpFrame::span)
+                    .collect::<Vec<_>>(),
+                [(
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
+                    0..32
+                )]
+            );
         });
     }
 

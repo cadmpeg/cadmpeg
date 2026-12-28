@@ -313,7 +313,7 @@ fn patch_direct_curve_body(
     let curve = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         cadmpeg_ir::geometry::analytic::CircleCurve::new(center, frame, radius),
     ));
-    let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
+    let values = cadmpeg_parasolid::xt::encode::curve_values(
         &curve,
         IR_TO_NATIVE,
         crate::writer::XT_PRODUCT_LABEL,
@@ -503,7 +503,7 @@ fn patch_direct_ellipse(
     let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
         cadmpeg_ir::geometry::analytic::EllipseCurve::new(center_3d, frame, radii),
     ));
-    let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
+    let values = cadmpeg_parasolid::xt::encode::curve_values(
         &curve,
         IR_TO_NATIVE,
         crate::writer::XT_PRODUCT_LABEL,

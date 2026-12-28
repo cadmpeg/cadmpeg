@@ -723,7 +723,7 @@ pub(super) fn decode(
             .iter()
             .any(|partial| super::representation::is_representation_name(&partial.name))
         {
-            if let Some(items) = representation_items(record) {
+            if let Some(items) = super::representation::items(record) {
                 for id in items.filter(|id| points.contains_key(id)) {
                     point_carriers.insert(id);
                 }
@@ -1000,7 +1000,7 @@ pub(super) fn decode(
         let representation_id = named_parameter(record, "PCURVE", 2).and_then(Value::reference);
         let Some(items) = representation_id
             .and_then(|representation| exchange.records().get(representation))
-            .and_then(representation_items)
+            .and_then(super::representation::items)
         else {
             continue;
         };
@@ -1282,7 +1282,7 @@ pub(super) fn decode(
                 },
             );
             ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
-            let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
             carrier_index.curves.insert(id, curve_index);
             if let Some(offset) = curve_parameter_offsets.get(&parent_step).copied() {
                 curve_parameter_offsets.insert(id, offset);
@@ -1401,7 +1401,7 @@ pub(super) fn decode(
             };
             ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
 
-            let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
 
             carrier_index.curves.insert(id, curve_index);
             typed.insert(id);
@@ -1541,7 +1541,7 @@ pub(super) fn decode(
         };
         let procedural = ProceduralCurve::new(construction, definition);
         ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
-        let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+        let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
         carrier_index.curves.insert(id, curve_index);
         if let Some(offset) = curve_parameter_offsets.get(&source_step).copied() {
             curve_parameter_offsets.insert(id, offset);
@@ -1722,7 +1722,7 @@ pub(super) fn decode(
             surface.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         ));
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2038,8 +2038,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(copied_surface(solved_geometry)),
             ));
-            let _attached =
-                procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface, construction)?;
             carrier_index
                 .surfaces
                 .insert(id, SurfaceIndex(ir.geometry.surfaces.len() - 1));
@@ -2102,7 +2101,7 @@ pub(super) fn decode(
             ir.geometry
                 .surfaces
                 .push(Surface::new(surface.clone(), geometry));
-            let _attached = procedural_admission.add_surface(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface,
                 ProceduralSurface::new(
@@ -2159,8 +2158,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             ));
-            let _attached =
-                procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface, construction)?;
             carrier_index.surfaces.insert(id, surface_index);
             typed.insert(id);
             true
@@ -2207,7 +2205,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(geometry),
             ));
-            let _attached = procedural_admission.add_surface(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface,
                 ProceduralSurface::new(
@@ -2413,7 +2411,7 @@ pub(super) fn decode(
             .and_then(Value::reference)
             .and_then(|representation| exchange.records().get(representation));
         let curve_steps = representation
-            .and_then(representation_items)
+            .and_then(super::representation::items)
             .into_iter()
             .flatten();
         let mut decoded = None;
@@ -2508,7 +2506,7 @@ pub(super) fn decode(
             continue;
         }
         let surface = SurfaceId::from(ids::data(kind!("surface"), id));
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2536,7 +2534,7 @@ pub(super) fn decode(
         if !carrier_index.surfaces.contains_key(&id) {
             continue;
         }
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2888,7 +2886,7 @@ pub(super) fn associate_free_representation_members(
         .matching_entity_ids(super::representation::is_representation_name)
         .filter_map(|id| exchange.records().get(id))
     {
-        let Some(items) = representation_items(representation) else {
+        let Some(items) = super::representation::items(representation) else {
             continue;
         };
         for member in items {
@@ -2994,15 +2992,6 @@ fn attach_unowned_carrier(
             attach_geometry_source(ir, FreeCarrier::Surface(index.0), source_id, name);
         }
     }
-}
-
-fn representation_items(record: &RawRecord) -> Option<impl Iterator<Item = u64> + '_> {
-    let items = record
-        .partials
-        .iter()
-        .flat_map(|partial| partial.parameters.iter())
-        .find_map(Value::list)?;
-    Some(items.iter().filter_map(Value::reference))
 }
 
 fn representation_item_name(record: &RawRecord) -> Option<&Value> {
@@ -3534,7 +3523,7 @@ fn retained_surface_curve_ids(
         .matching_entity_ids(super::representation::is_representation_name)
         .filter_map(|id| exchange.records().get(id))
     {
-        let Some(items) = representation_items(representation) else {
+        let Some(items) = super::representation::items(representation) else {
             continue;
         };
         for item in items {
@@ -3668,7 +3657,7 @@ fn resolve_unit_scales(
         if let Some(angle) = angle {
             add_unit_candidate(&mut angle_candidates, representation_id, angle);
         }
-        let Some(items) = representation_items(representation) else {
+        let Some(items) = super::representation::items(representation) else {
             continue;
         };
         let mut members = BTreeSet::new();
@@ -4611,41 +4600,29 @@ fn periodic_value(
     }
 }
 
-fn coordinate_rows(
-    record: &RawRecord,
-    scale: f64,
-) -> Option<std::vec::Vec<cadmpeg_ir::scalar::FinitePoint3>> {
-    for rows in record
+pub(super) fn coordinate_rows(record: &RawRecord, scale: f64) -> Option<Vec<FinitePoint3>> {
+    record
         .partials
         .iter()
         .flat_map(|partial| partial.parameters.iter())
         .filter_map(ValueExt::list)
-    {
-        let mut vertices = Vec::new();
-        let mut valid = true;
-        for row in rows {
-            let point = (|| {
-                let values = row.list()?;
-                if values.len() != 3 {
-                    return None;
-                }
-                FinitePoint3::new(Point3::new(
-                    values[0].number()? * scale,
-                    values[1].number()? * scale,
-                    values[2].number()? * scale,
-                ))
-            })();
-            let Some(point) = point else {
-                valid = false;
-                break;
-            };
-            vertices.push(point);
-        }
-        if valid && !vertices.is_empty() {
-            return Some(vertices);
-        }
-    }
-    None
+        .find_map(|rows| {
+            rows.iter()
+                .map(|row| {
+                    let values = row.list()?;
+                    if values.len() != 3 {
+                        return None;
+                    }
+                    let point = Point3::new(
+                        values[0].number()? * scale,
+                        values[1].number()? * scale,
+                        values[2].number()? * scale,
+                    );
+                    FinitePoint3::new(point)
+                })
+                .collect::<Option<Vec<_>>>()
+                .filter(|vertices| !vertices.is_empty())
+        })
 }
 
 fn named_coordinates(

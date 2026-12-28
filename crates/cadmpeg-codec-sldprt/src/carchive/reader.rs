@@ -5,11 +5,9 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
-use crate::word::word_at;
-use crate::word::Word;
-use crate::word::CLASS_TAG_BIT;
-use crate::word::LONG_CLASS_TAG_BIT;
-use crate::word::LONG_TAG_WORD;
+use crate::word::{
+    self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
+};
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -24,7 +22,7 @@ use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::declaration_at;
-use crate::framed_string::{text_range, MARKER};
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 
@@ -362,11 +360,24 @@ const NEW_CLASS_WORD: u16 = 0xffff;
 
 const FIELD_WORD_CEILING: u16 = 0x100;
 
+/// The top bytes of an f64 whose magnitude lies between 2^-15 and 2^17, without the exponent's low bits.
+const VALUE_TOP_BYTES: [u8; 4] = [0x3f, 0x40, 0xbf, 0xc0];
+
+/// Whether the byte before `end` closes an f64 of ordinary magnitude with a full mantissa: the bytes of such a value
+/// can hold a class tag, and the exponent's byte then reads as a small field word.
+fn ends_stored_value(bytes: &[u8], end: usize) -> bool {
+    let value = end
+        .checked_sub(size_of::<f64>())
+        .and_then(|at| bytes.get(at..end));
+    value.is_some_and(|value| {
+        VALUE_TOP_BYTES.contains(&value[7]) && value[..5].iter().all(|&byte| byte != 0)
+    })
+}
+
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
 
-const TAG_LEN: usize = 2;
-
-const LONG_TAG_LEN: usize = 6;
+/// The marker, schema and name length before the name of a class declaration.
+const DECLARATION_HEAD: usize = 6;
 
 const OPENING_BYTES: usize = 6;
 
@@ -1168,6 +1179,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) contexts: Vec<WalkedContext>,
     pub(crate) names: LayeredMap<usize, String>,
     pub(crate) marks: Vec<MarkOwner>,
+    /// Whether a jump took map indices for objects that no rule read.
     pub(crate) jumped: bool,
     pub(crate) native_body_lists: Arc<Vec<V>>,
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
@@ -1181,6 +1193,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) char_formats: Vec<WalkedCharFormat>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    /// The path of the file of each bend table that a flange holds.
+    pub(crate) bend_tables: Vec<String>,
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     pub(crate) positions: LayeredMap<u32, usize>,
@@ -1380,6 +1394,7 @@ pub(crate) struct Snapshot {
     char_formats: usize,
     layout_assumptions: usize,
     chamfer_identity_tails: usize,
+    bend_tables: usize,
     fillet_zero_blocks: usize,
     profile_inputs: usize,
     pattern_seeds: usize,
@@ -1490,6 +1505,7 @@ impl<'b> Reader<'b> {
             char_formats: Vec::new(),
             layout_assumptions: Vec::new(),
             chamfer_identity_tails: Vec::new(),
+            bend_tables: Vec::new(),
             fillet_zero_blocks: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: LayeredMap::default(),
@@ -1640,6 +1656,7 @@ impl<'b> Reader<'b> {
             char_formats: self.char_formats.len(),
             layout_assumptions: self.layout_assumptions.len(),
             chamfer_identity_tails: self.chamfer_identity_tails.len(),
+            bend_tables: self.bend_tables.len(),
             fillet_zero_blocks: self.fillet_zero_blocks.len(),
             profile_inputs: self.profile_inputs.len(),
             pattern_seeds: self.pattern_seeds.len(),
@@ -1744,6 +1761,7 @@ impl<'b> Reader<'b> {
             .truncate(snapshot.layout_assumptions);
         self.chamfer_identity_tails
             .truncate(snapshot.chamfer_identity_tails);
+        self.bend_tables.truncate(snapshot.bend_tables);
         self.fillet_zero_blocks
             .truncate(snapshot.fillet_zero_blocks);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
@@ -2127,8 +2145,9 @@ impl<'b> Reader<'b> {
         let from = self.p;
         self.p = to;
         if to > from {
-            self.jumped = true;
+            let first = self.counter;
             self.count_skipped(from, to.min(self.b.len()))?;
+            self.jumped |= self.counter != first;
         }
         Ok(())
     }
@@ -2197,6 +2216,7 @@ impl<'b> Reader<'b> {
     fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
         let counted = u32::from(next) < self.counter;
         match word_at(self.b, at + TAG_LEN) {
+            Word::Small | Word::Data if ends_stored_value(self.b, at + TAG_LEN + 1) => false,
             Word::End => false,
             Word::Declaration => {
                 declaration_at(self.b, at + TAG_LEN).is_some_and(|found| found.is_distinct())
@@ -2381,7 +2401,7 @@ impl<'b> Reader<'b> {
     /// position.
     fn cstring_text(&self) -> Res<Range<usize>> {
         self.check_depth_stop()?;
-        if !self.eq(self.p, &MARKER) {
+        if !self.eq(self.p, &STRING_MARKER) {
             return Err(match self.last_class() {
                 Some(class) => bad(format!("no CString at {} in {class}", self.p)),
                 None => bad(format!("no CString at {}", self.p)),
@@ -2406,10 +2426,10 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         self.last_tag = Some((at, w));
-        let opens_object = if w == 0x7fff {
-            self.pu32(self.p)? & 0x8000_0000 != 0
+        let opens_object = if w == LONG_TAG_WORD {
+            self.pu32(self.p)? & LONG_CLASS_TAG_BIT != 0
         } else {
-            w & 0x8000 != 0
+            w & CLASS_TAG_BIT != 0
         };
         if opens_object {
             self.check_object_depth()?;
@@ -2430,9 +2450,9 @@ impl<'b> Reader<'b> {
             self.known.insert(self.counter, class.clone());
             self.bump_counter()?;
             class
-        } else if w == 0x7fff {
+        } else if w == LONG_TAG_WORD {
             let v = self.u32()?;
-            if v & 0x8000_0000 == 0 {
+            if v & LONG_CLASS_TAG_BIT == 0 {
                 self.note_ref_pointer(v)?;
                 return Ok(Ptr::Ref {
                     index: v,
@@ -2440,19 +2460,20 @@ impl<'b> Reader<'b> {
                 });
             }
             self.known
-                .get(&(v & 0x7fff_ffff))
+                .get(&(v & !LONG_CLASS_TAG_BIT))
                 .cloned()
-                .ok_or_else(|| bad(format!("unknown long class index {}", v & 0x7fff_ffff)))?
-        } else if w & 0x8000 != 0 {
-            let index = u32::from(w & 0x7fff);
+                .ok_or_else(|| {
+                    bad(format!(
+                        "unknown long class index {}",
+                        v & !LONG_CLASS_TAG_BIT
+                    ))
+                })?
+        } else if w & CLASS_TAG_BIT != 0 {
+            let index = u32::from(w & !CLASS_TAG_BIT);
             match self.known.get(&index).cloned() {
                 Some(class) => class,
                 None => self.passed_class(index, at).ok_or_else(|| {
-                    bad(format!(
-                        "unknown class index {} at {}",
-                        w & 0x7fff,
-                        self.p - 2
-                    ))
+                    bad(format!("unknown class index {} at {}", index, self.p - 2))
                 })?,
             }
         } else {
@@ -2891,15 +2912,17 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {
-        let first = self.entity_reads.partition_point(|(end, _)| *end <= start);
-        let read = self.entity_reads[first..].iter();
-        read.map(|(_, entity)| entity.clone()).collect()
+        self.entities_in(start..usize::MAX)
     }
 
     /// What each component that the objects read in `span` hold names, in stream order.
     pub(crate) fn entities_in(&self, span: std::ops::Range<usize>) -> Vec<Option<WalkedEntity>> {
-        let read = self.entity_reads.iter();
-        read.filter(|(end, _)| *end > span.start && *end <= span.end)
+        let first = self
+            .entity_reads
+            .partition_point(|(end, _)| *end <= span.start);
+        self.entity_reads[first..]
+            .iter()
+            .take_while(|(end, _)| *end <= span.end)
             .map(|(_, entity)| entity.clone())
             .collect()
     }
@@ -3310,6 +3333,22 @@ impl<'b> Reader<'b> {
                 .is_some_and(|window| window.iter().all(|&byte| byte == 0))
     }
 
+    /// The length of the run of zero bytes at `at`, at most `most`. The end of the stream ends the
+    /// run.
+    pub(crate) fn zero_run(&self, at: usize, most: usize) -> usize {
+        let rest = self.b.get(at..).unwrap_or_default();
+        rest.iter()
+            .take(most)
+            .take_while(|&&byte| byte == 0)
+            .count()
+    }
+
+    /// Where a string stands behind at most `most` zero bytes at `at`.
+    pub(crate) fn string_after_zeros(&self, at: usize, most: usize) -> Option<usize> {
+        let string = at + self.zero_run(at, most);
+        self.eq(string, &STRING_MARKER).then_some(string)
+    }
+
     pub(crate) fn ffs(&self, at: usize, n: usize) -> bool {
         at.checked_add(n)
             .and_then(|end| self.b.get(at..end))
@@ -3340,19 +3379,39 @@ impl<'b> Reader<'b> {
     /// The class that a class tag at `at` names: a u16 with bit 15 set, or
     /// u16 `0x7fff` and a u32 with bit 31 set.
     pub(crate) fn tagged_class_at(&self, at: usize) -> Option<&Arc<str>> {
-        let word = self.pu16(at).ok()?;
-        let index = if word == 0x7fff {
-            let long = self.pu32(at + 2).ok()?;
-            if long & 0x8000_0000 == 0 {
-                return None;
-            }
-            long & 0x7fff_ffff
-        } else if word & 0x8000 != 0 && word != 0xffff {
-            u32::from(word & 0x7fff)
-        } else {
-            return None;
-        };
-        self.known.get(&index)
+        self.known.get(&self.class_tag_at(at)?)
+    }
+
+    /// The map index that the class tag at `at` names.
+    pub(crate) fn class_tag_at(&self, at: usize) -> Option<u32> {
+        self.check_depth_stop().ok()?;
+        word::class_tag_at(self.b, at).map(|(index, _)| index)
+    }
+
+    /// The map index that the back-reference at `at` names: a non-zero u16
+    /// with bit 15 clear, or u16 `0x7fff` and a u32 with bit 31 clear.
+    pub(crate) fn back_ref_at(&self, at: usize) -> Option<u32> {
+        self.check_depth_stop().ok()?;
+        word::back_ref_at(self.b, at).map(|(index, _)| index)
+    }
+
+    /// The class of the earlier object that the back-reference at `at` names.
+    pub(crate) fn back_ref_class(&self, at: usize) -> Option<&str> {
+        self.objs.get(&self.back_ref_at(at)?).map(|class| &**class)
+    }
+
+    /// Where the class tag or back-reference at `at` ends.
+    pub(crate) fn tag_end(&self, at: usize) -> usize {
+        word::tag_end(self.b, at)
+    }
+
+    /// Where the body of the object that opens at `at` starts: after its
+    /// class declaration or its class tag.
+    pub(crate) fn body_at(&self, at: usize) -> Res<usize> {
+        if self.eq(at, &[0xff; 2]) {
+            return Ok(at + DECLARATION_HEAD + usize::from(self.pu16(at + 4)?));
+        }
+        Ok(self.tag_end(at))
     }
 
     /// The little-endian f64 at `at`.

@@ -187,9 +187,7 @@ fn offset_radius(radius: NonZeroLength, distance: f64) -> Option<NonZeroLength> 
 mod tests {
     use super::*;
     use crate::eval::admission::EvaluationAdmission;
-    use crate::eval::{
-        offset_surface_partials, surface_partials_solved, surface_second_partials_solved,
-    };
+    use crate::eval::{offset_surface_partials, surface_partials, surface_second_partials};
     use crate::math::{Point3, Vector3};
     use crate::scalar::PositiveLength;
 
@@ -265,9 +263,9 @@ mod tests {
                 );
                 for (u, v) in [(0.0, 0.0), (0.7, 0.4), (2.5, -0.9)] {
                     let standard = EvaluationAdmission::Standard;
-                    let support = surface_second_partials_solved(standard, &source, u, v).unwrap();
+                    let support = surface_second_partials(standard, &source, u, v).unwrap();
                     let expected = offset_surface_partials(support, distance).unwrap();
-                    let actual = surface_partials_solved(standard, &offset, u, v).unwrap();
+                    let actual = surface_partials(standard, &offset, u, v).unwrap();
                     assert!(
                         actual.point.get().distance(expected.point.get()) < 1.0e-12,
                         "{source:?} at {distance}, ({u}, {v})"

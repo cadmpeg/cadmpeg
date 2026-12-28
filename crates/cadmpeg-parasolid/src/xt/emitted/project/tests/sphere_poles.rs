@@ -171,3 +171,22 @@ fn an_edge_without_a_curve_off_the_poles_stays_as_it_is_stored() {
         assert!(degenerate_points(&brep).is_empty(), "{corners:?}");
     }
 }
+
+#[test]
+fn an_edge_that_two_sphere_faces_share_collapses_once() {
+    let pole = Point3::new(0.0, 0.0, 2.0);
+    let mut brep = three_circles_and_one_bare_edge([pole, EQUATOR[0], EQUATOR[1], pole]);
+    let owner_loop = LoopId::mint("test:pole:loop#2").unwrap();
+    let mut face = brep.faces[0].clone();
+    face.id = FaceId::mint("test:pole:face#2").unwrap();
+    face.loops = FaceLoops::Unspecified {
+        loops: vec![owner_loop.clone()],
+    };
+    brep.loops.push(Loop {
+        id: owner_loop,
+        face: face.id.clone(),
+        boundary: brep.loops[0].boundary.clone(),
+    });
+    brep.faces.push(face);
+    assert_eq!(degenerate_points(&brep), [pole]);
+}

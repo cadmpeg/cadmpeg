@@ -9,8 +9,8 @@ use super::dense::{
 };
 use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
-    analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval, collapsed_edges,
-    point_vector, rational_four_arc_circle, straight_parameter_scale,
+    analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval,
+    collapsed_edges_dense, point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records;
 use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, Reachable};
@@ -1454,18 +1454,17 @@ fn collapsed_edges_need_one_vertex_and_a_point_carrier() {
         curve(20, "degenerate_curve"),
         curve(21, "intcurve-curve"),
     ];
-    let by_index = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect();
+    let view = RecordTableView::new(None, &records).expect("record table");
+    let reach = ReachableBits::from_reachable(
+        &view,
+        &Reachable {
+            edges: FastSet::from_iter([1, 2, 3, 4]),
+            ..Reachable::default()
+        },
+    );
 
-    let collapsed = collapsed_edges(
-        &records,
-        &by_index,
-        &FastSet::from_iter([1, 2, 3, 4]),
-        FORMAT,
-    )
-    .expect("edge indices fit");
+    let collapsed =
+        collapsed_edges_dense(&records, &view, &reach, &mut IdCache::new(FORMAT, &view));
 
     assert_eq!(
         collapsed,
@@ -1636,4 +1635,58 @@ fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
     assert!(neutral.annotation_records.is_empty());
     assert!(state.annotation_records.is_empty());
     assert!(history.withheld.is_empty());
+}
+
+/// `asm.md` §6.3: a negative ellipse ratio is a flipped parameterization, and
+/// the stored range is direct.
+#[test]
+fn an_edge_on_a_conic_of_negative_ratio_meets_its_vertices() {
+    for (ratio, end) in [("-0.5", "0 -2.5 0"), ("-1", "0 -5 0"), ("0.5", "0 2.5 0")] {
+        let source = format!(
+            "23200 0 1 0 \n\
+14 cadmpeg-tests 4 ACIS 0 \n\
+1 1e-06 1e-10 \n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $2 $0 #\n\
+shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 -1 $-1 $-1 $4 $2 $-1 $12 forward single #\n\
+loop $-1 -1 $-1 $-1 $5 $3 #\n\
+coedge $-1 -1 $-1 $5 $5 $-1 $6 forward $4 0 $-1 #\n\
+edge $-1 -1 $-1 $7 0 $8 1.5707963267948966 $5 $9 forward @7 unknown #\n\
+vertex $-1 -1 $-1 $6 0 $10 #\n\
+vertex $-1 -1 $-1 $6 0 $11 #\n\
+ellipse-curve $-1 -1 $-1 0 0 0 0 0 1 5 0 0 {ratio} I I #\n\
+point $-1 -1 $-1 5 0 0 #\n\
+point $-1 -1 $-1 {end} #\n\
+plane-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n\
+End-of-ASM-data \n"
+        );
+        crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+            let parsed = crate::sat::parse(ctx, source.as_bytes()).expect("synthetic SAT stream");
+            let header = parsed.header.as_kernel_header();
+            let brep = super::decode_with_header(
+                ctx,
+                &parsed.records,
+                source.as_bytes(),
+                Some(&header),
+                "stream",
+                FORMAT,
+                DecodePurpose::Model,
+            )
+            .expect("synthetic conic face decodes");
+            let edge = edge_by_record(&brep, 6);
+            let range = edge.param_range().expect("the edge states a range");
+            for (parameter, point) in range.get().into_iter().zip(&brep.points) {
+                let on_curve =
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &brep.curves[0].geometry, parameter)
+                        .expect("the conic evaluates")
+                        .get();
+                assert!(
+                    on_curve.distance(point.position().get()) < 1.0e-9,
+                    "ratio {ratio} at {parameter}: {on_curve:?}"
+                );
+            }
+        })
+        .expect("fixture is within the service input limit");
+    }
 }

@@ -2124,6 +2124,10 @@ fn a5_surface_with_offset(
                     Some((weights, tail, true))
                 });
             let Some((weights, tail, unmarked)) = decoded else {
+                refusal.push_solver(
+                    format_args!("a5 NURBS surface record at byte {source_offset}"),
+                    "states a weight program that fails row, flat, and direct decoding (including non-positive weights)",
+                );
                 return Ok(None);
             };
             let inferred = weights.inferred;

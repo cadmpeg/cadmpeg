@@ -25,8 +25,8 @@ macro_rules! one_zero_record {
 }
 
 macro_rules! rewrite_scalar {
-    ($type:ty) => {
-        impl crate::schema::rewrite::typed::RewriteIdentities for $type {
+    ([$($params:tt)*] $type:ty) => {
+        impl<$($params)*> crate::schema::rewrite::typed::RewriteIdentities for $type {
             const HAS_IDENTITY_FIELDS: bool = false;
             fn visit_identity_references(
                 &self,
@@ -43,6 +43,9 @@ macro_rules! rewrite_scalar {
                 Ok(self)
             }
         }
+    };
+    ($type:ty) => {
+        rewrite_scalar!([] $type);
     };
 }
 

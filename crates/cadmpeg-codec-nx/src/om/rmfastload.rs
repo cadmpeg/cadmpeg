@@ -20,13 +20,9 @@ pub(crate) struct TerminalAtom(AtomBytes);
 
 impl TerminalAtom {
     fn width(first: u8) -> Option<usize> {
-        match first {
-            0x00..=0x7f => Some(1),
-            0x80..=0x8f => Some(2),
-            0xa0..=0xaf => Some(3),
-            0xc0 => Some(4),
-            _ => None,
-        }
+        matches!(first, 0x00..=0x7f | 0x80..=0x8f | 0xa0..=0xaf | 0xc0)
+            .then(|| super::state_index::index_token_width(first))
+            .flatten()
     }
 
     fn from_bytes(bytes: &[u8]) -> Option<Self> {

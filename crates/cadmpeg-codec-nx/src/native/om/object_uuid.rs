@@ -91,13 +91,21 @@ pub(in crate::native) fn object_uuid_values(
                 continue;
             };
 
+            let start = records.partition_point(|record| {
+                record
+                    .offset
+                    .checked_add(record.bytes.len())
+                    .is_some_and(|record_end| record_end <= value.offset)
+            });
             let mut record_ids = Vec::new();
-            for (record_ordinal, record) in records.iter().enumerate() {
-                if record.offset >= frame_end
-                    || record
-                        .offset
-                        .checked_add(record.bytes.len())
-                        .is_none_or(|record_end| value.offset >= record_end)
+            for (record_ordinal, record) in records.iter().enumerate().skip(start) {
+                if record.offset >= frame_end {
+                    break;
+                }
+                if record
+                    .offset
+                    .checked_add(record.bytes.len())
+                    .is_none_or(|record_end| value.offset >= record_end)
                 {
                     continue;
                 }

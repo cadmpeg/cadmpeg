@@ -3,8 +3,8 @@
 
 use crate::analytic;
 use crate::nurbs::core::{
-    curve_block, early_close_projection_from_owned, owned_curve_cache_resolving_refs,
-    owned_surface_cache_resolving_refs, solved_curve_and_next_with_markers,
+    curve_block, owned_curve_cache_resolving_refs, owned_surface_cache_resolving_refs,
+    solved_curve_and_next,
 };
 use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_surface::{
@@ -889,17 +889,7 @@ fn solved_procedural_curve(
         .then(|| compound_definition(toks))
         .flatten()
         .map(|(definition, _)| definition);
-    let projection = (present & B_PROJECTION != 0)
-        .then(|| early_close_projection_from_owned(toks, &owned))
-        .flatten();
-    let (start, scope, markers) = match projection {
-        Some((start, scope)) => (start, scope, None),
-        None => {
-            let (start, scope, markers) = toks::cache_scope_with_markers_from_owned(toks, &owned)?;
-            (start, scope, Some(markers))
-        }
-    };
-    let (curve, next) = solved_curve_and_next_with_markers(toks, start, scope, markers)?;
+    let (curve, next) = solved_curve_and_next(toks, &owned)?;
     let cache_fit_tolerance = match next {
         Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
         _ => None,
@@ -1066,36 +1056,19 @@ fn embedded_deformable(
             }
         }
         3 => {
-            let mut leading_vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-            for vector in &mut leading_vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
-            let leading_parameter = cur.take_f64()?;
-            let leading_flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
-            let value = cur.take_position()?;
-            let trailing_point = Point3::new(
-                value[0] * LEN_TO_MM,
-                value[1] * LEN_TO_MM,
-                value[2] * LEN_TO_MM,
-            );
-            let mut trailing_vectors = [Vector3::new(0.0, 0.0, 0.0); 2];
-            for vector in &mut trailing_vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
-            let frame_parameter = cur.take_f64()?;
-            let frame_flags = [cur.take_bool()?, cur.take_bool()?];
-            let parameters = [cur.take_f64()?, cur.take_f64()?, cur.take_f64()?];
-            let trailing_flags = [
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-            ];
-            let trailing_parameter = cur.take_f64()?;
-            let trailing_value = cur.take_long()?;
+            let crate::nurbs::proc_surface::DeformableMode3 {
+                leading_vectors,
+                leading_parameter,
+                leading_flags,
+                trailing_point,
+                trailing_vectors,
+                frame_parameter,
+                frame_flags,
+                parameters,
+                trailing_flags,
+                trailing_parameter,
+                trailing_value,
+            } = crate::nurbs::proc_surface::take_deformable_mode3(&mut cur)?;
             EmbeddedDeformableData::Mode3 {
                 leading_vectors,
                 leading_parameter,
@@ -1175,10 +1148,7 @@ fn embedded_law_curve(
     let discontinuities = cur.take_float_arrays()?;
     let extension = cur.take_long()?;
     let primary = propagate_resource!(law_formula(ctx, &mut cur)?);
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    if count > 100_000 {
-        return None;
-    }
+    let count = cur.take_count()?;
     let mut additional = Vec::new();
     for _ in 0..count {
         additional.push(propagate_resource!(law_formula(ctx, &mut cur)?));
@@ -1395,15 +1365,8 @@ pub(super) struct StoredConic {
 }
 
 impl StoredConic {
-    /// The conic over its angular parameter. A negative ratio turns the minor
-    /// axis, which an analytic carrier states as the opposite normal.
     pub(super) fn geometry(&self, bounds: [Option<f64>; 2]) -> Option<CurveGeometry> {
-        let axis = if self.ratio < 0.0 {
-            self.normal.map(|component| -component)
-        } else {
-            self.normal
-        };
-        analytic::ellipse(self.center, axis, self.major, self.ratio)
+        analytic::ellipse(self.center, self.normal, self.major, self.ratio)
             .or_else(|| self.nurbs(bounds).map(SolvedCurveGeometry::Nurbs))
             .map(CurveGeometry::Solved)
     }
@@ -3199,7 +3162,7 @@ mod cache_form_tests {
                         if conic {
                             const MIN_CHART_SEPARATION_MM: f64 = 0.1;
                             let u = -7.0 * PI / 8.0;
-                            let cached = cadmpeg_ir::eval::decode::surface_point_solved(
+                            let cached = cadmpeg_ir::eval::decode::surface_point(
                                 &ctx,
                                 geometry.solved().unwrap(),
                                 u,

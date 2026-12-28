@@ -7,6 +7,7 @@ use super::{
     lp_ascii_filtered_view, lp_u32_bytes_at, lp_utf16_bounded_view, take_reference,
     MIN_PROPERTY_LEN,
 };
+use crate::bytes::Utf16Controls;
 use cadmpeg_core::decode::{bounded_count, View};
 
 // resource-cap: MAX_NAME_LEN = 2
@@ -65,7 +66,8 @@ impl<'a> PropertyValue<'a> {
                 (Self::Text(text), end)
             }
             PropertyType::WideText => {
-                let (text, end) = lp_utf16_bounded_view(bytes, at, 0..=bytes.len() / 2)?;
+                let (text, end) =
+                    lp_utf16_bounded_view(bytes, at, 0..=bytes.len() / 2, Utf16Controls::Allow)?;
                 (Self::WideText(text), end)
             }
             PropertyType::Reference => {

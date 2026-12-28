@@ -2046,6 +2046,9 @@ pub(crate) struct PropertyRecord {
     pub(crate) xml: RetainedXml,
 }
 
+/// In-flight byte budget shared by parallel archive inflation and shape decoding.
+pub(crate) const WAVE_BYTES: usize = 128 * 1024 * 1024;
+
 pub(crate) fn properties_by_owner<'a>(
     properties: impl IntoIterator<Item = &'a PropertyRecord>,
 ) -> HashMap<&'a str, Vec<&'a PropertyRecord>> {

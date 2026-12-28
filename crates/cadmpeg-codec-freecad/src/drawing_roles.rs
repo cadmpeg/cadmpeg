@@ -40,6 +40,45 @@ impl LinkTargets {
     }
 }
 
+/// Records that list each object through `Views`: clips/groups before sheets,
+/// first record in document order winning within each tier.
+pub(crate) fn listers(
+    records: &[DrawingRecord],
+    targets: &LinkTargets,
+    allows: impl Fn(Role, &crate::native::LinkTarget) -> bool,
+) -> HashMap<String, (DrawingId, Role)> {
+    let mut out = HashMap::new();
+    for sheets in [false, true] {
+        for record in records {
+            let Some(role) = role_of(record.kind.as_str()) else {
+                continue;
+            };
+            if !matches!(role, Role::Group | Role::Clip | Role::Sheet)
+                || (role == Role::Sheet) != sheets
+            {
+                continue;
+            }
+            let Some(own) = targets.id(&record.object) else {
+                continue;
+            };
+            for link in record
+                .relationships
+                .get("Views")
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|link| allows(role, link))
+            {
+                if let Some(object) = link.object() {
+                    out.entry(object.to_owned())
+                        .or_insert_with(|| (own.clone(), role));
+                }
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
     Sheet,

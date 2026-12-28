@@ -177,12 +177,12 @@ pub(crate) fn millimeter_scale(millimeters_per_unit: f64) -> crate::settings::Mi
     .expect("test millimetre scale");
     let units = crate::settings::UnitsAndTolerances {
         unit,
-        absolute_tolerance: crate::test_support::positive(0.01),
+        absolute_tolerance: Some(crate::test_support::positive(0.01)),
         absolute_tolerance_millimeters: cadmpeg_ir::scalar::PositiveLength::new(
             0.01 * millimeters_per_unit,
         ),
-        angular_tolerance: crate::test_support::positive_angle(0.1),
-        relative_tolerance: crate::test_support::positive(0.01),
+        angular_tolerance: Some(crate::test_support::positive_angle(0.1)),
+        relative_tolerance: Some(crate::test_support::positive(0.01)),
         distance_display: None,
     };
     let crate::settings::UnitBinding::Millimeters(scale) =

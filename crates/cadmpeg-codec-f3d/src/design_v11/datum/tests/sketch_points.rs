@@ -130,22 +130,26 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
     let selection = DesignWorkPointSketchPointSelection::try_new(
         record_index,
         DesignWorkPointSketchPointSelectionDraft {
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("264".to_owned())
-                .unwrap(),
-            asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: 10,
-            context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            context_id_offset: 50,
-            serialization_form:
-                cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
-            identity_record_index: record_index + 3,
-            identity_record_offset: identity_offset,
+            header: cadmpeg_f3d_native::records::feature::work_geometry::WorkPointSelectionHeaderDraft {
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("264".to_owned())
+                    .unwrap(),
+                asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                asset_id_offset: 10,
+                context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                context_id_offset: 50,
+                serialization_form:
+                    cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
+                identity_record_index: record_index + 3,
+                identity_record_offset: identity_offset,
+                next_record_index: record_index + 4,
+                next_byte_offset: identity_offset + u64_from_index(layout::LEN),
+            },
             identity_form: DesignWorkPointSketchPointIdentityForm::default(),
             sketch_record_index: 11,
             sketch_record_index_offset: identity_offset
@@ -154,8 +158,6 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
             point_persistent_id_offset: identity_offset
                 + u64_from_index(layout::POINT_PERSISTENT_ID),
             point_native_id: point_native_id.to_owned(),
-            next_record_index: record_index + 4,
-            next_byte_offset: identity_offset + u64_from_index(layout::LEN),
         },
     )
     .unwrap();

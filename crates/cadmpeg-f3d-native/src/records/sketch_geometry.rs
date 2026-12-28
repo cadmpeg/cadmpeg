@@ -691,41 +691,66 @@ impl SketchPointRecordForm<FiniteReal> {
 }
 
 impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
-    pub fn depth(&self) -> f64 {
+    fn versioned_header(&self) -> Option<(u32, f64, u64)> {
         match *self {
-            Self::Version0 { .. } => 0.0,
-            Self::Version8 { depth, .. }
-            | Self::Version10 { depth, .. }
-            | Self::Version10InlineTyped { depth, .. }
-            | Self::Version11 { depth, .. }
-            | Self::Version11InlineTyped { depth, .. } => depth.into(),
+            Self::Version0 { .. } => None,
+            Self::Version8 {
+                depth,
+                persistent_id,
+                ..
+            } => Some((8, depth.into(), persistent_id.get())),
+            Self::Version10 {
+                depth,
+                persistent_id,
+                ..
+            }
+            | Self::Version10InlineTyped {
+                depth,
+                persistent_id,
+                ..
+            } => Some((10, depth.into(), persistent_id.get())),
+            Self::Version11 {
+                depth,
+                persistent_id,
+                ..
+            }
+            | Self::Version11InlineTyped {
+                depth,
+                persistent_id,
+                ..
+            } => Some((11, depth.into(), persistent_id.get())),
         }
     }
 
-    pub fn class_version(&self) -> u32 {
-        match self {
-            Self::Version0 { .. } => 0,
-            Self::Version8 { .. } => 8,
-            Self::Version10 { .. } | Self::Version10InlineTyped { .. } => 10,
-            Self::Version11 { .. } | Self::Version11InlineTyped { .. } => 11,
-        }
-    }
-
-    fn companion_prefix_present_zero(&self) -> bool {
+    fn v11_fields(&self) -> Option<(Option<u64>, bool)> {
         match *self {
             Self::Version11 {
+                entity_genesis,
                 companion_prefix_present_zero,
                 ..
             }
             | Self::Version11InlineTyped {
+                entity_genesis,
                 companion_prefix_present_zero,
                 ..
-            } => companion_prefix_present_zero,
+            } => Some((entity_genesis, companion_prefix_present_zero)),
             Self::Version0 { .. }
             | Self::Version8 { .. }
             | Self::Version10 { .. }
-            | Self::Version10InlineTyped { .. } => false,
+            | Self::Version10InlineTyped { .. } => None,
         }
+    }
+
+    pub fn depth(&self) -> f64 {
+        self.versioned_header().map_or(0.0, |(_, depth, _)| depth)
+    }
+
+    pub fn class_version(&self) -> u32 {
+        self.versioned_header().map_or(0, |(version, _, _)| version)
+    }
+
+    fn companion_prefix_present_zero(&self) -> bool {
+        self.v11_fields().is_some_and(|(_, present)| present)
     }
 
     pub fn with_companion_prefix_present_zero(self, present_zero: bool) -> Option<Self> {
@@ -778,14 +803,7 @@ impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
     }
 
     pub fn persistent_id(&self) -> Option<u64> {
-        match *self {
-            Self::Version0 { .. } => None,
-            Self::Version8 { persistent_id, .. }
-            | Self::Version10 { persistent_id, .. }
-            | Self::Version10InlineTyped { persistent_id, .. }
-            | Self::Version11 { persistent_id, .. }
-            | Self::Version11InlineTyped { persistent_id, .. } => Some(persistent_id.get()),
-        }
+        self.versioned_header().map(|(_, _, id)| id)
     }
 
     fn stored_flags(&self) -> &[bool] {
@@ -1122,14 +1140,9 @@ impl SketchPoint {
     }
 
     pub fn entity_genesis(&self) -> Option<u64> {
-        match self.record_form {
-            SketchPointRecordForm::Version11 { entity_genesis, .. }
-            | SketchPointRecordForm::Version11InlineTyped { entity_genesis, .. } => entity_genesis,
-            SketchPointRecordForm::Version0 { .. }
-            | SketchPointRecordForm::Version8 { .. }
-            | SketchPointRecordForm::Version10 { .. }
-            | SketchPointRecordForm::Version10InlineTyped { .. } => None,
-        }
+        self.record_form
+            .v11_fields()
+            .and_then(|(genesis, _)| genesis)
     }
 
     pub fn persistent_id(&self) -> Option<u64> {

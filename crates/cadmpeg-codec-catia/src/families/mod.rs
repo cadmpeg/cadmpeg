@@ -93,18 +93,15 @@ pub(crate) const ROUTES: &[Route] = &[
     },
 ];
 
-pub(crate) fn try_decode_wire_fallback(
-    ctx: &DecodeContext<'_>,
-    scan: &FamilyScan,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<FamilyOutput>, CodecError> {
-    freeform::try_decode_freeform_surfaces(ctx, scan, refusal)
-}
+pub(crate) use freeform::try_decode_freeform_surfaces as try_decode_wire_fallback;
+pub(crate) use standard::decode::try_decode_standard;
 
-pub(crate) fn try_decode_standard(
-    ctx: &DecodeContext<'_>,
-    scan: &FamilyScan,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<FamilyOutput>, CodecError> {
-    standard::decode::try_decode_standard(ctx, scan, refusal)
+pub(in crate::families) fn pass_or_limit<T>(
+    result: Result<T, CodecError>,
+) -> Option<Result<T, CodecError>> {
+    match result {
+        Ok(value) => Some(Ok(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Some(Err(error)),
+        Err(_) => None,
+    }
 }

@@ -42,7 +42,7 @@ order = [
 
 [cadmpeg-ir]
 order = [
-    ["arena_records", "bounds", "bytes", "compare", "disjoint_set", "hash", "identity_hash", "json_text", "members", "reference_walk", "string_values", "structural_order", "up_axis"],
+    ["arena_records", "bounds", "bytes", "compare", "disjoint_set", "hash", "identity_hash", "json_text", "members", "reference_walk", "structural_order", "up_axis"],
     ["ids", "math", "numeric", "one_zero", "scalar", "transform", "units"],
     ["arenas", "assets", "identity_rewrite", "provenance", "schema"],
     ["brep", "geometry", "point_cloud", "subd", "topology"],
@@ -50,7 +50,7 @@ order = [
     ["declared_measures", "process", "references", "report", "tessellation"],
     ["appearance", "attributes", "container", "drawings", "native", "physics", "pmi", "presentation", "products"],
     ["document"],
-    ["annotations", "display", "document_digest", "index", "native_refs", "past_bounds"],
+    ["annotations", "display", "document_digest", "index", "native_refs", "past_bounds", "string_values"],
     ["eval", "normalize", "queries", "source_fidelity", "unknown"],
     ["changes", "give_up", "part21"],
     ["codec", "diff", "examples", "read", "repro"],

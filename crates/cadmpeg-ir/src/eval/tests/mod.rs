@@ -15,10 +15,9 @@ use crate::eval::test_support::model_surface_second_partials_by_id;
 
 use crate::eval::nurbs_curve_speed_bound;
 use crate::eval::nurbs_surface_isocurve;
-use crate::eval::nurbs_surface_parameter_near_point;
+use crate::eval::nurbs_surface_parameter_and_point_near_point;
 use crate::eval::nurbs_surface_parameter_segment_chord_bound;
 use crate::eval::nurbs_surface_parameter_within_tolerance;
-use crate::eval::nurbs_surface_parameter_within_tolerance_with_budget;
 
 use crate::eval::rolling_ball_jet_point;
 use crate::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
@@ -256,10 +255,10 @@ fn rolling_ball_jet_evaluation_interpolates_spine_and_sweeps_arc() {
     assert!(start.z.abs() <= TEST_TOLERANCE);
     assert!(rolling_ball_jet_point(&definition, 5.0, 1.0).is_ok());
     let on_span = crate::eval::rolling_ball_jet_point_on_span;
-    let end = on_span(&definition, 3.5, 2.0, 2.0).expect("declared span endpoint");
+    let end = on_span(&definition, 3.5, 2.0, 2.0, false).expect("declared span endpoint");
     assert!(end.distance(Point3::new(-1.5, 0.0, 0.0)) <= TEST_TOLERANCE);
     assert_eq!(
-        on_span(&definition, 3.5, 2.5, 2.0),
+        on_span(&definition, 3.5, 2.5, 2.0, false),
         Err(crate::eval::EvaluationFailure::NoValue)
     );
     assert_eq!(
@@ -400,7 +399,7 @@ fn rolling_ball_jet_evaluation_uses_fixed_radius_frame() {
     assert!((point.x - expected.x).abs() <= TEST_TOLERANCE);
     assert!((point.y - expected.y).abs() <= TEST_TOLERANCE);
     assert!((point.z - expected.z).abs() <= TEST_TOLERANCE);
-    let local = crate::eval::variable_rolling_ball_jet_point_on_span(&definition, 3.5, 0.5, 2.0)
+    let local = crate::eval::rolling_ball_jet_point_on_span(&definition, 3.5, 0.5, 2.0, true)
         .expect("jet point with interpolated radius");
     assert!(local.distance(Point3::new(0.0, root_two, 0.0)) <= TEST_TOLERANCE);
 }
@@ -427,7 +426,7 @@ fn budgeted_nurbs_surface_evaluation_charges_degree_work() {
     let budget = WorkBudget::new(27);
     assert!(crate::eval::admission::EvaluationAdmission::Standard
         .within_work_slice(&budget, |admission| crate::eval::nurbs_surface_partials(
-            admission, &surface, 0.25, 0.75
+            admission, &surface, 0.25, 0.75, None,
         ))
         .is_err());
     assert!(budget.exhausted());
@@ -435,7 +434,7 @@ fn budgeted_nurbs_surface_evaluation_charges_degree_work() {
     let budget = WorkBudget::new(28);
     assert!(crate::eval::admission::EvaluationAdmission::Standard
         .within_work_slice(&budget, |admission| crate::eval::nurbs_surface_partials(
-            admission, &surface, 0.25, 0.75
+            admission, &surface, 0.25, 0.75, None,
         ))
         .is_ok());
     assert_eq!(budget.consumed(), 28);
@@ -558,6 +557,7 @@ fn degree_zero_nurbs_surface_has_an_exact_parameter_segment_bound() {
         &surface,
         [Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
         [point, point],
+        None,
     )
     .expect("bound the NURBS surface segment's chord deviation")
     .expect("degree-zero surface bound");
@@ -586,6 +586,7 @@ fn degree_zero_nurbs_surface_patch_spans_use_their_matching_poles() {
             &surface,
             [Point2::new(range[0], 0.0), Point2::new(range[1], 1.0)],
             [pole, pole],
+            None,
         )
         .expect("bound the NURBS surface segment's chord deviation")
         .expect("degree-zero patch span bound");
@@ -626,6 +627,7 @@ fn nurbs_surface_parameter_segment_bound_splits_internal_knots() {
         &surface,
         parameters,
         endpoints,
+        None,
     )
     .expect("bound the NURBS surface segment's chord deviation")
     .expect("multi-span rational Bézier residual bound");

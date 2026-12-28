@@ -90,84 +90,64 @@ enum WorkPointCarrierRef<'a> {
 }
 
 #[derive(Serialize)]
+pub(super) struct WorkPointSelectionHeaderRef<'a> {
+    pub(super) class_tag: &'a str,
+    pub(super) asset_id: &'a super::DesignRelaxedGuidText,
+    pub(super) asset_id_offset: u64,
+    pub(super) context_id: &'a super::DesignRelaxedGuidText,
+    pub(super) context_id_offset: u64,
+    #[serde(skip_serializing_if = "crate::history_records::is_default")]
+    pub(super) serialization_form: super::SelectionSerializationForm,
+    pub(super) identity_record_index: u32,
+    pub(super) identity_record_offset: u64,
+    pub(super) next_record_index: u32,
+    pub(super) next_byte_offset: u64,
+}
+
+#[derive(Serialize)]
 struct OriginPlaneSelectionRef<'a> {
-    class_tag: &'a str,
-    asset_id: &'a super::DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: &'a super::DesignRelaxedGuidText,
-    context_id_offset: u64,
-    identity_record_index: u32,
-    identity_record_offset: u64,
+    #[serde(flatten)]
+    header: WorkPointSelectionHeaderRef<'a>,
     primary_identity: u64,
     primary_identity_offset: u64,
     plane: u8,
-    next_record_index: u32,
-    next_byte_offset: u64,
 }
 
 impl<'a> OriginPlaneSelectionRef<'a> {
     fn new(selection: &'a DesignWorkPointOriginPlaneSelection, record_index: u32) -> Self {
         Self {
-            class_tag: selection.class_tag.as_str(),
-            asset_id: selection.asset_id(),
-            asset_id_offset: selection.asset_id_offset(),
-            context_id: selection.context_id(),
-            context_id_offset: selection.context_id_offset(),
-            identity_record_index: record_index + 3,
-            identity_record_offset: selection.identity_record_offset(),
+            header: selection.header.wire_ref(record_index, 29),
             primary_identity: selection.primary_identity,
             primary_identity_offset: selection.primary_identity_offset(),
             plane: selection.plane,
-            next_record_index: record_index + 4,
-            next_byte_offset: selection.next_byte_offset(),
         }
     }
 }
 
 #[derive(Serialize)]
 struct PlaneSelectionRef<'a> {
-    class_tag: &'a str,
-    asset_id: &'a super::DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: &'a super::DesignRelaxedGuidText,
-    context_id_offset: u64,
-    identity_record_index: u32,
-    identity_record_offset: u64,
+    #[serde(flatten)]
+    header: WorkPointSelectionHeaderRef<'a>,
     primary_identity: u64,
     primary_identity_offset: u64,
     work_plane_scope_record_index: u32,
-    next_record_index: u32,
-    next_byte_offset: u64,
 }
 
 impl<'a> PlaneSelectionRef<'a> {
     fn new(selection: &'a DesignWorkPointPlaneSelection, record_index: u32) -> Self {
         Self {
-            class_tag: selection.class_tag.as_str(),
-            asset_id: &selection.asset_id,
-            asset_id_offset: selection.asset_id_offset,
-            context_id: &selection.context_id,
-            context_id_offset: selection.context_id_offset,
-            identity_record_index: record_index + 3,
-            identity_record_offset: selection.identity_record_offset,
+            header: selection.header.wire_ref(record_index, 29),
             primary_identity: selection.primary_identity,
             primary_identity_offset: selection.primary_identity_offset(),
             work_plane_scope_record_index: selection.work_plane_scope_record_index,
-            next_record_index: record_index + 4,
-            next_byte_offset: selection.next_byte_offset(),
         }
     }
 }
 
 #[derive(Serialize)]
 struct SketchPointSelectionRef<'a> {
-    class_tag: &'a str,
-    asset_id: &'a super::DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: &'a super::DesignRelaxedGuidText,
-    context_id_offset: u64,
-    identity_record_index: u32,
-    identity_record_offset: u64,
+    #[serde(flatten)]
+    header: WorkPointSelectionHeaderRef<'a>,
     #[serde(skip_serializing_if = "crate::history_records::is_default")]
     identity_form: DesignWorkPointSketchPointIdentityForm,
     sketch_record_index: u32,
@@ -175,28 +155,19 @@ struct SketchPointSelectionRef<'a> {
     point_persistent_id: u64,
     point_persistent_id_offset: u64,
     point_native_id: &'a str,
-    next_record_index: u32,
-    next_byte_offset: u64,
 }
 
 impl<'a> SketchPointSelectionRef<'a> {
     fn new(selection: &'a DesignWorkPointSketchPointSelection, record_index: u32) -> Self {
+        let frame_len = cadmpeg_core::decode::u64_from_index(selection.identity_form.len());
         Self {
-            class_tag: selection.class_tag.as_str(),
-            asset_id: &selection.asset_id,
-            asset_id_offset: selection.asset_id_offset,
-            context_id: &selection.context_id,
-            context_id_offset: selection.context_id_offset,
-            identity_record_index: record_index + 3,
-            identity_record_offset: selection.identity_record_offset,
+            header: selection.header.wire_ref(record_index, frame_len),
             identity_form: selection.identity_form,
             sketch_record_index: selection.sketch_record_index,
             sketch_record_index_offset: selection.sketch_record_index_offset(),
             point_persistent_id: selection.point_persistent_id,
             point_persistent_id_offset: selection.point_persistent_id_offset(),
             point_native_id: &selection.point_native_id,
-            next_record_index: record_index + 4,
-            next_byte_offset: selection.next_byte_offset(),
         }
     }
 }

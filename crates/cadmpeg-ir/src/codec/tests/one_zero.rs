@@ -47,6 +47,7 @@ use crate::ids::TessellationId;
             decoded(ir),
             crate::format_id!("test"),
             &Strictness::default(),
+            crate::codec::ContentDigest::Record,
         )
         .unwrap();
         ctx.finish_session().unwrap();

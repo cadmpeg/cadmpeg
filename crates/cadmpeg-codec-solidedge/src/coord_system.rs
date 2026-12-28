@@ -10,9 +10,10 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Unstated;
 
-use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, CSYS_CLASS};
+use crate::feature_list::{
+    apply, feature_id, feature_indices, keep_native, Kind, Listed, CSYS_CLASS,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::placement::placement;
 use crate::proxy::counted_name_end;
@@ -120,20 +121,19 @@ pub(crate) fn project(
             continue;
         };
         let Some(object) = cluster.object(entry.object) else {
-            feature.unstated = Some(Unstated::Members);
-            losses.push(SolidEdgeLossCode::FeatureCsysUnread.note(format!(
-                "coordinate system {:#x}: object is absent",
-                entry.object
-            )));
+            apply(
+                feature,
+                Err((
+                    SolidEdgeLossCode::FeatureCsysUnread,
+                    format!("coordinate system {:#x}: object is absent", entry.object),
+                )),
+                losses,
+            );
             continue;
         };
         let native_options = stored_options(cluster, types, &object);
-        match frame(&object) {
+        let projected = match frame(&object) {
             Ok(built) => {
-                feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                    native_options,
-                    ..Datum::new(DatumElement::Frame(built))
-                }));
                 losses.push(
                     SolidEdgeLossCode::FeatureCsysConstructionAssumed.note(format!(
                         "coordinate system {:#x} is stated at its stored world frame and does not \
@@ -141,6 +141,13 @@ pub(crate) fn project(
                         entry.object
                     )),
                 );
+                Ok((
+                    FeatureOperation::Datum(Box::new(Datum {
+                        native_options,
+                        ..Datum::new(DatumElement::Frame(built))
+                    })),
+                    false,
+                ))
             }
             Err(reason) => {
                 keep_native(feature, CSYS_CLASS, native_options);
@@ -148,8 +155,10 @@ pub(crate) fn project(
                     SolidEdgeLossCode::FeatureCsysUnread
                         .note(format!("coordinate system {:#x}: {reason}", entry.object)),
                 );
+                continue;
             }
-        }
+        };
+        apply(feature, projected, losses);
     }
 }
 

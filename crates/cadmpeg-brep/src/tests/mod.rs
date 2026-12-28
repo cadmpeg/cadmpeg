@@ -1062,3 +1062,89 @@ fn sketch_bspline_brep_periodic_count_relation() {
     );
     assert!(test_parse_text(input.replace("2 1 3 1 4 1", "2 2 3 1 4 1").as_bytes()).is_err());
 }
+
+fn binary_bspline_curve_bytes(degree: u16, poles: &[[f64; 3]], knots: &[(f64, i32)]) -> Vec<u8> {
+    let mut bytes = vec![7_u8, 0_u8, 0_u8];
+    bytes.extend_from_slice(&degree.to_le_bytes());
+    bytes.extend_from_slice(&i32::try_from(poles.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(&i32::try_from(knots.len()).unwrap().to_le_bytes());
+    for pole in poles {
+        for coord in pole {
+            bytes.extend_from_slice(&coord.to_le_bytes());
+        }
+    }
+    for (knot, mult) in knots {
+        bytes.extend_from_slice(&knot.to_le_bytes());
+        bytes.extend_from_slice(&mult.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn binary_bspline_refuses_knot_multiplicity_above_degree_plus_one() {
+    let bytes = binary_bspline_curve_bytes(
+        2,
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        &[(0.0, 4), (1.0, 2)],
+    );
+    let mut cursor = BinaryCursor::new(&bytes);
+    let error = read_curve(&mut cursor, 0, 1).expect_err("multiplicity 4 exceeds degree + 1");
+    assert!(matches!(error, CodecError::Malformed(_)), "{error:?}");
+}
+
+#[test]
+fn text_and_binary_bspline_treat_degree_70_alike() {
+    use std::fmt::Write;
+    let poles = (0..71)
+        .map(|i| [f64::from(i), 0.0, 0.0])
+        .collect::<Vec<_>>();
+    let bin = binary_bspline_curve_bytes(70, &poles, &[(0.0, 71), (1.0, 71)]);
+    let mut text = String::from("7 0 0 70 71 2");
+    for pole in &poles {
+        write!(text, " {} {} {}", pole[0], pole[1], pole[2]).unwrap();
+    }
+    text.push_str(" 0 71 1 71");
+    let text_res = read_curve(&mut TextLexer::new(&text), 0, 1);
+    let bin_res = read_curve(&mut BinaryCursor::new(&bin), 0, 1);
+    assert_eq!(
+        text_res.is_ok(),
+        bin_res.is_ok(),
+        "text={text_res:?}, bin={bin_res:?}"
+    );
+}
+
+#[test]
+fn binary_pcurve_with_surplus_knots_drops_only_the_pcurve() {
+    let mut bytes = vec![7_u8, 0_u8, 0_u8];
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&2_i32.to_le_bytes());
+    let knot_count = 600_000_i32;
+    bytes.extend_from_slice(&knot_count.to_le_bytes());
+    for coord in [0.0_f64, 0.0, 1.0, 0.0] {
+        bytes.extend_from_slice(&coord.to_le_bytes());
+    }
+    for i in 0..knot_count {
+        bytes.extend_from_slice(&f64::from(i).to_le_bytes());
+        bytes.extend_from_slice(&2_i32.to_le_bytes());
+    }
+    let mut cursor = BinaryCursor::new(&bytes);
+    let result = read_curve2d(&mut cursor, 0, 1);
+    assert!(
+        result.is_ok(),
+        "binary pcurve should read like text: {result:?}"
+    );
+}
+
+#[test]
+fn text_surface_kind_300_is_not_implemented_like_kind_200() {
+    let res_200 = read_surface(&mut TextLexer::new("200"), 0, 1);
+    let res_300 = read_surface(&mut TextLexer::new("300"), 0, 1);
+    assert!(
+        matches!(res_200, Err(CodecError::NotImplemented(_))),
+        "{res_200:?}"
+    );
+    assert!(
+        matches!(res_300, Err(CodecError::NotImplemented(_))),
+        "{res_300:?}"
+    );
+}

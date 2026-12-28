@@ -44,7 +44,7 @@ use crate::unknown::part::GivenUpPart;
 
 pub(crate) mod outside;
 mod references;
-mod restate;
+pub(crate) mod restate;
 pub(crate) mod stand_in;
 
 use restate::{names, Restate, Schema};
@@ -503,8 +503,14 @@ pub(crate) fn give_up(
     Ok(losses)
 }
 
-/// Removes each seed, in order: every copy of it, each record that needs
-/// it, transitively, and each mark a record that holds it by a parent
+#[derive(Clone, Copy)]
+pub(crate) enum ReleaseMode {
+    Drop,
+    Unstate,
+}
+
+/// Removes or unstates each seed, in order: every copy of it, each record that
+/// needs it, transitively, and each mark a record that holds it by a parent
 /// pointer or as a member takes (§3.3). A seed an earlier seed's removal
 /// dropped is skipped.
 ///
@@ -512,31 +518,16 @@ pub(crate) fn give_up(
 ///
 /// A resource refusal for a rewritten `unknowns` arena or for the walk of
 /// the carriers.
-pub(crate) fn drop_records(
+pub(crate) fn release_records(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     seeds: Vec<Seed>,
+    mode: ReleaseMode,
 ) -> Result<Vec<(Seed, Released)>, CodecError> {
-    release_records(ctx, ir, seeds, remove)
-}
-
-pub(crate) fn unstate_records(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    seeds: Vec<Seed>,
-) -> Result<Vec<(Seed, Released)>, CodecError> {
-    release_records(ctx, ir, seeds, unstate)
-}
-
-type Release =
-    fn(&DecodeContext<'_>, &mut CadIr, &mut Cascade, &Seed) -> Result<Option<Released>, CodecError>;
-
-fn release_records(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    seeds: Vec<Seed>,
-    release: Release,
-) -> Result<Vec<(Seed, Released)>, CodecError> {
+    let release = match mode {
+        ReleaseMode::Drop => remove,
+        ReleaseMode::Unstate => unstate,
+    };
     let mut cascade = Cascade::new(ctx, ir, NativeLinks::Read, &BTreeSet::new())?;
     let mut released_seeds = Vec::new();
     for seed in seeds {
@@ -586,6 +577,39 @@ pub(crate) fn drop_records_needing(
     )?;
     release_listed(ir, &mut cascade.listed, &BTreeSet::new(), &mut released);
     Ok(released)
+}
+
+pub(crate) fn restate_expression_records(
+    ir: &mut CadIr,
+    records: &BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
+) -> Vec<crate::arenas::Seed> {
+    if !records
+        .values()
+        .any(|bound| *bound == crate::bounds::Bound::Expression)
+    {
+        return Vec::new();
+    }
+    ir.finalize();
+    let seeds: Vec<crate::arenas::Seed> = records
+        .iter()
+        .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
+        .filter_map(|(place, _)| ir.record_at(place))
+        .collect();
+    restate_past_the_bound(ir, &seeds)
+}
+
+pub(crate) fn seeds_past_bounds(
+    ir: &mut CadIr,
+    records: &BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
+) -> BTreeMap<crate::arenas::Seed, crate::bounds::Bound> {
+    if records.is_empty() {
+        return BTreeMap::new();
+    }
+    ir.finalize();
+    records
+        .iter()
+        .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
+        .collect()
 }
 
 /// States `Source` each expression of the records of each seed whose tree
@@ -644,7 +668,7 @@ impl Lazy {
         let mut stated = self.stated_now.borrow_mut();
         let stated = stated.get_or_insert_with(|| {
             let mut named_ids = BTreeSet::new();
-            for (_, delta) in stored_deltas(ir) {
+            for (_, _, delta) in stored_deltas(ir) {
                 if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
                     named(&delta, &mut named_ids);
                 }
@@ -1383,48 +1407,36 @@ fn unstatable_members(ir: &CadIr, holder: &Holder, gone: &BTreeSet<String>) -> B
 
 const STATE_DELTA: &str = "content.delta";
 
+macro_rules! arena_deltas {
+    ($ir:expr, $arena:expr, $id:expr, $records:ident, $iter:ident, $as:ident $(, $m:ident)?) => {
+        match $arena {
+            Arena::Home {
+                home: "design",
+                field: "evaluations",
+            } => $records(&$($m)? $ir.design.evaluations, $id)
+                .$iter()
+                .filter_map(|evaluation| evaluation.content.$as())
+                .map(|content| &$($m)? content.delta)
+                .collect(),
+            Arena::Home {
+                home: "process",
+                field: "states",
+            } => $records(&$($m)? $ir.process.states, $id)
+                .$iter()
+                .filter_map(|state| state.content.$as())
+                .map(|content| &$($m)? content.delta)
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+}
+
 fn deltas<'a>(ir: &'a CadIr, arena: &Arena, id: &str) -> Vec<&'a StateDelta> {
-    match arena {
-        Arena::Home {
-            home: "design",
-            field: "evaluations",
-        } => records(&ir.design.evaluations, id)
-            .iter()
-            .filter_map(|evaluation| evaluation.content.as_ref())
-            .map(|content| &content.delta)
-            .collect(),
-        Arena::Home {
-            home: "process",
-            field: "states",
-        } => records(&ir.process.states, id)
-            .iter()
-            .filter_map(|state| state.content.as_ref())
-            .map(|content| &content.delta)
-            .collect(),
-        _ => Vec::new(),
-    }
+    arena_deltas!(ir, arena, id, records, iter, as_ref)
 }
 
 fn deltas_mut<'a>(ir: &'a mut CadIr, arena: &Arena, id: &str) -> Vec<&'a mut StateDelta> {
-    match arena {
-        Arena::Home {
-            home: "design",
-            field: "evaluations",
-        } => records_mut(&mut ir.design.evaluations, id)
-            .iter_mut()
-            .filter_map(|evaluation| evaluation.content.as_mut())
-            .map(|content| &mut content.delta)
-            .collect(),
-        Arena::Home {
-            home: "process",
-            field: "states",
-        } => records_mut(&mut ir.process.states, id)
-            .iter_mut()
-            .filter_map(|state| state.content.as_mut())
-            .map(|content| &mut content.delta)
-            .collect(),
-        _ => Vec::new(),
-    }
+    arena_deltas!(ir, arena, id, records_mut, iter_mut, as_mut, mut)
 }
 
 /// The ids of the records the deltas of the copies of `id` in `arena`
@@ -1589,8 +1601,8 @@ fn withdrawn(
         return Ok(plan);
     }
     let others: Vec<&StateDelta> = stored_deltas(ir)
-        .filter(|(state, _)| *state != holder)
-        .map(|(_, delta)| delta)
+        .filter(|(_, state, _)| *state != holder)
+        .map(|(_, _, delta)| delta)
         .collect();
     let mut outside = ids(&ir.geometry);
     for other in &others {
@@ -1674,7 +1686,7 @@ fn mentions<T: Serialize + ?Sized>(value: &T, gone: &BTreeSet<String>) -> bool {
 
 fn states_naming(ir: &CadIr) -> HashMap<String, BTreeSet<String>> {
     let mut naming: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for (state, delta) in stored_deltas(ir) {
+    for (_, state, delta) in stored_deltas(ir) {
         let Ok(delta) = crate::hash::finite_json::to_json_value(delta) else {
             continue;
         };

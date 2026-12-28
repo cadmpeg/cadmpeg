@@ -2,9 +2,7 @@
 //! Piecewise parametric spline projection.
 
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{
-    entry_transform, points_coincide, source_object, DeclaredInterval, WireProjectionOutcome,
-};
+use super::geometry::{points_coincide, source_object, DeclaredInterval, WireProjectionOutcome};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
@@ -161,6 +159,7 @@ fn stage_edge(
     entry: &DirectoryEntry,
     nurbs: NurbsCurve,
     parameter_range: [FiniteReal; 2],
+    resolution: f64,
 ) -> Result<Option<FreeEdge>, CodecError> {
     let Some(parameter_range) =
         IncreasingParameterInterval::between(parameter_range[0], parameter_range[1])
@@ -180,6 +179,7 @@ fn stage_edge(
     else {
         return Ok(None);
     };
+    let closed = super::geometry::points_coincide(start.get(), end.get(), resolution);
     FreeEdge::stage(
         ctx,
         "iges_geometry_splines",
@@ -187,7 +187,7 @@ fn stage_edge(
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         FreeSpan {
             start,
-            end: Some(end),
+            end: (!closed).then_some(end),
             parameter_range: Some(parameter_range.endpoints()),
             tolerance: None,
         },
@@ -214,13 +214,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 112 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let curve_type = record.integer(1);
@@ -312,21 +306,11 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let mut control_points = Vec::new();
         let mut continuous = true;
         let precision = global.real_precision();
@@ -572,6 +556,7 @@ pub(super) fn project(
             entry,
             nurbs,
             [breakpoints[0], breakpoints[segment_count]],
+            global.minimum_resolution_mm(),
         )?
         else {
             super::push_geometry_loss(
@@ -610,13 +595,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 114 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let (Some(curve_type), Some(patch_type)) = (record.integer(1), record.integer(2)) else {
@@ -744,21 +723,11 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let coefficient_start = v_breakpoint_start + v_breakpoint_count;
         let Some(block_columns) = v_segments.checked_add(1) else {
             super::push_geometry_loss(

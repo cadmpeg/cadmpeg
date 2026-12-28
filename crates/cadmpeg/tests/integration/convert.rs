@@ -23,6 +23,8 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
+#[cfg(feature = "step")]
+use crate::binary_support::forced_overwrite;
 #[cfg(any(
     feature = "usd",
     feature = "step",
@@ -996,9 +998,7 @@ fn existing_output_requires_force() {
     let dir = tempdir().unwrap();
     let input = cube_fixture(dir.path(), "cube.cadir.json");
     let output = dir.path().join("cube.step");
-    fs::write(&output, b"keep").unwrap();
-
-    assert_refused(
+    let written = forced_overwrite(
         &[
             "convert",
             input.to_str().unwrap(),
@@ -1007,23 +1007,10 @@ fn existing_output_requires_force() {
             "-o",
             output.to_str().unwrap(),
         ],
-        &["pass --force to overwrite"],
+        &output,
+        "pass --force to overwrite",
     );
-    assert_eq!(fs::read(&output).unwrap(), b"keep");
-
-    cadmpeg()
-        .args([
-            "convert",
-            input.to_str().unwrap(),
-            "-f",
-            "step",
-            "-o",
-            output.to_str().unwrap(),
-            "--force",
-        ])
-        .assert()
-        .success();
-    assert!(fs::read(&output).unwrap().starts_with(b"ISO-10303-21"));
+    assert!(written.starts_with(b"ISO-10303-21"));
 }
 
 #[cfg(all(feature = "iges", feature = "step"))]
