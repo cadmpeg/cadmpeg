@@ -351,9 +351,10 @@ pub(crate) fn int_run(
     while values.len() < count {
         if let Some((repeats, end)) = repeat_run(data, offset) {
             let previous = *values.last()?;
-            let filled = values.len().checked_add(repeats)?;
-            (filled <= count).then_some(())?;
-            values.resize(filled, previous);
+            (repeats <= count - values.len()).then_some(())?;
+            for _ in 0..repeats {
+                values.push(previous);
+            }
             offset = end;
         } else {
             let (value, end) = read(data, offset)?;

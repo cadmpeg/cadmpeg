@@ -1101,9 +1101,7 @@ fn unique_unanchored_replay_pair(
     candidates.pop()
 }
 
-pub(crate) fn replay_affected_ids(
-    rows: &[FeatureRow],
-) -> Result<Vec<FeatureReplayAffectedIds>, CodecError> {
+pub(crate) fn replay_affected_ids(rows: &[FeatureRow]) -> Vec<FeatureReplayAffectedIds> {
     const ANCHOR_PREFIX: &[u8] = &[0xf1, 0xf7, 0x42];
     const ANCHOR_SUFFIX: &[u8] = &[0x80, 0x01, 0xe3];
     const ANCHOR_LEN: usize = ANCHOR_PREFIX.len() + 1 + ANCHOR_SUFFIX.len();
@@ -1166,7 +1164,7 @@ pub(crate) fn replay_affected_ids(
         });
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    Ok(result)
+    result
 }
 
 pub(crate) fn agreed_feature_affected_ids(
@@ -1250,7 +1248,7 @@ fn positional_surface_merge_affected_ids(
 pub(crate) fn surface_merge_replay_affected_ids(
     rows: &[FeatureRow],
     named: &[FeatureAffectedIds],
-) -> Result<Vec<FeatureSurfaceMergeAffectedIds>, CodecError> {
+) -> Vec<FeatureSurfaceMergeAffectedIds> {
     let mut result = Vec::new();
     let mut extents = BTreeMap::<usize, [Option<u32>; 3]>::new();
     let mut arrays = BTreeMap::new();
@@ -1305,7 +1303,7 @@ pub(crate) fn surface_merge_replay_affected_ids(
         result.push(record);
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    Ok(result)
+    result
 }
 
 pub(crate) fn loop_restore_directions(rows: &[FeatureRow]) -> Vec<FeatureLoopRestoreDirection> {

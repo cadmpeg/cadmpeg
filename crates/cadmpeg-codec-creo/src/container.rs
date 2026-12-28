@@ -3373,9 +3373,9 @@ pub(crate) fn scan_bytes<'a>(
     let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows);
     let feature_affected_ids =
         feature_affected_ids(&feature_rows, &depdb_recipe_rows, &feature_entity_tables);
-    let feature_replay_affected_ids = feature::rows::replay_affected_ids(&feature_rows)?;
+    let feature_replay_affected_ids = feature::rows::replay_affected_ids(&feature_rows);
     let surface_merge_replay_affected_ids =
-        feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
+        feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids);
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
     let mut nonvisible_plane_frames = collect_section_records(
         nonvisible_geometry_sections.iter(),
