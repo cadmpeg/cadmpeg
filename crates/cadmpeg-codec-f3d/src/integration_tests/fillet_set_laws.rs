@@ -220,7 +220,9 @@ fn an_earlier_set_version_and_a_zero_corner_byte_are_charged_as_assumed() {
 }
 
 #[test]
-fn the_sets_of_committed_designs_are_registered_as_the_type_that_selects_their_form() {
+fn the_fillet_types_of_committed_designs_are_the_types_that_select_the_forms() {
+    use crate::design::decode::scopes::fillet_set::{SCOPE_TYPE_GUID, SET_TYPE_GUID};
+
     for bytes in [
         &include_bytes!("../../../../corpus/f3d/fillet_three_edges_at_corner.f3d")[..],
         &include_bytes!("../../../../corpus/f3d/fillet_two_components.f3d")[..],
@@ -228,20 +230,33 @@ fn the_sets_of_committed_designs_are_registered_as_the_type_that_selects_their_f
     ] {
         let result = crate::test_support::native_fixture::decode_full(bytes);
         let native = crate::test_support::native_fixture::f3d_native(result.ir());
-        let sets = native
-            .design_parameter_scopes
-            .iter()
-            .filter_map(|scope| scope.fillet_sets())
-            .flat_map(|list| list.sets.iter().map(|set| u64::from(set.record_index)))
-            .collect::<Vec<_>>();
-        assert!(!sets.is_empty());
-        for set in sets {
-            let registered = native.design_types.iter().any(|row| {
-                row.is_type(crate::design::decode::scopes::fillet_set::SET_TYPE_GUID)
-                    && row.version == 10
-                    && row.entities.values().any(|entity| *entity == set)
+        let stored_type = |record: u32| {
+            let mut rows = native.design_types.iter().filter(|row| {
+                row.entities
+                    .values()
+                    .any(|entity| *entity == u64::from(record))
             });
-            assert!(registered, "set record {set}");
+            let row = rows.next().expect("a type row for the record");
+            assert!(rows.next().is_none(), "one type row for record {record}");
+            (row.type_guid.as_str().to_ascii_uppercase(), row.version)
+        };
+        let mut sets = 0;
+        for scope in &native.design_parameter_scopes {
+            let Some(list) = scope.fillet_sets() else {
+                continue;
+            };
+            assert_eq!(
+                stored_type(scope.record_index),
+                (SCOPE_TYPE_GUID.to_owned(), 3)
+            );
+            for set in &list.sets {
+                assert_eq!(
+                    stored_type(set.record_index),
+                    (SET_TYPE_GUID.to_owned(), 10)
+                );
+                sets += 1;
+            }
         }
+        assert!(sets > 0);
     }
 }
