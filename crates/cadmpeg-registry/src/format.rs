@@ -39,7 +39,7 @@ pub enum Format {
     /// `SolidCraft` `.sc` or `.solidcraft`. Also spelled `sc`.
     #[cfg(feature = "solidcraft")]
     Solidcraft,
-    /// Parasolid transmit file `.x_b`.
+    /// Parasolid transmit file (`.x_b`, `.xmt_bin`).
     #[cfg(feature = "xt")]
     Xt,
     /// Open CASCADE text `BRep` (`.brep`, `.brp`).
@@ -202,10 +202,15 @@ mod tests {
     #[cfg(feature = "xt")]
     #[test]
     fn a_read_only_extension_names_its_format_and_the_written_extensions() {
-        assert_eq!(Format::from_extension("x_t"), None);
-        assert_eq!(Format::read_only_extension("X_T"), Some(Format::Xt));
-        assert_eq!(Format::read_only_extension("x_b"), None);
-        assert_eq!(Format::Xt.output_extensions(), &["x_b"]);
+        for extension in ["x_b", "xmt_bin", "XMT_BIN"] {
+            assert_eq!(Format::from_extension(extension), Some(Format::Xt));
+            assert_eq!(Format::read_only_extension(extension), None);
+        }
+        for extension in ["x_t", "X_T", "xmt_txt", "XMT_TXT"] {
+            assert_eq!(Format::from_extension(extension), None);
+            assert_eq!(Format::read_only_extension(extension), Some(Format::Xt));
+        }
+        assert_eq!(Format::Xt.output_extensions(), &["x_b", "xmt_bin"]);
     }
 
     #[cfg(feature = "step")]
