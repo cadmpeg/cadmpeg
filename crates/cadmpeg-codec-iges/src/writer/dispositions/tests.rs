@@ -1043,12 +1043,12 @@ fn binding_drop_reports_both_precedence_and_different_colour() {
         cadmpeg_ir::ids::AppearanceId::try_from("test:model:appearance#blue".to_owned()).unwrap();
     let red = cadmpeg_ir::appearance::Appearance {
         id: red_id.clone(),
-        base_color: Some(cadmpeg_ir::math::ColorRgba::new(1.0, 0.0, 0.0, 1.0).unwrap()),
+        base_color: Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0)),
         ..base_appearance.clone()
     };
     let blue = cadmpeg_ir::appearance::Appearance {
         id: blue_id.clone(),
-        base_color: Some(cadmpeg_ir::math::ColorRgba::new(0.0, 0.0, 1.0, 1.0).unwrap()),
+        base_color: Some(cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0)),
         ..base_appearance
     };
     ir.model.appearances = vec![red, blue];
@@ -1058,7 +1058,7 @@ fn binding_drop_reports_both_precedence_and_different_colour() {
         cadmpeg_ir::ids::AppearanceBindingId::try_from("test:model:binding#red-prec".to_owned())
             .unwrap();
     red_binding.appearance = red_id;
-    red_binding.precedence = Some(1);
+    red_binding.precedence = Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer);
     let mut blue_binding = ir.model.appearance_bindings[0].clone();
     blue_binding.id =
         cadmpeg_ir::ids::AppearanceBindingId::try_from("test:model:binding#blue".to_owned())

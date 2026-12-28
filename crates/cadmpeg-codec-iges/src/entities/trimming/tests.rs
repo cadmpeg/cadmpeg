@@ -1949,7 +1949,7 @@ fn trimmed_surface_keeps_good_outer_and_hole_when_second_hole_is_absent() {
         result.report().losses
     );
     let face = &result.ir().geometry.faces[0];
-    assert_eq!(face.loops.iter().count(), 2, "{:?}", face.loops);
+    assert_eq!(face.loops.stated().count(), 2, "{:?}", face.loops);
     assert!(
         matches!(
             face.loops,

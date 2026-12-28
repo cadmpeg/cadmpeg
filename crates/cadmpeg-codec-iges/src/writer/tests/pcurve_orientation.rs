@@ -269,54 +269,29 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
     });
     let coedge = Coedge::new(co_id.clone(), l_id, e_id, co_id, Sense::Forward);
     ir.geometry.coedges.push(coedge);
-    // Two-pcurve chain tracing the circle backward: (1,0) -> (0,-1) -> (1,0)
-    // using two NURBS semicircles running clockwise (opposite CCW edge).
-    let half_circle = |y_sign: f64| {
-        let w = std::f64::consts::FRAC_1_SQRT_2;
-        PcurveGeometry::Nurbs(
-            cadmpeg_ir::geometry::pcurve::NurbsPcurve::new(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                cadmpeg_ir::geometry::nurbs::NurbsPoles2::Rational {
-                    points: vec![
-                        cadmpeg_ir::geometry::nurbs::WeightedPole2 {
-                            point: cadmpeg_ir::units::FinitePoint2::new(Point2::new(
-                                1.0 * y_sign,
-                                0.0,
-                            ))
-                            .unwrap(),
-                            weight: cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
-                        },
-                        cadmpeg_ir::geometry::nurbs::WeightedPole2 {
-                            point: cadmpeg_ir::units::FinitePoint2::new(Point2::new(
-                                0.0,
-                                -1.0 * y_sign,
-                            ))
-                            .unwrap(),
-                            weight: cadmpeg_ir::scalar::PositiveReal::new(w).unwrap(),
-                        },
-                        cadmpeg_ir::geometry::nurbs::WeightedPole2 {
-                            point: cadmpeg_ir::units::FinitePoint2::new(Point2::new(
-                                -1.0 * y_sign,
-                                0.0,
-                            ))
-                            .unwrap(),
-                            weight: cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
-                        },
-                    ],
-                },
-                false,
+    // Two-pcurve chain tracing the circle clockwise (opposite CCW edge):
+    // half1: (1,0) -> (0,-1) -> (-1,0), half2: (-1,0) -> (0,1) -> (1,0).
+    let half_circle = |x_axis: Point2, y_axis: Point2| {
+        PcurveGeometry::Circle(
+            cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                x_axis,
+                y_axis,
+                1.0,
             )
             .unwrap(),
         )
     };
-    for (id, y_sign) in [(p1_id.clone(), 1.0), (p2_id.clone(), -1.0)] {
+    for (id, x_axis, y_axis) in [
+        (p1_id.clone(), Point2::new(1.0, 0.0), Point2::new(0.0, -1.0)),
+        (p2_id.clone(), Point2::new(-1.0, 0.0), Point2::new(0.0, 1.0)),
+    ] {
         ir.geometry.pcurves.push(Pcurve {
             id,
-            geometry: half_circle(y_sign),
+            geometry: half_circle(x_axis, y_axis),
             metadata: PcurveMetadata::general(
                 None,
-                Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).unwrap()),
+                Some(cadmpeg_ir::units::FiniteVector::new([0.0, std::f64::consts::PI]).unwrap()),
                 None,
             ),
         });

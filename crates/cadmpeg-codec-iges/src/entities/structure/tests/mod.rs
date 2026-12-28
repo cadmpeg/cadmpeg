@@ -922,7 +922,7 @@ fn valid_solid_instances_and_assemblies_report_unprojected_loss() {
             OwnedTestEntity::new(430, 0, "SINST", "00000000", "430,1;"),
             OwnedTestEntity::new(184, 0, "SASM", "00000200", "184,1,1,3;"),
         ],
-        crate::test_support::FIXTURE_GLOBAL,
+        crate::test_support::test_owned::FIXTURE_GLOBAL,
         crate::test_support::test_owned::DirectoryFields {
             transforms: &[(5, 3)],
             ..crate::test_support::test_owned::DirectoryFields::default()

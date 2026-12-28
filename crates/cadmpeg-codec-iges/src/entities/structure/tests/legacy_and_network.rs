@@ -791,7 +791,7 @@ fn bad_transform_on_one_definition_does_not_block_other_root_occurrences() {
             // D9: instance of D7
             OwnedTestEntity::new(408, 0, "BADINST", "00000000", "408,7,0,0,0,1;"),
         ],
-        crate::test_support::FIXTURE_GLOBAL,
+        crate::test_support::test_owned::FIXTURE_GLOBAL,
         crate::test_support::test_owned::DirectoryFields {
             transforms: &[(7, 99)],
             ..crate::test_support::test_owned::DirectoryFields::default()

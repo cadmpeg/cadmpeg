@@ -1711,7 +1711,7 @@ fn placed_ruled_surface_applies_transform_to_both_rails() {
         ];
         crate::test_support::test_owned::owned_test_file_with_fields(
             &entities,
-            crate::test_support::FIXTURE_GLOBAL,
+            crate::test_support::test_owned::FIXTURE_GLOBAL,
             crate::test_support::test_owned::DirectoryFields {
                 transforms,
                 ..crate::test_support::test_owned::DirectoryFields::default()
@@ -1727,12 +1727,20 @@ fn placed_ruled_surface_applies_transform_to_both_rails() {
         "losses={:#?}",
         placed.report().losses
     );
-    let p0 = first_nurbs_surface(&unplaced)
-        .evaluate(0.5, 0.5)
-        .expect("unplaced sample");
-    let p1 = first_nurbs_surface(&placed)
-        .evaluate(0.5, 0.5)
-        .expect("placed sample");
+    let p0 = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        first_nurbs_surface(&unplaced),
+        0.5,
+        0.5,
+    )
+    .expect("unplaced sample");
+    let p1 = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        first_nurbs_surface(&placed),
+        0.5,
+        0.5,
+    )
+    .expect("placed sample");
     assert!((p1.x - (p0.x + 10.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
     assert!((p1.y - (p0.y + 20.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
     assert!((p1.z - (p0.z + 30.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
