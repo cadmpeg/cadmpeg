@@ -69,12 +69,7 @@ fn inspect_reports_sections_and_physical_line_endings() {
         b"\r",
     ));
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
 
     assert_eq!(summary.format(), "iges");
     assert_eq!(summary.container_kind, "fixed-ascii");
@@ -91,12 +86,7 @@ fn inspect_recovers_a_terminate_count_from_the_card_census() {
     bytes.extend(card(b"1H,,1H;,,;", b'G', 1));
     bytes.extend(card(b"S0000001G0000002D0000000P0000000", b'T', 1));
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes.clone()),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
     assert_eq!(summary.entries[1].attributes["cards"], "1");
 
     let result = decode(bytes);
@@ -119,12 +109,7 @@ fn terminate_card_remainder_is_retained_after_terminate() {
     let line_end = bytes.len() - 1;
     bytes.insert(line_end, b'x');
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes.as_slice()),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
     let post_terminate = summary
         .entries
         .iter()
