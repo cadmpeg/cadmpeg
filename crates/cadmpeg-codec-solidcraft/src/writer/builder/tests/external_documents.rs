@@ -348,17 +348,69 @@ fn a_cut_of_a_part_reports_the_bodies_that_a_state_counts_beside_an_external_doc
     assert_eq!(built.losses, expected.losses);
 }
 
-/// A feature behind a cut can make the body that the writer does not count, but
-/// no state shows it. The import of all bodies stays.
-#[test]
-fn a_cut_of_a_part_without_a_counted_body_keeps_the_whole_import_beside_an_external_document() {
-    let mut ir = unsupported_and_a_square();
-    append_body(&mut ir, third_box());
-    let built = build(&with_source(&state_current(ir))).unwrap();
+/// Asserts that one import holds all bodies of the part `ir`.
+fn assert_whole_import(ir: &CadIr, built: &BuiltDocument) {
     let [import] = built.document["features"].as_array().unwrap().as_slice() else {
         panic!("one import: {}", built.document["features"]);
     };
-    assert_eq!(import["body_names"].as_array().unwrap().len(), 3);
+    let names = import["body_names"].as_array().unwrap();
+    assert_eq!(names.len(), ir.geometry.bodies.len());
+}
+
+/// A feature behind a cut can make the body that the writer does not count, but
+/// no state shows it. The import of all bodies stays, also behind a second cut
+/// and beside a body pattern.
+#[test]
+fn a_cut_of_a_part_without_a_counted_body_keeps_the_whole_import_beside_an_external_document() {
+    let mut last = unsupported_and_a_square();
+    append_body(&mut last, third_box());
+
+    let mut two_cuts = unsupported_and_a_square();
+    let after_pad = two_cuts.geometry.clone();
+    remember_records(&mut two_cuts, "Pad", after_pad);
+    append_body(&mut two_cuts, third_box());
+    append_body(&mut two_cuts, box_with_ids("fourth", 90.0));
+    let two_cuts = with_later(two_cuts, Some(Boolean::NewBody));
+
+    let mut copies = last.clone();
+    design::push_feature(&mut copies, "Copies", body_pattern("Pad", false));
+
+    for ir in [last, two_cuts, copies] {
+        let ir = state_current(ir);
+        assert_whole_import(&ir, &build(&with_source(&ir)).unwrap());
+    }
+}
+
+/// An import of all bodies cannot state a rollback. A cut that leaves a body
+/// uncounted does not replace that refusal.
+#[test]
+fn a_rolled_back_part_without_a_counted_body_is_refused_beside_an_external_document() {
+    let mut ir = unsupported_and_a_square();
+    append_body(&mut ir, third_box());
+    let mut ir = with_later(ir, None);
+    roll_back_before(&mut ir, "Small");
+    let ir = state_after(ir, design::feature_id("Pad"), EvaluationStatus::Current);
+    let Err(CodecError::NotImplemented(reason)) = build(&with_source(&ir)) else {
+        panic!("a cut leaves out a body");
+    };
+    assert_eq!(reason, "assembly STEP import cannot preserve rollback");
+}
+
+/// The search for a cut that reaches the limit of the state chains leaves the
+/// import of all bodies.
+#[test]
+fn a_cut_past_the_state_chain_limit_keeps_the_whole_import_beside_an_external_document() {
+    let ir = with_source(&state_current(unsupported_and_a_square()));
+    let under = |max_state_chain_depth| {
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_state_chain_depth = max_state_chain_depth;
+        crate::test_support::with_policy(&policy, |ctx| {
+            build_document(ctx, &ir, Encoding::Json, Some(test_step_exporter)).unwrap()
+        })
+    };
+    let cut = under(1);
+    assert_eq!(cut.document["features"].as_array().unwrap().len(), 3);
+    assert_whole_import(&ir, &under(0));
 }
 
 /// A cut that leaves out a body does not replace the import of all bodies.
