@@ -14,6 +14,8 @@ use cadmpeg_ir::units::FiniteVector;
 use std::f64::consts::{PI, TAU};
 use std::hash::Hash;
 
+mod torus_patch;
+
 fn index<'a, K: Eq + Hash + 'a, V: 'a>(
     rows: impl Iterator<Item = (&'a K, &'a V)>,
 ) -> FastMap<&'a K, Option<&'a V>> {
@@ -313,8 +315,25 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
     edges.sort_by_key(|bounds| bounds.entity);
     let edge_bounds: FastMap<_, _> = edges.iter().map(|row| (row.entity, row)).collect();
     let coedges = index(brep.coedges.iter().map(|row| (&row.id, row)));
+    let edge_rows = index(brep.edges.iter().map(|row| (&row.id, row)));
     let loops = index(brep.loops.iter().map(|row| (&row.id, row)));
     let surfaces = index(brep.surfaces.iter().map(|row| (&row.id, row)));
+    let side = |coedge: &cadmpeg_ir::ids::CoedgeId| {
+        let coedge = coedges.get(coedge)?.as_ref()?;
+        if coedge.use_curve.is_some() {
+            return None;
+        }
+        let edge = edge_rows.get(&coedge.edge)?.as_ref()?;
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+            &curves.get(edge.curve()?)?.as_ref()?.geometry
+        else {
+            return None;
+        };
+        let (from, _) = edge.ends.as_ref()?.along(coedge.sense);
+        let vertex = vertices.get(from)?.as_ref()?;
+        let from = points.get(&vertex.point)?.as_ref()?.position().get();
+        torus_patch::Side::of(circle, edge.param_range()?.get(), from)
+    };
     let mut faces: Vec<_> = brep
         .faces
         .iter()
@@ -365,8 +384,16 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
                     )?;
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {
-                    let [low, high] = torus_box(torus);
-                    bounds = envelope(entity, [bounds.low, bounds.high, low, high])?;
+                    let sides = match face.loops.boundary()?.to_vec().as_slice() {
+                        [only] => (loops.get(only)?.as_ref()?.coedges().iter())
+                            .map(side)
+                            .collect::<Option<Vec<_>>>(),
+                        _ => None,
+                    };
+                    let extremes =
+                        sides.and_then(|sides| torus_patch::extremes(torus, face.sense, &sides));
+                    let reach = extremes.unwrap_or_else(|| torus_box(torus).to_vec());
+                    bounds = envelope(entity, ends(&bounds).into_iter().chain(reach))?;
                 }
                 SolvedSurfaceGeometry::Nurbs(nurbs) => {
                     let [low, high] = pole_box(nurbs)?;
