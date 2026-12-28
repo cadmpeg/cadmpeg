@@ -238,7 +238,7 @@ fn parse_variants(
 fn expand(name: &str, vis: &str, repr: &str, config: &Config, variants: &[WireVariant]) -> String {
     let to_arms = variants
         .iter()
-        .map(|variant| format!("Self::{} => {},", variant.name, variant.code))
+        .map(|variant| format!("{name}::{} => {},", variant.name, variant.code))
         .collect::<Vec<_>>()
         .join("");
     let from_arms = variants
@@ -261,6 +261,7 @@ fn expand(name: &str, vis: &str, repr: &str, config: &Config, variants: &[WireVa
         parts.push(format!(
             "#[automatically_derived]
 impl {name} {{
+    /// Returns the wire code or ordinal of this variant.
     #[inline]
     #[must_use]
     {prefix}const fn {method}(self) -> {repr} {{
