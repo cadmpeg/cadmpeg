@@ -158,7 +158,7 @@ impl<'a> PcurveDomains<'a> {
                                 "its uses give it different parameterizations".to_owned()
                             });
                         } else if domain.is_err() {
-                            *held = domain.clone();
+                            held.clone_from(&domain);
                         }
                     })
                     .or_insert(domain);
