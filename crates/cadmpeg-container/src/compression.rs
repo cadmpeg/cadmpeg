@@ -5,7 +5,7 @@ use std::io::Read;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
-use flate2::bufread::MultiGzDecoder;
+use flate2::bufread::{GzDecoder, MultiGzDecoder};
 use flate2::read::DeflateDecoder;
 use flate2::{Decompress, FlushDecompress, Status};
 
@@ -556,6 +556,41 @@ pub fn gzip_start(source: &[u8]) -> Vec<u8> {
         filled += read;
     }
     start[..filled].to_vec()
+}
+
+/// Expands the single GZIP member that fills `source`. Reserved header flag
+/// bits, a header or trailer that does not match, truncation, and trailing
+/// bytes after the member are errors.
+///
+/// The output is charged as [`ExpandSpec::Unknown`] through
+/// [`DecodeContext::begin_expand`].
+pub fn inflate_gzip_member<'a>(
+    ctx: &DecodeContext<'a>,
+    source: View<'_>,
+) -> Result<View<'a>, CodecError> {
+    let bytes = source.window();
+    if let Some(&flags) = bytes.get(3) {
+        if flags & 0xe0 != 0 {
+            return Err(CodecError::malformed(format_args!(
+                "GZIP member at offset {} sets reserved flag bits {flags:#04x}",
+                source.start()
+            )));
+        }
+    }
+    let mut decoder = GzDecoder::new(bytes);
+    let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
+    write_chunks(&mut writer, |chunk| {
+        decoder
+            .read(chunk)
+            .map_err(|error| CodecError::malformed(format_args!("invalid GZIP stream: {error}")))
+    })?;
+    if !decoder.into_inner().is_empty() {
+        return Err(CodecError::malformed(format_args!(
+            "trailing bytes after GZIP member at offset {}",
+            source.start()
+        )));
+    }
+    writer.finalize()
 }
 
 /// Expands the GZIP members that fill `source`. A header or trailer that does

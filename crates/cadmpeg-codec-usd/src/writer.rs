@@ -313,6 +313,7 @@ struct Unwritten {
     breps: Vec<String>,
     untrimmed_breps: Vec<String>,
     pole_breps: Vec<String>,
+    unprojected_guides: usize,
     curves: usize,
     whole_curves: usize,
     reduced_appearances: BTreeSet<String>,
@@ -1879,6 +1880,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     .untrimmed_breps
                     .extend(prepared.untrimmed_breps);
                 self.unwritten.pole_breps.extend(prepared.pole_breps);
+                self.unwritten.unprojected_guides += prepared.unprojected_guides;
                 self.unwritten.outside_pcurve_ranges += prepared.outside_pcurve_ranges;
                 self.unwritten.unmeshed.extend(prepared.faults.unmeshed);
                 self.unwritten.coarse.extend(prepared.faults.coarse);
@@ -3220,6 +3222,13 @@ impl<'ir> Writer<'ir, '_> {
                  that have no trim curve: {}",
                 unwritten.pole_breps.len(),
                 unwritten.pole_breps.join(", ")
+            )));
+        }
+        if unwritten.unprojected_guides > 0 {
+            losses.push(UsdLossCode::ExportBrepGuideKept.note(format!(
+                "{} oriented edges kept their mapped trim guide because projection onto the \
+                 NURBS surface failed",
+                unwritten.unprojected_guides
             )));
         }
         if unwritten.curves > 0 {
