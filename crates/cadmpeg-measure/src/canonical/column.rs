@@ -2109,23 +2109,20 @@ impl SpanPower {
                 max_abs3(s[0], s[1], s[2])
             } else {
                 max_abs3(cp[0] - rx, cp[1] - ry, cp[2] - rz)
-            }
-            .max(fb.ctrl);
+            };
             let a_mag = if rational {
                 let s = less_ref_local(ap);
                 max_abs3(s[0], s[1], s[2])
             } else {
                 max_abs3(ap[0], ap[1], ap[2])
-            }
-            .max(fb.across);
+            };
             p_bound += b_sum * p_mag * place_scale;
             d_bound += cd_sum * p_mag * place_scale;
             c_bound += b_sum * a_mag * place_scale;
             if rational {
-                let cw_mag = cp[3].abs().max(fb.weight);
-                w_bound += b_sum * cw_mag;
-                dw_bound += cd_sum * cw_mag;
-                cw_bound += b_sum * ap[3].abs().max(fb.aw);
+                w_bound += b_sum * cp[3].abs();
+                dw_bound += cd_sum * cp[3].abs();
+                cw_bound += b_sum * ap[3].abs();
             }
         }
         let max_sum = |rows: &[[f64; 4]], count: usize| {
@@ -2139,9 +2136,16 @@ impl SpanPower {
             }
             best
         };
-        let offset_term = max_sum(&point, degree + 1).max(p_bound);
-        let along_term = max_sum(&along, degree).max(d_bound);
-        let across_term = max_sum(&partial, degree + 1).max(c_bound);
+        let deriv_scale = 2.0 * f64_from_index(degree)? * scale;
+        let offset_term = max_sum(&point, degree + 1)
+            .max(p_bound)
+            .max(fb.ctrl * place_scale);
+        let along_term = max_sum(&along, degree)
+            .max(d_bound)
+            .max(deriv_scale * fb.ctrl * place_scale);
+        let across_term = max_sum(&partial, degree + 1)
+            .max(c_bound)
+            .max(fb.across * place_scale);
         let (weight_term, dw_term, cw_term) = if rational {
             let mut h_pw = 0.0_f64;
             let mut h_cw = 0.0_f64;
@@ -2153,7 +2157,11 @@ impl SpanPower {
             for row in along.iter().take(degree) {
                 h_dw += row[3].abs();
             }
-            (h_pw.max(w_bound), h_dw.max(dw_bound), h_cw.max(cw_bound))
+            (
+                h_pw.max(w_bound).max(fb.weight),
+                h_dw.max(dw_bound).max(deriv_scale * fb.weight),
+                h_cw.max(cw_bound).max(fb.aw),
+            )
         } else {
             (0.0, 0.0, 0.0)
         };
