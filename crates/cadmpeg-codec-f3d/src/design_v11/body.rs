@@ -1308,7 +1308,7 @@ fn split_tool(
     if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !projected) {
         let note = F3dLossCode::FeatureSplitToolFaceUnresolved
             .note(format!(
-                "feature {}: tool group {}: {reason}",
+                "feature {}: tool group {}: {reason}.",
                 source.feature, group.record_index
             ))
             .about(source.feature);

@@ -429,12 +429,17 @@ fn a_shown_part_lies_in_the_area_and_beside_its_outline() {
 
 #[test]
 fn inner_point_keeps_clearance_from_slanted_notch() {
+    // Widest v-gap is (4.0, 10.0) -> v = 7.0, where the slanted strip is only
+    // 0.2 wide (midpoint (5.1, 7.0), clearance ~0.051). A clearance-checked
+    // search picks inside the [0, 10] x [0, 4] base (clearance ~2.0).
     let ring = vec![
         Point2::new(0.0, 0.0),
         Point2::new(10.0, 0.0),
+        Point2::new(10.0, 4.0),
+        Point2::new(0.2, 4.0),
+        Point2::new(10.2, 10.0),
         Point2::new(10.0, 10.0),
-        Point2::new(5.0, 5.0001),
-        Point2::new(0.0, 10.0),
+        Point2::new(0.0, 4.0),
     ];
     let rings = [ring];
     let point = super::inner_point(&rings).expect("interior point");

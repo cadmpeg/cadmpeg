@@ -98,20 +98,25 @@ fn target_of_refuses_ambiguous_key_and_neutral_only_continuation() {
     }
     let keys = OperandKeys::new(&carriers, &[], &[]);
     let places = Places::new(&defs, &occs, &keys);
+    let native = keys.index_with(
+        KeyMode::NativeOnly,
+        occs.iter()
+            .enumerate()
+            .filter_map(|(at, child)| Some((places.owner(&child.id)?, at, child))),
+    );
     let paths = LocalOccurrencePaths::new(&carriers, &[], &defs, &occs, &[]);
 
     let dup_chain = vec![
         "22222222-2222-4222-8222-000000000001".to_owned(),
         "22222222-2222-4222-8222-00000000000A".to_owned(),
     ];
-    assert!(Target::of(&paths, &places, Some(&root_id), STREAM, &dup_chain).is_none());
+    assert!(Target::of(&paths, &places, &native, Some(&root_id), STREAM, &dup_chain).is_none());
 
     let neutral_chain = [
         "22222222-2222-4222-8222-000000000001".to_owned(),
         "alpha".to_owned(),
     ];
-    let (named, ambiguous) =
-        places.below_with_mode(&occs[0], &neutral_chain[1..], KeyMode::NativeOnly);
+    let (named, ambiguous) = places.below_in(&native, &occs[0], &neutral_chain[1..]);
     assert!(named.is_empty());
     assert!(ambiguous.is_none());
 }

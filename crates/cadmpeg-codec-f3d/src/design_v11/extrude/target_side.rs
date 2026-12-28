@@ -121,15 +121,33 @@ struct Order {
 }
 
 impl Order {
+    fn from_sides(first_pos: bool, second_pos: bool, first_gt_second: bool) -> Self {
+        let (reversed, last, same) = match (first_pos, second_pos) {
+            (true, true) => (false, usize::from(!first_gt_second), true),
+            (false, false) => (true, usize::from(first_gt_second), true),
+            (true, false) => (false, 0, false),
+            (false, true) => (true, 0, false),
+        };
+        Self {
+            reversed,
+            last,
+            same,
+        }
+    }
+
     fn of([first, second]: [f64; 2]) -> Option<Self> {
         if (first - second).abs() <= EPS_TRAVEL_MM {
             return None;
         }
         let same = first.min(second) > EPS_TRAVEL_MM || first.max(second) < -EPS_TRAVEL_MM;
-        Some(Self {
-            reversed: if same { first < 0.0 } else { first < second },
-            last: usize::from(same && first.abs() < second.abs()),
-            same,
+        Some(if same {
+            Self::from_sides(first > 0.0, second > 0.0, first > second)
+        } else {
+            Self {
+                reversed: first < second,
+                last: 0,
+                same: false,
+            }
         })
     }
 }
@@ -188,23 +206,28 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 
     fn between(&self, [first, second]: [Option<&Group>; 2]) -> Option<(Order, bool)> {
-        if let (Some(first), Some(second)) = (self.target(first, 0), self.target(second, 1)) {
+        let targets = [self.target(first, 0), self.target(second, 1)];
+        if let [Some(first), Some(second)] = targets {
             let order = Order::of([first[1], second[1]])?;
             return Some((order, Order::of([first[0], second[0]]) != Some(order)));
         }
-        self.inclined_between([first, second])
+        self.inclined_between([first, second], targets)
     }
 
-    fn inclined_between(&self, [first, second]: [Option<&Group>; 2]) -> Option<(Order, bool)> {
+    fn inclined_between(
+        &self,
+        groups: [Option<&Group>; 2],
+        targets: [Option<[f64; 2]>; 2],
+    ) -> Option<(Order, bool)> {
         let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
-        let form = |group: Option<&Group>, side: usize| -> Option<[LinearForm; 2]> {
-            if let Some(places) = self.target(group, side) {
+        let form = |side: usize| -> Option<[LinearForm; 2]> {
+            if let Some(places) = targets[side] {
                 return Some(places.map(|constant| LinearForm {
                     constant,
                     slope: [0.0; 2],
                 }));
             }
-            let (at, facing) = limit_plane(self.present(group)?, self.source)?;
+            let (at, facing) = limit_plane(self.present(groups[side])?, self.source)?;
             let along = facing.dot(self.normal);
             let height =
                 LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
@@ -215,28 +238,18 @@ impl<'a, 'b> Heights<'a, 'b> {
             }))
         };
         let order_of = |first: LinearForm, second: LinearForm| -> Option<Order> {
-            let first_side =
+            let first_pos =
                 Side::of(first.range_over(curves.iter().copied())?, EPS_TRAVEL_MM).positive()?;
-            let second_side =
+            let second_pos =
                 Side::of(second.range_over(curves.iter().copied())?, EPS_TRAVEL_MM).positive()?;
-            let diff = Side::of(
+            let first_gt_second = Side::of(
                 (first - second).range_over(curves.iter().copied())?,
                 EPS_TRAVEL_MM,
             )
             .positive()?;
-            let (reversed, last, same) = match (first_side, second_side) {
-                (true, true) => (false, usize::from(!diff), true),
-                (false, false) => (true, usize::from(diff), true),
-                (true, false) => (false, 0, false),
-                (false, true) => (true, 0, false),
-            };
-            Some(Order {
-                reversed,
-                last,
-                same,
-            })
+            Some(Order::from_sides(first_pos, second_pos, first_gt_second))
         };
-        let (first, second) = (form(first, 0)?, form(second, 1)?);
+        let (first, second) = (form(0)?, form(1)?);
         let order = order_of(first[1], second[1])?;
         Some((order, order_of(first[0], second[0]) != Some(order)))
     }

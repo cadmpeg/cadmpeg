@@ -413,11 +413,11 @@ pub(crate) fn planar_curve(
     }))
 }
 
-fn placements_by_owner(
-    placements: &[DesignSketchPlacement],
-) -> HashMap<(&str, u32), &DesignSketchPlacement> {
+fn placements_by_owner<'a>(
+    placements: impl IntoIterator<Item = &'a DesignSketchPlacement>,
+) -> HashMap<(&'a str, u32), &'a DesignSketchPlacement> {
     placements
-        .iter()
+        .into_iter()
         .filter_map(|placement| Some((placement.owner_key()?, placement)))
         .collect()
 }
@@ -1030,15 +1030,20 @@ pub(crate) fn project_spatial_sketch_constraints(
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
     let spatial_ids: HashSet<_> = entities.iter().map(|entity| &entity.sketch).collect();
-    let sketches = placements_by_owner(placements)
-        .into_iter()
-        .filter_map(|(owner, placement)| {
-            let id = crate::record_ids::neutral_spatial_sketch_id(placement);
-            spatial_ids
-                .contains(&id)
-                .then_some((owner, (id, placement)))
-        })
-        .collect::<HashMap<_, _>>();
+    let sketches = placements_by_owner(placements.iter().filter(|placement| {
+        spatial_ids.contains(&crate::record_ids::neutral_spatial_sketch_id(placement))
+    }))
+    .into_iter()
+    .map(|(owner, placement)| {
+        (
+            owner,
+            (
+                crate::record_ids::neutral_spatial_sketch_id(placement),
+                placement,
+            ),
+        )
+    })
+    .collect::<HashMap<_, _>>();
     let mut record_indices = HashMap::new();
     for (native_ref, record_index) in curves
         .iter()

@@ -100,7 +100,6 @@ pub(super) struct Places<'a> {
     placements: cadmpeg_ir::products::Placements<'a>,
     by_parent: KeyedOccurrences<'a>,
     by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
-    by_definition_native: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
 pub(super) struct NamedPlace<'a> {
@@ -138,18 +137,14 @@ impl<'a> Places<'a> {
     ) -> Self {
         let parents = crate::tree::parent_ids(definitions, occurrences);
         let placements = cadmpeg_ir::products::Placements::new(definitions, occurrences);
-        let owned_entries: Vec<_> = occurrences
-            .iter()
-            .enumerate()
-            .filter_map(|(at, child)| Some((&placements.owner(&child.id)?.id, at, child)))
-            .collect();
         Self {
             occurrences,
             by_parent: keys.children(occurrences, &parents),
-            by_definition: keys.index(owned_entries.iter().copied()),
-            by_definition_native: keys.index_with(
-                crate::tree::operand_keys::KeyMode::NativeOnly,
-                owned_entries,
+            by_definition: keys.index(
+                occurrences
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, child)| Some((&placements.owner(&child.id)?.id, at, child))),
             ),
             parents,
             placements,
@@ -348,16 +343,12 @@ impl<'a> Places<'a> {
         Some((descent.occurrence.clone(), rest))
     }
 
-    pub(super) fn below_with_mode<'k>(
+    pub(super) fn below_in<'k>(
         &self,
+        index: &KeyedChildren<&'a ProductDefinitionId, usize>,
         start: &'a Occurrence,
         keys: &'k [impl AsRef<str>],
-        mode: crate::tree::operand_keys::KeyMode,
     ) -> (Vec<&'a Occurrence>, Option<&'k str>) {
-        let index = match mode {
-            crate::tree::operand_keys::KeyMode::NativeOnly => &self.by_definition_native,
-            crate::tree::operand_keys::KeyMode::NativeAndSegment => &self.by_definition,
-        };
         let mut at = start;
         let mut below = Vec::new();
         let mut ambiguous = None;
@@ -449,11 +440,7 @@ impl<'a> Places<'a> {
             .occurrences
             .iter()
             .find(|occurrence| occurrence.id == *start)?;
-        let (named, ambiguous) = self.below_with_mode(
-            start_at,
-            &keys,
-            crate::tree::operand_keys::KeyMode::NativeAndSegment,
-        );
+        let (named, ambiguous) = self.below_in(&self.by_definition, start_at, &keys);
         if ambiguous.is_some() || named.len() != keys.len() {
             return None;
         }
@@ -1450,8 +1437,6 @@ fn native_limits(
     )
 }
 
-const EPS_SAME_LIMIT_RELATIVE: f64 = 1.0e-9;
-
 /// Whether `entry` states the stored range of the scope, in the coordinate that
 /// `place_limits` gives it.
 fn states_range(entry: &AxisLimits, stated: &ScopeMotion, opposed: bool) -> bool {
@@ -1471,8 +1456,7 @@ fn states_range(entry: &AxisLimits, stated: &ScopeMotion, opposed: bool) -> bool
         return false;
     };
     place_limits(std::slice::from_mut(&mut placed), stated, opposed);
-    let same =
-        |a: f64, b: f64| (a - b).abs() <= EPS_SAME_LIMIT_RELATIVE * a.abs().max(b.abs()).max(1.0);
+    let same = crate::design::constraints::scalar_close;
     matches!(
         (stated_range(entry), stated_range(&placed)),
         (Some((minimum, maximum)), Some((low, high))) if same(minimum, low) && same(maximum, high)

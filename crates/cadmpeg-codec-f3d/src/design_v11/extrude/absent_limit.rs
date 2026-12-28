@@ -175,18 +175,23 @@ fn swap_paths(feature: &FeatureId, marks: &mut [Mark], losses: &mut [LossNote]) 
             }
         });
         if let Some((from, to)) = swapped_role {
-            let mut next_fields: std::collections::BTreeSet<String> = loss
+            let next_fields: Vec<String> = loss
                 .fields()
                 .into_iter()
                 .flatten()
-                .filter(|field| field.as_ref() != from)
-                .map(|field| field.as_ref().to_owned())
+                .map(|field| {
+                    if field.as_ref() == from {
+                        to
+                    } else {
+                        field.as_ref()
+                    }
+                    .to_owned()
+                })
                 .collect();
-            next_fields.insert(to.to_owned());
             if let Some(message) = other(&loss.message, &head, " ") {
                 loss.message = message;
             }
-            *loss = loss.clone().about(feature).with_fields(&next_fields);
+            *loss = loss.clone().with_fields(&next_fields);
         }
     }
 }

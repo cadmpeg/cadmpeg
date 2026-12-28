@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::options::{
-    Boolean, NativeOptions, SheetOutput, Solidify, Targets, Thickness, WallSide,
+    Boolean, BooleanOp, NativeOptions, SheetOutput, Solidify, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -74,20 +74,16 @@ pub(super) fn thicken(
     }
     let boolean = stored.map(|stored| match stored.boolean {
         None => Boolean::NewBody,
-        Some(boolean) => {
-            use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
-            let op = match boolean.operation {
-                DesignThickenBooleanOperation::Join => DesignExtrudeOperation::Join,
-                DesignThickenBooleanOperation::Cut => DesignExtrudeOperation::Cut,
-                DesignThickenBooleanOperation::Intersect => DesignExtrudeOperation::Intersect,
-            };
-            super::body::boolean_op(op).map_or(Boolean::NewBody, |op| Boolean::Apply {
-                op,
-                targets: Some(Targets::Selected(
-                    source.listed([boolean.target_group_record_index], "the target bodies"),
-                )),
-            })
-        }
+        Some(boolean) => Boolean::Apply {
+            op: match boolean.operation {
+                DesignThickenBooleanOperation::Join => BooleanOp::Join,
+                DesignThickenBooleanOperation::Cut => BooleanOp::Cut,
+                DesignThickenBooleanOperation::Intersect => BooleanOp::Intersect,
+            },
+            targets: Some(Targets::Selected(
+                source.listed([boolean.target_group_record_index], "the target bodies"),
+            )),
+        },
     });
     FeatureOperation::Thicken(Box::new(Thicken {
         thickness,

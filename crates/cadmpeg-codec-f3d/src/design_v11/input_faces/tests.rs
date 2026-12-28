@@ -500,4 +500,25 @@ fn transformed_plane_surface_retains_flattened_witness() {
             .unwrap()
         ))
     );
+
+    let expected_plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 5.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let mut unresolved = Picked {
+        witness: Some(cadmpeg_ir::design::selection::Witness {
+            surface: Some(InlineSurface::Plane(expected_plane)),
+            ..Default::default()
+        }),
+        ..Picked::new(PickTarget::Native { within: None })
+    };
+    let mut losses = Vec::new();
+    resolve_in_state(&mut unresolved, &input, body, &mut losses);
+    assert_eq!(
+        unresolved.resolved,
+        Some(vec![EntityRef::Face(input.faces[0].id.clone())])
+    );
+    assert!(losses.is_empty());
 }

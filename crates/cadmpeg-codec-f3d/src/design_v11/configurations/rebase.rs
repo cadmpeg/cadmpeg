@@ -101,13 +101,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
             }
             let overrides = resolved(&chain);
             let inherited = &overrides.parameters;
-            let values = parameter_values(
-                &overrides,
-                &scoped,
-                &design.parameters,
-                &design.programs,
-                ParameterValueSource::EvaluatedOrCached,
-            );
+            let values = held(&overrides, &scoped, design);
             for taken in taken.iter().filter(|taken| stated.contains_key(taken.id)) {
                 let previous = scoped[taken.id].definition.expression();
                 let restated = match inherited.get(taken.id) {
@@ -316,6 +310,22 @@ pub(crate) fn rebased_features(ir: &CadIr) -> Option<CadIr> {
     out
 }
 
+/// The value of each parameter of `scoped` in a configuration that resolves
+/// `overrides`: its expression's, else its cache there.
+fn held<'a>(
+    overrides: &'a Overrides,
+    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
+    design: &'a Design,
+) -> HashMap<&'a ParameterId, ParameterValue> {
+    parameter_values(
+        overrides,
+        scoped,
+        &design.parameters,
+        &design.programs,
+        ParameterValueSource::EvaluatedOrCached,
+    )
+}
+
 fn taken<'a>(
     overrides: &Overrides,
     scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
@@ -339,13 +349,7 @@ fn taken<'a>(
         }
     };
     let stated = &overrides.parameters;
-    let values = parameter_values(
-        overrides,
-        scoped,
-        &design.parameters,
-        &design.programs,
-        ParameterValueSource::EvaluatedOrCached,
-    );
+    let values = held(overrides, scoped, design);
     let mut taken = Vec::new();
     for (id, over) in stated {
         let Some((&id, &parameter)) = scoped.get_key_value(id) else {

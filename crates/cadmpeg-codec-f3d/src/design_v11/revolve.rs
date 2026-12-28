@@ -130,8 +130,13 @@ fn opposes(line: &ConstructionInput, axis: &AxisValue, read: &Read<'_>) -> bool 
     let [pick] = picks.as_slice() else {
         return false;
     };
-    read.line_direction(pick)
-        .is_some_and(|along| along.dot(*axis.direction.as_raw()) <= EPS_AXIS_OPPOSED - 1.0)
+    read.line_direction(pick).is_some_and(|along| {
+        crate::design::face_resolve::parallel_vectors(
+            along,
+            *axis.direction.as_raw(),
+            EPS_AXIS_OPPOSED,
+        ) == Some(cadmpeg_ir::topology::Sense::Reversed)
+    })
 }
 
 fn span(
