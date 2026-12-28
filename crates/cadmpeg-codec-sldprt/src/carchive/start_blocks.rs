@@ -61,24 +61,20 @@ pub(crate) fn zeros_at(payload: &[u8], offset: usize, len: usize) -> bool {
 }
 
 /// Whether a drafted extrusion tail at `start` has `flag` leading zeros,
-/// a u32 flag word (`1`, or `0 | 1` when `allow_zero_flag` is set), and
-/// `len - flag - 4` trailing zeros.
+/// a u32 flag word (`flag_value`, or `0` when `allow_zero_flag` is set), and
+/// `len - trailing` trailing zeros starting at `trailing`.
 pub(crate) fn drafted_tail_at(
     payload: &[u8],
     start: usize,
-    len: usize,
-    flag: usize,
+    (len, flag, trailing): (usize, usize, usize),
+    flag_value: u32,
     allow_zero_flag: bool,
 ) -> bool {
     let Some(flag_word) = View::u32_le_at(payload, start + flag) else {
         return false;
     };
-    let flag_ok = if allow_zero_flag {
-        flag_word <= 1
-    } else {
-        flag_word == 1
-    };
-    zeros_at(payload, start, flag) && flag_ok && zeros_at(payload, start + flag + 4, len - flag - 4)
+    let flag_ok = flag_word == flag_value || (allow_zero_flag && flag_word == 0);
+    zeros_at(payload, start, flag) && flag_ok && zeros_at(payload, start + trailing, len - trailing)
 }
 
 pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], usize)> {

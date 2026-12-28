@@ -46,14 +46,24 @@ pub(super) fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
         return Ok(Some(compact_drafted_tail::LEN));
     }
     let t = reader.slice(reader.p, 34);
-    if crate::carchive::start_blocks::drafted_tail_at(t, 0, 34, drafted_tail::FLAG, true) {
+    if crate::carchive::start_blocks::drafted_tail_at(
+        t,
+        drafted_tail::LEADING_ZEROS,
+        (34, drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS),
+        drafted_tail::FLAG_VALUE,
+        true,
+    ) {
         return Ok(Some(34));
     }
     let head = crate::carchive::start_blocks::drafted_tail_at(
         t,
-        0,
-        drafted_tail::LEN,
-        drafted_tail::FLAG,
+        drafted_tail::LEADING_ZEROS,
+        (
+            drafted_tail::LEN,
+            drafted_tail::FLAG,
+            drafted_tail::TRAILING_ZEROS,
+        ),
+        drafted_tail::FLAG_VALUE,
         true,
     );
     Ok((head
@@ -92,8 +102,12 @@ pub(super) fn second_slot_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
         && crate::carchive::start_blocks::drafted_tail_at(
             tail,
             0,
-            second_slot_tail::LEN,
-            second_slot_tail::FLAG,
+            (
+                second_slot_tail::LEN,
+                second_slot_tail::FLAG,
+                second_slot_tail::TRAILING_ZEROS,
+            ),
+            second_slot_tail::FLAG_VALUE,
             false,
         )
         && isclass(

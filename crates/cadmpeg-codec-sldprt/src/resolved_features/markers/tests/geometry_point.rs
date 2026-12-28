@@ -7,7 +7,7 @@ use crate::resolved_features::endpoints::extended_identity_inline_line_record;
 use crate::resolved_features::{
     LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
 };
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 fn write_tail(payload: &mut [u8], tag: usize, point: [f64; 2], state: u32, between: [u8; 6]) {
     payload[tag..tag + 2].copy_from_slice(&[0x1e, 0x00]);

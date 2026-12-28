@@ -92,14 +92,40 @@ fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
     use crate::layout::extrusion_drafted_compact_tail as compact_tail;
     use crate::layout::extrusion_drafted_second_slot_tail as second_slot_tail;
     use crate::layout::extrusion_drafted_short_tail as short_tail;
-    let tail = |len: usize, flag: usize, allow_zero_flag: bool| {
-        end.checked_sub(len)
-            .is_some_and(|start| drafted_tail_at(payload, start, len, flag, allow_zero_flag))
+    let tail = |shape: (usize, usize, usize), flag_value: u32, allow_zero_flag: bool| {
+        end.checked_sub(shape.0).is_some_and(|start| {
+            drafted_tail_at(payload, start, shape, flag_value, allow_zero_flag)
+        })
     };
-    tail(short_tail::LEN, short_tail::FLAG, false)
-        || tail(compact_tail::LEN, compact_tail::FLAG, false)
-        || tail(34, short_tail::FLAG, true)
-        || tail(second_slot_tail::LEN, second_slot_tail::FLAG, false)
+    tail(
+        (
+            short_tail::LEN,
+            short_tail::FLAG,
+            short_tail::TRAILING_ZEROS,
+        ),
+        short_tail::FLAG_VALUE,
+        false,
+    ) || tail(
+        (
+            compact_tail::LEN,
+            compact_tail::FLAG,
+            compact_tail::TRAILING_ZEROS,
+        ),
+        compact_tail::FLAG_VALUE,
+        false,
+    ) || tail(
+        (34, short_tail::FLAG, short_tail::TRAILING_ZEROS),
+        short_tail::FLAG_VALUE,
+        true,
+    ) || tail(
+        (
+            second_slot_tail::LEN,
+            second_slot_tail::FLAG,
+            second_slot_tail::TRAILING_ZEROS,
+        ),
+        second_slot_tail::FLAG_VALUE,
+        false,
+    )
 }
 
 /// The start object after the block whose [`BLOCK_ANCHOR`] stands at

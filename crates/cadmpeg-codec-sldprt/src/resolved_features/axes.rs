@@ -512,7 +512,10 @@ pub(super) fn temporary_axis_reference(
                 == Some(axis_compact_end::PROLOGUE_VALUE.as_slice());
         let declared = tail.get(axis_declared_end::ZERO..axis_declared_end::CLASS_MARKER)
             == Some(axis_declared_end::ZERO_VALUE.as_slice())
-            && crate::declaration::declaration_at(tail, axis_declared_end::CLASS_MARKER).is_some();
+            && tail.get(axis_declared_end::CLASS_MARKER..axis_declared_end::NAME_LENGTH)
+                == Some(axis_declared_end::CLASS_MARKER_VALUE.as_slice())
+            && crate::declaration::declaration_at(tail, axis_declared_end::CLASS_MARKER)
+                .is_some_and(|declared| declared.body() >= axis_declared_end::LEN);
         (compact != declared).then_some(AxisValue { origin, direction })
     }))
 }
