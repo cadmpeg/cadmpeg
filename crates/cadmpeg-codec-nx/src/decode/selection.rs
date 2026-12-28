@@ -9,7 +9,7 @@
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::current_bodies::{exported_streams, stated_colors, RecordSelection, StatedColors};

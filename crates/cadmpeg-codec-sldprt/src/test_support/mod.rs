@@ -174,7 +174,7 @@ fn fixture_native_envelope_context(
             "sldprt",
             &[],
         )?;
-        ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+        ir.source = Some(cadmpeg_ir::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(crate::dialect::SldprtDialect::classify(None)),
             std::collections::BTreeMap::default(),
         ));
@@ -238,7 +238,7 @@ fn fixture_native_envelope_context(
         .as_ref()
         .is_none_or(|source| source.format() != "sldprt")
     {
-        ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+        ir.source = Some(cadmpeg_ir::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(crate::dialect::SldprtDialect::classify(None)),
             std::collections::BTreeMap::default(),
         ));
@@ -246,7 +246,7 @@ fn fixture_native_envelope_context(
     ir.state_root_definition(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         crate::assembly::root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )?;
     Ok((ir, fidelity))
 }
@@ -339,7 +339,7 @@ pub(crate) fn write_with_moved_point(
         let mut ir = decoded.ir_mut();
         let position = moved(ir.geometry.points[0].position().get());
         ir.geometry.points[0].set_position(
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
         );
     }
     let mut encoded = Vec::new();

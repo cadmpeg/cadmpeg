@@ -4,7 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{EntityRewrite, Model};
+use cadmpeg_ir::arenas::home::EntityRewrite;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
@@ -1825,7 +1826,8 @@ fn define_member(
     label: &str,
     document: &str,
 ) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
-    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     if ir.model.occurrences.is_empty() {
         ir.model.product_definitions.retain(|definition| {
@@ -2123,8 +2125,8 @@ fn make_rewrite_map<'a>(
 
 pub(super) fn extend_topology_parallel(
     ctx: &DecodeContext<'_>,
-    target: &mut cadmpeg_ir::document::Topology,
-    source: cadmpeg_ir::document::Topology,
+    target: &mut cadmpeg_ir::brep::Topology,
+    source: cadmpeg_ir::brep::Topology,
     native_text: &TextReplacements<'_>,
     bijective_prefix: Option<(&str, &str)>,
     map_fn: &(dyn Fn(&str) -> Option<String> + Sync),

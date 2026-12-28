@@ -326,7 +326,7 @@ fn an_assembly_places_its_body_once_per_instance() {
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
-fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
+fn wire_ends(model: &cadmpeg_ir::brep::Topology) -> [[f64; 3]; 2] {
     let [edge] = model.edges.as_slice() else {
         panic!("{} edges", model.edges.len());
     };
@@ -427,7 +427,7 @@ fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
 }
 
 fn edge_ranges(
-    model: &cadmpeg_ir::document::Topology,
+    model: &cadmpeg_ir::brep::Topology,
 ) -> Vec<(
     cadmpeg_ir::math::Point3,
     cadmpeg_ir::math::Point3,
@@ -450,7 +450,8 @@ fn edge_ranges(
             (
                 position(edge.start().unwrap()),
                 position(edge.end().unwrap()),
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             )
         })
         .collect()
@@ -513,7 +514,7 @@ fn an_intersection_edge_range_within_the_cache_fit_decodes_unchanged() {
         .expect("the intersection fixture");
     let range = [0.000_1, 0.01];
     ir.geometry.edges[0].set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+        cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
     ));
     let written = edge_ranges(&ir.geometry);
     let decoded = decode(&written_file(&ir)).unwrap();
@@ -535,7 +536,7 @@ fn a_blend_supported_edge_range_past_the_cache_decodes_on_a_curve_that_spans_it(
     .expect("the blend fixture");
     let range = [0.0, 0.0101];
     ir.geometry.edges[0].set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+        cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
     ));
     let written = edge_ranges(&ir.geometry);
     let decoded = decode(&written_file(&ir)).unwrap();
@@ -555,8 +556,8 @@ fn a_blend_supported_edge_range_past_the_cache_decodes_on_a_curve_that_spans_it(
     else {
         panic!("a solved B-curve")
     };
-    let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(cache)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(cache)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         .expect("a knot domain");
     assert!(domain[0] <= range[0] && range[1] <= domain[1]);
 }
@@ -618,7 +619,7 @@ fn a_spun_profile_is_copied_only_where_an_edge_uses_the_curve() {
     };
     use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     use std::f64::consts::FRAC_PI_2;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -815,4 +816,119 @@ fn a_rejected_intersection_construction_charges_a_loss_that_counts_it() {
         loss.code == XtLossCode::GeometryCarrierNotTransferred.kind()
             && loss.message.contains("1 with missing support")
     }));
+}
+
+fn unix_xmt_preamble(format: &str, filename: &str, newline: &str) -> Vec<u8> {
+    let pad = |head: &str| format!("{head}{}", "*".repeat(80 - head.len()));
+    let mut out = Vec::new();
+    for line in [
+        pad("**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"),
+        pad("**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789"),
+        format!("**PART1;MC=x86_64;OS=Linux;FORMAT={format};GUISE=transmit;FILE={filename};"),
+        "**PART2;SCH=SCH_999_13006;USFLD_SIZE=0;".to_owned(),
+        "**PART3;".to_owned(),
+        pad("**END_OF_HEADER"),
+    ] {
+        out.extend_from_slice(line.as_bytes());
+        out.extend_from_slice(newline.as_bytes());
+    }
+    out
+}
+
+#[test]
+fn xmt_bin_companion_stream_detects_inspects_decodes_and_writes_like_x_b() {
+    use cadmpeg_core::container::ContainerRole;
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::Confidence;
+
+    let mut xmt_bin = unix_xmt_preamble("binary", "cube.xmt_bin", "\n");
+    xmt_bin.extend_from_slice(&cube_stream());
+
+    assert_eq!(crate::detect::confidence(&xmt_bin), Confidence::High);
+
+    let summary = XtCodec
+        .inspect(&mut Cursor::new(&xmt_bin), &InspectOptions::default())
+        .expect("xmt_bin inspects");
+    assert_eq!(
+        summary.dialects().unwrap().primary().dialect(),
+        &XT_TRANSMIT_BINARY
+    );
+    assert_eq!(summary.entries.len(), 2);
+    assert_eq!(
+        summary.entries[0]
+            .attributes
+            .get("preamble.1.FILE")
+            .map(String::as_str),
+        Some("cube.xmt_bin")
+    );
+    assert_eq!(summary.entries[1].role, ContainerRole::ParasolidStream);
+
+    let decoded = decode(&xmt_bin).expect("xmt_bin decodes");
+    let baseline = decode(&cube_file()).expect("x_b decodes");
+    let source = decoded.ir().source.as_ref().unwrap();
+    assert_eq!(source.format(), "xt");
+    assert_eq!(source.dialect().unwrap().dialect(), &XT_TRANSMIT_BINARY);
+    assert_eq!(
+        source.attributes.get("preamble.1.FILE").map(String::as_str),
+        Some("cube.xmt_bin")
+    );
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&decoded.ir().geometry).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(&baseline.ir().geometry).unwrap()
+    );
+
+    let plan = XtCodec
+        .plan(EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Unnamed))
+        .expect("default xt target writes neutral-binary transmit stream");
+    let mut written = Vec::new();
+    plan.write_to(&mut written).expect("write succeeds");
+    assert_eq!(crate::detect::confidence(&written), Confidence::High);
+    let round_tripped = decode(&written).expect("written binary stream decodes");
+    assert_eq!(round_tripped.ir().geometry.bodies.len(), 1);
+    assert_eq!(round_tripped.ir().geometry.faces.len(), 6);
+    assert_eq!(round_tripped.ir().geometry.edges.len(), 12);
+    assert_eq!(round_tripped.ir().geometry.vertices.len(), 8);
+}
+
+#[test]
+fn xmt_txt_companion_stream_detects_inspects_and_decodes_like_x_t() {
+    use cadmpeg_core::container::ContainerRole;
+    use cadmpeg_ir::codec::Confidence;
+    use cadmpeg_parasolid::test_support::transmit::wrap_text_lines;
+
+    let mut xmt_txt = unix_xmt_preamble("text", "wire.xmt_txt", "\n");
+    xmt_txt.extend_from_slice(&wrap_text_lines(TRANSFERABLE_WIRE_TEXT, 80, "\n"));
+
+    assert_eq!(crate::detect::confidence(&xmt_txt), Confidence::High);
+
+    let summary = XtCodec
+        .inspect(&mut Cursor::new(&xmt_txt), &InspectOptions::default())
+        .expect("xmt_txt inspects");
+    assert_eq!(
+        summary.dialects().unwrap().primary().dialect(),
+        &XT_TRANSMIT_TEXT
+    );
+    assert_eq!(summary.entries.len(), 2);
+    assert_eq!(
+        summary.entries[0]
+            .attributes
+            .get("preamble.1.FILE")
+            .map(String::as_str),
+        Some("wire.xmt_txt")
+    );
+    assert_eq!(summary.entries[1].role, ContainerRole::BrepText);
+
+    let decoded = decode(&xmt_txt).expect("xmt_txt decodes");
+    let baseline = decode(&text_file()).expect("x_t decodes");
+    let source = decoded.ir().source.as_ref().unwrap();
+    assert_eq!(source.format(), "xt");
+    assert_eq!(source.dialect().unwrap().dialect(), &XT_TRANSMIT_TEXT);
+    assert_eq!(
+        source.attributes.get("preamble.1.FILE").map(String::as_str),
+        Some("wire.xmt_txt")
+    );
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&decoded.ir().geometry).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(&baseline.ir().geometry).unwrap()
+    );
 }

@@ -8,8 +8,8 @@ use crate::nurbs::toks::{self, Cur, LexedPayload};
 use crate::sab::Token;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::NonZeroReal;
-use cadmpeg_ir::units::FinitePoint2;
 
 /// Writable value offsets for one 2D pcurve cache.
 pub struct PcurvePatchLayout {

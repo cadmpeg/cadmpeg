@@ -11,7 +11,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::document::{CadIr, Topology};
+use crate::brep::Topology;
+use crate::document::CadIr;
 use crate::ids::{BodyId, RegionId, ShellId};
 use crate::products::RepresentationContent;
 use crate::topology::ShellMember;

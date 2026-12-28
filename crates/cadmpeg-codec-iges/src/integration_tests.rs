@@ -973,20 +973,34 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 result.report().losses
             );
         } else if name == "text" {
-            assert_eq!(
-                loss_codes,
-                vec![
-                    IgesLossCode::NoteMirrorNotStated.kind(),
-                    IgesLossCode::NoteVerticalTextNotStated.kind(),
-                ],
+            assert!(
+                loss_codes.is_empty(),
                 "{name}: {:#?}",
                 result.report().losses
             );
         } else if matches!(name, "manifold-solid" | "csg" | "solid-assembly") {
             assert!(
+                loss_codes.iter().all(|code| {
+                    *code == IgesLossCode::CsgSolidUnsynthesized.kind()
+                        || *code == IgesLossCode::EntityRetainedUnprojected.kind()
+                }),
+                "{name}: {:#?}",
+                result.report().losses
+            );
+        } else if matches!(name, "subfigures" | "network") {
+            assert!(
                 loss_codes
                     .iter()
-                    .all(|code| *code == IgesLossCode::CsgSolidUnsynthesized.kind()),
+                    .all(|code| *code == IgesLossCode::EntityRetainedUnprojected.kind()),
+                "{name}: {:#?}",
+                result.report().losses
+            );
+        } else if name == "associativity" {
+            assert!(
+                loss_codes.iter().all(|code| {
+                    *code == IgesLossCode::ViewScaleUnitAssumed.kind()
+                        || *code == IgesLossCode::EntityRetainedUnprojected.kind()
+                }),
                 "{name}: {:#?}",
                 result.report().losses
             );

@@ -66,8 +66,8 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_lower::curve_fits::{with_fitted_curves, FittedCurves};
 use cadmpeg_lower::edge_ranges::edges_with_directed_uses;
 use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
@@ -413,11 +413,11 @@ fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
         };
         let domain = curve
             .parameter_range
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .or_else(|| match curve.geometry.solved() {
                 Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                    cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                 }
                 _ => None,
             });
@@ -523,7 +523,7 @@ fn without_unreached_pcurve_uses(
                         .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                     &budget.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
                 )?;
-                if check == PcurveEndpointCheck::Mismatched {
+                if matches!(check, PcurveEndpointCheck::Mismatched(_)) {
                     unreached.push(use_record(coedge, use_, pcurve));
                 }
             }

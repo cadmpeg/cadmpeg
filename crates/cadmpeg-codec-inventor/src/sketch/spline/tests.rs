@@ -215,7 +215,7 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         id: entity(3),
         sketch: sketch.clone(),
         curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, v)).expect("point"),
+            cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(u, v)).expect("point"),
         )),
         construction: Some(false),
         native_ref: Some("inventor:pmdc:sketch-entity#segment-3".to_owned()),

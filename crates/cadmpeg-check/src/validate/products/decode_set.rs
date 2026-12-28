@@ -7,10 +7,10 @@ use std::collections::{BTreeSet, HashMap};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{component, BodyId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::source_fidelity::SourceFidelity;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 
 /// The keys of the document's component files: the `File` definitions with
 /// a source. The root definition qualifies no record (§2.2).

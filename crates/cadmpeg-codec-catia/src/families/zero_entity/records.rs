@@ -15,9 +15,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -388,17 +388,26 @@ pub(crate) fn zero_entity_records_in_range(
     data: &[u8],
     range: Range<usize>,
 ) -> Vec<ZeroEntityRecord> {
+    zero_entity_records_in_range_checked(data, range).0
+}
+
+pub(crate) fn zero_entity_records_in_range_checked(
+    data: &[u8],
+    range: Range<usize>,
+) -> (Vec<ZeroEntityRecord>, Option<usize>) {
     if data.get(range.clone()).is_none() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let mut records = Vec::new();
     let mut position = range.start;
+    let mut truncated_at = None;
     while let Some(skipped) = data
         .get(position + a9_03::FAMILY..range.end)
         .and_then(|rest| memchr::memmem::find(rest, &[0xa9, 0x03]))
     {
         position += skipped;
         if position + a9_03::LEN > range.end {
+            truncated_at = Some(position);
             break;
         }
         let tag = [
@@ -408,22 +417,34 @@ pub(crate) fn zero_entity_records_in_range(
         let nominal_end =
             position.checked_add(usize::from(data[position + a9_03::TAG_LO_LENGTH_DRIVER]) + 12);
         let Some(nominal_end) = nominal_end else {
+            truncated_at = Some(position);
             break;
         };
         let end = if tag == [0x21, 0x18] {
-            zero_entity_2118_logical_end(data, position).unwrap_or(nominal_end)
+            if data.get(position.checked_add(12).unwrap_or(data.len())) == Some(&0x10) {
+                let Some(end) = zero_entity_2118_logical_end(data, position) else {
+                    truncated_at = Some(position);
+                    break;
+                };
+                end
+            } else {
+                nominal_end
+            }
         } else if tag == [0x61, 0x42] {
             let Some(end) = zero_entity_face_roster_logical_end(data, position) else {
+                truncated_at = Some(position);
                 break;
             };
             end
         } else if matches!(tag, [0x34, 0xc8 | 0x5e]) {
             let Some(end) = zero_entity_nurbs_logical_end(data, position) else {
+                truncated_at = Some(position);
                 break;
             };
             end
         } else if let Some(length) = zero_entity_fixed_logical_length(tag) {
             let Some(end) = position.checked_add(length) else {
+                truncated_at = Some(position);
                 break;
             };
             end
@@ -431,12 +452,15 @@ pub(crate) fn zero_entity_records_in_range(
             nominal_end
         };
         if end > range.end {
+            truncated_at = Some(position);
             break;
         }
         let Some(one_based_ordinal) = records.len().checked_add(1) else {
+            truncated_at = Some(position);
             break;
         };
         let Ok(ordinal) = u32::try_from(one_based_ordinal) else {
+            truncated_at = Some(position);
             break;
         };
         records.push(ZeroEntityRecord {
@@ -447,7 +471,7 @@ pub(crate) fn zero_entity_records_in_range(
         });
         position = end;
     }
-    records
+    (records, truncated_at)
 }
 
 #[cfg(test)]
@@ -1533,21 +1557,25 @@ fn zero_entity_model_curve_construction(
     surface: &SurfaceGeometry,
     pcurve: &PcurveGeometry,
 ) -> Option<ProceduralCurveDefinition> {
-    let (
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-        PcurveGeometry::Nurbs { nurbs },
-    ) = (surface, pcurve)
-    else {
+    let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    if !(cone_surface.ratio().get() == 1.0) {
-        return None;
-    }
-    let origin = cone_surface.origin().get();
-    let axis = cone_surface.frame().axis().as_raw();
-    let ref_direction = cone_surface.frame().reference().as_raw();
-    let radius = cone_surface.radius().get();
-    let half_angle = cone_surface.half_angle().get();
+    let (origin, frame, radius, half_angle) = match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) if cone.ratio().get() == 1.0 => {
+            (
+                cone.origin().get(),
+                cone.frame(),
+                cone.radius().get(),
+                cone.half_angle().get(),
+            )
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl)) => {
+            (cyl.origin().get(), cyl.frame(), cyl.radius().get(), 0.0)
+        }
+        _ => return None,
+    };
+    let axis = frame.axis().as_raw();
+    let ref_direction = frame.reference().as_raw();
     if nurbs.degree() != 1 || nurbs.periodic() {
         return None;
     }
@@ -1558,7 +1586,11 @@ fn zero_entity_model_curve_construction(
     let [first, second] = points.as_slice() else {
         return None;
     };
-    if first.u == second.u || first.v == second.v {
+    let largest_radius = [first, second]
+        .map(|end| (radius + end.v * half_angle.sin()).abs())
+        .into_iter()
+        .fold(0.0, f64::max);
+    if !crate::math::is_helical(largest_radius, second.u - first.u, second.v - first.v) {
         return None;
     }
     let [start, end] = if first.u < second.u {
@@ -1922,9 +1954,9 @@ fn zero_entity_plane(payload: &[u8]) -> Option<SurfaceGeometry> {
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(
             origin,
-            cadmpeg_ir::units::OrthonormalFrame3::from_units(
-                cadmpeg_ir::units::UnitVector3::normalized(row0.cross(row1))?,
-                cadmpeg_ir::units::UnitVector3::normalized(row0)?,
+            cadmpeg_ir::scalar::OrthonormalFrame3::from_units(
+                cadmpeg_ir::scalar::UnitVector3::normalized(row0.cross(row1))?,
+                cadmpeg_ir::scalar::UnitVector3::normalized(row0)?,
             )?,
         ),
     )))
@@ -1985,8 +2017,8 @@ mod tests {
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
     use std::num::NonZeroUsize;
 
     fn zero_entity_model_curve(
@@ -2487,5 +2519,89 @@ mod tests {
 
         assert!(zero_entity_record_inventory(&stream).is_empty());
         assert!(zero_entity_surfaces(&stream).is_empty());
+    }
+
+    #[test]
+    fn damaged_long_2118_record_stops_the_walk_instead_of_scanning_payload() {
+        let fixture = zero_entity_support_stream();
+        let plane = &fixture[..0x6a + 12];
+        let mut stream = vec![0u8; 292];
+        stream[..4].copy_from_slice(&[0xa9, 0x03, 0x21, 0x18]);
+        stream[12] = 0x10;
+        stream[132..140].copy_from_slice(&f64::NAN.to_le_bytes());
+        stream[150..154].copy_from_slice(&[0xa9, 0x03, 0x27, 0x6a]);
+        stream.extend(plane);
+
+        assert!(zero_entity_records(&stream).is_empty());
+    }
+
+    #[test]
+    fn malformed_face_roster_reports_truncation_offset() {
+        let fixture = zero_entity_support_stream();
+        let plane = &fixture[..0x6a + 12];
+        let mut stream = vec![0xa9, 0x03, 0x61, 0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        stream.extend(plane);
+        let (records, truncated_at) =
+            super::zero_entity_records_in_range_checked(&stream, 0..stream.len());
+        assert!(records.is_empty());
+        assert_eq!(truncated_at, Some(0));
+    }
+
+    #[test]
+    fn a_ruling_or_a_circle_up_to_rounding_is_no_helix() {
+        let cylinder =
+            SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    0.2,
+                )
+                .expect("cylinder"),
+            ));
+        for end in [[1.5_f64.next_up(), 9.0], [2.5, 5.0_f64.next_up()]] {
+            let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![cadmpeg_ir::math::Point2::new(1.5, 5.0), end.into()],
+                None,
+                false,
+            )
+            .expect("pcurve");
+            let construction =
+                zero_entity_model_curve_construction(&cylinder, &PcurveGeometry::Nurbs { nurbs });
+            assert!(construction.is_none(), "{construction:?}");
+        }
+    }
+
+    #[test]
+    fn sloped_degree_one_pcurve_on_cylinder_builds_helix_construction() {
+        let cylinder =
+            SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    5.0,
+                )
+                .expect("cylinder"),
+            ));
+        let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                cadmpeg_ir::math::Point2::new(std::f64::consts::FRAC_PI_2, 5.0),
+            ],
+            None,
+            false,
+        )
+        .expect("pcurve");
+        let construction =
+            zero_entity_model_curve_construction(&cylinder, &PcurveGeometry::Nurbs { nurbs });
+        assert!(matches!(
+            construction,
+            Some(ProceduralCurveDefinition::Helix(_))
+        ));
     }
 }

@@ -3,8 +3,8 @@
 //! class-`19` records (`docs/formats/catia.md` §6.3 and §6.4).
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 

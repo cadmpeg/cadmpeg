@@ -2,14 +2,14 @@
 
 use super::{
     ChannelAddressing, ColorAddressing, MeshColors, MeshProperty, Strip, Strips, Tessellation,
-    TessellationChannel, TessellationError, TessellationId, TessellationMesh,
-    TessellationTextureAssignment, TessellationTriangleGroup, TessellationWire,
-    TextureCoordinateAddressing, TextureCoordinates,
+    TessellationChannel, TessellationError, TessellationMesh, TessellationTextureAssignment,
+    TessellationTriangleGroup, TessellationWire, TextureCoordinateAddressing, TextureCoordinates,
 };
+use crate::ids::TessellationId;
 use crate::math::{Point3, Vector3};
 use crate::scalar::NonNegativeReal;
-use crate::units::{FinitePoint2, UnitVector3};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint2, UnitVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::serde_erase::json;
 
 fn square() -> Vec<Point3> {
@@ -664,7 +664,7 @@ fn a_channel_states_its_addressing_by_name() {
 
 #[test]
 fn a_tessellation_holds_its_admitted_mesh_and_takes_an_admitted_replacement() {
-    use crate::units::{FinitePoint3, FiniteVector3};
+    use crate::scalar::{FinitePoint3, FiniteVector3};
 
     let base = mesh();
     let normals = vec![Vector3::new(0.0, 0.0, 1.0); base.vertex_count()];

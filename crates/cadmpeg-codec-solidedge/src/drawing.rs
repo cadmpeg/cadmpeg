@@ -16,16 +16,17 @@ use crate::units::MM_PER_M;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet,
-    SheetSize, View as DrawingView, ViewDerivation,
+    Drawing, DrawingDefinition, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet, SheetSize,
+    View as DrawingView, ViewDerivation,
 };
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1318,7 +1319,7 @@ use crate::layout::{
     drawing_spline_tail as st,
 };
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::units::UnitVector2;
+use cadmpeg_ir::scalar::UnitVector2;
 
 const UNIT_LENGTH_TOLERANCE: f64 = 1e-9;
 const ORTHOGONALITY_TOLERANCE: f64 = 1e-9;

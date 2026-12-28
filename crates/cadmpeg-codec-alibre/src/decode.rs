@@ -13,14 +13,15 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 
 use crate::autograph::Autograph;
 use crate::container::{
@@ -149,9 +150,7 @@ pub(crate) fn decode_part<'a>(
     let prop_meta = parsed_part
         .as_ref()
         .zip(readable(container.stream(ctx, PROPERTIES_STREAM))?)
-        .and_then(|(part, stream)| {
-            crate::properties::read_and_verify(stream, part, DocumentKind::Part)
-        });
+        .and_then(|(part, stream)| crate::properties::read_and_verify(stream, part, true));
     let light_config_carried = parsed_part
         .as_ref()
         .zip(readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?)

@@ -16,9 +16,10 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::ErasedSerialize;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{
-    value_unwritable, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
-    DesignArenaDispositions, EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
+    EncodeInput, ExportBody, ListedExportLoss, NativeDispositions, ProcessArenaDispositions,
     WritePath,
 };
 use cadmpeg_ir::design::construction::{ConstructionInput, ScalarDimension};
@@ -37,7 +38,7 @@ use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::history::DependencyNode;
 use cadmpeg_ir::queries::state_view::ResolvedState;
@@ -884,6 +885,10 @@ fn serialize_features(
         .enumerate()
         .skip(write.start)
         .filter_map(|(index, item)| {
+            if item.rolled_back {
+                let total = lowered.lineage.body_total();
+                lowered.lineage.live_total.get_or_insert(total);
+            }
             if unconfined.contains(&item.feature.id) {
                 write.failed_at.set(index);
                 return Some(Err(refuse(
@@ -1361,7 +1366,11 @@ fn serialize_features(
         .collect::<Result<Vec<_>, _>>()?;
     let live = lowered.features.iter().skip(write.start);
     let treated = live.filter(|item| write.makes_result(item) && item.feature.treats_its_result());
-    lowered.lineage.losses.get_mut().extend(value_unwritable(
+    lowered
+        .lineage
+        .losses
+        .get_mut()
+        .extend(ListedExportLoss::ValueUnwritable.note(
         "SolidCraft",
         "has no record for the Boolean tolerance and the removal of splitter boundaries of these \
          features",
@@ -2404,6 +2413,9 @@ fn build_document(
         .map_or(DEFAULT_NAME, String::as_str);
     let appearances = super::assembly::appearances(ir, &lowered.lineage);
     lowered.lineage.losses.get_mut().extend(appearances.loss);
+    let (records, looks) = (&timeline.records, &appearances.record);
+    let assumed_names = assumed_body_names(ir, &assembly, &lowered.lineage, records, looks);
+    lowered.lineage.losses.get_mut().extend(assumed_names);
     let mut document = json!({
         "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
         "name": name,
@@ -2484,6 +2496,73 @@ fn build_document(
         appearances: appearances.coverage,
         losses,
         lowering,
+    })
+}
+
+/// The loss of a design with more bodies to write than the writer counts, where
+/// one of `records` or of `looks` refers to a body by its name. The target names
+/// each body that a feature makes and each piece of a body, so the name can be
+/// that of another body. The names of an import are certain where no other
+/// record changes a body and no `new_body` comes before the import. The writer
+/// counts no copy that a pattern or a move makes, so records with a live copy
+/// give no such loss.
+fn assumed_body_names<'a>(
+    ir: &CadIr,
+    assembly: &AssemblyPlan,
+    lineage: &super::lower::Lineage,
+    records: &'a [Value],
+    looks: &Value,
+) -> Option<LossNote> {
+    let products = ir.model.product_definitions.iter();
+    let omitted = products.filter(|product| !assembly.writes(product));
+    let omitted = omitted.flat_map(|product| &product.bodies);
+    let unproduced = ir.design.scopes.iter().flat_map(|scope| &scope.unproduced);
+    let unwritten = omitted.chain(unproduced).collect::<BTreeSet<_>>();
+    let bodies = ir.geometry.bodies.iter().map(|body| &body.id);
+    let bodies = bodies.filter(|id| !unwritten.contains(id)).count();
+    let total = lineage.live_total.unwrap_or_else(|| lineage.body_total());
+    let count = total.count;
+    if count >= bodies || total.has_copies {
+        return None;
+    }
+    let names_of = |record: &'a Value| {
+        let names = record["body_names"].as_array().into_iter().flatten();
+        names.filter_map(Value::as_str)
+    };
+    let keeps_bodies = |record: &Value| {
+        let kind = record["type"].as_str();
+        record["operation"] == "new_body"
+            || matches!(kind, Some("import" | "sketch" | "construction_plane"))
+    };
+    let effective = || records.iter().filter(|it| it["suppressed"] != true);
+    let imported = effective().flat_map(names_of).collect::<BTreeSet<_>>();
+    let certain = if effective().all(keeps_bodies) {
+        let before = effective().take_while(|record| record["operation"] != "new_body");
+        before.flat_map(names_of).collect()
+    } else {
+        BTreeSet::new()
+    };
+    let is_assumed = |name: &str| {
+        let is_body = lineage.body_counter.has_made(name) || imported.contains(name);
+        is_body && !certain.contains(name)
+    };
+    let refers = |record: &Value| {
+        let mut fields = record.as_object().into_iter().flatten();
+        fields.any(|(key, field)| {
+            let strings = strings_in(field);
+            !matches!(key.as_str(), "name" | "body_names")
+                && strings.iter().any(|name| is_assumed(name))
+        })
+    };
+    let mut bodies_with_look = looks["bodies"].as_object().into_iter().flatten();
+    let mut faces_with_look = looks["faces"].as_array().into_iter().flatten();
+    let assumed = bodies_with_look.any(|(name, _)| is_assumed(name))
+        || faces_with_look.any(|look| look["body"].as_str().is_some_and(is_assumed))
+        || records.iter().any(refers);
+    assumed.then(|| {
+        SolidcraftLossCode::WriterBodyNameAssumed.note(format!(
+            "The design has {bodies} bodies to write, and the writer counts {count}. It assumes that each record and look that names a body names the right one."
+        ))
     })
 }
 
@@ -3026,7 +3105,7 @@ mod tests {
     };
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design;
 
     #[test]
@@ -3365,8 +3444,8 @@ mod tests {
         assert_eq!(combine["tools"], json!(["Body2"]));
     }
 
-    fn point3(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
+    fn point3(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
     }
 
     fn plane_value(origin: [f64; 3], normal: UnitVector3, x_axis: UnitVector3) -> PlaneValue {
@@ -4197,6 +4276,7 @@ mod tests {
     mod native_unlock;
     mod profile_correctness;
     mod record_rules;
+    mod several_bodies;
     mod split_face_pattern;
     mod stale_import;
     mod stored_base;

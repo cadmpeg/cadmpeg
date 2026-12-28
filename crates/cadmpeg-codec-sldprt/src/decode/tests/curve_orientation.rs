@@ -40,7 +40,8 @@ fn decode_curve_edge(
         edge.ends.as_ref().unwrap().start.as_str().to_owned(),
         edge.ends.as_ref().unwrap().end.as_str().to_owned(),
         coedge.sense,
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
     )
 }
 

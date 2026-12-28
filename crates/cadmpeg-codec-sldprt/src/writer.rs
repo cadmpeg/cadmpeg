@@ -290,7 +290,7 @@ pub(crate) fn write_semantic_with_records(
         let (placed, restated) = baked.partitions;
         normalized = placed;
         fit_tolerances = restated.fit_tolerances;
-        content_losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        content_losses.extend(cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "writes these coedges of placed bodies without their own curve, which has no solved \
              form to place",
@@ -427,12 +427,14 @@ pub(crate) fn write_semantic_with_records(
             linear_resolution,
         ));
     }
-    losses.extend(cadmpeg_ir::codec::write::record_residual_unavailable(
-        "SLDPRT",
-        "writes each of these partitions, which hold no body, as a partition and a deltas \
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::RecordResidualUnavailable.note(
+            "SLDPRT",
+            "writes each of these partitions, which hold no body, as a partition and a deltas \
          stream of the schema header alone; sldprt.md states no form for a partition with no body",
-        bodiless_partitions,
-    ));
+            bodiless_partitions,
+        ),
+    );
     let mut generated_partition_sections = partition_sections
         .iter()
         .map(|(section, _)| section.clone())
@@ -566,14 +568,16 @@ pub(crate) fn write_semantic_with_records(
                         ),
                     ));
                 } else {
-                    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-                        "SLDPRT",
-                        &format!(
-                            "leaves these tessellations out of the display-list table, which \
+                    losses.extend(
+                        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                            "SLDPRT",
+                            &format!(
+                                "leaves these tessellations out of the display-list table, which \
                              cannot hold them ({error})"
+                            ),
+                            ids,
                         ),
-                        ids,
-                    ));
+                    );
                 }
             }
             if !omitted.is_empty() {
@@ -800,11 +804,13 @@ pub(crate) fn write_semantic_with_records(
             })
             .map(|record| record.id.as_str()),
     ));
-    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-        "SLDPRT",
-        "cuts these texts at a character boundary to their field's width",
-        cut,
-    ));
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "SLDPRT",
+            "cuts these texts at a character boundary to their field's width",
+            cut,
+        ),
+    );
     losses.extend(cadmpeg_ir::codec::write::native_records_omitted(
         "SLDPRT",
         "because the write generates fewer members of their stream than the source stores",
@@ -1322,7 +1328,11 @@ fn linear_tolerance_unstated(
             )
         }
     };
-    cadmpeg_ir::codec::write::value_unwritable("SLDPRT", &reason, ["tolerances.linear"])
+    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+        "SLDPRT",
+        &reason,
+        ["tolerances.linear"],
+    )
 }
 
 fn generated_partitions(
@@ -1370,13 +1380,13 @@ fn push_partition(
     generated
         .losses
         .extend(reduce::restated_carriers(&writable));
-    generated
-        .losses
-        .extend(cadmpeg_ir::codec::write::value_unwritable(
+    generated.losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "states a face colour as red, green and blue and writes each of these faces opaque",
             profile.faces_without_opacity(&writable.ir),
-        ));
+        ),
+    );
     generated
         .sections
         .push((format!("Contents/Config-{index}-Partition"), stream));

@@ -28,22 +28,24 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::hash::sha256_hex;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::NonzeroPoint2;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, PcurveUse,
-    Point, Region, Sense, Shell, ShellMember, Unstated, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
+    ShellMember, Unstated, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::NonzeroPoint2;
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::{
@@ -124,6 +126,32 @@ pub fn transfer(
     profile: &TransferProfile<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, profile, losses, true)
+}
+
+/// Transfers a shape restricted by [`crate::selection::restrict`] into `ir`.
+///
+/// Triangulations that no selected face owns stay out of `ir`.
+pub fn transfer_selection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: BrepPayloadRef<'_>,
+    source_object: &str,
+    profile: &TransferProfile<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, profile, losses, false)
+}
+
+fn transfer_shape(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: BrepPayloadRef<'_>,
+    source_object: &str,
+    profile: &TransferProfile<'_>,
+    losses: &mut Vec<LossNote>,
+    include_unowned_triangulations: bool,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
     let mut occurrences = Vec::new();
     let mut positions = ArenaPositions::default();
     let Some(tables) = Tables::from_shape(payload.payload) else {
@@ -157,7 +185,9 @@ pub fn transfer(
     for root in builder.body_roots()? {
         builder.append_body(ctx, ir, root)?;
     }
-    builder.emit_unowned_triangulations(ir)?;
+    if include_unowned_triangulations {
+        builder.emit_unowned_triangulations(ir)?;
+    }
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
     starts.keep_first(ir, payload, profile, losses);
@@ -433,7 +463,7 @@ impl<I: Clone + Eq + std::hash::Hash> Positions<I> {
 
 struct Builder<'a, 'c, 'r, 'p, 't> {
     positions: &'p mut ArenaPositions,
-    procedural_admission: Option<cadmpeg_ir::document::procedural::ProceduralIndex>,
+    procedural_admission: Option<cadmpeg_ir::brep::procedural::ProceduralIndex>,
     ctx: &'c DecodeContext<'r>,
     payload: BrepPayloadRef<'a>,
     profile: &'t TransferProfile<'t>,
@@ -618,7 +648,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             }
             ir.model.tessellations.push(
                 Tessellation::from_parts(
-                    cadmpeg_ir::tessellation::TessellationId::mint((self.profile.model_id)(
+                    cadmpeg_ir::ids::TessellationId::mint((self.profile.model_id)(
                         "tessellation",
                         self.payload.id,
                         &index.to_string(),
@@ -1682,7 +1712,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             if unsolved {
                 let admission = match self.procedural_admission.take() {
                     Some(admission) => admission,
-                    None => cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry),
+                    None => cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry),
                 };
                 self.procedural_admission
                     .insert(admission)
@@ -1758,7 +1788,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             if has_procedural_construction {
                 let admission = match self.procedural_admission.take() {
                     Some(admission) => admission,
-                    None => cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry),
+                    None => cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry),
                 };
                 self.procedural_admission
                     .insert(admission)
@@ -2041,11 +2071,13 @@ fn normalize_pcurve_parameter_range(
     let range = range?;
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => return Some(range),
-        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )?,
+        PcurveGeometry::Nurbs { nurbs } => {
+            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )?
+        }
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let stated = trimmed_pcurve.parameter_range().endpoints();
             let Some(domain) = IncreasingParameterInterval::new(stated) else {
@@ -2904,7 +2936,7 @@ fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
 pub fn occt_parabola_range(parabola: &ParabolaCurve, range: [f64; 2]) -> Option<[f64; 2]> {
     let focal_distance = parabola.focal_distance().get();
     let [start, end] =
-        range.map(|t| cadmpeg_ir::math::product_quotient([2.0, focal_distance, t], []));
+        range.map(|t| cadmpeg_ir::scalar::product_quotient([2.0, focal_distance, t], []));
     Some([start?.get(), end?.get()])
 }
 
@@ -2926,15 +2958,16 @@ pub fn normalize_occt_curve_range(
             let focal_distance = parabola_curve.focal_distance().magnitude();
             let [start, end] = range?;
             Some([
-                cadmpeg_ir::math::multiply_divide(start, FiniteReal::HALF, focal_distance)?,
-                cadmpeg_ir::math::multiply_divide(end, FiniteReal::HALF, focal_distance)?,
+                cadmpeg_ir::scalar::multiply_divide(start, FiniteReal::HALF, focal_distance)?,
+                cadmpeg_ir::scalar::multiply_divide(end, FiniteReal::HALF, focal_distance)?,
             ])
         }
         SolvedCurveGeometry::Transformed(placed) => {
             normalize_occt_curve_range(placed.basis(), range)
         }
         SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
-            let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+            else {
                 return range;
             };
             let [lower, upper] = domain.endpoints();
