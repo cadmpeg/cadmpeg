@@ -255,11 +255,13 @@ fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
         },
     );
     let (typed, typed_scope) = typed_fixture(true, true, Some(TRANSFORM), 30);
+    let (unposed, unposed_scope) = typed_fixture(true, true, None, 30);
     for (bytes, scope, expected) in [
         (compact, compact_scope, Some(PLACED)),
         (identity, identity_scope, Some(PLACED)),
         (generic, generic_scope, None),
         (typed, typed_scope, Some(REPEATED)),
+        (unposed, unposed_scope, Some(REPEATED)),
     ] {
         let (construction, _) = tail_form(&bytes, &scope).unwrap();
         assert!(!construction.carrier_moved);

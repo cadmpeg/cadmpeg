@@ -15,10 +15,16 @@ type Change = fn(&mut Vec<u8>, usize);
 const PLACED_KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
 
 fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
-    position_member_along(version, base, change, &[PLACED_KEY])
+    position_member_along(version, base, change, &[PLACED_KEY], &[])
 }
 
-fn position_member_along(version: u32, base: u32, change: Change, keys: &[&str]) -> Vec<u8> {
+fn position_member_along(
+    version: u32,
+    base: u32,
+    change: Change,
+    keys: &[&str],
+    lists: &[&[&str]],
+) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -34,7 +40,7 @@ fn position_member_along(version: u32, base: u32, change: Change, keys: &[&str])
         usize::try_from(scope.reference_count_offset()).unwrap(),
     );
     let locator_at = bulk.len();
-    crate::test_support::position::append_locator_path(&mut bulk, &mut types, 500, keys, &[]);
+    crate::test_support::position::append_locator_path(&mut bulk, &mut types, 500, keys, lists);
     let placement_at = bulk.len();
     let role = crate::test_support::assembly_fixture::XREF_ROLE;
     let mut placement =
@@ -359,6 +365,30 @@ fn stated_rows(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::design::options::Nativ
 }
 
 #[test]
+fn a_row_whose_path_has_identity_lists_states_no_occurrence() {
+    use cadmpeg_ir::design::options::NativeOption;
+    for (lists, selects) in [(&[][..], true), (&[&[PLACED_KEY][..]][..], false)] {
+        let decoded = super::decode(position_member_along(6, 4, |_, _| {}, &[PLACED_KEY], lists));
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        let scope = native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| scope.record_index == 500)
+            .unwrap();
+        let positions = scope.captured_positions.as_ref().unwrap();
+        assert_eq!(positions.paths[0].occurrence_lists().is_empty(), selects);
+        let NativeOption::List(members) = &stated_rows(decoded.ir())[0] else {
+            panic!("a row");
+        };
+        assert_eq!(
+            matches!(members.last(), Some(NativeOption::Selection(_))),
+            selects
+        );
+        super::assert_valid(&decoded);
+    }
+}
+
+#[test]
 fn a_row_that_continues_in_a_linked_design_states_its_keys_there() {
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::design::options::NativeOption;
@@ -369,6 +399,7 @@ fn a_row_that_continues_in_a_linked_design_states_its_keys_there() {
         4,
         |_, _| {},
         &[PLACED_KEY, LINKED],
+        &[],
     ));
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let scope = native
