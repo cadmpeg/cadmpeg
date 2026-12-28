@@ -286,61 +286,9 @@ fn constraints(
         entities: &out.entities,
     };
     let parallel = cadmpeg_core::parallelism() > 1;
-    let (constraints_res, mut spatial, (dimensions, mut conflicts), spatial_dimensions) =
-        if parallel {
-            cadmpeg_f3d_native::scoped::scope(|scope| {
-                let spatial_handle = scope.spawn(|| {
-                    crate::design::sketch_project::project_spatial_sketch_constraints(
-                        sources.placements,
-                        sources.relations,
-                        sources.points,
-                        sources.curves,
-                        sources.surfaces,
-                        &out.spatial_entities,
-                    )
-                });
-                let spatial_dim_handle = scope.spawn(|| {
-                    crate::design::dimensions::project_spatial_dimension_constraints(
-                        &inputs,
-                        &out.spatial,
-                        &out.spatial_entities,
-                        sources.linear_tolerance,
-                    )
-                });
-                let constraints_res = crate::design::constraints::project_sketch_constraints(
-                    ctx,
-                    sources.placements,
-                    sources.parameters,
-                    (sources.points, sources.curves, sources.texts),
-                    sources.relations,
-                    &out.entities,
-                    sources.linear_tolerance,
-                );
-                let dims = crate::design::dimensions::project_dimension_constraints(
-                    &inputs,
-                    sources.presentation_frames,
-                    &out.spatial,
-                    sources.linear_tolerance,
-                );
-                let spatial = spatial_handle
-                    .join()
-                    .unwrap_or_else(|err| std::panic::resume_unwind(err));
-                let spatial_dims = spatial_dim_handle
-                    .join()
-                    .unwrap_or_else(|err| std::panic::resume_unwind(err));
-                (constraints_res, spatial, dims, spatial_dims)
-            })
-        } else {
-            (
-                crate::design::constraints::project_sketch_constraints(
-                    ctx,
-                    sources.placements,
-                    sources.parameters,
-                    (sources.points, sources.curves, sources.texts),
-                    sources.relations,
-                    &out.entities,
-                    sources.linear_tolerance,
-                ),
+    let (constraints_res, mut spatial, (dimensions, conflicts), spatial_dimensions) = if parallel {
+        cadmpeg_f3d_native::scoped::scope(|scope| {
+            let spatial_handle = scope.spawn(|| {
                 crate::design::sketch_project::project_spatial_sketch_constraints(
                     sources.placements,
                     sources.relations,
@@ -348,21 +296,72 @@ fn constraints(
                     sources.curves,
                     sources.surfaces,
                     &out.spatial_entities,
-                ),
-                crate::design::dimensions::project_dimension_constraints(
-                    &inputs,
-                    sources.presentation_frames,
-                    &out.spatial,
-                    sources.linear_tolerance,
-                ),
+                )
+            });
+            let spatial_dim_handle = scope.spawn(|| {
                 crate::design::dimensions::project_spatial_dimension_constraints(
                     &inputs,
                     &out.spatial,
                     &out.spatial_entities,
                     sources.linear_tolerance,
-                ),
-            )
-        };
+                )
+            });
+            let constraints_res = crate::design::constraints::project_sketch_constraints(
+                ctx,
+                sources.placements,
+                sources.parameters,
+                (sources.points, sources.curves, sources.texts),
+                sources.relations,
+                &out.entities,
+                sources.linear_tolerance,
+            );
+            let dims = crate::design::dimensions::project_dimension_constraints(
+                &inputs,
+                sources.presentation_frames,
+                &out.spatial,
+                sources.linear_tolerance,
+            );
+            let spatial = spatial_handle
+                .join()
+                .unwrap_or_else(|err| std::panic::resume_unwind(err));
+            let spatial_dims = spatial_dim_handle
+                .join()
+                .unwrap_or_else(|err| std::panic::resume_unwind(err));
+            (constraints_res, spatial, dims, spatial_dims)
+        })
+    } else {
+        (
+            crate::design::constraints::project_sketch_constraints(
+                ctx,
+                sources.placements,
+                sources.parameters,
+                (sources.points, sources.curves, sources.texts),
+                sources.relations,
+                &out.entities,
+                sources.linear_tolerance,
+            ),
+            crate::design::sketch_project::project_spatial_sketch_constraints(
+                sources.placements,
+                sources.relations,
+                sources.points,
+                sources.curves,
+                sources.surfaces,
+                &out.spatial_entities,
+            ),
+            crate::design::dimensions::project_dimension_constraints(
+                &inputs,
+                sources.presentation_frames,
+                &out.spatial,
+                sources.linear_tolerance,
+            ),
+            crate::design::dimensions::project_spatial_dimension_constraints(
+                &inputs,
+                &out.spatial,
+                &out.spatial_entities,
+                sources.linear_tolerance,
+            ),
+        )
+    };
     let mut constraints = constraints_res?;
     let unread = crate::design::dimensions::angles_without_sector(&inputs, &dimensions);
     if let Some(first) = unread.first() {
@@ -382,13 +381,13 @@ fn constraints(
     }
     constraints.extend(dimensions);
     spatial.extend(spatial_dimensions.constraints);
-    conflicts
-        .kept
-        .retain(|frame| !spatial_dimensions.read_frames.contains(frame));
-    conflicts.kept.extend(spatial_dimensions.conflicts.kept);
-    conflicts
-        .replaced
-        .extend(spatial_dimensions.conflicts.replaced);
+    let TypedFrameConflicts {
+        mut kept,
+        mut replaced,
+    } = conflicts;
+    kept.retain(|frame| !spatial_dimensions.read_frames.contains(frame));
+    kept.extend(spatial_dimensions.conflicts.kept);
+    replaced.extend(spatial_dimensions.conflicts.replaced);
     crate::design::dimensions::bind_offset_dimension_parameters(
         &mut constraints,
         sources.parameters,
@@ -397,7 +396,7 @@ fn constraints(
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints = constraints;
     out.spatial_constraints = spatial;
-    Ok(conflicts)
+    Ok(TypedFrameConflicts { kept, replaced })
 }
 
 #[cfg(test)]
