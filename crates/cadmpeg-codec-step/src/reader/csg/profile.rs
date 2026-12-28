@@ -7,7 +7,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::super::geometry::{trim_selectors, GeometryData};
+use super::super::geometry::{prefers_cartesian_trim, trim_selectors, GeometryData};
 use super::super::{RecordExt, ValueExt};
 use super::angles::AngleUnits;
 use super::frame::{rotate_about, unit, Frame};
@@ -667,10 +667,7 @@ fn trimmed_curve(
         .get(4)
         .and_then(Value::logical)
         .ok_or_else(|| format!("TRIMMED_CURVE #{id} has no sense_agreement"))?;
-    let cartesian_master = matches!(
-        parameters.get(5).and_then(Value::enumeration),
-        Some("CARTESIAN" | "UNSPECIFIED")
-    );
+    let cartesian_master = prefers_cartesian_trim(parameters.get(5).and_then(Value::enumeration));
     let basis_record = record_of(exchange, basis)?;
     match basis_record.simple_name() {
         Some("LINE") => {

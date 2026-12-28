@@ -4241,6 +4241,13 @@ fn trim_parameter(
     select_trim_parameter(parameter, cartesian, context)
 }
 
+/// Whether `master_representation` prefers a Cartesian point select over a
+/// parameter value. Only `.CARTESIAN.` does; `.PARAMETER.`, `.UNSPECIFIED.`,
+/// and an absent value prefer a parameter select.
+pub(super) fn prefers_cartesian_trim(master: Option<&str>) -> bool {
+    master == Some("CARTESIAN")
+}
+
 pub(super) fn trim_selectors(value: &Value) -> (Option<&Value>, Option<&Value>) {
     match value {
         Value::List(values) => (
@@ -5216,7 +5223,7 @@ fn pcurve_trim(
         None => Ok(None),
     };
     let master = named_parameter(record, "TRIMMED_CURVE", 5).and_then(Value::enumeration);
-    let cartesian = master == Some("CARTESIAN");
+    let cartesian = prefers_cartesian_trim(master);
     let preferred = if cartesian { at_point()? } else { parameter };
     let absent = !matches!(master, Some("PARAMETER" | "CARTESIAN" | "UNSPECIFIED"));
     let assumed = absent.then_some(StepLossCode::TrimSelectorAssumed);

@@ -1862,7 +1862,8 @@ basis curve. Trim selects are parameter values, Cartesian points, or both.
 `master_representation` has the type `trimming_preference`, which states the
 preferred way of trimming where the trimming is multiply defined. A trim that
 states one form is therefore defined by that form under each value of the
-attribute. CADIR decision: `decode.warning` names a stated preference for an
+attribute. Only `.CARTESIAN.` prefers a Cartesian select; `.PARAMETER.`,
+`.UNSPECIFIED.`, and an absent value prefer a parameter select. CADIR decision: `decode.warning` names a stated preference for an
 absent form. A preferred form that gives no parameter of the basis leaves the
 trim to the other form, and an absent `master_representation` is read as
 `UNSPECIFIED`; `geometry.trim-selector-assumed` reports both. A trimmed curve in a

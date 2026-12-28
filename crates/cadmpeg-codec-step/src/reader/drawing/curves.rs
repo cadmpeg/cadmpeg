@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{FiniteVector, UnitVector2};
 
 use crate::parse::{Exchange, RawRecord, Value};
 
-use super::super::geometry::nurbs_curve_definition;
+use super::super::geometry::{nurbs_curve_definition, prefers_cartesian_trim};
 use super::super::placement2::{direction2, placement2, point2, Placement2};
 use super::super::{named_parameter, RecordExt, ValueExt};
 use super::area;
@@ -117,7 +117,7 @@ fn curve_geometry(
         let trims = Trims {
             exchange,
             unit,
-            by_parameter: master.enumeration() != Some("CARTESIAN"),
+            by_parameter: !prefers_cartesian_trim(master.enumeration()),
         };
         let forward = sense.logical()?;
         let basis = exchange.records().get(basis_id)?;
