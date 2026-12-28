@@ -826,8 +826,8 @@ fn configuration_state(
 
 fn larger_cube() -> HeldState {
     use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{EdgeCarrier, Point};
-    use cadmpeg_ir::units::FinitePoint3;
 
     let mut state = cube(&FACES);
     let doubled = |point: Point3| {

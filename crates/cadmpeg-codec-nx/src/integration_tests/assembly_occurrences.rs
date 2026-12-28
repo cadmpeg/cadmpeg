@@ -8,8 +8,8 @@ use crate::test_support::nx_arena;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use crate::loss::NxLossCode;

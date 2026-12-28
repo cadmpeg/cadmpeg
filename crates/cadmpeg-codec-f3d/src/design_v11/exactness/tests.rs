@@ -4,7 +4,7 @@ use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::SelectionRule;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::*;
 use crate::design_v11::body::ruled;
@@ -167,7 +167,7 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
     let line =
         cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap();
     let point =
-        |x| cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
+        |x| cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
     let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
         construction: Some(false),
         ..cadmpeg_ir::design::ops::sketch::SketchEntity::new(

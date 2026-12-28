@@ -8,7 +8,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::feature_history::dimensions::feature_relation_table_complete;
+use super::super::feature_history::dimensions::{
+    feature_relation_table_complete, linear_dimension_measurement_value,
+};
 use super::equations_coordinate::{
     approximately_equal, section_equal_length_coordinate_values,
     section_equation_equal_length_constraints, section_equation_point_on_line_constraints,
@@ -456,13 +458,8 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
             continue;
         };
         let Some(magnitude) = section_relation_length_dimension(definition, relation)
-            .filter(|dimension| dimension.dimension_type != 4)
-            .and_then(|dimension| {
-                dimension
-                    .value
-                    .resolved()
-                    .filter(|value| value.is_finite() && *value >= 0.0)
-            })
+            .and_then(linear_dimension_measurement_value)
+            .filter(|value| *value >= 0.0)
         else {
             continue;
         };
@@ -1609,7 +1606,7 @@ mod tests {
     }
 
     #[test]
-    fn relation_type_zero_does_not_use_raw_diameter_dimension_scalar() {
+    fn a_linear_distance_with_a_diameter_dimension_is_twice_the_stored_radius() {
         let definition = FeatureDefinition {
             variables: Some(crate::feature::definitions::test_support::with_points(
                 FeatureVariableTable {
@@ -1700,8 +1697,7 @@ mod tests {
             super::resolved_section_coordinates_with_losses(ctx, &definition, &mut losses)
         })
         .expect("solve");
-        assert_ne!(resolved.get(&2).and_then(|p| p[1]), Some(5.0));
-        assert_ne!(resolved.get(&2).and_then(|p| p[1]), Some(-5.0));
+        assert_eq!(resolved.get(&2).and_then(|p| p[1]), Some(10.0));
     }
 
     #[test]

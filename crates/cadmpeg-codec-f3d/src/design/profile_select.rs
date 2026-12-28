@@ -13,8 +13,8 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
-use cadmpeg_ir::math::planar::segment::point_chord_distance;
-use cadmpeg_ir::math::planar::{encloses, merged_bounds, point_in_box, same_circle};
+use cadmpeg_ir::numeric::planar::segment::point_chord_distance;
+use cadmpeg_ir::numeric::planar::{encloses, merged_bounds, point_in_box, same_circle};
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::sketch_profiles::{
@@ -4549,7 +4549,7 @@ pub(super) fn concentric_ring_regions(
     innermost_hole: Option<&ConcentricCircle<'_>>,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
     use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let circle_use = |circle: &ConcentricCircle<'_>, reversed: bool| {
         Some(SketchProfileBoundaryUse {

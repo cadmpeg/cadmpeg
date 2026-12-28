@@ -118,7 +118,7 @@ fn disjoint_cylinder_regions_sample_solved_curves_across_the_seam() {
     use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     use std::num::NonZeroU32;
 
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -394,7 +394,7 @@ fn periodic_cylinder_regions_compare_unwrapped_u_bounds_modulo_one_turn() {
     use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     use std::num::NonZeroU32;
 
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -530,7 +530,7 @@ fn disjoint_regions_expand_two_edge_nonlinear_loop_and_reject_overlap_or_slit() 
     use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     use std::num::NonZeroU32;
 
     let half_edge = |curve_id| crate::topology::HalfEdgeId {

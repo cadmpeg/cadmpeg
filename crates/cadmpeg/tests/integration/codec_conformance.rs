@@ -810,8 +810,8 @@ mod subset_carriers {
     use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::ParameterInterval;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::CadIr;
 
     #[derive(Clone, Copy, Debug)]
@@ -982,7 +982,7 @@ mod subset_carriers {
         let root = cadmpeg_ir::ids::CurveId::mint("test:model:curve#subset-source").unwrap();
         let mut source = (root.clone(), Some(through(basis, first, second, normal)));
         ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-            parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(RANGE),
+            parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new(RANGE),
             ..cadmpeg_ir::geometry::Curve::new(
                 root,
                 CurveGeometry::Solved(source.1.clone().unwrap()),

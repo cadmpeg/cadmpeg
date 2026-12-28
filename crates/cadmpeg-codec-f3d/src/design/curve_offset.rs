@@ -7,8 +7,8 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
-use cadmpeg_ir::math::planar::segment::sweeps_share_an_angle;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::numeric::planar::segment::sweeps_share_an_angle;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use std::collections::HashSet;
 

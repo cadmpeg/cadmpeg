@@ -18,8 +18,8 @@ use crate::design::geometry::loop_nesting::loops_lie_apart;
 use crate::design::geometry::signed_polygon_area;
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use cadmpeg_f3d_native::history_records::AsmHistory;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::f64::consts::TAU;
 

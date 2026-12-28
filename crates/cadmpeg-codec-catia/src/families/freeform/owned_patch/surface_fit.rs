@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::bezier::{quintic_poles, segment_knots, BezierPatch};
 use super::interval_parameter as parameter;
@@ -372,7 +372,7 @@ fn rolling_sections(
                 section
                     .point(v)
                     .ok()
-                    .map(cadmpeg_ir::units::FinitePoint3::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
             }
         })
     };
@@ -505,7 +505,7 @@ mod tests {
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::FiniteReal;
-        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
         let finite = |value| FiniteReal::new(value).expect("finite");
         let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite");

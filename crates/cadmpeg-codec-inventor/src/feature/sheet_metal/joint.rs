@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;

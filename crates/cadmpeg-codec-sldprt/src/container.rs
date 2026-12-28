@@ -1394,7 +1394,7 @@ pub(crate) fn summarize(scan: &ContainerScan, dialects: DialectLayers) -> Contai
         });
     }
 
-    ContainerSummary::classified(
+    ContainerSummary::new(
         dialects,
         if scan.compound_streams.is_empty() {
             cadmpeg_ir::ContainerKind::SldprtBlocks
@@ -2149,7 +2149,7 @@ pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a s
 }
 
 pub(crate) fn active_configuration_position(
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
     configurations: &[(Option<&str>, Option<u32>)],
 ) -> Option<usize> {
     let attribute = |key: &str| source.and_then(|source| source.attributes.get(key));

@@ -198,7 +198,7 @@ fn a_stored_body_that_an_evaluation_holds_leaves_without_an_unstated_loss() {
 
     let (mut ir, active, stored) = two_partitions();
     let configuration = mint::<ConfigurationId>("sldprt:model:configuration#7:1");
-    let records = cadmpeg_ir::document::Topology {
+    let records = cadmpeg_ir::brep::Topology {
         bodies: ir
             .geometry
             .bodies

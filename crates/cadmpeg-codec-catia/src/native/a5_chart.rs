@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use serde::{Deserialize, Serialize};
 
 use crate::families::consolidated::a5_chart::{

@@ -15,10 +15,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::names::{Generator, TopoName};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{Curve, Surface};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::schema::EntitySchema;

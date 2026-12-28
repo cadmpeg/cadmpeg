@@ -26,9 +26,9 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
-use cadmpeg_ir::units::FiniteVector;
 
 use crate::brep::site::{Sequences, StreamSequences};
 use crate::container::ContainerScan;

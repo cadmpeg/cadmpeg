@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, SphericalGreatCirclePcurve};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::analytic::{
     sphere_circle_chart_u, sphere_circle_expression_agrees, sphere_circle_stations,

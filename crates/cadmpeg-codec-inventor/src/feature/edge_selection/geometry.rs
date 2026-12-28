@@ -13,11 +13,12 @@ use cadmpeg_asm::{
 };
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::eval::decode::{curve_tangent, nurbs_curve_point_at};
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_curve_parameter_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::historical::EdgeKey;
 use super::{is_edge, EdgeName, Selector};
@@ -179,7 +180,7 @@ fn spline(
         return Ok(None);
     }
     let Some([low, high]) = nurbs_curve_parameter_domain(&decoded.curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         return Ok(None);
     };

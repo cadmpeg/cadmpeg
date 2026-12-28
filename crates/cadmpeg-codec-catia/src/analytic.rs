@@ -10,20 +10,22 @@
 //! decoded by `crate::families::standard::records::decode_curved` has a different layout, endianness,
 //! and axis reconstruction, and keeps its own reader.
 
+pub(crate) mod charts;
+
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
     Angle, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
 use crate::wire::cursor::Cursor;
 
 /// The map from the stored chart of a surface record to the parameters of its
 /// carrier: `(stored - origin) * factor / divisor` on each axis.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ChartMap {
     pub(crate) origin: [f64; 2],
     pub(crate) factor: [f64; 2],
@@ -52,10 +54,11 @@ impl ChartMap {
         }
     }
 
-    /// A chart of arc lengths on circles with the radii `divisor`.
-    pub(crate) fn arc_lengths(azimuth_sense: f64, divisor: [f64; 2]) -> Self {
+    /// A chart of arc lengths on circles with the radii `divisor`, with
+    /// `azimuth_factor` as the sense or the scale of its azimuth.
+    pub(crate) fn arc_lengths(azimuth_factor: f64, divisor: [f64; 2]) -> Self {
         Self {
-            factor: [azimuth_sense, 1.0],
+            factor: [azimuth_factor, 1.0],
             divisor,
             ..Self::IDENTITY
         }

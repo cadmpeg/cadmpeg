@@ -67,7 +67,7 @@ fn recover_on_face_window(
     }
     let mut patch = recover_on_chart(face, edges, stated.chart, refusal)?;
     for side in &patch.sides {
-        let interval = side.curve.full_knot_endpoints().endpoints();
+        let interval = side.curve.full_knot_endpoints();
         for step in 0..=TRIM_STEPS {
             let t = super::interval_parameter(interval, f64::from(step) / f64::from(TRIM_STEPS));
             let p = super::super::curve_point(&side.curve, t)?;
@@ -223,7 +223,7 @@ fn recover_on_chart(
             .untransferred_plane_bounds()
             .filter(|&[[bu0, bu1], [bv0, bv1]]| {
                 sides[..outer_end].iter().any(|side| {
-                    let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+                    let [lo, hi] = side.curve.full_knot_endpoints();
                     (0..=TRIM_STEPS).any(|step| {
                         let t = super::interval_parameter(
                             [lo, hi],
@@ -231,7 +231,7 @@ fn recover_on_chart(
                         );
                         eval::decode::pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, t)
                             .ok()
-                            .map(cadmpeg_ir::units::FinitePoint2::get)
+                            .map(cadmpeg_ir::scalar::FinitePoint2::get)
                             .is_none_or(|p| {
                                 p.u < bu0 - super::CHART_SLACK
                                     || p.u > bu1 + super::CHART_SLACK
@@ -273,7 +273,7 @@ pub(super) fn select_line(
         .iter()
         .filter_map(|id| {
             eval::analytic_surface_parameters_solved(&surface, *vertices.get(id)?)
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
         })
         .collect::<Vec<_>>();
     if sites.is_empty() {
@@ -284,7 +284,7 @@ pub(super) fn select_line(
         let endpoints = trim.range.map(|t| {
             eval::decode::pcurve_uv(EvaluationAdmission::Standard, geometry, t)
                 .ok()
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
         });
         let [Some(a), Some(b)] = endpoints else {
             return false;
@@ -344,7 +344,7 @@ fn ring(
         side.forward = direction;
     }
     let points = super::polygon(&sides)?;
-    let area = cadmpeg_ir::math::planar::polygon_area_twice(&points)?.get();
+    let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&points)?.get();
     if area.abs() <= UV_AREA {
         return None;
     }

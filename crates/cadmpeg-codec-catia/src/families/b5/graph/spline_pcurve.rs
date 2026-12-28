@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-`21` B-spline pcurves of an object stream.
 
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 use super::{B5Pcurve, B5PcurveParameterization, B5Record};
 use crate::families::knot_lane::KnotLane;

@@ -86,9 +86,9 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{HashMap, HashSet};
@@ -1989,7 +1989,7 @@ fn collect_marker_arc_centers(
         }
         let Some([u, v]) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -2812,9 +2812,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         extended_linked_inline_line_endpoints,
                                         extended_identity_inline_line_endpoints,
                                     ];
-                                    let stored = |ends: [cadmpeg_ir::units::FiniteVector<2>; 2]| {
-                                        ends.map(cadmpeg_ir::units::FiniteVector::get)
-                                    };
+                                    let stored =
+                                        |ends: [cadmpeg_ir::scalar::FiniteVector<2>; 2]| {
+                                            ends.map(cadmpeg_ir::scalar::FiniteVector::get)
+                                        };
                                     let mut endpoints = readers
                                         .iter()
                                         .find_map(|read| {
@@ -5190,7 +5191,7 @@ mod detached_legacy_sketch_tests {
             constructed_marker = constructed_marker.with_test_identity(object_index, None);
             constructed_marker.state_value = None;
             constructed_marker.coordinates_m =
-                coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+                coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
             constructed_marker.links = None;
             constructed_marker
         }
