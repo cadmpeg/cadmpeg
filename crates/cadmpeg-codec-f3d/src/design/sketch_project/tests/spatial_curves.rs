@@ -162,8 +162,7 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
     let [sketch] = sketches.as_slice() else {
         panic!("one spatial sketch, got {sketches:?}");
     };
-    let id =
-        |primary| cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketch.id, primary, 0);
+    let id = |primary| cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch.id, primary, 0);
     let geometry = |primary| {
         &entities
             .iter()
@@ -261,7 +260,7 @@ fn a_concentric_relation_of_a_spatial_sketch_names_its_circles() {
         ]
         .map(|(primary, center, radius)| {
             SpatialSketchEntity::new(
-                cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketch, primary, 0),
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, primary, 0),
                 sketch.clone(),
                 SpatialSketchGeometry::circle(
                     center,

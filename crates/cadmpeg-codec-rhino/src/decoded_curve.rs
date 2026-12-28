@@ -101,10 +101,30 @@ impl DecodedCurve {
         }
     }
 
-    pub(crate) fn into_warnings(self) -> Diagnostics {
-        match self {
-            Self::Leaf { warnings, .. } | Self::Compound { warnings, .. } => warnings,
+    pub(crate) fn append_warnings<P: std::fmt::Display + Copy>(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        destination: &mut Diagnostics,
+        prefix: Option<P>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        let _nested = ctx.enter_nested("Rhino curve warning tree")?;
+        for warning in self.warnings() {
+            match prefix {
+                Some(prefix) => {
+                    destination
+                        .push_coded(warning.code, format_args!("{prefix}: {}", warning.message));
+                }
+                None => {
+                    destination.push_coded(warning.code, format_args!("{}", warning.message));
+                }
+            }
         }
+        if let Self::Compound { children, .. } = self {
+            for (_, child) in children {
+                child.append_warnings(ctx, destination, prefix)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn warnings_mut(&mut self) -> &mut Diagnostics {

@@ -311,7 +311,8 @@ impl SketchScope<'_> {
         bound: Option<ScalarDimension>,
     ) -> (SketchRelation<Planar>, make::Stated) {
         let mut operands = Vec::new();
-        let mut skip = vec!["id", "type", "param", "driven", "text", "value"];
+        let mut fields = Vec::new();
+        let mut skip = vec!["id", "type", "param", "value"];
         for field in ["l", "c", "a", "b", "p", "q", "center"] {
             let Some(index) = record.get(field).and_then(Value::as_u64) else {
                 continue;
@@ -323,7 +324,17 @@ impl SketchScope<'_> {
             };
             if let Some(operand) = operand {
                 operands.push(self.loci.entity(operand));
+                fields.push(field);
                 skip.push(field);
+            }
+        }
+        let mut stated = make::options(record, &skip);
+        if !fields.is_empty() {
+            if let Some(key) = make::codec_name("operand_fields") {
+                stated.options.insert(
+                    key,
+                    cadmpeg_ir::design::options::NativeOption::text(fields.join(",").as_str()),
+                );
             }
         }
         (
@@ -332,7 +343,7 @@ impl SketchScope<'_> {
                 operands,
                 values: bound.into_iter().collect(),
             },
-            make::options(record, &skip),
+            stated,
         )
     }
 

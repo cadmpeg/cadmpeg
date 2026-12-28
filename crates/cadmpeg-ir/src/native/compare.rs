@@ -143,7 +143,7 @@ impl<'a, 'arena> Matcher<'a, 'arena> {
             matched: parent_matches && members.is_some(),
             members,
             seen: BTreeSet::new(),
-            key: None,
+            key: canon::PendingKey::default(),
             raw: false,
             _nested: nested,
             _outer: outer,
@@ -198,11 +198,7 @@ impl<'a, 'arena> ser::Serializer for Matcher<'a, 'arena> {
         Ok(renders(self.actual, value))
     }
     fn serialize_bytes(self, value: &[u8]) -> Result<bool, Error> {
-        let mut sequence = self.sequence(None, true)?;
-        for byte in value {
-            ser::SerializeSeq::serialize_element(&mut sequence, byte)?;
-        }
-        ser::SerializeSeq::end(sequence)
+        canon::serialize_bytes_as_seq(self, value)
     }
     fn serialize_none(self) -> Result<bool, Error> {
         self.serialize_unit()
@@ -339,7 +335,7 @@ struct Object<'a, 'arena> {
     matcher: Matcher<'a, 'arena>,
     members: Option<replay::MemberTexts<'a>>,
     seen: BTreeSet<String>,
-    key: Option<String>,
+    key: canon::PendingKey,
     matched: bool,
     raw: bool,
     _nested: DepthGuard<'a>,
@@ -378,9 +374,7 @@ impl Object<'_, '_> {
         Ok(())
     }
     fn finish(self) -> Result<bool, Error> {
-        if self.key.is_some() {
-            return Err(<Error as ser::Error>::custom("native map key has no value"));
-        }
+        self.key.finish()?;
         Ok(self.matched
             && if self.raw {
                 self.seen.len() == 1
@@ -393,19 +387,10 @@ impl ser::SerializeMap for Object<'_, '_> {
     type Ok = bool;
     type Error = Error;
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
-        if self.key.is_some() {
-            return Err(<Error as ser::Error>::custom("native map key has no value"));
-        }
-        self.key = Some(key.serialize(canon::CanonKey {
-            ctx: self.matcher.ctx,
-        })?);
-        Ok(())
+        self.key.push(self.matcher.ctx, key)
     }
     fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
-        let key = self
-            .key
-            .take()
-            .ok_or_else(|| <Error as ser::Error>::custom("native map value has no key"))?;
+        let key = self.key.take()?;
         self.field(key, value)
     }
     fn end(self) -> Result<bool, Error> {

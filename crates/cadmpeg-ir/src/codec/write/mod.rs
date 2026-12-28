@@ -547,10 +547,7 @@ fn finish_plan_output<E: EncoderBackend>(
         write_path => write_path,
     };
     let write_path = write_path.into_report(input.fidelity.is_some());
-    let mut report = match identity {
-        None => ExportReport::cadir(census, write_path, losses, notes),
-        Some(target) => ExportReport::native(target, census, write_path, losses, notes),
-    };
+    let mut report = ExportReport::new(identity, census, write_path, losses, notes);
     report.synthesis_cause = synthesis_cause;
     report.lowering = lowering;
     (report, coverage, payload, plan_annotations)
@@ -2405,13 +2402,7 @@ fn restate_expressions_past_the_bound(
     ),
     CodecError,
 > {
-    ir.finalize();
-    let seeds: Vec<crate::give_up::Seed> = records
-        .iter()
-        .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
-        .filter_map(|(place, _)| ir.record_at(place))
-        .collect();
-    let restated = crate::give_up::restate_past_the_bound(ir, &seeds);
+    let restated = crate::bounds::restate_expression_records(ir, records);
     if restated.is_empty() {
         return Ok((Vec::new(), records.clone()));
     }
@@ -2446,14 +2437,10 @@ fn drop_records_past_the_bounds(
     records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
     native: &mut NativeDispositions,
 ) -> Result<Vec<LossNote>, CodecError> {
-    if records.is_empty() {
+    let bounds = crate::bounds::seeds_past_bounds(ir, records);
+    if bounds.is_empty() {
         return Ok(Vec::new());
     }
-    ir.finalize();
-    let bounds: std::collections::BTreeMap<crate::give_up::Seed, crate::bounds::Bound> = records
-        .iter()
-        .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
-        .collect();
     let native_codec = native_record_codecs(ir);
     let removed = crate::give_up::release_records(
         ctx,
