@@ -591,7 +591,7 @@ fn straight_curve_nonunit_direction_preserves_scale_on_range_and_origin_edits() 
     let mut smbh = Vec::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).unwrap();
-        if entry.name().ends_with(".smbh") {
+        if entry.name().unwrap().ends_with(".smbh") {
             std::io::Read::read_to_end(&mut entry, &mut smbh).unwrap();
             break;
         }
