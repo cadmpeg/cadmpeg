@@ -204,6 +204,22 @@ fn chained_parasolid_concatenation_refuses_retained_limit() {
 }
 
 #[test]
+fn legacy_zlib_probe_keeps_a_stream_behind_cheap_decoys() {
+    use crate::parasolid::PROBE_WORK_PER_PAYLOAD_BYTE;
+    use crate::test_support::parasolid::legacy_probe_payload;
+
+    let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &vec![0x31; 5000]);
+    let payload = legacy_probe_payload(&stream, PROBE_WORK_PER_PAYLOAD_BYTE + 1);
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
+    assert!(!extracted.probe_capped);
+    assert_eq!(extracted.streams.len(), 1);
+    assert_eq!(extracted.streams[0].payload, stream);
+}
+
+#[test]
 fn legacy_zlib_probe_reports_its_work_cap() {
     use crate::parasolid::PROBE_WORK_PER_PAYLOAD_BYTE;
     use crate::test_support::parasolid::legacy_probe_payload;

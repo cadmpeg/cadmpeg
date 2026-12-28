@@ -1004,6 +1004,27 @@ mod tests {
         }
     }
 
+    /// A stated taper that is negative or not an angle is not an absent taper.
+    #[test]
+    fn a_negative_or_unreadable_taper_leaves_the_helix_unfitted() {
+        for dimensions in [
+            &[("D3", "10"), ("D5", "2"), ("D6", "-0.01°"), ("D7", "0°")][..],
+            &[("D3", "10"), ("D5", "2"), ("D6", "nope"), ("D7", "0°")][..],
+        ] {
+            let (payload, history) = helix_with(dimensions);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                &payload,
+                &arena,
+                &cadmpeg_core::decode::DecodePolicy::service(),
+            )
+            .unwrap();
+            let lanes = [lane_of(payload)];
+            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            assert!(read.get("coil").is_none(), "{dimensions:?} produced a fit");
+        }
+    }
+
     /// A helix of a pitch and turns shows no height.
     #[test]
     fn a_record_without_a_height_is_fitted_with_its_pitch_and_turns() {
