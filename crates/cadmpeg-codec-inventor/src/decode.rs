@@ -1728,6 +1728,8 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::curve::member_losses(
             &sketch_inventory,
             &container.rse,
+            &unresolved.projected_text_members,
+            unresolved.projected_text_count,
         ));
         losses.extend(crate::sketch::polygon_control_vertex_loss(
             &sketch_inventory.constraints,
@@ -2520,6 +2522,8 @@ struct UnresolvedDesign {
     paired_associations: usize,
     native_spline_points: usize,
     stated_sketch_records: std::collections::HashSet<String>,
+    projected_text_members: Vec<(String, u32)>,
+    projected_text_count: usize,
     extrusion_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2643,6 +2647,8 @@ fn project_design(
             paired_associations: sketches.unprojected_paired,
             native_spline_points: sketches.native_spline_points,
             stated_sketch_records: std::mem::take(&mut sketches.stated_records),
+            projected_text_members: sketches.reads.projected_text_members.clone(),
+            projected_text_count: sketches.reads.texts.len(),
             extrusion_losses: features.extrusion_losses,
             revolve_losses: features.revolve_losses,
             edge_treatment_losses: features.edge_treatment_losses,

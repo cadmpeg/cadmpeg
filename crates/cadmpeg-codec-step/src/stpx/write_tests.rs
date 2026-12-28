@@ -1245,3 +1245,542 @@ fn loaded_decoy_member_with_same_face_id_never_captures_missing_member_pmi() {
         }
     }
 }
+
+fn round_trip_domain_model_xml_for_hardening(
+    ir: &cadmpeg_ir::CadIr,
+    standalone_xml: bool,
+) -> (Vec<u8>, cadmpeg_ir::report::export::ExportReport) {
+    let writer = StepCodec {
+        options: StepWriteOptions {
+            xml: StepXmlWriteOptions {
+                schema_version: Some(Ap242XmlSchemaVersion::DomainModelEd5),
+                root_member_name: Some("assembly.stpx".to_owned()),
+                standalone_xml,
+                ..StepXmlWriteOptions::default()
+            },
+            ..StepWriteOptions::default()
+        },
+    };
+    let plan = writer
+        .plan(
+            EncodeInput::new(ir, None)
+                .with_target(TargetRequest::Explicit("step:ap242-domain-model-xml")),
+        )
+        .expect("plan domain model XML write");
+    let mut bytes = Vec::new();
+    let report = plan.write_to(&mut bytes).expect("write domain model XML");
+    (bytes, report)
+}
+
+#[test]
+fn ed5_pmi_duplicate_shape_uid_fails_closed_in_both_orders_and_round_trips() {
+    use super::pmi_tests::{
+        dm_ed5_plate_pmi_xml, face_step_entity_of, face_surface_is_bore_cylinder,
+        plate_with_bore_and_anchors_p21, PmiFixture,
+    };
+
+    let datum_order = r#"
+        <DatumReference precedence="1"><Datum uidRef="dat-a"/></DatumReference>
+        <DatumReference precedence="2"><Datum uidRef="dat-b"/></DatumReference>
+        <DatumReference precedence="3"><Datum uidRef="dat-c"/></DatumReference>
+    "#;
+    let base_xml = dm_ed5_plate_pmi_xml(PmiFixture {
+        plate_path: "parts/plate.stp",
+        bore_target: "bore_face",
+        datum_order_xml: datum_order,
+        unit_prefix: "<Prefix><ClassString>milli</ClassString></Prefix>",
+        unit_name: "metre",
+        nom: "10.0",
+        plus_minus: "0.05",
+        pos_mag: "0.20",
+    });
+    let bore_shape = r#"    <ShapeElement uid="se-bore">
+      <Name><CharacterString>Bore</CharacterString></Name>
+      <ExternalElementReference uid="eer-bore">
+        <ExternalGeometricModel uidRef="egm-plate"/>
+        <Anchor>bore_face</Anchor>
+      </ExternalElementReference>
+    </ShapeElement>"#;
+    let datum_b_shape = r#"    <ShapeElement uid="se-bore">
+      <Name><CharacterString>Bore Duplicate</CharacterString></Name>
+      <ExternalElementReference uid="eer-bore-2">
+        <ExternalGeometricModel uidRef="egm-plate"/>
+        <Anchor>datum_b</Anchor>
+      </ExternalElementReference>
+    </ShapeElement>"#;
+    assert!(
+        base_xml.contains(bore_shape),
+        "fixture must contain original se-bore shape element"
+    );
+
+    let plate = plate_with_bore_and_anchors_p21();
+    let codec = StepCodec::default();
+
+    for (label, replacement) in [
+        (
+            "bore_first_datum_b_second",
+            format!("{bore_shape}\n{datum_b_shape}"),
+        ),
+        (
+            "datum_b_first_bore_second",
+            format!("{datum_b_shape}\n{bore_shape}"),
+        ),
+    ] {
+        let dup_xml = base_xml.replace(bore_shape, &replacement);
+        let pkg = zip_of(&[
+            ("assembly.stpx", dup_xml.as_bytes()),
+            ("parts/plate.stp", plate.as_bytes()),
+        ]);
+        let decoded = codec
+            .decode_root(
+                &mut Cursor::new(&pkg),
+                "assembly.stpx",
+                &DecodeOptions::default(),
+            )
+            .expect("decode duplicate shape uid");
+        assert_eq!(
+            validate_neutral(decoded.ir())
+                .expect("validate")
+                .error_count(),
+            0,
+            "{label}"
+        );
+
+        let dim = decoded
+            .ir()
+            .model
+            .pmi
+            .iter()
+            .find(|a| matches!(&a.definition, PmiDefinition::Dimension(_)))
+            .expect("diameter annotation kept");
+        let pos = decoded
+            .ir()
+            .model
+            .pmi
+            .iter()
+            .find(|a| matches!(&a.definition, PmiDefinition::GeometricTolerance { .. }))
+            .expect("position annotation kept");
+
+        for (ann_name, ann) in [("diameter", dim), ("position", pos)] {
+            assert_eq!(ann.targets.len(), 1, "{label} {ann_name}");
+            assert!(
+                matches!(&ann.targets[0].entity, PmiTarget::Unresolved { .. }),
+                "{label} {ann_name} must stay Unresolved, got {:?}",
+                ann.targets[0].entity
+            );
+            assert_ne!(
+                face_step_entity_of(&ann.targets[0].entity),
+                Some(154),
+                "{label} {ann_name} must not pick bore face"
+            );
+            assert_ne!(
+                face_step_entity_of(&ann.targets[0].entity),
+                Some(126),
+                "{label} {ann_name} must not pick datum B face"
+            );
+        }
+
+        let losses = &decoded.report().losses;
+        assert!(
+            losses.iter().any(|l| {
+                l.code == StepLossCode::ContainerReferenceUnresolved.kind()
+                    && l.message.contains("se-bore")
+                    && l.message.contains("eer-bore")
+                    && l.message.contains("bore_face")
+                    && l.message.contains("eer-bore-2")
+                    && l.message.contains("datum_b")
+            }),
+            "{label}: expected duplicate uid loss naming se-bore and both references: {losses:?}"
+        );
+        for affected in ["dim-bore", "gt-pos"] {
+            assert!(
+                losses.iter().any(|l| {
+                    l.code == StepLossCode::ContainerReferenceUnresolved.kind()
+                        && l.message.contains(affected)
+                        && l.message.contains("se-bore")
+                }),
+                "{label}: expected unresolved loss naming {affected} and se-bore: {losses:?}"
+            );
+        }
+
+        let (written, write_report) =
+            round_trip_domain_model_xml_for_hardening(decoded.ir(), false);
+        assert!(
+            write_report
+                .losses
+                .iter()
+                .any(|l| l.code == StepLossCode::ContainerReferenceUnresolved.kind()),
+            "{label}: write must report unresolved target loss"
+        );
+        let reopened = codec
+            .decode_root(
+                &mut Cursor::new(&written),
+                "assembly.stpx",
+                &DecodeOptions::default(),
+            )
+            .expect("reopen written package with unresolved targets");
+        for ann in &reopened.ir().model.pmi {
+            if matches!(
+                &ann.definition,
+                PmiDefinition::Dimension(_) | PmiDefinition::GeometricTolerance { .. }
+            ) {
+                assert!(
+                    ann.targets.iter().all(|t| !matches!(
+                        t.entity,
+                        PmiTarget::Face { .. } | PmiTarget::Surface { .. }
+                    )),
+                    "{label}: reopened annotation {:?} must not gain a face/surface target: {:?}",
+                    ann.name,
+                    ann.targets
+                );
+            }
+        }
+    }
+
+    // Valid control: distinct unused UID on the second shape keeps both annotations on bore #154.
+    let distinct_shape = datum_b_shape.replace("uid=\"se-bore\"", "uid=\"se-unused\"");
+    let control_xml = base_xml.replace(bore_shape, &format!("{bore_shape}\n{distinct_shape}"));
+    let control_pkg = zip_of(&[
+        ("assembly.stpx", control_xml.as_bytes()),
+        ("parts/plate.stp", plate.as_bytes()),
+    ]);
+    let control_dec = codec
+        .decode_root(
+            &mut Cursor::new(&control_pkg),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode distinct uid control");
+    assert!(
+        !control_dec
+            .report()
+            .losses
+            .iter()
+            .any(|l| l.code == StepLossCode::ContainerReferenceUnresolved.kind()),
+        "control must have no unresolved losses: {:?}",
+        control_dec.report().losses
+    );
+    for ann in &control_dec.ir().model.pmi {
+        if matches!(
+            &ann.definition,
+            PmiDefinition::Dimension(_) | PmiDefinition::GeometricTolerance { .. }
+        ) {
+            assert_eq!(ann.targets.len(), 1);
+            assert_eq!(face_step_entity_of(&ann.targets[0].entity), Some(154));
+            assert!(face_surface_is_bore_cylinder(
+                control_dec.ir(),
+                &ann.targets[0].entity
+            ));
+        }
+    }
+    let (control_written, _) = round_trip_domain_model_xml_for_hardening(control_dec.ir(), false);
+    let control_reopened = codec
+        .decode_root(
+            &mut Cursor::new(&control_written),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("reopen valid control");
+    for ann in &control_reopened.ir().model.pmi {
+        if matches!(
+            &ann.definition,
+            PmiDefinition::Dimension(_) | PmiDefinition::GeometricTolerance { .. }
+        ) {
+            assert_eq!(ann.targets.len(), 1);
+            assert!(face_surface_is_bore_cylinder(
+                control_reopened.ir(),
+                &ann.targets[0].entity
+            ));
+        }
+    }
+
+    // Separate XML document reusing local uid="se-bore" still resolves cleanly.
+    let second_pkg = zip_of(&[
+        ("assembly.stpx", base_xml.as_bytes()),
+        ("parts/plate.stp", plate.as_bytes()),
+    ]);
+    let second_dec = codec
+        .decode_root(
+            &mut Cursor::new(&second_pkg),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode independent document");
+    assert!(!second_dec
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::ContainerReferenceUnresolved.kind()));
+    let second_dim = second_dec
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|a| matches!(&a.definition, PmiDefinition::Dimension(_)))
+        .expect("second doc diameter");
+    assert_eq!(
+        face_step_entity_of(&second_dim.targets[0].entity),
+        Some(154)
+    );
+}
+
+#[test]
+fn ed5_pmi_duplicate_datum_and_zone_uids_fail_closed() {
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<n0:Uos xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:n0="{DM_ED5_NS}">
+  <Header><Name>dup_datum_zone.stpx</Name></Header>
+  <DataContainer xsi:type="n0:AP242DataContainer">
+    <ExchangeContext uid="ec-1"><DefaultUnit uidRef="u-mm"/></ExchangeContext>
+    <Unit uid="u-mm">
+      <Name><ClassString>metre</ClassString></Name>
+      <Prefix><ClassString>milli</ClassString></Prefix>
+      <Quantity><ClassString>length</ClassString></Quantity>
+    </Unit>
+    <Datum uid="dat-a"><Identification>A</Identification></Datum>
+    <Datum uid="dat-b"><Identification>B</Identification></Datum>
+    <Datum uid="dat-b"><Identification>B2</Identification></Datum>
+    <DatumSystem uid="ds-ab">
+      <Constituents>
+        <DatumReference precedence="1"><Datum uidRef="dat-a"/></DatumReference>
+        <DatumReference precedence="2"><Datum uidRef="dat-b"/></DatumReference>
+      </Constituents>
+    </DatumSystem>
+    <ToleranceZone uid="tz-1"><Form>cylindrical</Form></ToleranceZone>
+    <ToleranceZone uid="tz-1"><Form>spherical</Form></ToleranceZone>
+    <PositionTolerance uid="gt-dup">
+      <Magnitude>0.2</Magnitude>
+      <ToleranceZone uidRef="tz-1"/>
+      <DatumSystem uidRef="ds-ab"/>
+    </PositionTolerance>
+  </DataContainer>
+</n0:Uos>"#
+    );
+    let codec = StepCodec::default();
+    let decoded = codec
+        .decode(&mut Cursor::new(xml.as_bytes()), &DecodeOptions::default())
+        .expect("decode duplicate datum and zone uids");
+    assert!(decoded
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .all(|a| !matches!(&a.definition, PmiDefinition::DatumSystem { .. })));
+    let pos = decoded
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find_map(|a| match &a.definition {
+            PmiDefinition::GeometricTolerance { zones, .. } => Some(zones),
+            _ => None,
+        })
+        .expect("position tolerance kept");
+    assert!(
+        pos.is_empty(),
+        "duplicate zone uid must not bind either zone"
+    );
+    let losses = &decoded.report().losses;
+    assert!(losses.iter().any(|l| {
+        l.code == StepLossCode::PmiDatumSystemUnresolved.kind() && l.message.contains("dat-b")
+    }));
+    assert!(losses.iter().any(|l| {
+        l.code == StepLossCode::PmiZoneUnresolved.kind() && l.message.contains("tz-1")
+    }));
+}
+
+#[test]
+fn ed5_pmi_diameter_partial_bounds_distinguished_from_untoleranced_and_round_trip() {
+    let codec = StepCodec::default();
+    let decode_diam = |tol_xml: &str| {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<n0:Uos xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:n0="{DM_ED5_NS}">
+  <Header><Name>diam_bounds.stpx</Name></Header>
+  <DataContainer xsi:type="n0:AP242DataContainer">
+    <ExchangeContext uid="ec-1"><DefaultUnit uidRef="u-mm"/></ExchangeContext>
+    <Unit uid="u-mm">
+      <Name><ClassString>metre</ClassString></Name>
+      <Prefix><ClassString>milli</ClassString></Prefix>
+      <Quantity><ClassString>length</ClassString></Quantity>
+    </Unit>
+    <DiameterSize uid="d-bore">
+      <NominalValue>10.0</NominalValue>
+      {tol_xml}
+    </DiameterSize>
+  </DataContainer>
+</n0:Uos>"#
+        );
+        let decoded = codec
+            .decode(&mut Cursor::new(xml.as_bytes()), &DecodeOptions::default())
+            .expect("decode diameter bounds fixture");
+        assert_eq!(
+            validate_neutral(decoded.ir())
+                .expect("validate")
+                .error_count(),
+            0
+        );
+        decoded
+    };
+    let find_dim = |ir: &cadmpeg_ir::CadIr| {
+        ir.model
+            .pmi
+            .iter()
+            .find_map(|a| match &a.definition {
+                PmiDefinition::Dimension(d) => Some(d.clone()),
+                _ => None,
+            })
+            .expect("diameter dimension")
+    };
+    let limits_of = |dim: &cadmpeg_ir::pmi::PmiDimension| {
+        let nom = dim.literal_nominal().expect("nominal").value.get();
+        let devs = dim
+            .tolerance
+            .as_ref()
+            .expect("tolerance")
+            .deviations()
+            .expect("deviations");
+        (nom + devs.lower.get(), nom + devs.upper.get())
+    };
+    let reopen_standalone = |ir: &cadmpeg_ir::CadIr| {
+        let (bytes, _) = round_trip_domain_model_xml_for_hardening(ir, true);
+        codec
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("fresh decode standalone XML")
+    };
+
+    // 1. Lower -0.05, upper +0.02 on nominal 10 mm -> limits 9.95 and 10.02 mm.
+    let d1 = decode_diam(
+        "<PlusMinusTolerance><LowerDeviation>-0.05</LowerDeviation><UpperDeviation>0.02</UpperDeviation></PlusMinusTolerance>",
+    );
+    let (lo1, hi1) = limits_of(&find_dim(d1.ir()));
+    assert!((lo1 - 9.95).abs() < 1e-12 && (hi1 - 10.02).abs() < 1e-12);
+    let d1_rt = reopen_standalone(d1.ir());
+    let (lo1_rt, hi1_rt) = limits_of(&find_dim(d1_rt.ir()));
+    assert!((lo1_rt - 9.95).abs() < 1e-12 && (hi1_rt - 10.02).abs() < 1e-12);
+    assert!(!d1
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()));
+
+    // 2a. Missing upper deviation (absent element and empty element).
+    for (case, tol_xml) in [
+        (
+            "dev_missing_upper",
+            "<PlusMinusTolerance><LowerDeviation>-0.05</LowerDeviation></PlusMinusTolerance>",
+        ),
+        (
+            "dev_empty_upper",
+            "<PlusMinusTolerance><LowerDeviation>-0.05</LowerDeviation><UpperDeviation/></PlusMinusTolerance>",
+        ),
+    ] {
+        let d = decode_diam(tol_xml);
+        assert!(find_dim(d.ir()).tolerance.is_none(), "{case}");
+        assert!(
+            d.report().losses.iter().any(|l| {
+                l.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()
+                    && l.message.contains("d-bore")
+                    && l.message.contains("upper")
+            }),
+            "{case}: {:?}",
+            d.report().losses
+        );
+        let rt = reopen_standalone(d.ir());
+        assert!(find_dim(rt.ir()).tolerance.is_none(), "{case} round-trip");
+    }
+
+    // 2b. Missing lower deviation.
+    let d_no_lo = decode_diam(
+        "<PlusMinusTolerance><UpperDeviation>0.02</UpperDeviation></PlusMinusTolerance>",
+    );
+    assert!(find_dim(d_no_lo.ir()).tolerance.is_none());
+    assert!(
+        d_no_lo.report().losses.iter().any(|l| {
+            l.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()
+                && l.message.contains("d-bore")
+                && l.message.contains("lower")
+        }),
+        "{:?}",
+        d_no_lo.report().losses
+    );
+    let d_no_lo_rt = reopen_standalone(d_no_lo.ir());
+    assert!(find_dim(d_no_lo_rt.ir()).tolerance.is_none());
+
+    // 3a. Complete Range [9.95, 10.02].
+    let d_rng =
+        decode_diam("<Range><LowerLimit>9.95</LowerLimit><UpperLimit>10.02</UpperLimit></Range>");
+    let (lo_r, hi_r) = limits_of(&find_dim(d_rng.ir()));
+    assert!((lo_r - 9.95).abs() < 1e-12 && (hi_r - 10.02).abs() < 1e-12);
+    let d_rng_rt = reopen_standalone(d_rng.ir());
+    let (lo_r_rt, hi_r_rt) = limits_of(&find_dim(d_rng_rt.ir()));
+    assert!((lo_r_rt - 9.95).abs() < 1e-12 && (hi_r_rt - 10.02).abs() < 1e-12);
+
+    // 3b. Partial Range: missing upper limit and missing lower limit.
+    let d_rng_no_hi = decode_diam("<Range><LowerLimit>9.95</LowerLimit></Range>");
+    assert!(find_dim(d_rng_no_hi.ir()).tolerance.is_none());
+    assert!(
+        d_rng_no_hi.report().losses.iter().any(|l| {
+            l.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()
+                && l.message.contains("d-bore")
+                && l.message.contains("upper")
+        }),
+        "{:?}",
+        d_rng_no_hi.report().losses
+    );
+    let d_rng_no_lo = decode_diam("<Range><UpperLimit>10.02</UpperLimit></Range>");
+    assert!(find_dim(d_rng_no_lo.ir()).tolerance.is_none());
+    assert!(
+        d_rng_no_lo.report().losses.iter().any(|l| {
+            l.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()
+                && l.message.contains("d-bore")
+                && l.message.contains("lower")
+        }),
+        "{:?}",
+        d_rng_no_lo.report().losses
+    );
+
+    // 4. Explicit lower deviation 0, upper +0.02 preserves explicit zero across round-trip.
+    let d_zero = decode_diam(
+        "<PlusMinusTolerance><LowerDeviation>0</LowerDeviation><UpperDeviation>0.02</UpperDeviation></PlusMinusTolerance>",
+    );
+    let dim_zero = find_dim(d_zero.ir());
+    let devs_zero = dim_zero
+        .tolerance
+        .as_ref()
+        .expect("tolerance")
+        .deviations()
+        .expect("deviations");
+    assert_eq!(devs_zero.lower.get(), 0.0);
+    assert!((devs_zero.upper.get() - 0.02).abs() < 1e-12);
+    let d_zero_rt = reopen_standalone(d_zero.ir());
+    let dim_zero_rt = find_dim(d_zero_rt.ir());
+    let devs_zero_rt = dim_zero_rt
+        .tolerance
+        .as_ref()
+        .expect("tolerance")
+        .deviations()
+        .expect("deviations");
+    assert_eq!(devs_zero_rt.lower.get(), 0.0);
+    assert!((devs_zero_rt.upper.get() - 0.02).abs() < 1e-12);
+
+    // 5. No tolerance fields -> no invented tolerance and no incomplete-pair finding.
+    let d_none = decode_diam("");
+    assert!(find_dim(d_none.ir()).tolerance.is_none());
+    assert!(
+        !d_none
+            .report()
+            .losses
+            .iter()
+            .any(|l| l.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()),
+        "untoleranced diameter must emit no incomplete-pair finding: {:?}",
+        d_none.report().losses
+    );
+    let d_none_rt = reopen_standalone(d_none.ir());
+    assert!(find_dim(d_none_rt.ir()).tolerance.is_none());
+    assert!(!d_none_rt
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()));
+}

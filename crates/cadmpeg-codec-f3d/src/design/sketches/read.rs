@@ -142,7 +142,7 @@ pub(crate) fn read(
     }
     for (stream, sketches) in assumed {
         losses.push(crate::loss::F3dLossCode::SketchOriginAssumed.note_records(&sketches, &format!(
-            "planar sketch(es) in {stream} store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
+            "planar sketch(es) in {stream} have no readable frame of their own and store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
         )));
     }
     let mut out = Sketches {

@@ -220,6 +220,18 @@ pub(crate) struct ReadBlockInstance {
     pub(crate) links: Vec<String>,
 }
 
+/// A planar sketch text entity with its anchor point and bounding frame.
+#[derive(Clone)]
+pub(crate) struct ReadSketchText {
+    pub(crate) id: SketchEntityId,
+    pub(crate) sketch: SketchId,
+    pub(crate) native_ref: String,
+    pub(crate) content: cadmpeg_core::text::NonBlankString,
+    pub(crate) angle: cadmpeg_ir::scalar::Angle,
+    pub(crate) anchor_point: SketchEntityId,
+    pub(crate) frame: Vec<SketchEntityId>,
+}
+
 pub(crate) struct SketchReads {
     pub(crate) sketches: Vec<ReadSketch>,
     pub(crate) partial_sketches: Vec<ReadSketch>,
@@ -229,6 +241,8 @@ pub(crate) struct SketchReads {
     pub(crate) projected_edges: Vec<(String, u32)>,
     pub(crate) blocks: Vec<ReadBlock>,
     pub(crate) block_instances: Vec<ReadBlockInstance>,
+    pub(crate) texts: Vec<ReadSketchText>,
+    pub(crate) projected_text_members: Vec<(String, u32)>,
 }
 
 impl SketchReads {
@@ -241,6 +255,8 @@ impl SketchReads {
         projected_edges: Vec::new(),
         blocks: Vec::new(),
         block_instances: Vec::new(),
+        texts: Vec::new(),
+        projected_text_members: Vec::new(),
     };
 }
 
