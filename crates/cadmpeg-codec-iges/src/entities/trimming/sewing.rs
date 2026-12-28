@@ -1058,23 +1058,23 @@ fn match_and_merge_edges(
         .flatten()
         .collect();
 
-    descs.sort_by(|a, b| a.aabb_min[0].total_cmp(&b.aabb_min[0]));
-    let max_tol = descs.iter().map(|d| d.tol).fold(0.0_f64, f64::max);
+    descs.sort_by(|a, b| (a.aabb_min[0] - a.tol).total_cmp(&(b.aabb_min[0] - b.tol)));
 
-    let apart = |one: &EdgeDescriptor, other: &EdgeDescriptor, axis: usize| {
-        one.aabb_max[axis] + max_tol < other.aabb_min[axis]
+    let apart = |one: &EdgeDescriptor, other: &EdgeDescriptor, axis: usize, tol: f64| {
+        one.aabb_max[axis] + tol < other.aabb_min[axis]
     };
     let places: Vec<usize> = (0..descs.len()).collect();
     let matches = ctx.try_map_chunks(&places, EDGE_SAMPLE_CHUNK, |ctx, &i| {
         let edge = &descs[i];
         let mut matches = Vec::new();
         for (j, other) in descs.iter().enumerate().skip(i + 1) {
-            if apart(edge, other, 0) {
+            if other.aabb_min[0] - other.tol > edge.aabb_max[0] + edge.tol {
                 break;
             }
-            if edge.face_idx == other.face_idx
-                || (1..3).any(|axis| apart(edge, other, axis) || apart(other, edge, axis))
-            {
+            let pair_tol = edge.tol.max(other.tol);
+            if (1..3).any(|axis| {
+                apart(edge, other, axis, pair_tol) || apart(other, edge, axis, pair_tol)
+            }) {
                 continue;
             }
             let on_edge = |points: &[Point3], edge: &EdgeDescriptor, tol| {
@@ -1402,18 +1402,22 @@ fn points_on_edge<'a, 'ir: 'a>(
 ) -> Result<bool, CodecError> {
     let mut found = None;
     for &point in points {
-        let gaps = || {
-            let chords = edge.samples.windows(2);
-            chords.map(|ends| point_segment_distance(point, ends[0], ends[1]))
-        };
-        if gaps().any(|gap| gap <= tol) {
-            continue;
+        let mut nearest: Option<(f64, &[Point3])> = None;
+        for ends in edge.samples.windows(2) {
+            let gap = point_segment_distance(point, ends[0], ends[1]);
+            if gap <= tol {
+                nearest = None;
+                break;
+            }
+            if nearest.is_none_or(|(best, _)| gap < best) {
+                nearest = Some((gap, ends));
+            }
         }
-        let nearest = gaps()
-            .zip(edge.samples.windows(2))
-            .min_by(|(left, _), (right, _)| left.total_cmp(right));
-        let Some((gap, ends)) = nearest else {
+        if edge.samples.len() < 2 {
             return Ok(false);
+        }
+        let Some((gap, ends)) = nearest else {
+            continue;
         };
         if gap > near_chord(tol, ends[0].distance(ends[1])) {
             return Ok(false);

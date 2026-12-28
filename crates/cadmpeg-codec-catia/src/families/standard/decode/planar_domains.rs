@@ -44,8 +44,12 @@ pub(super) fn repair(
         let Some(surface) = places.surface(ir, &face.surface) else {
             continue;
         };
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface else {
-            continue;
+        let plane = match surface {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => Some(plane),
+            SurfaceGeometry::Solved(
+                SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_),
+            ) => None,
+            _ => continue,
         };
         let mut rows = Vec::new();
         for id in face_loops {
@@ -57,13 +61,16 @@ pub(super) fn repair(
             } else {
                 None
             };
-            let on_plane = |point| crate::boundary_roles::project_source_point(point, plane);
-            let points = ring.filter(|ring| !ring.has_chord).and_then(|ring| {
-                ring.points
-                    .into_iter()
-                    .map(on_plane)
-                    .collect::<Option<Vec<_>>>()
-            });
+            let points = ring
+                .filter(|ring| !ring.has_chord)
+                .and_then(|ring| match plane {
+                    Some(plane) => ring
+                        .points
+                        .into_iter()
+                        .map(|point| crate::boundary_roles::project_source_point(point, plane))
+                        .collect::<Option<Vec<_>>>(),
+                    None => Some(ring.points),
+                });
             rows.push((id.clone(), points.unwrap_or_default()));
         }
         let classified =
@@ -71,24 +78,26 @@ pub(super) fn repair(
         let FaceLoops::Classified { outer, inner } = &classified else {
             continue;
         };
-        let Some(outer_index) = rows.iter().position(|(id, _)| id == outer) else {
-            continue;
-        };
-        let outer_area = signed_area(&rows[outer_index].1, plane);
-        for inner in inner {
-            let Some(inner_index) = rows.iter().position(|(id, _)| id == inner) else {
+        if let Some(plane) = plane {
+            let Some(outer_index) = rows.iter().position(|(id, _)| id == outer) else {
                 continue;
             };
-            let inner_area = signed_area(&rows[inner_index].1, plane);
-            let opposite = outer_area.is_sign_positive() != inner_area.is_sign_positive();
-            uses.insert(
-                constraint,
-                vec![
-                    (places.loops[outer], false),
-                    (places.loops[inner], opposite),
-                ],
-            );
-            constraint += 1;
+            let outer_area = signed_area(&rows[outer_index].1, plane);
+            for inner in inner {
+                let Some(inner_index) = rows.iter().position(|(id, _)| id == inner) else {
+                    continue;
+                };
+                let inner_area = signed_area(&rows[inner_index].1, plane);
+                let opposite = outer_area.is_sign_positive() != inner_area.is_sign_positive();
+                uses.insert(
+                    constraint,
+                    vec![
+                        (places.loops[outer], false),
+                        (places.loops[inner], opposite),
+                    ],
+                );
+                constraint += 1;
+            }
         }
         roles.push((face_index, classified));
     }
@@ -238,5 +247,181 @@ mod tests {
             .expect("source float roundoff");
         assert!(projected.distance(Point3::new(1.0, 12.7, 2.0)) < 1e-12);
         assert!(project_source_point(Point3::new(1.0, 12.71, 2.0), &plane).is_none());
+    }
+
+    #[test]
+    fn cylindrical_face_with_two_arc_hole_is_classified_by_repair() {
+        use super::repair;
+        use crate::places::Places;
+        use cadmpeg_ir::document::CadIr;
+        use cadmpeg_ir::geometry::analytic::CylinderSurface;
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::{
+            Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+            SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{
+            CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
+        };
+        use cadmpeg_ir::topology::{
+            Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, Point, Sense,
+            Vertex,
+        };
+        use cadmpeg_ir::units::FinitePoint3;
+
+        let radius = 10.0_f64;
+        let on_cyl =
+            |theta: f64, z: f64| Point3::new(radius * theta.cos(), radius * theta.sin(), z);
+        let mut ir = CadIr::empty();
+        let surf_id = SurfaceId::mint("catia:test:cyl#0").expect("surf");
+        ir.geometry.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                )
+                .expect("cylinder"),
+            )),
+        ));
+        let face_id = FaceId::mint("catia:test:face#0").expect("face");
+        let shell_id = ShellId::mint("catia:test:shell#0").expect("shell");
+        let outer_id = LoopId::mint("catia:test:loop#outer").expect("outer");
+        let inner_id = LoopId::mint("catia:test:loop#inner").expect("inner");
+
+        let add_vertex = |ir: &mut CadIr, tag: &str, pt: Point3| {
+            let pid = PointId::mint(format!("catia:test:point#{tag}")).expect("pid");
+            let vid = VertexId::mint(format!("catia:test:vertex#{tag}")).expect("vid");
+            ir.geometry.points.push(Point::new(
+                pid.clone(),
+                FinitePoint3::new(pt).expect("finite"),
+                None,
+            ));
+            ir.geometry.vertices.push(Vertex::new(vid.clone(), pid));
+            vid
+        };
+        let add_edge = |ir: &mut CadIr,
+                        tag: &str,
+                        curve: CurveGeometry,
+                        range: [f64; 2],
+                        ends: [VertexId; 2]| {
+            let cid = CurveId::mint(format!("catia:test:curve#{tag}")).expect("cid");
+            let eid = EdgeId::mint(format!("catia:test:edge#{tag}")).expect("eid");
+            ir.geometry.curves.push(Curve::new(cid.clone(), curve));
+            let mut edge = Edge::new(
+                eid.clone(),
+                EdgeCarrier::new(Some(cid), Some(range)).expect("carrier"),
+            );
+            edge.ends = Some(EdgeEnds {
+                start: ends[0].clone(),
+                end: ends[1].clone(),
+            });
+            ir.geometry.edges.push(edge);
+            eid
+        };
+        let add_loop = |ir: &mut CadIr, lid: &LoopId, edges: Vec<(EdgeId, String)>| {
+            let mut coedges = Vec::new();
+            for (eid, tag) in edges {
+                let ceid = CoedgeId::mint(format!("catia:test:coedge#{tag}")).expect("ceid");
+                ir.geometry.coedges.push(Coedge::new(
+                    ceid.clone(),
+                    lid.clone(),
+                    eid,
+                    ceid.clone(),
+                    Sense::Forward,
+                ));
+                coedges.push(ceid);
+            }
+            ir.geometry.loops.push(Loop {
+                id: lid.clone(),
+                face: face_id.clone(),
+                boundary: LoopBoundary::Ring(
+                    cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).expect("ring"),
+                ),
+            });
+        };
+
+        let ov = [
+            on_cyl(-0.5, -2.0),
+            on_cyl(0.5, -2.0),
+            on_cyl(0.5, 2.0),
+            on_cyl(-0.5, 2.0),
+        ];
+        let ov_ids: Vec<_> = ov
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| add_vertex(&mut ir, &format!("o{i}"), p))
+            .collect();
+        let mut outer_edges = Vec::new();
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            let d = ov[j].vector_from(ov[i]);
+            let len = d.norm();
+            let line = crate::test_support::test_geometry::line_curve(ov[i], d.scale(1.0 / len));
+            let eid = add_edge(
+                &mut ir,
+                &format!("o{i}"),
+                line,
+                [0.0, len],
+                [ov_ids[i].clone(), ov_ids[j].clone()],
+            );
+            outer_edges.push((eid, format!("o{i}")));
+        }
+        add_loop(&mut ir, &outer_id, outer_edges);
+
+        // Two-vertex hole bounded by two curved degree-1 NURBS arcs on the cylinder.
+        let h0 = add_vertex(&mut ir, "h0", on_cyl(-0.1, 0.0));
+        let h1 = add_vertex(&mut ir, "h1", on_cyl(0.1, 0.0));
+        let arc_top = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 0.5, 1.0, 1.0],
+                vec![on_cyl(-0.1, 0.0), on_cyl(0.0, 0.5), on_cyl(0.1, 0.0)],
+                None,
+                false,
+            )
+            .expect("top arc"),
+        ));
+        let arc_bot = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 0.5, 1.0, 1.0],
+                vec![on_cyl(0.1, 0.0), on_cyl(0.0, -0.5), on_cyl(-0.1, 0.0)],
+                None,
+                false,
+            )
+            .expect("bot arc"),
+        ));
+        let e_top = add_edge(&mut ir, "ht", arc_top, [0.0, 1.0], [h0.clone(), h1.clone()]);
+        let e_bot = add_edge(&mut ir, "hb", arc_bot, [0.0, 1.0], [h1, h0]);
+        add_loop(
+            &mut ir,
+            &inner_id,
+            vec![(e_top, "ht".to_owned()), (e_bot, "hb".to_owned())],
+        );
+
+        ir.geometry.faces.push(Face::new(
+            face_id,
+            shell_id,
+            surf_id,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![outer_id.clone(), inner_id.clone()]),
+        ));
+        let places = Places::new(&ir);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let classified = crate::test_support::with_service_context(|ctx| {
+            repair(ctx, &mut ir, &places, &mut refusal)
+        })
+        .expect("repair succeeds");
+        assert_eq!(classified, 1);
+        assert_eq!(
+            ir.geometry.faces[0].loops,
+            FaceLoops::Classified {
+                outer: outer_id,
+                inner: vec![inner_id],
+            }
+        );
     }
 }
