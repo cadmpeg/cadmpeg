@@ -27,6 +27,7 @@ mod dimensions;
 mod general_tolerance;
 mod measures;
 mod notes;
+mod presentation_check;
 mod presentations;
 mod tolerances;
 
@@ -64,6 +65,7 @@ struct Writer<'b, 'a> {
     options: HashSet<(&'a str, &'static str)>,
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
+    dimensions: HashMap<&'a str, presentation_check::WrittenDimension>,
     surfaces: HashMap<&'a str, Vec<FaceId>>,
     /// The parameters that a nominal can bind.
     parameters: HashMap<&'a str, &'a DesignParameter>,
@@ -168,6 +170,7 @@ impl<'a> Builder<'a> {
             options: HashSet::new(),
             formats: HashMap::new(),
             formatted: HashMap::new(),
+            dimensions: HashMap::new(),
             surfaces,
             parameters,
             assumed: HashSet::new(),
@@ -295,7 +298,7 @@ impl<'a> Writer<'_, 'a> {
 
     fn target_aspect(&mut self, annotation: &'a PmiAnnotation, side: &Side) -> Ref {
         self.charge_side(annotation, side);
-        self.semantic_aspect(side)
+        self.aspect(side, &[DATUM_FEATURE, SHAPE_ASPECT])
     }
 
     fn charge_side(&mut self, annotation: &'a PmiAnnotation, side: &Side) {
@@ -441,7 +444,7 @@ impl<'a> Writer<'_, 'a> {
         self.record(annotation, target, shape);
         self.charge_lost(annotation, &side);
         if !side.parts.is_empty() {
-            let feature = self.semantic_aspect(&side);
+            let feature = self.aspect(&side, &[DATUM_FEATURE, SHAPE_ASPECT]);
             self.b.emitter.emit(
                 "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP",
                 &format!("'','',{feature},{target}"),

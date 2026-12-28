@@ -297,7 +297,7 @@ fn side(
             } else {
                 along.start + share * (along.end - along.start)
             };
-            let point = match nurbs_surface_partials(ctx, nurbs, u, v) {
+            let point = match nurbs_surface_partials(ctx, nurbs, u, v, None) {
                 Ok(partials) => partials.point.get(),
                 Err(failure) => {
                     failure.non_finite()?;

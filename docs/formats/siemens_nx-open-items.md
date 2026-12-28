@@ -203,7 +203,7 @@ with the schema token of its Parasolid streams.
 
 **Question.** Which serialized witness selects the surface-parameter lane when an interior `CHART_s` sample on a `BLEND_SURF` support has no `(t, s)` pair within the effective fit tolerance?
 
-**Known.** Completion emits `nx/intersection.pcurve-completion-unresolved` (or `xt/geometry.pcurve-completion-unresolved`) when an interior chart sample on a blend support fails to reach tolerance, and `nx/intersection.cache-tolerance-unverified` when a completed lane reaches its work bound before checking its ends.
+**Known.** Completion emits `nx/intersection.pcurve-completion-unresolved` (or `xt/geometry.pcurve-completion-unresolved`) when an interior chart sample on a blend support fails to reach tolerance, `nx/intersection.cache-tolerance-raised` when a completed lane misses a curve end by more than the stated fit tolerance, and `nx/intersection.cache-tolerance-unverified` when a completed lane reaches its work bound before checking its ends.
 
 **Need.** Save a model with an edge where an intersection chart crosses a rolling-ball blend face, transmitted as a partition with its Deltas. Compare the `ext11` support-UV lanes and `chordal_error` with the blend canal evaluation at the interior sample.
 

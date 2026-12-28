@@ -144,7 +144,17 @@ pub(crate) fn outer_boundary(
     boundaries: &[impl AsRef<[Point3]>],
 ) -> OuterBoundary {
     if boundaries.len() == 1 {
-        return OuterBoundary::At(0);
+        return match surface.solved() {
+            Some(SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_)) => {
+                OuterBoundary::Unstated
+            }
+            Some(SolvedSurfaceGeometry::Nurbs(nurbs))
+                if nurbs.u_periodic() && nurbs.v_periodic() =>
+            {
+                OuterBoundary::Unstated
+            }
+            _ => OuterBoundary::At(0),
+        };
     }
     let (polygons, periodic) = match surface.solved() {
         Some(SolvedSurfaceGeometry::Plane(plane)) => (project_plane(plane, boundaries), false),
@@ -256,11 +266,8 @@ fn polygon_metrics(polygons: &[Vec<Point2>]) -> (f64, f64, Vec<f64>) {
 }
 
 fn polygon_area(polygon: &[Point2]) -> f64 {
-    polygon
-        .iter()
-        .zip(polygon.iter().cycle().skip(1))
-        .map(|(left, right)| left.u * right.v - right.u * left.v)
-        .sum::<f64>()
+    cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
         * 0.5
 }
 
@@ -417,6 +424,7 @@ fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
 
 #[cfg(test)]
 mod tests {
+    use super::{outer_boundary, OuterBoundary};
     use crate::test_support::test_geometry;
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::LoopId;
@@ -733,6 +741,52 @@ mod tests {
         assert_eq!(
             classify_surface(&cone(), &rows),
             FaceLoops::classified(loop_id(0), vec![loop_id(1)])
+        );
+    }
+
+    #[test]
+    fn single_loop_on_closed_surface_stays_unstated() {
+        let frame = cadmpeg_ir::units::OrthonormalFrame3::completing(
+            cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
+                .expect("x"),
+            cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
+                .expect("y"),
+        )
+        .expect("frame");
+        let sphere = SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(
+            cadmpeg_ir::geometry::analytic::SphereSurface::new(
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("center"),
+                frame,
+                cadmpeg_ir::scalar::NonZeroLength::new(5.0).expect("radius"),
+            ),
+        ));
+        let loop_pts: Vec<_> = [0.0_f64, 1.5, 3.0, 4.5]
+            .into_iter()
+            .map(|a| Point3::new(5.0 * a.cos(), 5.0 * a.sin(), 0.0))
+            .collect();
+        assert_eq!(
+            outer_boundary(&sphere, &[loop_pts]),
+            OuterBoundary::Unstated
+        );
+    }
+
+    #[test]
+    fn polygon_area_keeps_precision_far_from_origin() {
+        let origin = 1.0e7_f64;
+        let side = 1.0e-3_f64;
+        let mut square = [
+            super::Point2::new(origin, origin),
+            super::Point2::new(origin + side, origin),
+            super::Point2::new(origin + side, origin + side),
+            super::Point2::new(origin, origin + side),
+        ];
+        let area = super::polygon_area(&square);
+        assert!(area > 0.0 && (area - 1.0e-6).abs() < 1.0e-9, "got {area}");
+        square.reverse();
+        let reversed = super::polygon_area(&square);
+        assert!(
+            reversed < 0.0 && (reversed + 1.0e-6).abs() < 1.0e-9,
+            "got {reversed}"
         );
     }
 }

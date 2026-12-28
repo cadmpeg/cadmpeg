@@ -86,10 +86,7 @@ fn links(records: &[(u64, Vec<u8>)]) -> Vec<(u64, u64)> {
         bytes.extend_from_slice(record);
         frames.insert(*item, (start, bytes.len()));
     }
-    let types: HashMap<u64, Vec<&str>> = TYPES
-        .into_iter()
-        .map(|(record, guid)| (record, vec![guid]))
-        .collect();
+    let types = TYPES.into_iter().collect();
     let items = records.iter().map(|(item, _)| *item).collect::<Vec<_>>();
     ItemTails {
         bytes: &bytes,

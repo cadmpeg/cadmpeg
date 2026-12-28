@@ -99,14 +99,7 @@ pub(super) fn edge_circle_image(
     circle_image(ctx, surface, circle, arc, refusal)
 }
 
-fn circle_point(circle: &CircleCurve, angle: f64) -> Point3 {
-    let radius = circle.radius().get();
-    circle
-        .center()
-        .get()
-        .translated(*circle.frame().reference().as_raw(), radius * angle.cos())
-        .translated(*circle.frame().binormal().as_raw(), radius * angle.sin())
-}
+use crate::math::circle_point;
 
 fn in_frame(frame: &OrthonormalFrame3, vector: Vector3) -> Vector3 {
     Vector3::new(

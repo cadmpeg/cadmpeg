@@ -52,8 +52,7 @@ const NONZERO_ELEVATION_TOL_MM: f64 = 1.0e-6;
 const MIN_ELEVATION_MM: f64 = 1.0e-9;
 const UNIT_SCALE_TOL: f64 = 1.0e-9;
 
-const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
-const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
+use cadmpeg_ir::assets::{JPEG_MAGIC, PNG_MAGIC};
 const IMAGE_TAG_OFFSET_IN_PAYLOAD: usize = 0x48;
 const IMAGE_DATA_START_IN_PAYLOAD: usize = 0x9a;
 const IMAGE_META_MARKER_OFFSET: usize = 0x98;
@@ -2926,8 +2925,8 @@ fn extract_wkt_from_ferg(
 pub(crate) fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str, &[u8])> {
     let tag = payload.get(IMAGE_TAG_OFFSET_IN_PAYLOAD..IMAGE_TAG_OFFSET_IN_PAYLOAD + 4)?;
     let (media_type, magic): (&'static str, &[u8]) = match tag {
-        b" gnp" => ("image/png", PNG_MAGIC),
-        b"gepj" => ("image/jpeg", JPEG_MAGIC),
+        b" gnp" => ("image/png", PNG_MAGIC.as_slice()),
+        b"gepj" => ("image/jpeg", JPEG_MAGIC.as_slice()),
         _ => return None,
     };
     let tail = payload.get(IMAGE_DATA_START_IN_PAYLOAD..)?;

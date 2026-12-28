@@ -1504,7 +1504,7 @@ impl ExactSurfacePayload {
         let revision = matches!(asm, Some(ExactSpline::Revision { .. }));
         let parameter_ranges = match parameter_ranges {
             Some(ranges) if !revision => Some(
-                FiniteReal::grid(ranges)
+                FiniteReal::admit(ranges)
                     .filter(|ranges| ranges.iter().all(ordered))
                     .ok_or(INVALID)?,
             ),

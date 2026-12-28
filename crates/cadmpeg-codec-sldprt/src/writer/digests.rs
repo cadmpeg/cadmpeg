@@ -8,8 +8,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document_digest::canonical_json_sha256;
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::hash::{canonical_json_sha256, sha256_hex};
+use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 
 use super::{materials, metadata_attributes};
@@ -142,7 +143,7 @@ pub(crate) fn brep_digest(
         .iter_mut()
         .map(|body| (body.name.take(), body.color.take()))
         .collect::<Vec<_>>();
-    let hash = cadmpeg_ir::hash::canonical_json_sha256(ctx, &partition);
+    let hash = cadmpeg_ir::document_digest::canonical_json_sha256(ctx, &partition);
     for (body, (name, color)) in partition.geometry.bodies.iter_mut().zip(display) {
         body.name = name;
         body.color = color;

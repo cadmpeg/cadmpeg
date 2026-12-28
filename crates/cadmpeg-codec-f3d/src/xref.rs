@@ -15,8 +15,8 @@ pub(crate) mod operation_pose;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::error::readable;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::Deserialize;
@@ -357,11 +357,8 @@ impl XrefFailure {
     }
 }
 
-fn refuses(error: &CodecError) -> bool {
-    matches!(
-        error,
-        CodecError::ResourceLimit(_) | CodecError::NotImplemented(_)
-    )
+pub(crate) fn refuses(error: &CodecError) -> bool {
+    error.is_fatal() || matches!(error, CodecError::NotImplemented(_))
 }
 
 fn reference_data(
@@ -380,9 +377,7 @@ fn reference_data(
         Ok(bytes) => parse(ctx, bytes)
             .map(|table| Some((table, XrefSource::Entry(REDIRECTIONS_ENTRY.to_owned()))))
             .map_err(|error| XrefFailure::entry(REDIRECTIONS_ENTRY, error)),
-        Err(error @ CodecError::ResourceLimit(_)) => {
-            Err(XrefFailure::entry(REDIRECTIONS_ENTRY, error))
-        }
+        Err(error) if error.is_fatal() => Err(XrefFailure::entry(REDIRECTIONS_ENTRY, error)),
         Err(_) => {
             let source = XrefSource::ManifestReferences;
             api_export::decode(ctx, scan)
@@ -590,20 +585,22 @@ pub(crate) fn file_name(path: &str) -> Option<&str> {
     }
 }
 
-pub(crate) fn message_name<'a, 'k>(
-    path: &'a str,
-    known: impl IntoIterator<Item = &'k str>,
-) -> Cow<'a, str> {
+/// The file name of `path` in quotes, as a message prints text of the file,
+/// with a digest where a path of `known` has the same file name.
+pub(crate) fn message_name<'k>(path: &str, known: impl IntoIterator<Item = &'k str>) -> String {
     let component = file_name(path);
-    let name = component.unwrap_or("unnamed reference");
+    let name = component.map_or_else(
+        || "unnamed reference".to_owned(),
+        |name| format!("{name:?}"),
+    );
     if known
         .into_iter()
         .any(|other| other != path && file_name(other) == component)
     {
         let digest = Sha256Digest::digest(path.as_bytes());
-        Cow::Owned(format!("{name} ({:.6})", digest.as_str()))
+        format!("{name} ({:.6})", digest.as_str())
     } else {
-        Cow::Borrowed(name)
+        name
     }
 }
 
@@ -619,7 +616,7 @@ impl XrefTable {
             )
     }
 
-    pub(crate) fn message_name<'a>(&self, path: &'a str) -> Cow<'a, str> {
+    pub(crate) fn message_name(&self, path: &str) -> String {
         message_name(path, self.paths())
     }
 }
@@ -1631,13 +1628,13 @@ fn compact_legacy_members<'a>(
     let mut at = at;
     let ordinal = View::u32_le_at(body, at).filter(|ordinal| *ordinal != 0)?;
     at += 4;
-    let (metadata_guid, next) = lp_utf16_bounded_view(body, at, 36..=36)?;
+    let (metadata_guid, next) = lp_utf16_bounded_view(body, at, 36..=36, Utf16Controls::Allow)?;
     if !metadata_guid.is_guid_relaxed() {
         return None;
     }
     at = next;
     let occurrence_guid_offset = at + 4;
-    let (occurrence_guid, next) = lp_utf16_bounded_view(body, at, 36..=36)?;
+    let (occurrence_guid, next) = lp_utf16_bounded_view(body, at, 36..=36, Utf16Controls::Allow)?;
     let occurrence_guid = occurrence_guid.to_string().try_into().ok()?;
     at = next;
     if body.get(at) != Some(&0) {
@@ -1665,7 +1662,7 @@ fn compact_legacy_members<'a>(
     }
     at += 4;
     let role_offset = at + 4;
-    let (role, next) = lp_utf16_bounded_view(body, at, 1..=256)?;
+    let (role, next) = lp_utf16_bounded_view(body, at, 1..=256, Utf16Controls::Allow)?;
     at = next;
     if body.get(at) != Some(&0) {
         return None;
@@ -1750,7 +1747,13 @@ fn legacy_leading_path_placement_details(
         occurrence_guid: details.occurrence_guid,
         occurrence_guid_offset: details.occurrence_guid_offset.checked_add(lead)?,
         owner: details.owner,
-        role: lp_utf16_bounded_view(body, role_offset.checked_sub(4)?, units..=units)?.0,
+        role: lp_utf16_bounded_view(
+            body,
+            role_offset.checked_sub(4)?,
+            units..=units,
+            Utf16Controls::Allow,
+        )?
+        .0,
         role_offset,
         transform: details.transform,
         transform_offset: match details.transform_offset {
@@ -1830,7 +1833,7 @@ fn legacy_attributed_placement_generation(
         ),
     ] {
         let units = usize::try_from(units).ok()?;
-        if !lp_utf16_bounded_view(members, offset, units..=units)?
+        if !lp_utf16_bounded_view(members, offset, units..=units, Utf16Controls::Allow)?
             .0
             .is_guid_relaxed()
         {
@@ -1885,6 +1888,7 @@ fn legacy_attributed_placement_generation(
         tail,
         legacy_identity_tail::ROLE_LENGTH,
         role_units..=role_units,
+        Utf16Controls::Allow,
     )?;
     if !role.is_guid_relaxed() {
         return None;
@@ -1908,6 +1912,7 @@ fn legacy_attributed_placement_generation(
             members,
             member_offset(legacy_members::TRACKING_GUID_LENGTH),
             tracking_units..=tracking_units,
+            Utf16Controls::Allow,
         )?
         .0
         .to_string()
@@ -2133,7 +2138,9 @@ fn reference_role_offset(body: &[u8], start: usize) -> Option<usize> {
         at = lp_ascii_strict(body, at, 36..=36)?.1;
     }
     at = at.checked_add(5)?;
-    at = lp_utf16_bounded_view(body, at, 0..=64)?.1.checked_add(1)?;
+    at = lp_utf16_bounded_view(body, at, 0..=64, Utf16Controls::Allow)?
+        .1
+        .checked_add(1)?;
     if let Some((guid, end)) = lp_ascii_strict(body, at, 36..=36) {
         if cadmpeg_core::text::is_guid_hyphenated(guid) {
             at = end;
@@ -2225,6 +2232,7 @@ pub(crate) fn grouped_component_insert_identity(
         bytes,
         carrier_at + grouped_identity_layout::FIRST_COMPONENT_GUID,
         36..=36,
+        Utf16Controls::Allow,
     )?;
     if !component_guid.is_guid_relaxed() {
         return None;
@@ -2239,7 +2247,7 @@ pub(crate) fn grouped_component_insert_identity(
     }
     at = next;
     let first_role_at = at;
-    let (role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN)?;
+    let (role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN, Utf16Controls::Allow)?;
     if !role.is_guid_relaxed() && !role.is_guid_urn_role() {
         return None;
     }
@@ -2255,12 +2263,12 @@ pub(crate) fn grouped_component_insert_identity(
     }
     at += AFTER_ROLE_VALUE.len();
 
-    let (metadata_guid_a, next) = lp_utf16_bounded_view(bytes, at, 36..=36)?;
+    let (metadata_guid_a, next) = lp_utf16_bounded_view(bytes, at, 36..=36, Utf16Controls::Allow)?;
     if !metadata_guid_a.is_guid_relaxed() {
         return None;
     }
     at = next;
-    let (metadata_guid_b, next) = lp_utf16_bounded_view(bytes, at, 36..=36)?;
+    let (metadata_guid_b, next) = lp_utf16_bounded_view(bytes, at, 36..=36, Utf16Controls::Allow)?;
     if !metadata_guid_b.is_guid_relaxed() {
         return None;
     }
@@ -2282,7 +2290,8 @@ pub(crate) fn grouped_component_insert_identity(
         at += MARKER_AFTER_REPEATED_IDENTITY.len();
     }
 
-    let (repeated_component_guid, next) = lp_utf16_bounded_view(bytes, at, 36..=36)?;
+    let (repeated_component_guid, next) =
+        lp_utf16_bounded_view(bytes, at, 36..=36, Utf16Controls::Allow)?;
     if !repeated_component_guid.is_guid_relaxed()
         || !repeated_component_guid.eq_ignore_ascii_case(component_guid)
     {
@@ -2298,7 +2307,7 @@ pub(crate) fn grouped_component_insert_identity(
         return None;
     }
     at = next;
-    let (repeated_role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN)?;
+    let (repeated_role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN, Utf16Controls::Allow)?;
     if !repeated_role.eq_ignore_ascii_case(role) {
         return None;
     }
@@ -2308,7 +2317,7 @@ pub(crate) fn grouped_component_insert_identity(
     }
     at += MARKER_AFTER_PLACEMENT.len();
 
-    let (final_role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN)?;
+    let (final_role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN, Utf16Controls::Allow)?;
     if !final_role.eq_ignore_ascii_case(role) {
         return None;
     }
@@ -3385,7 +3394,7 @@ pub(crate) fn identity_component_insert_carrier(
     }
     at += 4;
     let role_at = at + 4;
-    let (role, next) = lp_utf16_bounded_view(body, at, 36..=36)?;
+    let (role, next) = lp_utf16_bounded_view(body, at, 36..=36, Utf16Controls::Allow)?;
     if !role.is_guid_relaxed() || body.get(next..)? != [0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0] {
         return None;
     }
@@ -3432,7 +3441,7 @@ fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDet
     }
     at += 4;
     let role_offset = at.checked_add(4)?;
-    let (link_name, after_role) = lp_utf16_bounded_view(body, at, 36..=36)?;
+    let (link_name, after_role) = lp_utf16_bounded_view(body, at, 36..=36, Utf16Controls::Allow)?;
     if !link_name.is_guid_relaxed() {
         return None;
     }
@@ -3477,7 +3486,7 @@ fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
         return None;
     }
     at += 4;
-    let (link_name, _) = lp_utf16_bounded_view(body, at, 36..=36)?;
+    let (link_name, _) = lp_utf16_bounded_view(body, at, 36..=36, Utf16Controls::Allow)?;
     link_name.is_guid_relaxed().then_some(link_name)
 }
 
@@ -3496,7 +3505,7 @@ fn legacy_closing_role(body: &[u8]) -> Option<Utf16View<'_>> {
     }
     (1..=ROLE_UNITS_MAX).find_map(|units| {
         let start = role_end.checked_sub(4 + 2 * units)?;
-        Some(lp_utf16_bounded_view(body, start, units..=units)?.0)
+        Some(lp_utf16_bounded_view(body, start, units..=units, Utf16Controls::Allow)?.0)
     })
 }
 
@@ -3549,7 +3558,7 @@ fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<
         at += 4;
     }
     for _ in 0..2 {
-        let (guid, next) = lp_utf16_bounded_view(body, at, 36..=36)?;
+        let (guid, next) = lp_utf16_bounded_view(body, at, 36..=36, Utf16Controls::Allow)?;
         if !guid.is_guid_relaxed() {
             return None;
         }

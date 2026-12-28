@@ -133,13 +133,6 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         .map(|(occurrence, origin)| (occurrence.id.clone(), origin.clone()))
         .collect();
     let mut graph = lowering.graph;
-    let mut without_suppression = graph.clone();
-    prune(ir, &mut without_suppression);
-    let kept_without_suppression: HashSet<_> = without_suppression
-        .definitions
-        .iter()
-        .map(|definition| definition.id.clone())
-        .collect();
     let presence = Presence::new(ir);
     let origin = |id: &OccurrenceId| origins.get(id).cloned().unwrap_or_else(|| id.clone());
     let absent: HashMap<_, _> = graph
@@ -155,6 +148,7 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             Some((occurrence.id.clone(), absence))
         })
         .collect();
+    let dropped_without_suppression = (!absent.is_empty()).then(|| dropped_definitions(ir, &graph));
     let removed = graph
         .definitions
         .iter()
@@ -165,15 +159,17 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             })
         })
         .collect::<Vec<_>>();
-    for definition in &mut graph.definitions {
-        definition
-            .to_mut()
+    if !absent.is_empty() {
+        for definition in &mut graph.definitions {
+            definition
+                .to_mut()
+                .occurrences
+                .retain(|id| !absent.contains_key(id));
+        }
+        graph
             .occurrences
-            .retain(|id| !absent.contains_key(id));
+            .retain(|occurrence| !absent.contains_key(&occurrence.id));
     }
-    graph
-        .occurrences
-        .retain(|occurrence| !absent.contains_key(&occurrence.id));
     prune(ir, &mut graph);
     let kept: HashSet<_> = graph
         .definitions
@@ -191,15 +187,17 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             }
         }
     }
-    graph.suppressed_definitions = graph
-        .omitted
-        .iter()
-        .filter_map(|(id, _)| kept_without_suppression.contains(id).then_some(id.clone()))
-        .collect();
+    if let Some(dropped) = dropped_without_suppression {
+        graph.suppressed_definitions = graph
+            .omitted
+            .iter()
+            .filter_map(|(id, _)| (!dropped.contains(id)).then_some(id.clone()))
+            .collect();
+    }
     graph
 }
 
-fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
+fn dropped_definitions(ir: &CadIr, graph: &ProductGraph<'_>) -> HashSet<ProductDefinitionId> {
     let mut placed = ir
         .model
         .occurrences
@@ -245,6 +243,11 @@ fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
             }
         }
     }
+    dropped
+}
+
+fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
+    let dropped = dropped_definitions(ir, graph);
     if dropped.is_empty() {
         return;
     }

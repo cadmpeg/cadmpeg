@@ -299,7 +299,7 @@ pub fn state_spindle_sheets(
         );
         if let Err(error) = ir
             .geometry
-            .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
+            .add_procedural_batch(vec![(surface.clone(), procedural)])?
         {
             losses.push(unresolved(format!(
                 "torus surface {surface}: sheet selection was refused: {error}"

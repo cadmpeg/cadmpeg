@@ -4,10 +4,10 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::surface_point_solved;
+use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, finite_or_refusal, nurbs_pcurve_parameter_domain,
-    nurbs_surface_parameter_near_point, surface_partials_solved, SurfacePartials,
+    nurbs_surface_parameter_and_point_near_point, surface_partials, SurfacePartials,
 };
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -100,14 +100,15 @@ impl RingedFace<'_> {
         let admission = EvaluationAdmission::Decode(ctx);
         let place = match surface {
             SolvedSurfaceGeometry::Nurbs(nurbs) => {
-                nurbs_surface_parameter_near_point(admission, nurbs, start, None)?
+                nurbs_surface_parameter_and_point_near_point(admission, nurbs, start, None)
+                    .map(|found| found.map(|(uv, _)| uv))?
             }
             _ => analytic_surface_parameters_solved(surface, start),
         };
         let Some(place) = place.map(cadmpeg_ir::units::FinitePoint2::get) else {
             return Ok(None);
         };
-        let partials = surface_partials_solved(admission, surface, place.u, place.v);
+        let partials = surface_partials(admission, surface, place.u, place.v);
         let Some(here) = finite_or_refusal(partials)?.map(SurfacePartials::into_raw) else {
             return Ok(None);
         };
@@ -139,7 +140,7 @@ impl RingedFace<'_> {
         let point_at = |reach: f64| -> Result<Option<Point3>, CodecError> {
             let [u, v] = [0, 1].map(|axis| place[axis] + reach * direction[axis]);
             let admission = EvaluationAdmission::Decode(ctx);
-            let point = surface_point_solved(admission, surface, u, v);
+            let point = surface_point(admission, surface, u, v);
             Ok(finite_or_refusal(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
         };
         let way_out = |axis: usize, [low, high]: [f64; 2]| {

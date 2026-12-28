@@ -5,8 +5,8 @@
 
 use super::{codes, read};
 use crate::design::ops::sketch::{SketchConstraint, SketchEntity};
-use crate::document::read::{ReadFailure, ReadOptions};
 use crate::give_up::stand_in;
+use crate::read::{ReadFailure, ReadOptions};
 use crate::report::strictness::Strictness;
 use crate::test_support::stand_ins::{fixture, record, Break};
 use crate::CadIr;

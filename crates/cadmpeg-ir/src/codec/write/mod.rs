@@ -14,8 +14,8 @@ use std::io::Write;
 use crate::codec::FormatId;
 use crate::design::container::Container;
 use crate::document::CadIr;
+use crate::document_digest::Rendering;
 use crate::hash::digest::Sha256Digest;
-use crate::hash::Rendering;
 use crate::ids::ProductDefinitionId;
 use crate::native::NativeToken;
 use crate::products::{ProductDefinition, RepresentationRef, Storage};
@@ -547,10 +547,7 @@ fn finish_plan_output<E: EncoderBackend>(
         write_path => write_path,
     };
     let write_path = write_path.into_report(input.fidelity.is_some());
-    let mut report = match identity {
-        None => ExportReport::cadir(census, write_path, losses, notes),
-        Some(target) => ExportReport::native(target, census, write_path, losses, notes),
-    };
+    let mut report = ExportReport::new(identity, census, write_path, losses, notes);
     report.synthesis_cause = synthesis_cause;
     report.lowering = lowering;
     (report, coverage, payload, plan_annotations)
@@ -1886,12 +1883,14 @@ impl CadirStreamPlan<'_> {
             StreamIr::Borrowed(ir) => *ir,
             StreamIr::Owned(ir) => ir.as_ref(),
         };
-        crate::hash::write_canonical_json_stream(ir, writer).map_err(|error| match error {
-            crate::hash::finite_json::CanonicalJsonError::Serialize(error) if error.is_io() => {
-                EncodeError::Io(std::io::Error::from(error))
-            }
-            other => EncodeError::failed(CodecError::Malformed(other.to_string())),
-        })?;
+        crate::document_digest::write_canonical_json_stream(ir, writer).map_err(
+            |error| match error {
+                crate::hash::finite_json::CanonicalJsonError::Serialize(error) if error.is_io() => {
+                    EncodeError::Io(std::io::Error::from(error))
+                }
+                other => EncodeError::failed(CodecError::Malformed(other.to_string())),
+            },
+        )?;
         writer.write_all(b"\n")?;
         Ok(self.plan.report)
     }
@@ -1975,7 +1974,7 @@ fn plan_cadir_core<'a>(
         .map(|fidelity| {
             let mut ir = input.ir.clone();
             ir.native.remove_ids(
-                &crate::give_up::Arena::Native {
+                &crate::arenas::Arena::Native {
                     codec: "cadir".into(),
                     arena: "unknowns".into(),
                 },
@@ -2021,16 +2020,21 @@ fn plan_cadir_core<'a>(
     let (mut payload, measured) = if stream {
         let current = owned.as_ref().unwrap_or(input.ir);
         if owned.is_none() && !modified_after_clean && input.bounds_clean {
-            (None, crate::bounds::Measured::default())
+            (None, crate::past_bounds::Measured::default())
         } else {
-            match crate::hash::probe_bounds(current, crate::bounds::probe::Floats::Refused) {
+            match crate::document_digest::probe_bounds(
+                current,
+                crate::arena_records::probe::Floats::Refused,
+            ) {
                 Ok(measured) => (None, measured),
                 Err(refusal) => {
                     let (ir, unwritable) =
                         without_unwritable_records(ctx, current, &refusal, &mut native)?;
                     losses.extend(unwritable);
-                    let measured =
-                        crate::hash::probe_bounds(&ir, crate::bounds::probe::Floats::Refused);
+                    let measured = crate::document_digest::probe_bounds(
+                        &ir,
+                        crate::arena_records::probe::Floats::Refused,
+                    );
                     debug_assert!(
                         measured.is_ok(),
                         "a document without each record whose canonical JSON alone is refused \
@@ -2046,7 +2050,7 @@ fn plan_cadir_core<'a>(
         match rendered {
             Some((spool, rendering)) => (
                 Some(CadirPayload::Spooled(spool, rendering.clone())),
-                crate::bounds::Measured::default(),
+                crate::past_bounds::Measured::default(),
             ),
             None => {
                 let current = owned.as_ref().unwrap_or(input.ir);
@@ -2171,11 +2175,12 @@ impl<'s> CadirPayload<'s> {
     fn measured(
         ir: &CadIr,
         spool: Option<&'s dyn Spool>,
-    ) -> Result<(Self, crate::bounds::Measured), crate::hash::finite_json::CanonicalJsonError> {
+    ) -> Result<(Self, crate::past_bounds::Measured), crate::hash::finite_json::CanonicalJsonError>
+    {
         match spool {
-            Some(spool) => crate::hash::spooled_canonical_json(ir, spool)
+            Some(spool) => crate::document_digest::spooled_canonical_json(ir, spool)
                 .map(|(rendering, measured)| (Self::Spooled(spool, rendering), measured)),
-            None => crate::hash::measured_canonical_json(ir)
+            None => crate::document_digest::measured_canonical_json(ir)
                 .map(|(bytes, measured)| (Self::Held(bytes), measured)),
         }
     }
@@ -2342,12 +2347,12 @@ fn native_record_codecs(ir: &CadIr) -> std::collections::HashMap<String, String>
 fn within_the_bounds(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    measured: &crate::bounds::Measured,
+    measured: &crate::past_bounds::Measured,
     native: &mut NativeDispositions,
 ) -> Result<(CadIr, Vec<LossNote>), CodecError> {
     let mut ir = ir.clone();
     let mut losses = Vec::new();
-    for unstated in crate::bounds::unstate_outside(&mut ir, &measured.outside)? {
+    for unstated in crate::give_up::outside::unstate_outside(&mut ir, &measured.outside)? {
         losses.extend(value_unwritable(
             CadirEncoder::NAME,
             &format!("writes {}", unstated.what),
@@ -2397,21 +2402,15 @@ fn holds_native_records(ir: &CadIr) -> bool {
 /// bound.
 fn restate_expressions_past_the_bound(
     ir: &mut CadIr,
-    records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+    records: &std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
 ) -> Result<
     (
         Vec<LossNote>,
-        std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+        std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
     ),
     CodecError,
 > {
-    ir.finalize();
-    let seeds: Vec<crate::give_up::Seed> = records
-        .iter()
-        .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
-        .filter_map(|(place, _)| ir.record_at(place))
-        .collect();
-    let restated = crate::give_up::restate_past_the_bound(ir, &seeds);
+    let restated = crate::give_up::restate_expression_records(ir, records);
     if restated.is_empty() {
         return Ok((Vec::new(), records.clone()));
     }
@@ -2428,8 +2427,9 @@ fn restate_expressions_past_the_bound(
             value_unwritable(CadirEncoder::NAME, &reason, [seed.id])
         })
         .collect();
-    let measured = crate::hash::probe_bounds(&*ir, crate::bounds::probe::Floats::Refused)
-        .map_err(|error| CodecError::Malformed(error.to_string()))?;
+    let measured =
+        crate::document_digest::probe_bounds(&*ir, crate::arena_records::probe::Floats::Refused)
+            .map_err(|error| CodecError::Malformed(error.to_string()))?;
     Ok((losses, measured.records))
 }
 
@@ -2443,17 +2443,13 @@ fn restate_expressions_past_the_bound(
 fn drop_records_past_the_bounds(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+    records: &std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
     native: &mut NativeDispositions,
 ) -> Result<Vec<LossNote>, CodecError> {
-    if records.is_empty() {
+    let bounds = crate::give_up::seeds_past_bounds(ir, records);
+    if bounds.is_empty() {
         return Ok(Vec::new());
     }
-    ir.finalize();
-    let bounds: std::collections::BTreeMap<crate::give_up::Seed, crate::bounds::Bound> = records
-        .iter()
-        .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
-        .collect();
     let native_codec = native_record_codecs(ir);
     let removed = crate::give_up::release_records(
         ctx,

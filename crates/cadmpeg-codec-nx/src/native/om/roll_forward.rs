@@ -284,10 +284,33 @@ impl TryFrom<OmRollForwardStateTableWire> for OmRollForwardStateTable {
     type Error = String;
 
     fn try_from(wire: OmRollForwardStateTableWire) -> Result<Self, Self::Error> {
+        let table_footer = GroupTableFooter::try_from(wire.table_trailing_bytes.as_slice())?;
+        let mut end = wire
+            .groups
+            .first()
+            .ok_or("groups: roll-forward table must not be empty")?
+            .frame
+            .offset();
+        for group in &wire.groups {
+            if group.frame.offset() != end {
+                return Err("groups: roll-forward groups must be contiguous".into());
+            }
+            end = group.frame.end_offset();
+        }
+        let expected_end = end
+            .checked_add(cadmpeg_core::decode::u64_from_index(
+                table_footer.bytes().len(),
+            ))
+            .ok_or("table_end_offset: roll-forward table extent overflows")?;
+        if wire.table_end_offset != expected_end {
+            return Err(
+                "table_end_offset differs from the end of the last group and footer".into(),
+            );
+        }
         Ok(Self {
             section_link: wire.section_link,
             source_entry: wire.source_entry,
-            table_footer: GroupTableFooter::try_from(wire.table_trailing_bytes.as_slice())?,
+            table_footer,
             table_end_offset: wire.table_end_offset,
             groups: wire.groups,
         })
@@ -302,28 +325,65 @@ mod tests {
 
     #[test]
     fn table_wire_carries_the_table_facts_once() {
-        let group = cadmpeg_core::json!({
+        let first_group = cadmpeg_core::json!({
             "id": "group", "opener": "0100", "count_prefix": null, "declared_count": 0,
             "rows": [], "source_offset": 0
+        });
+        let second_group = cadmpeg_core::json!({
+            "id": "group", "opener": "0100", "count_prefix": null, "declared_count": 0,
+            "rows": [], "source_offset": 3
         });
         let wire = cadmpeg_core::json!({
             "section_link": "section",
             "source_entry": "om",
             "table_trailing_bytes": "",
-            "table_end_offset": 8,
-            "groups": [group.clone(), group],
+            "table_end_offset": 6,
+            "groups": [first_group.clone(), second_group],
         });
         let table: super::OmRollForwardStateTable = json::from_value(wire.clone()).unwrap();
         assert_eq!(table.groups().len(), 2);
         assert_eq!(json::to_value(&table).unwrap(), wire);
         assert_borrowed_matches_owned::<_, super::OmRollForwardStateTableWire>(&table);
 
-        let mut invalid = wire;
+        let mut invalid = wire.clone();
         invalid["table_trailing_bytes"] = cadmpeg_core::json!("01");
         assert!(json::from_value::<super::OmRollForwardStateTable>(invalid)
             .unwrap_err()
             .to_string()
             .contains("table_trailing_bytes"));
+
+        let mut empty = wire.clone();
+        empty["groups"] = cadmpeg_core::json!([]);
+        assert!(json::from_value::<super::OmRollForwardStateTable>(empty)
+            .unwrap_err()
+            .to_string()
+            .contains("groups"));
+
+        let mut gap = wire;
+        gap["groups"][1]["source_offset"] = cadmpeg_core::json!(4);
+        assert!(json::from_value::<super::OmRollForwardStateTable>(gap)
+            .unwrap_err()
+            .to_string()
+            .contains("groups"));
+    }
+
+    #[test]
+    fn table_wire_rejects_mismatched_end_offset_and_gaps() {
+        let group = cadmpeg_core::json!({
+            "id": "group", "opener": "0100", "count_prefix": null, "declared_count": 0,
+            "rows": [], "source_offset": 0
+        });
+        let mismatch = cadmpeg_core::json!({
+            "section_link": "section",
+            "source_entry": "om",
+            "table_trailing_bytes": "",
+            "table_end_offset": 99,
+            "groups": [group],
+        });
+        assert!(json::from_value::<super::OmRollForwardStateTable>(mismatch)
+            .unwrap_err()
+            .to_string()
+            .contains("table_end_offset"));
     }
 
     #[test]
