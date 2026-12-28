@@ -671,7 +671,7 @@ pub fn relist<I: Ord + Clone>(
             None => true,
         });
     }
-    for (id, owner) in places {
+    for (id, owner) in owners {
         if listed.insert(id) {
             list(&mut definitions[owner]).push(id.clone());
         }

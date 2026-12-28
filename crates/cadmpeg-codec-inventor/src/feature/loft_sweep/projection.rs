@@ -171,7 +171,9 @@ fn face_loop_operands<'a, 't>(
     let [(sketch_ordinal, sketch)] = sketches.as_slice() else {
         return Err(NativeReason::Profile);
     };
-    if !controls::face_loop_participant(label, *sketch_ordinal, type_at) {
+    if !controls::face_loop_participant(label, *sketch_ordinal, type_at, |reference| {
+        resolve_property(token, reference.index(), index)
+    }) {
         return Err(NativeReason::Profile);
     }
     let sketch_link = admitted

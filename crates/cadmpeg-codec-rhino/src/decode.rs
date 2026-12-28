@@ -934,6 +934,14 @@ impl<'a> DecodeContext<'a> {
                 format_args!("hatch object at offset {}", object.range.start),
                 "last valid serialized record wins",
             ));
+        self.report
+            .typed_losses
+            .extend(crate::class_wrapper::repeated_userdata(
+                &object.userdata,
+                crate::hatch::GRADIENT_COLOR_DATA,
+                format_args!("hatch object at offset {}", object.range.start),
+                "first serialized record wins",
+            ));
         if let Err(errors) = crate::hatch::apply_userdata(
             self.scan.data,
             &object.userdata,
@@ -941,9 +949,6 @@ impl<'a> DecodeContext<'a> {
             self.archive(),
             &mut hatch,
         ) {
-            let class = self.scan.objects[source_order]
-                .class_uuid()
-                .unwrap_or_else(crate::wire::Uuid::nil);
             for error in errors {
                 if let crate::geometry_error::GeometryError::Codec(
                     error @ CodecError::ResourceLimit(_),
@@ -951,9 +956,10 @@ impl<'a> DecodeContext<'a> {
                 {
                     return Err(error);
                 }
-                self.report.phase_warnings.push_coded(
-                    RhinoLossCode::ObjectDecodeDiagnostic,
-                    format_args!("{class}: hatch userdata extension failed: {error}"),
+                self.scan_coded_warning(
+                    source_order,
+                    Some(RhinoLossCode::ObjectDecodeDiagnostic),
+                    format_args!("hatch userdata extension failed: {error}"),
                 );
             }
         }
@@ -1053,9 +1059,6 @@ impl<'a> DecodeContext<'a> {
             Err(crate::geometry_error::GeometryError::Codec(
                 error @ CodecError::ResourceLimit(_),
             )) => return Err(error),
-            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("{label} retained: {error}"));
-            }
             Err(error) => {
                 self.mark_failed(
                     source_order,
@@ -1984,7 +1987,11 @@ impl<'a> DecodeContext<'a> {
                 return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
             }
             Err(error @ crate::subd::SubdError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("SubD retained: {error}"));
+                self.mark_failed(
+                    source_order,
+                    Cause::Undecoded,
+                    format_args!("SubD failed: {error}"),
+                );
             }
             Err(error @ crate::subd::SubdError::Undecoded { .. }) => {
                 self.mark_failed(
@@ -2521,13 +2528,22 @@ impl<'a> DecodeContext<'a> {
         )
     }
 
-    fn scan_warning(&mut self, source_order: usize, message: std::fmt::Arguments<'_>) {
+    fn scan_coded_warning(
+        &mut self,
+        source_order: usize,
+        code: Option<RhinoLossCode>,
+        message: std::fmt::Arguments<'_>,
+    ) {
         let class = self.scan.objects[source_order]
             .class_uuid()
             .unwrap_or_else(crate::wire::Uuid::nil);
         self.report
             .phase_warnings
-            .push(format_args!("{class}: {message}"));
+            .push_coded(code, format_args!("{class}: {message}"));
+    }
+
+    fn scan_warning(&mut self, source_order: usize, message: std::fmt::Arguments<'_>) {
+        self.scan_coded_warning(source_order, None, message);
     }
 
     fn scan_unbound_unit_warning(&mut self, source_order: usize, kind: &str) {
@@ -2542,12 +2558,10 @@ impl<'a> DecodeContext<'a> {
     }
 
     fn scan_diagnostic(&mut self, source_order: usize, diagnostic: &crate::loss::RhinoDiagnostic) {
-        let class = self.scan.objects[source_order]
-            .class_uuid()
-            .unwrap_or_else(crate::wire::Uuid::nil);
-        self.report.phase_warnings.push_coded(
+        self.scan_coded_warning(
+            source_order,
             diagnostic.code,
-            format_args!("{class}: {}", diagnostic.message),
+            format_args!("{}", diagnostic.message),
         );
     }
 
@@ -2714,11 +2728,10 @@ impl<'a> DecodeContext<'a> {
                 self.append_link(source_order, body_id.as_str())?;
             }
             crate::curves::DecodedGeometry::Curve { curve } => {
-                append_curve_warnings(
+                curve.append_warnings(
                     self.expand.ctx(),
                     &mut self.report.phase_warnings,
-                    &curve,
-                    &identity.record_id(),
+                    Some(&identity.record_id()),
                 )?;
                 let session = self.expand.ctx();
                 let form = self
@@ -2806,11 +2819,10 @@ impl<'a> DecodeContext<'a> {
                         definition,
                     } => {
                         for child in definition.children() {
-                            append_curve_warnings(
+                            child.append_warnings(
                                 self.expand.ctx(),
                                 &mut self.report.phase_warnings,
-                                child,
-                                &identity.record_id(),
+                                Some(&identity.record_id()),
                             )?;
                         }
                         return self.commit_procedural_surface(
@@ -3256,12 +3268,6 @@ impl<'a> DecodeContext<'a> {
             Err(crate::geometry_error::GeometryError::Codec(
                 error @ CodecError::ResourceLimit(_),
             )) => return Err(error),
-            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(
-                    source_order,
-                    format_args!("Brep geometry/topology degraded: {error}"),
-                );
-            }
             Err(error) => {
                 self.mark_failed(
                     source_order,
@@ -4096,11 +4102,10 @@ fn stage_brep_carriers(
         let decoded = child.decode(expand.ctx(), data, scale, archive);
         match decoded {
             Ok(crate::curves::DecodedGeometry::Curve { curve }) => {
-                append_curve_warnings(
+                curve.append_warnings(
                     expand.ctx(),
                     &mut staged.warnings,
-                    &curve,
-                    format_args!("C3 slot {index}"),
+                    Some(format_args!("C3 slot {index}")),
                 )?;
                 let arcs = curve.arcs();
                 let id = match stage_curve_tree(
@@ -4201,11 +4206,10 @@ fn stage_brep_carriers(
                     );
                 }
                 for child in definition.children() {
-                    append_curve_warnings(
+                    child.append_warnings(
                         expand.ctx(),
                         &mut staged.warnings,
-                        child,
-                        format_args!("surface slot {index}"),
+                        Some(format_args!("surface slot {index}")),
                     )?;
                 }
                 let chart = definition.chart();
@@ -4976,7 +4980,11 @@ fn decode_pcurves(
                             "C2 child is not a curve",
                         ));
                     };
-                    append_curve_warnings(ctx, &mut warnings, curve, format_args!("trim {index}"))?;
+                    curve.append_warnings(
+                        ctx,
+                        &mut warnings,
+                        Some(format_args!("trim {index}")),
+                    )?;
                     let joined = crate::nurbs_join::exact_nurbs(curve, trim.source_range.start)?;
                     Ok((joined, curve.arcs()))
                 })();
@@ -5238,24 +5246,6 @@ fn component_shells(
         shells,
         fallback,
     })
-}
-
-fn append_curve_warnings<P: std::fmt::Display + Copy>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    destination: &mut Diagnostics,
-    curve: &crate::decoded_curve::DecodedCurve,
-    prefix: P,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let _nested = ctx.enter_nested("Rhino curve warning tree")?;
-    for warning in curve.warnings() {
-        destination.push_coded(warning.code, format_args!("{prefix}: {}", warning.message));
-    }
-    if let crate::decoded_curve::DecodedCurve::Compound { children, .. } = curve {
-        for (_, child) in children {
-            append_curve_warnings(ctx, destination, child, prefix)?;
-        }
-    }
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -5715,14 +5705,24 @@ pub(crate) fn decode(
         context.session.document_mut()?,
     );
     match dependencies {
-        Ok(dropped) => {
+        Ok(projection) => {
             context.history = &scan.history;
-            if dropped != 0 {
+            if projection.dropped_dependencies != 0 {
                 context
                     .report
                     .typed_losses
                     .push(RhinoLossCode::HistoryDependencyDropped.note(format_args!(
-                    "{dropped} history dependency edge(s) name an object several records produce"
+                        "{} history dependency edge(s) name an object several records produce",
+                        projection.dropped_dependencies
+                    )));
+            }
+            if projection.duplicate_ids != 0 {
+                context
+                    .report
+                    .typed_losses
+                    .push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+                    "{} history record UUID(s) were duplicated and disambiguated by source offset",
+                    projection.duplicate_ids
                 )));
             }
         }
