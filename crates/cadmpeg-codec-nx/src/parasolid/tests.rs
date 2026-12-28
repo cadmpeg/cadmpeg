@@ -1320,7 +1320,7 @@ fn multi_mib_incompressible_payload_finds_trailing_stream_without_capping() {
     // Deterministic xorshift64 incompressible prefix (~3 MiB) followed by a real
     // compressed Parasolid stream.
     let prefix_len = 3 * 1024 * 1024;
-    let mut payload = Vec::with_capacity(prefix_len + 256);
+    let mut payload = Vec::new();
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     for _ in 0..prefix_len {
         state ^= state << 13;
