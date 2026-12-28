@@ -544,7 +544,7 @@ pub(in crate::design_v11) fn names<O: MemberOrder>(selection: &Selection<O>) -> 
     records(picks(selection))
 }
 
-pub(super) fn records(picks: &[Picked]) -> Vec<i64> {
+pub(in crate::design_v11) fn records(picks: &[Picked]) -> Vec<i64> {
     picks
         .iter()
         .map(|pick| match &pick.native.as_ref().unwrap().value {
