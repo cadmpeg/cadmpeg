@@ -2,7 +2,7 @@
 //! Sketch profile frames, regions, and profile curve selections.
 
 use super::extrude_selections::utf16_decimal_u64;
-use super::face_sources::OperandHeaderIndex;
+use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
 use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
 use super::tail_marker::{
     nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,

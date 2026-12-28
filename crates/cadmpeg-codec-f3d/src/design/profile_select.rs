@@ -8518,6 +8518,7 @@ mod numerical_range_tests;
 #[cfg(test)]
 mod prh16b_tests {
     use super::*;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 
     #[test]
     fn parallel_profile_select_passes_match_serial_order_and_work_budget() {
