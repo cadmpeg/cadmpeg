@@ -140,7 +140,15 @@ fn degenerate_bezier_search_stops_at_its_node_bound() {
     let point = Point3::new(0.0, 0.0, 0.0);
     let mut parameters = Vec::new();
     assert_eq!(
-        collect_bezier_point_parameters([point; 6], [0.0, 1.0], point, 0.01, 1e-9, &mut parameters),
+        collect_bezier_point_parameters(
+            [point; 6],
+            [0.0, 1.0],
+            point,
+            0.01,
+            0.04,
+            1e-9,
+            &mut parameters,
+        ),
         Err(SearchBounded)
     );
 }
