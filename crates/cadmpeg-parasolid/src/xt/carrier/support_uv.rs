@@ -5,12 +5,12 @@ use super::blend::{
     blend_boundary_parameter_from_contact_pcurve, blend_support_parameter_from_source_pcurve,
     blend_surface_definition_with_index, blend_surface_parameter_grid_with_index_and_budget,
     blend_surface_parameters_for_fit_with_grid_and_budget,
-    blend_surface_parameters_for_fit_with_source_continuation_and_budget,
     blend_surface_parameters_from_grid_for_fit_and_budget,
     blend_surface_parameters_from_point_with_index_and_budget,
     decoded_surface_point_with_geometry_and_budget, lane_leaves_blend_section,
-    spine_contact_pcurve_with_index, BlendContactSeedCache, BlendParameterGrid, BlendSectionDomain,
-    BoundaryInverseTarget, CircularBlendDefinition, ContactCurveSample, SourcePcurveSample,
+    pcurve_surface_point_with_budget, spine_contact_pcurve_with_index, BlendContactSeedCache,
+    BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget, CircularBlendDefinition,
+    ContactCurveSample, SourcePcurveSample,
 };
 use super::geometry_work::GeometryWorkBudget;
 use super::intersection::chart_samples::ChartSamples;
@@ -3222,11 +3222,6 @@ fn attempt_support_uv_lane(
                             }
                         }
                         SurfaceGeometry::Procedural { .. } => {
-                            let solve_blend_parameters = if source_chart_available {
-                                blend_surface_parameters_for_fit_with_source_continuation_and_budget
-                            } else {
-                                blend_surface_parameters_for_fit_with_grid_and_budget
-                            };
                             let grid_section_domain = if source_chart_available {
                                 BlendSectionDomain::SourceContinuation
                             } else {
@@ -3334,13 +3329,14 @@ fn attempt_support_uv_lane(
                                 };
                             }
                             if parameters.is_none() {
-                                parameters = solve_blend_parameters(
+                                parameters = blend_surface_parameters_for_fit_with_grid_and_budget(
                                     model_index,
                                     surface_id,
                                     *point,
                                     seed,
                                     solve_tolerance,
                                     BlendParameterGrid::Disabled,
+                                    grid_section_domain,
                                     geometry_budget,
                                 )?;
                             }
@@ -5617,7 +5613,16 @@ impl MatchedPcurve<'_> {
         let ends = match self.ends {
             Some(ends) if !self.trimmed => Some(ends),
             _ => {
-                let at = |t| pcurve_surface_point(index, self.surface, self.geometry, t, budget);
+                let at = |t| {
+                    pcurve_surface_point_with_budget(
+                        index,
+                        self.surface,
+                        None,
+                        self.geometry,
+                        t,
+                        budget,
+                    )
+                };
                 let first = at(self.interval[0])?;
                 let last = at(self.interval[1])?;
                 first.zip(last).map(|(a, b)| [a, b])
@@ -5711,31 +5716,6 @@ fn measure_departures(
     Ok(())
 }
 
-pub(super) fn pcurve_surface_point(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    pcurve: &PcurveGeometry,
-    parameter: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        geometry_budget.ctx,
-        pcurve,
-        parameter,
-    ))?
-    else {
-        return Ok(None);
-    };
-    super::blend::decoded_surface_point_inner_with_budget(
-        index,
-        surface,
-        uv.u,
-        uv.v,
-        0,
-        geometry_budget,
-    )
-}
-
 fn completed_pcurve_departure(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     (curve, surface): (&CurveId, &SurfaceId),
@@ -5799,22 +5779,13 @@ fn completed_pcurve_departure(
         else {
             return Ok(None);
         };
-        let point = super::blend::direct_surface_point_or(
+        let point = super::blend::decoded_surface_point_inner_with_budget(
             index,
             surface,
             uv.u,
             uv.v,
+            0,
             geometry_budget,
-            || {
-                super::blend::blend_surface_point_inner_with_index_and_budget(
-                    index,
-                    surface,
-                    uv.u,
-                    uv.v,
-                    1,
-                    geometry_budget,
-                )
-            },
         )?;
         let Some(point) = point else {
             return Ok(None);

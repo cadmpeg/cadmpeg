@@ -131,9 +131,16 @@ impl BlendSectionDomain {
     }
 }
 
-pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
+pub(super) enum DirectSurface<'a> {
+    Indexed,
+    Surface(&'a SurfaceGeometry),
+    Solved(&'a cadmpeg_ir::geometry::SolvedSurfaceGeometry),
+}
+
+pub(super) fn decoded_surface_point_with_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
+    direct: DirectSurface<'_>,
     u: f64,
     v: f64,
     depth: usize,
@@ -142,16 +149,86 @@ pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
     if depth >= 32 {
         return Ok(None);
     }
-    direct_surface_point_or(index, surface, u, v, geometry_budget, || {
-        blend_surface_point_inner_with_index_and_budget(
+    let evaluate_indexed = || {
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                model_surface_point_by_id(admission, index, surface, u, v)
+            })
+    };
+    let evaluated = match direct {
+        DirectSurface::Indexed => evaluate_indexed(),
+        DirectSurface::Surface(geometry) => {
+            match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+                .within_work_slice(geometry_budget, |admission| {
+                    cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
+                }) {
+                Err(EvaluationFailure::NoValue) => evaluate_indexed(),
+                result => result,
+            }
+        }
+        DirectSurface::Solved(geometry) => {
+            match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+                .within_work_slice(geometry_budget, |admission| {
+                    cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
+                }) {
+                Err(EvaluationFailure::NoValue) => evaluate_indexed(),
+                result => result,
+            }
+        }
+    };
+    match evaluated {
+        Ok(point) => Ok(Some(point.get())),
+        Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
+        Err(EvaluationFailure::WorkExhausted) => Ok(None),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
+        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
             index,
             surface,
             u,
             v,
             depth + 1,
             geometry_budget,
-        )
-    })
+        ),
+    }
+}
+
+pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    decoded_surface_point_with_budget(
+        index,
+        surface,
+        DirectSurface::Indexed,
+        u,
+        v,
+        depth,
+        geometry_budget,
+    )
+}
+
+pub(super) fn pcurve_surface_point_with_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    geometry: Option<&SurfaceGeometry>,
+    pcurve: &PcurveGeometry,
+    parameter: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+        geometry_budget.ctx,
+        pcurve,
+        parameter,
+    ))?
+    else {
+        return Ok(None);
+    };
+    let direct = geometry.map_or(DirectSurface::Indexed, DirectSurface::Surface);
+    decoded_surface_point_with_budget(index, surface, direct, uv.u, uv.v, 0, geometry_budget)
 }
 
 /// The parameter in the domain of `spine` at `u`. A parameter-space curve on a
@@ -179,26 +256,6 @@ fn parameter_on_spine(
     }
 }
 
-pub(super) fn direct_surface_point_or<E: From<cadmpeg_core::decode::ResourceLimit>>(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    u: f64,
-    v: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    missing: impl FnOnce() -> Result<Option<Point3>, E>,
-) -> Result<Option<Point3>, E> {
-    match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-        .within_work_slice(geometry_budget, |admission| {
-            model_surface_point_by_id(admission, index, surface, u, v)
-        }) {
-        Ok(point) => Ok(Some(point.get())),
-        Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
-        Err(EvaluationFailure::WorkExhausted) => Ok(None),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-        Err(EvaluationFailure::NoValue) => missing(),
-    }
-}
-
 pub(crate) fn decoded_surface_point_with_geometry_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -208,54 +265,15 @@ pub(crate) fn decoded_surface_point_with_geometry_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
-        cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
-    })
-}
-
-pub(super) fn direct_or_model_surface_point(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    u: f64,
-    v: f64,
-    depth: usize,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    direct: impl for<'slice> FnOnce(
-        cadmpeg_ir::eval::admission::EvaluationAdmission<'slice, 'slice>,
-    ) -> Result<
-        cadmpeg_ir::scalar::FinitePoint3,
-        EvaluationFailure<Point3>,
-    >,
-) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
-        return Ok(None);
-    }
-    let evaluated =
-        match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, direct)
-        {
-            Err(EvaluationFailure::NoValue) => {
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                    .within_work_slice(geometry_budget, |admission| {
-                        model_surface_point_by_id(admission, index, surface, u, v)
-                    })
-            }
-            direct => direct,
-        };
-    match evaluated {
-        Ok(point) => Ok(Some(point.get())),
-        Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
-        Err(EvaluationFailure::WorkExhausted) => Ok(None),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
-        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
-            index,
-            surface,
-            u,
-            v,
-            depth + 1,
-            geometry_budget,
-        ),
-    }
+    decoded_surface_point_with_budget(
+        index,
+        surface,
+        DirectSurface::Surface(geometry),
+        u,
+        v,
+        depth,
+        geometry_budget,
+    )
 }
 
 #[cfg(test)]
@@ -330,6 +348,7 @@ fn blend_surface_parameters_for_fit_with_grid(
         seed,
         fit_tolerance,
         grid,
+        BlendSectionDomain::Canonical,
         &geometry_budget,
     )
 }
@@ -341,40 +360,19 @@ pub(super) fn blend_surface_parameters_for_fit_with_grid_and_budget(
     seed: Option<Point2>,
     fit_tolerance: f64,
     grid: BlendParameterGrid<'_>,
+    section_domain: BlendSectionDomain,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    blend_surface_parameters_for_fit_with_section_domain_and_budget(
+    blend_surface_parameters_inner(
         index,
         surface,
-        &BlendSectionFit {
+        &BlendSurfaceFit {
             point,
             seed,
-            fit_tolerance,
+            fit_tolerance: Some(fit_tolerance),
             grid,
-            section_domain: BlendSectionDomain::Canonical,
-        },
-        geometry_budget,
-    )
-}
-
-pub(crate) fn blend_surface_parameters_for_fit_with_source_continuation_and_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    point: Point3,
-    seed: Option<Point2>,
-    fit_tolerance: f64,
-    grid: BlendParameterGrid<'_>,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    blend_surface_parameters_for_fit_with_section_domain_and_budget(
-        index,
-        surface,
-        &BlendSectionFit {
-            point,
-            seed,
-            fit_tolerance,
-            grid,
-            section_domain: BlendSectionDomain::SourceContinuation,
+            section_domain,
+            depth: 0,
         },
         geometry_budget,
     )
@@ -391,43 +389,6 @@ pub(super) fn lane_leaves_blend_section(
         .any(|uv| !BlendSectionDomain::Canonical.contains(uv.v))
         && offset_base(index, surface)
             .is_some_and(|(base, _)| blend_surface_definition_with_index(index, &base.id).is_some())
-}
-
-struct BlendSectionFit<'inputs> {
-    point: Point3,
-    seed: Option<Point2>,
-    fit_tolerance: f64,
-    grid: BlendParameterGrid<'inputs>,
-    section_domain: BlendSectionDomain,
-}
-
-fn blend_surface_parameters_for_fit_with_section_domain_and_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    inputs: &BlendSectionFit<'_>,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let &BlendSectionFit {
-        point,
-        seed,
-        fit_tolerance,
-        grid,
-        section_domain,
-    } = inputs;
-
-    blend_surface_parameters_inner(
-        index,
-        surface,
-        &BlendSurfaceFit {
-            point,
-            seed,
-            fit_tolerance: Some(fit_tolerance),
-            grid,
-            section_domain,
-            depth: 0,
-        },
-        geometry_budget,
-    )
 }
 
 struct BlendSurfaceFit<'inputs> {
@@ -4825,21 +4786,35 @@ fn ball_point(frame: BlendSurfaceFrame, direction: Vector3) -> Point3 {
     )
 }
 
-pub(super) fn model_curve_point_with_index_and_budget(
+fn eval_model_curve_with_index_and_budget<T, F>(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
-    parameter: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    eval: impl for<'slice> FnOnce(
+        cadmpeg_ir::eval::admission::EvaluationAdmission<'slice, 'slice>,
+        &cadmpeg_ir::geometry::CurveGeometry,
+    ) -> Result<T, EvaluationFailure<F>>,
+) -> Result<Option<T>, cadmpeg_core::decode::ResourceLimit> {
     let Some(carrier) = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex) else {
         return Ok(None);
     };
     cadmpeg_ir::eval::finite_or_refusal(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
             .within_work_slice(geometry_budget, |admission| {
-                cadmpeg_ir::eval::decode::curve_point(admission, &carrier.geometry, parameter)
+                eval(admission, &carrier.geometry)
             }),
     )
+}
+
+pub(super) fn model_curve_point_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    parameter: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    eval_model_curve_with_index_and_budget(index, curve, geometry_budget, |admission, geometry| {
+        cadmpeg_ir::eval::decode::curve_point(admission, geometry, parameter)
+    })
     .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
 }
 
@@ -4849,15 +4824,9 @@ fn model_curve_tangent_with_index_and_budget(
     parameter: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(carrier) = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                cadmpeg_ir::eval::decode::curve_tangent(admission, &carrier.geometry, parameter)
-            }),
-    )
+    eval_model_curve_with_index_and_budget(index, curve, geometry_budget, |admission, geometry| {
+        cadmpeg_ir::eval::decode::curve_tangent(admission, geometry, parameter)
+    })
     .map(|tangent| tangent.and_then(cadmpeg_ir::scalar::FiniteVector3::unit_nonzero))
 }
 
