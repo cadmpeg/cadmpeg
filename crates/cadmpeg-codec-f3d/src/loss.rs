@@ -360,6 +360,9 @@ pub(crate) enum F3dLossCode {
     FeatureTimelineNullSlotAssumed,
     FeatureTimelineOwnerUnpaired,
     FeaturePatternFeatureSeedSubstituted,
+    /// The axis selection of a Revolve identifies no line, or an entity that does
+    /// not state the stored line, so the axis is the line that the selection stores.
+    FeatureRevolveAxisStoredLineAssumed,
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
@@ -1421,6 +1424,7 @@ impl F3dLossCode {
             }
             Self::FeatureMirrorPlaneResultAssumed => "feature.mirror-plane-result-assumed",
             Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
+            Self::FeatureRevolveAxisStoredLineAssumed => "feature.revolve-axis-stored-line-assumed",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -2623,6 +2627,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneStoredFrameAssumed
             | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
+            | Self::FeatureRevolveAxisStoredLineAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3413,6 +3418,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneStoredFrameAssumed
             | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
+            | Self::FeatureRevolveAxisStoredLineAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -4436,6 +4442,7 @@ mod tests {
                 "feature.timeline-null-slot-assumed",
                 "feature.timeline-owner-unpaired",
                 "feature.pattern-feature-seed-substituted",
+                "feature.revolve-axis-stored-line-assumed",
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",

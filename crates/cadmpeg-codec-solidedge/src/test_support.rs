@@ -1867,3 +1867,5 @@ pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> 
         .map(str::to_owned)
         .collect()
 }
+
+pub(crate) mod pattern_tables;

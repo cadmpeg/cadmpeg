@@ -68,6 +68,7 @@ mod fillet_intersection;
 mod fitted_curve;
 mod quilts;
 mod regions;
+mod ruling_slits;
 mod sampled_curve;
 mod stated_regions;
 
@@ -4249,11 +4250,32 @@ pub(in super::super) fn transfer_native_brep(
         revolution_ranges.insert(curve_id, interval);
     }
     let BrepFaceCandidateIndexes {
-        loops_by_face,
+        mut loops_by_face,
         candidate_face_ids,
         boundary_curve_ids,
         legacy_nonvisible_face_reference_count,
     } = BrepFaceCandidateIndexes::from_scan(scan, &namespaces);
+    let mut slit_curves = BTreeMap::new();
+    for (face_id, loops) in &mut loops_by_face {
+        let Some(surface) = surface_positions
+            .named(namespaces.prefix(*face_id), *face_id)
+            .and_then(NamedSurfaces::unique)
+            .and_then(|position| ir.geometry.surfaces.get(position))
+        else {
+            continue;
+        };
+        let face = ruling_slits::SlitFace {
+            face_id: *face_id,
+            surface: source_carriers.surface_geometry(surface),
+            incidence: &incidence,
+            solved_vertices,
+            native_pcurves: &native_pcurves,
+        };
+        let curves = ruling_slits::take(scan, &face, loops);
+        if !curves.is_empty() {
+            slit_curves.insert(*face_id, curves);
+        }
+    }
     let mut diagnostics = BrepTransferDiagnostics {
         candidate_face_count: candidate_face_ids.len(),
         legacy_nonvisible_face_reference_count,
@@ -4424,13 +4446,20 @@ pub(in super::super) fn transfer_native_brep(
         losses,
     );
     report_incomplete_compact_frame_components(scan, &eligible_faces, losses);
-    let carrier_shell_curves = exclude_carrier_only_shells(
+    let mut non_boundary_curves = exclude_carrier_only_shells(
         &namespaces,
         &mut eligible_faces,
         &mut face_regions,
         &edge_vertices,
         losses,
     );
+    slit_curves.retain(|face_id, _| eligible_faces.contains_key(face_id));
+    losses.extend(
+        slit_curves
+            .iter()
+            .map(|(face_id, curves)| ruling_slits::native_loss(*face_id, curves)),
+    );
+    non_boundary_curves.extend(slit_curves.into_values().flatten());
     let ExcludedFaces {
         faces: unowned_face_ids,
         loop_curves: unowned_loop_curves,
@@ -4460,7 +4489,7 @@ pub(in super::super) fn transfer_native_brep(
         &curve_faces,
     );
     neutral_edge_curves.retain(|curve_id| {
-        !carrier_shell_curves.contains(curve_id) || body_loop_curves.contains(curve_id)
+        !non_boundary_curves.contains(curve_id) || body_loop_curves.contains(curve_id)
     });
     for component in &mut body_components {
         component

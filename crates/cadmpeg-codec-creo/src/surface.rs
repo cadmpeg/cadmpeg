@@ -5619,7 +5619,13 @@ pub(crate) fn parameter_records_for_rows_cached(
                 cache,
             )?
         };
-        let inline = if fillet_body_end.is_none() && positional_spline_close.is_none() {
+        let named_envelope = payload.get(*body_start..next_row).and_then(|body| {
+            revolution::complete_rows::envelope_len_before_prototype(row.kind, body)
+        });
+        let inline = if fillet_body_end.is_none()
+            && positional_spline_close.is_none()
+            && named_envelope.is_none()
+        {
             inline_surface_body(ctx, row, &payload[*body_start..body_end], cache, losses)?
         } else {
             None
@@ -5656,14 +5662,15 @@ pub(crate) fn parameter_records_for_rows_cached(
                     boundary = SurfaceBodyBoundary::NamedRecord;
                 }
             }
-        } else if let Some(length) = (row.kind == SurfaceKind::Cylinder)
-            .then(|| {
-                cylinder_frame_readers::complete_rows::envelope_len_before_prototype(
-                    payload.get(*body_start..next_row)?,
-                )
-            })
-            .flatten()
-        {
+        } else if let Some(length) = named_envelope.or_else(|| {
+            (row.kind == SurfaceKind::Cylinder)
+                .then(|| {
+                    cylinder_frame_readers::complete_rows::envelope_len_before_prototype(
+                        payload.get(*body_start..next_row)?,
+                    )
+                })
+                .flatten()
+        }) {
             body_end = body_start + length;
             boundary = SurfaceBodyBoundary::NamedRecord;
         } else {
@@ -5798,7 +5805,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             }
             SurfaceKind::Cone => match inline_carrier {
                 Some(InlineSurfaceCarrier::Cone(frame)) => Some(InlineSurfaceCarrier::Cone(frame)),
-                _ if inline.is_some() => None,
+                _ if inline.is_some() || named_envelope.is_some() => None,
                 _ => decode_positional_cone_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Cone),
             },
@@ -5806,6 +5813,7 @@ pub(crate) fn parameter_records_for_rows_cached(
                 Some(InlineSurfaceCarrier::Torus(frame)) => {
                     Some(InlineSurfaceCarrier::Torus(frame))
                 }
+                _ if named_envelope.is_some() => None,
                 _ => decode_positional_torus_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Torus),
             },
