@@ -5,7 +5,7 @@ use super::patterns::DesignPlane;
 use crate::records::identity::Located;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_count, u32, "count");

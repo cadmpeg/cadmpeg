@@ -14,9 +14,9 @@ use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::FinitePoint3;
 use std::f64::consts::TAU;
 
 pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJoin, GeometryError> {
@@ -112,7 +112,7 @@ pub(crate) fn remap_nurbs_domain(
     let target = target.map(FiniteReal::get);
     let mut remapped = Vec::new();
     for knot in curve.knots().iter().copied() {
-        let fraction = cadmpeg_ir::math::parameter_fraction(knot, source[0], source[1])
+        let fraction = cadmpeg_ir::scalar::parameter_fraction(knot, source[0], source[1])
             .map(cadmpeg_ir::scalar::FiniteReal::get)
             .ok_or_else(|| error(offset, "curve knot remap overflowed"))?;
         let value = if fraction == 0.0 {

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::{
@@ -40,8 +40,10 @@ use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::topology::{BodyKind, Point, Vertex};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
 
+use crate::xt::carrier::blend::state_blend_supports_in_rail_order_with_solves;
 use crate::xt::carrier::geometry_work::{
     lane_geometry_work_limit, model_geometry_work_limit, GeometryWorkBudget,
     MAX_ADAPTIVE_GEOMETRY_WORK, MAX_COUPLED_SUPPORT_UV_GEOMETRY_WORK,
@@ -261,7 +263,7 @@ pub trait XtHostHooks {
     /// Whether the host completes the decoded boundary
     /// ([`crate::xt::emitted::project::site::complete_boundaries`]) and then
     /// states the uncached blend supports in rail order
-    /// ([`crate::xt::carrier::blend::state_blend_supports_in_rail_order`]).
+    /// ([`XtDecode::state_rail_orders`]).
     /// Otherwise the decode states them in rail order.
     fn completes_boundaries(&self) -> bool {
         false
@@ -983,7 +985,7 @@ fn decode_stream(
     let accumulated_geometry = std::mem::take(&mut state.ir.geometry);
     let accumulated_model = std::mem::take(&mut state.ir.model);
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&state.ir.geometry);
+        cadmpeg_ir::brep::procedural::ProceduralIndex::new(&state.ir.geometry);
     let mut intersection_index = IntersectionIncidenceIndex::default();
     let parsed_nurbs = match pass.host.hooks.replay_solves() {
         Some(solves) => {
@@ -1551,7 +1553,7 @@ struct StreamEmitter<'a, 'h, 'p> {
     state: &'a mut DecodeState,
     pass: &'a StreamPass<'h, 'p>,
     carriers: &'a mut StreamCarriers,
-    procedural_admission: &'a mut cadmpeg_ir::document::procedural::ProceduralIndex,
+    procedural_admission: &'a mut cadmpeg_ir::brep::procedural::ProceduralIndex,
 }
 
 impl StreamEmitter<'_, '_, '_> {
@@ -1894,7 +1896,7 @@ fn emit_curves(
             .parameter_at(0)
             .zip(last)
             .and_then(|(first, last)| {
-                cadmpeg_ir::topology::IncreasingParameterInterval::new([first.get(), last.get()])
+                cadmpeg_ir::scalar::IncreasingParameterInterval::new([first.get(), last.get()])
             });
         ir.geometry.curves.push(Curve {
             parameter_range: domain,
@@ -2255,7 +2257,7 @@ fn emit_intersections(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
+    procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralIndex,
     intersections: StreamIntersections,
 ) -> Result<(), CodecError> {
     let StreamIntersections {
@@ -2873,7 +2875,7 @@ fn bound_spun_profile(
     };
     let mut range = range.map(|value| value * scale);
     range.sort_by(f64::total_cmp);
-    let bounds = cadmpeg_ir::topology::IncreasingParameterInterval::new(range)
+    let bounds = cadmpeg_ir::scalar::IncreasingParameterInterval::new(range)
         .ok_or_else(|| CodecError::malformed("SPUN_SURF profile bounds are not increasing"))?;
     if let Some(id) = copy {
         let bounded = cadmpeg_ir::geometry::Curve {
@@ -3846,20 +3848,14 @@ fn complete_model_lanes(
             .map_or(max_workers, |permit| 1 + permit.count());
         (permit, workers)
     };
-    let CacheRaises { missed, unverified } =
-        raise_cache_tolerances_for_completed_lanes_with_workers(
-            ir,
-            completion_ledger,
-            completion_geometry_budget,
-            raise_workers,
-        )?;
+    let raises = raise_cache_tolerances_for_completed_lanes_with_workers(
+        ir,
+        completion_ledger,
+        completion_geometry_budget,
+        raise_workers,
+    )?;
     drop(raise_permit);
-    if missed > 0 {
-        native_facts.push(XtLoss::IntersectionCacheToleranceRaised { count: missed });
-    }
-    if unverified > 0 {
-        native_facts.push(XtLoss::IntersectionCacheToleranceUnverified { count: unverified });
-    }
+    state_cache_raises(native_facts, raises);
     let off_edge_boundary_lanes = completion_ledger.off_edge_boundary_lanes(ir);
     if off_edge_boundary_lanes > 0 {
         native_facts.push(XtLoss::IntersectionOffEdgeBoundaryAssumed {
@@ -3867,6 +3863,51 @@ fn complete_model_lanes(
         });
     }
     Ok(())
+}
+
+/// States the counts of `raises` in `facts`, in the place of earlier ones.
+fn state_cache_raises(facts: &mut Vec<XtLoss>, CacheRaises { missed, unverified }: CacheRaises) {
+    let stated = |fact: &XtLoss| {
+        matches!(
+            fact,
+            XtLoss::IntersectionCacheToleranceRaised { .. }
+                | XtLoss::IntersectionCacheToleranceUnverified { .. }
+        )
+    };
+    let place = facts.iter().position(stated).unwrap_or(facts.len());
+    facts.retain(|fact| !stated(fact));
+    let counts = [
+        (missed > 0).then_some(XtLoss::IntersectionCacheToleranceRaised { count: missed }),
+        (unverified > 0)
+            .then_some(XtLoss::IntersectionCacheToleranceUnverified { count: unverified }),
+    ];
+    facts.splice(place..place, counts.into_iter().flatten());
+}
+
+impl XtDecode {
+    /// States the supports of the blends in rail order
+    /// ([`state_blend_supports_in_rail_order_with_solves`]), with what this
+    /// changes in the losses. A host whose hooks complete the boundaries calls
+    /// it after that completion.
+    ///
+    /// # Errors
+    ///
+    /// Returns the budget refusal of a section evaluation.
+    pub fn state_rail_orders(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+        let orders = state_blend_supports_in_rail_order_with_solves(
+            ctx,
+            &mut self.ir,
+            &self.completed_rail_orders,
+            solves,
+        )?;
+        self.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
+        state_cache_raises(&mut self.losses.native, orders.cache_raises);
+        Ok(())
+    }
 }
 
 fn finish_decode(
@@ -3924,6 +3965,7 @@ fn finish_decode(
             .hooks
             .skip_lane_completion_for_bodies(&ir.geometry.bodies);
     completed_rail_orders.hold_departures(completion_ledger.take_departures());
+    completed_rail_orders.hold_cache_checks(completion_ledger.take_cache_checks());
     let lane_attempts = completion_ledger.into_attempts(&ir, derives_lanes);
 
     if counts.points == 0
@@ -3937,13 +3979,14 @@ fn finish_decode(
     let unconfirmed_pcurves = if host.hooks.completes_boundaries() {
         0
     } else {
-        crate::xt::carrier::blend::state_blend_supports_in_rail_order(
+        let orders = state_blend_supports_in_rail_order_with_solves(
             ctx,
             &mut ir,
             &completed_rail_orders,
-        )
-        .map_err(CodecError::from)?
-        .unconfirmed_pcurves
+            None,
+        )?;
+        state_cache_raises(&mut native_facts, orders.cache_raises);
+        orders.unconfirmed_pcurves
     };
     let transfer_facts = transfer_stream_extras(
         ctx,
@@ -4415,7 +4458,7 @@ fn bound_chart_trims(
         let Some(range) = sub
             .carrier
             .parameter_range
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };

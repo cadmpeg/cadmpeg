@@ -200,7 +200,7 @@ fn a_linear_dimension_states_its_value_lines_and_measured_curve() {
         [[0.0, 0.0], [25.4, 0.0]]
     );
     assert_eq!(
-        drawn.line_at.map(cadmpeg_ir::units::FiniteVector::get),
+        drawn.line_at.map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 5.0])
     );
 
@@ -309,7 +309,7 @@ fn radius_and_diameter_dimensions_measure_from_their_centre() {
         assert_eq!(
             display(&result, 5)
                 .line_at
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([4.0, 6.0])
         );
     }

@@ -16,7 +16,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_curve_parameter_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
     Curve, CurveGeometry, SolvedCurveGeometry,
@@ -27,10 +28,10 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::{Point, Vertex};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::SourceObjectAssociation;
 use serde::Serialize;
@@ -1537,7 +1538,7 @@ fn legacy_surface(
 
 fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
     nurbs_curve_parameter_domain(curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         .ok_or_else(|| CodecError::malformed("V1 curve domain is not finite and ordered"))
 }
 
@@ -2329,7 +2330,7 @@ fn push_composite_wire_curve(
     let end_param = FiniteReal::new(f64::from(count_u32))
         .ok_or_else(|| CodecError::Malformed("V1 composite curve domain overflow".to_string()))?;
     let parameter_range =
-        cadmpeg_ir::topology::IncreasingParameterInterval::between(FiniteReal::ZERO, end_param);
+        cadmpeg_ir::scalar::IncreasingParameterInterval::between(FiniteReal::ZERO, end_param);
     let body = legacy_identity_key(format!("curve-{key}"))?;
     let curve_key = legacy_identity_key(key)?;
     let mut composite_segments = Vec::new();

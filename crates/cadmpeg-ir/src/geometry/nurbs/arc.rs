@@ -198,7 +198,7 @@ impl RationalArc {
         if width.is_finite() {
             start + width * fraction
         } else {
-            crate::math::interpolate(start, end, fraction).map_or(end, FiniteReal::get)
+            crate::scalar::interpolate(start, end, fraction).map_or(end, FiniteReal::get)
         }
     }
 

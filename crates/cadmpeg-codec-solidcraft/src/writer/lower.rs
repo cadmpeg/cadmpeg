@@ -17,13 +17,13 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId}
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::configured::{ConfiguredFeature, ConfiguredParameter};
 use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
 use cadmpeg_ir::queries::state_view::ResolvedState;
+use cadmpeg_ir::queries::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
 use super::expr::{self, Names, Rendered};
@@ -37,9 +37,9 @@ pub(super) struct PlaneFrame {
 
 impl PlaneFrame {
     pub(super) fn from_axes(
-        origin: cadmpeg_ir::units::FinitePoint3,
-        x_axis: cadmpeg_ir::units::UnitVector3,
-        normal: cadmpeg_ir::units::UnitVector3,
+        origin: cadmpeg_ir::scalar::FinitePoint3,
+        x_axis: cadmpeg_ir::scalar::UnitVector3,
+        normal: cadmpeg_ir::scalar::UnitVector3,
     ) -> Self {
         let origin = origin.get();
         let x_axis = cadmpeg_ir::math::Vector3::from(x_axis);

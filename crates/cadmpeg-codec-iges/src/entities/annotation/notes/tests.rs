@@ -1283,7 +1283,8 @@ fn section_lines_that_a_drawing_lists_state_their_points_on_its_sheet() {
     assert!(presentation(annotation).curves.is_empty());
     let point = |x: f64, y: f64| {
         NativeOption::Point(
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, 0.0))
+                .unwrap(),
         )
     };
     assert_eq!(

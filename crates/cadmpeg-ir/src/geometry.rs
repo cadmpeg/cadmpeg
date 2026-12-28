@@ -7,11 +7,12 @@
 //! entities.
 
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::provenance::SourceObjectAssociation;
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
+use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, UnitVector3};
 use analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -21,7 +22,7 @@ use intersection_curves::IntcurveSupportContext;
 use legacy_cache::{CacheContractError, FitTolerance, LegacyCache};
 use nurbs::{NurbsCurve, NurbsSurface};
 use pcurve::PcurveGeometry;
-use procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use procedural_curves::ProceduralCurveDefinition;
 use procedural_surfaces::ProceduralSurfaceDefinition;
 use revision_forms::RevisionSurfaceForm;
 use sampled::{PolygonalSurface, PolylineCurve};
@@ -49,7 +50,6 @@ pub mod variable_blends;
 pub mod analytic;
 pub mod isoline;
 pub mod nurbs;
-pub mod parallel;
 pub mod pcurve;
 #[doc(hidden)]
 pub mod periods;
@@ -585,12 +585,12 @@ impl SolvedCurveGeometry {
     /// only where both ends evaluate to one point, so a closed edge with no
     /// stored range traverses this interval when its vertex lies at both ends.
     #[must_use]
-    pub fn closed_traversal_range(&self) -> Option<crate::topology::IncreasingParameterInterval> {
+    pub fn closed_traversal_range(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
         match self {
             Self::Circle(_) | Self::Ellipse(_) => {
-                crate::topology::IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
+                crate::scalar::IncreasingParameterInterval::new([0.0, std::f64::consts::TAU])
             }
-            Self::Nurbs(nurbs) => crate::eval::nurbs_curve_parameter_domain(nurbs),
+            Self::Nurbs(nurbs) => crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs),
             Self::Transformed(placed) => placed.basis().closed_traversal_range(),
             Self::Line(_)
             | Self::Parabola(_)
@@ -606,7 +606,7 @@ impl SolvedCurveGeometry {
     /// repeats with it: a circle, an ellipse or a periodic NURBS curve, at any
     /// placement.
     #[must_use]
-    pub fn period(&self) -> Option<crate::topology::IncreasingParameterInterval> {
+    pub fn period(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
         match self {
             Self::Circle(_) | Self::Ellipse(_) => self.closed_traversal_range(),
             Self::Nurbs(nurbs) if nurbs.periodic() => self.closed_traversal_range(),
@@ -985,24 +985,6 @@ pub enum CompositeCurveTransition {
     ContSameGradientSameCurvature,
 }
 
-/// Derive a stable in-plane reference direction from an axis.
-///
-/// The least-aligned global basis axis is projected onto the plane normal to
-/// `axis`, then normalized. Degenerate axes fall back to global x.
-pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
-    let norm = axis.norm();
-    let axis = if norm.is_finite() && norm != 0.0 {
-        Vector3::new(axis.x / norm, axis.y / norm, axis.z / norm)
-    } else if let Some(unit) =
-        crate::units::FiniteVector3::new(axis).and_then(crate::units::FiniteVector3::unit_nonzero)
-    {
-        unit
-    } else {
-        return Vector3::new(1.0, 0.0, 0.0);
-    };
-    crate::units::reference::shared(axis)
-}
-
 /// A 3D curve carrier.
 #[derive(
     Debug,
@@ -1031,7 +1013,7 @@ pub struct Curve {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_carrier_parameter_range"
     )]
-    pub parameter_range: Option<crate::topology::IncreasingParameterInterval>,
+    pub parameter_range: Option<crate::scalar::IncreasingParameterInterval>,
     /// Native source-object identity and effective display metadata.
     #[serde(
         default,
@@ -1077,8 +1059,8 @@ impl RecordBounds {
     /// of an admitted interval is finite, so nothing is checked.
     #[must_use]
     pub const fn from_corners(
-        u: crate::topology::IncreasingParameterInterval,
-        v: crate::topology::IncreasingParameterInterval,
+        u: crate::scalar::IncreasingParameterInterval,
+        v: crate::scalar::IncreasingParameterInterval,
     ) -> Self {
         Self([
             Some(u.lower()),
@@ -1098,6 +1080,11 @@ impl RecordBounds {
             Some(third.get()),
             Some(fourth.get()),
         ])
+    }
+
+    #[must_use]
+    pub(crate) fn finite_values(self) -> [Option<FiniteReal>; 4] {
+        self.0.map(|value| value.and_then(FiniteReal::new))
     }
 
     /// Return the admitted quartet. Every present position is finite.
@@ -1427,7 +1414,7 @@ mod tests;
 
 cadmpeg_core::named_optional_field!(
     deserialize_carrier_parameter_range,
-    crate::topology::IncreasingParameterInterval,
+    crate::scalar::IncreasingParameterInterval,
     "parameter_range"
 );
 cadmpeg_core::named_optional_field!(deserialize_tertiary, bool, "tertiary");
@@ -1471,6 +1458,3 @@ cadmpeg_core::named_optional_field!(
     "record_bounds"
 );
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
-
-/// Boundary-based spindle torus sheet selection.
-pub mod torus_sheet;

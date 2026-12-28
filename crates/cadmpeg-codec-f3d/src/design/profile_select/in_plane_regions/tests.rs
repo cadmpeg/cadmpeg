@@ -24,7 +24,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOp
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 const TOLERANCE: f64 = 1.0e-6;
 const EPS_PARAMETER: f64 = 1.0e-9;

@@ -421,7 +421,7 @@ pub(super) fn decode(
                 ctx,
                 document.clone(),
                 &root_ids,
-                &mut cadmpeg_ir::products::RootPlacement {
+                &mut cadmpeg_ir::changes::products::RootPlacement {
                     max_occurrences,
                     admitted: admitted_ir_entities,
                     label: "step_assembly_occurrence",

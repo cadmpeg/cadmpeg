@@ -13,7 +13,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationKey, Annotations};
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
 use cadmpeg_ir::attributes::SourceAttribute;
-use cadmpeg_ir::document::{CadIr, Model, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::{CadIr, Model};
 use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
@@ -1355,7 +1356,7 @@ mod tests {
     fn point(id: &str) -> Point {
         Point::new(
             PointId::mint(id).expect("valid identity"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         )

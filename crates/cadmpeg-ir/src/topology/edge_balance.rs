@@ -139,7 +139,7 @@ impl Boundaries<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Boundaries, EdgeBalance};
-    use crate::document::Topology;
+    use crate::brep::Topology;
     use crate::examples::unit_cube;
     use crate::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
     use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};

@@ -72,7 +72,7 @@ fn axial_profile_uses_read_lengths_instead_of_unscaled_display_numbers() {
     ]
     .into_iter()
     .collect();
-    let point = |u, v| cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let point = |u, v| cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(u, v)).unwrap();
     let geometry = ProfileGeometry {
         lines: vec![
             (point(0.0, 7.9375), point(-12.7, 7.9375)),

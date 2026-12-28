@@ -5,9 +5,8 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::Placement;
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, FiniteVector, FiniteVector3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, FiniteVector3, UnitVector3};
 
 /// How far a matrix entry that couples the drawing plane and its normal can
 /// lie from zero in a transformation that keeps the drawing plane.

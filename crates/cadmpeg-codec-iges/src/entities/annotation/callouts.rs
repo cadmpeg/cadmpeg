@@ -22,8 +22,7 @@ use cadmpeg_ir::pmi::{
     PmiValue, Presentation, PresentationForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How far, relative to its size, a drawn measure can lie from the value of a

@@ -45,7 +45,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -53,9 +53,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{AppearanceBindingId, BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::products::{
-    InstanceState, Occurrence, Presence, ProductDefinition, ProductDefinitionKind, Storage,
+    InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::queries::DisplayQueries;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
@@ -2724,7 +2725,9 @@ impl<'ir> Writer<'ir, '_> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
-        let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         let open = edge.start() != edge.end();
         let nurbs = matches!(
             curve.geometry.solved().map(SolvedCurveGeometry::unplaced),
@@ -2757,8 +2760,8 @@ impl<'ir> Writer<'ir, '_> {
         curve: &cadmpeg_ir::geometry::Curve,
         segments: &cadmpeg_ir::geometry::CompositeCurveSegments,
     ) -> bool {
-        let Some([start, end]) = (curve.parameter_range)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        let Some([start, end]) =
+            (curve.parameter_range).map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             return false;
         };
@@ -3415,7 +3418,7 @@ impl<'ir> Writer<'ir, '_> {
 }
 
 fn count_supports(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     used: &UsedCarriers<'_>,
     loose: &LooseCarriers<'_>,
 ) -> usize {
@@ -3448,7 +3451,7 @@ fn curve_nurbs(
     let across_seam = match (geometry.unplaced(), range) {
         (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
             .period()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .filter(|[low, high]| start < *low || *high < end),
         _ => None,
     };

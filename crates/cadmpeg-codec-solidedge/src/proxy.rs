@@ -18,8 +18,8 @@ use cadmpeg_ir::geometry::nurbs::{
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 pub(crate) mod monikers;
 

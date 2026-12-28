@@ -15,18 +15,19 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, TrimmedPcurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
+use crate::analytic::charts::CylinderChart;
 use crate::boundary_roles;
 use crate::families::a5a8::records::{
     a39_guide_and_limits, a5_extended_rolling_curve, a5_owned_rolling_curves,
     a5_rolling_curve_on_construction_radius,
 };
 use crate::families::b2::records::{
-    b2_circles_from_records, b2_cone_charts, b2_spheres_from_records, owned_edge_nodes,
-    owned_torus_charts,
+    b2_circles_from_records, b2_cones_from_records, b2_spheres_from_records, b2_torus_charts,
+    owned_edge_nodes,
 };
 use crate::families::b5::graph::surface_copy::CopyTail;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
@@ -51,8 +52,8 @@ use super::curve_gauge::CurveGauge;
 use super::extrusion::{self, Extrusion};
 use super::ruled::{self, Ruled};
 use super::sheet_carrier::{
-    analytic_bridge, carrier_bridge, offset_cache, Carrier, RevolvedArc, SpatialCylinder,
-    SpatialPlane, SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
+    analytic_bridge, carrier_bridge, offset_cache, Carrier, RevolvedArc, SpatialPlane,
+    SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
 };
 use super::stations;
 use super::trim_curves;
@@ -399,14 +400,16 @@ where
                 }
                 self.stored_analytic(carrier)
                     .filter(|carrier| match carrier {
-                        Carrier::Torus(torus, _) => super::near(torus.minor_radius.get(), radius),
+                        Carrier::Torus(torus) => super::near(torus.minor_radius.get(), radius),
                         Carrier::Sphere(sphere) => {
                             let expected = sphere.construction_radius.get();
                             (expected - radius).abs()
                                 <= SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE
                                     * expected.abs().max(radius.abs())
                         }
-                        Carrier::Cylinder(cylinder) => cylinder.matches_radius(radius),
+                        Carrier::Cylinder(cylinder) => {
+                            super::near(cylinder.surface.radius().get(), radius)
+                        }
                         _ => false,
                     })
             }
@@ -1094,16 +1097,14 @@ where
         let one = std::slice::from_ref(record);
         match record.class() {
             0x27 => SpatialPlane::from_record(self.bytes, record).map(Carrier::Plane),
-            0x28 => SpatialCylinder::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
-            0x29 => b2_cone_charts(self.bytes, one)
+            0x28 => CylinderChart::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
+            0x29 => b2_cones_from_records(self.bytes, one)
                 .next()
-                .map(|(cone, reversed)| Carrier::Cone(cone, reversed)),
+                .map(Carrier::Cone),
             0x2a => b2_spheres_from_records(self.bytes, one)
                 .next()
                 .map(Carrier::Sphere),
-            0x2b => owned_torus_charts(self.bytes, one)
-                .next()
-                .map(|(torus, reversed)| Carrier::Torus(torus, reversed)),
+            0x2b => b2_torus_charts(self.bytes, one).next().map(Carrier::Torus),
             _ => None,
         }
     }
@@ -2279,7 +2280,7 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
 fn polygon(sides: &[Use]) -> Option<Vec<[f64; 2]>> {
     let mut points = Vec::new();
     for side in sides {
-        let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+        let [lo, hi] = side.curve.full_knot_endpoints();
         for i in 0..TRIM_STEPS {
             let fraction =
                 f64::from(if side.forward { i } else { TRIM_STEPS - i }) / f64::from(TRIM_STEPS);
@@ -2797,9 +2798,9 @@ fn same_patch_boundary(first: &Patch, second: &Patch) -> bool {
             let gauges = [&a.curve, &b.curve].map(CurveGauge::new);
             (0..=TRIM_STEPS).all(|step| {
                 let fraction = f64::from(step) / f64::from(TRIM_STEPS);
-                let at = interval_parameter(a.curve.full_knot_endpoints().endpoints(), fraction);
+                let at = interval_parameter(a.curve.full_knot_endpoints(), fraction);
                 let other = interval_parameter(
-                    b.curve.full_knot_endpoints().endpoints(),
+                    b.curve.full_knot_endpoints(),
                     if same { fraction } else { 1.0 - fraction },
                 );
                 gauges[0].meets(at, &gauges[1], other, GAP_MM)
@@ -3107,7 +3108,7 @@ fn fit_ring(
             points.push([u, v]);
         }
     }
-    let area = cadmpeg_ir::math::planar::polygon_area_twice(&points)?.get();
+    let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&points)?.get();
     if area.abs() <= UV_AREA || u_min >= u_max {
         return None;
     }

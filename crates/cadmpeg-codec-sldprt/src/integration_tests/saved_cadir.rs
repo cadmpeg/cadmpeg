@@ -157,7 +157,7 @@ fn the_native_patch_and_history_comparison_share_the_partition() {
     use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::report::export::WritePath;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     let mut body = triangle_body();
     body.extend(cadmpeg_parasolid::test_support::parasolid::edge_use(

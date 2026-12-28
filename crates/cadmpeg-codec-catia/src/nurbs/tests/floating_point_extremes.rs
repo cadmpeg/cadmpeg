@@ -60,7 +60,7 @@ fn reversal_preserves_large_parameter_offsets_and_endpoint_values() {
                     &reversed,
                     parameter
                 )
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
                 Ok(Point3::new(expected_x, 0.0, 0.0))
             );
             assert_eq!(
@@ -69,7 +69,7 @@ fn reversal_preserves_large_parameter_offsets_and_endpoint_values() {
                     &reversed_pcurve,
                     parameter
                 )
-                .map(cadmpeg_ir::units::FinitePoint2::get),
+                .map(cadmpeg_ir::scalar::FinitePoint2::get),
                 Ok(Point2::new(expected_x, 0.0))
             );
         }
