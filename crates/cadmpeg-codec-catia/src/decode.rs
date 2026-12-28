@@ -497,6 +497,12 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     refusal: &'input3 mut crate::nurbs::LaneRefusals,
 }
 
+fn dropped_legacy_run_count(source_runs: usize, kept_runs: usize) -> Result<usize, CodecError> {
+    source_runs
+        .checked_sub(kept_runs)
+        .ok_or_else(|| CodecError::malformed("CATIA legacy run inventory exceeds source runs"))
+}
+
 fn finish_decode(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -2342,10 +2348,8 @@ fn finish_decode(
             design_feature_transfer.sketches().count(),
         )));
     }
-    let dropped_legacy_run_count = legacy_runs
-        .len()
-        .checked_sub(native.legacy_entity_runs.len())
-        .ok_or_else(|| CodecError::malformed("CATIA legacy run inventory exceeds source runs"))?;
+    let dropped_legacy_run_count =
+        dropped_legacy_run_count(legacy_runs.len(), native.legacy_entity_runs.len())?;
     let unrestated_run_count = native
         .legacy_entity_runs
         .iter()

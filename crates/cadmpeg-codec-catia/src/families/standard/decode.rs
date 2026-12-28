@@ -3043,11 +3043,7 @@ topology_failure.map(StandardTopologyFailure::message));
             failure.message(),
         ));
     }
-    if owner_binding_exhausted {
-        report.losses.push(CatiaLossCode::TopologyFaceBoundaryUnstated.note(format!(
-            "Owner-to-face surface binding reached MAX_BINDING_OPERATIONS ({MAX_BINDING_OPERATIONS}); remaining unknown faces stay unbound."
-        )));
-    }
+    note_owner_binding_budget_exhausted(&mut report, owner_binding_exhausted);
     if crate::families::standard::records::roster_uses_ffff_freeform(brep, &records) {
         report.losses.push(CatiaLossCode::GeometryFreeformCoreMidBytesAssumed.note(
             "A face-local freeform roster core stores `ff ff` after the tag; the decoder admits the core under the `00 00` bounds and sense layout.",
@@ -5667,6 +5663,17 @@ fn point_on_nurbs_surface(
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 
+fn note_owner_binding_budget_exhausted(
+    report: &mut cadmpeg_ir::codec::DecodeBody,
+    exhausted: bool,
+) {
+    if exhausted {
+        report.losses.push(CatiaLossCode::TopologyFaceBoundaryUnstated.note(format!(
+            "Owner-to-face surface binding reached MAX_BINDING_OPERATIONS ({MAX_BINDING_OPERATIONS}); remaining unknown faces stay unbound."
+        )));
+    }
+}
+
 fn invariant_face_carrier_bindings(
     face_edges: &[Vec<(usize, Vec<usize>)>],
     owner_count: usize,
@@ -5912,6 +5919,26 @@ mod circle_axis_tests {
             circle_axis_from_carrier(Point3::new(0.0, 0.0, 2.0), 10.0, &torus),
             Some(unit(z()))
         );
+    }
+
+    #[test]
+    fn owner_binding_budget_exhaustion_is_distinguished_and_reported() {
+        let budget = cadmpeg_core::decode::WorkBudget::new(0);
+        let face_edges = vec![vec![(0_usize, vec![0_usize])]];
+        assert_eq!(
+            super::invariant_face_carrier_bindings(&face_edges, 1, &budget),
+            None
+        );
+        assert!(budget.exhausted());
+
+        let mut report = cadmpeg_ir::codec::DecodeBody::new(
+            cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
+        );
+        super::note_owner_binding_budget_exhausted(&mut report, budget.exhausted());
+        assert!(report
+            .losses
+            .iter()
+            .any(|note| note.message.contains("MAX_BINDING_OPERATIONS")));
     }
 
     #[test]

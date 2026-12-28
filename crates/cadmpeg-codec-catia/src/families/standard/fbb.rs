@@ -286,7 +286,7 @@ fn tables_of_one_width(
     solutions.next().is_none().then_some(solution)
 }
 
-fn read_edge_table_rows(
+pub(crate) fn read_edge_table_rows(
     bytes: &[u8],
     position: &mut usize,
     handle_width: usize,

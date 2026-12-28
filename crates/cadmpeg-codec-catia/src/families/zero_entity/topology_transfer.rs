@@ -1683,6 +1683,39 @@ mod tests {
         assert_eq!(transfer(&mut ir, &runs, &incomplete), None);
         assert_eq!(ir.geometry, source.geometry);
     }
+
+    #[test]
+    fn a_curve_downgraded_to_unknown_drops_its_parameter_range() {
+        let shifted = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+            cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+                Point3::new(10.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+                0.25,
+            )
+            .expect("valid ParabolaCurve fixture"),
+        ));
+        let (mut ir, runs) = against_coedge(&shifted, [0.0, 2.0]);
+        transfer(&mut ir, &runs, &allocation(&runs)).expect("topology remains transferable");
+
+        let curve = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == test_curve_id(5))
+            .expect("downgraded curve");
+        assert!(matches!(
+            curve.geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None })
+        ));
+        let edge = ir
+            .geometry
+            .edges
+            .iter()
+            .find(|edge| edge.curve() == Some(&test_curve_id(5)))
+            .expect("edge referencing downgraded curve");
+        assert_eq!(edge.param_range(), None);
+    }
 }
 
 #[cfg(test)]
