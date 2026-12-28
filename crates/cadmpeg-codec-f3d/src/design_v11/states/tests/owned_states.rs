@@ -919,3 +919,68 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
     assert_eq!(entry(false), (false, owned(&[part(2, 9, 7)])));
     assert_eq!(entry(true), (true, Kind::Tailless));
 }
+
+#[test]
+fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
+    let smbh = crate::test_support::history_stream::DesignScale {
+        states: 2,
+        bodies: 2,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "two bodies");
+    let geometry = decoded.ir().geometry.clone();
+    let mut design = design(&["a", "source"], "source", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    for (name, record) in [("a", 10), ("source", 11)] {
+        let item = (STREAM.to_owned(), record);
+        design.scope.items.insert(feature_id(name), item);
+    }
+    let source = design
+        .ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == feature_id("source"))
+        .expect("the derive");
+    let FeatureOperation::Stored {
+        bodies,
+        native_options,
+        ..
+    } = &mut source.definition.operation
+    else {
+        panic!("a link");
+    };
+    *bodies = Some(Vec::new());
+    let results = crate::design_v11::stored::consumed::suffix_list([7]).expect("one body");
+    native_options.insert(
+        crate::design_v11::stored::consumed::suffix_option(),
+        results,
+    );
+    assert_eq!(role(&source.definition.operation), Role::Context);
+    let own = Tail {
+        state: None,
+        previous: None,
+        flags: None,
+        history: None,
+        linked: &[],
+    };
+    let tails = Tails::from([
+        ((STREAM, 10), tail(2, 1, None)),
+        ((STREAM, 11), own),
+        ((STREAM, 72), tail(3, 2, None)),
+    ]);
+    let records = document(vec![mirror(72, (2, 3), 11, false)], &[10, 11]);
+    let (losses, _) = super::starts::project_records(&mut design, &tails, &smbh, &[], records);
+    assert_eq!(
+        ["source", "a"].map(|name| super::held_states::removed_bodies(&design, name)),
+        [Some(0), Some(1)]
+    );
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::HistoryStateUnread.kind()),
+        "{losses:#?}"
+    );
+}

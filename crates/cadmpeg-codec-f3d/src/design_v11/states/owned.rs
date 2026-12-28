@@ -12,7 +12,7 @@ use crate::design_v11::records::Records;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, is_derived_base, named_owner, timeline_items,
+    derived_base_groups, is_derived_base, linked_scopes, named_owner, timeline_items,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
@@ -78,17 +78,7 @@ impl<'a> Items<'a> {
             .iter()
             .map(|scope| (stream_of(scope), u64::from(scope.record_index)))
             .collect::<HashSet<_>>();
-        let linked = scopes
-            .iter()
-            .filter(|scope| items.contains(&(stream_of(scope), u64::from(scope.record_index))))
-            .flat_map(|scope| {
-                let stream = stream_of(scope);
-                scope
-                    .linked_scopes
-                    .iter()
-                    .map(move |linked| (stream, u64::from(*linked)))
-            })
-            .collect::<HashSet<_>>();
+        let linked = linked_scopes(scopes, &items);
         let mut components =
             BTreeMap::<(&str, u64), BTreeMap<Component, Vec<&DesignParameterScope>>>::new();
         let mut unread = HashSet::<(&'a str, bool)>::new();

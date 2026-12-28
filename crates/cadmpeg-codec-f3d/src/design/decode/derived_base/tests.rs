@@ -195,7 +195,7 @@ fn a_body_run_names_a_derive_record_as_the_owner_of_its_scope() {
     let owners = |derives: &[u64], mirrors: &[u64], scopes: &[u64]| super::RunOwners {
         mirrors: mirrors.iter().copied().collect(),
         derives: derives.iter().copied().collect(),
-        scopes: scopes.iter().copied().collect(),
+        scopes: scopes.iter().map(|scope| (*scope, 8)).collect(),
     };
     let read = |bodies: &[(u64, bool)], typed, owners: &super::RunOwners, repeated| {
         let mut scope = DesignParameterScope::try_empty(
@@ -215,10 +215,13 @@ fn a_body_run_names_a_derive_record_as_the_owner_of_its_scope() {
     let derive = owners(&[51], &[], &[6]);
     let two = [(31, false), (41, false)];
     let four = [(31, true), (32, true), (41, true), (42, true)];
-    assert_eq!(read(&two, false, &derive, None), (Some(51), Some(vec![41])));
+    assert_eq!(
+        read(&two, false, &derive, None),
+        (Some((51, 8)), Some(vec![41]))
+    );
     assert_eq!(
         read(&four, true, &derive, None),
-        (Some(51), Some(vec![41, 42]))
+        (Some((51, 8)), Some(vec![41, 42]))
     );
     let odd = [(31, false), (32, false), (41, false)];
     assert_eq!(read(&odd, false, &derive, None), (None, None));

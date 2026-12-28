@@ -1551,13 +1551,13 @@ fn role(operation: &FeatureOperation) -> Role {
             tessellations,
             ..
         } if bodies.is_empty() && !tessellations.is_empty() => Role::Outside,
-        // Only the item of a derive record that names no scope is a link
-        // without a body list.
+        // Only the item of a derive record that names no scope is a link without
+        // a body list, or one that names result bodies which no state gives yet.
         FeatureOperation::Stored {
-            bodies: None,
+            bodies,
             origin: StoredOrigin::Linked(_),
             ..
-        } => Role::Context,
+        } if bodies.is_none() || stored_consumed::suffixes(operation).is_some() => Role::Context,
         FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint

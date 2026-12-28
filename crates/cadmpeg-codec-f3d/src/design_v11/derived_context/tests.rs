@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_core::text::NonBlankString;
@@ -25,7 +25,7 @@ use super::{
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
+    owned_results, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
 };
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedListed, DesignDerivedSource,
@@ -275,7 +275,7 @@ fn the_item_of_a_derive_of_components_names_what_its_link_leaves_out() {
     link_items(
         &mut documents,
         &index(&contexts),
-        &[],
+        &HashMap::new(),
         (&mut marks, &mut incomplete),
         &mut losses,
     );
@@ -473,18 +473,19 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         projected.features.push(feature);
     }
     let mut documents = BTreeMap::from([(String::new(), projected)]);
+    let scopes = vec![
+        owned_scope(STREAM, 71, 70),
+        source_pair_scope(91, 90),
+        run_scope(92, 90, &[9]),
+        run_scope(101, 100, &[8]),
+        owned_scope(STREAM, 102, 100),
+        owned_scope("f3d:Other/BulkStream.dat", 81, 80),
+    ];
     let (mut marks, mut incomplete, mut losses) = (Vec::new(), BTreeSet::new(), Vec::new());
     link_items(
         &mut documents,
         &index(&contexts),
-        &vec![
-            owned_scope(STREAM, 71, 70),
-            source_pair_scope(91, 90),
-            run_scope(92, 90, &[9]),
-            run_scope(101, 100, &[8]),
-            owned_scope(STREAM, 102, 100),
-            owned_scope("f3d:Other/BulkStream.dat", 81, 80),
-        ],
+        &owned_results(&scopes, &[]),
         (&mut marks, &mut incomplete),
         &mut losses,
     );

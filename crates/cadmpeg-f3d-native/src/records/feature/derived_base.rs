@@ -77,16 +77,44 @@ pub fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     u32::try_from(source.owner_record.value).ok()
 }
 
-/// The saved result bodies of the scopes that name each owner. `None` where
-/// no result body of one of them is read.
+/// The scopes that a scope in the timeline `items` links.
+pub fn linked_scopes<'a>(
+    scopes: &'a [super::scope::DesignParameterScope],
+    items: &std::collections::HashSet<(&str, u64)>,
+) -> std::collections::HashSet<(&'a str, u64)> {
+    let stream_of = |scope: &'a super::scope::DesignParameterScope| {
+        crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM)
+    };
+    scopes
+        .iter()
+        .filter(|scope| items.contains(&(stream_of(scope), u64::from(scope.record_index))))
+        .flat_map(|scope| {
+            let stream = stream_of(scope);
+            scope
+                .linked_scopes
+                .iter()
+                .map(move |linked| (stream, u64::from(*linked)))
+        })
+        .collect()
+}
+
+/// The saved result bodies of the scopes that name each owner and belong to no
+/// other item of `timelines`. `None` where no result body of one of them is read.
 pub fn owned_results<'a>(
-    scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
+    scopes: &'a [super::scope::DesignParameterScope],
+    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
 ) -> std::collections::HashMap<(&'a str, u32), Option<Vec<u64>>> {
+    let items = timeline_items(timelines);
+    let linked = linked_scopes(scopes, &items);
     let mut owned = std::collections::HashMap::<_, Option<Vec<u64>>>::new();
     for scope in scopes {
         let Some(key) = crate::ids::native_stream(&scope.id).zip(named_owner(scope)) else {
             continue;
         };
+        let own = (key.0, u64::from(scope.record_index));
+        if items.contains(&own) || linked.contains(&own) {
+            continue;
+        }
         let results = derived_base_results(scope);
         let held = owned.entry(key).or_insert_with(|| Some(Vec::new()));
         match held {
@@ -183,8 +211,9 @@ impl DesignDerivedBaseOwner {
     }
 }
 
-/// The body run of a mirror-derived frame, where neither the owner nor the
-/// source pair of its scope names the result body.
+/// The body run of a frame that names a component mirror or a derive record as
+/// its owner, where neither the repeated owner nor the source pair of its scope
+/// names the result body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignDerivedBaseRun {

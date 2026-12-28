@@ -312,7 +312,7 @@ fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     (design, losses)
 }
 
-fn removed_bodies(design: &Design, name: &str) -> Option<usize> {
+pub(super) fn removed_bodies(design: &Design, name: &str) -> Option<usize> {
     let evaluation = design
         .ir
         .design

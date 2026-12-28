@@ -1326,8 +1326,8 @@ pub struct DesignParameterScope {
     pub derived_base_owner: Option<super::derived_base::DesignDerivedBaseOwner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_base_source: Option<super::derived_base::DesignDerivedBaseSource>,
-    /// The body run of a mirror-derived frame whose result bodies no other
-    /// field names.
+    /// The body run of a frame that names a component mirror or a derive record
+    /// as its owner, whose result bodies no other field names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
     /// The timeline item that creates the component of the scope.
@@ -2023,7 +2023,7 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_derived_base_source"
     )]
     derived_base_source: Option<super::derived_base::DesignDerivedBaseSource>,
-    /// The body run of a mirror-derived frame.
+    /// The body run of a frame that names a component mirror or a derive record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

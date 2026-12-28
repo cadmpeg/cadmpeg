@@ -19,7 +19,7 @@ use cadmpeg_f3d_native::records::feature::derived_base::{
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::component_items::{local, names_any, registered};
 use super::external_derive::EXTERNAL_DERIVE_TYPE;
@@ -30,7 +30,8 @@ use crate::loss::F3dLossCode;
 const MIRROR_COMPONENT: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
 const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 
-/// The versions of the scope type whose frames store the owner after the body run.
+/// The versions of the scope type in whose frames the reference after the body
+/// run is read as the derive record that owns the scope.
 const RUN_VERSIONS: [u32; 6] = [2, 3, 6, 7, 8, 10];
 
 pub(crate) fn mark_derived_base_owners(
@@ -106,8 +107,8 @@ pub(crate) fn mark_derived_base_owners(
 struct RunOwners {
     mirrors: HashSet<u64>,
     derives: HashSet<u64>,
-    /// The derived base scopes of one of [`RUN_VERSIONS`].
-    scopes: HashSet<u64>,
+    /// The type version of each derived base scope of one of [`RUN_VERSIONS`].
+    scopes: HashMap<u64, u32>,
 }
 
 pub(crate) fn mark_derived_base_runs(
@@ -151,9 +152,14 @@ pub(crate) fn mark_derived_base_runs(
                 row.module == DESIGN_MODULE_FUSION
                     && (row.is_type(EXTERNAL_DERIVE_TYPE) || row.is_type(CONTEXT_TYPE_GUID))
             }),
-            scopes: entities(&|row| registered(row, TYPE_GUID, &RUN_VERSIONS)),
+            scopes: meta
+                .types
+                .iter()
+                .filter(|row| registered(row, TYPE_GUID, &RUN_VERSIONS))
+                .flat_map(|row| row.entities.values().map(|entity| (*entity, row.version)))
+                .collect(),
         };
-        let mut derived = BTreeMap::<u32, Vec<u32>>::new();
+        let mut derived = BTreeMap::<(u32, u32), Vec<u32>>::new();
         let view = scan
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed(format_args!("entry {} not found", entry.name)))?;
@@ -170,35 +176,38 @@ pub(crate) fn mark_derived_base_runs(
                 }
             }
         }
-        losses.extend(derived.into_iter().map(|(owner, scopes)| {
+        losses.extend(derived.into_iter().map(|((owner, version), scopes)| {
             let scopes = scopes
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(", ");
             F3dLossCode::FeatureDerivedBaseOwnerAssumed.note(format!(
-                "{stream}: the derived base scopes {scopes} are read as scopes of the derive record {owner}, which the reference after their body references names (DR-122)."
+                "{stream}: the derived base scopes {scopes} of type version {version} are read as scopes of the derive record {owner}, which the reference after their body references names, and the second half of these body references as their result bodies (DR-122)."
             ))
         }));
     }
     Ok(losses)
 }
 
-/// Reads the body run of `scope`. Returns its owner where that is a derive record.
+/// Reads the body run of `scope`. Returns its owner and the type version of the
+/// scope where the owner is a derive record.
 fn mark_run(
     scope: &mut DesignParameterScope,
     frame: &[u8],
     start: usize,
     owners: &RunOwners,
-) -> Option<u32> {
+) -> Option<(u32, u32)> {
     let mirrors = &owners.mirrors;
-    let derives = scope.derived_base_owner.is_none()
-        && owners.scopes.contains(&u64::from(scope.record_index));
+    let version = owners
+        .scopes
+        .get(&u64::from(scope.record_index))
+        .filter(|_| scope.derived_base_owner.is_none());
     let mut derive = None;
     scope.derived_base_run = derived_base_run(frame, start).filter(|run| {
         let owner = u64::from(run.owner.value);
-        if derives && !run.results.is_empty() && owners.derives.contains(&owner) {
-            derive = Some(run.owner.value);
+        if !run.results.is_empty() && owners.derives.contains(&owner) {
+            derive = version.map(|version| (run.owner.value, *version));
         }
         derive.is_some() || mirrors.contains(&owner)
     });

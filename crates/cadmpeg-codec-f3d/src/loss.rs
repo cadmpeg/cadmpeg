@@ -854,7 +854,8 @@ pub(crate) enum F3dLossCode {
     /// document, one of several definitions as that document, or none.
     FeatureDerivedSourceAssumed,
     /// The reference after the body references of a derived base scope is read
-    /// as the derive record that owns the scope.
+    /// as the derive record that owns the scope, and the second half of these
+    /// body references as its result bodies.
     FeatureDerivedBaseOwnerAssumed,
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,

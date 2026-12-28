@@ -518,53 +518,62 @@ fn derived_base_body(owner: u32) -> Vec<u8> {
     body
 }
 
+/// The decode of a design whose derive record is an `ExternalDerived` or a
+/// `DerivedContext` record, with a derived base scope of the type version
+/// `version` that names `owner`.
+fn owned_derive(context: bool, version: u32, owner: u32) -> DecodeResult {
+    let mut records = RecordArchive::new();
+    if context {
+        records.derive(CONTEXT_TYPE, EXTERNAL_DERIVE_TYPE);
+        records.class(EXTERNAL_DERIVE_TYPE, 3, &[]);
+        records.append_unpaired((CONTEXT_TYPE, 2), RECORD, &record(NAME, GUID, None));
+    } else {
+        let body = component_operation_body();
+        records.append_unpaired((EXTERNAL_DERIVE_TYPE, 3), RECORD, &body);
+    }
+    let body = derived_base_body(owner);
+    records.append_scope((TYPE_GUID, version), 460, &body, &[31, 41], FAMILY);
+    let design = records.finish(&super::synthetic_geometry_smbh(), RECORD);
+    decode(&design, DecodeDemand::everything())
+}
+
 #[test]
-fn a_derive_of_components_names_the_bodies_of_the_scopes_that_name_it() {
+fn a_derive_item_names_the_bodies_of_the_scopes_that_name_its_record() {
     let unread = "the bodies of the derived base scopes that name the derive record";
-    for (version, owner, read) in [
-        (8, RECORD, true),
-        (7, RECORD, true),
-        (9, RECORD, false),
-        (8, 471, false),
-    ] {
-        let mut records = RecordArchive::new();
-        records.append_unpaired(
-            (EXTERNAL_DERIVE_TYPE, 3),
-            RECORD,
-            &component_operation_body(),
-        );
-        let body = derived_base_body(owner);
-        records.append_scope((TYPE_GUID, version), 460, &body, &[31, 41], FAMILY);
-        let design = records.finish(&super::synthetic_geometry_smbh(), RECORD);
-        let result = decode(&design, DecodeDemand::everything());
-        assert_eq!(linked(&result), [NAME]);
-        let losses = &result.report().losses;
-        let code = F3dLossCode::FeatureDerivedBaseOwnerAssumed.kind();
-        let assumed = losses.iter().filter(|loss| loss.code == code);
-        let assumed = assumed
-            .map(|loss| loss.message.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(assumed.len(), usize::from(read), "{version} {owner}");
-        for part in ["scopes 460", "record 470", "(DR-122)"] {
-            assert!(
-                assumed.iter().all(|loss| loss.contains(part)),
-                "{assumed:?}"
-            );
-        }
-        assert_eq!(
-            losses.iter().any(|loss| loss.message.contains(unread)),
-            read
-        );
-        let bodies = result.ir().design.features.iter().find_map(|feature| {
-            match &feature.definition.operation {
+    let cases = [2, 3, 6, 7, 8, 10].map(|version| (version, RECORD, true));
+    let others = [(5, RECORD, false), (9, RECORD, false), (8, 471, false)];
+    for context in [false, true] {
+        for (version, owner, read) in cases.into_iter().chain(others) {
+            let result = owned_derive(context, version, owner);
+            let case = format!("{context} {version} {owner}");
+            assert_eq!(linked(&result), [NAME], "{case}");
+            let losses = &result.report().losses;
+            let code = F3dLossCode::FeatureDerivedBaseOwnerAssumed.kind();
+            let assumed = losses
+                .iter()
+                .filter(|loss| loss.code == code)
+                .map(|loss| loss.message.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(assumed.len(), usize::from(read), "{case}");
+            let stated = format!("scopes 460 of type version {version} are read");
+            for part in [&stated, "record 470", "second half", "(DR-122)"] {
+                assert!(
+                    assumed.iter().all(|loss| loss.contains(part)),
+                    "{assumed:?}"
+                );
+            }
+            let omitted = losses.iter().any(|loss| loss.message.contains(unread));
+            assert_eq!(omitted, read, "{case}");
+            let mut features = result.ir().design.features.iter();
+            let bodies = features.find_map(|feature| match &feature.definition.operation {
                 FeatureOperation::Stored {
                     bodies,
                     origin: StoredOrigin::Linked(_),
                     ..
                 } => Some(bodies.clone()),
                 _ => None,
-            }
-        });
-        assert_eq!(bodies, Some(read.then(Vec::new)));
+            });
+            assert_eq!(bodies, Some(read.then(Vec::new)), "{case}");
+        }
     }
 }

@@ -29,11 +29,9 @@ use super::timeline::Projected;
 use crate::loss::F3dLossCode;
 use crate::xref::message_name;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::derived_base::owned_results;
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSourceKind,
 };
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 /// The operand that every link of a derive record leaves unread, except where
 /// a history holds the derived body.
@@ -349,18 +347,17 @@ pub(super) fn linked(
 }
 
 /// State the timeline item of each derive record that names no derived base scope
-/// as a link, and add it to `incomplete`. The link stores no bodies where no scope of
-/// `scopes` names the record as its owner. Otherwise it names the result bodies of
-/// these scopes for [`super::stored::consumed::restate`], and the item stays native
-/// where the results of one of them are not read.
+/// as a link, and add it to `incomplete`. The link stores no bodies where no scope
+/// belongs to the item. Otherwise it names the result bodies that `owned` holds for
+/// the record, for [`super::stored::consumed::restate`], and the item stays native
+/// where they are not read.
 pub(super) fn link_items(
     documents: &mut BTreeMap<String, Projected>,
     contexts: &Contexts<'_>,
-    scopes: &[DesignParameterScope],
+    owned: &HashMap<(&str, u32), Option<Vec<u64>>>,
     (marks, incomplete): (&mut Vec<Mark>, &mut BTreeSet<FeatureId>),
     losses: &mut Vec<LossNote>,
 ) {
-    let owned = owned_results(scopes);
     for projected in documents.values_mut() {
         for feature in &mut projected.features {
             let FeatureOperation::Native {

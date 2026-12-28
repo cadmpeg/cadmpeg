@@ -262,6 +262,8 @@ fn the_results_of_an_owner_need_a_read_result_of_each_of_its_scopes() {
         });
         scope
     };
+    let mut linking = scope(DesignFeatureKind::Extrude, 21, 1, 2, None);
+    linking.linked_scopes = vec![20];
     let scopes = [
         run(11, 50, &[8, 7]),
         run(12, 50, &[9]),
@@ -270,9 +272,14 @@ fn the_results_of_an_owner_need_a_read_result_of_each_of_its_scopes() {
         derived(15, 1, 2, Some(52)),
         run(16, 52, &[8]),
         derived(17, 1, 2, None),
+        run(18, 53, &[8]),
+        run(19, 53, &[9]),
+        run(20, 54, &[8]),
+        linking,
     ];
-    let owned = super::owned_results(&scopes);
-    assert_eq!(owned.len(), 3);
+    let owned = super::owned_results(&scopes, &[timeline(&[18, 21])]);
+    assert_eq!(owned.len(), 4);
+    assert_eq!(owned[&(STREAM, 53)], Some(vec![9]));
     assert_eq!(owned[&(STREAM, 50)], Some(vec![8, 7, 9]));
     assert_eq!(owned[&(STREAM, 51)], None);
     assert_eq!(owned[&(STREAM, 52)], None);

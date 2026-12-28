@@ -109,7 +109,9 @@ use crate::design::feature_project::linked_items;
 use crate::design::features;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
-use cadmpeg_f3d_native::records::feature::derived_base::derived_base_result_scopes;
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    derived_base_result_scopes, owned_results,
+};
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
@@ -407,7 +409,7 @@ pub(crate) fn project_with_states(
         derived_context::link_items(
             &mut documents,
             &derived_context::index(&records.design_derived_contexts),
-            scope_records,
+            &owned_results(scope_records, timelines),
             (&mut marks, &mut incomplete),
             losses,
         );
