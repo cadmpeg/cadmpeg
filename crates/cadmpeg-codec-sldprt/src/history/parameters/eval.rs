@@ -120,7 +120,7 @@ fn negate_parameter_value(value: &ParameterValue) -> Option<ParameterValue> {
     })
 }
 
-/// The unit that a bare number adopts beside `quantity` in a SolidWorks
+/// The unit that a bare number adopts beside `quantity` in a `SolidWorks`
 /// unit-blind equation (`docs/formats/sldprt.md` §5.13): the document's
 /// `length_unit` for lengths, degrees for angles, and `None` otherwise.
 pub(crate) fn blind_unit(

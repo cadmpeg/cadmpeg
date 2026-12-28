@@ -548,8 +548,9 @@ pub(super) fn validate(
         Ok(tail) => tail,
         Err(error) => {
             directory.clear();
+            cells.clear();
             given_up.push(ctx.give_up_part(directory_part(bytes, 0), Cause::Unreadable, error)?);
-            None
+            return Ok(bytes.len());
         }
     };
     if let Some(declared) = tail.as_ref().and_then(|tail| tail.oversized_declared) {

@@ -348,21 +348,39 @@ fn unit_table_payload(unit_code: u16) -> Vec<u8> {
     payload
 }
 
-fn parameter_mm(ir: &CadIr, name: &str) -> Option<f64> {
-    let parameter = ir
-        .design
-        .parameters
+fn read_span_mm(bytes: &[u8]) -> (Option<cadmpeg_ir::design::units::UnitSymbol>, Option<f64>) {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let scan = crate::test_support::container::scan(bytes);
+    let unit = crate::design_v11::length_unit(&scan);
+    let mut given_up = Vec::new();
+    let mut losses = Vec::new();
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    let histories =
+        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut given_up)
+            .expect("histories");
+    let mut parameters =
+        crate::history::parameters::project_parameters(&ctx, &histories).expect("parameters");
+    crate::history::parameters::evaluate_parameters(&ctx, &histories, &mut parameters, unit)
+        .expect("evaluate");
+    let span = parameters
         .iter()
-        .find(|parameter| parameter.name.as_ref().is_some_and(|n| n == name))?;
-    match parameter.value.as_ref()? {
-        cadmpeg_ir::design::parameter::ParameterValue::Number(value) => Some(value.get()),
-        _ => None,
-    }
+        .find(|parameter| parameter.name == "Span")
+        .and_then(|parameter| match &parameter.value {
+            Some(crate::design_read::parameters::ParameterValue::Length(value)) => {
+                Some(value.get())
+            }
+            _ => None,
+        });
+    (unit, span)
 }
 
 #[test]
 fn mixed_length_equation_uses_document_unit_in_reader_and_patch_writer() {
-    for (unit_code, expected_before, expected_after) in [(0u16, 12.0, 22.0), (3u16, 60.8, 70.8)] {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    for (unit_code, expected_unit, expected_before, expected_after) in [
+        (0u16, UnitSymbol::Mm, 12.0, 22.0),
+        (3u16, UnitSymbol::In, 60.8, 70.8),
+    ] {
         let mut bytes = sldprt_with_body(&triangle_body());
         bytes.extend(make_block(
             0x20,
@@ -381,19 +399,22 @@ fn mixed_length_equation_uses_document_unit_in_reader_and_patch_writer() {
         ));
         let source = native_envelope_fixture(&bytes);
 
-        let decoded = decode(source);
-        let read_span = parameter_mm(decoded.ir(), "Span")
+        let (unit, read_span) = read_span_mm(&source);
+        assert_eq!(unit, Some(expected_unit));
+        let read_span = read_span
             .unwrap_or_else(|| panic!("unit_code={unit_code}: Span should have a length value"));
         assert!(
             (read_span - expected_before).abs() < 1e-9,
             "unit_code={unit_code}: read {read_span}, expected {expected_before}"
         );
 
+        let decoded = decode(source);
         let mut edited = decoded.ir().clone();
         set_depth(&mut edited, &depth(decoded.ir()));
         let rewritten = written(&edited, &decoded).expect("patch write");
-        let redecoded = decode(rewritten);
-        let after_span = parameter_mm(redecoded.ir(), "Span").unwrap_or_else(|| {
+        let (after_unit, after_span) = read_span_mm(&rewritten);
+        assert_eq!(after_unit, Some(expected_unit));
+        let after_span = after_span.unwrap_or_else(|| {
             panic!("unit_code={unit_code}: rewritten Span should have a length value")
         });
         assert!(
