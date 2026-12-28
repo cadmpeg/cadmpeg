@@ -20,7 +20,7 @@ use cadmpeg_core::decode::{DecodeContext, DepthGuard, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
 use serde::ser::{self, Error as _, Serialize};
 
-use super::{Bound, Level, Measured, Places, FOLLOWED, KEYED, MAX_DOCUMENT_DEPTH};
+use super::{Bound, Measured, Places, FOLLOWED, KEYED, MAX_DOCUMENT_DEPTH};
 use crate::hash::finite_json::admission::CanonicalAdmission;
 use crate::hash::finite_json::CanonicalJsonError;
 
@@ -107,14 +107,16 @@ fn probe_chunk<T: Serialize>(
 ) -> (Vec<(usize, Bound)>, Option<usize>) {
     let _probing = Probing::start();
     let mut findings = Vec::new();
-    let mut local = LocalProbe {
+    let mut local = Probe {
         floats,
-        depth: 3,
-        local_depth: 0,
         headroom,
+        local_depth: 0,
+        depth: 3,
         open: Vec::new(),
-        found_doc: false,
-        refused: false,
+        mode: LocalMode {
+            found_doc: false,
+            refused: false,
+        },
     };
     for (offset, record) in chunk.iter().enumerate() {
         super::take_expression_past();
@@ -122,16 +124,16 @@ fn probe_chunk<T: Serialize>(
         local.depth = 3;
         local.local_depth = 0;
         local.open.clear();
-        local.found_doc = false;
-        local.refused = false;
-        if record.serialize(&mut local).is_err() || local.refused {
+        local.mode.found_doc = false;
+        local.mode.refused = false;
+        if record.serialize(&mut local).is_err() || local.mode.refused {
             super::take_expression_past();
             super::clear_balanced();
             return (findings, Some(offset));
         }
         let expr_past = super::take_expression_past();
         super::clear_balanced();
-        if local.found_doc {
+        if local.mode.found_doc {
             findings.push((base_idx + offset, Bound::Document));
         } else if expr_past {
             findings.push((base_idx + offset, Bound::Expression));
@@ -208,28 +210,31 @@ pub(crate) fn probe_with_workers(
     super::take_expression_past();
     super::clear_balanced();
     let mut probe = Probe {
-        admission: admission.context(),
         floats,
         headroom,
         local_depth: 0,
         depth: 0,
-        places: Places {
-            levels: Vec::with_capacity(FOLLOWED),
-            found: Measured::default(),
-        },
         open: Vec::new(),
-        guards: Vec::new(),
-        refused: None,
-        resource: None,
+        mode: FullMode {
+            admission: admission.context(),
+            places: Places {
+                levels: Vec::with_capacity(FOLLOWED),
+                found: Measured::default(),
+            },
+            guards: Vec::new(),
+            refused: None,
+            resource: None,
+        },
     };
     let outcome = cadmpeg_core::serde_erase::serialize_with(&mut probe, write);
-    drop(probe.guards.drain(..));
-    let Probe {
+    let FullMode {
         places,
+        mut guards,
         refused,
         resource,
         ..
-    } = probe;
+    } = probe.mode;
+    drop(guards.drain(..));
     let mut measured = places.found;
     if super::take_expression_past() {
         measured
@@ -267,33 +272,102 @@ enum Body {
     Raw,
 }
 
-struct Probe<'c, 'i> {
+trait ProbeMode {
+    fn push_overflow(&mut self, headroom: Option<u64>) -> Result<(), serde_json::Error>;
+    fn pop_to(&mut self, local_depth: u64);
+    fn refuse_float(&mut self, value: f64) -> serde_json::Error;
+    fn open(&mut self, depth: &mut usize, array: bool);
+    fn close(&mut self, depth: &mut usize, array: bool);
+    fn comma(&mut self, depth: usize);
+    fn key(&mut self, depth: usize, key: &str);
+    fn keyed(&self, depth: usize) -> bool;
+    fn mark_doc(&mut self);
+    fn sync_arena_state(&self, depth: usize, local_depth: u64);
+    fn apply_pending_parallel(&mut self, depth: usize, open: &mut [Open]);
+}
+
+struct FullMode<'c, 'i> {
     admission: Option<(&'c DecodeContext<'i>, &'static str)>,
-    floats: Floats,
-    headroom: Option<u64>,
-    local_depth: u64,
-    depth: usize,
     places: Places,
-    open: Vec<Open>,
     guards: Vec<DepthGuard<'c>>,
     refused: Option<f64>,
     resource: Option<ResourceLimit>,
 }
 
-impl Probe<'_, '_> {
-    fn sync_arena_state(&self) {
-        if self.depth <= 4 {
+impl ProbeMode for FullMode<'_, '_> {
+    fn push_overflow(&mut self, headroom: Option<u64>) -> Result<(), serde_json::Error> {
+        let (Some(headroom), Some((ctx, operation))) = (headroom, self.admission) else {
+            return Ok(());
+        };
+        while cadmpeg_core::decode::u64_from_index(self.guards.len()) < headroom {
+            match ctx.enter_nested_limit(operation) {
+                Ok(guard) => self.guards.push(guard),
+                Err(limit) => {
+                    self.resource.get_or_insert(limit);
+                    return Err(admission_refused());
+                }
+            }
+        }
+        match ctx.enter_nested_limit(operation) {
+            Ok(guard) => {
+                self.guards.push(guard);
+                Ok(())
+            }
+            Err(limit) => {
+                self.resource.get_or_insert(limit);
+                Err(admission_refused())
+            }
+        }
+    }
+
+    fn pop_to(&mut self, local_depth: u64) {
+        while cadmpeg_core::decode::u64_from_index(self.guards.len()) > local_depth {
+            self.guards.pop();
+        }
+    }
+
+    fn refuse_float(&mut self, value: f64) -> serde_json::Error {
+        self.refused = Some(value);
+        serde_json::Error::custom(format_args!("non-finite float {value}"))
+    }
+
+    fn open(&mut self, depth: &mut usize, array: bool) {
+        self.places.open(depth, array);
+    }
+
+    fn close(&mut self, depth: &mut usize, array: bool) {
+        self.places.close(depth, array);
+    }
+
+    fn comma(&mut self, depth: usize) {
+        self.places.comma(depth);
+    }
+
+    fn key(&mut self, depth: usize, key: &str) {
+        self.places.key(depth, key);
+    }
+
+    fn keyed(&self, depth: usize) -> bool {
+        self.places.levels.len() == depth && depth <= KEYED
+    }
+
+    fn mark_doc(&mut self) {
+        self.places.mark(Bound::Document);
+    }
+
+    fn sync_arena_state(&self, depth: usize, local_depth: u64) {
+        if depth <= 4 {
             PROBE_RUN.with(|slot| {
                 if let Some(mut run) = slot.get() {
-                    run.depth_at_arena = self.depth;
-                    run.local_depth_at_arena = self.local_depth;
+                    run.depth_at_arena = depth;
+                    run.local_depth_at_arena = local_depth;
                     slot.set(Some(run));
                 }
             });
         }
     }
 
-    fn apply_pending_parallel(&mut self) {
+    fn apply_pending_parallel(&mut self, depth: usize, open: &mut [Open]) {
         PENDING_ARENA.with(|slot| {
             let mut pending = slot.borrow_mut();
             if pending.0.is_empty() && pending.1 == 0 {
@@ -301,9 +375,7 @@ impl Probe<'_, '_> {
             }
             let findings = std::mem::take(&mut pending.0);
             let advance = std::mem::replace(&mut pending.1, 0);
-            if self.places.record_level() == Some(self.depth)
-                && self.places.levels.len() == self.depth
-            {
+            if self.places.record_level() == Some(depth) && self.places.levels.len() == depth {
                 for (idx, bound) in findings {
                     if let Some(level) = self.places.levels.last_mut() {
                         level.index = idx;
@@ -314,58 +386,103 @@ impl Probe<'_, '_> {
                     if let Some(level) = self.places.levels.last_mut() {
                         level.index = advance - 1;
                     }
-                    if let Some(open) = self.open.last_mut() {
+                    if let Some(open) = open.last_mut() {
                         open.written = advance;
                     }
                 }
             }
         });
     }
+}
 
-    fn push_level(&mut self) -> Result<(), serde_json::Error> {
-        let Some(headroom) = self.headroom else {
-            self.local_depth += 1;
-            return Ok(());
-        };
-        if self.local_depth < headroom {
-            self.local_depth += 1;
-            return Ok(());
+struct LocalMode {
+    found_doc: bool,
+    refused: bool,
+}
+
+impl ProbeMode for LocalMode {
+    #[inline]
+    fn push_overflow(&mut self, headroom: Option<u64>) -> Result<(), serde_json::Error> {
+        if headroom.is_some() {
+            self.refused = true;
+            return Err(admission_refused());
         }
-        let Some((ctx, operation)) = self.admission else {
-            self.local_depth += 1;
-            return Ok(());
-        };
-        while cadmpeg_core::decode::u64_from_index(self.guards.len()) < headroom {
-            match ctx.enter_nested_limit(operation) {
-                Ok(guard) => self.guards.push(guard),
-                Err(limit) => {
-                    self.resource.get_or_insert(limit);
-                    return Err(serde_json::Error::custom(
-                        "canonical JSON resource admission refused",
-                    ));
-                }
-            }
-        }
-        match ctx.enter_nested_limit(operation) {
-            Ok(guard) => {
-                self.guards.push(guard);
-                self.local_depth += 1;
-                Ok(())
-            }
-            Err(limit) => {
-                self.resource.get_or_insert(limit);
-                Err(serde_json::Error::custom(
-                    "canonical JSON resource admission refused",
-                ))
-            }
+        Ok(())
+    }
+
+    #[inline]
+    fn pop_to(&mut self, _local_depth: u64) {}
+
+    fn refuse_float(&mut self, _value: f64) -> serde_json::Error {
+        serde_json::Error::custom("non-finite float")
+    }
+
+    #[inline]
+    fn open(&mut self, depth: &mut usize, _array: bool) {
+        *depth += 1;
+        if *depth > MAX_DOCUMENT_DEPTH {
+            self.found_doc = true;
         }
     }
 
+    #[inline]
+    fn close(&mut self, depth: &mut usize, _array: bool) {
+        *depth -= 1;
+    }
+
+    #[inline]
+    fn comma(&mut self, _depth: usize) {}
+
+    #[inline]
+    fn key(&mut self, _depth: usize, _key: &str) {}
+
+    #[inline]
+    fn keyed(&self, _depth: usize) -> bool {
+        false
+    }
+
+    #[inline]
+    fn mark_doc(&mut self) {
+        self.found_doc = true;
+    }
+
+    #[inline]
+    fn sync_arena_state(&self, _depth: usize, _local_depth: u64) {}
+
+    #[inline]
+    fn apply_pending_parallel(&mut self, _depth: usize, _open: &mut [Open]) {}
+}
+
+fn admission_refused() -> serde_json::Error {
+    serde_json::Error::custom("canonical JSON resource admission refused")
+}
+
+struct Probe<M> {
+    floats: Floats,
+    headroom: Option<u64>,
+    local_depth: u64,
+    depth: usize,
+    open: Vec<Open>,
+    mode: M,
+}
+
+impl<M: ProbeMode> Probe<M> {
+    #[inline]
+    fn push_level(&mut self) -> Result<(), serde_json::Error> {
+        if self
+            .headroom
+            .is_some_and(|headroom| self.local_depth >= headroom)
+        {
+            self.mode.push_overflow(self.headroom)?;
+        }
+        self.local_depth += 1;
+        Ok(())
+    }
+
+    #[inline]
     fn pop_levels(&mut self, levels: usize) {
         self.local_depth -= cadmpeg_core::decode::u64_from_index(levels);
-        while cadmpeg_core::decode::u64_from_index(self.guards.len()) > self.local_depth {
-            self.guards.pop();
-        }
+        self.mode.pop_to(self.local_depth);
     }
 
     fn hold(&mut self, levels: usize) -> Result<usize, serde_json::Error> {
@@ -382,10 +499,7 @@ impl Probe<'_, '_> {
         self.push_level()?;
         self.pop_levels(1);
         if self.floats == Floats::Refused && !value.is_finite() {
-            self.refused = Some(value);
-            return Err(serde_json::Error::custom(format_args!(
-                "non-finite float {value}"
-            )));
+            return Err(self.mode.refuse_float(value));
         }
         Ok(())
     }
@@ -396,14 +510,25 @@ impl Probe<'_, '_> {
         Ok(())
     }
 
+    fn start_compound<'a>(
+        self_ref: &'a mut Self,
+        variant: Option<&'static str>,
+        body: Body,
+    ) -> Result<&'a mut Self, serde_json::Error> {
+        let guards = if variant.is_some() { 2 } else { 1 };
+        self_ref.hold(guards)?;
+        self_ref.begin(guards, variant, body);
+        Ok(self_ref)
+    }
+
     fn begin(&mut self, guards: usize, variant: Option<&'static str>, body: Body) {
         if let Some(variant) = variant {
-            self.places.open(&mut self.depth, false);
-            self.places.key(self.depth, variant);
+            self.mode.open(&mut self.depth, false);
+            self.mode.key(self.depth, variant);
         }
         match body {
-            Body::Array => self.places.open(&mut self.depth, true),
-            Body::Object => self.places.open(&mut self.depth, false),
+            Body::Array => self.mode.open(&mut self.depth, true),
+            Body::Object => self.mode.open(&mut self.depth, false),
             Body::Raw => {}
         }
         self.open.push(Open {
@@ -412,37 +537,37 @@ impl Probe<'_, '_> {
             body,
             written: 0,
         });
-        self.sync_arena_state();
+        self.mode.sync_arena_state(self.depth, self.local_depth);
     }
 
     fn next(&mut self) {
         if let Some(open) = self.open.last_mut() {
             if open.written > 0 && open.body != Body::Raw {
-                self.places.comma(self.depth);
+                self.mode.comma(self.depth);
             }
             open.written += 1;
         }
     }
 
     fn end(&mut self) {
-        self.apply_pending_parallel();
+        self.mode.apply_pending_parallel(self.depth, &mut self.open);
         let Some(open) = self.open.pop() else {
             return;
         };
         match open.body {
-            Body::Array => self.places.close(&mut self.depth, true),
-            Body::Object => self.places.close(&mut self.depth, false),
+            Body::Array => self.mode.close(&mut self.depth, true),
+            Body::Object => self.mode.close(&mut self.depth, false),
             Body::Raw => {}
         }
         if open.variant {
-            self.places.close(&mut self.depth, false);
+            self.mode.close(&mut self.depth, false);
         }
         self.pop_levels(open.guards);
-        self.sync_arena_state();
+        self.mode.sync_arena_state(self.depth, self.local_depth);
     }
 
     fn keyed(&self) -> bool {
-        self.places.levels.len() == self.depth && self.depth <= KEYED
+        self.mode.keyed(self.depth)
     }
 
     fn raw(&mut self, text: &str) {
@@ -451,55 +576,29 @@ impl Probe<'_, '_> {
             Some(super::Balanced::Records { .. }) | None => super::text_depth(text),
         };
         if self.depth + containers > MAX_DOCUMENT_DEPTH {
-            self.places.mark(Bound::Document);
+            self.mode.mark_doc();
         }
+    }
+
+    fn serialize_named_field<T: ?Sized + Serialize>(
+        &mut self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<(), serde_json::Error> {
+        self.next();
+        if self.keyed()
+            && self
+                .open
+                .last()
+                .is_some_and(|open| open.body == Body::Object)
+        {
+            self.mode.key(self.depth, name);
+        }
+        value.serialize(&mut *self)
     }
 }
 
 impl Places {
-    fn open(&mut self, depth: &mut usize, array: bool) {
-        *depth += 1;
-        if *depth > MAX_DOCUMENT_DEPTH {
-            self.mark(Bound::Document);
-        }
-        if self.levels.len() + 1 == *depth && self.levels.len() < FOLLOWED {
-            self.levels.push(Level {
-                array,
-                key: Vec::new(),
-                index: 0,
-                expect_key: !array,
-            });
-        }
-    }
-
-    fn close(&mut self, depth: &mut usize, array: bool) {
-        let closed = *depth;
-        *depth -= 1;
-        if self.levels.len() == closed {
-            if array {
-                self.element_ends(closed);
-            } else {
-                self.member_ends(closed);
-            }
-            self.levels.pop();
-        }
-    }
-
-    fn comma(&mut self, depth: usize) {
-        if self.levels.len() != depth {
-            return;
-        }
-        self.element_ends(depth);
-        self.member_ends(depth);
-        if let Some(level) = self.levels.last_mut() {
-            if level.array {
-                level.index += 1;
-            } else {
-                level.expect_key = true;
-            }
-        }
-    }
-
     fn key(&mut self, depth: usize, key: &str) {
         if self.levels.len() != depth || depth > KEYED {
             return;
@@ -524,7 +623,7 @@ fn push_escaped(out: &mut Vec<u8>, text: &str) {
     }
 }
 
-impl ser::Serializer for &mut Probe<'_, '_> {
+impl<M: ProbeMode> ser::Serializer for &mut Probe<M> {
     type Ok = ();
     type Error = serde_json::Error;
     type SerializeSeq = Self;
@@ -587,11 +686,11 @@ impl ser::Serializer for &mut Probe<'_, '_> {
     }
     fn serialize_bytes(self, value: &[u8]) -> Result<(), Self::Error> {
         self.push_level()?;
-        self.places.open(&mut self.depth, true);
+        self.mode.open(&mut self.depth, true);
         for _ in value.iter().skip(1) {
-            self.places.comma(self.depth);
+            self.mode.comma(self.depth);
         }
-        self.places.close(&mut self.depth, true);
+        self.mode.close(&mut self.depth, true);
         self.pop_levels(1);
         Ok(())
     }
@@ -633,27 +732,21 @@ impl ser::Serializer for &mut Probe<'_, '_> {
         value: &T,
     ) -> Result<(), Self::Error> {
         self.push_level()?;
-        self.places.open(&mut self.depth, false);
-        self.places.key(self.depth, variant);
+        self.mode.open(&mut self.depth, false);
+        self.mode.key(self.depth, variant);
         let res = value.serialize(&mut *self);
-        self.places.close(&mut self.depth, false);
+        self.mode.close(&mut self.depth, false);
         self.pop_levels(1);
         res
     }
     fn serialize_seq(self, _: Option<usize>) -> Result<Self, Self::Error> {
-        let guards = self.hold(1)?;
-        self.begin(guards, None, Body::Array);
-        Ok(self)
+        Probe::start_compound(self, None, Body::Array)
     }
     fn serialize_tuple(self, _: usize) -> Result<Self, Self::Error> {
-        let guards = self.hold(1)?;
-        self.begin(guards, None, Body::Array);
-        Ok(self)
+        Probe::start_compound(self, None, Body::Array)
     }
     fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Result<Self, Self::Error> {
-        let guards = self.hold(1)?;
-        self.begin(guards, None, Body::Array);
-        Ok(self)
+        Probe::start_compound(self, None, Body::Array)
     }
     fn serialize_tuple_variant(
         self,
@@ -662,24 +755,18 @@ impl ser::Serializer for &mut Probe<'_, '_> {
         variant: &'static str,
         _: usize,
     ) -> Result<Self, Self::Error> {
-        let guards = self.hold(2)?;
-        self.begin(guards, Some(variant), Body::Array);
-        Ok(self)
+        Probe::start_compound(self, Some(variant), Body::Array)
     }
     fn serialize_map(self, _: Option<usize>) -> Result<Self, Self::Error> {
-        let guards = self.hold(1)?;
-        self.begin(guards, None, Body::Object);
-        Ok(self)
+        Probe::start_compound(self, None, Body::Object)
     }
     fn serialize_struct(self, name: &'static str, _: usize) -> Result<Self, Self::Error> {
-        let guards = self.hold(1)?;
         let body = if name == RAW_VALUE {
             Body::Raw
         } else {
             Body::Object
         };
-        self.begin(guards, None, body);
-        Ok(self)
+        Probe::start_compound(self, None, body)
     }
     fn serialize_struct_variant(
         self,
@@ -688,20 +775,18 @@ impl ser::Serializer for &mut Probe<'_, '_> {
         variant: &'static str,
         _: usize,
     ) -> Result<Self, Self::Error> {
-        let guards = self.hold(2)?;
-        self.begin(guards, Some(variant), Body::Object);
-        Ok(self)
+        Probe::start_compound(self, Some(variant), Body::Object)
     }
     fn collect_str<T: ?Sized + std::fmt::Display>(self, _: &T) -> Result<(), Self::Error> {
         self.scalar()
     }
 }
 
-impl ser::SerializeSeq for &mut Probe<'_, '_> {
+impl<M: ProbeMode> ser::SerializeSeq for &mut Probe<M> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.apply_pending_parallel();
+        self.mode.apply_pending_parallel(self.depth, &mut self.open);
         self.next();
         value.serialize(&mut **self)
     }
@@ -711,46 +796,32 @@ impl ser::SerializeSeq for &mut Probe<'_, '_> {
     }
 }
 
-impl ser::SerializeTuple for &mut Probe<'_, '_> {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.next();
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        Probe::end(self);
-        Ok(())
-    }
+macro_rules! impl_probe_unnamed {
+    ($($trait:ident :: $method:ident),* $(,)?) => {
+        $(
+            impl<M: ProbeMode> ser::$trait for &mut Probe<M> {
+                type Ok = ();
+                type Error = serde_json::Error;
+                fn $method<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+                    self.next();
+                    value.serialize(&mut **self)
+                }
+                fn end(self) -> Result<(), Self::Error> {
+                    Probe::end(self);
+                    Ok(())
+                }
+            }
+        )*
+    };
 }
 
-impl ser::SerializeTupleStruct for &mut Probe<'_, '_> {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.next();
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        Probe::end(self);
-        Ok(())
-    }
-}
+impl_probe_unnamed!(
+    SerializeTuple::serialize_element,
+    SerializeTupleStruct::serialize_field,
+    SerializeTupleVariant::serialize_field,
+);
 
-impl ser::SerializeTupleVariant for &mut Probe<'_, '_> {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        self.next();
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        Probe::end(self);
-        Ok(())
-    }
-}
-
-impl ser::SerializeMap for &mut Probe<'_, '_> {
+impl<M: ProbeMode> ser::SerializeMap for &mut Probe<M> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
@@ -767,7 +838,7 @@ impl ser::SerializeMap for &mut Probe<'_, '_> {
     }
 }
 
-impl ser::SerializeStruct for &mut Probe<'_, '_> {
+impl<M: ProbeMode> ser::SerializeStruct for &mut Probe<M> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_field<T: ?Sized + Serialize>(
@@ -775,16 +846,7 @@ impl ser::SerializeStruct for &mut Probe<'_, '_> {
         name: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        self.next();
-        if self.keyed()
-            && self
-                .open
-                .last()
-                .is_some_and(|open| open.body == Body::Object)
-        {
-            self.places.key(self.depth, name);
-        }
-        value.serialize(&mut **self)
+        self.serialize_named_field(name, value)
     }
     fn end(self) -> Result<(), Self::Error> {
         Probe::end(self);
@@ -792,7 +854,7 @@ impl ser::SerializeStruct for &mut Probe<'_, '_> {
     }
 }
 
-impl ser::SerializeStructVariant for &mut Probe<'_, '_> {
+impl<M: ProbeMode> ser::SerializeStructVariant for &mut Probe<M> {
     type Ok = ();
     type Error = serde_json::Error;
     fn serialize_field<T: ?Sized + Serialize>(
@@ -800,11 +862,7 @@ impl ser::SerializeStructVariant for &mut Probe<'_, '_> {
         name: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        self.next();
-        if self.keyed() {
-            self.places.key(self.depth, name);
-        }
-        value.serialize(&mut **self)
+        self.serialize_named_field(name, value)
     }
     fn end(self) -> Result<(), Self::Error> {
         Probe::end(self);
@@ -812,15 +870,14 @@ impl ser::SerializeStructVariant for &mut Probe<'_, '_> {
     }
 }
 
-struct Key<'a, 'c, 'i> {
-    probe: &'a mut Probe<'c, 'i>,
+struct Key<'a, M> {
+    probe: &'a mut Probe<M>,
     keyed: bool,
 }
 
-impl Key<'_, '_, '_> {
+impl<M: ProbeMode> Key<'_, M> {
     fn refuse<T>(self) -> Result<T, serde_json::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
+        self.probe.scalar()?;
         Err(key_must_be_a_string())
     }
 
@@ -828,7 +885,7 @@ impl Key<'_, '_, '_> {
         self.probe.push_level()?;
         if self.keyed {
             let key = text();
-            self.probe.places.key(self.probe.depth, &key);
+            self.probe.mode.key(self.probe.depth, &key);
         }
         self.probe.pop_levels(1);
         Ok(())
@@ -839,7 +896,7 @@ fn key_must_be_a_string() -> serde_json::Error {
     serde_json::Error::custom("key must be a string")
 }
 
-impl ser::Serializer for Key<'_, '_, '_> {
+impl<M: ProbeMode> ser::Serializer for Key<'_, M> {
     type Ok = ();
     type Error = serde_json::Error;
     type SerializeSeq = ser::Impossible<(), serde_json::Error>;
@@ -984,498 +1041,6 @@ impl ser::Serializer for Key<'_, '_, '_> {
     }
     fn collect_str<T: ?Sized + std::fmt::Display>(self, value: &T) -> Result<(), Self::Error> {
         self.text(|| value.to_string())
-    }
-}
-
-struct LocalProbe {
-    floats: Floats,
-    depth: usize,
-    local_depth: u64,
-    headroom: Option<u64>,
-    open: Vec<(u8, bool, u8)>,
-    found_doc: bool,
-    refused: bool,
-}
-
-impl LocalProbe {
-    #[inline]
-    fn push_level(&mut self) -> Result<(), serde_json::Error> {
-        if self
-            .headroom
-            .is_some_and(|headroom| self.local_depth >= headroom)
-        {
-            self.refused = true;
-            return Err(serde_json::Error::custom(
-                "canonical JSON resource admission refused",
-            ));
-        }
-        self.local_depth += 1;
-        Ok(())
-    }
-
-    #[inline]
-    fn pop_levels(&mut self, levels: u8) {
-        self.local_depth -= u64::from(levels);
-    }
-
-    fn begin(&mut self, guards: u8, is_raw: bool, depth_delta: u8) {
-        self.depth += usize::from(depth_delta);
-        if depth_delta > 0 && self.depth > MAX_DOCUMENT_DEPTH {
-            self.found_doc = true;
-        }
-        self.open.push((guards, is_raw, depth_delta));
-    }
-
-    fn end(&mut self) {
-        if let Some((guards, _, depth_delta)) = self.open.pop() {
-            self.depth -= usize::from(depth_delta);
-            self.pop_levels(guards);
-        }
-    }
-
-    fn float(&mut self, value: f64) -> Result<(), serde_json::Error> {
-        self.push_level()?;
-        self.pop_levels(1);
-        if self.floats == Floats::Refused && !value.is_finite() {
-            return Err(serde_json::Error::custom("non-finite float"));
-        }
-        Ok(())
-    }
-
-    fn scalar(&mut self) -> Result<(), serde_json::Error> {
-        self.push_level()?;
-        self.pop_levels(1);
-        Ok(())
-    }
-}
-
-impl ser::Serializer for &mut LocalProbe {
-    type Ok = ();
-    type Error = serde_json::Error;
-    type SerializeSeq = Self;
-    type SerializeTuple = Self;
-    type SerializeTupleStruct = Self;
-    type SerializeTupleVariant = Self;
-    type SerializeMap = Self;
-    type SerializeStruct = Self;
-    type SerializeStructVariant = Self;
-
-    fn serialize_bool(self, _: bool) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_i8(self, _: i8) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_i16(self, _: i16) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_i32(self, _: i32) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_i64(self, _: i64) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_i128(self, _: i128) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_u8(self, _: u8) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_u16(self, _: u16) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_u32(self, _: u32) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_u64(self, _: u64) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_u128(self, _: u128) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_f32(self, value: f32) -> Result<(), Self::Error> {
-        self.float(f64::from(value))
-    }
-    fn serialize_f64(self, value: f64) -> Result<(), Self::Error> {
-        self.float(value)
-    }
-    fn serialize_char(self, _: char) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_str(self, value: &str) -> Result<(), Self::Error> {
-        self.push_level()?;
-        if self.open.last().is_some_and(|&(_, is_raw, _)| is_raw) {
-            let containers = match super::take_balanced(value.len()) {
-                Some(super::Balanced::Value { depth }) => depth,
-                Some(super::Balanced::Records { .. }) | None => super::text_depth(value),
-            };
-            if self.depth + containers > MAX_DOCUMENT_DEPTH {
-                self.found_doc = true;
-            }
-        }
-        self.pop_levels(1);
-        Ok(())
-    }
-    fn serialize_bytes(self, _: &[u8]) -> Result<(), Self::Error> {
-        self.push_level()?;
-        if self.depth + 1 > MAX_DOCUMENT_DEPTH {
-            self.found_doc = true;
-        }
-        self.pop_levels(1);
-        Ok(())
-    }
-    fn serialize_none(self) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), Self::Error> {
-        self.push_level()?;
-        let res = value.serialize(&mut *self);
-        self.pop_levels(1);
-        res
-    }
-    fn serialize_unit(self) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_unit_struct(self, _: &'static str) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_unit_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-    ) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        _: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        self.serialize_some(value)
-    }
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        self.push_level()?;
-        self.depth += 1;
-        if self.depth > MAX_DOCUMENT_DEPTH {
-            self.found_doc = true;
-        }
-        let res = value.serialize(&mut *self);
-        self.depth -= 1;
-        self.pop_levels(1);
-        res
-    }
-    fn serialize_seq(self, _: Option<usize>) -> Result<Self, Self::Error> {
-        self.push_level()?;
-        self.begin(1, false, 1);
-        Ok(self)
-    }
-    fn serialize_tuple(self, _: usize) -> Result<Self, Self::Error> {
-        self.push_level()?;
-        self.begin(1, false, 1);
-        Ok(self)
-    }
-    fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Result<Self, Self::Error> {
-        self.push_level()?;
-        self.begin(1, false, 1);
-        Ok(self)
-    }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self, Self::Error> {
-        self.push_level()?;
-        if let Err(err) = self.push_level() {
-            self.pop_levels(1);
-            return Err(err);
-        }
-        self.begin(2, false, 2);
-        Ok(self)
-    }
-    fn serialize_map(self, _: Option<usize>) -> Result<Self, Self::Error> {
-        self.push_level()?;
-        self.begin(1, false, 1);
-        Ok(self)
-    }
-    fn serialize_struct(self, name: &'static str, _: usize) -> Result<Self, Self::Error> {
-        self.push_level()?;
-        let is_raw = name == RAW_VALUE;
-        self.begin(1, is_raw, u8::from(!is_raw));
-        Ok(self)
-    }
-    fn serialize_struct_variant(
-        self,
-        name: &'static str,
-        variant_index: u32,
-        variant: &'static str,
-        len: usize,
-    ) -> Result<Self, Self::Error> {
-        self.serialize_tuple_variant(name, variant_index, variant, len)
-    }
-    fn collect_str<T: ?Sized + std::fmt::Display>(self, _: &T) -> Result<(), Self::Error> {
-        self.scalar()
-    }
-}
-
-impl ser::SerializeSeq for &mut LocalProbe {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        LocalProbe::end(self);
-        Ok(())
-    }
-}
-
-impl ser::SerializeTuple for &mut LocalProbe {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        LocalProbe::end(self);
-        Ok(())
-    }
-}
-
-impl ser::SerializeTupleStruct for &mut LocalProbe {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        LocalProbe::end(self);
-        Ok(())
-    }
-}
-
-impl ser::SerializeTupleVariant for &mut LocalProbe {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        LocalProbe::end(self);
-        Ok(())
-    }
-}
-
-impl ser::SerializeMap for &mut LocalProbe {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
-        key.serialize(LocalKey { probe: self })
-    }
-    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        LocalProbe::end(self);
-        Ok(())
-    }
-}
-
-impl ser::SerializeStruct for &mut LocalProbe {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        _: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        LocalProbe::end(self);
-        Ok(())
-    }
-}
-
-impl ser::SerializeStructVariant for &mut LocalProbe {
-    type Ok = ();
-    type Error = serde_json::Error;
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        _: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Result<(), Self::Error> {
-        LocalProbe::end(self);
-        Ok(())
-    }
-}
-
-struct LocalKey<'a> {
-    probe: &'a mut LocalProbe,
-}
-
-impl LocalKey<'_> {
-    fn refuse<T>(self) -> Result<T, serde_json::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
-    }
-}
-
-impl ser::Serializer for LocalKey<'_> {
-    type Ok = ();
-    type Error = serde_json::Error;
-    type SerializeSeq = ser::Impossible<(), serde_json::Error>;
-    type SerializeTuple = ser::Impossible<(), serde_json::Error>;
-    type SerializeTupleStruct = ser::Impossible<(), serde_json::Error>;
-    type SerializeTupleVariant = ser::Impossible<(), serde_json::Error>;
-    type SerializeMap = ser::Impossible<(), serde_json::Error>;
-    type SerializeStruct = ser::Impossible<(), serde_json::Error>;
-    type SerializeStructVariant = ser::Impossible<(), serde_json::Error>;
-
-    fn serialize_bool(self, _: bool) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_i8(self, _: i8) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_i16(self, _: i16) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_i32(self, _: i32) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_i64(self, _: i64) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_i128(self, _: i128) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_u8(self, _: u8) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_u16(self, _: u16) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_u32(self, _: u32) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_u64(self, _: u64) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_u128(self, _: u128) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_f32(self, value: f32) -> Result<(), Self::Error> {
-        self.probe.float(f64::from(value))?;
-        Err(key_must_be_a_string())
-    }
-    fn serialize_f64(self, value: f64) -> Result<(), Self::Error> {
-        self.probe.float(value)?;
-        Err(key_must_be_a_string())
-    }
-    fn serialize_char(self, _: char) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_str(self, _: &str) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_bytes(self, _: &[u8]) -> Result<(), Self::Error> {
-        self.refuse()
-    }
-    fn serialize_none(self) -> Result<(), Self::Error> {
-        self.refuse()
-    }
-    fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> Result<(), Self::Error> {
-        self.refuse()
-    }
-    fn serialize_unit(self) -> Result<(), Self::Error> {
-        self.refuse()
-    }
-    fn serialize_unit_struct(self, _: &'static str) -> Result<(), Self::Error> {
-        self.refuse()
-    }
-    fn serialize_unit_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-    ) -> Result<(), Self::Error> {
-        self.probe.scalar()
-    }
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        _: &'static str,
-        value: &T,
-    ) -> Result<(), Self::Error> {
-        let probe = &mut *self.probe;
-        probe.push_level()?;
-        let res = value.serialize(LocalKey { probe });
-        probe.pop_levels(1);
-        res
-    }
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: &T,
-    ) -> Result<(), Self::Error> {
-        self.refuse()
-    }
-    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        self.refuse()
-    }
-    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        self.refuse()
-    }
-    fn serialize_tuple_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        self.refuse()
-    }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        self.refuse()
-    }
-    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        self.refuse()
-    }
-    fn serialize_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeStruct, Self::Error> {
-        self.refuse()
-    }
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        self.refuse()
-    }
-    fn collect_str<T: ?Sized + std::fmt::Display>(self, _: &T) -> Result<(), Self::Error> {
-        self.probe.scalar()
     }
 }
 

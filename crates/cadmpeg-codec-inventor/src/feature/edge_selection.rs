@@ -13,6 +13,7 @@ use crate::{
     record_issue::{RecordIssue, RecordIssueFamily},
     rse::{RseInventory, SegmentKind},
 };
+use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 #[cfg(test)]
@@ -157,13 +158,6 @@ fn generated_candidate(record: &Record) -> bool {
             .tokens
             .iter()
             .any(|token| matches!(token, Token::SubIdent(name) if name == "NMx_Brep_Name_tag"))
-}
-
-pub(super) fn history_section(name: &str) -> bool {
-    matches!(
-        name,
-        "End-of-ASM-History-Section" | "End-of-ACIS-History-Section"
-    )
 }
 
 pub(super) const fn legacy_schema(schema: u32) -> bool {
@@ -405,7 +399,7 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
 
 fn is_edge(record: &Record) -> bool {
     matches!(record.head(), "edge" | "tedge")
-        || (history_section(&record.name)
+        || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "edge"))
 }
 
@@ -532,6 +526,12 @@ pub(super) fn inventory(
                 || super::PATTERN_FEATURE_TYPES.contains(&record.type_id)
             {
                 if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
+                    record_sources.insert(source);
+                }
+            } else if record.type_id == super::derived::COMPONENT_RECORD_TYPE {
+                if let Some(source) =
+                    super::derived::component_source_index(ctx, record.payload, version)?
+                {
                     record_sources.insert(source);
                 }
             }
