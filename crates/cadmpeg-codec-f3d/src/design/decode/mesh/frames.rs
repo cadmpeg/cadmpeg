@@ -3,6 +3,7 @@
 //! collection
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::View;
@@ -54,7 +55,12 @@ impl Members<'_> {
     }
 
     fn text(&mut self) -> Option<()> {
-        (_, self.at) = lp_utf16_bounded_view(self.record, self.at, 0..=self.record.len())?;
+        (_, self.at) = lp_utf16_bounded_view(
+            self.record,
+            self.at,
+            0..=self.record.len(),
+            Utf16Controls::Allow,
+        )?;
         Some(())
     }
 
@@ -81,7 +87,8 @@ impl Members<'_> {
 
     fn presentation(&mut self) -> Option<()> {
         self.text()?;
-        let (library, end) = lp_utf16_bounded_view(self.record, self.at, 36..=36)?;
+        let (library, end) =
+            lp_utf16_bounded_view(self.record, self.at, 36..=36, Utf16Controls::Allow)?;
         library
             .to_owned_string()
             .eq_ignore_ascii_case(PHYSICAL_MATERIAL_LIBRARY_ID)

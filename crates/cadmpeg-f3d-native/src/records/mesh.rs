@@ -121,21 +121,30 @@ impl DesignOccurrenceKey {
     }
 }
 
+fn try_identity_key(
+    value: String,
+    admit: impl FnOnce(&str) -> bool,
+    err: &'static str,
+) -> Result<cadmpeg_ir::ids::IdentityKey, String> {
+    if !admit(&value) {
+        return Err(err.into());
+    }
+    cadmpeg_ir::ids::IdentityKey::try_new(value).map_err(|error| error.to_string())
+}
+
 impl TryFrom<String> for DesignOccurrenceKey {
     type Error = String;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !Self::is_decimal_key(&value)
-            && !Self::is_library_key(&value)
-            && !crate::bytes::is_guid_relaxed(&value)
-        {
-            return Err(
-                "occurrence key must be a relaxed GUID, a positive decimal key or a library component key"
-                    .into(),
-            );
-        }
-        cadmpeg_ir::ids::IdentityKey::try_new(value)
-            .map(Self)
-            .map_err(|error| error.to_string())
+        try_identity_key(
+            value,
+            |value| {
+                Self::is_decimal_key(value)
+                    || Self::is_library_key(value)
+                    || crate::bytes::is_guid_relaxed(value)
+            },
+            "occurrence key must be a relaxed GUID, a positive decimal key or a library component key",
+        )
+        .map(Self)
     }
 }
 
@@ -194,14 +203,12 @@ impl DesignRelaxedGuidText {
 impl TryFrom<String> for DesignRelaxedGuidText {
     type Error = String;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !crate::bytes::is_guid_relaxed(&value) {
-            return Err(
-                "GUID must be 36 through 38 alphanumeric, hyphen, or underscore characters".into(),
-            );
-        }
-        cadmpeg_ir::ids::IdentityKey::try_new(value)
-            .map(Self)
-            .map_err(|error| error.to_string())
+        try_identity_key(
+            value,
+            crate::bytes::is_guid_relaxed,
+            "GUID must be 36 through 38 alphanumeric, hyphen, or underscore characters",
+        )
+        .map(Self)
     }
 }
 

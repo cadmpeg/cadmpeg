@@ -10,10 +10,6 @@ use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{SourceProvenance, StreamName};
 
-pub(crate) fn is_fatal(error: &CodecError) -> bool {
-    matches!(error, CodecError::Io(_) | CodecError::ResourceLimit(_))
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DesignRecord<'a> {
     stream: &'a str,
@@ -215,7 +211,7 @@ pub(crate) fn contain<T>(
 ) -> Result<Option<T>, CodecError> {
     match result {
         Ok(record) => Ok(Some(record)),
-        Err(error) if is_fatal(&error) => Err(error),
+        Err(error) if error.is_fatal() => Err(error),
         Err(error) => {
             give_up(&error)?;
             Ok(None)

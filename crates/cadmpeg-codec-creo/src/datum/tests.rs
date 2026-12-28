@@ -147,3 +147,20 @@ fn datum_outline_constructor_requires_one_plane() {
         ]
     );
 }
+
+#[test]
+fn unreadable_datum_plane_row_reports_loss() {
+    let mut datum = b"srf_array\0\xf8\x01".to_vec();
+    datum.extend([4, 0x22, 1, 1, 1, 0]);
+    datum.extend([0x0f; 4]);
+    for value in [2.0_f64, 1.0, 3.0, 5.0, 4.0, -3.0] {
+        datum.extend(ieee8(value));
+    }
+    let result = crate::test_support::decode_section("ActDatums", datum);
+    let code = crate::loss::CreoLossCode::ConstructionPlaneUnread.kind();
+    assert!(
+        result.report().losses.iter().any(|loss| loss.code == code),
+        "expected ConstructionPlaneUnread loss, got {:?}",
+        result.report().losses
+    );
+}

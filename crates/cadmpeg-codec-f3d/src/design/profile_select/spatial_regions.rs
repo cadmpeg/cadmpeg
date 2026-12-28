@@ -229,21 +229,11 @@ fn ring_profile(
 /// Each of them is a boundary curve, or traces the same geometry as one.
 fn boundary_profile(frame: &SpatialFrame<'_>, named: &[&SpatialSketchEntity]) -> Option<u32> {
     let first = named.first()?;
-    let mut matches = frame
-        .sketch
-        .profiles
-        .iter()
-        .enumerate()
-        .filter(|(_, profile)| {
-            profile
-                .boundary
-                .iter()
-                .any(|use_| &use_.entity == first.id())
-        });
-    let (index, profile) = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
+    let index = super::picked_loops::sole_loop(super::picked_loops::loops_using(
+        &frame.sketch.profiles,
+        first.id(),
+    ))?;
+    let profile = frame.sketch.profiles.get(usize::try_from(index).ok()?)?;
     let mut boundary = Vec::new();
     for use_ in &profile.boundary {
         let mut curves = frame
@@ -265,7 +255,7 @@ fn boundary_profile(frame: &SpatialFrame<'_>, named: &[&SpatialSketchEntity]) ->
         && boundary
             .iter()
             .all(|curve| named.iter().any(|member| traces(member, curve)));
-    exact.then(|| u32::try_from(index).ok()).flatten()
+    exact.then_some(index)
 }
 
 pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) -> Option<Vec<u32>> {

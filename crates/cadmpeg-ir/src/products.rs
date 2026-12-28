@@ -325,6 +325,21 @@ pub(crate) fn unplaced_definitions(
     })
 }
 
+/// The definitions at the top of `model`: those of its root file, or, in a
+/// model without one, each unplaced definition that places others and a
+/// definition that is alone in the model.
+#[must_use]
+pub fn top_definitions(model: &crate::document::Model) -> Vec<&ProductDefinition> {
+    let definitions = &model.product_definitions;
+    let roots: Vec<_> = definitions.iter().filter(|top| top.is_root()).collect();
+    if !roots.is_empty() {
+        return roots;
+    }
+    unplaced_definitions(model)
+        .filter(|top| !top.occurrences.is_empty() || definitions.len() == 1)
+        .collect()
+}
+
 /// The factory definition and configuration a table-driven member came from:
 /// at least one of them, except on a definition marked `unstated`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
@@ -656,7 +671,7 @@ pub fn relist<I: Ord + Clone>(
             None => true,
         });
     }
-    for (id, owner) in places {
+    for (id, owner) in owners {
         if listed.insert(id) {
             list(&mut definitions[owner]).push(id.clone());
         }

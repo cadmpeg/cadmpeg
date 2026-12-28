@@ -694,7 +694,7 @@ pub(super) fn resolve_mixed_boundary_program(
         let Some(edge_lane) = edge_lanes.get_mut(ordinal) else {
             return Ok(None);
         };
-        for face in super::super::face_resolution::effective_faces(reference) {
+        for face in crate::design::face_resolve::effective_faces(reference) {
             if let Some(slot) = super::super::body_closures::stable_ref(face.as_str()) {
                 if index.boundaries.contains_key(&slot) {
                     face_lane.insert(slot);

@@ -1287,7 +1287,7 @@ fn spine_points(
         let [low, high] = some!(domain);
         for sample in 0..=SPINE_SAMPLES {
             let at = low + (high - low) * f64::from(sample) / f64::from(SPINE_SAMPLES);
-            if let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+            if let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                 budget.ctx, solved, at,
             ))? {
                 points.push(point.get());

@@ -253,6 +253,8 @@ mod tests {
             let loops = BTreeMap::new();
             let vertex_lists = BTreeMap::new();
             let edge_lists = BTreeMap::new();
+            let entries = BTreeMap::new();
+            let records = BTreeMap::new();
             let shared = BrepSharedContext {
                 ir: &ir,
                 surface_positions: &surface_positions,
@@ -262,6 +264,12 @@ mod tests {
                 loops: &loops,
                 vertex_lists: &vertex_lists,
                 edge_lists: &edge_lists,
+                entries: &entries,
+                records: &records,
+                precision: crate::global::RealPrecision {
+                    single_significance: 6,
+                    double_significance: 15,
+                },
                 factor: 1.0,
                 tolerance: 1.0e-6,
                 _marker: std::marker::PhantomData,
