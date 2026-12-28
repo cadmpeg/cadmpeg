@@ -212,7 +212,7 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 8 * 1024 * 1024;
-    let positions = crate::test_support::with_decode_policy(&policy, |ctx| {
+    let (positions, _) = crate::test_support::with_decode_policy(&policy, |ctx| {
         decode(ctx, &bytes, &records, &scope, &types, None)
             .unwrap()
             .unwrap()
@@ -341,7 +341,7 @@ fn a_budget_that_refuses_the_rows_leaves_the_position_unread_and_the_decode_runn
         crate::test_support::with_decode_context(|ctx| {
             let available = ctx.retained_bytes_available();
             let read = decode(ctx, &bytes, &records, &scope, &types, None).unwrap();
-            assert_eq!(read.unwrap().rows.len(), 4096);
+            assert_eq!(read.unwrap().0.rows.len(), 4096);
             assert!(ctx.retained_bytes_available() < available);
         });
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
@@ -379,7 +379,7 @@ fn a_version_four_position_keeps_its_fixed_row_when_a_budget_refuses_its_joint_l
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let read = decode(ctx, &bytes, &records, &scope, &types, None).unwrap();
             assert!(ctx.resource_refusal().is_none());
-            readings.push(read.map(|positions| {
+            readings.push(read.map(|(positions, _)| {
                 assert_eq!(positions.rows[0].target.value, 700);
                 positions.prefix.is_some()
             }));
