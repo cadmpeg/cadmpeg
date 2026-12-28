@@ -55,7 +55,7 @@ impl GeometryFindings {
     }
 }
 
-fn topology_record_count(geometry: &cadmpeg_ir::document::Topology) -> usize {
+fn topology_record_count(geometry: &cadmpeg_ir::brep::Topology) -> usize {
     geometry.bodies.len()
         + geometry.regions.len()
         + geometry.shells.len()

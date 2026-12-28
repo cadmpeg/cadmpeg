@@ -2156,7 +2156,7 @@ struct TrimTopology<'a> {
 }
 
 impl<'a> TrimTopology<'a> {
-    fn new(geometry: &'a cadmpeg_ir::document::Topology) -> Self {
+    fn new(geometry: &'a cadmpeg_ir::brep::Topology) -> Self {
         Self {
             records: TopologyRecords::new(geometry),
             coordinate_scale: geometry

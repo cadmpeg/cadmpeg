@@ -36,7 +36,7 @@ pub fn plan_brep_file(
             Some((complete, losses)) => (Cow::Owned(complete), losses),
             None => (Cow::Borrowed(ir), Vec::new()),
         };
-    let placed = match cadmpeg_ir::products::placed::placements(&complete) {
+    let placed = match cadmpeg_ir::queries::placed::placements(&complete) {
         Ok(placements) => placements.bodies,
         Err(reason) => {
             losses.push(FreecadLossCode::WriterRecordOmitted.note(format!(

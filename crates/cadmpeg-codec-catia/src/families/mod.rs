@@ -160,7 +160,7 @@ pub(in crate::families) fn attach_unbound_point_owner(
         admission.charge()?;
     }
     ir.geometry.push_wire_body(
-        cadmpeg_ir::topology::wire_body::WireBodyIds {
+        cadmpeg_ir::brep::wire_body::WireBodyIds {
             body: body_id,
             region: region_id,
             shell: shell_id,

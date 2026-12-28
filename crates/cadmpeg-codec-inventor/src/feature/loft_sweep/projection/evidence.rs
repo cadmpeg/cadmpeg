@@ -11,7 +11,7 @@ use crate::loss::InventorLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface, TorusSurface};
 use cadmpeg_ir::geometry::lofts::LoftMemberForm;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;

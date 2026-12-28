@@ -1277,7 +1277,7 @@ fn project_design<'a>(
     history: &history::History,
     inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
-    let refused = cadmpeg_ir::design::projection::project_layer(
+    let refused = cadmpeg_ir::changes::projection::project_layer(
         ctx,
         &cadmpeg_ir::codec_id!("onshape"),
         ir,

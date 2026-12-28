@@ -14,7 +14,8 @@ use cadmpeg_ir::codec::write::{
     NativeDispositions,
 };
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::products::{Absence, Occurrence, Presence};
+use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;

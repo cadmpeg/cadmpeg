@@ -51,7 +51,7 @@ use cadmpeg_core::CodecError;
 use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
 };
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::eval::admission::ModelEvaluationPass;
 use crate::eval::carrier_ends::{
     compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,

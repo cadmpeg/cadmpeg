@@ -21,9 +21,9 @@ use super::ids::{ContainerId, PublicationId};
 use super::names::{CodecName, NameKind, NativeName, TopoName};
 use super::ops::sketch::{Planar, SketchEntity};
 use super::refs::{ConfigurationRef, EntityRef, Position};
+use crate::brep::Topology;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
-use crate::document::Topology;
 use crate::geometry::parallel::planes;
 use crate::geometry::{InlineCurve, InlineSurface};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
@@ -34,8 +34,6 @@ use crate::structural_order::StructuralOrd;
 use crate::topology::Sense;
 use crate::units::UnitVector3;
 use crate::units::{FinitePoint2, FinitePoint3};
-
-mod witness;
 
 mod sealed {
     pub trait Order {}

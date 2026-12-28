@@ -16,9 +16,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::partial_topology_omitted;
+use crate::brep::Topology;
 use crate::design::selection::{MemberOrder, PickDomain, PickResolution, Picked, Picks, Selection};
 use crate::design::walk::{Visit, Walk};
-use crate::document::{CadIr, Topology};
+use crate::document::CadIr;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, RegionId, ShellId};
 use crate::process::operation::{GeometrySource, ToolAxisControl};

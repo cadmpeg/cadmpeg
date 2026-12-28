@@ -11,8 +11,9 @@ use crate::native::operation::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::ProceduralOwners;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
-use cadmpeg_ir::document::{CadIr, ProceduralOwners};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{

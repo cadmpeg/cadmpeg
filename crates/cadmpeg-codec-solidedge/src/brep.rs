@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primary partition topology and carrier projection.
 
-use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
+use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1428,7 +1428,7 @@ pub(crate) fn project(
             ..Edge::new(edge_id(stream, edge), carrier)
         });
     }
-    let mut admission = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
     for stated in std::mem::take(&mut emitted.constructions) {
         if let Err(error) = admission.add(&mut ir.geometry, &stated.curve, stated.construction)? {
             losses.push(SolidEdgeLossCode::CurveConstructionDropped.note(format!(

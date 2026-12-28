@@ -714,7 +714,7 @@ fn source_less_pad_uses_live_arithmetic_without_a_geometry_or_parameter_cache() 
     let mut ir = design::cube();
     ir.source = None;
     ir.native = Native::default();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.model.product_definitions[0].bodies.clear();
     add_rectangle(&mut ir, "Outline", 0.0, 8.0, 5.0);
     let depth = design::push_length(&mut ir, "Boss", "depth", 1.0);
@@ -1343,7 +1343,7 @@ fn expect_history_without_last_relation(ir: &cadmpeg_ir::CadIr) {
 }
 
 fn without_bodies(mut ir: cadmpeg_ir::CadIr) -> cadmpeg_ir::CadIr {
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.model.product_definitions[0].bodies.clear();
     ir.design.scopes[0].current.clear();
     ir

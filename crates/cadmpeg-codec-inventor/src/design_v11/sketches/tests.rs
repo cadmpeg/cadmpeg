@@ -167,7 +167,7 @@ fn project_reads(
     crate::design_v11::project_history(&ctx, &mut ir.document, reads, false, &mut Vec::new())
         .expect("history");
     let losses = project(&ctx, &mut ir.document, reads).expect("sketches");
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.document.design,
         &cadmpeg_ir::codec_id!("inventor"),
     );

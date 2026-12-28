@@ -505,7 +505,7 @@ pub(super) fn read<'a>(
                 .source_holds(cadmpeg_core::decode::ArenaClass::Design);
         }
     } else if let Some(root) = root {
-        cadmpeg_ir::design::projection::project_layer(
+        cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("onshape"),
             &mut model.ir,

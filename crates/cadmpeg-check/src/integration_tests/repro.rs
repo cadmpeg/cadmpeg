@@ -187,7 +187,7 @@ fn repro_classified_source_keeps_codec_and_strips_declarations() {
             cadmpeg_core::nonblank_literal!("carrier"),
             "PLANTED_MEMBER/source.cad",
         );
-    document.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+    document.source = Some(cadmpeg_ir::SourceMeta::classified(
         DialectLayers::of(matched),
         std::collections::BTreeMap::default(),
     ));

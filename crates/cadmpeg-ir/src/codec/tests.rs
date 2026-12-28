@@ -267,7 +267,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
         let mut decoded = decoded(with_parameter(
             unit_cube().expect("valid unit cube fixture"),
         ));
-        crate::design::projection::project_layer(
+        crate::changes::projection::project_layer(
             ctx,
             &cadmpeg_core::codec_id!("test"),
             &mut decoded.ir,

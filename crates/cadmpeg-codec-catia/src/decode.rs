@@ -63,7 +63,7 @@ struct EntityIds<'a, 'b, 'c> {
     map: &'a mut MapId<'c>,
 }
 
-impl cadmpeg_ir::document::EntityRewrite for EntityIds<'_, '_, '_> {
+impl cadmpeg_ir::arenas::home::EntityRewrite for EntityIds<'_, '_, '_> {
     type Error = CodecError;
 
     fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
@@ -1130,7 +1130,7 @@ legacy_named_value_count = legacy.named_values,
             .map_or_else(std::collections::BTreeMap::new, |(scene, mds)| {
                 scene.symbols(mds)
             });
-        let projected = cadmpeg_ir::design::projection::project_layer(
+        let projected = cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("catia"),
             &mut ir,

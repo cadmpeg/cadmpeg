@@ -3491,7 +3491,7 @@ fn preceding_profile_feature_dependencies<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
     payloads: &[ShapePayloadMeta],
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     feature_order: ProfileFeatureOrder<'a>,
     in_cycle: &BTreeSet<String>,
     attachment_owners: &HashSet<&str>,

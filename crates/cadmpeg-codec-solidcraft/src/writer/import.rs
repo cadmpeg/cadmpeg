@@ -16,7 +16,7 @@ use super::builder::Encoding;
 
 pub(super) fn boundary_ir(
     source: &CadIr,
-    topology: &cadmpeg_ir::document::Topology,
+    topology: &cadmpeg_ir::brep::Topology,
     scope: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> CadIr {
     let mut ir = CadIr::empty();

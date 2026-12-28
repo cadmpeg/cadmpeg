@@ -3,8 +3,9 @@
 use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, design_findings, family_findings, set_base,
 };
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};

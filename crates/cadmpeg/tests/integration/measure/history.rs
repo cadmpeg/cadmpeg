@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::binary_support::assert_refused;
 use crate::support::bare_feature;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, OccurrenceOverride, Overrides,
 };
@@ -22,7 +23,6 @@ use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, EvaluationId, Featur
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,

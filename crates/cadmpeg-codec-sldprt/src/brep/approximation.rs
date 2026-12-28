@@ -117,7 +117,7 @@ struct ModelLookups<'a> {
 }
 
 impl<'a> ModelLookups<'a> {
-    fn new(model: &'a cadmpeg_ir::document::Topology) -> Self {
+    fn new(model: &'a cadmpeg_ir::brep::Topology) -> Self {
         Self {
             records: TopologyRecords::new(model),
             surface_stamps: std::collections::HashMap::default(),
@@ -128,7 +128,7 @@ impl<'a> ModelLookups<'a> {
 impl ApproximationCounts {
     pub(super) fn measure_model(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let mut lookups = ModelLookups::new(model);
@@ -142,7 +142,7 @@ impl ApproximationCounts {
     #[cfg(test)]
     pub(super) fn intersection_supports(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let mut lookups = ModelLookups::new(model);
@@ -151,7 +151,7 @@ impl ApproximationCounts {
 
     fn intersection_supports_with<'a>(
         &mut self,
-        model: &'a cadmpeg_ir::document::Topology,
+        model: &'a cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         lookups: &mut ModelLookups<'a>,
     ) -> Result<(), cadmpeg_core::CodecError> {
@@ -247,7 +247,7 @@ impl ApproximationCounts {
     #[cfg(test)]
     pub(super) fn intersection_side_pcurves(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let requested = cadmpeg_core::parallelism();
@@ -257,7 +257,7 @@ impl ApproximationCounts {
     #[cfg(test)]
     fn intersection_side_pcurves_with_workers(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         requested_workers: usize,
     ) -> Result<(), cadmpeg_core::CodecError> {
@@ -267,7 +267,7 @@ impl ApproximationCounts {
 
     fn intersection_side_pcurves_with<'a>(
         &mut self,
-        model: &'a cadmpeg_ir::document::Topology,
+        model: &'a cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         lookups: &mut ModelLookups<'a>,
         requested_workers: usize,

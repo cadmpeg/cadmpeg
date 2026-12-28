@@ -7,9 +7,10 @@ use cadmpeg_core::decode::DecodePolicy;
 
 use super::super::{widen_measuring, Measured};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
+use crate::brep::Topology;
 use crate::design::evaluation::{StateBase, StateDelta};
 use crate::design::refs::RecordRef;
-use crate::document::{CadIr, Topology};
+use crate::document::CadIr;
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
