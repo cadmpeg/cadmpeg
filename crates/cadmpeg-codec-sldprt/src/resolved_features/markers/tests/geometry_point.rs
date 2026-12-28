@@ -7,6 +7,7 @@ use crate::resolved_features::endpoints::extended_identity_inline_line_record;
 use crate::resolved_features::{
     LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
 };
+use cadmpeg_ir::units::FiniteVector;
 
 fn write_tail(payload: &mut [u8], tag: usize, point: [f64; 2], state: u32, between: [u8; 6]) {
     payload[tag..tag + 2].copy_from_slice(&[0x1e, 0x00]);
@@ -51,11 +52,11 @@ fn both_geometry_point_layouts_read_one_tail() {
     let legacy = legacy_point(point, [0; 6]);
     let current = current_point(SKETCH_MARKER, point, [0, 0, 0, 0, 1, 0]);
     assert_eq!(
-        compact_legacy_embedded_geometry_coordinates(&legacy, 0).map(|value| value.get()),
+        compact_legacy_embedded_geometry_coordinates(&legacy, 0).map(FiniteVector::get),
         Some(point)
     );
     assert_eq!(
-        compact_geometry_locus_point_coordinates(&current, 0).map(|value| value.get()),
+        compact_geometry_locus_point_coordinates(&current, 0).map(FiniteVector::get),
         Some(point)
     );
     assert!(compact_legacy_embedded_geometry_coordinates(
