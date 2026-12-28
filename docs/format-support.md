@@ -102,6 +102,10 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ProSTEP iViP EDMD / IDX `.idx`                     | L0    |
 | OpenSCAD `.csg` and `.scad`                        | L0    |
 | Universal 3D and 3D PDF `.u3d` and `.pdf`          | L0    |
+| Quality Information Framework (`.qif`)             | L0    |
+| VDA-FS `.vda`                                      | L0    |
+| Scalable Vector Graphics `.svg`                    | L2    |
+| Autodesk Navisworks `.nwd` and `.nwc`              | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1579,6 +1583,115 @@ File header parsing, 4-byte-aligned block walking, modifier-chain unpacking, met
 - **Write:** None.
 
 See [`formats/u3d.md`](formats/u3d.md) and [`formats/u3d-open-items.md`](formats/u3d-open-items.md).
+
+## Quality Information Framework (`.qif`)
+
+**Container and kernel:** ISO 23952 Quality Information Framework (`.qif`) standalone UTF-8 XML documents rooted at `<QIFDocument>`.
+
+<!-- generated: dialects qif -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `qif:3.0`     | detected               | none  |
+| `qif:2.1`     | detected               | none  |
+| `qif:2.0`     | detected               | none  |
+| `qif:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects qif -->
+
+Content detection for `<QIFDocument>` XML documents, QIF 2.0 / 2.1 / 3.0 dialect classification, `<Header>` and `<FileUnits>` extraction with linear and angular unit conversion, `<Product>` hierarchy and transform lowering, ASCII `<SurfaceMesh>` / `<FaceMesh>` tessellation and `<PointCloud>` lowering, PMI/GD&T and metrology inventory reporting, and explicit typed pending losses establish L0. Exact B-rep curve and surface decoding, binary mesh array decoding, semantic PMI/GD&T lowering, and metrology plan/result lowering block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects UTF-8 `<QIFDocument>` XML documents (with optional BOM, XML declarations, comments, and namespace prefixes) across QIF 2.0, 2.1, and 3.0 while rejecting non-QIF XML documents (`svg`, `3DXML`, `EDMDDataSet`, `uos`, `ifcXML`). Unrecognized or absent `versionQIF` values recover under `qif:unknown` using the `qif:3.0` grammar with `qif/source.dialect-unverified`.
+- **Metadata, units, and product structure:** Extracts `<QPId>`, `<Header>`, `<StandardsDefinitions>`, and `<FileUnits>/<PrimaryUnits>` linear/angular unit conversions into `SourceMeta` attributes and `UnitSystem`. Lowers `<PartSet>`, `<AssemblySet>`, `<ComponentSet>`, and `<TransformSet>` into `ProductDefinition` and `Occurrence` records with millimeter-scaled placements and explicit losses for unresolved references, placement cycles, invalid transforms, and unresolved external definitions.
+- **Meshes, point clouds, and pending domains:** Lowers ASCII `<SurfaceMesh>` / `<FaceMesh>` triangles and `<PointCloud>` records into CADIR `Tessellation` and `PointCloud` arenas bound to their owning product definitions. Emits explicit losses for exact B-rep (`qif/brep.decode-pending`), binary mesh arrays (`qif/mesh.binary-decode-pending`), PMI/GD&T (`qif/pmi.decode-pending`), and metrology plans/results (`qif/metrology.decode-pending`).
+- **Write:** None.
+
+See [`formats/qif.md`](formats/qif.md) and [`formats/qif-open-items.md`](formats/qif-open-items.md).
+
+## VDA-FS `.vda`
+
+**Container and kernel:** DIN 66301 VDA-FS fixed 80-column ASCII card format across VDA-FS 1.0 (`vda:v1`) and VDA-FS 2.0 (`vda:v2`) for automotive free-form curves, tensor-product polynomial surfaces, point clouds, and trimmed faces.
+
+<!-- generated: dialects vda -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `vda:v1`      | detected | none  |
+| `vda:v2`      | detected | none  |
+| `vda:unknown` | refused  | none  |
+
+<!-- /generated: dialects vda -->
+
+Content detection separating VDA-FS ASCII framing from IGES, STEP, DXF, IDF, OpenSCAD, and BRep, bounded 80-column statement parsing, `HEADER / n` metadata and unit extraction, exact power-basis to B-spline/NURBS conversion for `CURVE` and `SURF`, `POINT`/`PSET`/`MDI`/`CIRCLE`/`GROUP`/`SET`/`BEGINSET`/`TMAT` lowering, and explicit typed losses for untrimmed `FACE` boundaries and `TOP` adjacency establish L0. Checked-in real-file evaluation fixtures, `FACE` trimming loop reconstruction (`VDA-01`), and `TOP` adjacency stitching (`VDA-02`) block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects DIN 66301 VDA-FS ASCII files (`HEADER / n`, VDA entity statements, `$$` comments, and `END`) while rejecting IGES Fixed ASCII (column-73 section tags), STEP Part 21, DXF, IDF, OpenSCAD, BRep, XML, and binary streams.
+- **Geometry and metadata:** Extracts `HEADER / n` metadata (author, sender, system, date, project, part, units, linear tolerance), lowers `POINT` into wire vertices, `PSET`/`MDI` into `PointCloud` records (preserving `MDI` normals), `CIRCLE` into exact `CircleCurve` edges, `CURVE` piecewise polynomials into exact clamped `NurbsCurve` edges, `SURF` tensor-product patches into exact clamped `NurbsSurface` sheet faces, `GROUP`/`SET`/`BEGINSET` into `PresentationLayer` records, and `TMAT`/`TLIST`/`TRANS`/`COPY` into affine `Transform` placements. Emits explicit typed losses for untrimmed `FACE` boundaries (`vda/face.trimming-not-transferred`), standalone `CONS` (`vda/cons.not-transferred`), `TOP` adjacency (`vda/top.adjacency-not-transferred`), standalone transforms (`vda/tmat.standalone-not-transferred`), discontinuities, and invalid/unsupported statements.
+- **Write:** None.
+
+See [`formats/vda.md`](formats/vda.md) and [`formats/vda-open-items.md`](formats/vda-open-items.md).
+
+## Scalable Vector Graphics `.svg`
+
+**Container and kernel:** W3C Scalable Vector Graphics 1.0, 1.1, Tiny 1.2, and 2.0 XML documents (`.svg`) carrying 2D vector and sketch geometry.
+
+<!-- generated: dialects svg -->
+
+**Ladder: L2.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `svg:1.0`     | detected               | none  |
+| `svg:1.1`     | detected               | none  |
+| `svg:1.2`     | detected               | none  |
+| `svg:2.0`     | detected               | none  |
+| `svg:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects svg -->
+
+Content detection separating `<svg>` from non-SVG XML formats, physical unit (`mm`, `cm`, `in`, `pt`, `pc`, `px` at 96 DPI) and `viewBox`/`preserveAspectRatio` scaling, nested `<g>` groups with full 2D `transform` lists, cycle- and budget-guarded `<defs>`/`<use>` expansion, basic shapes (`<line>`, `<rect>` with `rx`/`ry`, `<circle>`, `<ellipse>`, `<polyline>`, `<polygon>`), full W3C `<path>` grammar (`M/m`, `L/l`, `H/h`, `V/v`, `C/c`, `S/s`, `Q/q`, `T/t`, `A/a`, `Z/z`), and CADIR XY wire-body and planar sketch/loop lowering establish L2. 3D B-rep (L3), parametric feature history (L4), parametric design completeness (L6), and 3D assemblies (L7) are inapplicable to 2D SVG documents. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Detection and framing:** Detects `<svg>` and `<prefix:svg>` XML documents across optional UTF-8 BOM, XML declarations, comments, and `DOCTYPE` declarations while rejecting non-SVG XML formats (3DXML, QIF, IDX, STEP XML, IFC XML, HTML) and foreign namespaces. Parses XML under the decode session's bounded `roxmltree` limits.
+- **2D geometry and sketch lowering (L2):** Scales physical units (`mm`, `cm`, `in`, `pt`, `pc`, `Q`, `px` at 96 DPI) and `viewBox`/`preserveAspectRatio` into right-handed CADIR XY millimeters, composes nested `<g>` transforms (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), expands `<defs>`/`<symbol>`/`<use>` with cycle and expansion-budget guards, and lowers lines, rounded rectangles, circles, ellipses, polylines, polygons, quadratic/cubic Beziers (as exact NURBS), and elliptical arcs into `BodyKind::Wire` topology (at `Geometry` and `Design` depths) and planar `Sketch`/`SketchEntity`/`SketchLoop` records grouped by `<g>` containers (at `Design` depth).
+- **Explicit losses:** Emits typed `svg/*` losses for assumed 96 DPI pixel units, unresolved relative CSS units, malformed transforms/paths/attributes, degenerate curves, `<use>` cycles/missing/external refs/caps, CSS/presentation styling, paint servers (gradients/patterns), filters/clips/masks/markers, `<text>`, raster `<image>`/`<foreignObject>`, and `<script>`/animations.
+- **Write:** None.
+
+See [`formats/svg.md`](formats/svg.md) and [`formats/svg-open-items.md`](formats/svg-open-items.md).
+
+## Autodesk Navisworks `.nwd` and `.nwc`
+
+**Container and kernel:** Autodesk Navisworks proprietary `#LcUStream` binary stream containers (PRONOM `fmt/857`..`fmt/860`) for published federated review documents (`.nwd`, `nwd:nwd`) and single-source conversion caches (`.nwc`, `nwd:nwc`), plus explicit `NavisWorks`/`Navisworks` labeled binary headers and Navisworks-specific Compound File Binary wrappers.
+
+<!-- generated: dialects nwd -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `nwd:nwd`     | detected               | none  |
+| `nwd:nwc`     | detected               | none  |
+| `nwd:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects nwd -->
+
+Content detection distinguishing Navisworks `#LcUStream`, labeled binary, and Navisworks-specific CFB containers from Revit, SolidWorks, Inventor, Solid Edge, DWG, DWF, and generic ZIP/OLE2 files, container header parsing, bounded embedded zlib stream inspection under `WorkBudget`, publish metadata and read-only protection/expiry flag extraction, and explicit typed losses establish L0. Opaque `lichunk` binary serialization, scene-graph hierarchy, tessellated geometry fragments, saved viewpoints, clash tests, and object property tables block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects `#LcUStream-V<major>.<minor>` binary streams (`lichunk-*`, `navisworks:*`, `lizlib`, `nwd`/`nwc`), explicit `NavisWorks`/`Navisworks` labeled binary headers, and CFB containers carrying Navisworks-exclusive streams while rejecting unrelated binary, ZIP, and OLE2 formats. Recovers truncated `#LcUStream` prefixes under `nwd:unknown` with `nwd/container.noncanonical` and `nwd/header.unreadable` on forced open.
+- **Metadata, streams, and protection flags:** Probes embedded RFC 1950 zlib streams and raw body segments under `WorkBudget` and `DecodeContext` decompression limits; extracts bounded publish metadata (`title`, `author`, `publisher`, `copyright`, `subject`, `published_for`, `comments`, `keywords`, `source_file`) and read-only protection/expiry indicators (`password_protected`, `display_at_password`, `expiry_date`, `may_be_resaved`, `prevent_property_export`) without circumventing access controls; and emits explicit pending losses (`nwd/scene-graph.decode-pending`, `nwd/geometry.decode-pending`, `nwd/viewpoints.decode-pending`, `nwd/clash-tests.decode-pending`, `nwd/property-tables.decode-pending`, `nwd/security.password-protected`, `nwd/security.expiry-present`).
+- **Write:** None.
+
+See [`formats/nwd.md`](formats/nwd.md) and [`formats/nwd-open-items.md`](formats/nwd-open-items.md).
 
 ## Maintaining these profiles
 
