@@ -392,6 +392,7 @@ mod tests {
                 "topology.body-fields-unprojected",
                 "topology.body-child-parts-assumed",
                 "topology.record-unresolved",
+                "topology.group-membership-unresolved",
                 "topology.wire-not-transferred",
                 "topology.coedge-curve-unresolved",
                 "geometry.pcurve-not-transferred",
