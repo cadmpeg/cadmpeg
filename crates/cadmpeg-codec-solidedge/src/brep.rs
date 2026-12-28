@@ -3021,13 +3021,13 @@ mod tests {
     fn trimmed_intersection_ring_checks_chart_limits_and_fallback() {
         use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
         let radius = 1.0_f64;
-        let circle_points = |count: usize, gap: f64| -> Vec<[f64; 3]> {
+        let circle_points = |count: u32, gap: f64| -> Vec<[f64; 3]> {
             (0..=count)
                 .map(|i| {
                     let angle = if i == count {
                         gap
                     } else {
-                        std::f64::consts::TAU * (i as f64) / (count as f64)
+                        std::f64::consts::TAU * f64::from(i) / f64::from(count)
                     };
                     [radius * angle.cos(), radius * angle.sin(), 0.0]
                 })
