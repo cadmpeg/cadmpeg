@@ -56,9 +56,9 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, ProceduralCurveId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,12 +87,12 @@ pub(crate) fn pcurve_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
-    cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+    cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
         nurbs.degree(),
         nurbs.knots(),
         nurbs.pole_rows().count(),
     )
-    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
 }
 
 pub(crate) fn ordered_parameter_range(mut range: [f64; 2]) -> Option<[f64; 2]> {
@@ -547,9 +547,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             let candidates = incident.entry((curve, surface)).or_default();
             let candidate = (
                 &use_.pcurve,
-                use_.parameter_range.map(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-                ),
+                use_.parameter_range
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             );
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
@@ -649,12 +648,12 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 first_use_range
                     .or(first
                         .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get))
+                        .map(cadmpeg_ir::scalar::FiniteVector::get))
                     .or_else(|| pcurve_parameter_range(&first.geometry)),
                 second_use_range
                     .or(second
                         .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get))
+                        .map(cadmpeg_ir::scalar::FiniteVector::get))
                     .or_else(|| pcurve_parameter_range(&second.geometry)),
             ];
             let [Some(first_range), Some(second_range)] = ranges else {
@@ -695,7 +694,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 supports: [&supports[0], &supports[1]],
                 carriers: [&first.geometry, &second.geometry],
                 range: first_range,
-                endpoints: (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
+                endpoints: (*endpoints).map(cadmpeg_ir::scalar::FinitePoint3::get),
                 endpoint_tolerance,
             });
         }
@@ -781,7 +780,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                     std::mem::swap(&mut ends.start, &mut ends.end);
                 }
             }
-            edge.set_param_range(Some(cadmpeg_ir::topology::ParameterInterval::from(range)));
+            edge.set_param_range(Some(cadmpeg_ir::scalar::ParameterInterval::from(range)));
             annotations
                 .derived(&edge.id, "param_range")
                 .map_err(cadmpeg_core::CodecError::from)?;
@@ -1697,8 +1696,13 @@ pub(super) fn repeat_cache_checks(
     let mut changed = BTreeMap::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let workers = cadmpeg_core::parallelism();
+        if workers > 1 && checks.len() >= 2 {
+            index.warm_procedural();
+        }
         let owners = ir.geometry.procedural_curve_owners();
-        for check in checks {
+        let mut jobs = Vec::new();
+        for (slot, check) in checks.iter().enumerate() {
             let Some(procedural) =
                 index.procedural_curves(check.curve.as_str(), cadmpeg_ir::index::StandardIndex)
             else {
@@ -1720,10 +1724,20 @@ pub(super) fn repeat_cache_checks(
             else {
                 continue;
             };
-            let budget =
-                GeometryWorkBudget::from_context(ctx, MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK);
-            check.found =
-                check_cache_raise_lane(&index, owner, context, (check.held, check.bound), &budget)?;
+            jobs.push((slot, owner, context, (check.held, check.bound), before));
+        }
+        let results = ctx.try_map_ordered_with(
+            cadmpeg_core::parallelism::Schedule::at_once(workers).when(jobs.len() >= 2),
+            &jobs,
+            |ctx, &(_, owner, context, (held, bound), _)| {
+                let budget =
+                    GeometryWorkBudget::from_context(ctx, MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK);
+                check_cache_raise_lane(&index, owner, context, (held, bound), &budget)
+            },
+        )?;
+        for ((slot, _, _, _, before), found) in jobs.into_iter().zip(results) {
+            let check = &mut checks[slot];
+            check.found = found;
             if check.tolerance() != before {
                 changed.insert(check.curve.clone(), (check.stated, check.tolerance()));
             }
@@ -1779,7 +1793,7 @@ fn check_cache_raise_lane(
                     model_curve_point_by_id(admission, index, owner, parameter)
                 }),
         )?
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     }
     let mut reaches = true;
     for support in context.sides() {
@@ -1928,7 +1942,7 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
 
         let mut cursor = 0_usize;
         let workers = workers.max(1);
-        let batch_cap = workers.max(16);
+        let batch_cap = (workers * 2).max(16);
         if workers > 1 && tasks.len() >= 8 {
             let projections = Projections::current();
             while cursor < tasks.len() && geometry_budget.remaining() >= lane_work {
@@ -1942,7 +1956,7 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
                 let Some(frozen) = geometry_budget.frozen_blend_frame_cache() else {
                     break;
                 };
-                let batch_workers = workers.min(batch.len() / 2).max(1);
+                let batch_workers = workers.min(batch.len()).max(1);
                 let mut fork_iter = geometry_budget
                     .ctx
                     .fork_each(batch_workers, batch, |fork, task| {
@@ -2466,7 +2480,7 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
                 };
                 let range = edge
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .and_then(ordered_parameter_range)
                     .unwrap_or_else(|| context.parameter_range().endpoints());
                 (
@@ -2503,7 +2517,7 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
                 };
                 (
                     supports.each_ref(),
-                    (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
+                    (*endpoints).map(cadmpeg_ir::scalar::FinitePoint3::get),
                     range,
                     tolerance,
                 )
@@ -2602,7 +2616,7 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
     }
     for (edge_index, range) in bounded_tolerant_edges {
         if let Some(edge) = ir.geometry.edges.get_mut(edge_index) {
-            edge.set_param_range(Some(cadmpeg_ir::topology::ParameterInterval::from(range)));
+            edge.set_param_range(Some(cadmpeg_ir::scalar::ParameterInterval::from(range)));
             annotations
                 .derived(&edge.id, "param_range")
                 .map_err(cadmpeg_core::CodecError::from)?;
@@ -2632,9 +2646,9 @@ fn affine_pcurve_coordinate(range: [f64; 2], values: [f64; 2]) -> Option<(f64, f
     if values[0] == values[1] {
         return Some((values[0], 0.0));
     }
-    let source = cadmpeg_ir::topology::IncreasingParameterInterval::new(range)?;
+    let source = cadmpeg_ir::scalar::IncreasingParameterInterval::new(range)?;
     let reversed = values[0] > values[1];
-    let target = cadmpeg_ir::topology::IncreasingParameterInterval::new([
+    let target = cadmpeg_ir::scalar::IncreasingParameterInterval::new([
         values[0].min(values[1]),
         values[0].max(values[1]),
     ])?;
@@ -3333,12 +3347,12 @@ fn boundary_curve_affine_breaks_with_index(
                 let mut breaks = Vec::new();
                 for parameter in isocurve.knots().get(degree..=count)? {
                     let Some(fraction) =
-                        cadmpeg_ir::math::parameter_fraction(*parameter, varying[0], varying[1])
+                        cadmpeg_ir::scalar::parameter_fraction(*parameter, varying[0], varying[1])
                     else {
                         continue;
                     };
                     let Some(mapped) =
-                        cadmpeg_ir::math::interpolate(range[0], range[1], fraction.get())
+                        cadmpeg_ir::scalar::interpolate(range[0], range[1], fraction.get())
                             .map(cadmpeg_ir::scalar::FiniteReal::get)
                     else {
                         continue;
@@ -3511,7 +3525,12 @@ fn boundary_curve_speed_bound_with_index(
         {
             let major_radius = torus_surface.major_radius().get();
             let minor_radius = torus_surface.minor_radius().get();
-            let ring_radius = major_radius + minor_radius * origin.v.cos();
+            let v = if torus_surface.parameter_frame_reversed() {
+                std::f64::consts::PI - origin.v
+            } else {
+                origin.v
+            };
+            let ring_radius = major_radius + minor_radius * v.cos();
             let speed = ring_radius.abs() * direction.u.abs();
             Ok(speed.is_finite().then_some(speed))
         }
@@ -3965,7 +3984,7 @@ fn transferred_pcurve_sample_with_budget(
                     model_curve_point_by_id(admission, index, curve, parameter)
                 }),
         )?
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     }
     let Some(point) = point else {
         return Ok(None);
@@ -4472,7 +4491,7 @@ fn append_transferred_pcurve_segment_with_budget(
                             model_curve_point_by_id(admission, index, curve, parameter)
                         }),
                     )?
-                    .map(cadmpeg_ir::units::FinitePoint3::get);
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get);
                 }
                 let Some(source_point) = source_point else {
                     return Ok(false);
@@ -5324,6 +5343,9 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     let mut attached = Vec::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        if workers > 1 && deferred.len() >= 4 {
+            index.warm_procedural();
+        }
         let mut candidates = Vec::new();
         for candidate in deferred {
             let Some(coedge) =
@@ -5449,48 +5471,79 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                                     .has_surface_warm(surface)
                             },
                         ),
-                        (solves.next_fin_dispatch_shift(), &|item| {
-                            item.5
-                                .as_ref()
-                                .is_some_and(|key| solves.is_fin_endpoint_running(key))
-                        }),
+                        (solves.next_fin_dispatch_shift(), &|_| false),
                     ),
                     |&(_, edge, support, carrier, parameter_range, key), work, _, _| {
-                        let endpoints = solves.fin_endpoint(work.ctx, key, || {
-                            pcurve_surface_endpoints_with_index_and_budget(
+                        let (endpoints, pending) = if let Some(key) = key {
+                            if let Some(super::super::emitted::replay_solves::MemoHit(endpoints)) =
+                                solves.lookup_fin_endpoint(work.ctx, &key)
+                            {
+                                (endpoints, None)
+                            } else {
+                                let phase = work.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+                                let (endpoints, trace) = work.ctx.record_trace(|| {
+                                    pcurve_surface_endpoints_with_index_and_budget(
+                                        &index,
+                                        support,
+                                        &carrier.geometry,
+                                        parameter_range,
+                                        &phase,
+                                    )
+                                });
+                                let endpoints = endpoints?;
+                                let pending =
+                                    (!phase.exhausted()).then_some((key, endpoints, trace));
+                                (endpoints, pending)
+                            }
+                        } else {
+                            let endpoints = pcurve_surface_endpoints_with_index_and_budget(
                                 &index,
                                 support,
                                 &carrier.geometry,
                                 parameter_range,
                                 &work.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
-                            )
-                        })?;
-                        let Some(coincident_surface) = endpoints else {
-                            return Ok(PcurveEndpointCheck::Unevaluated);
+                            )?;
+                            (endpoints, None)
                         };
-                        let allowance = blend_spine_cache_fit_tolerance_with_index(
-                            &index,
-                            support,
-                            carrier
-                                .fit_tolerance()
-                                .map_or(LINEAR_RESOLUTION_MM, |tolerance| {
-                                    tolerance.get().max(LINEAR_RESOLUTION_MM)
-                                }),
-                        );
-                        Ok(
-                            if pcurve_matches_edge_endpoints_with_index(
-                                &index,
-                                edge,
-                                coincident_surface,
-                                Some(allowance),
-                            )? {
-                                PcurveEndpointCheck::Matched(coincident_surface)
-                            } else {
-                                PcurveEndpointCheck::Mismatched(coincident_surface)
-                            },
-                        )
+                        let check = match endpoints {
+                            None => PcurveEndpointCheck::Unevaluated,
+                            Some(coincident_surface) => {
+                                let allowance = blend_spine_cache_fit_tolerance_with_index(
+                                    &index,
+                                    support,
+                                    carrier
+                                        .fit_tolerance()
+                                        .map_or(LINEAR_RESOLUTION_MM, |tolerance| {
+                                            tolerance.get().max(LINEAR_RESOLUTION_MM)
+                                        }),
+                                );
+                                if pcurve_matches_edge_endpoints_with_index(
+                                    &index,
+                                    edge,
+                                    coincident_surface,
+                                    Some(allowance),
+                                )? {
+                                    PcurveEndpointCheck::Matched(coincident_surface)
+                                } else {
+                                    PcurveEndpointCheck::Mismatched(coincident_surface)
+                                }
+                            }
+                        };
+                        Ok((check, pending))
                     },
-                    |miss_checks, &(slot, _, _, _, _, _), check| miss_checks.push((slot, check)),
+                    |miss_checks, &(slot, _, _, _, _, _), (check, pending)| {
+                        if !geometry_budget.exhausted() {
+                            if let Some((key, endpoints, trace)) = pending {
+                                solves.store_fin_endpoint(
+                                    geometry_budget.ctx,
+                                    key,
+                                    endpoints,
+                                    trace,
+                                );
+                            }
+                        }
+                        miss_checks.push((slot, check));
+                    },
                 )?;
                 for (slot, check) in miss_checks {
                     results[slot] = Some(check);
@@ -5559,7 +5612,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     for candidate in attached {
         let parameter_range = candidate
             .use_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::new)
             .transpose()
             .map_err(cadmpeg_core::CodecError::malformed)?;
         if let Some(uses) = coedges.get_mut(&candidate.coedge).and_then(Vec::pop) {

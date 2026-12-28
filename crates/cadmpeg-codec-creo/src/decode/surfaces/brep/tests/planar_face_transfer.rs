@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::super::{

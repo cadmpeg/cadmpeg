@@ -17,8 +17,8 @@ use crate::test_support::records::feature_node;
 use crate::test_support::sketch_records::{marker_payload, put_marker_head};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
 fn radial_record(radial_index: u16) -> Vec<u8> {

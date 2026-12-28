@@ -13,9 +13,10 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::{interpolate, Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::interpolate;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::PcurveUse;
-use cadmpeg_ir::units::FinitePoint3;
 
 /// How a parameter-space curve fails to stay at a point.
 #[derive(Debug, Clone, Copy, PartialEq)]

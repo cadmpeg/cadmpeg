@@ -146,6 +146,7 @@ pub(crate) enum CreoLossCode {
     TopologyRowOwnersInferred,
     TopologyVertexIdentifierUnstatable,
     TopologyFaceBoundaryUnstated,
+    TopologyRulingSlitNative,
     FeatureNeutralSemanticsIncomplete,
     FeatureSweepIncomplete,
     FeatureDatumPlaneUnplaced,
@@ -178,6 +179,8 @@ pub(crate) enum CreoLossCode {
     SectionRelationJoinMissing,
     SectionIncidenceNative,
     SectionRelationNative,
+    SectionFrameUnresolved,
+    SectionOwnerInferred,
     SectionRelationLocusUnplaced,
     SectionRelationSinglePoint,
     SectionRelationValueUnread,
@@ -354,6 +357,7 @@ impl CreoLossCode {
             Self::TopologyRowOwnersInferred => "topology.row-owners-inferred",
             Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyRulingSlitNative => "topology.ruling-slit-native",
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
             Self::FeatureSweepIncomplete => "feature.sweep-incomplete",
             Self::FeatureDatumPlaneUnplaced => "feature.datum-plane-unplaced",
@@ -385,6 +389,8 @@ impl CreoLossCode {
             Self::SectionRelationJoinMissing => "section.relation-join-missing",
             Self::SectionIncidenceNative => "section.incidence-native",
             Self::SectionRelationNative => "section.relation-native",
+            Self::SectionFrameUnresolved => "section.frame-unresolved",
+            Self::SectionOwnerInferred => "section.owner-inferred",
             Self::SectionRelationLocusUnplaced => "section.relation-locus-unplaced",
             Self::SectionRelationSinglePoint => "section.relation-single-point",
             Self::SectionRelationValueUnread => "section.relation-value-unread",
@@ -570,6 +576,8 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionOwnerInferred
+            | Self::SectionFrameUnresolved
             | Self::SectionRelationLocusUnplaced
             | Self::SectionRelationSinglePoint
             | Self::SectionRelationValueUnread
@@ -601,6 +609,7 @@ impl CreoLossCode {
             | Self::DesignParameterReferenceAsText
             | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyRulingSlitNative
             | Self::NonVisibleCarrierVisibilityNotStated
             | Self::GeneralToleranceUnresolved => Severity::Warning,
         }
@@ -727,6 +736,7 @@ impl CreoLossCode {
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyRulingSlitNative
             | Self::ExtrusionBodyRejected => LossTaxonomy::TopologyNotTransferred,
             Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
@@ -757,6 +767,8 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionOwnerInferred
+            | Self::SectionFrameUnresolved
             | Self::SectionRelationLocusUnplaced
             | Self::SectionRelationSinglePoint
             | Self::SectionRelationValueUnread
@@ -966,6 +978,7 @@ mod tests {
                 "topology.row-owners-inferred",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
+                "topology.ruling-slit-native",
                 "feature.neutral-semantics-incomplete",
                 "feature.sweep-incomplete",
                 "feature.datum-plane-unplaced",
@@ -997,6 +1010,8 @@ mod tests {
                 "section.relation-join-missing",
                 "section.incidence-native",
                 "section.relation-native",
+                "section.frame-unresolved",
+                "section.owner-inferred",
                 "section.relation-locus-unplaced",
                 "section.relation-single-point",
                 "section.relation-value-unread",

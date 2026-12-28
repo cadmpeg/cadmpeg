@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "vda"
+name = "VDA-FS"
+scopes = ["vda"]
+codec = "VdaCodec"
+extensions = ["vda"]

@@ -10,9 +10,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::{body as body_ops, dressup as new};
 use cadmpeg_ir::design::options::{Boolean, NativeOption, SheetOutput, Solidify, Thickness};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use cadmpeg_ir::scalar::{Length, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use crate::feature::operation::operands::{
     ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead, UnreadChamfer,

@@ -4,8 +4,8 @@
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::UnitVector2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::UnitVector2;
 
 use super::super::build_profiles;
 use super::{finite_point, test_entity, test_line};

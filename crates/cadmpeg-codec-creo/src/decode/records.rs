@@ -630,7 +630,9 @@ pub(super) fn reference_conic_records<'a>(
                 conic.parameter_end.map(cadmpeg_ir::scalar::FiniteReal::get),
             ],
             coefficients: [conic.coefficient_1.get(), conic.coefficient_2.get()],
-            local_system: conic.local_system.map(cadmpeg_ir::units::FiniteVector::get),
+            local_system: conic
+                .local_system
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             body: (&conic.body).into(),
             offset: conic.offset,
         });
@@ -2705,7 +2707,7 @@ pub(super) fn curve_expression_records<'a>(
                     body: (&frame.body).into(),
                     explicit_slots: frame
                         .explicit_slots
-                        .map(cadmpeg_ir::units::FiniteVector::get),
+                        .map(cadmpeg_ir::scalar::FiniteVector::get),
                     offset: frame.offset,
                 }
             }),
@@ -3029,7 +3031,7 @@ pub(super) fn sketch_records<'a>(
                             coefficients: conic.coefficients,
                             local_system: conic
                                 .local_system
-                                .map(cadmpeg_ir::units::FiniteVector::get),
+                                .map(cadmpeg_ir::scalar::FiniteVector::get),
                             body: (&conic.body).into(),
                             offset: conic.offset,
                         }
@@ -3223,7 +3225,7 @@ pub(super) fn feature_definition_records<'a>(
                 body: (&frame.body).into(),
                 decoded_values: frame
                     .decoded_values
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
                 offset: frame.offset,
             });
         }

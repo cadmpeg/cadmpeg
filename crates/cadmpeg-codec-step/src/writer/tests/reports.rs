@@ -32,13 +32,13 @@ pub(super) fn edgeless_doc() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#p0").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
             .expect("a finite position is a point"),
         None,
     ));
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#p1").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -231,12 +231,11 @@ fn writer_reports_unrepresented_topology_metadata() {
         .find(|coedge| !coedge.pcurves.is_empty())
         .expect("pcurve-backed coedge");
     coedge.pcurves[0].isoparametric = Some(true);
-    coedge.pcurves[0].parameter_range = Some(
-        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([0.0, 1.0]).unwrap(),
-    );
+    coedge.pcurves[0].parameter_range =
+        Some(cadmpeg_ir::scalar::DirectedParameterRange::new([0.0, 1.0]).unwrap());
     coedge.use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: edge_curve,
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
 
     let report = written_step(&ir, StepSchema::Ap214).1;
@@ -324,10 +323,8 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
     );
     ir.model.tessellations.push(
         cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
-                "synthetic:test:tessellation#triangle-metadata",
-            )
-            .expect("valid identity"),
+            cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#triangle-metadata")
+                .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
                     Point3::new(0.0, 0.0, 0.0),
@@ -352,7 +349,7 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
         .expect("valid texture assignments")
         .with_texture_coordinates(vec![TextureCoordinates {
             values: vec![
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     0.0, 0.5
                 ))
                 .expect("finite coordinates");
@@ -396,7 +393,8 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
 
 #[test]
 fn writer_reports_occurrence_whose_owner_has_no_local_product() {
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let product =
@@ -730,7 +728,7 @@ fn writer_reports_tessellations_without_body_links() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("test:step:tessellation#metadata")
+            cadmpeg_ir::ids::TessellationId::mint("test:step:tessellation#metadata")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
@@ -1042,7 +1040,7 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
     );
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("test:step:tessellation#0")
+            cadmpeg_ir::ids::TessellationId::mint("test:step:tessellation#0")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: Vec::new(),

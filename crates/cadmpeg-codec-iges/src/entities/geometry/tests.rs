@@ -543,7 +543,7 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
         nurbs,
         0.5,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
     .expect("evaluate the rational midpoint");
     assert!(
         point.distance(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0)) < 1.0e-12,
@@ -709,7 +709,7 @@ fn decode_projects_a_degree_zero_polynomial_bspline_curve() {
     assert_eq!(
         result.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 1.0])
     );
     assert_lossless(&result);
@@ -747,6 +747,30 @@ fn decode_preserves_actual_weights_when_polynomial_claim_disagrees() {
 }
 
 #[test]
+fn decode_recognizes_high_precision_rational_weight_claim_without_d_exponent() {
+    for (weights, expect_loss) in [
+        ("1.00000339027301,0.999998869909", false),
+        ("1.,0.999999963580625", false),
+        ("1.,0.999999999999998", true),
+        ("1.,1.", true),
+    ] {
+        let parameters = format!("126,1,1,1,0,0,0,0,0,1,1,{weights},0,0,0,2,0,0,0,1,0,0,1;");
+        let result = decode(polynomial_nurbs_curve_file(parameters.as_bytes()));
+        assert_eq!(result.ir().geometry.curves.len(), 1, "{weights}");
+        let claimed = result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::IgesLossCode::SplineClaimRecovered.kind()
+                && loss.message.contains("PROP3")
+        });
+        assert_eq!(
+            claimed,
+            expect_loss,
+            "{weights}: losses={:#?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
 fn decode_clamps_bspline_parameter_range_within_declared_real_significance() {
     for (range_start, expected_start, extended) in
         [("0.12345695", 0.123_457, false), ("0.12", 0.12, true)]
@@ -758,7 +782,7 @@ fn decode_clamps_bspline_parameter_range_within_declared_real_significance() {
         assert_eq!(
             result.ir().geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([expected_start, 1.0])
         );
         if extended {

@@ -23,7 +23,7 @@ use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::collections::BTreeMap;
 
 const EPS_NONDEGENERATE_LINE: f64 = 0.000_000_000_001_f64;
@@ -1123,7 +1123,7 @@ mod tests {
         section_skamp_same_coordinate_sources, section_skamp_tangent_loci,
     };
     use crate::decode::sketch::geometry::SectionArcCarrier;
-    use cadmpeg_ir::units::FiniteVector;
+    use cadmpeg_ir::scalar::FiniteVector;
 
     fn arc_midpoint(
         center: [f64; 2],

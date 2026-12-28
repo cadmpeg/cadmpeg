@@ -21,10 +21,10 @@ use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::CoedgeId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
@@ -344,7 +344,7 @@ impl Line {
     }
 
     pub(crate) fn holds(&self, parameter: f64) -> bool {
-        cadmpeg_ir::math::parameter_in_domain(parameter, [self.first, self.last], EPS_KNOT_SPAN)
+        cadmpeg_ir::scalar::parameter_in_domain(parameter, [self.first, self.last], EPS_KNOT_SPAN)
     }
 
     pub(crate) fn at(&self, parameter: f64) -> Point2 {

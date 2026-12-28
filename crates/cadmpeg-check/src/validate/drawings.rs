@@ -5,7 +5,8 @@
 
 use super::record_finding;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Placed};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed};
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::index::identities::BorrowedIdentities;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -224,12 +225,13 @@ mod tests {
     use super::check_drawings;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::drawings::{
-        Clip, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition, DrawingId,
-        DrawingSet, Placed, ProjectionGroup, SetSheet, Sheet, SheetSize, Template,
-        TemplateGeometry, View, ViewDerivation,
+        Clip, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition, DrawingSet, Placed,
+        ProjectionGroup, SetSheet, Sheet, SheetSize, Template, TemplateGeometry, View,
+        ViewDerivation,
     };
+    use cadmpeg_ir::ids::DrawingId;
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::{FiniteVector, NonzeroVector, UnitVector2};
+    use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector, UnitVector2};
 
     fn drawing_id(name: &str) -> DrawingId {
         DrawingId::mint(format!("test:model:drawing#{name}")).unwrap()
