@@ -175,6 +175,7 @@ struct Relation {
     kind: JointKind,
     coordinates: NativeOptions,
     limits_unread: bool,
+    limits_inverted: bool,
 }
 
 fn relation(record: &Value) -> Option<Relation> {
@@ -188,26 +189,31 @@ fn relation(record: &Value) -> Option<Relation> {
     let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     let limits_value = record.get("limits").filter(|limits| !limits.is_null());
     let limits_unread = Cell::new(limits_value.is_some_and(|limits| !limits.is_array()));
+    let limits_inverted = Cell::new(false);
     let limit = |index: usize| {
         limits_value
             .and_then(|limits| limits.as_array()?.get(index))
             .filter(|range| !range.is_null())
     };
     let rotation = |index: usize| {
-        let limits = bounds(limit(index)?, number("angle"), Angle::new);
-        limits_unread.set(limits_unread.get() || limits.is_none());
+        let parsed = bounds(limit(index)?, number("angle"), Angle::new);
+        limits_unread.set(limits_unread.get() || parsed.is_none());
+        let (limits, inverted) = parsed?;
+        limits_inverted.set(limits_inverted.get() || inverted);
         Some(AxisLimits::Rotation {
             axis: FrameAxis::Z,
-            limits: Some(limits?),
+            limits: Some(limits),
             rest: None,
         })
     };
     let translation = |index: usize| {
-        let limits = bounds(limit(index)?, number("offset"), Length::new);
-        limits_unread.set(limits_unread.get() || limits.is_none());
+        let parsed = bounds(limit(index)?, number("offset"), Length::new);
+        limits_unread.set(limits_unread.get() || parsed.is_none());
+        let (limits, inverted) = parsed?;
+        limits_inverted.set(limits_inverted.get() || inverted);
         Some(AxisLimits::Translation {
             axis: FrameAxis::Z,
-            limits: Some(limits?),
+            limits: Some(limits),
             rest: None,
         })
     };
@@ -244,46 +250,64 @@ fn relation(record: &Value) -> Option<Relation> {
         })
     };
     let axis = FrameAxis::Z;
-    let kind = match record.get("kind")?.as_str()? {
-        "rigid" => motion(JointMotion::Rigid, Vec::new())?,
+    let (kind, active_dofs) = match record.get("kind")?.as_str()? {
+        "rigid" => (motion(JointMotion::Rigid, Vec::new())?, 0),
         "revolute" => {
             coordinate("angle", turned(0));
-            motion(
-                JointMotion::Revolute { axis },
-                rotation(0).into_iter().collect(),
-            )?
+            (
+                motion(
+                    JointMotion::Revolute { axis },
+                    rotation(0).into_iter().collect(),
+                )?,
+                1,
+            )
         }
         "slider" => {
             coordinate("distance", slid(0));
-            motion(
-                JointMotion::Slider { axis },
-                translation(0).into_iter().collect(),
-            )?
+            (
+                motion(
+                    JointMotion::Slider { axis },
+                    translation(0).into_iter().collect(),
+                )?,
+                1,
+            )
         }
         "cylindrical" => {
             coordinate("angle", turned(0));
             coordinate("distance", slid(1));
-            motion(
-                JointMotion::Cylindrical { axis },
-                rotation(0).into_iter().chain(translation(1)).collect(),
-            )?
+            (
+                motion(
+                    JointMotion::Cylindrical { axis },
+                    rotation(0).into_iter().chain(translation(1)).collect(),
+                )?,
+                2,
+            )
         }
-        "ball" => motion(JointMotion::Ball, Vec::new())?,
-        "parallel" => JointKind::Parallel,
-        "perpendicular" => JointKind::Perpendicular,
-        "angle" => JointKind::Angle {
-            angle: record
-                .get("angle")
-                .and_then(Value::as_f64)
-                .and_then(make::angle),
-            limits: None,
-        },
+        "ball" => (motion(JointMotion::Ball, Vec::new())?, 0),
+        "parallel" => (JointKind::Parallel, 0),
+        "perpendicular" => (JointKind::Perpendicular, 0),
+        "angle" => (
+            JointKind::Angle {
+                angle: record
+                    .get("angle")
+                    .and_then(Value::as_f64)
+                    .and_then(make::angle),
+                limits: None,
+            },
+            0,
+        ),
         _ => return None,
     };
+    if let Some(Value::Array(items)) = limits_value {
+        if items.iter().skip(active_dofs).any(|item| !item.is_null()) {
+            limits_unread.set(true);
+        }
+    }
     Some(Relation {
         kind,
         coordinates,
         limits_unread: limits_unread.get(),
+        limits_inverted: limits_inverted.get(),
     })
 }
 
@@ -291,14 +315,18 @@ fn bounds<Q: PartialOrd>(
     range: &Value,
     zero: f64,
     value: impl Fn(f64) -> Option<Q>,
-) -> Option<Bounds<Q>> {
+) -> Option<(Bounds<Q>, bool)> {
     let [first, second] = range.as_array()?.as_slice() else {
         return None;
     };
     let (first, second) = (first.as_f64()?, second.as_f64()?);
+    let inverted = first > second;
     let minimum = value(zero + first.min(second))?;
     let maximum = value(zero + first.max(second))?;
-    Bounds::literal(Some(minimum), Some(maximum)).ok()?
+    Some((
+        Bounds::literal(Some(minimum), Some(maximum)).ok()??,
+        inverted,
+    ))
 }
 
 /// The decode of the product structure into `ir`.
@@ -618,6 +646,7 @@ impl Assembly<'_, '_> {
         };
         let mut copies_assumed = 0_usize;
         let mut limits_unread = 0_usize;
+        let mut limits_reordered = 0_usize;
         let mut unresolved = 0_usize;
         let mut unnamed_kind = BTreeSet::new();
         for joint in joints {
@@ -645,6 +674,7 @@ impl Assembly<'_, '_> {
             };
             copies_assumed += usize::from(a_repeated || b_repeated);
             limits_unread += usize::from(relation.limits_unread);
+            limits_reordered += usize::from(relation.limits_inverted);
             let both_datum = joint.get("a").is_some_and(is_datum_snap)
                 && joint.get("b").is_some_and(is_datum_snap);
             let flip = joint.get("flip").and_then(Value::as_bool) == Some(true);
@@ -692,6 +722,14 @@ impl Assembly<'_, '_> {
                     "{copies_assumed} joints name an occurrence inside a component that is placed \
                      several times, and no copy; each is stated on the first placement"
                 )));
+        }
+        if limits_reordered > 0 {
+            outcome.losses.push(
+                SolidcraftLossCode::AssemblyJointLimitsReordered.note(format!(
+                    "{limits_reordered} joints have a limit range with minimum above maximum; \
+                     the ordered range is kept"
+                )),
+            );
         }
         if limits_unread > 0 {
             outcome

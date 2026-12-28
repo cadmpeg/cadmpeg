@@ -261,11 +261,26 @@ fn unknown_operation_word_is_not_read_as_new_body() {
             "operation": "new_component"}),
         ],
     );
-    let ops = operations(&document);
+    let result = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let op = cadmpeg_core::serde_erase::json::to_value(
+        &result.ir().design.features[1].definition.operation,
+    )
+    .unwrap();
     assert_ne!(
-        ops[1]["value"]["output"]["boolean"],
+        op["value"]["output"]["boolean"],
         json!({"kind": "new_body"}),
-        "{}",
-        ops[1]
+        "{op}"
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::NativeValueOmitted.kind()
+        }),
+        "{:?}",
+        result.report().losses
     );
 }

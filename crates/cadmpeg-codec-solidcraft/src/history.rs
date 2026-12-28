@@ -32,7 +32,7 @@ pub(crate) fn origin_plane(name: &str) -> Option<([f64; 3], [f64; 3], [f64; 3])>
     Some((frame.origin, frame.x, frame.normal()))
 }
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -100,6 +100,9 @@ struct Tally {
     dropped_constraints: usize,
     parameters_undecoded: usize,
     unlinked_parameters: usize,
+    rounded_counts: usize,
+    unit_param_assumed: bool,
+    power_sign_assumed: bool,
     omitted: Vec<Omitted>,
 }
 
@@ -366,6 +369,25 @@ impl Tally {
                 self.unlinked_parameters
             )));
         }
+        if self.rounded_counts > 0 {
+            losses.push(SolidcraftLossCode::HistoryPatternCountRounded.note(format!(
+                "{} pattern count expressions were not whole and were rounded to the nearest \
+                 integer",
+                self.rounded_counts
+            )));
+        }
+        if self.unit_param_assumed {
+            losses.push(SolidcraftLossCode::HistoryUnitParamAssumed.note(
+                "a parameter with the name of a unit was read as the parameter both alone and \
+                 after a number",
+            ));
+        }
+        if self.power_sign_assumed {
+            losses.push(
+                SolidcraftLossCode::HistoryPowerSignAssumed
+                    .note("an unparenthesized minus before a power operator was read as (-a)^b"),
+            );
+        }
         losses
     }
 }
@@ -563,18 +585,36 @@ impl Walk<'_, '_> {
                     replays: &self.replays,
                     bodies: &self.bodies,
                     unread: Cell::new(0),
+                    omitted: RefCell::new(Vec::new()),
                 };
                 let operation = inputs.operation(kind, record);
                 if operation.is_some() {
                     self.tally.selections += inputs.unread.get();
+                    let omitted = inputs.omitted.into_inner();
+                    if !omitted.is_empty() {
+                        self.tally.omitted.push(Omitted {
+                            owner: format!("feature {feature_id}"),
+                            fields: omitted,
+                        });
+                    }
                 }
                 operation
             }
         };
+        let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
+        self.tally.rounded_counts += rounded;
+        self.tally.unit_param_assumed |= unit_param;
+        self.tally.power_sign_assumed |= power_sign;
         let formulas = self.scope.take_formulas();
         let unread_bodies = self.bodies.take_unread();
         let operation = match operation {
             Some(operation) => {
+                if make::unknown_operation(record) {
+                    self.tally.omitted.push(Omitted {
+                        owner: format!("feature {feature_id}"),
+                        fields: vec!["operation".to_owned()],
+                    });
+                }
                 let unread_profile = match &operation {
                     FeatureOperation::Extrude(extrude) => Some(&extrude.profile.picks),
                     FeatureOperation::Revolve(revolve) => Some(&revolve.profile.picks),
@@ -1079,6 +1119,10 @@ impl Walk<'_, '_> {
                 )
             });
         }
+        let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
+        self.tally.rounded_counts += rounded;
+        self.tally.unit_param_assumed |= unit_param;
+        self.tally.power_sign_assumed |= power_sign;
         for (feature, (id, formula)) in formulas {
             self.annotations
                 .field_exactness(id.as_ref(), "value", Exactness::Derived)?;

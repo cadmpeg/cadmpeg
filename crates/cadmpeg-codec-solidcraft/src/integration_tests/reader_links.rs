@@ -330,6 +330,24 @@ fn dimension_naming_unitless_param_charges_a_loss() {
         &SolidcraftLossCode::ParametersUndecoded.kind(),
     );
     assert!(!losses.is_empty(), "{:?}", result.report().losses);
+
+    document["features"][0]["sketch"]["constraints"] =
+        json!([{"id": "k2", "type": "distance", "p": 0, "q": 1, "value": "bad", "param": "w"}]);
+    let non_numeric = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let non_numeric_losses = charged_kind(
+        &non_numeric.report().losses,
+        &SolidcraftLossCode::ParametersUndecoded.kind(),
+    );
+    assert!(
+        !non_numeric_losses.is_empty(),
+        "{:?}",
+        non_numeric.report().losses
+    );
 }
 
 #[test]
@@ -337,7 +355,8 @@ fn sketch_offsets_and_patterns_are_not_silently_dropped() {
     let mut document = design(&[]);
     let sketch = &mut document["features"][0]["sketch"];
     sketch["offsets"] = json!([
-        {"sources": [["c1", true]], "outputs": ["c2"], "distance": 2.0, "closed": false}
+        {"sources": [["c1", true]], "outputs": ["c2"], "distance": 2.0, "closed": false},
+        42
     ]);
     sketch["patterns"] = json!([
         {"entities": ["c1"], "kind": {"type": "rectangular", "count": 2}, "instances": []}

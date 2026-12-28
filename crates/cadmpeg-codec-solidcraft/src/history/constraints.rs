@@ -220,11 +220,7 @@ impl SketchScope<'_> {
         for record in records {
             self.constraint(record, &mut relations);
         }
-        let known_entities: BTreeSet<_> = known_curves
-            .iter()
-            .chain(self.loci.points.values())
-            .cloned()
-            .collect();
+        let mut known_entities: Option<BTreeSet<SketchEntityId>> = None;
         for (section, kind, name_prefix) in [
             ("offsets", "solidcraft:offset", "offset"),
             ("patterns", "solidcraft:pattern", "pattern"),
@@ -236,11 +232,25 @@ impl SketchScope<'_> {
                 relations.dropped += 1;
                 continue;
             };
+            if items.is_empty() {
+                continue;
+            }
             let Some(native_kind) = make::text(kind) else {
                 relations.dropped += items.len();
                 continue;
             };
+            let known_entities = known_entities.get_or_insert_with(|| {
+                known_curves
+                    .iter()
+                    .chain(self.loci.points.values())
+                    .cloned()
+                    .collect()
+            });
             for (index, item) in items.iter().enumerate() {
+                if !item.is_object() {
+                    relations.dropped += 1;
+                    continue;
+                }
                 let name = format!("{name_prefix}:{index}");
                 let operands = ["sources", "outputs", "entities"]
                     .into_iter()
@@ -315,10 +325,19 @@ impl SketchScope<'_> {
             relations.dropped += 1;
             return;
         };
-        let bound = record
-            .get("value")
-            .and_then(Value::as_f64)
-            .and_then(|value| self.bind(record, name, kind, value, relations));
+        let bound = match record.get("value").and_then(Value::as_f64) {
+            Some(value) => self.bind(record, name, kind, value, relations),
+            None => {
+                if record
+                    .get("param")
+                    .and_then(Value::as_str)
+                    .is_some_and(|p| !p.is_empty())
+                {
+                    relations.unlinked_params += 1;
+                }
+                None
+            }
+        };
         let typed = stated(kind, record, self.loci)
             .and_then(|stated| stated.typed(&mut &*self.loci, bound.as_ref(), false));
         if let Some(Statement::Relations(relation, _)) = typed {

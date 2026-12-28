@@ -885,20 +885,23 @@ fn state_bodies<'a>(
                     .get("component")
                     .and_then(Value::as_u64)
                     .unwrap_or(0),
-                face_names: model_body
-                    .get("names")
-                    .and_then(Value::as_u64)
-                    .and_then(|index| usize::try_from(index).ok())
-                    .and_then(|index| names.get(index))
-                    .and_then(|names| names.get("faces"))
-                    .and_then(Value::as_array)
-                    .map(|faces| {
-                        faces
-                            .iter()
-                            .map(|face| face.as_str().unwrap_or_default().to_owned())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                face_names: match model_body.get("names").filter(|value| !value.is_null()) {
+                    None => Vec::new(),
+                    Some(value) => {
+                        let index = count(Some(value), "model body names")?;
+                        names
+                            .get(index)
+                            .and_then(|names| names.get("faces"))
+                            .and_then(Value::as_array)
+                            .map(|faces| {
+                                faces
+                                    .iter()
+                                    .map(|face| face.as_str().unwrap_or_default().to_owned())
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    }
+                },
             });
         }
     }
@@ -1307,6 +1310,54 @@ mod tests {
         let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
         ctx.finish_session().unwrap();
         assert_eq!(outcome.bodies, 1);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::ModelCacheMalformed.kind()),
+            "{:?}",
+            outcome.losses
+        );
+    }
+
+    #[test]
+    fn malformed_names_index_charges_model_malformed() {
+        let document = box_document("solidcraft/57");
+        let document_bytes = serde_json::to_vec(&document).unwrap();
+        let slice = mesh_slice();
+        let manifest = serde_json::to_vec(&json!({
+            "format": CACHE_FORMAT,
+            "document": sha256_hex(&document_bytes),
+            "payload": sha256_hex(&slice),
+            "slices": [[0, slice.len()]],
+            "bodies": [[0]],
+            "model": {
+                "features": [{"id": 1, "skipped": false, "state": 0}],
+                "states": [{"bodies": [[0, 1]]}],
+                "names": [],
+                "model_bodies": [{"body": 0, "key": "b0", "name": "Bad", "component": 0, "names": "bad"}]
+            }
+        }))
+        .unwrap();
+        let zip = container(
+            &document,
+            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, &slice)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 0);
         assert!(
             outcome
                 .losses

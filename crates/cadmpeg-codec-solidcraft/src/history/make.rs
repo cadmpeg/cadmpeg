@@ -184,6 +184,14 @@ pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
         .map(|(_, op)| op)
 }
 
+pub(super) fn unknown_operation(record: &Value) -> bool {
+    match record.get("operation") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(name)) if name == "new_body" => false,
+        Some(_) => boolean_op(record).is_none(),
+    }
+}
+
 pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOutput {
     let solid_extrude = record["type"] == "extrude"
         && (record["operation"] == "new_body" || boolean_op(record).is_some())
@@ -192,13 +200,15 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
             Some("all" | "curves" | "sided_curves")
         )
         && record["thin"].is_null();
-    let boolean = match record.get("operation") {
-        None | Some(Value::Null) => Some(Boolean::NewBody),
-        Some(Value::String(name)) if name == "new_body" => Some(Boolean::NewBody),
-        Some(_) => boolean_op(record).map(|op| Boolean::Apply {
-            op,
-            targets: Some(body_targets(record, bodies)),
-        }),
+    let boolean = if unknown_operation(record) {
+        None
+    } else {
+        Some(
+            boolean_op(record).map_or(Boolean::NewBody, |op| Boolean::Apply {
+                op,
+                targets: Some(body_targets(record, bodies)),
+            }),
+        )
     };
     SolidOutput {
         body: solid_extrude.then_some(BodyForm::Solid),
