@@ -180,10 +180,14 @@ fn charge_rejections(
             Rejection::Participants => participants += 1,
             Rejection::Occurrence => occurrence += 1,
         }
-        items.push(format_args!(
-            "inventor:pmdc:assembly-feature-item#{}-{}",
-            identity.segment_token, identity.record_ordinal
-        ));
+        items.push(std::fmt::from_fn(|formatter| {
+            crate::record_identity::write_record_id(
+                formatter,
+                "assembly-feature-item",
+                &identity.segment_token,
+                identity.record_ordinal,
+            )
+        }));
     }
     losses.push(InventorLossCode::AssemblyFeatureNative.note(format!(
         "Retained {} Inventor assembly feature item record(s) as native records: {holder} \
@@ -216,10 +220,7 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
         FeatureKind::Chamfer => OperationFamily::Chamfer,
     };
     Ok(Feature {
-        native_ref: native_record_id(format!(
-            "inventor:pmdc:assembly-feature-item#{}-{}",
-            joined.identity.segment_token, joined.identity.record_ordinal
-        )),
+        native_ref: native_record_id(joined.identity.id("assembly-feature-item")),
         ..Feature::new(
             FeatureId::compose(
                 &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),

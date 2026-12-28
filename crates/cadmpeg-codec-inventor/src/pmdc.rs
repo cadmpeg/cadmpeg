@@ -443,6 +443,23 @@ pub(crate) fn state_content_header(
     header_with_stamps(cursor, version, 0)
 }
 
+/// A record that starts with a state content header and a signed state word,
+/// then `body`, and ends when `label` has no trailing bytes.
+pub(crate) fn parse_state_record<T>(
+    source: View<'_>,
+    version: u8,
+    state_field: &'static str,
+    label: &'static str,
+    body: impl FnOnce(&mut Cursor<'_>, PmDcContentHeader, i32) -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = state_content_header(&mut cursor, version)?;
+    let state = cursor.u32(state_field)?.cast_signed();
+    let value = body(&mut cursor, header, state)?;
+    cursor.finish(label)?;
+    Ok(value)
+}
+
 fn header_with_stamps(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -520,6 +537,23 @@ fn list_preamble(
             cursor.u32_array(field).map(PmDcListMetadata::U32)
         })
     }
+}
+
+pub(crate) fn paired_map<V>(
+    cursor: &mut Cursor<'_>,
+    entry_bytes: usize,
+    label: &'static str,
+    key_label: &'static str,
+    mut read_value: impl FnMut(&mut Cursor<'_>) -> Result<V, CodecError>,
+    disagree: &'static str,
+) -> Result<PmDcPairedMap<V>, CodecError> {
+    let (count, metadata) = cursor.list_head(6, entry_bytes, label, Cursor::u32_array)?;
+    let mut entries = Vec::new();
+    for _ in 0..count {
+        let key = cursor.reference(key_label)?;
+        entries.push((key, read_value(cursor)?));
+    }
+    PmDcPairedMap::new(metadata, entries).ok_or_else(|| CodecError::malformed(disagree))
 }
 
 type PairedMapItems<V> = ([u32; 2], Vec<(PmDcReference, V)>);

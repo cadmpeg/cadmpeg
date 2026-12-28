@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
-use crate::record_identity::RecordTypeId;
+use crate::record_identity::{write_record_id, RecordTypeId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecordIssueFamily {
@@ -30,17 +30,31 @@ struct RecordIssueId<'a>(&'a RecordIssue);
 
 impl std::fmt::Display for RecordIssueId<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let prefix = match self.0.family {
-            RecordIssueFamily::Assembly => "inventor:assembly:record-issue",
-            RecordIssueFamily::Presentation => "inventor:presentation:record-issue",
-            RecordIssueFamily::Design { .. } => "inventor:pmdc:record-issue",
-            RecordIssueFamily::Sketch { .. } => "inventor:pmdc:sketch-record-issue",
-            RecordIssueFamily::Feature { .. } => "inventor:pmdc:feature-record-issue",
+        let kind = match self.0.family {
+            RecordIssueFamily::Assembly => {
+                return write!(
+                    formatter,
+                    "inventor:assembly:record-issue#{}-{}",
+                    self.0.segment_token, self.0.record_ordinal
+                );
+            }
+            RecordIssueFamily::Presentation => {
+                return write!(
+                    formatter,
+                    "inventor:presentation:record-issue#{}-{}",
+                    self.0.segment_token, self.0.record_ordinal
+                );
+            }
+            RecordIssueFamily::Design { .. } => "record-issue",
+            RecordIssueFamily::Sketch { .. } => "sketch-record-issue",
+            RecordIssueFamily::Feature { .. } => "feature-record-issue",
         };
-        formatter.write_fmt(format_args!(
-            "{prefix}#{}-{}",
-            self.0.segment_token, self.0.record_ordinal
-        ))
+        write_record_id(
+            formatter,
+            kind,
+            &self.0.segment_token,
+            self.0.record_ordinal,
+        )
     }
 }
 

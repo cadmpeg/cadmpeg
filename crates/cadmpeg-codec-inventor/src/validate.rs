@@ -333,9 +333,10 @@ fn validate_design(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut V
         findings.push(finding(
             Check::NativeLinks,
             format!("Inventor design record: {}", issue.detail),
-            Some(format!(
-                "inventor:pmdc:record#{}-{}",
-                issue.segment_token, issue.record_ordinal
+            Some(crate::record_identity::record_id(
+                "record",
+                &issue.segment_token,
+                issue.record_ordinal,
             )),
         ));
     }

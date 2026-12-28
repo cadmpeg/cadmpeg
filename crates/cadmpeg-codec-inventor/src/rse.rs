@@ -1205,15 +1205,12 @@ pub(crate) fn direct_rse_child(path: &str) -> Option<&str> {
 }
 
 pub(crate) fn database_band(path: &str) -> Option<StorageBand> {
-    let mut components = path.split('/');
-    let storage = components.next()?;
-    let band = components.next()?;
-    let name = components.next()?;
-    (storage.eq_ignore_ascii_case("RSeStorage")
-        && name.eq_ignore_ascii_case("RSeDb")
-        && components.next().is_none())
-    .then(|| StorageBand::parse(band))
-    .flatten()
+    match segment_stream_child(path) {
+        Some((SegmentStorage::Band(band), name)) if name.eq_ignore_ascii_case("RSeDb") => {
+            Some(band)
+        }
+        _ => None,
+    }
 }
 
 const LAST_STORED_POSITION_REFERENCE_MAJOR: u8 = 15;

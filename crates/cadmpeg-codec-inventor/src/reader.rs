@@ -424,11 +424,6 @@ impl<'a> Cursor<'a> {
         utf16_text(ctx, &mut self.view, count, field, "retain Inventor text")
     }
 
-    pub(crate) fn counted_units(&mut self, field: &'static str) -> Result<&'a [u8], CodecError> {
-        let count = self.count(field, MAX_TEXT_UNITS)?;
-        self.take(2 * count, field)
-    }
-
     pub(crate) fn utf16_units(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -544,17 +539,17 @@ mod tests {
 
     #[test]
     fn finite_scalars_refuse_bad_values_and_counted_text_keeps_a_nul_unit() {
-        let zero = Cursor::new(View::over_retained(&0_f64.to_le_bytes()));
+        let zero_bytes = 0_f64.to_le_bytes();
+        let zero = Cursor::new(View::over_retained(&zero_bytes));
         assert!(matches!(
             { zero }.positive_f64("circle radius"),
             Err(CodecError::Malformed(_))
         ));
-        let two = Cursor::new(View::over_retained(&2_f64.to_le_bytes()));
+        let two_bytes = 2_f64.to_le_bytes();
+        let two = Cursor::new(View::over_retained(&two_bytes));
         assert_eq!({ two }.positive_f64("circle radius").unwrap().get(), 2.0);
-        let nan = Cursor::scoped(
-            "Inventor presentation",
-            View::over_retained(&f32::NAN.to_le_bytes()),
-        );
+        let nan_bytes = f32::NAN.to_le_bytes();
+        let nan = Cursor::scoped("Inventor presentation", View::over_retained(&nan_bytes));
         assert!({ nan }
             .f32("component")
             .unwrap_err()

@@ -30,7 +30,7 @@ use crate::pmdc::{
 };
 use crate::reader::Cursor;
 use crate::record_identity::{
-    push_identity, push_record, record_index, records_by_id, Located, RecordPayload,
+    push_identity, push_record, record_id, record_index, records_by_id, Located, RecordPayload,
 };
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
@@ -1069,34 +1069,38 @@ pub(crate) fn inventory(
 const NARROW_COUNT_SKETCH_MAJOR: u8 = 10;
 
 pub(crate) fn parse_sketch(source: View<'_>, version: u8) -> Result<PmDcSketchPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("sketch state")?.cast_signed();
-    // Segment major version 10 stores the count value as a u16.
-    let count_value = if version == NARROW_COUNT_SKETCH_MAJOR {
-        u32::from(cursor.u16("sketch count value")?)
-    } else {
-        cursor.u32("sketch count value")?
-    };
-    let entities = reference_list(&mut cursor, 8, "sketch entity array")?;
-    let transform = cursor.reference("sketch transform reference")?;
-    let direction = cursor.reference("sketch direction reference")?;
-    let values = [cursor.u32("sketch value 0")?, cursor.u32("sketch value 1")?];
-    let auxiliary = (cursor.remaining() != 0)
-        .then(|| reference_list(&mut cursor, 2, "sketch auxiliary list"))
-        .transpose()?;
-    cursor.finish("sketch")?;
-    Ok(PmDcSketchPayload {
-        save_version_major: version,
-        header,
-        state,
-        count_value,
-        entities,
-        transform,
-        direction,
-        values,
-        auxiliary,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "sketch state",
+        "sketch",
+        |cursor, header, state| {
+            // Segment major version 10 stores the count value as a u16.
+            let count_value = if version == NARROW_COUNT_SKETCH_MAJOR {
+                u32::from(cursor.u16("sketch count value")?)
+            } else {
+                cursor.u32("sketch count value")?
+            };
+            let entities = reference_list(cursor, 8, "sketch entity array")?;
+            let transform = cursor.reference("sketch transform reference")?;
+            let direction = cursor.reference("sketch direction reference")?;
+            let values = [cursor.u32("sketch value 0")?, cursor.u32("sketch value 1")?];
+            let auxiliary = (cursor.remaining() != 0)
+                .then(|| reference_list(cursor, 2, "sketch auxiliary list"))
+                .transpose()?;
+            Ok(PmDcSketchPayload {
+                save_version_major: version,
+                header,
+                state,
+                count_value,
+                entities,
+                transform,
+                direction,
+                values,
+                auxiliary,
+            })
+        },
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1460,32 +1464,25 @@ fn parse_direction(source: View<'_>, version: u8) -> Result<PmDcDirectionPayload
 }
 
 fn reference_scalar_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferenceScalarMap, CodecError> {
-    let (count, metadata) = cursor.list_head(6, 12, "constraint scalar map", Cursor::u32_array)?;
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        entries.push((
-            cursor.reference("constraint scalar-map key")?,
-            cursor.f64("constraint scalar-map value")?,
-        ));
-    }
-    PmDcReferenceScalarMap::new(metadata, entries).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc scalar map metadata disagrees with length".into())
-    })
+    crate::pmdc::paired_map(
+        cursor,
+        12,
+        "constraint scalar map",
+        "constraint scalar-map key",
+        |cursor| cursor.f64("constraint scalar-map value"),
+        "Inventor PmDc scalar map metadata disagrees with length",
+    )
 }
 
 fn reference_pair_map(cursor: &mut Cursor<'_>) -> Result<PmDcReferencePairMap, CodecError> {
-    let (count, metadata) =
-        cursor.list_head(6, 8, "constraint reference map", Cursor::u32_array)?;
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        entries.push((
-            cursor.reference("constraint reference-map key")?,
-            cursor.reference("constraint reference-map value")?,
-        ));
-    }
-    PmDcReferencePairMap::new(metadata, entries).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc pair map metadata disagrees with length".into())
-    })
+    crate::pmdc::paired_map(
+        cursor,
+        8,
+        "constraint reference map",
+        "constraint reference-map key",
+        |cursor| cursor.reference("constraint reference-map value"),
+        "Inventor PmDc pair map metadata disagrees with length",
+    )
 }
 
 fn parse_constraint_header(
@@ -3100,10 +3097,7 @@ fn read_entity_named<'a>(
     by_native: &HashMap<&str, &'a read::ReadEntity>,
 ) -> Option<&'a read::ReadEntity> {
     let ordinal = reference.index().checked_sub(1)?;
-    let native = format!(
-        "inventor:pmdc:sketch-entity#{}-{ordinal}",
-        constraint.identity.segment_token
-    );
+    let native = record_id("sketch-entity", &constraint.identity.segment_token, ordinal);
     by_native.get(native.as_str()).copied()
 }
 
@@ -3451,7 +3445,7 @@ fn resolve_parameter(
 
 fn parameter_native_id(token: &str, reference: PmDcReference) -> Option<String> {
     let ordinal = reference.record_ordinal()?;
-    Some(format!("inventor:pmdc:parameter#{token}-{ordinal}"))
+    Some(record_id("parameter", token, ordinal))
 }
 
 fn native_operand(
@@ -3463,12 +3457,10 @@ fn native_operand(
         kind: cadmpeg_core::nonblank_literal!("record_reference"),
         field,
         index: reference.index(),
-        record: reference.index().checked_sub(1).map(|ordinal| {
-            format!(
-                "inventor:pmdc:sketch-entity#{}-{ordinal}",
-                constraint.identity.segment_token
-            )
-        }),
+        record: reference
+            .index()
+            .checked_sub(1)
+            .map(|ordinal| record_id("sketch-entity", &constraint.identity.segment_token, ordinal)),
     }
 }
 

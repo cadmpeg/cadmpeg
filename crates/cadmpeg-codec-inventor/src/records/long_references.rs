@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Long metadata section-7 entries.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
