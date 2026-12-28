@@ -820,7 +820,7 @@ fn a_lane_that_the_source_states_stays_on_its_rail() {
 /// The order that a blend whose spine runs along `direction` has where the source
 /// states its intersection with the first plane on the rail `s`.
 fn supports_beside_a_stored_row(direction: Vector3, s: f64) -> [SurfaceId; 2] {
-    use crate::xt::carrier::intersection::ChartSamples;
+    use crate::xt::carrier::intersection::chart_samples::ChartSamples;
     use crate::xt::carrier::support_uv::SerializedSupportUv;
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = blend_with_a_completed_lane(s);
