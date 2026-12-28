@@ -70,6 +70,53 @@ fn text_envelope(text: &str) -> Vec<u8> {
     envelope
 }
 
+pub(super) struct CompactParameter<'a> {
+    pub(super) class_tag: &'a [u8; 3],
+    pub(super) record_index: u32,
+    pub(super) owner: Option<u32>,
+    pub(super) source_ordinal: u32,
+    pub(super) expression: &'a str,
+    pub(super) expression_trailer: [u8; 5],
+    pub(super) source_kind: &'a str,
+    pub(super) unit: Option<&'a str>,
+    pub(super) name: &'a str,
+    pub(super) evaluated_value: f64,
+    pub(super) collection: u8,
+}
+
+pub(super) fn push_parameter_body(out: &mut Vec<u8>, param: &CompactParameter<'_>) {
+    match param.owner {
+        Some(owner) => {
+            out.push(1);
+            out.extend_from_slice(&owner.to_le_bytes());
+            out.extend_from_slice(&[0; 6]);
+        }
+        None => out.push(0),
+    }
+    lp_utf16(out, param.expression);
+    out.extend_from_slice(&param.expression_trailer);
+    lp_utf16(out, param.source_kind);
+    if let Some(unit) = param.unit {
+        lp_utf16(out, unit);
+    } else {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    lp_utf16(out, param.name);
+    out.extend_from_slice(&param.evaluated_value.to_le_bytes());
+    out.extend_from_slice(&[0, 1, param.collection, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+pub(super) fn compact_parameter_record(param: CompactParameter<'_>) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(param.class_tag);
+    out.extend_from_slice(&param.record_index.to_le_bytes());
+    out.extend_from_slice(&[0; 15]);
+    out.extend_from_slice(&param.source_ordinal.to_le_bytes());
+    push_parameter_body(&mut out, &param);
+    out
+}
+
 fn compact_owned_parameter_record(
     owner_record_index: u32,
     source_ordinal: u32,
@@ -79,27 +126,19 @@ fn compact_owned_parameter_record(
     name: &str,
     evaluated_value: f64,
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"328");
-    out.extend_from_slice(&(owner_record_index + 1).to_le_bytes());
-    out.extend_from_slice(&[0; 15]);
-    out.extend_from_slice(&source_ordinal.to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&owner_record_index.to_le_bytes());
-    out.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut out, expression);
-    out.extend_from_slice(&[0; 5]);
-    lp_utf16(&mut out, source_kind);
-    if let Some(unit) = unit {
-        lp_utf16(&mut out, unit);
-    } else {
-        out.extend_from_slice(&0u32.to_le_bytes());
-    }
-    lp_utf16(&mut out, name);
-    out.extend_from_slice(&evaluated_value.to_le_bytes());
-    out.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out
+    compact_parameter_record(CompactParameter {
+        class_tag: b"328",
+        record_index: owner_record_index + 1,
+        owner: Some(owner_record_index),
+        source_ordinal,
+        expression,
+        expression_trailer: [0; 5],
+        source_kind,
+        unit,
+        name,
+        evaluated_value,
+        collection: 19,
+    })
 }
 
 fn class_287_parameter_record(source_kind: &str, name: &str) -> Vec<u8> {
@@ -111,23 +150,19 @@ fn class_287_parameter_record_with_expression_trailer(
     name: &str,
     expression_trailer: [u8; 5],
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"287");
-    out.extend_from_slice(&887u32.to_le_bytes());
-    out.extend_from_slice(&[0; 15]);
-    out.extend_from_slice(&20u32.to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&886u32.to_le_bytes());
-    out.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut out, "0.4375 in");
-    out.extend_from_slice(&expression_trailer);
-    lp_utf16(&mut out, source_kind);
-    lp_utf16(&mut out, "in");
-    lp_utf16(&mut out, name);
-    out.extend_from_slice(&1.11125f64.to_le_bytes());
-    out.extend_from_slice(&[0, 1, 175, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out
+    compact_parameter_record(CompactParameter {
+        class_tag: b"287",
+        record_index: 887,
+        owner: Some(886),
+        source_ordinal: 20,
+        expression: "0.4375 in",
+        expression_trailer,
+        source_kind,
+        unit: Some("in"),
+        name,
+        evaluated_value: 1.11125,
+        collection: 175,
+    })
 }
 
 #[test]
@@ -1109,23 +1144,18 @@ fn discriminated_expression_trailer_carries_flag_bytes() {
 
 #[test]
 fn discriminated_thread_length_parameter_recovers_its_owner() {
-    let mut bytes = Vec::new();
-    crate::test_support::indexed_header(&mut bytes, *b"286", 944);
-    bytes.extend_from_slice(&[0; 11]);
-    bytes.extend_from_slice(&5u64.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&18u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&945u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut bytes, "10.00 mm");
-    bytes.extend_from_slice(&[0; 9]);
-    lp_utf16(&mut bytes, "ThreadLength");
-    bytes.extend_from_slice(&[0; 4]);
-    lp_utf16(&mut bytes, "mm");
-    lp_utf16(&mut bytes, "d18");
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut bytes = parameter_record(
+        Some(945),
+        "10.00 mm",
+        "ThreadLength",
+        Some("mm"),
+        "d18",
+        1.0,
+    );
+    bytes[4..7].copy_from_slice(b"286");
+    bytes[7..11].copy_from_slice(&944u32.to_le_bytes());
+    bytes[22..30].copy_from_slice(&5u64.to_le_bytes());
+    bytes[31..35].copy_from_slice(&18u32.to_le_bytes());
     let parameter = parse_design_parameter_record(&bytes).expect("thread length parameter");
     assert_eq!(parameter.source_kind(), "ThreadLength");
     assert_eq!(parameter.owner_record_index(), Some(945));
