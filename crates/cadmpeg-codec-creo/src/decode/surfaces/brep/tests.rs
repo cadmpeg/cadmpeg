@@ -18,7 +18,7 @@ use super::{
     legacy_body_ownership_is_unambiguous, native_parameter_loop_polygon,
     ordered_native_parameter_face_loops, split_neutral_component_shells, transfer_native_brep,
     BrepFaceCandidateIndexes, BrepTransferDiagnostics, FaceAdmissionDetail, FaceAdmissionRejection,
-    NativeBrepCurveEvidence, NativeCurveEvidence, NativePcurveCandidates, NativeSurfaceNamespaces,
+    NativeBrepInputs, NativeCurveEvidence, NativePcurveCandidates, NativeSurfaceNamespaces,
     NeutralShellSpec,
 };
 
@@ -810,13 +810,16 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         ir.geometry.curves.extend([curve.clone(), curve]);
     }
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let counts = crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
@@ -881,13 +884,16 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
     ));
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let counts = crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
@@ -1502,13 +1508,16 @@ fn assert_sampled_curve_transfer_withdraws_losses(
     let mut losses = [10, 11]
         .map(|face| crate::decode::analytic::pcurves::sampled_path_loss(7, face))
         .to_vec();
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
