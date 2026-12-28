@@ -432,3 +432,148 @@ fn a_recorded_text_profile_is_a_sketch_for_each_step_that_takes_it() {
         );
     }
 }
+
+fn brep_with_arc_hole(radius: f64, center_y: f64, half_chord: f64) -> String {
+    let dy = (radius * radius - half_chord * half_chord).sqrt();
+    let y_end = center_y + dy;
+    let first = dy.atan2(half_chord);
+    let last = dy.atan2(-half_chord);
+    let ring_hole = [
+        [1.0, 2.0],
+        [9.0, 2.0],
+        [5.0 + half_chord, y_end],
+        [5.0 - half_chord, y_end],
+    ];
+    let ring_outer = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    let mut curves = Vec::new();
+    let mut shapes = Vec::<(String, Vec<usize>)>::new();
+    let mut wires = Vec::new();
+    for (ring, arc_edge) in [(ring_hole, Some(2usize)), (ring_outer, None)] {
+        let first_vertex = shapes.len() + 1;
+        for [x, y] in ring {
+            shapes.push((
+                format!("Ve\n0.0000001\n{x} {y} 0\n0 0\n\n0101101\n"),
+                Vec::new(),
+            ));
+        }
+        let mut edges = Vec::new();
+        for (index, start) in ring.iter().enumerate() {
+            let next = (index + 1) % ring.len();
+            let end = ring[next];
+            let (param_first, param_last) = if arc_edge == Some(index) {
+                curves.push(format!("2 5 {center_y} 0 0 0 1 1 0 0 0 1 0 {radius}"));
+                (first, last)
+            } else {
+                let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+                let length = f64::hypot(dx, dy);
+                curves.push(format!(
+                    "1 {} {} 0 {} {} 0",
+                    start[0],
+                    start[1],
+                    dx / length,
+                    dy / length
+                ));
+                (0.0, length)
+            };
+            shapes.push((
+                format!(
+                    "Ed\n 0.0000001 1 1 0\n1  {} 0 {param_first} {param_last}\n0\n\n0101000\n",
+                    curves.len()
+                ),
+                vec![first_vertex + index, first_vertex + next],
+            ));
+            edges.push(shapes.len());
+        }
+        shapes.push(("Wi\n\n0101100\n".to_owned(), edges));
+        wires.push(shapes.len());
+    }
+    shapes.push(("Fa\n0  0.0000001 1 0\n\n0101000\n".to_owned(), wires));
+    let face = shapes.len();
+    shapes.push(("Co\n\n1100000\n".to_owned(), vec![face]));
+    let total = shapes.len();
+    let mut out = format!(
+        "\nCASCADE Topology V1, (c) Matra-Datavision\nLocations 1\n1\n1 0 0 3\n0 1 0 4\n0 0 1 5\nCurve2ds 0\nCurves {}\n{}\n\
+         Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces 1\n1 0 0 0 0 0 1 1 0 0 0 1 0\n\
+         Triangulations 0\n\nTShapes {total}\n",
+        curves.len(),
+        curves.join("\n"),
+    );
+    for (body, uses) in &shapes {
+        out.push_str(body);
+        for (index, used) in uses.iter().enumerate() {
+            let sign = if body.starts_with("Ed") && index == 1 {
+                '-'
+            } else {
+                '+'
+            };
+            write!(out, "{sign}{} 0 ", total + 1 - used).unwrap();
+        }
+        out.push_str("*\n");
+    }
+    out.push_str("\n+1 1\n");
+    out
+}
+
+fn assert_outer_square_and_hole(shape: &str) {
+    let result = decode(&body_document(["Label", "Raised"]), shape);
+    let ir = result.ir();
+    assert_valid_document(ir);
+    assert!(
+        messages(&result, FreecadLossCode::DesignTextOutlineUnstated).is_empty(),
+        "unstated: {:?}",
+        messages(&result, FreecadLossCode::DesignTextOutlineUnstated)
+    );
+    let FeatureOperation::Sketch(id) = operation(ir, "Label") else {
+        panic!("the text is a sketch");
+    };
+    let [sketch] = ir.design.sketches.as_slice() else {
+        panic!("one sketch");
+    };
+    let outer_has_origin = |loop_index: usize| {
+        let SketchLoop::Boundary(uses) = &sketch.loops[loop_index] else {
+            return false;
+        };
+        uses.iter().any(|boundary| {
+            ir.design.sketch_entities.iter().any(|entity| {
+                entity.id == boundary.entity
+                    && matches!(
+                        entity.definition,
+                        EntityDefinition::Free(PlanarCurve::Line { start, .. })
+                            if start.u == 0.0 && start.v == 0.0
+                    )
+            })
+        })
+    };
+    assert!(outer_has_origin(0), "region 0 must be the outer square");
+    let FeatureOperation::Extrude(pad) = operation(ir, "Raised") else {
+        panic!("the pad is an extrusion");
+    };
+    let Picks::Named(picks) = &pad.profile.picks else {
+        panic!("the profile is stated");
+    };
+    assert_eq!(
+        picks.as_slice()[0].target,
+        PickTarget::SketchLoopRegion {
+            sketch: id.clone(),
+            outer: 0,
+            holes: vec![1],
+        }
+    );
+}
+
+#[test]
+fn a_hole_with_a_large_radius_arc_stays_inside_its_outer_square() {
+    assert_outer_square_and_hole(&brep_with_arc_hole(50.0, -40.0, 4.0));
+}
+
+#[test]
+fn a_diamond_hole_sharing_the_outer_box_still_picks_the_square() {
+    let diamond: [Side; 4] = [
+        ([5.0, 0.0], None),
+        ([10.0, 5.0], None),
+        ([5.0, 10.0], None),
+        ([0.0, 5.0], None),
+    ];
+    let outer = square(0.0, 0.0, 10.0);
+    assert_outer_square_and_hole(&brep(&[&[&diamond, &outer]], 0.0));
+}
