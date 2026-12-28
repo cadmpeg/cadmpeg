@@ -24,12 +24,12 @@ fn sole_loop_with_non_construction_text_does_not_bind_loop_zero() {
     let text = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#text").unwrap(),
         sk_id.clone(),
-        SketchGeometry::Text(crate::design::sketches::SketchText {
-            text: "A".into(),
-            anchor: Point2::new(0.0, 0.0),
-            height: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-            direction: [1.0, 0.0],
-        }),
+        SketchGeometry::Text(Box::new(
+            cadmpeg_f3d_native::records::sketch_geometry::SketchText {
+                text: "A".to_owned(),
+                ..crate::test_support::sketch_text::neutral_text_record()
+            },
+        )),
     );
     let sketch = make_sketch(
         "f3d:model:sketch#sole_loop_text",
@@ -121,22 +121,12 @@ fn resolve_historical_faces_to_sketch_rejects_five_degree_tilt() {
         "f3d:model:sketch#tilted_face",
         vec![vec![circle.id().clone()]],
     );
-    sketch.frame = crate::design::sketches::SketchFrame {
-        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        u_axis: cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
-        v_axis: cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(
-            0.0,
-            angle.cos(),
-            angle.sin(),
-        ))
-        .unwrap(),
-        normal: cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(
-            0.0,
-            -angle.sin(),
-            angle.cos(),
-        ))
-        .unwrap(),
-    };
+    sketch.frame = crate::design::sketches::SketchFrame::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, -angle.sin(), angle.cos()),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
     let mut topo0 = face_member_topology(false);
     topo0.surface_planes = vec![AsmHistoricalPlane {
         surface: 50,

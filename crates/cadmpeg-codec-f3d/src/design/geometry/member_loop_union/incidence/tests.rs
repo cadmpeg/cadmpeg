@@ -129,6 +129,7 @@ fn tangent_circle_incidence(fields: [u32; 2]) -> bool {
             EPS_SAME_POINT,
             &ProfileGeometryWork::new(),
             ctx,
+            BoundaryMatch::ExactEdge,
             false,
         )
     })

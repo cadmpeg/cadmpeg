@@ -3439,7 +3439,7 @@ enum ChainLimit {
 }
 
 fn is_empty_transition(
-    transition: &cadmpeg_f3d_native::history_records::AsmDeltaTransition,
+    transition: &cadmpeg_f3d_native::history_records::AsmHistoricalTransition,
 ) -> bool {
     transition.rows == cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default()
         && topology_delta_keeps_entities(&transition.topology)
@@ -4241,7 +4241,7 @@ fn agreed_face_radii(
         if planes.next().is_some() {
             return None;
         }
-        if axis_alignment(plane.normal, *normal.as_raw()) < angular_tolerance.cos() {
+        if axis_alignment(plane.normal, normal) < angular_tolerance.cos() {
             continue;
         }
         let mut projected = Vec::new();
@@ -7682,7 +7682,7 @@ fn read_group_profile(
     stream: &str,
     group: &DesignConstructionOperandGroup,
     header_index: &FastMap<(&str, u32), &DesignRecordHeader>,
-    entities: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    entities: &[DesignEntityHeader],
     require_header: bool,
 ) -> Result<Option<Option<DesignSketchProfileOperand>>, CodecError> {
     let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream) else {

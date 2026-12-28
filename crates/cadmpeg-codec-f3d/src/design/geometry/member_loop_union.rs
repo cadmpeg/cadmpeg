@@ -412,15 +412,14 @@ fn resolve_program(
         }
     }
     let (selection, reading) = geometric!(selection);
-    let owned_faces;
-    let faces = if all_selected {
-        selected_faces.as_slice()
+    let owned_faces = if all_selected {
+        None
     } else {
-        owned_faces = geometric!(curve_arrangement_faces(
+        Some(geometric!(curve_arrangement_faces(
             sketch, entities, tolerance, work, ctx, true
-        )?);
-        owned_faces.as_slice()
+        )?))
     };
+    let faces = owned_faces.as_deref().unwrap_or(selected_faces.as_slice());
     let mut regions = Vec::new();
     for face in faces {
         if !boxes_overlap(face.bounds, selection.bounds, tolerance) {
@@ -447,11 +446,7 @@ fn resolve_program(
             ));
         }
     }
-    let faces = if all_selected {
-        selected_faces
-    } else {
-        faces.to_vec()
-    };
+    let faces = owned_faces.unwrap_or(selected_faces);
     Ok((!regions.is_empty()).then_some((regions, reading, faces)))
 }
 
