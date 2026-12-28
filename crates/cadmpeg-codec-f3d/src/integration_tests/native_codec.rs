@@ -88,10 +88,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
             .keys()
             .map(cadmpeg_core::text::NonBlankString::as_str)
             .collect::<Vec<_>>(),
-        cadmpeg_f3d_native::native::F3D_ARENA_NAMES
-            .iter()
-            .copied()
-            .collect::<Vec<_>>()
+        cadmpeg_f3d_native::native::F3D_ARENA_NAMES.to_vec()
     );
     for records in round_trip.arenas().values() {
         for record in records {
