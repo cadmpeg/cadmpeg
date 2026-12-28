@@ -31,7 +31,7 @@ pub(super) fn operand_brep_history_state_pair<'a>(
                 state_id,
                 previous_state_id,
                 require_direct,
-                cadmpeg_f3d_native::history_records::states::transition_or_header_previous_state_id,
+                cadmpeg_f3d_native::history_records::states::PredecessorRule::TransitionOrHeader,
             )?;
             let source = historical_brep_source(&pair.2.id)?;
             faces

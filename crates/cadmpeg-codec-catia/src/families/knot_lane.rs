@@ -28,6 +28,33 @@ pub(in crate::families) fn arc_start(first_active: usize, ordinal: u32) -> Optio
         .checked_sub(1)
 }
 
+pub(in crate::families) fn arc_local(
+    start: f64,
+    end: f64,
+    local: f64,
+    tolerance: f64,
+    clamp: bool,
+) -> Option<f64> {
+    let width = end - start;
+    if !start.is_finite()
+        || !end.is_finite()
+        || !local.is_finite()
+        || !tolerance.is_finite()
+        || width <= 0.0
+        || local < -tolerance
+        || local > width + tolerance
+    {
+        return None;
+    }
+    let offset = if clamp {
+        local.clamp(0.0, width)
+    } else {
+        local
+    };
+    let value = start + offset;
+    value.is_finite().then_some(value)
+}
+
 impl KnotLane {
     pub(in crate::families) fn limits(
         &self,

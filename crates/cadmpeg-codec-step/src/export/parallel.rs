@@ -3,7 +3,6 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::BTreeSet;
-use std::hash::BuildHasher;
 use std::ops::Range;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ForkOptions};
@@ -32,8 +31,9 @@ use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::writer::{
-    checked_ref_u32, checked_span_u32, push_ref, usize_from_u32, ChunkPiece, CoordinateKey,
-    DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
+    checked_ref_u32, checked_span_u32, coordinate_key, instance_tokens, push_coordinate,
+    push_intern_key, push_ref, take_non_finite_since, usize_from_u32, ChunkPiece, CoordinateKey,
+    DeferredChunk, NonFiniteMark, Ref, StepEmit,
 };
 
 const WAVE_REGIONS: usize = 256;
@@ -1085,46 +1085,22 @@ impl ChunkEmitter {
 
     fn parse_pieces(&mut self, input: &str) -> (usize, usize) {
         let piece_start = self.pieces.len();
-        let bytes = input.as_bytes();
-        let mut quoted = false;
         let mut lit_start = 0_usize;
-        let mut i = 0_usize;
         let op_count = self.ops.len();
-        while i < bytes.len() {
-            if bytes[i] == b'\'' {
-                quoted = !quoted;
-                i += 1;
-                continue;
-            }
-            if bytes[i] == b'#' && !quoted {
-                let mut pos = i + 1;
-                let mut val = 0_usize;
-                let mut overflow = false;
-                while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-                    let digit = usize::from(bytes[pos] - b'0');
-                    match val.checked_mul(10).and_then(|v| v.checked_add(digit)) {
-                        Some(next) => val = next,
-                        None => overflow = true,
-                    }
-                    pos += 1;
+        for (range, index) in instance_tokens(input) {
+            if index < op_count {
+                if range.start > lit_start {
+                    let t_start = checked_span_u32(self.text.len(), &mut self.span_overflow);
+                    self.text.push_str(&input[lit_start..range.start]);
+                    let t_end = checked_span_u32(self.text.len(), &mut self.span_overflow);
+                    self.pieces.push(ChunkPiece::Lit(t_start, t_end));
                 }
-                if pos > i + 1 && !overflow && val >= 1 && val <= op_count {
-                    if i > lit_start {
-                        let t_start = checked_span_u32(self.text.len(), &mut self.span_overflow);
-                        self.text.push_str(&input[lit_start..i]);
-                        let t_end = checked_span_u32(self.text.len(), &mut self.span_overflow);
-                        self.pieces.push(ChunkPiece::Lit(t_start, t_end));
-                    }
-                    let local_ref = checked_span_u32(val - 1, &mut self.span_overflow);
-                    self.pieces.push(ChunkPiece::LocalRef(local_ref));
-                    i = pos;
-                    lit_start = i;
-                    continue;
-                }
+                let local_ref = checked_span_u32(index, &mut self.span_overflow);
+                self.pieces.push(ChunkPiece::LocalRef(local_ref));
+                lit_start = range.end;
             }
-            i += 1;
         }
-        if lit_start < bytes.len() {
+        if lit_start < input.len() {
             let t_start = checked_span_u32(self.text.len(), &mut self.span_overflow);
             self.text.push_str(&input[lit_start..]);
             let t_end = checked_span_u32(self.text.len(), &mut self.span_overflow);
@@ -1135,15 +1111,8 @@ impl ChunkEmitter {
 }
 
 impl StepEmit for ChunkEmitter {
-    fn operator_2d_entity(&self) -> &'static str {
-        match self.schema {
-            StepSchema::Ap203Edition1 => "CARTESIAN_TRANSFORMATION_OPERATOR",
-            _ => "CARTESIAN_TRANSFORMATION_OPERATOR_2D",
-        }
-    }
-
-    fn supports_operator_3d(&self) -> bool {
-        !matches!(self.schema, StepSchema::Ap203Edition1)
+    fn schema(&self) -> StepSchema {
+        self.schema
     }
 
     fn non_finite_mark(&self) -> NonFiniteMark {
@@ -1154,15 +1123,12 @@ impl StepEmit for ChunkEmitter {
     }
 
     fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool {
-        let mut fresh = false;
-        for (_, answered) in self.non_finite_ops.iter_mut().skip(mark.non_finite) {
-            fresh |= !*answered;
-            *answered = true;
-        }
-        if fresh {
-            self.discarded_op_ranges.push(mark.line..self.ops.len());
-        }
-        fresh
+        take_non_finite_since(
+            &mut self.non_finite_ops,
+            mark,
+            self.ops.len(),
+            &mut self.discarded_op_ranges,
+        )
     }
 
     fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref {
@@ -1186,34 +1152,16 @@ impl StepEmit for ChunkEmitter {
     }
 
     fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref {
-        let tally = if direction {
-            "DIRECTION"
-        } else {
-            "CARTESIAN_POINT"
-        };
-        let key = CoordinateKey {
-            direction,
-            bits: std::array::from_fn(|i| values.get(i).copied().unwrap_or(f64::NAN).to_bits()),
-        };
-        let finite = values.iter().all(|v| v.is_finite());
+        let (key, hash, finite) = coordinate_key(direction, values);
         if finite {
             if let Some(&r) = self.local_coords.get(&key) {
                 return r;
             }
         }
         let start = self.text.len();
-        self.text.push_str(tally);
-        self.text.push_str("('',(");
-        for (i, &value) in values.iter().enumerate() {
-            if i > 0 {
-                self.text.push(',');
-            }
-            Emitter::push_real(&mut self.text, value);
-        }
-        self.text.push_str("))");
+        push_coordinate(&mut self.text, direction, values);
         let end = self.text.len();
         let op_idx = self.ops.len();
-        let hash = FastBuildHasher::default().hash_one(key);
         self.ops.push(ChunkOp::Coord {
             key,
             hash,
@@ -1240,9 +1188,7 @@ impl StepEmit for ChunkEmitter {
             });
         }
         self.key_scratch.clear();
-        self.key_scratch.push_str(type_);
-        self.key_scratch.push('|');
-        self.key_scratch.push_str(params);
+        push_intern_key(&mut self.key_scratch, type_, params);
         if let Some(&r) = self.local_interned.get(&self.key_scratch) {
             return r;
         }

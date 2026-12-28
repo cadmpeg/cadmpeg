@@ -82,8 +82,7 @@ impl DesignDimensionNullLocusPairs {
     pub fn from_entries(
         entries: Vec<dimension_null_locus_wire::Entry>,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        let pairs = entries.into_iter().map(|entry| entry.0).collect::<Vec<_>>();
-        Self::try_from(pairs).map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)
+        Self::try_from(entries).map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)
     }
 
     pub fn into_inner(self) -> Vec<DesignDimensionLocusPair> {

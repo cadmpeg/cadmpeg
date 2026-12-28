@@ -28,6 +28,7 @@
 //! apply (open item DI-45): it is never typed, and the design leaves it out.
 
 use crate::stored::NATIVE_TO_IR;
+use crate::word::{CLASS_TAG_BIT, LONG_TAG_WORD};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
@@ -45,7 +46,7 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 use super::markers::sketch_marker_prefix_at;
 use super::measure;
-use super::sketch_lists::{external_pointer, point_array_record, REFERENCE_BIT};
+use super::sketch_lists::{external_pointer, point_array_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
 use crate::records::{FeatureInputLane, SketchInputEntity};
@@ -248,13 +249,13 @@ pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand
                     offset + 6 + length,
                 )
             }
-            0x7fff => {
+            LONG_TAG_WORD => {
                 let Some(index) = View::u32_le_at(payload, offset + 2) else {
                     break;
                 };
                 (HandleTag::Wide(index), offset + 6)
             }
-            tag if tag & 0x8000 != 0 => (HandleTag::Class(tag), offset + 2),
+            tag if tag & CLASS_TAG_BIT != 0 => (HandleTag::Class(tag), offset + 2),
             _ => break,
         };
         if payload.get(slot_at + 2..slot_at + 10)
@@ -549,7 +550,7 @@ pub(crate) fn operand_kind(
 ) -> Option<ArrayKind> {
     let class = match &operand.tag {
         HandleTag::Declared(name) => Some(name),
-        HandleTag::Class(tag) => classes.and_then(|classes| classes.get(&(tag & !REFERENCE_BIT))),
+        HandleTag::Class(tag) => classes.and_then(|classes| classes.get(&(tag & !CLASS_TAG_BIT))),
         HandleTag::Wide(_) => None,
     };
     match class {
