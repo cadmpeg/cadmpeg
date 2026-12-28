@@ -173,7 +173,7 @@ pub(super) fn apply<'a>(
         ir.state_root_definition(
             ctx,
             crate::ids::definition(0),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
     }
     let root_def = ir

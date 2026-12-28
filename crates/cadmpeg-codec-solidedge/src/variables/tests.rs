@@ -236,7 +236,7 @@ fn run_cluster_project(
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::root(
             def.clone(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         ));
     let mut losses = Vec::new();
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
@@ -569,7 +569,7 @@ fn authoring_units_control_neutral_literals_while_unit_is_omitted() {
     );
     let mut root = cadmpeg_ir::products::ProductDefinition::root(
         def.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     root.units = Some(UnitSystem {
         angle: Some(UnitSymbol::Deg),
@@ -657,7 +657,7 @@ fn run_link_scenario(
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::root(
             def.clone(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         ));
     let container_id =
         cadmpeg_ir::design::ids::ContainerId::from(cadmpeg_ir::ids::Identity::compose(

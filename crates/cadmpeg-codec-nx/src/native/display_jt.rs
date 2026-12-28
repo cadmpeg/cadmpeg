@@ -69,12 +69,12 @@ fn jt_tessellation_id(
     offset: u64,
     object_id: u32,
     path: Option<&str>,
-) -> Result<cadmpeg_ir::tessellation::TessellationId, CodecError> {
+) -> Result<cadmpeg_ir::ids::TessellationId, CodecError> {
     let id = match path {
         Some(path) => format!("nx:display-jt:tessellation#{offset}-{object_id}-path-{path}"),
         None => format!("nx:display-jt:tessellation#{offset}-{object_id}"),
     };
-    cadmpeg_ir::tessellation::TessellationId::mint(id)
+    cadmpeg_ir::ids::TessellationId::mint(id)
         .map_err(|error| CodecError::malformed(format_args!("display-jt tessellation: {error}")))
 }
 
