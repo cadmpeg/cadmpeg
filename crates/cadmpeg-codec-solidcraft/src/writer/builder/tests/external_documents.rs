@@ -231,12 +231,11 @@ fn a_stated_state_holds_the_several_bodies_of_an_earlier_feature_beside_an_exter
 /// makes several, so no record there can name one.
 #[test]
 fn no_feature_names_a_body_behind_several_bodies_beside_an_external_document() {
-    let mut ir = two_rectangles();
-    let boss = ir.geometry.clone();
-    let ir = &mut with_later(ir, Some(Boolean::NewBody));
-    append_body(ir, third_box());
-    remember_records(ir, "Boss", boss);
-    let ir = state_current(ir.clone());
+    let boss = two_rectangles();
+    let mut ir = with_later(boss.clone(), Some(Boolean::NewBody));
+    append_body(&mut ir, third_box());
+    remember_records(&mut ir, "Boss", boss.geometry);
+    let ir = state_current(ir);
     assert!(build(&with_source(&ir)).is_ok());
 
     let mut on_face = ir;

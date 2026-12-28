@@ -1549,8 +1549,9 @@ fn features_make_several_bodies(
         return false;
     };
     let bodies = &ir.geometry.bodies;
+    let known = last.bodies + uncounted;
     let stated = super::lower::identity_state(ir, definition, configuration, &after(last), limits);
-    (last.several || ir.geometry.bodies.len() == last.bodies + uncounted)
+    (known == bodies.len() || (last.several && known < bodies.len()))
         && !last.followed
         && !(uncounted > 0 && last.names_body)
         && in_one_container
