@@ -14,7 +14,7 @@
 
 use cadmpeg_core::decode::{extend_unique, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::edge_sample::edge_interval;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
@@ -24,9 +24,9 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Face, Loop, LoopBoundary, Sense};
-use cadmpeg_ir::units::OrthonormalFrame3;
 
 use super::face_emit::ModelTables;
 use super::{FastMap, FastSet};
@@ -426,7 +426,7 @@ impl Rim {
             let solved = curve.geometry.solved().ok_or(NO_POINTS)?;
             let [start, end] = edge_interval(edge, curve).ok_or(NO_POINTS)?;
             let direction = |parameter: f64| {
-                finite_or_refusal(curve_point_solved(admission, solved, parameter))?
+                finite_or_refusal(curve_point(admission, solved, parameter))?
                     .and_then(|point| unit(point.get().vector_from(center)))
                     .ok_or(Unsettled::Reason(NO_POINTS))
             };
