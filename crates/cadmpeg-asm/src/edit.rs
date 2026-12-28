@@ -67,6 +67,15 @@ pub enum CacheTarget {
     Final,
 }
 
+/// Which solved procedural cache carries the fit tolerance.
+#[derive(Clone, Copy)]
+pub enum ProceduralCacheKind {
+    /// The surface cache of a spline record.
+    Surface,
+    /// The curve cache of an intcurve record.
+    Curve,
+}
+
 /// Writable values for one solved NURBS curve cache.
 #[derive(Clone, Copy)]
 pub struct NurbsCurveEdit<'a> {
@@ -829,63 +838,44 @@ impl AsmEditSet {
         )
     }
 
-    /// Apply the solved procedural-surface fit tolerance.
-    pub fn patch_procedural_surface_fit(
+    /// Apply the solved procedural fit tolerance of `kind`.
+    pub fn patch_procedural_fit(
         &self,
         bytes: &mut [u8],
         record: &Record,
+        kind: ProceduralCacheKind,
         tolerance: f64,
     ) -> Result<(), CodecError> {
-        let layout = crate::nurbs::core::solved_surface_patch_layout(
-            record.bytes_in(bytes)?,
-            self.ref_width,
-        );
-        Self::patch_cache_fit(
-            bytes,
-            record,
-            layout.map(|layout| layout.end()),
-            ("spline", "surface"),
-            tolerance,
-        )
-    }
-
-    /// Apply the solved procedural-curve fit tolerance.
-    pub fn patch_procedural_curve_fit(
-        &self,
-        bytes: &mut [u8],
-        record: &Record,
-        tolerance: f64,
-    ) -> Result<(), CodecError> {
-        let layout =
-            crate::nurbs::core::solved_curve_patch_layout(record.bytes_in(bytes)?, self.ref_width);
-        Self::patch_cache_fit(
-            bytes,
-            record,
-            layout.map(|layout| layout.end()),
-            ("intcurve", "curve"),
-            tolerance,
-        )
-    }
-
-    fn patch_cache_fit(
-        bytes: &mut [u8],
-        record: &Record,
-        cache_end: Option<usize>,
-        (head, cache): (&str, &str),
-        tolerance: f64,
-    ) -> Result<(), CodecError> {
-        let end = cache_end.ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{head} record {} has no solved {cache} cache",
-                record.index
-            ))
-        })?;
-        if record.bytes_in(bytes)?.get(end) != Some(&0x06) {
-            return Err(CodecError::NotImplemented(format!(
-                "{head} record {} has no writable fit-tolerance carrier",
-                record.index
-            )));
-        }
+        let end = {
+            let record_bytes = record.bytes_in(bytes)?;
+            let (end, head, cache) = match kind {
+                ProceduralCacheKind::Surface => (
+                    crate::nurbs::core::solved_surface_patch_layout(record_bytes, self.ref_width)
+                        .map(|layout| layout.end()),
+                    "spline",
+                    "surface",
+                ),
+                ProceduralCacheKind::Curve => (
+                    crate::nurbs::core::solved_curve_patch_layout(record_bytes, self.ref_width)
+                        .map(|layout| layout.end()),
+                    "intcurve",
+                    "curve",
+                ),
+            };
+            let end = end.ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "{head} record {} has no solved {cache} cache",
+                    record.index
+                ))
+            })?;
+            if record_bytes.get(end) != Some(&0x06) {
+                return Err(CodecError::NotImplemented(format!(
+                    "{head} record {} has no writable fit-tolerance carrier",
+                    record.index
+                )));
+            }
+            end
+        };
         Self::patch_f64_payload(bytes, record.offset + end + 1, tolerance / LEN_TO_MM)
     }
 

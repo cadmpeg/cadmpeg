@@ -78,7 +78,12 @@ fn an_edit_of_a_compound_face_writes_the_block_that_the_decoder_reads() {
             )
             .expect("patch the face");
         edits
-            .patch_procedural_surface_fit(&mut bytes, &records[0], 0.02)
+            .patch_procedural_fit(
+                &mut bytes,
+                &records[0],
+                crate::edit::ProceduralCacheKind::Surface,
+                0.02,
+            )
             .expect("patch the fit");
 
         let tokens = crate::test_support::sab::frame(&bytes, 0, bytes.len(), int_width)
@@ -256,7 +261,12 @@ fn a_context_first_curve_reads_and_writes_the_block_after_its_source() {
                     )
                     .expect("patch the curve");
                 edits
-                    .patch_procedural_curve_fit(&mut bytes, &records[0], 0.02)
+                    .patch_procedural_fit(
+                        &mut bytes,
+                        &records[0],
+                        crate::edit::ProceduralCacheKind::Curve,
+                        0.02,
+                    )
                     .expect("patch the fit");
                 assert_eq!(bytes, record_with(&moved_block, 0.002).0);
             }
