@@ -2464,7 +2464,7 @@ fn try_decode_standard_population<'a>(
                     prefix.target,
                 ))]);
             }
-            selected
+            (selected, disagreement.is_some())
         } else {
             (curved_surfaces[i].clone(), false)
         };
