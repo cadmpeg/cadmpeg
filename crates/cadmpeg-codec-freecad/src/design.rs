@@ -3,8 +3,7 @@
 
 use crate::native::body_membership_property;
 use crate::native::property;
-use crate::type_names::is_datum;
-use crate::type_names::is_primitive;
+use crate::type_names::{is_datum, is_primitive, is_sketch};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -3857,47 +3856,67 @@ fn frame_axis_reference(
     name: &str,
     references: DesignReferenceGraph<'_>,
 ) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
-    let DesignReferenceGraph {
-        objects,
-        properties_by_owner,
-        ..
-    } = references;
     if let Some(direction) = vector_property(ctx, properties, name)? {
         return Ok(Some((
             Point3::new(0.0, 0.0, 0.0),
             required!(cadmpeg_ir::units::UnitVector3::normalized(direction.get())),
         )));
     }
-    let (link, selector) = required!(singular_reference_link(required!(property(
-        properties, name
-    ))));
-    let target = required!(link.object());
-    let object = required!(objects.get(target));
-    let owned = required!(properties_by_owner.get(target).map(Vec::as_slice));
-    let (origin, z_axis, x_axis, y_axis) = required!(placement_frame(owned));
-    let direction = match object.type_name.as_str() {
+    Ok(property(properties, name)
+        .and_then(|property| linked_frame_axis(property, references))
+        .map(|(origin, direction, _)| (origin, direction)))
+}
+
+/// How the line that a link names lies on its target.
+#[derive(Clone, Copy)]
+enum FrameAxis {
+    /// The target is a line, or the link names one of its axes.
+    Axis,
+    /// The target is a plane, and the line is its normal.
+    PlaneNormal,
+}
+
+/// The line that a link to a datum, an origin feature or a sketch states
+/// through the placement of its target.
+fn linked_frame_axis(
+    property: &PropertyRecord,
+    references: DesignReferenceGraph<'_>,
+) -> Option<(Point3, cadmpeg_ir::units::UnitVector3, FrameAxis)> {
+    let DesignReferenceGraph {
+        objects,
+        properties_by_owner,
+        ..
+    } = references;
+    let (link, selector) = singular_reference_link(property)?;
+    let target = link.object()?;
+    let object = objects.get(target)?;
+    let owned = properties_by_owner.get(target).map(Vec::as_slice)?;
+    let (origin, z_axis, x_axis, y_axis) = placement_frame(owned)?;
+    let (direction, lies) = match object.type_name.as_str() {
         // `App::Line` has base direction (1,0,0); `PartDesign::Line` (0,0,1).
-        "App::Line" => x_axis,
-        "PartDesign::Line" => z_axis,
-        "PartDesign::Plane" | "App::Plane" => z_axis,
+        "App::Line" => (x_axis, FrameAxis::Axis),
+        "PartDesign::Line" => (z_axis, FrameAxis::Axis),
+        "PartDesign::Plane" | "App::Plane" => (z_axis, FrameAxis::PlaneNormal),
         kind => {
             let named = match kind {
                 "PartDesign::CoordinateSystem" => datum_part,
                 kind if is_sketch(kind) => sketch_axis,
-                _ => return Ok(None),
+                _ => return None,
             };
-            match selector.map_or(Some(PrincipalEntity::ZAxis), named) {
-                Some(PrincipalEntity::XAxis) => x_axis,
-                Some(PrincipalEntity::YAxis) => y_axis,
-                Some(PrincipalEntity::ZAxis) => z_axis,
-                _ => return Ok(None),
-            }
+            let axis = match selector.map_or(Some(PrincipalEntity::ZAxis), named)? {
+                PrincipalEntity::XAxis => x_axis,
+                PrincipalEntity::YAxis => y_axis,
+                PrincipalEntity::ZAxis => z_axis,
+                _ => return None,
+            };
+            (axis, FrameAxis::Axis)
         }
     };
-    Ok(Some((
+    Some((
         origin,
-        required!(cadmpeg_ir::units::UnitVector3::normalized(direction)),
-    )))
+        cadmpeg_ir::units::UnitVector3::normalized(direction)?,
+        lies,
+    ))
 }
 
 fn plane_reference(
@@ -4148,9 +4167,6 @@ fn design_identity_text(
     )
 }
 
-fn is_sketch(kind: &str) -> bool {
-    kind == "Sketcher::SketchObject"
-}
 fn is_extrusion(kind: &str) -> bool {
     matches!(
         kind,
