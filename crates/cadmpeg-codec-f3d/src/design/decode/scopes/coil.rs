@@ -48,6 +48,64 @@ mod slotted;
 
 const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
 
+/// Stored section position: `1` inside, `2` centre, `3` outside.
+pub(super) fn coil_section_placement(word: u32) -> Option<DesignCoilSectionPlacement> {
+    match word {
+        1 => Some(DesignCoilSectionPlacement::Inside),
+        2 => Some(DesignCoilSectionPlacement::Center),
+        3 => Some(DesignCoilSectionPlacement::Outside),
+        _ => None,
+    }
+}
+
+/// `1` circle, `2` square, `3` external triangle, `4` internal triangle.
+pub(super) fn coil_section_shape(word: u32) -> Option<DesignCoilSection> {
+    match word {
+        1 => Some(DesignCoilSection::Circular),
+        2 => Some(DesignCoilSection::Square),
+        3 => Some(DesignCoilSection::ExternalTriangle),
+        4 => Some(DesignCoilSection::InternalTriangle),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod section_words {
+    use super::{coil_section_placement, coil_section_shape};
+    use cadmpeg_f3d_native::records::feature::coil::{
+        DesignCoilSection, DesignCoilSectionPlacement,
+    };
+
+    #[test]
+    fn stored_coil_words_name_section_position_and_shape() {
+        assert_eq!(
+            coil_section_placement(1),
+            Some(DesignCoilSectionPlacement::Inside)
+        );
+        assert_eq!(
+            coil_section_placement(2),
+            Some(DesignCoilSectionPlacement::Center)
+        );
+        assert_eq!(
+            coil_section_placement(3),
+            Some(DesignCoilSectionPlacement::Outside)
+        );
+        assert_eq!(coil_section_placement(0), None);
+        assert_eq!(coil_section_placement(4), None);
+        assert_eq!(coil_section_shape(1), Some(DesignCoilSection::Circular));
+        assert_eq!(coil_section_shape(2), Some(DesignCoilSection::Square));
+        assert_eq!(
+            coil_section_shape(3),
+            Some(DesignCoilSection::ExternalTriangle)
+        );
+        assert_eq!(
+            coil_section_shape(4),
+            Some(DesignCoilSection::InternalTriangle)
+        );
+        assert_eq!(coil_section_shape(0), None);
+    }
+}
+
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
 
 pub(super) struct CoilDiscriminators {
@@ -595,19 +653,8 @@ fn fixed_lane_discriminators(
         // opposite lanes from SpirePrimitive: position at offset 92 and
         // section shape at offset 107.
         scope::DesignFeatureKind::CoilPrimitive => (
-            match View::u32_le_at(bytes, section_placement_offset)? {
-                1 => DesignCoilSection::Circular,
-                2 => DesignCoilSection::Square,
-                3 => DesignCoilSection::ExternalTriangle,
-                4 => DesignCoilSection::InternalTriangle,
-                _ => return None,
-            },
-            match View::u32_le_at(bytes, section_offset)? {
-                1 => DesignCoilSectionPlacement::Inside,
-                2 => DesignCoilSectionPlacement::Center,
-                3 => DesignCoilSectionPlacement::Outside,
-                _ => return None,
-            },
+            coil_section_shape(View::u32_le_at(bytes, section_placement_offset)?)?,
+            coil_section_placement(View::u32_le_at(bytes, section_offset)?)?,
         ),
         _ => return None,
     };
@@ -766,19 +813,8 @@ fn exact_long_coil_discriminators(
         };
         let placement_at = start.checked_add(placement_at)?.checked_add(shift)?;
         let shape_at = start.checked_add(shape_at)?.checked_add(shift)?;
-        let placement = match View::u32_le_at(bytes, placement_at)? {
-            1 => Some(DesignCoilSectionPlacement::Inside),
-            2 => Some(DesignCoilSectionPlacement::Center),
-            3 => Some(DesignCoilSectionPlacement::Outside),
-            _ => None,
-        };
-        let section = match View::u32_le_at(bytes, shape_at)? {
-            1 => Some(DesignCoilSection::Circular),
-            2 => Some(DesignCoilSection::Square),
-            3 => Some(DesignCoilSection::ExternalTriangle),
-            4 => Some(DesignCoilSection::InternalTriangle),
-            _ => None,
-        };
+        let placement = coil_section_placement(View::u32_le_at(bytes, placement_at)?);
+        let section = coil_section_shape(View::u32_le_at(bytes, shape_at)?);
         (
             section,
             section.map(|_| u64_from_index(shape_at)),
