@@ -292,11 +292,6 @@ fn parse_carrier_layout<'a>(
     segment_version_major: u8,
 ) -> Result<ActiveCarrier<'a>, CodecError> {
     let bytes = payload.window();
-    if bytes.len() < carrier_header::LEN {
-        return Err(CodecError::Malformed(
-            "truncated Inventor kernel-carrier record".into(),
-        ));
-    }
     // The segment major versions whose records store class-offset words store
     // the same words in the carrier head: the head is the plain head with one
     // word inserted before `header_value` and one before `schema`, so the
@@ -362,9 +357,14 @@ fn parse_carrier_layout<'a>(
             "Inventor kernel-carrier schema is unsupported",
         ));
     }
-    if bytes.len() < layout.header_len + layout.footer_len {
-        return Err(CodecError::Malformed(
-            "truncated Inventor kernel-carrier record".into(),
+    let needed = layout
+        .header_len
+        .checked_add(layout.footer_len)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel-carrier layout length overflows"))?;
+    if bytes.len() < needed {
+        return Err(CodecError::truncated(
+            payload.location_at(payload.start() + bytes.len()),
+            "kernel carrier",
         ));
     }
     let carrier_end = bytes.len() - layout.footer_len;
