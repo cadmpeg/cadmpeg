@@ -12,12 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::equations_scalar::{
-    complete_section_equations, equation_scalar_value, section_equation_scalar_equality_values,
-    variable_row_at, SectionScalarVariable,
+    active_rows, equation_scalar_value, next_connected_component, variable_row_at,
+    CompleteEquationInputs, SectionScalarVariable,
 };
 use super::skamp::SectionPointSource;
 use crate::decode::quadratic::Coefficient;
-use crate::decode::sketch_transfer::constraints::equation_incidences;
 
 const EPS_DIMENSION_BINDING: f64 = 1.0e-9;
 const EPS_DISTANCE_AGREEMENT: f64 = 1.0e-9;
@@ -74,13 +73,16 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionSixDistance> {
-    let Some((variables, equations)) = complete_section_equations(definition) else {
+    let Some(inputs) = CompleteEquationInputs::new(definition) else {
         return Vec::new();
     };
-    let incidences = equation_incidences(definition);
-    let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    equations
-        .rows_without_opaque_values(variables)
+    let (incidences, variables, scalar_equality_values) = (
+        &inputs.incidences,
+        inputs.variables,
+        &inputs.scalar_equality_values,
+    );
+    inputs
+        .rows()
         .filter_map(|equation| {
             if equation.function_id != 6 {
                 return None;
@@ -207,20 +209,16 @@ pub(super) fn section_equation_unsigned_coordinate_distances(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionUnsignedCoordinateDistance> {
-    section_equation_unsigned_coordinate_distance_rows(definition, ambiguous_point_ids)
-        .into_iter()
-        .filter(|constraint| constraint.active != Some(false))
-        .collect::<Vec<_>>()
+    active_rows(
+        section_equation_unsigned_coordinate_distance_rows(definition, ambiguous_point_ids),
+        |constraint| constraint.active,
+    )
 }
 
 pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionUnsignedCoordinateDistance> {
-    let Some((variables, equations)) = complete_section_equations(definition) else {
-        return Vec::new();
-    };
-    let incidences = equation_incidences(definition);
     let Some(dimensions) = definition
         .dimensions
         .as_ref()
@@ -228,9 +226,16 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
     else {
         return Vec::new();
     };
-    let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    equations
-        .rows_without_opaque_values(variables)
+    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+        return Vec::new();
+    };
+    let (incidences, variables, scalar_equality_values) = (
+        &inputs.incidences,
+        inputs.variables,
+        &inputs.scalar_equality_values,
+    );
+    inputs
+        .rows()
         .filter(|equation| equation.function_id == 3 && equation.arguments.len() == 3)
         .filter_map(|equation| {
             let [first, second, dimension] = equation.arguments.as_slice() else {
@@ -275,10 +280,6 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
 pub(in crate::decode) fn section_equation_radius_dimensions(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionRadiusDimension> {
-    let Some((variables, equations)) = complete_section_equations(definition) else {
-        return Vec::new();
-    };
-    let incidences = equation_incidences(definition);
     let Some(dimensions) = definition
         .dimensions
         .as_ref()
@@ -286,9 +287,16 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
     else {
         return Vec::new();
     };
-    let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    equations
-        .rows_without_opaque_values(variables)
+    let Some(inputs) = CompleteEquationInputs::new(definition) else {
+        return Vec::new();
+    };
+    let (incidences, variables, scalar_equality_values) = (
+        &inputs.incidences,
+        inputs.variables,
+        &inputs.scalar_equality_values,
+    );
+    inputs
+        .rows()
         .filter(|equation| equation.function_id == 2 && equation.arguments.len() == 2)
         .filter_map(|equation| {
             let [first, second] = equation.arguments.as_slice() else {
@@ -348,23 +356,29 @@ pub(super) fn section_equation_point_on_line_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<(u32, u32, u32)> {
-    section_equation_point_on_line_constraint_rows(definition, ambiguous_point_ids)
-        .into_iter()
-        .filter(|constraint| constraint.active != Some(false))
-        .map(|constraint| (constraint.target, constraint.first, constraint.second))
-        .collect::<Vec<_>>()
+    active_rows(
+        section_equation_point_on_line_constraint_rows(definition, ambiguous_point_ids),
+        |constraint| constraint.active,
+    )
+    .into_iter()
+    .map(|constraint| (constraint.target, constraint.first, constraint.second))
+    .collect()
 }
 
 pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionPointOnLineConstraint> {
-    let Some((variables, equations)) = complete_section_equations(definition) else {
+    let Some(inputs) = CompleteEquationInputs::new(definition) else {
         return Vec::new();
     };
-    let incidences = equation_incidences(definition);
-    let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    equations.rows_without_opaque_values(variables)
+    let (incidences, variables, scalar_equality_values) = (
+        &inputs.incidences,
+        inputs.variables,
+        &inputs.scalar_equality_values,
+    );
+    inputs
+        .rows()
         .filter(|equation| equation.function_id == 35 && equation.arguments.len() == 9)
         .filter_map(|equation| {
             let [
@@ -445,22 +459,26 @@ pub(super) fn section_equation_equal_length_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionEqualLengthConstraint> {
-    section_equation_equal_length_constraint_rows(definition, ambiguous_point_ids)
-        .into_iter()
-        .filter(|constraint| constraint.active != Some(false))
-        .collect::<Vec<_>>()
+    active_rows(
+        section_equation_equal_length_constraint_rows(definition, ambiguous_point_ids),
+        |constraint| constraint.active,
+    )
 }
 
 pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionEqualLengthConstraint> {
-    let Some((variables, equations)) = complete_section_equations(definition) else {
+    let Some(inputs) = CompleteEquationInputs::new(definition) else {
         return Vec::new();
     };
-    let incidences = equation_incidences(definition);
-    let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    equations.rows_without_opaque_values(variables)
+    let (incidences, variables, scalar_equality_values) = (
+        &inputs.incidences,
+        inputs.variables,
+        &inputs.scalar_equality_values,
+    );
+    inputs
+        .rows()
         .filter(|equation| equation.function_id == 33 && equation.arguments.len() == 9)
         .filter_map(|equation| {
             let rows: [Option<&crate::feature::definitions::FeatureVariableRow>; 9] =
@@ -609,26 +627,6 @@ fn section_remaining_variables(count: usize) -> BTreeSet<usize> {
     remaining
 }
 
-fn next_section_component(
-    remaining: &mut BTreeSet<usize>,
-    adjacency: &[BTreeSet<usize>],
-) -> Option<BTreeSet<usize>> {
-    let seed = remaining.pop_first()?;
-    let mut component = BTreeSet::new();
-    component.insert(seed);
-    let mut pending = std::collections::VecDeque::new();
-    pending.push_back(seed);
-    while let Some(variable) = pending.pop_front() {
-        for &neighbor in &adjacency[variable] {
-            if component.insert(neighbor) {
-                remaining.remove(&neighbor);
-                pending.push_back(neighbor);
-            }
-        }
-    }
-    Some(component)
-}
-
 fn insert_solved_coordinate(
     solved: &mut BTreeMap<SectionCoordinateVariable, f64>,
     variable: SectionCoordinateVariable,
@@ -697,7 +695,9 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
 
     let mut remaining = section_remaining_variables(variables.len());
     let mut resolved = BTreeMap::new();
-    while let Some(component) = next_section_component(&mut remaining, &adjacency) {
+    while let Some(component) = next_connected_component(&mut remaining, |variable| {
+        adjacency[*variable].iter().copied()
+    }) {
         let mut component_distances = Vec::new();
         for &(first, second, coordinate, magnitude) in distances {
             if component.contains(&indices[&(first, coordinate)])
@@ -1037,7 +1037,9 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
     }
     let mut solved = BTreeMap::<SectionCoordinateVariable, f64>::new();
     let mut remaining = section_remaining_variables(variables.len());
-    while let Some(component) = next_section_component(&mut remaining, &adjacency) {
+    while let Some(component) = next_connected_component(&mut remaining, |variable| {
+        adjacency[*variable].iter().copied()
+    }) {
         let mut columns = Vec::new();
         columns.extend(component.iter().copied());
         let mut local_columns = BTreeMap::new();

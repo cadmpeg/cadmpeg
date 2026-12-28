@@ -19,8 +19,8 @@ use super::equations_coordinate::{
     section_equation_function_six_distance_values, section_equation_radius_dimensions,
 };
 use super::equations_scalar::{
-    section_equation_radial_constraints, section_equation_scalar_equality_components,
-    section_relation_radius_scalar_values,
+    active_rows, next_connected_component, section_equation_radial_constraints,
+    section_equation_scalar_equality_components, section_relation_radius_scalar_values,
 };
 use super::geometry::{
     resolved_section_segment_geometry_with_missing_line, saved_section_arc_carrier,
@@ -113,10 +113,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             append_radius_candidate(&mut candidates, variable.1, value);
         }
     }
-    for constraint in section_equation_radius_dimensions(definition)
-        .into_iter()
-        .filter(|constraint| constraint.active != Some(false))
-    {
+    for constraint in active_rows(section_equation_radius_dimensions(definition), |c| c.active) {
         append_radius_candidate(&mut candidates, constraint.radius, constraint.value.get());
     }
     let incidences = relation_incidences(definition);
@@ -297,23 +294,13 @@ pub(in crate::decode) fn section_radii_with_coordinates(
         remaining.insert(*radius_id);
     }
     let mut radii = BTreeMap::new();
-    while let Some(seed) = remaining.first().copied() {
-        let mut component = BTreeSet::new();
-        component.insert(seed);
-        let mut pending = std::collections::VecDeque::new();
-        pending.push_back(seed);
-        while let Some(radius_id) = pending.pop_front() {
-            for neighbor in adjacency.get(&radius_id).into_iter().flatten() {
-                if component.insert(*neighbor) {
-                    pending.push_back(*neighbor);
-                }
-            }
-        }
+    while let Some(component) = next_connected_component(&mut remaining, |radius_id| {
+        adjacency.get(radius_id).into_iter().flatten().copied()
+    }) {
         if component
             .iter()
             .any(|radius_id| invalid_scalar_radius_ids.contains(radius_id))
         {
-            remaining.retain(|radius_id| !component.contains(radius_id));
             continue;
         }
         let values = || {
@@ -326,7 +313,6 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             let scale = values().fold(value, f64::max);
             if !values().all(|candidate| (candidate - value).abs() <= EPS_RADIUS_AGREEMENT * scale)
             {
-                remaining.retain(|radius_id| !component.contains(radius_id));
                 continue;
             }
             for radius_id in &component {
