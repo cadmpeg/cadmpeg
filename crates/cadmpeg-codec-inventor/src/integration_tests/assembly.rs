@@ -3,12 +3,19 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::report::loss::{LossKind, LossNote};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::unknown::part::record_unreadable_kind;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::design::ASSEMBLY_ROOT_TYPE;
+use crate::external_reference::tests::{
+    fixture_for_kind, fixture_with_occurrence_patterns, fixture_with_suffix_tail,
+};
 use crate::feature::WORK_PLANE_TYPE;
 use crate::label::FEATURE_LABEL_TYPE;
 use crate::loss::InventorLossCode;
+use crate::native::ufrx::UfrxRecord;
 use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
 use crate::test_support::base_envelope::{kind, label};
 use crate::test_support::reference_list::push_reference_list;
@@ -101,7 +108,7 @@ fn visibility_losses(
     records: &[([u8; 16], Vec<u8>)],
     version: u8,
 ) -> Vec<(InventorLossCode, usize)> {
-    let (ufrx, _) = crate::external_reference::tests::fixture_for_kind(14, true);
+    let (ufrx, _) = fixture_for_kind(14, true);
     let bytes = with_ufrx(assembly_with_design_views(records, version), &ufrx);
     let (_, report, _) = InventorCodec
         .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
@@ -172,4 +179,129 @@ fn a_schema_26_visibility_record_charges_a_loss() {
         visibility_losses(&[(kind(VISIBILITY_OFF_TYPE), record)], 10),
         [(InventorLossCode::AssemblyVisibilityUnread, 1)]
     );
+}
+
+/// The decode of an assembly whose `UFRxDoc` holds `ufrx`, and its native
+/// `UFRxDoc` record as the native reader admits it.
+fn decode_with_ufrx(ufrx: &[u8]) -> (Vec<LossNote>, UfrxRecord) {
+    let bytes = with_ufrx(assembly_with_design_views(&[], 18), ufrx);
+    let (ir, report, _) = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("assembly decode")
+        .into_parts();
+    let ctx = crate::native::test_ctx();
+    let namespace = ir
+        .native
+        .namespace_any("inventor")
+        .expect("Inventor native records");
+    let record = UfrxRecord::read(&ctx, namespace).expect("the native record reads back");
+    (report.losses, record)
+}
+
+fn count(losses: &[LossNote], code: &LossKind) -> usize {
+    losses.iter().filter(|loss| loss.code == *code).count()
+}
+
+#[test]
+fn an_assembly_with_occurrence_patterns_keeps_its_components() {
+    let pattern_loss = InventorLossCode::AssemblyOccurrencePatternNative.kind();
+    let external = InventorLossCode::AssemblyComponentExternal.kind();
+    // One pattern of extents 2 by 1 with one source and one copy, and the same
+    // table with extents that do not agree with the copy count.
+    let mut agreed = Vec::new();
+    push_fields(
+        &mut agreed,
+        "u32:1 u32:1 u32:2 u32:1 u32:1 u32:7 u32:1 u32:1 u32:1 u32:0 u32:8",
+    );
+    let mut disagreed = agreed.clone();
+    disagreed[8..12].copy_from_slice(&9_u32.to_le_bytes());
+    for (patterns, suffix_len, losses_stated) in
+        [(vec![0; 4], 81, 0), (agreed, 121, 1), (disagreed, 121, 1)]
+    {
+        let (losses, record) = decode_with_ufrx(&fixture_with_occurrence_patterns(&patterns));
+        assert_eq!(count(&losses, &pattern_loss), losses_stated);
+        assert_eq!(count(&losses, &external), 1);
+        assert_eq!(count(&losses, &record_unreadable_kind()), 0);
+        let UfrxRecord::ParsedPrefix(prefix) = record else {
+            panic!("the UFRxDoc stream is read: {record:?}");
+        };
+        assert_eq!(prefix.external_references.len(), 1);
+        assert_eq!(prefix.occurrences.len(), 1);
+        assert_eq!(prefix.occurrences[0].occurrence_id, 7);
+        let state = cadmpeg_core::serde_erase::json::to_value(&prefix.model_states[0])
+            .expect("a native record");
+        assert_eq!(state["suffix_len"], suffix_len);
+        let retained = prefix.model_states[0].occurrence_patterns();
+        assert_eq!(retained.len(), losses_stated);
+        for pattern in retained {
+            assert_eq!(pattern.sources[0].occurrence_id, 7);
+            assert_eq!(pattern.sources[0].copies[0].occurrence_id, 8);
+        }
+    }
+
+    // Section-version entry 2 of 16 stores no table; its suffix bytes at the
+    // place of the count are not zero.
+    let (ufrx, _) = fixture_for_kind(15, true);
+    let (losses, _) = decode_with_ufrx(&ufrx);
+    assert_eq!(count(&losses, &pattern_loss), 0);
+    assert_eq!(count(&losses, &external), 1);
+}
+
+#[test]
+fn an_occurrence_pattern_count_past_the_stream_leaves_it_unread() {
+    let max = u32::MAX.to_le_bytes();
+    let pattern = |source_count: [u8; 4]| {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "u32:1 u32:1 u32:2 u32:1");
+        bytes.extend_from_slice(&source_count);
+        bytes
+    };
+    let source = |copy_count: u32| {
+        let mut bytes = pattern(1_u32.to_le_bytes());
+        push_u32(&mut bytes, 7);
+        push_u32(&mut bytes, copy_count);
+        bytes
+    };
+    // 0x1000_0000 copies of 16 bytes are 2^32 bytes.
+    for patterns in [
+        [max.as_slice(), &[0; 4]].concat(),
+        pattern(max),
+        source(u32::MAX),
+        source(0x1000_0000),
+        source(0x1000_0001),
+    ] {
+        let (losses, record) = decode_with_ufrx(&fixture_with_occurrence_patterns(&patterns));
+        assert!(matches!(record, UfrxRecord::Malformed { .. }), "{record:?}");
+        assert_eq!(count(&losses, &record_unreadable_kind()), 1);
+        assert_eq!(
+            count(
+                &losses,
+                &InventorLossCode::AssemblyOccurrencePatternNative.kind()
+            ),
+            0
+        );
+    }
+}
+
+#[test]
+fn an_occurrence_pattern_count_without_a_table_keeps_the_components() {
+    let assumed = InventorLossCode::AssemblyOccurrencePatternCountAssumed.kind();
+    let native = InventorLossCode::AssemblyOccurrencePatternNative.kind();
+    // The suffix has 81 bytes, as it has without patterns. With a tail of
+    // zeros, a count of 1 or 2 also frames patterns without sources.
+    for tail in [[0x5a; 67], [0; 67]] {
+        for (stored, charged) in [(0, 0), (1, 1), (2, 1), (0x1000_0000, 1), (u32::MAX, 1)] {
+            let stream = fixture_with_suffix_tail(&u32::to_le_bytes(stored), &tail);
+            let (losses, record) = decode_with_ufrx(&stream);
+            assert_eq!(count(&losses, &assumed), charged, "{stored}");
+            assert_eq!(count(&losses, &native), 0);
+            assert_eq!(count(&losses, &record_unreadable_kind()), 0);
+            let UfrxRecord::ParsedPrefix(prefix) = record else {
+                panic!("the UFRxDoc stream is read: {record:?}");
+            };
+            assert_eq!(prefix.occurrences.len(), 1);
+            assert_eq!(prefix.occurrences[0].occurrence_id, 7);
+            assert!(prefix.model_states[0].occurrence_patterns().is_empty());
+        }
+    }
 }

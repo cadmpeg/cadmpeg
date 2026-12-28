@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `UFRx` document states and their owned child records.
 
+use crate::layout::{
+    ufrx_model_state_suffix_head as suffix_head, ufrx_model_state_suffix_tail as suffix_tail,
+    ufrx_occurrence_pattern as pattern, ufrx_occurrence_pattern_copy as pattern_copy,
+    ufrx_occurrence_pattern_source as pattern_source,
+    ufrx_occurrence_pattern_table as pattern_table,
+};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -15,9 +21,30 @@ fn is_blank(value: &str) -> bool {
     value.chars().all(char::is_whitespace)
 }
 
-pub(crate) fn model_state_issue(suffix_len: u64, name: &str) -> Option<&'static str> {
-    if !matches!(suffix_len, 77 | 81) {
-        Some("suffix_len must be 77 or 81")
+/// The bytes of a model-state suffix whose occurrence-pattern table holds
+/// `patterns`.
+fn suffix_len_with(patterns: &[UfrxOccurrencePatternRecord]) -> u64 {
+    let size = cadmpeg_core::decode::u64_from_index;
+    let sources = patterns.iter().flat_map(|pattern| &pattern.sources);
+    let copies = sources
+        .clone()
+        .map(|source| size(source.copies.len()))
+        .sum::<u64>();
+    size(suffix_head::LEN + pattern_table::LEN + suffix_tail::LEN)
+        + size(patterns.len()) * size(pattern::LEN)
+        + size(sources.count()) * size(pattern_source::LEN)
+        + copies * size(pattern_copy::LEN)
+}
+
+pub(crate) fn model_state_issue(
+    suffix_len: u64,
+    patterns: &[UfrxOccurrencePatternRecord],
+    name: &str,
+) -> Option<&'static str> {
+    let without_table = cadmpeg_core::decode::u64_from_index(suffix_head::LEN + suffix_tail::LEN);
+    let stores_no_table = patterns.is_empty() && suffix_len == without_table;
+    if !stores_no_table && suffix_len != suffix_len_with(patterns) {
+        Some("suffix_len must be the length of the suffix that holds occurrence_patterns")
     } else if is_blank(name) {
         Some("name must not be empty")
     } else {
@@ -202,13 +229,22 @@ pub(crate) struct UfrxModelStateRecord {
     state: [u16; 2],
     prefix_count: u32,
     parameters: Vec<UfrxModelStateParameterRecord>,
+    occurrence_patterns: Vec<UfrxOccurrencePatternRecord>,
     suffix_len: u64,
     suffix_sha256: Sha256Digest,
 }
 
+impl UfrxModelStateRecord {
+    pub(crate) fn occurrence_patterns(&self) -> &[UfrxOccurrencePatternRecord] {
+        &self.occurrence_patterns
+    }
+}
+
 impl Serialize for UfrxModelStateRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut fields = serializer.serialize_struct("UfrxModelStateRecordWire", 9)?;
+        let stores_patterns = !self.occurrence_patterns.is_empty();
+        let mut fields = serializer
+            .serialize_struct("UfrxModelStateRecordWire", 9 + usize::from(stores_patterns))?;
         fields.serialize_field("id", &self.id)?;
         fields.serialize_field("ordinal", &self.ordinal)?;
         fields.serialize_field("prefix", &self.prefix)?;
@@ -216,6 +252,9 @@ impl Serialize for UfrxModelStateRecord {
         fields.serialize_field("state", &self.state)?;
         fields.serialize_field("prefix_count", &self.prefix_count)?;
         fields.serialize_field("parameters", &self.parameters)?;
+        if stores_patterns {
+            fields.serialize_field("occurrence_patterns", &self.occurrence_patterns)?;
+        }
         fields.serialize_field("suffix_len", &self.suffix_len)?;
         fields.serialize_field("suffix_sha256", &self.suffix_sha256)?;
         fields.end()
@@ -231,6 +270,8 @@ pub(crate) struct UfrxModelStateRecordWire {
     pub(crate) state: [u16; 2],
     pub(crate) prefix_count: u32,
     pub(crate) parameters: Vec<UfrxModelStateParameterRecord>,
+    #[serde(default)]
+    pub(crate) occurrence_patterns: Vec<UfrxOccurrencePatternRecord>,
     pub(crate) suffix_len: u64,
     pub(crate) suffix_sha256: String,
 }
@@ -238,7 +279,9 @@ pub(crate) struct UfrxModelStateRecordWire {
 impl TryFrom<UfrxModelStateRecordWire> for UfrxModelStateRecord {
     type Error = String;
     fn try_from(wire: UfrxModelStateRecordWire) -> Result<Self, Self::Error> {
-        if let Some(issue) = model_state_issue(wire.suffix_len, &wire.name) {
+        if let Some(issue) =
+            model_state_issue(wire.suffix_len, &wire.occurrence_patterns, &wire.name)
+        {
             return Err(issue.into());
         }
         Ok(Self {
@@ -249,11 +292,35 @@ impl TryFrom<UfrxModelStateRecordWire> for UfrxModelStateRecord {
             state: wire.state,
             prefix_count: wire.prefix_count,
             parameters: wire.parameters,
+            occurrence_patterns: wire.occurrence_patterns,
             suffix_len: wire.suffix_len,
             suffix_sha256: Sha256Digest::try_from(wire.suffix_sha256)
                 .map_err(|error| format!("suffix_sha256: {error}"))?,
         })
     }
+}
+
+/// An occurrence pattern of an assembly's model state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct UfrxOccurrencePatternRecord {
+    pub(crate) number: u32,
+    pub(crate) extents: [u32; 2],
+    pub(crate) sources: Vec<UfrxOccurrencePatternSourceRecord>,
+}
+
+/// An occurrence that a pattern repeats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct UfrxOccurrencePatternSourceRecord {
+    pub(crate) occurrence_id: u32,
+    pub(crate) copies: Vec<UfrxOccurrencePatternCopyRecord>,
+}
+
+/// An occurrence that a pattern makes of a source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct UfrxOccurrencePatternCopyRecord {
+    pub(crate) state: u32,
+    pub(crate) position: [u32; 2],
+    pub(crate) occurrence_id: u32,
 }
 
 /// A pre-schema-15 level-of-detail record, kept inline in its `UFRx` record.
@@ -1095,6 +1162,49 @@ mod tests {
     }
 
     #[test]
+    fn a_model_state_suffix_has_the_length_of_its_occurrence_patterns() {
+        use super::{
+            UfrxOccurrencePatternCopyRecord, UfrxOccurrencePatternRecord,
+            UfrxOccurrencePatternSourceRecord,
+        };
+        let source = |copies| UfrxOccurrencePatternSourceRecord {
+            occurrence_id: 7,
+            copies: vec![
+                UfrxOccurrencePatternCopyRecord {
+                    state: 1,
+                    position: [1, 0],
+                    occurrence_id: 8,
+                };
+                copies
+            ],
+        };
+        let pattern = |sources| UfrxOccurrencePatternRecord {
+            number: 1,
+            extents: [2, 1],
+            sources,
+        };
+        // 77 has no table and 81 an empty table. A pattern adds 16 bytes, a
+        // source 8, and a copy 16.
+        for (patterns, stored) in [
+            (vec![], &[77, 81][..]),
+            (vec![pattern(vec![])], &[97]),
+            (vec![pattern(vec![source(0)])], &[105]),
+            (
+                vec![pattern(vec![source(1), source(2)]), pattern(vec![])],
+                &[177],
+            ),
+        ] {
+            for len in 0..200 {
+                assert_eq!(
+                    super::model_state_issue(len, &patterns, "Primary").is_none(),
+                    stored.contains(&len),
+                    "{len} {patterns:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn parsed_state_owns_arenas_and_checks_wire_counts() {
         let record = UfrxRecord::ParsedPrefix(Box::new(UfrxParsedPrefix {
             id: "inventor:ufrx:state#root".into(),
@@ -1114,6 +1224,7 @@ mod tests {
                 state: [0, 0],
                 prefix_count: 0,
                 parameters: vec![],
+                occurrence_patterns: vec![],
                 suffix_len: 77,
                 suffix_sha256: "0".repeat(64),
             })

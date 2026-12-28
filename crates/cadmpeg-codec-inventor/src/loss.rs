@@ -301,6 +301,12 @@ pub(crate) enum InventorLossCode {
     AssemblyOccurrenceRecordUnread,
     AssemblyOccurrenceNameBlockUnattributed,
     AssemblyLodTableUnattributed,
+    /// The occurrence patterns of a `UFRxDoc` model state stay in the native
+    /// records without a component pattern (AS-03).
+    AssemblyOccurrencePatternNative,
+    /// A `UFRxDoc` model state stores an occurrence-pattern count that is not
+    /// zero, and the stream is read without a pattern table (AS-03).
+    AssemblyOccurrencePatternCountAssumed,
     /// An occurrence is read as suppressed from the occurrence state record's
     /// suppression bit, which no stored state of the document confirms.
     AssemblySuppressionAssumed,
@@ -709,6 +715,10 @@ impl InventorLossCode {
             Self::AssemblyDesignViewUnmatched => "assembly.design-view-unmatched",
             Self::AssemblyInstanceStateUnlinked => "assembly.instance-state-unlinked",
             Self::AssemblyLodTableUnattributed => "assembly.lod-table-unattributed",
+            Self::AssemblyOccurrencePatternNative => "assembly.occurrence-pattern-native",
+            Self::AssemblyOccurrencePatternCountAssumed => {
+                "assembly.occurrence-pattern-count-assumed"
+            }
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::AssemblyOccurrenceNameBlockUnattributed => {
                 "assembly.occurrence-name-block-unattributed"
@@ -1070,11 +1080,14 @@ impl InventorLossCode {
             | Self::AssemblyConstraintOperandsNative
             | Self::AssemblyConstraintLimitsNative
             | Self::AssemblyFeatureNative
+            | Self::AssemblyOccurrencePatternNative
             | Self::AssemblyFeatureOperandsNative
             | Self::AssemblySketchFaceNative => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
-            Self::AssemblySuppressionAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::AssemblySuppressionAssumed | Self::AssemblyOccurrencePatternCountAssumed => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::AssemblyPlacementNotTransferred => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -1380,6 +1393,8 @@ mod tests {
                 "assembly.occurrence-record-unread",
                 "assembly.occurrence-name-block-unattributed",
                 "assembly.lod-table-unattributed",
+                "assembly.occurrence-pattern-native",
+                "assembly.occurrence-pattern-count-assumed",
                 "assembly.suppression-assumed",
                 "assembly.occurrence-without-block",
                 "assembly.constraint-kind-native",

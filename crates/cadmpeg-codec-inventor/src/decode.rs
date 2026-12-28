@@ -1883,6 +1883,16 @@ fn decode_container<'a>(
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
                 losses.extend(InventorLossCode::AssemblyLodTableUnattributed.counted(document.extended_lod_table_entries, |count| format!("Read {count} extended level-of-detail table entries without neutral state semantics.")));
+                let patterns = ufrx_model_states
+                    .iter()
+                    .map(|state| state.occurrence_patterns().len())
+                    .sum();
+                losses.extend(InventorLossCode::AssemblyOccurrencePatternNative.counted(patterns, |patterns| format!(
+                        "Retained {patterns} occurrence pattern(s) of the UFRxDoc model states in native records; no component pattern states which occurrences they repeat."
+                    )));
+                losses.extend(InventorLossCode::AssemblyOccurrencePatternCountAssumed.counted(document.pattern_counts_without_table, |states| format!(
+                        "{states} UFRxDoc model state(s) store an occurrence-pattern count that is not zero, but with a pattern table the stream does not read, gives fewer occurrences or external references, or has only patterns that name no occurrence; it is read without one."
+                    )));
                 let name_blocks = document
                     .occurrences
                     .iter()
@@ -3325,6 +3335,7 @@ fn project_ufrx_model_state(
         state: state.state,
         prefix_count: state.prefix_count,
         parameters,
+        occurrence_patterns: state.occurrence_patterns.clone(),
         suffix_len: cadmpeg_core::decode::u64_from_index(state.suffix.window().len()),
         suffix_sha256: String::from(cadmpeg_ir::hash::digest::Sha256Digest::digest(
             state.suffix.window(),
