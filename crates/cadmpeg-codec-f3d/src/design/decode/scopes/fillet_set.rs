@@ -8,9 +8,7 @@ use super::sheet_metal_rule::local;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::DesignFeatureFamily;
 use crate::layout::fillet_set_asymmetric as asymmetric;
-use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_current_flags as flags;
-use crate::layout::fillet_set_short_constant as short;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -18,7 +16,7 @@ use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
-    DesignFilletSetListForm,
+    DesignFilletSetListForm, EarlierConstantLayout,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
@@ -323,86 +321,52 @@ fn set_version(types: &StreamTypes<'_>, record_index: u32) -> Option<u32> {
         .map(|(_, version)| version)
 }
 
-/// Layout of a constant set whose type version precedes the current form.
-/// Offsets are relative to the indexed header, and `gap` is the zero run
-/// between the edge-group reference and the `Radius` owner reference.
-struct EarlierConstant {
-    tangent_chain: usize,
-    edge_group: usize,
-    gap: usize,
-    unset_fields: bool,
-    weight: bool,
-}
-
-impl EarlierConstant {
-    const FORM_MARKER: usize = 22;
-
-    const fn of_version(version: u32) -> Option<Self> {
-        const SHORT_GAP: usize = short::RADIUS_OWNER_REFERENCE - short::ZERO_RUN_AT_37;
-        let (tangent_chain, edge_group, gap) = match version {
-            3 => (23, 25, 17),
-            4 | 6 => (short::FLAG, short::EDGE_GROUP_REFERENCE, SHORT_GAP),
-            7 => (short::FLAG, short::EDGE_GROUP_REFERENCE, SHORT_GAP + 1),
-            COMPACT_SET_VERSION => (
-                compact::FLAG,
-                compact::EDGE_GROUP_REFERENCE,
-                compact::RADIUS_OWNER_REFERENCE
-                    - compact::EDGE_GROUP_REFERENCE
-                    - MARKED_REFERENCE_LEN,
-            ),
-            _ => return None,
-        };
-        Some(Self {
-            tangent_chain,
-            edge_group,
-            gap,
-            unset_fields: version > 3,
-            weight: version > 4,
-        })
+fn earlier_constant_set(
+    layout: &EarlierConstantLayout,
+    bytes: &[u8],
+    start: usize,
+    types: &StreamTypes<'_>,
+) -> Option<StoredSet> {
+    let mut view = View::over_retained(bytes);
+    view.seek(start)?;
+    let head = view.take(layout.edge_group)?;
+    let named = [EarlierConstantLayout::FORM_MARKER, layout.tangent_chain];
+    let tangent_chain = head[layout.tangent_chain];
+    if head[EarlierConstantLayout::FORM_MARKER] != 1
+        || tangent_chain > 1
+        || (INDEXED_HEADER_LEN..head.len()).any(|at| head[at] != 0 && !named.contains(&at))
+    {
+        return None;
     }
-
-    fn read(&self, bytes: &[u8], start: usize, types: &StreamTypes<'_>) -> Option<StoredSet> {
-        let mut view = View::over_retained(bytes);
-        view.seek(start)?;
-        let head = view.take(self.edge_group)?;
-        let tangent_chain = head[self.tangent_chain];
-        let named = [Self::FORM_MARKER, self.tangent_chain];
-        if head[Self::FORM_MARKER] != 1
-            || tangent_chain > 1
-            || (INDEXED_HEADER_LEN..head.len()).any(|at| head[at] != 0 && !named.contains(&at))
-        {
-            return None;
-        }
-        let group_record_index = local(&mut view, types, None)?.value;
-        let mut members = Members(view);
-        members.zeros(self.gap)?;
-        let radius_owner_record_index = local(&mut members.0, types, None)?.value;
-        if self.unset_fields {
-            members.unset()?;
-        }
-        let ordinal = members.0.u32_le()?;
-        let tangency_weight_owner_record_index = if self.weight {
-            Some(local(&mut members.0, types, None)?.value)
-        } else {
-            None
-        };
-        if self.unset_fields {
-            members.unset()?;
-        }
-        let end = members.0.position();
-        lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
-        Some(StoredSet {
-            len: end.checked_sub(start)?,
-            group_record_index,
-            law: DesignFilletSetLaw::Constant {
-                radius_owner_record_index,
-            },
-            tangency_weight_owner_record_index,
-            tangent_chain: tangent_chain == 1,
-            curvature_continuity: None,
-            ordinal,
-        })
+    let group_record_index = local(&mut view, types, None)?.value;
+    let mut members = Members(view);
+    members.zeros(layout.radius_owner - layout.edge_group - MARKED_REFERENCE_LEN)?;
+    let radius_owner_record_index = local(&mut members.0, types, None)?.value;
+    if layout.unset_fields {
+        members.unset()?;
     }
+    let ordinal = members.0.u32_le()?;
+    let tangency_weight_owner_record_index = if layout.weight {
+        Some(local(&mut members.0, types, None)?.value)
+    } else {
+        None
+    };
+    if layout.unset_fields {
+        members.unset()?;
+    }
+    let end = members.0.position();
+    lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
+    Some(StoredSet {
+        len: end.checked_sub(start)?,
+        group_record_index,
+        law: DesignFilletSetLaw::Constant {
+            radius_owner_record_index,
+        },
+        tangency_weight_owner_record_index,
+        tangent_chain: tangent_chain == 1,
+        curvature_continuity: None,
+        ordinal,
+    })
 }
 
 pub(super) fn ordinals_are_a_permutation(ordinals: &[u32]) -> bool {
@@ -429,8 +393,9 @@ fn fillet_set(
         return None;
     };
     let start = *start;
-    let stored = match set_version(types, record_index).and_then(EarlierConstant::of_version) {
-        Some(layout) => layout.read(bytes, start, types),
+    let stored = match set_version(types, record_index).and_then(EarlierConstantLayout::of_version)
+    {
+        Some(layout) => earlier_constant_set(&layout, bytes, start, types),
         None => current_set(bytes, start),
     }
     .filter(|set| {

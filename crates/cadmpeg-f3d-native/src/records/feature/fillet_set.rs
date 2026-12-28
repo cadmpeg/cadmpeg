@@ -168,6 +168,67 @@ pub struct DesignFilletSet {
     pub curvature_continuity: Option<bool>,
 }
 
+/// The layout of a constant fillet set in a type version before the current
+/// form. Offsets are relative to the indexed header of the set and hold for
+/// references without an inline type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EarlierConstantLayout {
+    pub version: u32,
+    pub tangent_chain: usize,
+    pub edge_group: usize,
+    pub radius_owner: usize,
+    /// Whether four unset bytes follow the `Radius` owner reference and end
+    /// the set.
+    pub unset_fields: bool,
+    /// Whether the set names a `TangencyWeight` owner.
+    pub weight: bool,
+}
+
+impl EarlierConstantLayout {
+    pub const FORM_MARKER: usize = 22;
+
+    const ALL: [Self; 5] = [
+        Self::new(3, 23, 25, 53),
+        Self::new(4, 23, 26, 57),
+        Self::new(6, 23, 26, 57),
+        Self::new(7, 23, 26, 58),
+        Self::new(9, 24, 27, 59),
+    ];
+
+    const fn new(
+        version: u32,
+        tangent_chain: usize,
+        edge_group: usize,
+        radius_owner: usize,
+    ) -> Self {
+        Self {
+            version,
+            tangent_chain,
+            edge_group,
+            radius_owner,
+            unset_fields: version > 3,
+            weight: version > 4,
+        }
+    }
+
+    pub fn of_version(version: u32) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|layout| layout.version == version)
+    }
+
+    /// The frame length when `typed` references carry an inline type.
+    fn frame_length(&self, typed: usize) -> usize {
+        const REFERENCE: usize = crate::bytes::PLAIN_LOCAL_REFERENCE_LEN;
+        const INLINE_TYPE: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - REFERENCE;
+        const WORD: usize = 4;
+        self.radius_owner
+            + REFERENCE * (1 + usize::from(self.weight))
+            + WORD * (1 + 2 * usize::from(self.unset_fields))
+            + INLINE_TYPE * typed
+    }
+}
+
 impl DesignFilletSet {
     /// Whether the set is a constant set that names no `TangencyWeight` owner.
     pub fn is_unweighted_constant(&self) -> bool {
@@ -176,29 +237,21 @@ impl DesignFilletSet {
     }
 
     pub fn frame_length_matches_law(&self) -> bool {
-        const EARLIER_UNWEIGHTED: [usize; 2] = [68, crate::layout::fillet_set_short_constant::LEN];
-        const EARLIER_WEIGHTED: [usize; 3] =
-            [91, 92, crate::layout::fillet_set_compact_constant::LEN];
-        /// Bytes that an inline type adds to a reference.
-        const INLINE_TYPE: usize =
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN - crate::bytes::PLAIN_LOCAL_REFERENCE_LEN;
         const ONE_OWNER: usize = 97;
         const TWO_OFFSETS: usize = 107;
         const VARIABLE: usize = 109;
         const MIDPOINT: usize = 22;
-        let earlier = |lengths: &[usize], references: usize| {
-            lengths.iter().any(|length| {
-                (0..=references).any(|typed| {
-                    usize::try_from(self.frame_length) == Ok(length + INLINE_TYPE * typed)
-                })
-            })
-        };
+        let length = usize::try_from(self.frame_length).ok();
         let expected = match &self.law {
-            DesignFilletSetLaw::Constant { .. } if self.is_unweighted_constant() => {
-                return earlier(&EARLIER_UNWEIGHTED, 2);
-            }
             DesignFilletSetLaw::Constant { .. } if self.curvature_continuity.is_none() => {
-                return earlier(&EARLIER_WEIGHTED, 3);
+                let weight = self.tangency_weight_owner_record_index.is_some();
+                return EarlierConstantLayout::ALL
+                    .iter()
+                    .filter(|layout| layout.weight == weight)
+                    .any(|layout| {
+                        (0..=2 + usize::from(weight))
+                            .any(|typed| length == Some(layout.frame_length(typed)))
+                    });
             }
             DesignFilletSetLaw::Constant { .. } | DesignFilletSetLaw::Chordal { .. } => ONE_OWNER,
             DesignFilletSetLaw::Asymmetric { .. } if self.has_implicit_ordinal() => {
@@ -207,7 +260,7 @@ impl DesignFilletSet {
             DesignFilletSetLaw::Asymmetric { .. } => TWO_OFFSETS,
             DesignFilletSetLaw::Variable { middle, .. } => VARIABLE + MIDPOINT * middle.len(),
         };
-        usize::try_from(self.frame_length) == Ok(expected)
+        length == Some(expected)
     }
 
     pub fn options_match_law(&self) -> bool {
