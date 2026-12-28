@@ -269,14 +269,19 @@ impl<'ir> UseFrame<'_, 'ir> {
                 "no pcurve interval maps onto the coedge's vertices",
             ));
         };
-        let chosen = if chosen.declared {
-            chosen
+        let (chosen, direction) = if chosen.declared {
+            (chosen, direction)
         } else {
-            self.disambiguate(eval, &span, chosen, &qualified)?
+            self.disambiguate(eval, &span, (chosen, direction), &qualified)?
         };
         let direction = match direction {
             Some(direction) => Some(direction),
-            None => self.closed_direction(eval, &span(chosen.range), chosen.declared)?,
+            None => self.closed_direction(
+                eval,
+                &span(chosen.range),
+                &span(chosen.range),
+                chosen.declared,
+            )?,
         };
         let [a, b] = chosen.range;
         match direction {
@@ -327,14 +332,14 @@ impl<'ir> UseFrame<'_, 'ir> {
         &self,
         eval: &Eval<'_, '_>,
         span: &impl Fn([f64; 2]) -> Span<'ir>,
-        chosen: Candidate,
+        chosen: (Candidate, Option<Sense>),
         qualified: &[(Candidate, Option<Sense>)],
-    ) -> Measure<Candidate> {
+    ) -> Measure<(Candidate, Option<Sense>)> {
         let midpoint = |candidate: &Candidate| -> Measure<Point3> {
             let [a, b] = candidate.range;
             self.map(eval, span(candidate.range).uv(eval, a.midpoint(b))?)
         };
-        let reference = midpoint(&chosen)?;
+        let reference = midpoint(&chosen.0)?;
         let mut differs = false;
         for (candidate, _) in qualified {
             if midpoint(candidate)?.distance(reference) > self.alpha {
@@ -352,10 +357,10 @@ impl<'ir> UseFrame<'_, 'ir> {
         };
         let target = curve.point(eval, c0.midpoint(c1))?;
         let mut best = (f64::INFINITY, chosen);
-        for (candidate, _) in qualified {
-            let distance = midpoint(candidate)?.distance(target);
+        for &(candidate, direction) in qualified {
+            let distance = midpoint(&candidate)?.distance(target);
             if distance < best.0 {
-                best = (distance, *candidate);
+                best = (distance, (candidate, direction));
             }
         }
         Ok(best.1)
@@ -364,15 +369,20 @@ impl<'ir> UseFrame<'_, 'ir> {
     fn closed_direction(
         &self,
         eval: &Eval<'_, '_>,
-        span: &Span<'_>,
+        first: &Span<'_>,
+        last: &Span<'_>,
         declared: bool,
     ) -> Measure<Option<Sense>> {
         if let Some((curve, [c0, c1])) = self.curve {
             let sign = if c1 >= c0 { 1.0 } else { -1.0 };
             let tangent = curve.tangent(eval, c0)?.scale(sign);
-            let image_sign = if span.t1 >= span.t0 { 1.0 } else { -1.0 };
-            let forward = self.mapped_jet(eval, span, span.t0)?.1.scale(image_sign);
-            let backward = self.mapped_jet(eval, span, span.t1)?.1.scale(-image_sign);
+            let forward_sign = if first.t1 >= first.t0 { 1.0 } else { -1.0 };
+            let backward_sign = if last.t1 >= last.t0 { -1.0 } else { 1.0 };
+            let forward = self
+                .mapped_jet(eval, first, first.t0)?
+                .1
+                .scale(forward_sign);
+            let backward = self.mapped_jet(eval, last, last.t1)?.1.scale(backward_sign);
             let product = forward.dot(tangent) - backward.dot(tangent);
             if product > 0.0 {
                 return Ok(Some(Sense::Forward));
@@ -436,7 +446,7 @@ impl<'ir> UseFrame<'_, 'ir> {
                     ..FootJet::new(point)
                 }))
             })?;
-            if let Some(foot) = foot.filter(|foot| foot.distance <= self.alpha) {
+            if let Some(foot) = foot.filter(|foot| foot.distance <= self.alpha.max(template.fit)) {
                 return Ok(Some(foot.parameters[0].get()));
             }
         }
@@ -488,9 +498,9 @@ impl<'ir> UseFrame<'_, 'ir> {
                 "the coedge's pcurve uses do not join from its start to its end",
             ));
         };
-        let direction = match (order.sense(), spans.first()) {
-            (None, Some(first)) => self.closed_direction(eval, first, true)?,
-            (direction, _) => direction,
+        let direction = match (order.sense(), spans.first(), spans.last()) {
+            (None, Some(first), Some(last)) => self.closed_direction(eval, first, last, true)?,
+            (direction, _, _) => direction,
         };
         let listed_backward = direction == Some(Sense::Reversed);
         Ok(Resolved {
@@ -502,6 +512,7 @@ impl<'ir> UseFrame<'_, 'ir> {
 
     fn joins(&self, eval: &Eval<'_, '_>, spans: &[Span<'_>]) -> Measure<bool> {
         let mut previous = self.start;
+        let mut tolerance = self.alpha;
         for span in spans {
             let (Some(a), Some(b)) = (soft(span.uv(eval, span.t0))?, soft(span.uv(eval, span.t1))?)
             else {
@@ -510,12 +521,13 @@ impl<'ir> UseFrame<'_, 'ir> {
             let (Some(a), Some(b)) = (soft(self.map(eval, a))?, soft(self.map(eval, b))?) else {
                 return Ok(false);
             };
-            if a.distance(previous) > self.alpha {
+            if a.distance(previous) > tolerance.max(span.fit) {
                 return Ok(false);
             }
             previous = b;
+            tolerance = self.alpha.max(span.fit);
         }
-        Ok(previous.distance(self.end) <= self.alpha)
+        Ok(previous.distance(self.end) <= tolerance)
     }
 
     pub(crate) fn witness(&self, eval: &Eval<'_, '_>, spans: &[Span<'_>]) -> Measure<f64> {
