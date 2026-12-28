@@ -1476,6 +1476,9 @@ pub(crate) struct Reader<'b> {
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
+    /// Where each profile feature starts, with its name.
+    profile_names: Vec<(usize, String)>,
+    pub(crate) reused_profiles: Vec<(String, String)>,
     /// The curves of sketches that components name, by where each component starts.
     sketch_curves: LayeredMap<usize, WalkedEntity>,
     pub(crate) fillet_lists: Vec<WalkedList>,
@@ -1707,6 +1710,8 @@ snapshot_fields! {
         checkpoints: Vec<Checkpoint>,
     ],
     vec: [
+        reused_profiles,
+        profile_names,
         slots,
         selections,
         contour_holders,
@@ -1864,6 +1869,8 @@ impl<'b> Reader<'b> {
             sketches: Vec::new(),
             slots: Vec::new(),
             shared_sketches: Vec::new(),
+            profile_names: Vec::new(),
+            reused_profiles: Vec::new(),
             sketch_curves: LayeredMap::default(),
             fillet_lists: Vec::new(),
             edge_radii: Vec::new(),
@@ -3061,6 +3068,25 @@ impl<'b> Reader<'b> {
             applied: applied(parameter),
             operands,
         })
+    }
+
+    /// Keep where the open object, the profile feature `name`, starts.
+    pub(crate) fn note_profile(&mut self, name: &V) {
+        if let V::Str(name) = name {
+            self.profile_names.push((self.object_start(), name.clone()));
+        }
+    }
+
+    /// Keep that the profile feature `name` reuses the sketch of the one that `base` points to.
+    pub(crate) fn note_reused_profile(&mut self, name: &V, base: &Ptr) {
+        let (V::Str(name), Ptr::Ref { index, .. }) = (name, base) else {
+            return;
+        };
+        let at = self.positions.get(index).copied();
+        let mut profiles = self.profile_names.iter();
+        if let Some((_, base)) = profiles.find(|(start, _)| Some(*start) == at) {
+            self.reused_profiles.push((name.clone(), base.clone()));
+        }
     }
 
     /// Keep that the profile feature `name` has the sketch object that `sketch` points to, where an
