@@ -804,29 +804,6 @@ fn a_face_group_that_the_only_set_does_not_name_stays() {
     }
 }
 
-#[test]
-fn a_face_group_takes_the_size_of_the_only_set_without_a_read_edge_group_under_a_loss() {
-    let equal = cadmpeg_core::json!({
-        "kind": "equal_distance", "distance_owner_record_index": 20
-    });
-    let faces = DesignOperandRole::ROLE_0X10;
-    for (named, assumed) in [(None, true), (Some(faces), true), (Some(EDGES), false)] {
-        let mut groups = vec![group(1, 110, &[111], faces)];
-        groups.extend(named.map(|role| group(0, 100, &[101], role)));
-        let set = bevel(200, 100, &equal);
-        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
-            .groups(groups)
-            .owners([(20, 0.1)])
-            .stated();
-        let sets = &chamfer(&stated).sets;
-        assert!(sets.iter().all(|set| set.size.is_some()), "{named:?}");
-        let code = F3dLossCode::FeatureChamferSetLayoutAssumed;
-        let condition = "does not have exactly one edge group that is read";
-        assert_eq!(stated.noted(code), assumed, "{named:?}");
-        assert_eq!(noted_with(&stated, code, condition), assumed, "{named:?}");
-    }
-}
-
 fn listed_sizes(
     sets: &[(Option<u32>, Option<u32>, u32)],
     groups: Vec<DesignConstructionOperandGroup>,

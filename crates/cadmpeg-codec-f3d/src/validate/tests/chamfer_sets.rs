@@ -52,10 +52,7 @@ fn a_set_can_name_a_record_of_its_scope_without_a_decoded_owner() {
                 }
             }
         }
-        findings_of(&native, crate::validate::chamfer_sets::validate)
-            .into_iter()
-            .filter(|finding| finding.message.contains("Chamfer set names"))
-            .count()
+        findings_of(&native, crate::validate::chamfer_sets::validate).len()
     };
     let equal = |record: u32| {
         move |spec| match spec {
