@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space frames resolved from feature-section datum references.
 
+pub(crate) mod stored;
+
 use crate::datum::DatumPlaneRecord;
 use crate::feature::definitions::ReferencePlanes;
 use crate::feature::definitions::{
@@ -116,6 +118,7 @@ impl FeatureSectionTransform {
 }
 
 pub(crate) struct PlacementSources<'a> {
+    pub(crate) feature_rows: &'a [crate::feature::rows::FeatureRow],
     pub(crate) datums: &'a [DatumPlaneRecord],
     pub(crate) surface_rows: &'a [SurfaceRow],
     pub(crate) model_planes: &'a [PlaneLocalSystem],
