@@ -55,6 +55,28 @@ enum SheetTool {
     Omitted,
 }
 
+fn extruded_sheet_creator(
+    leaf: &Value,
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Option<usize> {
+    if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
+        return None;
+    }
+    let [operation] = leaf["operationId"].as_array()?.as_slice() else {
+        return None;
+    };
+    let native = operation.as_str()?.strip_suffix(".opExtrude")?;
+    let id = crate::reader::id("feature", native);
+    context.sources.features.iter().position(|candidate| {
+        candidate.id == id
+            && candidate.ordinal < source.ordinal
+            && candidate.kind() == Some("extrude")
+            && candidate.peek_tag("bodyType") == Some("SURFACE")
+            && candidate.peek_tag("surfaceOperationType") == Some("NEW")
+    })
+}
+
 fn sheet_tool(
     source: &Source<'_>,
     context: &Context<'_, '_>,
@@ -71,22 +93,7 @@ fn sheet_tool(
             return None;
         }
         for leaf in &entry.leaves {
-            if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
-                return None;
-            }
-            let [operation] = leaf["operationId"].as_array()?.as_slice() else {
-                return None;
-            };
-            let native = operation.as_str()?.strip_suffix(".opExtrude")?;
-            let id = crate::reader::id("feature", native);
-            let index = context.sources.features.iter().position(|candidate| {
-                candidate.id == id
-                    && candidate.ordinal < source.ordinal
-                    && candidate.kind() == Some("extrude")
-                    && candidate.peek_tag("bodyType") == Some("SURFACE")
-                    && candidate.peek_tag("surfaceOperationType") == Some("NEW")
-            })?;
-            creators.push(index);
+            creators.push(extruded_sheet_creator(leaf, source, context)?);
         }
     }
     let lists = |bodies: &[String], id: &str| bodies.iter().any(|body| body == id);
@@ -376,7 +383,10 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                     .iter()
                     .filter(|entry| {
                         (matches!(entry.query["bodyType"].as_str(), Some("SHEET" | "WIRE"))
-                            || entry.sheets.is_some())
+                            || (!entry.leaves.is_empty()
+                                && entry.leaves.iter().all(|leaf| {
+                                    extruded_sheet_creator(leaf, source, context).is_some()
+                                })))
                             && !entry.non_solid_kind()
                     })
                     .flat_map(|entry| {

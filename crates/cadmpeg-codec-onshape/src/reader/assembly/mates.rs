@@ -38,6 +38,7 @@ pub(in crate::reader) struct Mate {
 
 pub(super) fn project(
     structure: &mut Structure<'_, '_>,
+    assembly: &Value,
     features: &super::Rows<'_>,
     path: &[String],
     suppressed: bool,

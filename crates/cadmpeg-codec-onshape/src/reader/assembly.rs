@@ -832,7 +832,7 @@ fn transform(value: &Value) -> Mapping<Transform> {
         .ok_or_else(|| "transform exceeds finite coordinates".into())
 }
 
-impl Structure<'_, '_> {
+impl<'a> Structure<'a, '_> {
     fn insert_product(&mut self, product: ProductDefinition) {
         self.products.insert(
             product.id.clone(),
@@ -992,7 +992,7 @@ impl Structure<'_, '_> {
         }
         self.ctx.charge_entities(1, "Onshape assembly definition")?;
         self.insert_product(product);
-        mates::project(self, &parsed.features, path, suppressed, source)?;
+        mates::project(self, assembly, &parsed.features, path, suppressed, source)?;
         Ok(pid)
     }
 

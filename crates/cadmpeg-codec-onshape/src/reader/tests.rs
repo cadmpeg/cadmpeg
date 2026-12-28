@@ -48,33 +48,32 @@ fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
         let param_id = ParameterId::mint("synthetic:test:parameter#0").unwrap();
         let def_ref = DefinitionRef::new(root_id.clone());
         let make_feature = |operation| Feature {
-            component: root_id.clone(),
+            component: Some(root_id.clone()),
             ..Feature::new(feature_id.clone(), FeatureDefinition::new(operation))
         };
         match case {
             "scopes.current.poses" => {
                 let mut scope = DesignScope::new(root_id.clone());
-                scope.current.push(CurrentState::new(
-                    Position::Start(container_id),
-                    Vec::new(),
-                    [(path, Transform::identity())].into(),
-                    EvaluationStatus::Current,
-                ));
+                let mut current =
+                    CurrentState::new(Position::Start(container_id), EvaluationStatus::Current);
+                current.poses.insert(path, Transform::identity());
+                scope.current.push(current);
                 model.ir.design.scopes.push(scope);
             }
             "evaluations.content.delta.poses" => {
                 let mut delta = StateDelta::default();
                 delta.poses.insert(path, Some(Transform::identity()));
-                model.ir.design.evaluations.push(Evaluation::new(
+                let mut evaluation = Evaluation::new(
                     EvaluationId::mint("synthetic:test:evaluation#0").unwrap(),
                     root_id.clone(),
                     Evaluated::State(Position::Start(container_id)),
                     EvaluationStatus::Current,
-                    Some(StateContent {
-                        base: StateBase::Empty,
-                        delta,
-                    }),
-                ));
+                );
+                evaluation.content = Some(StateContent {
+                    base: StateBase::Empty,
+                    delta,
+                });
+                model.ir.design.evaluations.push(evaluation);
             }
             "arrangements.appearances.path" => {
                 model.ir.design.arrangements.push(Arrangement {
@@ -98,14 +97,15 @@ fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
                     own,
                     target,
                 });
+                let codec = cadmpeg_ir::codec_id!("test");
                 let mut opts = NativeOptions::new();
                 opts.insert(
-                    CodecName::new("test:pick").unwrap(),
-                    NativeOption::Selection(Box::new(Selection::one(Anchor::Current, pick))),
+                    CodecName::new(&codec, "pick").unwrap(),
+                    NativeOption::Selection(Selection::one(Anchor::Current, pick)),
                 );
                 let op = FeatureOperation::Native {
-                    kind: cadmpeg_ir::design::names::CodecName::new("test:native").unwrap(),
-                    marker: false,
+                    kind: CodecName::new(&codec, "native").unwrap(),
+                    marker: None,
                     native_options: opts,
                     source_settings: NativeOptions::new(),
                 };
@@ -119,7 +119,7 @@ fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
                     param_id,
                     root_id.clone(),
                     feature_id,
-                    cadmpeg_ir::design::units::Quantity::Length,
+                    cadmpeg_ir::design::units::Quantity::LENGTH,
                     None,
                 );
                 param.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
@@ -128,11 +128,9 @@ fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
                 model.ir.design.parameters.push(param);
             }
             "assembly.rigid_group.members" => {
-                let op = FeatureOperation::RigidGroup(Box::new(RigidGroup::new(
-                    [path].into(),
-                    NativeOptions::new(),
-                    NativeOptions::new(),
-                )));
+                let mut group = RigidGroup::new();
+                group.members.insert(path);
+                let op = FeatureOperation::RigidGroup(Box::new(group));
                 let feature = make_feature(op);
                 model.ir.design.features.push(feature);
             }
