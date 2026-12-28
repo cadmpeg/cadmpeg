@@ -187,6 +187,7 @@ pub(super) fn finish_datum_inputs(
     picks: Vec<DatumInputPick>,
     results: impl IntoIterator<Item = Result<Found, CodecError>>,
     scopes: &mut [DesignParameterScope],
+    model_blobs: &[String],
 ) -> Result<(), CodecError> {
     let mut found = BTreeMap::<usize, BTreeMap<usize, _>>::new();
     for result in results {
@@ -219,6 +220,8 @@ pub(super) fn finish_datum_inputs(
             scope.kind(),
             DesignFeatureKind::JointOrigin | DesignFeatureKind::CoordinateSystem
         );
+        let decal = matches!(scope.kind(), DesignFeatureKind::Decal);
+        let entity = entity.filter(|entity| !decal || in_model(entity, model_blobs));
         let limit = scope.extrude_prologue().is_some();
         if frame || limit || entity.is_some() || point_native_id.is_some() {
             scope.datum_inputs.push(DesignDatumInput {
@@ -232,31 +235,18 @@ pub(super) fn finish_datum_inputs(
     Ok(())
 }
 
-/// Leave out the face of each Decal target that lies in the history of a blob
-/// other than the one of `model_blobs`. The entities of a design with one
-/// model blob do not name it, so such a face would select one of the model.
-pub(crate) fn keep_decal_faces_of_model(
-    scopes: &mut [DesignParameterScope],
-    model_blobs: &[String],
-) {
-    let [model_blob] = model_blobs else {
-        return;
-    };
-    let Some(name) = brep_identity_namespace(model_blob) else {
-        return;
-    };
-    for scope in scopes
-        .iter_mut()
-        .filter(|scope| matches!(scope.kind(), DesignFeatureKind::Decal))
-    {
-        scope.datum_inputs.retain(|input| {
-            let source = input
-                .entity
-                .as_ref()
-                .and_then(|entity| entity.brep_source.as_deref());
-            source.is_none_or(|source| percent_decodes_to(source, name))
-        });
-    }
+/// Whether the history of `entity` is of the model. The entities of a design
+/// with one model blob do not name it, so the slot of `entity` from another
+/// blob would select an entity of the model.
+fn in_model(entity: &DesignDatumEntity, model_blobs: &[String]) -> bool {
+    let name = model_blobs
+        .first()
+        .and_then(|blob| brep_identity_namespace(blob));
+    model_blobs.len() > 1
+        || entity
+            .brep_source
+            .as_deref()
+            .is_none_or(|source| name.is_some_and(|name| percent_decodes_to(source, name)))
 }
 
 #[cfg(test)]
@@ -266,6 +256,7 @@ pub(crate) fn bind(
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
+    model_blobs: &[String],
 ) -> Result<(), CodecError> {
     let jobs = prepare_datum_inputs(scopes, &picks, timelines, histories, scope_histories);
     let batches = visit_histories_with_topology(
@@ -285,7 +276,7 @@ pub(crate) fn bind(
             );
         },
     );
-    finish_datum_inputs(picks, batches.into_iter().flatten(), scopes)
+    finish_datum_inputs(picks, batches.into_iter().flatten(), scopes, model_blobs)
 }
 
 struct Surroundings<'a> {

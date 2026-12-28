@@ -3375,10 +3375,6 @@ fn extend_related_design_records(
     swept.vertex_operands?;
     design.design_edge_treatment_vertex_operands = vertex_operands;
     let face_history_losses = swept.face_losses?;
-    crate::history::datum_inputs::keep_decal_faces_of_model(
-        &mut design.design_parameter_scopes,
-        &crate::design::decode::body::design_model_selection(scan)?.blob_names,
-    );
     crate::history::datum_faces::bind_datum_face_history(
         &mut face_operands,
         &design.design_parameter_scopes,
@@ -3440,6 +3436,7 @@ fn extend_related_design_records(
             &design.design_parameter_scopes,
             &design.design_placement_constructions,
         );
+    let model = crate::design::decode::body::design_model_selection(scan)?;
     let post_swept = crate::history::binding_histories::bind_post_related_history_sweep(
         ctx,
         crate::history::binding_histories::PostRelatedHistoryInputs {
@@ -3462,6 +3459,7 @@ fn extend_related_design_records(
             design_types: &prereqs.design_types,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
+            model_blobs: &model.blob_names,
         },
     )?;
     let shell_wall_selections = post_swept.shell_wall_selections;

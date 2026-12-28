@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    bind, keep_decal_faces_of_model, DatumBody, DatumInputName, DatumInputPick, DatumLocus,
-    DatumRecipe,
-};
+use super::{bind, DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe};
 use crate::test_support::history::{
     authored_timeline, delta_state, history, three_faces_at_one_vertex, unlocated_recipe_reference,
 };
@@ -135,6 +132,7 @@ fn read(
         kind,
         &[("f3d:history", states)],
         &HashMap::new(),
+        &[],
         recipe_name(recipe, tokens, locus),
     )
 }
@@ -158,6 +156,7 @@ fn read_among(
     kind: DesignFeatureKind,
     histories: &[(&str, Vec<(i64, AsmHistoricalTopology)>)],
     scope_histories: &HashMap<String, String>,
+    model_blobs: &[&str],
     name: DatumInputName,
 ) -> Vec<DesignDatumInput> {
     let mut feature = DesignParameterScope::try_empty(
@@ -199,6 +198,10 @@ fn read_among(
         &[authored_timeline(STREAM, &[1, 2])],
         &histories,
         scope_histories,
+        &model_blobs
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
     )
     .unwrap();
     assert!(scopes[0].datum_inputs.is_empty());
@@ -319,6 +322,7 @@ fn a_datum_selects_in_the_history_of_the_feature_before_it() {
             DesignFeatureKind::CoordinateSystem,
             &[own.clone(), other.clone()],
             &scope_histories,
+            &[],
             recipe_name(
                 ConstructionRecipeKind::Vertex,
                 &["6", "2", "5"],
@@ -400,6 +404,7 @@ fn point_limit(bound: Option<&str>, tokens: &[&str], reference: i64) -> DesignDa
         &[authored_timeline(STREAM, &[1])],
         &histories,
         &scope_histories,
+        &[],
     )
     .unwrap();
     let [input]: [DesignDatumInput; 1] = scopes.remove(0).datum_inputs.try_into().unwrap();
@@ -495,6 +500,7 @@ fn body_target(
         DesignFeatureKind::Decal,
         &[("f3d:history", vec![(4, topology)])],
         &HashMap::new(),
+        &[],
         DatumInputName::Body(DatumBody {
             design_references: vec![reference],
             locus,
@@ -522,29 +528,28 @@ fn a_whole_body_target_selects_the_face_that_holds_the_centre_with_its_normal() 
 
 #[test]
 fn a_target_in_a_blob_beside_the_one_model_blob_stays_unresolved() {
-    let kept = |kind, source: &str, model_blobs: &[&str]| {
-        let mut scope =
-            DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#2"), kind, 2)
-                .unwrap();
-        let mut inputs = entity(DesignDatumEntityKind::Face, 5, false);
-        inputs[0].entity.as_mut().unwrap().brep_source = Some(source.to_owned());
-        scope.datum_inputs = inputs;
-        let model_blobs = model_blobs.iter().map(ToString::to_string);
-        let mut scopes = [scope];
-        keep_decal_faces_of_model(&mut scopes, &model_blobs.collect::<Vec<_>>());
-        !scopes[0].datum_inputs.is_empty()
+    let selects = |kind, blob: &str, model_blobs: &[&str]| {
+        let history = format!("f3d:Breps.BlobParts/BREP.{blob}:asm-history#1");
+        let name = DatumInputName::Body(DatumBody {
+            design_references: vec![301],
+            locus: facing(CORNER, Z, true),
+        });
+        let histories = [(history.as_str(), vec![(4, faced_state())])];
+        let inputs = read_among(kind, &histories, &HashMap::new(), model_blobs, name);
+        inputs.iter().any(|input| input.entity.is_some())
     };
-    let decal = DesignFeatureKind::Decal;
-    assert!(kept(decal.clone(), "model.smbh", &["BREP.model.smbh"]));
-    assert!(kept(decal.clone(), "a%2520b.smbh", &["BREP.a%20b.smbh"]));
-    assert!(!kept(decal.clone(), "other.smbh", &["BREP.model.smbh"]));
-    let both = ["BREP.model.smbh", "BREP.other.smbh"];
+    let decal = |blob, model_blobs: &[&str]| selects(DesignFeatureKind::Decal, blob, model_blobs);
+    assert!(decal("model.smbh", &["BREP.model.smbh"]));
+    assert!(decal("a%2520b.smbh", &["BREP.a%20b.smbh"]));
+    assert!(!decal("other.smbh", &["BREP.model.smbh"]));
+    assert!(!decal("other.smbh", &["model.smbh"]));
+    assert!(!decal("other.smbh", &[]));
     assert!(
-        kept(decal, "other.smbh", &both),
-        "its faces name their blob"
+        decal("other.smbh", &["BREP.model.smbh", "BREP.other.smbh"]),
+        "the faces of several model blobs name their blob"
     );
     let axis = DesignFeatureKind::WorkAxis;
-    assert!(kept(axis, "other.smbh", &["BREP.model.smbh"]));
+    assert!(selects(axis, "other.smbh", &["BREP.model.smbh"]));
 }
 
 #[test]
