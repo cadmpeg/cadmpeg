@@ -43,6 +43,7 @@ pub(crate) enum StepLossCode {
     DecodeWarning,
     ByteAccountingUnclassified,
     OpaqueRecordPreserved,
+    AnchorNameNotTransferred,
     MetadataStringInvalid,
     SchemaObjectIdentifierOutOfRange,
     /// The declared Part 21 implementation level has no implemented grammar.
@@ -322,6 +323,7 @@ impl StepLossCode {
             }
             Self::DecodeWarning => "decode.warning",
             Self::ByteAccountingUnclassified => "decode.byte-accounting-unclassified",
+            Self::AnchorNameNotTransferred => "metadata.anchor-name-not-transferred",
             Self::OpaqueRecordPreserved => "decode.opaque-record-preserved",
             Self::MetadataStringInvalid => "metadata.string-invalid",
             Self::SchemaObjectIdentifierOutOfRange => {
@@ -665,7 +667,8 @@ impl StepLossCode {
             Self::ImplementationLevelUnverified
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
-            Self::MetadataStringInvalid
+            Self::AnchorNameNotTransferred
+            | Self::MetadataStringInvalid
             | Self::UserAttributeUnread
             | Self::UserAttributeCountDiffers
             | Self::UserAttributeCountUnread
@@ -987,6 +990,7 @@ mod tests {
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",
+                "metadata.anchor-name-not-transferred",
                 "metadata.string-invalid",
                 "metadata.schema-object-identifier-out-of-range",
                 "parse.implementation-level-unverified",

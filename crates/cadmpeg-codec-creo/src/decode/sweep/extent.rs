@@ -13,7 +13,7 @@ use super::planes::{
 use crate::container::ContainerScan;
 use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
-use crate::decode::operation::ExtrudeExtent;
+use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::loss::CreoLossCode;
 use crate::plane::PlaneEquation;
 use crate::uniqueness::{exactly_one, UniqueById};
@@ -1010,6 +1010,14 @@ fn span_leaves_along(span: ExtrusionSpan, normal: [f64; 3], direction: [f64; 3])
     leaves >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT
 }
 
+/// Whether the ordered cap planes state the direction opposite to `cylinders`.
+///
+/// The start and end caps have an order. The axis of a cylinder that a later
+/// feature trimmed can run either way.
+fn caps_oppose(caps: Option<SweepTravel>, cylinders: [f64; 3]) -> bool {
+    caps.is_some_and(|(_, caps)| dot(caps, cylinders) < 0.0)
+}
+
 pub(in super::super) fn generated_extrusion_travel(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -1018,9 +1026,11 @@ pub(in super::super) fn generated_extrusion_travel(
     definition: Option<&crate::feature::definitions::FeatureDefinition>,
     placement: SectionPlacement<'_>,
 ) -> Result<Option<GeneratedTravel>, CodecError> {
+    let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
     if let (SectionPlacement::Placed(transform), Some(definition)) = (placement, definition) {
         if let Some((extent, direction)) =
             generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
+                .filter(|(_, direction)| !caps_oppose(caps, *direction))
         {
             return Ok(Some(GeneratedTravel::Extent {
                 extent,
@@ -1029,7 +1039,6 @@ pub(in super::super) fn generated_extrusion_travel(
             }));
         }
     }
-    let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
     if let SectionPlacement::Placed(transform) = placement {
         let normal = transform.normal();
         if let Some((Some(ExtrudeExtent::OneSided(length)), direction)) = caps {
@@ -1158,14 +1167,20 @@ pub(in super::super) fn report_extent_conflicts(
         let Some(feature_id) = feature_id_for_section_transform(definition, transform) else {
             continue;
         };
-        let Some((ExtrudeExtent::OneSided(frames), _)) =
+        let Some((ExtrudeExtent::OneSided(frames), direction)) =
             generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
         else {
             continue;
         };
-        let Some((Some(ExtrudeExtent::OneSided(caps)), _)) =
-            generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?
-        else {
+        let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+        if caps_oppose(caps, direction) {
+            losses.push(CreoLossCode::FeatureSweepIncomplete.note(format!(
+                "Extrusion feature {feature_id} takes its direction from its cap planes; \
+                 its cylinders state the opposite direction."
+            )));
+            continue;
+        }
+        let Some((Some(ExtrudeExtent::OneSided(caps)), _)) = caps else {
             continue;
         };
         let [frames, caps] = [frames.get().abs(), caps.get().abs()];

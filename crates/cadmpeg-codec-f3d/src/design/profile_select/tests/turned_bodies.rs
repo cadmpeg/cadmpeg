@@ -85,6 +85,7 @@ fn bind(
         axis_sense: None,
         face_against: None,
         elsewhere,
+        axis_stored: false,
     }];
     let resolution = SketchProfileResolution {
         entities: &entities,

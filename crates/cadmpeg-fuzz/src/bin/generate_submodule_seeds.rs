@@ -388,6 +388,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
+    write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
@@ -946,6 +947,38 @@ fn synthetic_3dxml_seed() -> std::io::Result<Vec<u8>> {
         writer.finish().map_err(std::io::Error::other)?;
     }
     Ok(cursor.into_inner())
+}
+
+fn synthetic_dwf_seed() -> std::io::Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer
+            .start_file("manifest.xml", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"><dwf:Sections><dwf:Section type="com.autodesk.dwf.eModel" name="com.autodesk.dwf.eModel_01" title="Seed"><dwf:Toc><dwf:Resource role="descriptor" mime="text/xml" href="com.autodesk.dwf.eModel_01/descriptor.xml"/><dwf:Resource role="3d graphics" mime="application/x-w3d" href="com.autodesk.dwf.eModel_01/model.w3d"/></dwf:Toc></dwf:Section></dwf:Sections></dwf:Manifest>"#,
+        )?;
+        writer
+            .start_file("com.autodesk.dwf.eModel_01/descriptor.xml", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(
+            &mut writer,
+            br#"<?xml version="1.0" encoding="utf-8"?><eModel:Section version="1.0" name="com.autodesk.dwf.eModel_01" title="Seed" xmlns:eModel="http://schemas.autodesk.com/dwf/eModel"><eModel:Units type="millimeters"/></eModel:Section>"#,
+        )?;
+        writer
+            .start_file("com.autodesk.dwf.eModel_01/model.w3d", options)
+            .map_err(std::io::Error::other)?;
+        std::io::Write::write_all(&mut writer, b";; HSF V10.00 \nZseed")?;
+        writer.finish().map_err(std::io::Error::other)?;
+    }
+    let mut out = b"(DWF V06.00)".to_vec();
+    out.extend_from_slice(&cursor.into_inner());
+    Ok(out)
 }
 
 fn push_skp_mfc_utf16(out: &mut Vec<u8>, text: &str) {

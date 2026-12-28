@@ -867,3 +867,158 @@ fn parallel_chart_batch_matches_serial_under_tight_budget_and_duplicate_keys() {
     let parallel_no_solves = run_batch(&duplicates, MAX_POINT_CHART_GEOMETRY_WORK, 4, false);
     assert_eq!(parallel_no_solves, serial_no_solves);
 }
+
+#[test]
+fn point_charts_shared_vs_duplicated_nonlinear_spine_separate_keys_and_budgets() {
+    fn blend_with_spine_id(
+        model: &mut Model,
+        name: &str,
+        supports: [&SurfaceId; 2],
+        spine: CurveId,
+        radius: f64,
+    ) -> SurfaceId {
+        let construction = ProceduralSurfaceId::mint(format!("test:model:blend#{name}"))
+            .expect("identity grammar");
+        let payload = BlendSurfacePayload::try_new(
+            supports.map(|surface| {
+                Some(BlendSupport {
+                    surface: surface.clone(),
+                    reversed: false,
+                })
+            }),
+            Some(spine),
+            BlendRadiusLaw::Constant {
+                signed_radius: cadmpeg_ir::scalar::Length::new(-radius).expect("a finite radius"),
+            },
+            BlendCrossSection::Circular,
+            CacheContract::from_form(None),
+        )
+        .expect("a constant-radius blend");
+        model
+            .ir
+            .geometry
+            .procedural_surfaces
+            .push(ProceduralSurface::new(
+                construction.clone(),
+                ProceduralSurfaceDefinition::Blend(payload),
+                None,
+            ));
+        model.surface(
+            name,
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            },
+        )
+    }
+
+    fn push_nonlinear_spine(model: &mut Model, name: &str) -> CurveId {
+        let curve = CurveId::mint(format!("test:model:curve#{name}")).expect("identity grammar");
+        let poles = ANGLES.map(center).to_vec();
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 4.0, 4.0];
+        let nurbs = NurbsCurve::from_lanes(3, knots, poles, None, false).expect("cubic spine");
+        model.ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        ));
+        curve
+    }
+
+    fn dual_blend_model(share_spine: bool) -> (Model, SurfaceId, SurfaceId) {
+        let mut model = Model::new();
+        let round = model.cylinder();
+        let slope = model.plane(
+            "slope",
+            Point3::new(0.0, 0.0, 0.0),
+            slope_normal(),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        let spine_a = push_nonlinear_spine(&mut model, "spine_a");
+        let spine_b = if share_spine {
+            spine_a.clone()
+        } else {
+            push_nonlinear_spine(&mut model, "spine_b")
+        };
+        let b0 = blend_with_spine_id(&mut model, "b0", [&round, &slope], spine_a, BALL);
+        let b1 = blend_with_spine_id(&mut model, "b1", [&round, &slope], spine_b, BALL);
+        (model, b0, b1)
+    }
+
+    let (shared_model, sb0, sb1) = dual_blend_model(true);
+    let (shared_twin, tb0, tb1) = dual_blend_model(true);
+    let (dup_model, db0, db1) = dual_blend_model(false);
+    let points = ANGLES
+        .map(|angle| FinitePoint3::new(plane_contact(angle).0).expect("a finite point"))
+        .to_vec();
+    let chart = PointChart::new(points, 0.0, 1.5);
+
+    let key_of = |model: &Model, supports: [&SurfaceId; 2]| {
+        let index = ModelIndex::new_model_only(&model.ir);
+        super::chart_key(&index, supports, &chart).expect("chart key")
+    };
+    let shared_key = key_of(&shared_model, [&sb0, &sb1]);
+    let twin_key = key_of(&shared_twin, [&tb0, &tb1]);
+    let dup_key = key_of(&dup_model, [&db0, &db1]);
+    assert_eq!(
+        shared_key, twin_key,
+        "identical spine sharing graphs must still share one cache key"
+    );
+    assert_ne!(
+        shared_key, dup_key,
+        "chart_key must distinguish a shared spine CurveId from duplicated equal spines"
+    );
+
+    let (shared_res, shared_work, shared_exh) =
+        shared_model.evaluated_within(MAX_POINT_CHART_GEOMETRY_WORK, |index, budget| {
+            let out = shared_chart_parameters(None, index, [&sb0, &sb1], &chart, budget)
+                .expect("no refusal");
+            (out, budget.consumed(), budget.exhausted())
+        });
+    let (_, dup_work, dup_exh) =
+        dup_model.evaluated_within(MAX_POINT_CHART_GEOMETRY_WORK, |index, budget| {
+            let out = shared_chart_parameters(None, index, [&db0, &db1], &chart, budget)
+                .expect("no refusal");
+            (out, budget.consumed(), budget.exhausted())
+        });
+    assert!(!shared_exh && !dup_exh);
+    assert!(
+        shared_work < dup_work,
+        "expected shared spine work ({shared_work}) < duplicated spine work ({dup_work})"
+    );
+
+    let binding = shared_work;
+    let run = |model: &Model, supports: [&SurfaceId; 2], solves: &ReplaySolves| {
+        model.evaluated_within(binding, |index, budget| {
+            let out = shared_chart_parameters(Some(solves), index, supports, &chart, budget)
+                .expect("no refusal");
+            (out, budget.consumed(), budget.exhausted())
+        })
+    };
+
+    // Order A: shared warms cache under binding allowance -> duplicated must still exhaust.
+    let solves_a = ReplaySolves::default();
+    let a_shared = run(&shared_model, [&sb0, &sb1], &solves_a);
+    let a_dup = run(&dup_model, [&db0, &db1], &solves_a);
+    let a_twin = run(&shared_twin, [&tb0, &tb1], &solves_a);
+    assert_eq!(a_shared.0, shared_res);
+    assert!(!a_shared.2);
+    assert_eq!(a_dup.0, None);
+    assert!(
+        a_dup.2,
+        "shared warming must not mask duplicated exhaustion"
+    );
+    assert_eq!(
+        a_twin,
+        (shared_res.clone(), 0, false),
+        "matching shared graph must still reuse cached entry"
+    );
+
+    // Order B: duplicated runs first and exhausts -> shared still succeeds.
+    let solves_b = ReplaySolves::default();
+    let b_dup = run(&dup_model, [&db0, &db1], &solves_b);
+    let b_shared = run(&shared_model, [&sb0, &sb1], &solves_b);
+    assert_eq!(b_dup.0, None);
+    assert!(b_dup.2);
+    assert_eq!(b_shared.0, shared_res);
+    assert!(!b_shared.2);
+}

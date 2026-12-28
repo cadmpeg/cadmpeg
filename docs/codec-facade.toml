@@ -263,3 +263,9 @@ id = "brep"
 names = ["BrepCodec", "BrepEncoder"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls BrepCodec directly"
+
+[[crate]]
+id = "dwf"
+names = ["DwfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls DwfCodec directly"
