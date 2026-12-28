@@ -660,7 +660,7 @@ fn linear_handle_driver<'a>(
         .filter(|class| class.offset > first.offset && relation_family(&class.name).is_some())
         .map(|class| class.offset)
         .min();
-    let mut candidates = scalars.windows(2).filter_map(|pair| {
+    let candidates = scalars.windows(2).filter_map(|pair| {
         let display = pair[0];
         let driving = pair[1];
         let declared_handle = lane.classes.iter().any(|class| {
