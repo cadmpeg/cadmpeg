@@ -2,7 +2,7 @@
 //! Wire edges that state no parameter range, written and read back.
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::geometry::analytic::{LineCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
@@ -64,7 +64,7 @@ pub(super) fn read_back(ir: &CadIr) -> Vec<Point3> {
     (0..=8)
         .map(|step| {
             let parameter = start + (end - start) * f64::from(step) / 8.0;
-            curve_point_solved(EvaluationAdmission::Standard, geometry, parameter)
+            curve_point(EvaluationAdmission::Standard, geometry, parameter)
                 .expect("point")
                 .get()
         })

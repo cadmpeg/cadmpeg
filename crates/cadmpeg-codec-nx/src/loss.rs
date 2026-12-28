@@ -61,6 +61,7 @@ cadmpeg_ir::loss_codes! {
     IntersectionChartParametersAssumed => ("intersection.chart-parameters-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionChartTrimBoundAssumed => ("intersection.chart-trim-bound-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionOffEdgeBoundaryAssumed => ("intersection.off-edge-boundary-assumed", Warning, ObjectRecordsUntransferred),
+    IntersectionCacheToleranceRaised => ("intersection.cache-tolerance-raised", Warning, ObjectRecordsUntransferred),
     IntersectionCacheToleranceUnverified => ("intersection.cache-tolerance-unverified", Warning, ObjectRecordsUntransferred),
     IntersectionRecordsOpaque => ("intersection.records-opaque", Warning, ObjectRecordsUntransferred),
     IntersectionIdentityDuplicated => ("intersection.identity-duplicated", Warning, ObjectRecordsUntransferred),
@@ -118,6 +119,8 @@ cadmpeg_ir::loss_codes! {
     TopologyBodyFieldsUnprojected => ("topology.body-fields-unprojected", Warning, TopologyNotTransferred),
     TopologyBodyChildPartsAssumed => ("topology.body-child-parts-assumed", Warning, TopologyNotTransferred),
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
+    /// A Parasolid GROUP has an ambiguous node identity or a broken membership chain.
+    GroupMembershipUnresolved => ("topology.group-membership-unresolved", Warning, TopologyNotTransferred),
     TopologyWireNotTransferred => ("topology.wire-not-transferred", Warning, TopologyNotTransferred),
     TopologyCoedgeCurveUnresolved => ("topology.coedge-curve-unresolved", Warning, TopologyNotTransferred),
     GeometryPcurveNotTransferred => ("geometry.pcurve-not-transferred", Warning, PcurveOmitted),
@@ -237,6 +240,9 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::IntersectionOffEdgeBoundaryAssumed { .. } => {
             NxLossCode::IntersectionOffEdgeBoundaryAssumed
         }
+        XtLoss::IntersectionCacheToleranceRaised { .. } => {
+            NxLossCode::IntersectionCacheToleranceRaised
+        }
         XtLoss::IntersectionCacheToleranceUnverified { .. } => {
             NxLossCode::IntersectionCacheToleranceUnverified
         }
@@ -336,6 +342,7 @@ mod tests {
                 "intersection.chart-parameters-assumed",
                 "intersection.chart-trim-bound-assumed",
                 "intersection.off-edge-boundary-assumed",
+                "intersection.cache-tolerance-raised",
                 "intersection.cache-tolerance-unverified",
                 "intersection.records-opaque",
                 "intersection.identity-duplicated",
@@ -390,6 +397,7 @@ mod tests {
                 "topology.body-fields-unprojected",
                 "topology.body-child-parts-assumed",
                 "topology.record-unresolved",
+                "topology.group-membership-unresolved",
                 "topology.wire-not-transferred",
                 "topology.coedge-curve-unresolved",
                 "geometry.pcurve-not-transferred",

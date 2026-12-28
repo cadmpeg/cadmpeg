@@ -100,14 +100,15 @@ pub(crate) fn exact_extrude_walls(
     members: &[u32],
 ) -> Option<DesignExtrudeWalls> {
     let DesignExtrudePrologue::ReferenceAware {
-        side_extent_discriminators: [first_side, _],
-        side_extent_discriminator_offsets: [first_at, second_at],
+        common,
         first_side_target_ordinal: None,
         ..
     } = prologue
     else {
         return None;
     };
+    let first_side = &common.side_extent_discriminators[0];
+    let [first_at, second_at] = &common.side_extent_discriminator_offsets;
     let second_at = second_side_extent(
         bytes,
         *first_side,

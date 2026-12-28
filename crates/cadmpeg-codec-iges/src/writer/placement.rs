@@ -14,7 +14,7 @@ use super::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::placement::composed;
 use cadmpeg_ir::geometry::placement::image::{
@@ -437,7 +437,7 @@ pub(super) fn placed_bodies<'ir>(
         }
     }
 
-    let mut losses = value_unwritable(
+    let mut losses = ListedExportLoss::ValueUnwritable.note(
         "IGES",
         "drops the tolerance of these records, which the body transform scales out of the finite \
          range",
@@ -543,6 +543,7 @@ fn composite_map(
     segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
     maps: &BTreeMap<&str, (ParameterMap, &str)>,
 ) -> Result<ParameterMap, String> {
+    let lookup = super::CurveLookup::new(index.ir);
     let mut breaks = vec![[0.0, 0.0]];
     for segment in segments {
         let child = index
@@ -552,7 +553,7 @@ fn composite_map(
         let geometry = solved_curve(child)
             .and_then(flatten_curve)
             .map_err(|error| error.to_string())?;
-        let span = curve_reference_span(ctx, index.ir, &segment.curve, &geometry)
+        let span = curve_reference_span(ctx, index.ir, &lookup, &segment.curve, &geometry)
             .map_err(|error| error.to_string())?;
         let [start, end] = span.range.finite_components().map(FiniteReal::get);
         let (map, _) = maps

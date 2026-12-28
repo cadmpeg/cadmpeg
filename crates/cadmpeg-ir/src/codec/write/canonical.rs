@@ -9,11 +9,12 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext};
 use cadmpeg_core::CodecError;
 
-use super::loss::{value_unwritable, ExportLossCode};
+use super::loss::{ExportLossCode, ListedExportLoss};
 use super::{CadirEncoder, EncoderBackend};
+use crate::arenas::DifferingCopies;
+use crate::arenas::{Arena, Seed};
 use crate::design::evaluation::StateDelta;
-use crate::document::{ArenaName, CadIr, DifferingCopies, ScopeViolation, Topology};
-use crate::give_up::{Arena, Seed};
+use crate::document::{ArenaName, CadIr, ScopeViolation, Topology};
 use crate::report::loss::LossNote;
 
 pub(super) fn canonical_form(
@@ -449,7 +450,7 @@ fn out_of_scope(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<LossNote>
         )));
         dropped.extend(omitted.into_iter().map(str::to_owned));
     }
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         format,
         "writes without its reference to a record out of the document's scope each record \
          that held one",

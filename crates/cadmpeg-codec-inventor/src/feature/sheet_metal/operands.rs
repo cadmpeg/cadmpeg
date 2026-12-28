@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attached-plate dimensions and retained construction controls.
 
+use cadmpeg_ir::geometry::parallel::directions;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::refusal::{require, PlateRefusal, Refuse};
@@ -287,16 +289,19 @@ pub(crate) fn plate<'a>(
     let second_direction = direction(attachment.directions[1]).refuse(PlateRefusal::Direction)?;
     let v_axis = UnitVector3::normalized(normal.as_raw().cross(*u_axis.as_raw()))
         .refuse(PlateRefusal::SecondDirection)?;
+    let attach_sine = (2.0 * EPS_ATTACHMENT_DIRECTION).sqrt();
     require(
-        plate_direction.as_raw().dot(*first_direction.as_raw()) <= -1.0 + EPS_PLATE_DIRECTION,
+        directions(
+            plate_direction,
+            first_direction,
+            (2.0 * EPS_PLATE_DIRECTION).sqrt(),
+        ) == Some(Sense::Reversed),
         PlateRefusal::PlateDirection,
     )?;
     let along_u = first_direction.as_raw().dot(*u_axis.as_raw());
-    let along_v_axis = first_direction.as_raw().dot(*v_axis.as_raw());
-    let first_along_u = along_u.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
-    let first_along_v = along_v_axis.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
+    let first_along_u = directions(first_direction, u_axis, attach_sine).is_some();
+    let first_along_v = directions(first_direction, v_axis, attach_sine).is_some();
     require(first_along_u || first_along_v, PlateRefusal::FirstDirection)?;
-    let along_v = second_direction.as_raw().dot(*v_axis.as_raw());
     let first_reversed = along_u < 0.0;
     let along_in_plane = second_direction
         .as_raw()
@@ -308,8 +313,10 @@ pub(crate) fn plate<'a>(
             .abs()
             <= EPS_ATTACHMENT_DIRECTION
             && if first_along_u {
-                along_v >= EPS_OBLIQUE_SECOND_DIRECTION
-                    || (first_reversed && along_v <= -1.0 + EPS_ATTACHMENT_DIRECTION)
+                second_direction.as_raw().dot(*v_axis.as_raw()) >= EPS_OBLIQUE_SECOND_DIRECTION
+                    || (first_reversed
+                        && directions(second_direction, v_axis, attach_sine)
+                            == Some(Sense::Reversed))
             } else {
                 along_in_plane >= EPS_OBLIQUE_SECOND_DIRECTION
             },

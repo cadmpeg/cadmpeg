@@ -1177,7 +1177,7 @@ impl<'a> WritableModel<'a> {
                                 }
                             }
                         }
-                        boundary.push(super::plane_uv(
+                        boundary.push(crate::surfaces::plane_parameters(
                             result.vertices[start].point,
                             origin,
                             normal,
@@ -1211,12 +1211,8 @@ impl<'a> WritableModel<'a> {
                                 TrimEdge::Singular(_) => true,
                             });
                     if layout == Layout::MultiFace && polygonal {
-                        let twice_area = boundary
-                            .iter()
-                            .zip(boundary.iter().cycle().skip(1))
-                            .take(boundary.len())
-                            .map(|(from, to)| from[0] * to[1] - to[0] * from[1])
-                            .sum::<f64>();
+                        let twice_area = cadmpeg_ir::math::planar::polygon_area_twice(&boundary)
+                            .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
                         if !twice_area.is_finite() || twice_area.abs() <= tolerance * tolerance {
                             plane_findings.push(record_invalid(
                                 EntityKind::Loop,

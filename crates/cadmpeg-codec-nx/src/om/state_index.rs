@@ -10,17 +10,30 @@ enum IndexBytes {
     Extended([u8; 4]),
 }
 
+pub(super) fn index_token_width(first: u8) -> Option<usize> {
+    match first {
+        0x00..=0x7f => Some(1),
+        0x80..=0x8f => Some(2),
+        0x90 | 0xa0..=0xaf | 0xf1 => Some(3),
+        0xc0..=0xdf => Some(4),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StateIndexToken(IndexBytes);
 
 impl StateIndexToken {
     pub(crate) fn read_at(bytes: &[u8], at: usize) -> Option<Self> {
-        let bytes = match bytes.get(at..)? {
-            [value @ 0x00..=0x7f, ..] => IndexBytes::Direct(*value),
-            [marker @ 0x80..=0x8f, value, ..] => IndexBytes::Compact([*marker, *value]),
-            [marker @ (0x90 | 0xf1), a, b, ..] => IndexBytes::Word([*marker, *a, *b]),
-            [marker @ 0xa0..=0xaf, a, b, ..] => IndexBytes::Packed([*marker, *a, *b]),
-            [marker @ 0xc0..=0xdf, a, b, c, ..] => IndexBytes::Extended([*marker, *a, *b, *c]),
+        let slice = bytes.get(at..)?;
+        let &first = slice.first()?;
+        let width = index_token_width(first)?;
+        let bytes = match slice.get(..width)? {
+            [value] => IndexBytes::Direct(*value),
+            [marker @ 0x80..=0x8f, value] => IndexBytes::Compact([*marker, *value]),
+            [marker @ (0x90 | 0xf1), a, b] => IndexBytes::Word([*marker, *a, *b]),
+            [marker @ 0xa0..=0xaf, a, b] => IndexBytes::Packed([*marker, *a, *b]),
+            [marker @ 0xc0..=0xdf, a, b, c] => IndexBytes::Extended([*marker, *a, *b, *c]),
             _ => return None,
         };
         Some(Self(bytes))
