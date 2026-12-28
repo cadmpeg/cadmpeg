@@ -178,12 +178,20 @@ pub(crate) fn validate_native(
         &native.feature_histories,
         &history_lanes,
     );
-    for (feature, expected_class) in native
+    let features = native
         .feature_histories
         .iter()
         .flat_map(|history| &history.features)
-        .zip(expected_classes.classes)
-    {
+        .collect::<Vec<_>>();
+    if features.len() != expected_classes.classes.len() {
+        findings.push(Finding::new(
+            Check::NativeLinks,
+            cadmpeg_ir::rule_name!("sldprt/validate.solidworks-history-feature-class-does-not"),
+            Severity::Error,
+            "SolidWorks history feature count does not match its feature-input index".into(),
+        ));
+    }
+    for (feature, expected_class) in features.into_iter().zip(expected_classes.classes) {
         if feature.input_class.as_deref() != expected_class {
             findings.push(Finding {
                 entity: Some(feature.id.clone()),

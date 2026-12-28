@@ -4,10 +4,8 @@ use cadmpeg_test_support::edit;
 use cadmpeg_test_support::ids::mint;
 
 use crate::native::attach::feature_projection::blind_hole_body_projection;
-use crate::native::attach::feature_projection::blind_hole_operations;
 use crate::native::attach::feature_projection::counterbore_body_projection;
 use crate::native::attach::feature_projection::counterbore_cylinders;
-use crate::native::attach::feature_projection::counterbore_operations;
 use crate::native::attach::feature_projection::cylindrical_face_witnesses;
 use crate::native::attach::feature_projection::offset_surface_definition;
 use crate::native::attach::feature_projection::plane_annulus_witness;
@@ -19,6 +17,7 @@ use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::ProjectionArenas;
 use crate::native::attach::feature_projection::SolidBodyIndex;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
+use crate::native::attach::feature_projection::{selected_hole_operations, HoleOperationKind};
 use crate::native::operation::{
     Counterbore, Definition, FaceOperand, Hole, HoleExtent, HoleHead, HolePosition, ThickenSide,
 };
@@ -207,7 +206,11 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
     ({
         let operation_positions = BTreeMap::from([("blind", 0usize)]);
         assert_eq!(
-            blind_hole_operations(std::slice::from_ref(&template), &operation_positions),
+            selected_hole_operations(
+                std::slice::from_ref(&template),
+                &operation_positions,
+                HoleOperationKind::SimpleBlind,
+            ),
             Some(vec![operation.clone()]),
         );
         let outputs = BTreeMap::from([(operation.clone(), vec![body.clone()])]);
@@ -348,9 +351,10 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             end_treatment: SimpleHoleEndTreatment::None,
         };
         assert_eq!(
-            counterbore_operations(
+            selected_hole_operations(
                 std::slice::from_ref(&template),
                 &BTreeMap::from([("counterbore", 0usize)]),
+                HoleOperationKind::PlainThroughCounterbore,
             ),
             Some(vec![operation.clone()]),
         );
@@ -358,9 +362,10 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             form: SimpleHoleForm::Simple,
             ..template.clone()
         };
-        assert!(counterbore_operations(
+        assert!(selected_hole_operations(
             &[template.clone(), competing_template],
             &BTreeMap::from([("counterbore", 0usize)]),
+            HoleOperationKind::PlainThroughCounterbore,
         )
         .is_none());
         let mut geometry = Topology::default();

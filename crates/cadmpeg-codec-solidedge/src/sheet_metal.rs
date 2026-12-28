@@ -35,7 +35,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{tab_profiles, BASE_TAB_FUNCTION, INSERT_BEND_FUNCTION, TAB_FUNCTION};
 use crate::slots::ScalarSlot::{Double, Measure};
-use crate::slots::{is, SIDE_AGAINST, SIDE_ALONG};
+use crate::slots::{is, single_side};
 use crate::units::MM_PER_M;
 use cadmpeg_ir::design::ops::sheet_metal::RadiusSide;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
@@ -438,12 +438,12 @@ fn wall(
             native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
         }
         None
-    } else if is(side_raw, SIDE_ALONG) {
-        Some(NormalSide::Along)
-    } else if is(side_raw, SIDE_AGAINST) {
-        Some(NormalSide::Against)
     } else {
-        return Err(format!("the side value {side_raw} is not 1 or 2"));
+        Some(if single_side(side_raw)? {
+            NormalSide::Against
+        } else {
+            NormalSide::Along
+        })
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         native_options,

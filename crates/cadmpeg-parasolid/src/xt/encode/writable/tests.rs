@@ -1007,6 +1007,40 @@ fn a_shell_that_face_omission_disconnects_splits_into_connected_shells() {
 }
 
 #[test]
+fn omitting_opaque_faces_drops_orphaned_points() {
+    use cadmpeg_ir::ids::PointId;
+    use cadmpeg_ir::topology::Point;
+
+    let mut ir = cube();
+    // Add an unrelated free point that no vertex references.
+    let free_point = PointId::mint("test:model:point#free").expect("identity grammar");
+    ir.geometry.points.push(Point::new(
+        free_point.clone(),
+        FinitePoint3::new(Point3::new(9.0, 9.0, 9.0)).expect("finite"),
+        None,
+    ));
+    // Mark every surface opaque so every face, edge, and vertex is omitted.
+    for surface in &mut ir.geometry.surfaces {
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+    }
+    let writable = writable_model(&ir).expect("the model is writable");
+    assert!(writable.ir.geometry.faces.is_empty());
+    assert!(writable.ir.geometry.edges.is_empty());
+    assert!(writable.ir.geometry.vertices.is_empty());
+    assert_eq!(
+        writable
+            .ir
+            .geometry
+            .points
+            .iter()
+            .map(|point| &point.id)
+            .collect::<Vec<_>>(),
+        vec![&free_point],
+        "only the unrelated free point should remain"
+    );
+}
+
+#[test]
 fn unbounded_edges_are_named_only_inside_their_polyline_domain() {
     let ir = cube_with_unbounded_polyline_edge(1.0);
     let writable = writable_model(&ir).expect("the model is writable");

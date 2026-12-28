@@ -2585,7 +2585,7 @@ fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(data).child(offset, data.len())?;
     let head = view.u8()?;
     let mut raw = [0_u8; 8];
-    grouped(head, &mut view, &mut raw)?;
+    decode_grouped_ieee(head, &mut view, &mut raw)?;
     let value = be_f64(raw);
     value
         .is_finite()
@@ -3093,7 +3093,7 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         }
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
-        0x19..=0x4a => grouped(head, view, &mut raw)?,
+        0x19..=0x4a => decode_grouped_ieee(head, view, &mut raw)?,
         0xa4 => {
             raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
@@ -3121,18 +3121,23 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
 
 /// The lattice `19..4a`: five forms for each leading IEEE byte `3c..40`
 /// (`19..31`) and `bc..c0` (`32..4a`).
-fn grouped(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+pub(crate) fn grouped_ieee_variant(head: u8) -> Option<(u8, u8)> {
     if !(0x19..=0x4a).contains(&head) {
         return None;
     }
     let (base, first_lead) = if head < 0x32 {
-        (0x19, 0x3c)
+        (0x19_u8, 0x3c_u8)
     } else {
-        (0x32, 0xbc)
+        (0x32_u8, 0xbc_u8)
     };
-    let rank = head - base;
-    raw[0] = first_lead + rank / 5;
-    match rank % 5 {
+    let rank = head.checked_sub(base)?;
+    Some((first_lead.checked_add(rank / 5)?, rank % 5))
+}
+
+pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+    let (lead, variant) = grouped_ieee_variant(head)?;
+    raw[0] = lead;
+    match variant {
         0 => raw[1..].copy_from_slice(view.take(7)?),
         1 => {
             let [second, fill] = view.array::<2>()?;
