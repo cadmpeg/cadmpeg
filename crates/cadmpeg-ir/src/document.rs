@@ -1215,18 +1215,30 @@ impl Serialize for GeometrySnapshot<'_> {
     }
 }
 
-pub(crate) fn stored_deltas(
-    ir: &CadIr,
-) -> impl Iterator<Item = (&str, &crate::design::evaluation::StateDelta)> {
-    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
-        let content = evaluation.content.as_ref()?;
-        Some((evaluation.id.as_str(), &content.delta))
-    });
-    let states = ir.process.states.iter().filter_map(|state| {
-        let content = state.content.as_ref()?;
-        Some((state.id.as_str(), &content.delta))
-    });
-    evaluations.chain(states)
+macro_rules! stored_iter {
+    ($ir:expr, $iter:ident, $as:ident $(, $m:ident)?) => {{
+        let evaluations = $ir.design.evaluations.$iter().filter_map(|evaluation| {
+            let id = evaluation.id.as_str();
+            let content = evaluation.content.$as()?;
+            Some(("evaluations", id, &$($m)? content.delta))
+        });
+        let states = $ir.process.states.$iter().filter_map(|state| {
+            let id = state.id.as_str();
+            let content = state.content.$as()?;
+            Some(("states", id, &$($m)? content.delta))
+        });
+        evaluations.chain(states)
+    }};
+}
+
+pub(crate) fn stored_deltas(ir: &CadIr) -> impl Iterator<Item = (&'static str, &str, &crate::design::evaluation::StateDelta)> {
+    stored_iter!(ir, iter, as_ref)
+}
+
+pub(crate) fn stored_deltas_mut(
+    ir: &mut CadIr,
+) -> impl Iterator<Item = (&'static str, &str, &mut crate::design::evaluation::StateDelta)> {
+    stored_iter!(ir, iter_mut, as_mut, mut)
 }
 
 impl Topology {
@@ -1558,6 +1570,24 @@ struct CadIrReadWire {
 }
 
 impl CadIr {
+    /// Visits every typed identity reference in `geometry` and `model` without
+    /// serializing to JSON.
+    #[doc(hidden)]
+    pub fn visit_identity_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        use crate::schema::rewrite::typed::RewriteIdentities;
+        macro_rules! visit_arenas {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+                $(self.$home.$field.visit_identity_references(ctx, visitor)?;)*
+            };
+        }
+        arena_registry!(visit_arenas);
+        Ok(())
+    }
+
     pub(crate) fn serialize_erased(
         &self,
         serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,

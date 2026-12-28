@@ -101,19 +101,95 @@ pub(super) fn planar_polylines_intersect(first: &[[f64; 2]], second: &[[f64; 2]]
 
 pub(super) fn closed_polyline_has_duplicate<T>(
     points: &[T],
-    coincident: impl Fn(&T, &T) -> bool,
+    resolution: f64,
+    point_of: impl Fn(&T) -> Point3,
 ) -> bool {
-    for (first, left) in points.iter().enumerate() {
-        for (second, right) in points.iter().enumerate().skip(first + 1) {
-            if first == 0 && second + 1 == points.len() {
-                continue;
+    if points.len() == 2 {
+        return true;
+    }
+    let allowed_endpoint_pair = |left: usize, right: usize| left == 0 && right + 1 == points.len();
+    let exact_key = |point: Point3| {
+        let key = |value: f64| {
+            if value == 0.0 {
+                0
+            } else {
+                value.to_bits()
             }
-            if coincident(left, right) {
-                return true;
+        };
+        (key(point.x), key(point.y), key(point.z))
+    };
+    let mut exact_points = None;
+    let mut cells = std::collections::HashMap::new();
+    let cell_size = resolution * 0.5;
+    for (index, item) in points.iter().enumerate() {
+        let point = point_of(item);
+        if cell_size <= 0.0 {
+            let exact_points = exact_points.get_or_insert_with(std::collections::HashMap::new);
+            if let Some(previous) = exact_points.insert(exact_key(point), index) {
+                if !allowed_endpoint_pair(previous, index) {
+                    return true;
+                }
+            }
+            continue;
+        }
+        let cell_index = |value: f64| {
+            let index = (value / cell_size).floor();
+            cadmpeg_core::convert::truncate_f64_to_i128(index)
+        };
+        let Some((x, y, z)) = cell_index(point.x)
+            .zip(cell_index(point.y))
+            .zip(cell_index(point.z))
+            .map(|((x, y), z)| (x, y, z))
+        else {
+            let exact_points = exact_points.get_or_insert_with(std::collections::HashMap::new);
+            if let Some(previous) = exact_points.insert(exact_key(point), index) {
+                if !allowed_endpoint_pair(previous, index) {
+                    return true;
+                }
+            }
+            continue;
+        };
+        for dx in -2_i128..=2 {
+            for dy in -2_i128..=2 {
+                for dz in -2_i128..=2 {
+                    let Some(neighbor) = x
+                        .checked_add(dx)
+                        .zip(y.checked_add(dy))
+                        .zip(z.checked_add(dz))
+                        .map(|((x, y), z)| (x, y, z))
+                    else {
+                        continue;
+                    };
+                    let Some(&(previous, previous_point)) = cells.get(&neighbor) else {
+                        continue;
+                    };
+                    if points_coincide(point, previous_point, resolution)
+                        && !allowed_endpoint_pair(previous, index)
+                    {
+                        return true;
+                    }
+                }
             }
         }
+        cells.entry((x, y, z)).or_insert((index, point));
     }
     false
+}
+
+pub(super) fn closed_polyline_is_simple<T>(
+    points: &[T],
+    planar: &[[f64; 2]],
+    resolution: f64,
+    point_of: impl Fn(&T) -> Point3,
+) -> bool {
+    points.len() >= 3
+        && points_coincide(
+            point_of(&points[0]),
+            point_of(&points[points.len() - 1]),
+            resolution,
+        )
+        && !closed_polyline_has_duplicate(points, resolution, point_of)
+        && !planar_polyline_has_self_intersection(planar)
 }
 
 // resource-cap: MAX_PLANAR_POINT_PAIRS = 4
@@ -268,11 +344,19 @@ fn planar_cross(left: [f64; 2], right: [f64; 2], point: [f64; 2]) -> f64 {
 }
 
 fn planar_point_on_segment(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> bool {
-    planar_cross(start, end, point) == 0.0
-        && point[0] >= start[0].min(end[0])
-        && point[0] <= start[0].max(end[0])
-        && point[1] >= start[1].min(end[1])
-        && point[1] <= start[1].max(end[1])
+    let scale = [point[0], point[1], start[0], start[1], end[0], end[1]]
+        .into_iter()
+        .map(f64::abs)
+        .fold(0.0_f64, f64::max);
+    let tolerance = 16.0 * f64::EPSILON * scale;
+    let (Some(point), Some(start), Some(end)) = (
+        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1])),
+        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1])),
+        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(end[0], end[1])),
+    ) else {
+        return false;
+    };
+    cadmpeg_ir::math::planar::point_segment_distance(point, start, end) <= tolerance
 }
 
 fn planar_segments_intersect_beyond_endpoint(
@@ -282,31 +366,46 @@ fn planar_segments_intersect_beyond_endpoint(
 ) -> bool {
     let [a, b] = first;
     let [c, d] = second;
-    let orientations = [
-        planar_cross(a, b, c),
-        planar_cross(a, b, d),
-        planar_cross(c, d, a),
-        planar_cross(c, d, b),
-    ];
-    let opposite =
-        |left: f64, right: f64| (left > 0.0 && right < 0.0) || (left < 0.0 && right > 0.0);
-    if opposite(orientations[0], orientations[1]) && opposite(orientations[2], orientations[3]) {
+    let scale = [a, b, c, d]
+        .into_iter()
+        .flatten()
+        .map(f64::abs)
+        .fold(0.0_f64, f64::max);
+    let tolerance = 16.0 * f64::EPSILON * scale;
+    let sign = |left: [f64; 2], right: [f64; 2], point: [f64; 2]| -> i8 {
+        let len = (right[0] - left[0]).hypot(right[1] - left[1]);
+        let cross = planar_cross(left, right, point);
+        if cross.abs() <= tolerance * len {
+            0
+        } else if cross > 0.0 {
+            1
+        } else {
+            -1
+        }
+    };
+    let orientations = [sign(a, b, c), sign(a, b, d), sign(c, d, a), sign(c, d, b)];
+    if orientations[0] * orientations[1] < 0 && orientations[2] * orientations[3] < 0 {
         return true;
     }
 
-    let mut contacts = [(c, orientations[0]), (d, orientations[1])]
+    let is_allowed = |point: [f64; 2]| {
+        allowed_endpoint.is_some_and(|allowed| {
+            (point[0] - allowed[0]).hypot(point[1] - allowed[1]) <= tolerance
+        })
+    };
+    let contacts = [(c, orientations[0]), (d, orientations[1])]
         .into_iter()
         .filter_map(|(point, orientation)| {
-            (orientation == 0.0 && planar_point_on_segment(point, a, b)).then_some(point)
+            (orientation == 0 && planar_point_on_segment(point, a, b)).then_some(point)
         })
         .chain(
             [(a, orientations[2]), (b, orientations[3])]
                 .into_iter()
                 .filter_map(|(point, orientation)| {
-                    (orientation == 0.0 && planar_point_on_segment(point, c, d)).then_some(point)
+                    (orientation == 0 && planar_point_on_segment(point, c, d)).then_some(point)
                 }),
         );
-    contacts.any(|point| Some(point) != allowed_endpoint)
+    contacts.into_iter().any(|point| !is_allowed(point))
 }
 
 fn point_display_symbol_type_allowed(entity_type: i64, global_table: GlobalTable) -> bool {
@@ -1845,13 +1944,7 @@ fn stage_type126_entry(
 ) -> Result<(Vec<LossNote>, Option<FreeEdge>), CodecError> {
     let mut losses = Vec::new();
     let factor = global.length_factor_mm();
-    let Some(record) = records.get(&entry.sequence).copied() else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("Parameter Data record is missing"),
-        );
+    let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
         return Ok((losses, None));
     };
     let Some(k) = record.count(1) else {
@@ -2050,19 +2143,10 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     }
-    let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
-        Ok(transform) => transform,
-        Err(error) => {
-            let message = error.non_resource()?;
-            super::push_geometry_loss_needing(
-                &mut losses,
-                entry,
-                message.needs(),
-                message.cause(),
-                format_args!("{message}"),
-            );
-            return Ok((losses, None));
-        }
+    let Some(transform) =
+        super::require_geometry_transform(entry, entries, records, global, ctx, &mut losses)?
+    else {
+        return Ok((losses, None));
     };
     let Some(control_points) = native_poles
         .chunks_exact(3)
@@ -2275,7 +2359,7 @@ fn stage_type126_entry(
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         FreeSpan {
             start,
-            end: Some(end),
+            end: (!closed).then_some(end),
             parameter_range: Some(parameter_interval.endpoints()),
             tolerance: None,
         },
@@ -2367,13 +2451,7 @@ pub(crate) fn project_geometry(
         .iter()
         .filter(|entry| entry.entity_type == 123 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let components = [record.number(1), record.number(2), record.number(3)];
@@ -2419,13 +2497,7 @@ pub(crate) fn project_geometry(
         .filter(|entry| entry.entity_type == 100 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let mut values = [FiniteReal::ZERO; 7];
@@ -2454,19 +2526,16 @@ pub(crate) fn project_geometry(
             definition_reach_mm: Some((center_x.hypot(center_y) + arc_radius).hypot(plane_z)),
             ..global.matrix_context()
         };
-        let transform = match entry_transform(entry, &entries, &records, matrices, ctx) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
+        let Some(transform) = super::require_geometry_transform_in(
+            entry,
+            &entries,
+            &records,
+            matrices,
+            ctx,
+            &mut losses,
+        )?
+        else {
+            continue;
         };
         let Some(basis_x) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
@@ -2620,6 +2689,8 @@ pub(crate) fn project_geometry(
                 CodecError::malformed("CircleCurve.radius must be positive and finite")
             })?,
         );
+        let closed = angle == std::f64::consts::TAU
+            && points_coincide(start.get(), end.get(), global.minimum_resolution_mm());
         let staged = FreeEdge::stage(
             ctx,
             GEOMETRY_OPERATION,
@@ -2627,7 +2698,7 @@ pub(crate) fn project_geometry(
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
             FreeSpan {
                 start,
-                end: Some(end),
+                end: (!closed).then_some(end),
                 parameter_range: Some([0.0, angle]),
                 tolerance: None,
             },
@@ -2640,13 +2711,7 @@ pub(crate) fn project_geometry(
         .filter(|entry| entry.entity_type == 116 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let coordinates = [record.number(1), record.number(2), record.number(3)];
@@ -2663,21 +2728,11 @@ pub(crate) fn project_geometry(
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::DisplayDataNotProjected,
                 format_args!("Type 116 display symbol pointer is invalid for the effective specification family"));
         }
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some(position) = transform.apply_point(Point3::new(x * factor, y * factor, z * factor))
         else {
             super::push_geometry_loss(
@@ -2717,13 +2772,7 @@ pub(crate) fn project_geometry(
         .filter(|entry| entry.entity_type == 125 && (0..=4).contains(&entry.form))
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let coordinates = [record.number(1), record.number(2)];
@@ -2794,21 +2843,11 @@ pub(crate) fn project_geometry(
                 format_args!("Type 125 Form 0 has no defining entity pointer that resolves to a live Directory entry that defines a closed area; the flash keeps its reference point and its shape stays native"),
             );
         }
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some(position) =
             transform.apply_point(Point3::new(x.get() * factor, y.get() * factor, 0.0))
         else {
@@ -2849,13 +2888,7 @@ pub(crate) fn project_geometry(
         .filter(|entry| entry.entity_type == 110 && (0..=2).contains(&entry.form))
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let mut coordinates = [FiniteReal::ZERO; 6];
@@ -2876,21 +2909,11 @@ pub(crate) fn project_geometry(
             continue;
         }
         let coordinates = coordinates.map(|coordinate| coordinate.get() * factor);
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some(start) =
             transform.apply_point(Point3::new(coordinates[0], coordinates[1], coordinates[2]))
         else {

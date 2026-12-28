@@ -13,7 +13,7 @@ mod caches;
 mod configuration;
 mod install;
 mod members;
-mod products;
+pub mod products;
 #[doc(hidden)]
 pub mod projection;
 mod removal;

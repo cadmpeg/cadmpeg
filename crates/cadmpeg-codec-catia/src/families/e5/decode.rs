@@ -1693,8 +1693,17 @@ fn transfer_e5_topology(
             )?,
         );
     }
-    if let Err(error) =
-        emit_e5_curves_and_edges(crate::families::e5::decode::EmitE5CurvesAndEdgesInputs {
+    macro_rules! try_e5 {
+        ($value:expr) => {
+            match crate::families::pass_or_limit($value) {
+                Some(Ok(())) => {}
+                Some(Err(error)) => return Err(error),
+                None => return Ok(false),
+            }
+        };
+    }
+    try_e5!(emit_e5_curves_and_edges(
+        crate::families::e5::decode::EmitE5CurvesAndEdgesInputs {
             ir,
             annotations,
             topology,
@@ -1704,25 +1713,16 @@ fn transfer_e5_topology(
             intersections: &boundary.intersections,
             surface_curves: &boundary.surface_curves,
             admission,
-        })
-    {
-        return match error {
-            cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-            _ => Ok(false),
-        };
-    }
-    if let Err(error) = emit_e5_pcurves(ir, annotations, topology, &boundary.pcurves, admission) {
-        return match error {
-            cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-            _ => Ok(false),
-        };
-    }
-    if let Err(error) = emit_e5_bodies(ir, annotations, &bodies, admission) {
-        return match error {
-            cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-            _ => Ok(false),
-        };
-    }
+        }
+    ));
+    try_e5!(emit_e5_pcurves(
+        ir,
+        annotations,
+        topology,
+        &boundary.pcurves,
+        admission
+    ));
+    try_e5!(emit_e5_bodies(ir, annotations, &bodies, admission));
     emit_e5_faces_loops_coedges(
         ir,
         annotations,
@@ -3376,7 +3376,7 @@ fn e5_offset_point(
     let partials = match &base.procedure {
         None => match base.geometry.solved() {
             Some(solved) => cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::surface_partials_solved(ctx, solved, u, v),
+                cadmpeg_ir::eval::surface_partials(ctx, solved, u, v),
             )?
             .map(|at| {
                 let raw = at.into_raw();

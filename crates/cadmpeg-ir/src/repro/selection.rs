@@ -14,6 +14,13 @@ pub(crate) struct Graph<'a> {
     edges: Vec<Vec<usize>>,
 }
 
+#[derive(Clone, Copy)]
+enum OwnerState {
+    Unknown,
+    None,
+    Body(usize),
+}
+
 impl<'a> Graph<'a> {
     pub(crate) fn add(&mut self, arena: &'static str, id: &'a str) {
         self.nodes.push((arena, id));
@@ -28,6 +35,8 @@ impl<'a> Graph<'a> {
 
     pub(crate) fn references<T: crate::schema::ArenaRecord + serde::Serialize>(
         &mut self,
+        home: &str,
+        field: &str,
         entity: &T,
     ) -> Result<(), CodecError> {
         let value =
@@ -35,23 +44,36 @@ impl<'a> Graph<'a> {
         let Some(&index) = self.ids.get(entity.record_identity()) else {
             return Ok(());
         };
-        crate::reference_walk::visit_edges(
-            &value,
-            "",
-            true,
-            &|id| self.ids.get(id).copied().into_iter().collect(),
-            &mut |path, target| {
-                let field = path.split('.').next().unwrap_or_default();
-                if !matches!(
-                    field,
-                    "source_object" | "product_definition" | "source_properties" | "source_content"
-                ) && !matches!(self.nodes[target].0, "occurrences" | "product_definitions")
-                {
-                    self.edges[index].push(target);
+        let mut record_edge = |path: &str, target: usize| {
+            let root = path.split('.').next().unwrap_or_default();
+            if !matches!(
+                root,
+                "source_object" | "product_definition" | "source_properties" | "source_content"
+            ) && !matches!(self.nodes[target].0, "occurrences" | "product_definitions")
+            {
+                self.edges[index].push(target);
+            }
+        };
+        if let Some(schema) = crate::give_up::restate::Schema::cadir() {
+            for (path, target) in schema.references(home, field, &value, &|id| {
+                self.ids.get_key_value(id).map(|(&key, _)| key)
+            }) {
+                if let Some(&target) = self.ids.get(target.as_str()) {
+                    record_edge(&path, target);
                 }
-                true
-            },
-        );
+            }
+        } else {
+            crate::reference_walk::visit_edges(
+                &value,
+                "",
+                true,
+                &|id| self.ids.get(id).copied().into_iter().collect(),
+                &mut |path, target| {
+                    record_edge(path, target);
+                    true
+                },
+            );
+        }
         Ok(())
     }
 
@@ -61,23 +83,35 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn owner(&self, index: usize) -> Option<usize> {
-        let parent = match self.nodes[index].0 {
-            "bodies" => return Some(index),
-            "regions" => "bodies",
-            "shells" => "regions",
-            "faces" => "shells",
-            "loops" => "faces",
-            "coedges" => "loops",
-            _ => return None,
+    fn owner(&self, index: usize, cache: &mut [OwnerState]) -> Option<usize> {
+        match cache[index] {
+            OwnerState::Body(owner) => return Some(owner),
+            OwnerState::None => return None,
+            OwnerState::Unknown => {}
+        }
+        let result = match self.nodes[index].0 {
+            "bodies" => Some(index),
+            "regions" | "shells" | "faces" | "loops" | "coedges" => {
+                let parent = match self.nodes[index].0 {
+                    "regions" => "bodies",
+                    "shells" => "regions",
+                    "faces" => "shells",
+                    "loops" => "faces",
+                    _ => "loops",
+                };
+                self.edges[index]
+                    .iter()
+                    .find(|target| self.nodes[**target].0 == parent)
+                    .and_then(|target| self.owner(*target, cache))
+            }
+            _ => None,
         };
-        self.edges[index]
-            .iter()
-            .find(|target| self.nodes[**target].0 == parent)
-            .and_then(|target| self.owner(*target))
+        cache[index] = result.map_or(OwnerState::None, OwnerState::Body);
+        result
     }
 
     fn closure(&self, finding: &Finding) -> BTreeSet<String> {
+        let mut owners = vec![OwnerState::Unknown; self.nodes.len()];
         let roots: BTreeSet<usize> = finding
             .entity
             .iter()
@@ -86,14 +120,14 @@ impl<'a> Graph<'a> {
             .collect();
         let bodies: BTreeSet<usize> = roots
             .iter()
-            .filter_map(|index| self.owner(*index))
+            .filter_map(|index| self.owner(*index, &mut owners))
             .collect();
         let whole_body = roots.iter().any(|index| self.nodes[*index].0 == "bodies");
         let mut incoming = vec![Vec::new(); self.nodes.len()];
         for (index, targets) in self.edges.iter().enumerate() {
             if !bodies.is_empty()
                 && self
-                    .owner(index)
+                    .owner(index, &mut owners)
                     .is_some_and(|owner| !bodies.contains(&owner))
             {
                 continue;
@@ -149,7 +183,7 @@ macro_rules! declare_graph {
 
             fn repro_edges(self, graph: &mut Graph<'a>) -> Result<(), CodecError> {
                 $(for entity in self.$home.$field.iter() {
-                    graph.references(entity)?;
+                    graph.references(stringify!($home), stringify!($field), entity)?;
                 })*
                 for region in &self.geometry.regions {
                     graph.child(region.body.as_str(), region.id.as_str());

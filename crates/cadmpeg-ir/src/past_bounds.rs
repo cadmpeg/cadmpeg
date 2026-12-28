@@ -192,6 +192,52 @@ impl Places {
             self.mark(Bound::Expression);
         }
     }
+
+    fn open(&mut self, depth: &mut usize, array: bool) {
+        *depth += 1;
+        if *depth > MAX_DOCUMENT_DEPTH {
+            self.mark(Bound::Document);
+        }
+        if self.levels.len() + 1 == *depth && self.levels.len() < FOLLOWED {
+            self.levels.push(Level {
+                array,
+                key: Vec::new(),
+                index: 0,
+                expect_key: !array,
+            });
+        }
+    }
+
+    fn close(&mut self, depth: &mut usize, array: bool) {
+        let Some(next) = depth.checked_sub(1) else {
+            return;
+        };
+        let closed = *depth;
+        *depth = next;
+        if self.levels.len() == closed {
+            if array {
+                self.element_ends(closed);
+            } else {
+                self.member_ends(closed);
+            }
+            self.levels.pop();
+        }
+    }
+
+    fn comma(&mut self, depth: usize) {
+        if self.levels.len() != depth {
+            return;
+        }
+        self.element_ends(depth);
+        self.member_ends(depth);
+        if let Some(level) = self.levels.last_mut() {
+            if level.array {
+                level.index += 1;
+            } else {
+                level.expect_key = true;
+            }
+        }
+    }
 }
 
 const PENDING_BYTES: usize = 64 * 1024;
@@ -268,18 +314,6 @@ impl<S: Sink> Measure<S> {
 
     fn record_level(&self) -> Option<usize> {
         self.places.record_level()
-    }
-
-    fn mark(&mut self, bound: Bound) {
-        self.places.mark(bound);
-    }
-
-    fn member_ends(&mut self, depth: usize) {
-        self.places.member_ends(depth);
-    }
-
-    fn element_ends(&mut self, depth: usize) {
-        self.places.element_ends(depth);
     }
 
     fn pass_pending(&mut self) {
@@ -404,7 +438,7 @@ impl<S: Sink> Measure<S> {
                         b'{' | b'[' => {
                             self.scan.depth += 1;
                             if self.scan.depth > MAX_DOCUMENT_DEPTH {
-                                self.mark(Bound::Document);
+                                self.places.mark(Bound::Document);
                             }
                         }
                         b'}' | b']' => {
@@ -441,10 +475,10 @@ impl<S: Sink> Measure<S> {
     }
 
     fn outside_delim(&mut self, byte: u8) {
-        self.scan.byte(byte);
-        let followed = self.places.levels.len() == self.scan.depth;
         match byte {
             b'"' => {
+                self.scan.byte(byte);
+                let followed = self.places.levels.len() == self.scan.depth;
                 let keyed = followed && self.places.levels.len() <= KEYED;
                 if let Some(level) = self
                     .places
@@ -457,43 +491,9 @@ impl<S: Sink> Measure<S> {
                     self.in_key = true;
                 }
             }
-            b'{' | b'[' => {
-                if self.scan.depth > MAX_DOCUMENT_DEPTH {
-                    self.mark(Bound::Document);
-                }
-                if self.places.levels.len() + 1 == self.scan.depth
-                    && self.places.levels.len() < FOLLOWED
-                {
-                    self.places.levels.push(Level {
-                        array: byte == b'[',
-                        key: Vec::new(),
-                        index: 0,
-                        expect_key: byte == b'{',
-                    });
-                }
-            }
-            b'}' | b']' => {
-                let closed = self.scan.depth + 1;
-                if self.places.levels.len() == closed {
-                    if byte == b']' {
-                        self.element_ends(closed);
-                    } else {
-                        self.member_ends(closed);
-                    }
-                    self.places.levels.pop();
-                }
-            }
-            b',' if followed => {
-                self.element_ends(self.scan.depth);
-                self.member_ends(self.scan.depth);
-                if let Some(level) = self.places.levels.last_mut() {
-                    if level.array {
-                        level.index += 1;
-                    } else {
-                        level.expect_key = true;
-                    }
-                }
-            }
+            b'{' | b'[' => self.places.open(&mut self.scan.depth, byte == b'['),
+            b'}' | b']' => self.places.close(&mut self.scan.depth, byte == b']'),
+            b',' => self.places.comma(self.scan.depth),
             _ => {}
         }
     }
@@ -539,7 +539,7 @@ impl<S: Sink> Measure<S> {
                 Balanced::Value { depth } if read && self.scan.depth >= FOLLOWED => {
                     self.inner.take(buf);
                     if self.scan.depth + depth > MAX_DOCUMENT_DEPTH {
-                        self.mark(Bound::Document);
+                        self.places.mark(Bound::Document);
                     }
                     return;
                 }

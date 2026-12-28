@@ -15,6 +15,16 @@ pub(super) struct BodyWriterHistory {
 }
 
 impl BodyWriterHistory {
+    pub(super) fn makes_new(
+        &self,
+        native_body: Option<u32>,
+        offset_store_body: Option<&str>,
+        outputs: &[BodyId],
+    ) -> bool {
+        matches!(outputs, [_])
+            && !self.has_preceding_writer(native_body, offset_store_body, outputs)
+    }
+
     pub(super) fn has_preceding_writer(
         &self,
         native_body: Option<u32>,

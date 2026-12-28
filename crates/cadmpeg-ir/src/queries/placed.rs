@@ -243,6 +243,21 @@ pub(crate) fn placed_definitions(model: &Model) -> BTreeSet<&ProductDefinitionId
         .collect()
 }
 
+/// The definitions at the top of `model`: those of its root file, or, in a
+/// model without one, each unplaced definition that places others and a
+/// definition that is alone in the model.
+#[must_use]
+pub fn top_definitions(model: &Model) -> Vec<&ProductDefinition> {
+    let definitions = &model.product_definitions;
+    let roots: Vec<_> = definitions.iter().filter(|top| top.is_root()).collect();
+    if !roots.is_empty() {
+        return roots;
+    }
+    unplaced_definitions(model)
+        .filter(|top| !top.occurrences.is_empty() || definitions.len() == 1)
+        .collect()
+}
+
 /// The definitions other than the root that no occurrence of `model`
 /// places and that the document stores: each is a top-level definition of
 /// its output (§3.4, Encode sets).

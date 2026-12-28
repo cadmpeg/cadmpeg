@@ -702,6 +702,42 @@ pub enum InlineCurve {
     },
 }
 
+pub(crate) enum CurveLeafMut<'a> {
+    Line(&'a mut LineCurve),
+    Circle(&'a mut CircleCurve),
+    Ellipse(&'a mut EllipseCurve),
+    Parabola(&'a mut ParabolaCurve),
+    Hyperbola(&'a mut HyperbolaCurve),
+    Nurbs(&'a mut NurbsCurve),
+    Polyline(&'a mut PolylineCurve),
+}
+
+pub(crate) enum SurfaceLeafMut<'a> {
+    Plane(&'a mut PlaneSurface),
+    Cylinder(&'a mut CylinderSurface),
+    Cone(&'a mut ConeSurface),
+    Sphere(&'a mut SphereSurface),
+    Torus(&'a mut TorusSurface),
+    Nurbs(&'a mut NurbsSurface),
+    Polygonal(&'a mut PolygonalSurface),
+}
+
+macro_rules! impl_leaf_mut {
+    ($enum:ident -> $leaf:ident { $($variant:ident),* $(,)? }) => {
+        impl $enum {
+            pub(crate) fn leaf_mut(&mut self) -> Option<$leaf<'_>> {
+                Some(match self {
+                    $(Self::$variant(value) => $leaf::$variant(value),)*
+                    _ => return None,
+                })
+            }
+        }
+    };
+}
+
+impl_leaf_mut!(SolvedCurveGeometry -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
+impl_leaf_mut!(InlineCurve -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
+
 impl InlineCurve {
     /// The inline form of a solved curve. A degenerate, composite or unknown
     /// curve has none.
@@ -763,6 +799,9 @@ pub enum InlineSurface {
         transform: Transform,
     },
 }
+
+impl_leaf_mut!(SolvedSurfaceGeometry -> SurfaceLeafMut { Plane, Cylinder, Cone, Sphere, Torus, Nurbs, Polygonal });
+impl_leaf_mut!(InlineSurface -> SurfaceLeafMut { Plane, Cylinder, Cone, Sphere, Torus, Nurbs, Polygonal });
 
 impl InlineSurface {
     /// The inline form of a solved surface. An unknown surface has none.

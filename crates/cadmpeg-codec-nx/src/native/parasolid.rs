@@ -50,7 +50,7 @@ use cadmpeg_parasolid::records::deltas::transmit_state::TransmitState;
 use cadmpeg_parasolid::xmt::NonNullXmt;
 use transmit_header_wire::TransmitHeaderWire;
 pub(super) mod group_member;
-mod group_state;
+pub(super) mod group_state;
 use group_member::GroupMemberTarget;
 pub(super) mod group_record;
 use cadmpeg_parasolid::deltas::group::GroupReferenceStatus;
@@ -106,12 +106,43 @@ pub(super) struct ParasolidGroupMember {
     pub(super) target: GroupMemberTarget,
 }
 
+pub(super) fn check_non_overlapping_ranges<T>(
+    items: &mut [T],
+    span: impl Fn(&T) -> (u32, u64, u64),
+    message: &'static str,
+) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
+    items.sort_unstable_by_key(|item| {
+        let (stream, offset, _) = span(item);
+        (stream, offset)
+    });
+    let mut previous: Option<(u32, u64)> = None;
+    for item in items.iter() {
+        let (stream, offset, len) = span(item);
+        if previous.is_some_and(|(prev_stream, end)| prev_stream == stream && end > offset) {
+            return Err(cadmpeg_ir::native::NativeConvertError::InvalidCollection(
+                message.into(),
+            ));
+        }
+        let end = offset.checked_add(len).ok_or_else(|| {
+            cadmpeg_ir::native::NativeConvertError::InvalidCollection(message.into())
+        })?;
+        previous = Some((stream, end));
+    }
+    Ok(())
+}
+
+pub(super) type ParasolidGroupOutput = (
+    Vec<ParasolidGroupRecord>,
+    Vec<ParasolidGroupMember>,
+    Vec<group_state::BrokenGroupChain>,
+);
+
 #[cfg(test)]
 pub(super) fn parasolid_groups(
     streams: &[Stream],
     delta_pairs: &BTreeMap<usize, Vec<usize>>,
     deltas: &ParasolidDeltasEvents,
-) -> Result<(Vec<ParasolidGroupRecord>, Vec<ParasolidGroupMember>), CodecError> {
+) -> Result<ParasolidGroupOutput, CodecError> {
     parasolid_groups_with_parsed(streams, None, delta_pairs, deltas)
 }
 
@@ -120,7 +151,7 @@ pub(super) fn parasolid_groups_with_parsed(
     parsed: Option<&ParsedStreams<'_>>,
     delta_pairs: &BTreeMap<usize, Vec<usize>>,
     deltas: &ParasolidDeltasEvents,
-) -> Result<(Vec<ParasolidGroupRecord>, Vec<ParasolidGroupMember>), CodecError> {
+) -> Result<ParasolidGroupOutput, CodecError> {
     let mut paired_partition = BTreeMap::new();
 
     for (&partition, deltas) in delta_pairs {
@@ -128,16 +159,13 @@ pub(super) fn parasolid_groups_with_parsed(
             continue;
         };
         for &delta in deltas {
-            paired_partition.contains_key(&delta);
-            paired_partition.insert(delta, partition);
+            cadmpeg_core::decode::insert_unique(&mut paired_partition, delta, partition);
         }
     }
     let mut groups = Vec::new();
     let mut members = Vec::new();
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
-        if !matches!(stream.kind(), StreamKind::Partition | StreamKind::Plain) {
-            continue;
-        }
+    let mut broken_chains = Vec::new();
+    for (stream_ordinal, stream) in non_deltas_parasolid_streams(streams) {
         let Ok(stream_ordinal_u32) = u32::try_from(stream_ordinal) else {
             continue;
         };
@@ -180,7 +208,7 @@ pub(super) fn parasolid_groups_with_parsed(
         }
         let records = primary.membership_records();
         let current = group_state::GroupState::from_records(&records);
-        current.append_members(stream_ordinal_u32, &mut members);
+        current.append_members(stream_ordinal_u32, &mut members, &mut broken_chains);
     }
     for record in &deltas.records {
         let cadmpeg_parasolid::deltas::record_family::RecordFamily::Group {
@@ -198,7 +226,7 @@ pub(super) fn parasolid_groups_with_parsed(
                 stream_ordinal: record.stream_ordinal,
                 partition_stream_ordinal: usize::try_from(record.stream_ordinal)
                     .ok()
-                    .and_then(|delta| paired_partition.get(&delta).copied()),
+                    .and_then(|delta| paired_partition.get(&delta).copied().flatten()),
                 linked_reference_status: *linked_reference_status,
             },
             xmt: record.xmt,
@@ -213,7 +241,7 @@ pub(super) fn parasolid_groups_with_parsed(
         (first.origin.stream_ordinal(), first.inflated_offset)
             .cmp(&(second.origin.stream_ordinal(), second.inflated_offset))
     });
-    Ok((groups, members))
+    Ok((groups, members, broken_chains))
 }
 
 fn replace_group_record_id(id: &str) -> String {
@@ -620,20 +648,46 @@ fn parasolid_offset_record_id(
     format!("nx:s{stream_ordinal}:{stem}#{xmt}-{offset}")
 }
 
+fn collect_parasolid_records<S, R, I, P>(
+    sources: impl IntoIterator<Item = (usize, S)>,
+    mut emit: impl FnMut(usize, u32, S) -> I,
+    id_of_row: impl Fn(usize, &R) -> String,
+    build: impl Fn(String, u32, R) -> P,
+    id_of_record: impl Fn(&P) -> &str,
+) -> Result<Vec<P>, CodecError>
+where
+    I: IntoIterator<Item = R>,
+{
+    let mut records = Vec::new();
+    for (stream_ordinal, source) in sources {
+        let ordinal = u32::try_from(stream_ordinal)
+            .map_err(|_| CodecError::malformed("NX Parasolid stream ordinal exceeds u32"))?;
+        for row in emit(stream_ordinal, ordinal, source) {
+            let id = id_of_row(stream_ordinal, &row);
+            records.push(build(id, ordinal, row));
+        }
+    }
+    records.sort_by(|left, right| id_of_record(left).cmp(id_of_record(right)));
+    Ok(records)
+}
+
+fn non_deltas_parasolid_streams(streams: &[Stream]) -> impl Iterator<Item = (usize, &Stream)> {
+    streams
+        .iter()
+        .enumerate()
+        .filter(|(_, stream)| stream.kind().is_parasolid() && stream.kind() != StreamKind::Deltas)
+}
+
 pub(super) fn per_parasolid_stream<P: ParasolidStreamRecords>(
     parsed: &ParsedStreams,
 ) -> Result<Vec<P::Record>, CodecError> {
-    let mut records = Vec::new();
-    for (stream_ordinal, stream) in parsed.iter() {
-        let ordinal = u32::try_from(stream_ordinal)
-            .map_err(|_| CodecError::malformed("NX Parasolid stream ordinal exceeds u32"))?;
-        for row in P::rows(stream) {
-            let id = parasolid_record_id(stream_ordinal, P::ID_STEM, P::xmt(row));
-            records.push(P::record(id, ordinal, row));
-        }
-    }
-    records.sort_by(|left, right| P::id(left).cmp(P::id(right)));
-    Ok(records)
+    collect_parasolid_records(
+        parsed.iter(),
+        |_, _, stream| P::rows(stream),
+        |stream_ordinal, row| parasolid_record_id(stream_ordinal, P::ID_STEM, P::xmt(row)),
+        P::record,
+        P::id,
+    )
 }
 
 /// Shared skeleton for Parasolid record families scanned fresh from each
@@ -660,20 +714,68 @@ trait ParasolidScanRecords {
 fn per_parasolid_scan<P: ParasolidScanRecords>(
     streams: &[Stream],
 ) -> Result<Vec<P::Record>, CodecError> {
-    let mut records = Vec::new();
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
-        if !stream.kind().is_parasolid() || stream.kind() == StreamKind::Deltas {
-            continue;
+    collect_parasolid_records(
+        non_deltas_parasolid_streams(streams),
+        |_, _, stream| P::scan(&stream.inflated),
+        |stream_ordinal, row| parasolid_record_id(stream_ordinal, P::ID_STEM, P::xmt(row)),
+        P::record,
+        P::id,
+    )
+}
+
+fn per_chart_layout_scan<R, P>(
+    streams: &[Stream],
+    stem: &'static str,
+    mut scan: impl FnMut(
+        usize,
+        &Stream,
+        cadmpeg_parasolid::xt::carrier::intersection::ChartPointLayout,
+    ) -> Vec<R>,
+    xmt_and_pos: impl Fn(&R) -> (u32, usize),
+    build: impl Fn(String, u32, R) -> P,
+    id_of: impl Fn(&P) -> &str,
+) -> Result<Vec<P>, CodecError> {
+    let sources = streams.iter().enumerate().filter_map(|(ordinal, stream)| {
+        let crate::parasolid::StreamBody::Parasolid { subtype, .. } = &stream.body else {
+            return None;
+        };
+        if stream.kind() == StreamKind::Deltas {
+            return None;
         }
-        let ordinal = u32::try_from(stream_ordinal)
-            .map_err(|_| CodecError::malformed("NX Parasolid stream ordinal exceeds u32"))?;
-        for row in P::scan(&stream.inflated) {
-            let id = parasolid_record_id(stream_ordinal, P::ID_STEM, P::xmt(&row));
-            records.push(P::record(id, ordinal, row));
-        }
-    }
-    records.sort_by(|left, right| P::id(left).cmp(P::id(right)));
-    Ok(records)
+        let layout = cadmpeg_parasolid::xt::graph::chart_point_layout(*subtype)?;
+        Some((ordinal, (stream, layout)))
+    });
+    collect_parasolid_records(
+        sources,
+        |ordinal, _, (stream, layout)| scan(ordinal, stream, layout),
+        |stream_ordinal, row| {
+            let (xmt, pos) = xmt_and_pos(row);
+            parasolid_offset_record_id(stream_ordinal, stem, xmt, pos)
+        },
+        build,
+        id_of,
+    )
+}
+
+fn per_parasolid_primary_scan<R, P>(
+    streams: &[Stream],
+    parsed: &ParsedStreams<'_>,
+    stem: &'static str,
+    scan: impl Fn(&[u8], Option<&cadmpeg_parasolid::records::PrimaryRecords<'_>>) -> Vec<R>,
+    xmt_and_pos: impl Fn(&R) -> (u32, usize),
+    build: impl Fn(String, u32, R) -> P,
+    id_of: impl Fn(&P) -> &str,
+) -> Result<Vec<P>, CodecError> {
+    collect_parasolid_records(
+        non_deltas_parasolid_streams(streams),
+        |ordinal, _, stream| scan(&stream.inflated, parsed.primary(ordinal)),
+        |stream_ordinal, row| {
+            let (xmt, pos) = xmt_and_pos(row);
+            parasolid_offset_record_id(stream_ordinal, stem, xmt, pos)
+        },
+        build,
+        id_of,
+    )
 }
 
 /// Complete typed source record for one Parasolid offset surface.
@@ -894,7 +996,7 @@ impl Serialize for ParasolidTermUseRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct ParasolidTermUseRecordWire {
     /// Globally unique record identity.
     id: String,
@@ -913,22 +1015,6 @@ struct ParasolidTermUseRecordWire {
     framing: intersection::TermUseFraming,
     /// Tag or inline-payload offset in the inflated stream.
     inflated_offset: u64,
-}
-
-#[cfg(test)]
-impl From<ParasolidTermUseRecord> for ParasolidTermUseRecordWire {
-    fn from(value: ParasolidTermUseRecord) -> Self {
-        Self {
-            count: value.form.count(),
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            xmt: value.xmt,
-            form: value.form,
-            data: value.data,
-            framing: value.framing,
-            inflated_offset: value.inflated_offset,
-        }
-    }
 }
 
 impl TryFrom<ParasolidTermUseRecordWire> for ParasolidTermUseRecord {
@@ -952,19 +1038,17 @@ impl TryFrom<ParasolidTermUseRecordWire> for ParasolidTermUseRecord {
 #[cfg(test)]
 mod term_use_wire_tests {
     use super::ParasolidTermUseRecord;
-    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn complete_limit_retains_both_native_points_and_holds_one_zero() {
         let json = r#"{"id":"term","stream_ordinal":0,"xmt":2,"count":2,"form":"TF","data":{"layout":"xyz3","hvecs":[[0.0,-0.0,1.0],[0.0,-0.0,1.0]]},"framing":"direct","inflated_offset":10}"#;
+        let expected = json.replace("-0.0", "0.0");
+        let _ = assert_canonical_wire::<ParasolidTermUseRecord>(&expected);
         let record: ParasolidTermUseRecord = serde_json::from_str(json).unwrap();
-        assert_eq!(
-            json::to_string(&record).unwrap(),
-            json.replace("-0.0", "0.0")
-        );
-        assert_borrowed_matches_owned::<_, super::ParasolidTermUseRecordWire>(&record);
+        assert_eq!(json::to_string(&record).unwrap(), expected);
     }
 
     #[test]
@@ -998,46 +1082,28 @@ pub(super) fn parasolid_term_use_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
 ) -> Result<Vec<ParasolidTermUseRecord>, CodecError> {
-    let mut records = Vec::new();
-    for (ordinal, stream) in streams.iter().enumerate() {
-        let crate::parasolid::StreamBody::Parasolid { subtype, .. } = &stream.body else {
-            continue;
-        };
-        if stream.kind() == StreamKind::Deltas {
-            continue;
-        }
-        let Some(point_layout) = cadmpeg_parasolid::xt::graph::chart_point_layout(*subtype) else {
-            continue;
-        };
-        let rows = intersection::stream_term_use_records_in(
-            &stream.inflated,
-            point_layout,
-            parsed.primary(ordinal),
-        );
-        if rows.is_empty() {
-            continue;
-        }
-        let ordinal_u32 = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("NX LIMIT stream ordinal exceeds u32"))?;
-        for row in rows {
-            records.push(ParasolidTermUseRecord {
-                id: parasolid_offset_record_id(
-                    ordinal,
-                    "term-use-record",
-                    u32::from(row.xmt),
-                    row.pos,
-                ),
-                stream_ordinal: ordinal_u32,
-                xmt: row.xmt,
-                form: row.form,
-                data: row.data,
-                framing: row.framing,
-                inflated_offset: cadmpeg_core::decode::u64_from_index(row.pos),
-            });
-        }
-    }
-    records.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(records)
+    per_chart_layout_scan(
+        streams,
+        "term-use-record",
+        |ordinal, stream, point_layout| {
+            intersection::stream_term_use_records_in(
+                &stream.inflated,
+                point_layout,
+                parsed.primary(ordinal),
+            )
+        },
+        |row| (u32::from(row.xmt), row.pos),
+        |id, stream_ordinal, row| ParasolidTermUseRecord {
+            id,
+            stream_ordinal,
+            xmt: row.xmt,
+            form: row.form,
+            data: row.data,
+            framing: row.framing,
+            inflated_offset: cadmpeg_core::decode::u64_from_index(row.pos),
+        },
+        |record| &record.id,
+    )
 }
 
 /// Complete typed source record for one Parasolid support-UV values array.
@@ -1112,41 +1178,28 @@ pub(super) struct ParasolidChartRecord {
 pub(super) fn parasolid_chart_records(
     streams: &[Stream],
 ) -> Result<Vec<ParasolidChartRecord>, CodecError> {
-    let mut records = Vec::new();
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
-        let crate::parasolid::StreamBody::Parasolid { subtype, .. } = &stream.body else {
-            continue;
-        };
-        if stream.kind() == StreamKind::Deltas {
-            continue;
-        }
-        let Some(point_layout) = cadmpeg_parasolid::xt::graph::chart_point_layout(*subtype) else {
-            continue;
-        };
-        for chart in intersection::chart_source_records(
-            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-            &stream.inflated,
-            point_layout,
-        ) {
-            records.push(ParasolidChartRecord {
-                id: parasolid_offset_record_id(
-                    stream_ordinal,
-                    "chart-record",
-                    u32::from(chart.xmt),
-                    chart.pos,
-                ),
-                stream_ordinal: u32::try_from(stream_ordinal)
-                    .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?,
-                xmt: chart.xmt,
-                preamble: chart.preamble,
-                data: chart.data,
-                framing: chart.framing,
-                inflated_offset: cadmpeg_core::decode::u64_from_index(chart.pos),
-            });
-        }
-    }
-    records.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(records)
+    per_chart_layout_scan(
+        streams,
+        "chart-record",
+        |_, stream, point_layout| {
+            intersection::chart_source_records(
+                &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+                &stream.inflated,
+                point_layout,
+            )
+        },
+        |chart| (u32::from(chart.xmt), chart.pos),
+        |id, stream_ordinal, chart| ParasolidChartRecord {
+            id,
+            stream_ordinal,
+            xmt: chart.xmt,
+            preamble: chart.preamble,
+            data: chart.data,
+            framing: chart.framing,
+            inflated_offset: cadmpeg_core::decode::u64_from_index(chart.pos),
+        },
+        |record| &record.id,
+    )
 }
 
 /// Complete typed source record for one Parasolid surface-intersection curve.
@@ -1331,7 +1384,7 @@ impl Serialize for ParasolidAttributeDefinition {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct ParasolidAttributeDefinitionWire {
     /// Globally unique native-record identity.
     id: String,
@@ -1367,29 +1420,6 @@ struct ParasolidAttributeDefinitionWire {
     field_codes: Vec<AttributeField>,
     /// Offset of the declaration in the inflated stream.
     inflated_offset: u64,
-}
-
-#[cfg(test)]
-impl From<ParasolidAttributeDefinition> for ParasolidAttributeDefinitionWire {
-    fn from(value: ParasolidAttributeDefinition) -> Self {
-        Self {
-            legal_owner_flag_count: value.legal_owner_flags.len(),
-            legal_owner_flags: legal_owner_flag_bytes(&value.legal_owner_flags).collect(),
-            field_count: value.field_codes.len(),
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            xmt: value.xmt.into(),
-            next_definition_xmt: XmtTarget::to_wire(value.next_definition_xmt),
-            identifier_xmt: value.identifier_xmt.into(),
-            identifier_inflated_offset: value.identifier_inflated_offset,
-            name: value.name.into_inner(),
-            type_id: value.type_id.get(),
-            action_codes: value.action_codes,
-            field_names_xmt: XmtTarget::to_wire(value.field_names_xmt),
-            field_codes: value.field_codes,
-            inflated_offset: value.inflated_offset,
-        }
-    }
 }
 
 impl TryFrom<ParasolidAttributeDefinitionWire> for ParasolidAttributeDefinition {
@@ -1689,7 +1719,7 @@ impl Serialize for ParasolidEntity62UnicodeRecord {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct ParasolidEntity62UnicodeRecordWire {
     id: String,
     stream_ordinal: u32,
@@ -1698,22 +1728,6 @@ struct ParasolidEntity62UnicodeRecordWire {
     value: UnicodeValue,
     byte_len: u64,
     inflated_offset: u64,
-}
-
-#[cfg(test)]
-impl From<ParasolidEntity62UnicodeRecord> for ParasolidEntity62UnicodeRecordWire {
-    fn from(value: ParasolidEntity62UnicodeRecord) -> Self {
-        let code_units = value.value.as_str().encode_utf16().collect();
-        Self {
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            xmt: value.xmt,
-            code_units,
-            value: value.value,
-            byte_len: value.byte_len,
-            inflated_offset: value.inflated_offset,
-        }
-    }
 }
 
 impl TryFrom<ParasolidEntity62UnicodeRecordWire> for ParasolidEntity62UnicodeRecord {
@@ -1822,7 +1836,7 @@ pub(super) struct ParasolidEntity51StructuredUse {
     pub(super) inflated_offset: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct ParasolidAttributeClassUse {
     pub(super) id: String,
     /// Zero-based inflated Parasolid stream ordinal.
@@ -1830,29 +1844,8 @@ pub(super) struct ParasolidAttributeClassUse {
     entity_51_record: String,
     definition_xmt: NonNullXmt,
     attribute_definition: String,
+    #[serde(skip_serializing)]
     pub(super) inflated_offset: u64,
-}
-
-#[derive(Serialize)]
-struct ParasolidAttributeClassUseRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    entity_51_record: &'a str,
-    definition_xmt: NonNullXmt,
-    attribute_definition: &'a str,
-}
-
-impl Serialize for ParasolidAttributeClassUse {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ParasolidAttributeClassUseRef {
-            id: &self.id,
-            stream_ordinal: self.stream_ordinal,
-            entity_51_record: &self.entity_51_record,
-            definition_xmt: self.definition_xmt,
-            attribute_definition: &self.attribute_definition,
-        }
-        .serialize(serializer)
-    }
 }
 
 /// Value-record family assigned to one declared Parasolid attribute field.
@@ -1921,7 +1914,7 @@ pub(super) struct ParasolidAttributeFieldUse {
     pub(super) inflated_offset: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct ParasolidTopologyAttributeClassUse {
     pub(super) id: String,
     pub(super) topology_attribute_reference: String,
@@ -1929,32 +1922,10 @@ pub(super) struct ParasolidTopologyAttributeClassUse {
     pub(super) attribute_class_use: String,
     pub(super) definition_xmt: NonNullXmt,
     pub(super) attribute_definition: String,
+    #[serde(skip_serializing)]
     pub(super) stream_ordinal: u32,
+    #[serde(skip_serializing)]
     pub(super) inflated_offset: u64,
-}
-
-#[derive(Serialize)]
-struct ParasolidTopologyAttributeClassUseRef<'a> {
-    id: &'a str,
-    topology_attribute_reference: &'a str,
-    entity_51_record: &'a str,
-    attribute_class_use: &'a str,
-    definition_xmt: NonNullXmt,
-    attribute_definition: &'a str,
-}
-
-impl Serialize for ParasolidTopologyAttributeClassUse {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ParasolidTopologyAttributeClassUseRef {
-            id: &self.id,
-            topology_attribute_reference: &self.topology_attribute_reference,
-            entity_51_record: &self.entity_51_record,
-            attribute_class_use: &self.attribute_class_use,
-            definition_xmt: self.definition_xmt,
-            attribute_definition: &self.attribute_definition,
-        }
-        .serialize(serializer)
-    }
 }
 
 /// The settled attribute facts of every Parasolid stream outside a deltas
@@ -1964,13 +1935,11 @@ pub(super) fn parasolid_attribute_facts(
     parsed: &ParsedStreams<'_>,
 ) -> Result<Vec<(usize, AttributeFacts)>, CodecError> {
     let mut facts = Vec::new();
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
-        if stream.kind().is_parasolid() && stream.kind() != StreamKind::Deltas {
-            facts.push((
-                stream_ordinal,
-                attribute_facts_with_primary(&stream.inflated, parsed.primary(stream_ordinal))?,
-            ));
-        }
+    for (stream_ordinal, stream) in non_deltas_parasolid_streams(streams) {
+        facts.push((
+            stream_ordinal,
+            attribute_facts_with_primary(&stream.inflated, parsed.primary(stream_ordinal))?,
+        ));
     }
     Ok(facts)
 }
@@ -2014,36 +1983,22 @@ pub(super) fn parasolid_field_names_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
 ) -> Result<Vec<ParasolidFieldNamesRecord>, CodecError> {
-    let mut records = Vec::new();
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
-        if !stream.kind().is_parasolid() || stream.kind() == StreamKind::Deltas {
-            continue;
-        }
-        let ordinal = u32::try_from(stream_ordinal)
-            .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        let scanned = cadmpeg_parasolid::xt::attribute::field_names_records_in(
-            &stream.inflated,
-            parsed.primary(stream_ordinal),
-        );
-        for record in scanned {
-            let id = parasolid_offset_record_id(
-                stream_ordinal,
-                "field-names",
-                u32::from(record.xmt),
-                record.offset,
-            );
-            records.push(ParasolidFieldNamesRecord {
-                id,
-                stream_ordinal: ordinal,
-                xmt: record.xmt,
-                name_xmts: record.name_xmts,
-                byte_len: cadmpeg_core::decode::u64_from_index(record.byte_len),
-                inflated_offset: cadmpeg_core::decode::u64_from_index(record.offset),
-            });
-        }
-    }
-    records.sort_by(|first, second| first.id.cmp(&second.id));
-    Ok(records)
+    per_parasolid_primary_scan(
+        streams,
+        parsed,
+        "field-names",
+        cadmpeg_parasolid::xt::attribute::field_names_records_in,
+        |record| (u32::from(record.xmt), record.offset),
+        |id, stream_ordinal, record| ParasolidFieldNamesRecord {
+            id,
+            stream_ordinal,
+            xmt: record.xmt,
+            name_xmts: record.name_xmts,
+            byte_len: cadmpeg_core::decode::u64_from_index(record.byte_len),
+            inflated_offset: cadmpeg_core::decode::u64_from_index(record.offset),
+        },
+        |record| &record.id,
+    )
 }
 
 pub(super) fn parasolid_attribute_field_names(
@@ -2207,39 +2162,25 @@ pub(super) fn parasolid_entity_51_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
 ) -> Result<Vec<ParasolidEntity51Record>, CodecError> {
-    let mut records = Vec::new();
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
-        if !stream.kind().is_parasolid() || stream.kind() == StreamKind::Deltas {
-            continue;
-        }
-        let ordinal = u32::try_from(stream_ordinal)
-            .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        let scanned = cadmpeg_parasolid::xt::attribute::entity_51_records_in(
-            &stream.inflated,
-            parsed.primary(stream_ordinal),
-        );
-        for record in scanned {
-            let id = parasolid_offset_record_id(
-                stream_ordinal,
-                "entity-51",
-                u32::from(record.xmt),
-                record.offset,
-            );
-            records.push(ParasolidEntity51Record {
-                id,
-                stream_ordinal: ordinal,
-                xmt: record.xmt,
-                sequence: record.sequence,
-                definition_xmt: record.definition_xmt,
-                leading_references: record.leading_references,
-                trailing_references: record.trailing_references,
-                byte_len: cadmpeg_core::decode::u64_from_index(record.byte_len),
-                inflated_offset: cadmpeg_core::decode::u64_from_index(record.offset),
-            });
-        }
-    }
-    records.sort_by(|first, second| first.id.cmp(&second.id));
-    Ok(records)
+    per_parasolid_primary_scan(
+        streams,
+        parsed,
+        "entity-51",
+        cadmpeg_parasolid::xt::attribute::entity_51_records_in,
+        |record| (u32::from(record.xmt), record.offset),
+        |id, stream_ordinal, record| ParasolidEntity51Record {
+            id,
+            stream_ordinal,
+            xmt: record.xmt,
+            sequence: record.sequence,
+            definition_xmt: record.definition_xmt,
+            leading_references: record.leading_references,
+            trailing_references: record.trailing_references,
+            byte_len: cadmpeg_core::decode::u64_from_index(record.byte_len),
+            inflated_offset: cadmpeg_core::decode::u64_from_index(record.offset),
+        },
+        |record| &record.id,
+    )
 }
 
 #[cfg(test)]
@@ -2262,12 +2203,9 @@ pub(super) fn parasolid_entity_value_records_with_parsed(
         tags: Vec::new(),
         unicode: Vec::new(),
     };
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
+    for (stream_ordinal, stream) in non_deltas_parasolid_streams(streams) {
         let ordinal = u32::try_from(stream_ordinal)
             .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        if !matches!(stream.kind(), StreamKind::Partition | StreamKind::Plain) {
-            continue;
-        }
         let values = match parsed {
             Some(parsed) => cadmpeg_parasolid::xt::attribute::referenced_value_records_in(
                 &stream.inflated,
@@ -2441,167 +2379,140 @@ pub(super) fn parasolid_entity_value_records_with_parsed(
     Ok(records)
 }
 
-struct Entity51ValueUse<'a, K> {
-    id: String,
-    entity: &'a ParasolidEntity51Record,
-    position: FieldPosition,
-    referenced_xmt: NonNullXmt,
-    kind: K,
-    value_record: &'a str,
+#[derive(Clone, Copy)]
+enum Entity51ValueTarget<'a> {
+    Numeric(ParasolidEntity51NumericKind, &'a str),
+    String(&'a str),
+    Structured(StructuredValueKind, &'a str),
 }
 
-fn entity_51_value_uses<'a, K: Copy>(
-    stem: &'static str,
-    entities: &'a [ParasolidEntity51Record],
-    values: impl Iterator<Item = (u32, NonNullXmt, K, &'a str)>,
-) -> Vec<Entity51ValueUse<'a, K>> {
-    let values =
-        cadmpeg_core::decode::unique_index(values.map(|(stream_ordinal, xmt, kind, id)| {
-            ((stream_ordinal, u32::from(xmt)), (xmt, kind, id))
+pub(super) fn parasolid_entity_51_value_uses(
+    entities: &[ParasolidEntity51Record],
+    values: &ParasolidEntityValueRecords,
+) -> (
+    Vec<ParasolidEntity51NumericUse>,
+    Vec<ParasolidEntity51StringUse>,
+    Vec<ParasolidEntity51StructuredUse>,
+) {
+    use Entity51ValueTarget as Target;
+    use ParasolidEntity51NumericKind as NumericKind;
+    use StructuredValueKind as StructKind;
+
+    let all_values = values
+        .integers
+        .iter()
+        .map(|r| {
+            (
+                r.stream_ordinal,
+                r.xmt,
+                Target::Numeric(NumericKind::UnsignedIntegers, &r.id),
+            )
+        })
+        .chain(values.doubles.iter().map(|r| {
+            (
+                r.stream_ordinal,
+                r.xmt,
+                Target::Numeric(NumericKind::Doubles, &r.id),
+            )
+        }))
+        .chain(
+            values
+                .strings
+                .iter()
+                .map(|r| (r.stream_ordinal, r.xmt, Target::String(&r.id))),
+        )
+        .chain(values.vectors.iter().map(|r| {
+            let kind = match r.kind {
+                ParasolidVectorValueKind::Points => StructKind::Points,
+                ParasolidVectorValueKind::Vectors => StructKind::Vectors,
+                ParasolidVectorValueKind::Directions => StructKind::Directions,
+            };
+            (r.stream_ordinal, r.xmt, Target::Structured(kind, &r.id))
+        }))
+        .chain(values.axes.iter().map(|r| {
+            (
+                r.stream_ordinal,
+                r.xmt,
+                Target::Structured(StructKind::Axes, &r.id),
+            )
+        }))
+        .chain(values.tags.iter().map(|r| {
+            (
+                r.stream_ordinal,
+                r.xmt,
+                Target::Structured(StructKind::Tags, &r.id),
+            )
+        }))
+        .chain(values.unicode.iter().map(|r| {
+            (
+                r.stream_ordinal,
+                r.xmt,
+                Target::Structured(StructKind::Unicode, &r.id),
+            )
         }));
-    let mut uses = Vec::new();
+
+    let by_xmt =
+        cadmpeg_core::decode::unique_index(all_values.map(|(stream_ordinal, xmt, target)| {
+            ((stream_ordinal, u32::from(xmt)), (xmt, target))
+        }));
+    let mut numeric = Vec::new();
+    let mut string = Vec::new();
+    let mut structured = Vec::new();
     for entity in entities {
         for (position, &referenced_xmt) in entity.trailing_references.fields() {
-            let Some(&Some((referenced_xmt, kind, value_record))) =
-                values.get(&(entity.stream_ordinal, referenced_xmt))
+            let Some(&Some((referenced_xmt, target))) =
+                by_xmt.get(&(entity.stream_ordinal, referenced_xmt))
             else {
                 continue;
             };
-            uses.push(Entity51ValueUse {
-                id: format!(
+            let use_id = |stem| {
+                format!(
                     "nx:s{}:{stem}#{}-{}-{}",
                     entity.stream_ordinal,
                     u32::from(entity.xmt),
                     entity.inflated_offset,
                     position.reference_ordinal()
-                ),
-                entity,
-                position,
-                referenced_xmt,
-                kind,
-                value_record,
-            });
+                )
+            };
+            match target {
+                Target::Numeric(kind, value_record) => numeric.push(ParasolidEntity51NumericUse {
+                    id: use_id("entity-51-numeric-use"),
+                    stream_ordinal: entity.stream_ordinal,
+                    entity_51_record: entity.id.clone(),
+                    position,
+                    referenced_xmt,
+                    kind,
+                    value_record: value_record.to_owned(),
+                    inflated_offset: entity.inflated_offset,
+                }),
+                Target::String(string_record) => string.push(ParasolidEntity51StringUse {
+                    id: use_id("entity-51-string-use"),
+                    stream_ordinal: entity.stream_ordinal,
+                    entity_51_record: entity.id.clone(),
+                    position,
+                    referenced_xmt,
+                    string_record: string_record.to_owned(),
+                    inflated_offset: entity.inflated_offset,
+                }),
+                Target::Structured(kind, value_record) => {
+                    structured.push(ParasolidEntity51StructuredUse {
+                        id: use_id("entity-51-structured-use"),
+                        stream_ordinal: entity.stream_ordinal,
+                        entity_51_record: entity.id.clone(),
+                        position,
+                        referenced_xmt,
+                        kind,
+                        value_record: value_record.to_owned(),
+                        inflated_offset: entity.inflated_offset,
+                    });
+                }
+            }
         }
     }
-    uses.sort_by(|left, right| left.id.cmp(&right.id));
-    uses
-}
-
-pub(super) fn parasolid_entity_51_numeric_uses(
-    entities: &[ParasolidEntity51Record],
-    integers: &[ParasolidEntity52IntegerRecord],
-    doubles: &[ParasolidEntity53DoubleRecord],
-) -> Vec<ParasolidEntity51NumericUse> {
-    use ParasolidEntity51NumericKind as Kind;
-    let integers = integers.iter().map(|record| {
-        (
-            record.stream_ordinal,
-            record.xmt,
-            Kind::UnsignedIntegers,
-            record.id.as_str(),
-        )
-    });
-    let doubles = doubles.iter().map(|record| {
-        (
-            record.stream_ordinal,
-            record.xmt,
-            Kind::Doubles,
-            record.id.as_str(),
-        )
-    });
-    entity_51_value_uses("entity-51-numeric-use", entities, integers.chain(doubles))
-        .into_iter()
-        .map(|joined| ParasolidEntity51NumericUse {
-            id: joined.id,
-            stream_ordinal: joined.entity.stream_ordinal,
-            entity_51_record: joined.entity.id.clone(),
-            position: joined.position,
-            referenced_xmt: joined.referenced_xmt,
-            kind: joined.kind,
-            value_record: joined.value_record.to_owned(),
-            inflated_offset: joined.entity.inflated_offset,
-        })
-        .collect()
-}
-
-pub(super) fn parasolid_entity_51_string_uses(
-    entities: &[ParasolidEntity51Record],
-    strings: &[ParasolidEntity54StringRecord],
-) -> Vec<ParasolidEntity51StringUse> {
-    let strings = strings
-        .iter()
-        .map(|record| (record.stream_ordinal, record.xmt, (), record.id.as_str()));
-    entity_51_value_uses("entity-51-string-use", entities, strings)
-        .into_iter()
-        .map(|joined| ParasolidEntity51StringUse {
-            id: joined.id,
-            stream_ordinal: joined.entity.stream_ordinal,
-            entity_51_record: joined.entity.id.clone(),
-            position: joined.position,
-            referenced_xmt: joined.referenced_xmt,
-            string_record: joined.value_record.to_owned(),
-            inflated_offset: joined.entity.inflated_offset,
-        })
-        .collect()
-}
-
-pub(super) fn parasolid_entity_51_structured_uses(
-    entities: &[ParasolidEntity51Record],
-    vectors: &[ParasolidEntityVectorRecord],
-    axes: &[ParasolidEntity57AxisRecord],
-    tags: &[ParasolidEntity58TagRecord],
-    unicode: &[ParasolidEntity62UnicodeRecord],
-) -> Vec<ParasolidEntity51StructuredUse> {
-    use StructuredValueKind as Kind;
-    let vectors = vectors.iter().map(|record| {
-        let kind = match record.kind {
-            ParasolidVectorValueKind::Points => Kind::Points,
-            ParasolidVectorValueKind::Vectors => Kind::Vectors,
-            ParasolidVectorValueKind::Directions => Kind::Directions,
-        };
-        (record.stream_ordinal, record.xmt, kind, record.id.as_str())
-    });
-    let axes = axes.iter().map(|record| {
-        (
-            record.stream_ordinal,
-            record.xmt,
-            Kind::Axes,
-            record.id.as_str(),
-        )
-    });
-    let tags = tags.iter().map(|record| {
-        (
-            record.stream_ordinal,
-            record.xmt,
-            Kind::Tags,
-            record.id.as_str(),
-        )
-    });
-    let unicode = unicode.iter().map(|record| {
-        (
-            record.stream_ordinal,
-            record.xmt,
-            Kind::Unicode,
-            record.id.as_str(),
-        )
-    });
-    entity_51_value_uses(
-        "entity-51-structured-use",
-        entities,
-        vectors.chain(axes).chain(tags).chain(unicode),
-    )
-    .into_iter()
-    .map(|joined| ParasolidEntity51StructuredUse {
-        id: joined.id,
-        stream_ordinal: joined.entity.stream_ordinal,
-        entity_51_record: joined.entity.id.clone(),
-        position: joined.position,
-        referenced_xmt: joined.referenced_xmt,
-        kind: joined.kind,
-        value_record: joined.value_record.to_owned(),
-        inflated_offset: joined.entity.inflated_offset,
-    })
-    .collect()
+    numeric.sort_by(|left, right| left.id.cmp(&right.id));
+    string.sort_by(|left, right| left.id.cmp(&right.id));
+    structured.sort_by(|left, right| left.id.cmp(&right.id));
+    (numeric, string, structured)
 }
 
 pub(super) fn parasolid_topology_attribute_class_uses(

@@ -33,8 +33,10 @@ fn lower_hex<'o>(bytes: &[u8], out: &'o mut [u8]) -> &'o str {
 }
 
 pub(crate) fn canonical_refusal<T: Serialize + ?Sized>(value: &T) -> Option<CanonicalJsonError> {
-    let refusal = finite_json::write_canonical_json(
+    let refusal = finite_json::write_json(
         finite_json::admission::CanonicalAdmission::unlimited(),
+        finite_json::JsonFloats::Canonical,
+        None,
         &mut std::io::sink(),
         value,
     )

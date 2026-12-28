@@ -278,3 +278,54 @@ fn repro_document_size_does_not_consume_the_closure_limit() {
     assert!(bundle.incomplete_reason.is_none());
     assert_eq!(bundle.document.geometry.points.len(), 8);
 }
+
+#[test]
+fn repro_strips_storage_external_and_file_paths_and_reloads() {
+    for storage in [
+        cadmpeg_core::json!({
+            "kind": "external",
+            "path": "/PLANTED_EXT/secret-external.f3d",
+            "document_id": "PLANTED_EXT_DOC"
+        }),
+        cadmpeg_core::json!({
+            "kind": "file",
+            "document": {
+                "path": "/PLANTED_FILE_PATH/secret-child.f3d",
+                "document_id": "PLANTED_FILE_DOC"
+            },
+            "source": {
+                "identity": {"kind": "unclassified", "format": "f3d"},
+                "attributes": {"origin": "PLANTED_SRC_ATTR"}
+            }
+        }),
+    ] {
+        let (document, finding) = failing_cube();
+        let mut value = json::to_value(&document).unwrap();
+        let body = value["geometry"]["bodies"][0]["id"].clone();
+        value["model"]["product_definitions"] = cadmpeg_core::json!([{
+            "id": "synthetic:cube:definition#1",
+            "kind": "part",
+            "bom_properties": {},
+            "storage": storage,
+            "occurrences": [],
+            "instance_bodies": [],
+            "bodies": [body]
+        }]);
+        let document: CadIr = json::from_value(value).unwrap();
+        let bundle = cut(&document, &finding, &CutOptions::default()).unwrap();
+        let dumped = json::to_string(&bundle).unwrap();
+        for secret in [
+            "PLANTED_EXT",
+            "secret-external.f3d",
+            "PLANTED_EXT_DOC",
+            "PLANTED_FILE_PATH",
+            "secret-child.f3d",
+            "PLANTED_FILE_DOC",
+            "PLANTED_SRC_ATTR",
+        ] {
+            assert!(!dumped.contains(secret), "{secret}");
+        }
+        let parsed: Bundle = serde_json::from_str(&dumped).unwrap();
+        assert!(parsed.document.fragment);
+    }
+}

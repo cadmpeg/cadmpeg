@@ -53,7 +53,7 @@ pub(super) fn case_variant<'a>(name: &str, expected: &'a [String]) -> Option<&'a
     matches.next().is_none().then_some(first.as_str())
 }
 
-fn objects(value: &Value) -> Vec<Vec<Step>> {
+fn objects(value: &Value) -> Vec<(&serde_json::Map<String, Value>, Vec<Step>)> {
     let mut found = Vec::new();
     let mut stack = vec![(value, Vec::new())];
     while let Some((value, path)) = stack.pop() {
@@ -64,7 +64,7 @@ fn objects(value: &Value) -> Vec<Vec<Step>> {
                     child_path.push(Step::Key(key.clone()));
                     stack.push((child, child_path));
                 }
-                found.push(path);
+                found.push((object, path));
             }
             Value::Array(items) => {
                 for (index, child) in items.iter().enumerate().rev() {
@@ -92,13 +92,6 @@ fn at_mut<'a>(value: &'a mut Value, path: &[Step]) -> Option<&'a mut Value> {
     })
 }
 
-fn at<'a>(value: &'a Value, path: &[Step]) -> Option<&'a Value> {
-    path.iter().try_fold(value, |value, step| match step {
-        Step::Key(key) => value.get(key.as_str()),
-        Step::Index(index) => value.get(*index),
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MemberRepair {
     Renamed {
@@ -116,8 +109,7 @@ pub(super) fn member(value: &mut Value, name: &str, expected: &[String]) -> Opti
     let to = case_variant(name, expected)?;
     let holder = objects(value)
         .into_iter()
-        .filter_map(|path| {
-            let object = at(value, &path)?.as_object()?;
+        .filter_map(|(object, path)| {
             object.contains_key(name).then(|| {
                 let known = object
                     .keys()
@@ -178,13 +170,9 @@ pub(super) fn variant(value: &mut Value, name: &str, to: &str) -> bool {
 pub(super) fn collection_sites(value: &Value, name: &str, limit: usize) -> Vec<Site> {
     objects(value)
         .into_iter()
-        .filter(|path| {
-            at(value, path)
-                .and_then(Value::as_object)
-                .is_some_and(|object| !object.contains_key(name))
-        })
+        .filter(|(object, _)| !object.contains_key(name))
         .take(limit)
-        .map(Site)
+        .map(|(_, path)| Site(path))
         .collect()
 }
 

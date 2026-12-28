@@ -980,24 +980,29 @@ impl Writer<'_, '_, '_, '_> {
             .zip(shell_of_face.iter().copied())
             .collect();
         let loop_shells = loops_from_faces(&face_shells, loops);
-        let mut uses: BTreeMap<&EdgeId, (usize, usize)> = BTreeMap::new();
-        for coedge in coedges {
-            if let Some(&shell) = loop_shells.get(&coedge.owner_loop) {
-                uses.entry(&coedge.edge).or_insert((shell, 0)).1 += 1;
-            }
-        }
         let singular: BTreeSet<EdgeId> = self
             .topology
             .singular_edges
             .iter()
             .map(|edge| self.ids.edge(*edge))
             .collect();
-        let mut closed = vec![None; faces.len()];
-        closed.truncate(shell_of_face.iter().max().map_or(0, |last| last + 1));
-        for (edge, (shell, uses)) in uses {
-            let closed = closed[shell].get_or_insert(true);
-            *closed &= uses == 2 || singular.contains(edge);
+        let shell_count = shell_of_face.iter().max().map_or(0, |last| last + 1);
+        let mut balances: Vec<cadmpeg_ir::topology::edge_balance::EdgeBalance<&EdgeId>> = (0
+            ..shell_count)
+            .map(|_| cadmpeg_ir::topology::edge_balance::EdgeBalance::default())
+            .collect();
+        for coedge in coedges {
+            if singular.contains(&coedge.edge) {
+                continue;
+            }
+            if let Some(&shell) = loop_shells.get(&coedge.owner_loop) {
+                balances[shell].add(&coedge.edge, coedge.sense);
+            }
         }
+        let closed: Vec<Option<bool>> = balances
+            .iter()
+            .map(cadmpeg_ir::topology::edge_balance::EdgeBalance::closes)
+            .collect();
         let solid = self.ids.body();
         let sheet = if closed.contains(&Some(true)) {
             self.ids.sheet_body()

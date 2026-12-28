@@ -799,6 +799,7 @@ fn null_owner_free_vertex_chain_is_kept() {
 mod fin_curve_direction;
 mod mesh_body;
 mod ring_trims;
+mod unresolved_carriers;
 mod writer;
 
 #[test]

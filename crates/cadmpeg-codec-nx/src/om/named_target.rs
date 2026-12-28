@@ -89,13 +89,7 @@ impl<'a> NamedTarget<'a> {
 }
 
 pub(crate) fn named_targets(bytes: &[u8]) -> Vec<NamedTarget<'_>> {
-    let mut targets = Vec::new();
-    for (offset, window) in bytes.windows(PREFIX.len()).enumerate() {
-        if window == PREFIX {
-            if let Some(target) = NamedTarget::read(bytes, offset) {
-                targets.push(target);
-            }
-        }
-    }
-    targets
+    super::scan::prefix_matches(bytes, PREFIX)
+        .filter_map(|offset| NamedTarget::read(bytes, offset))
+        .collect()
 }

@@ -10,6 +10,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
@@ -145,36 +146,10 @@ impl<'a> ProductPlan<'a> {
             .map(|occ| (occ.id.as_str(), occ))
             .collect();
 
-        let placed_defs: BTreeSet<&str> = ir
-            .model
-            .occurrences
-            .iter()
-            .map(|occ| occ.prototype.as_str())
+        let top_level_defs: BTreeSet<&str> = top_definitions(&ir.model)
+            .into_iter()
+            .map(|definition| definition.id.as_str())
             .collect();
-
-        let has_explicit_root = ir
-            .model
-            .product_definitions
-            .iter()
-            .any(ProductDefinition::is_root);
-
-        let mut top_level_defs = BTreeSet::new();
-        for def in &ir.model.product_definitions {
-            if def.is_root() {
-                top_level_defs.insert(def.id.as_str());
-            }
-        }
-        if !has_explicit_root {
-            if ir.model.product_definitions.len() == 1 && ir.model.occurrences.is_empty() {
-                top_level_defs.insert(ir.model.product_definitions[0].id.as_str());
-            } else {
-                for def in &ir.model.product_definitions {
-                    if !placed_defs.contains(def.id.as_str()) && !def.occurrences.is_empty() {
-                        top_level_defs.insert(def.id.as_str());
-                    }
-                }
-            }
-        }
 
         let mut idef_defs = Vec::new();
         let mut idef_set = BTreeSet::new();

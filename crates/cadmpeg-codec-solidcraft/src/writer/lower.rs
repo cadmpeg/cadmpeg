@@ -35,6 +35,46 @@ pub(super) struct PlaneFrame {
     pub normal: [f64; 3],
 }
 
+impl PlaneFrame {
+    pub(super) fn from_axes(
+        origin: cadmpeg_ir::units::FinitePoint3,
+        x_axis: cadmpeg_ir::units::UnitVector3,
+        normal: cadmpeg_ir::units::UnitVector3,
+    ) -> Self {
+        let origin = origin.get();
+        let x_axis = cadmpeg_ir::math::Vector3::from(x_axis);
+        let normal = cadmpeg_ir::math::Vector3::from(normal);
+        Self {
+            origin: [origin.x, origin.y, origin.z],
+            x_axis: [x_axis.x, x_axis.y, x_axis.z],
+            normal: [normal.x, normal.y, normal.z],
+        }
+    }
+
+    pub(super) fn agrees(&self, other: &Self, tolerance: f64) -> bool {
+        let close = |left: [f64; 3], right: [f64; 3]| {
+            left.iter()
+                .zip(right)
+                .all(|(left, right)| (left - right).abs() <= tolerance)
+        };
+        close(self.origin, other.origin)
+            && close(self.x_axis, other.x_axis)
+            && close(self.normal, other.normal)
+    }
+}
+
+impl From<&cadmpeg_ir::design::construction::PlaneValue> for PlaneFrame {
+    fn from(plane: &cadmpeg_ir::design::construction::PlaneValue) -> Self {
+        Self::from_axes(plane.origin, plane.x_axis, plane.normal)
+    }
+}
+
+impl From<&cadmpeg_ir::design::construction::FrameValue> for PlaneFrame {
+    fn from(frame: &cadmpeg_ir::design::construction::FrameValue) -> Self {
+        Self::from_axes(frame.origin, frame.x_axis, frame.z_axis)
+    }
+}
+
 pub(super) struct SplitFaceMeta {
     pub target_id: u64,
     pub body: String,
@@ -274,7 +314,7 @@ fn identifier(name: &str) -> String {
         });
     }
     if !result.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || matches!(result.as_str(), "pi" | "PI")
+        || crate::history::is_reserved_name(result.as_str())
     {
         result.insert(0, '_');
     }
@@ -1176,5 +1216,34 @@ mod tests {
                 .collect::<Vec<_>>(),
             [false, true]
         );
+    }
+
+    #[test]
+    fn unit_and_function_parameter_names_are_escaped() {
+        let mut ir = ir();
+        for reserved in ["m", "mm", "sin", "pi", "PI"] {
+            let mut parameter = ir.design.parameters[0].clone();
+            parameter.id = format!("test:lower:parameter#{reserved}")
+                .try_into()
+                .unwrap();
+            parameter.name = NonBlankString::new(reserved);
+            parameter.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                parse("1", &[], &[]).unwrap(),
+            )));
+            parameter.kind = Some(ValueKind::Quantity(Quantity::REAL));
+            parameter.unit = None;
+            ir.design.parameters.push(parameter);
+        }
+        let lowered = lower(&ir).unwrap();
+        for reserved in ["m", "mm", "sin", "pi", "PI"] {
+            let id: ParameterId = format!("test:lower:parameter#{reserved}")
+                .try_into()
+                .unwrap();
+            let written = &lowered.lineage.parameters[&id];
+            assert_ne!(
+                written, reserved,
+                "reserved word {reserved} was not escaped"
+            );
+        }
     }
 }

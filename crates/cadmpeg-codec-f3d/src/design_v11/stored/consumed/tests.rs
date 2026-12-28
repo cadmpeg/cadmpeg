@@ -16,9 +16,10 @@ use crate::test_support::stored_states::{base, body, document, id, STREAM};
 fn losses() -> Vec<LossNote> {
     let feature = id("base");
     vec![
-        F3dLossCode::FeatureDesignOperandNative.note(format!(
-            "feature {feature}: the design operation states all or part of f3d:body_entity_suffixes in the terms of the source alone."
-        )),
+        crate::design_v11::state_picks::native_operand_loss(
+            &feature,
+            &BTreeSet::from(["f3d:body_entity_suffixes".to_owned()]),
+        ),
         F3dLossCode::FeatureDesignOperandOmitted.note(format!(
             "feature {feature}: the design operation does not state {UNREAD_BODIES}."
         )),

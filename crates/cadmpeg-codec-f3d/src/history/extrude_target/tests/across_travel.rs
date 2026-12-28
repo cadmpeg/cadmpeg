@@ -2,11 +2,9 @@
 use super::*;
 use crate::design::test_support::component_naming_space;
 use crate::history::extrude_target::across_travel::ProfileSources;
-use crate::test_support::extrusion::{distance, profile_group, prologue};
+use crate::test_support::extrusion::{distance, profile_group, prologue, shifted_mut};
 use crate::test_support::region_selection::sketch_placement;
-use cadmpeg_f3d_native::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
-};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -127,12 +125,8 @@ fn the_faces_that_adjoin_a_face_along_the_travel_can_end_it() {
             DesignExtrudeExtent::OneSidedToFace,
             DesignExtrudeStart::ProfilePlane,
         );
-        if let DesignExtrudePrologue::ReferenceAware {
-            direction_face_extend_values,
-            ..
-        } = &mut stored
-        {
-            *direction_face_extend_values = [1, option];
+        if let Some(common) = shifted_mut(&mut stored) {
+            common.direction_face_extend_values = [1, option];
         }
         if let DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
             slot.get_or_insert_with(Default::default).extrude_prologue = Some(stored);

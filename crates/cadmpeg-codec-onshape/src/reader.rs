@@ -2,7 +2,6 @@
 //! Part Studio history and assembly projection.
 
 use crate::archive;
-use cadmpeg_core::serde_erase::json;
 mod assembly;
 mod derived;
 mod design;
@@ -124,42 +123,6 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
     );
 }
 
-struct OccurrenceCounts<'a> {
-    counts: std::collections::HashMap<&'a [u8], usize>,
-    longest: usize,
-    token: Vec<u8>,
-    skipped: bool,
-}
-
-impl std::io::Write for OccurrenceCounts<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        for chunk in bytes.split_inclusive(|byte| *byte == b'"') {
-            let part = chunk.strip_suffix(b"\"");
-            let fragment = part.unwrap_or(chunk);
-            if fragment.len() > self.longest - self.token.len() {
-                self.skipped = true;
-            }
-            if !self.skipped {
-                self.token.extend_from_slice(fragment);
-            }
-            if part.is_some() {
-                if !self.skipped {
-                    if let Some(count) = self.counts.get_mut(self.token.as_slice()) {
-                        *count += 1;
-                    }
-                }
-                self.token.clear();
-                self.skipped = false;
-            }
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 pub(super) fn part_studio_bodies(model: &mut Model) {
     use cadmpeg_ir::products::owner;
     let rows = &model.ir.model;
@@ -212,26 +175,44 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    let counts: std::collections::HashMap<_, _> = rows
-        .occurrences
-        .iter()
-        .map(|o| (o.id.as_str().as_bytes(), 0usize))
-        .collect();
-    let mut counter = OccurrenceCounts {
-        longest: counts.keys().map(|key| key.len()).max().unwrap_or_default(),
-        counts,
-        token: Vec::new(),
-        skipped: false,
-    };
-    if json::to_writer(&mut counter, &model.ir).is_err() {
+    if model.ir.process != cadmpeg_ir::document::Process::default() {
         return;
     }
-    let named = |id: &str| counter.counts[id.as_bytes()];
-    if rows
-        .occurrences
-        .iter()
-        .any(|occurrence| named(occurrence.id.as_str()) != if owner_id.is_some() { 2 } else { 1 })
-    {
+    let keep = {
+        let mut counts: std::collections::HashMap<&str, usize> = rows
+            .occurrences
+            .iter()
+            .map(|o| (o.id.as_str(), 0usize))
+            .collect();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        ) else {
+            return;
+        };
+        let mut bump = |id: &str| {
+            if let Some(count) = counts.get_mut(id) {
+                *count += 1;
+            }
+            Ok(())
+        };
+        if model.ir.visit_identity_references(&ctx, &mut bump).is_err()
+            || model
+                .ir
+                .design
+                .visit_occurrence_references(&ctx, &mut bump)
+                .is_err()
+        {
+            return;
+        }
+        let expected = if owner_id.is_some() { 2 } else { 1 };
+        rows.occurrences
+            .iter()
+            .all(|occurrence| counts[occurrence.id.as_str()] == expected)
+    };
+    if !keep {
         return;
     }
     model.ir.model.occurrences.clear();
@@ -892,6 +873,22 @@ fn studio_in(
         };
         let mut ref_loss: Option<OnshapeLossCode> = None;
         let mut frozen_derived = None;
+        let skipped_replay = !features::is_custom(feature)
+            && matches!(
+                feature.get("featureType").and_then(Value::as_str),
+                Some(
+                    "loft"
+                        | "sheetMetalStart"
+                        | "sheetMetalFlange"
+                        | "sheetMetalHem"
+                        | "sheetMetalCornerBreak"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
+                )
+            );
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if variables::is_reference(feature) {
@@ -965,6 +962,8 @@ fn studio_in(
             && feature.get("featureType").and_then(Value::as_str) == Some(derived::BOOLEAN_TYPE)
         {
             derived::boolean(feature, ordinal, &inputs, &history)
+        } else if skipped_replay {
+            Err(refusal::Refusal::form("projected without stored replay"))
         } else {
             features::map(
                 feature,
@@ -1000,7 +999,7 @@ fn studio_in(
         if dependencies.producers.is_empty() && dependencies.identities.is_empty() {
             let operation = match feature.get("featureType").and_then(Value::as_str) {
                 Some("sweep") if sweep::validate_record(feature).is_ok() => Some(Operation::Sweep),
-                Some("split" | "splitPart") => Some(Operation::Sweep),
+                Some("split" | "splitPart") => Some(Operation::Native),
                 _ => None,
             };
             if let Some(operation) = operation {
@@ -1051,19 +1050,10 @@ fn studio_in(
                     .is_ok_and(|recovery| recovery.exhausted());
                 let code = ref_loss
                     .unwrap_or_else(|| mapping_loss_code(feature, region_budget_exhausted, &cause));
-                loss(report, name, &reason, model.final_step, code);
-                if design::Source::independently_projected(feature) && suppressed.is_ok() {
-                    let note = report.notes.pop();
-                    if !matches!(
-                        feature.get("featureType").and_then(Value::as_str),
-                        Some(
-                            "offsetSurface"
-                                | "extendSurface"
-                                | "fill"
-                                | "boundarySurface"
-                                | "ruledSurface"
-                        )
-                    ) {
+                if !(skipped_replay && suppressed.is_ok()) {
+                    loss(report, name, &reason, model.final_step, code);
+                    if design::Source::independently_projected(feature) && suppressed.is_ok() {
+                        let note = report.notes.pop();
                         legacy = note.map(|note| design::Legacy {
                             note,
                             reason,

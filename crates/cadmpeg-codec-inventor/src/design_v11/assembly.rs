@@ -419,7 +419,7 @@ mod tests {
         );
         assert_eq!(ir.design.sketches[0].owner, owner);
         losses.clear();
-        super::super::omissions::charge_unprojected(&ir, input, &mut losses);
+        super::super::omissions::charge_unprojected(&ir, input, &[], &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
         let errors = cadmpeg_check::validate::validate_neutral(&ir)
             .expect("validation")
@@ -723,6 +723,7 @@ mod tests {
                 parameters: &reads,
                 ..super::super::Reads::EMPTY
             },
+            &[],
             &mut losses,
         );
         assert_eq!(losses.len(), 1);

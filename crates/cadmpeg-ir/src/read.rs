@@ -1546,23 +1546,18 @@ impl Home<'_, '_, '_> {
             .into()
     }
 
-    fn arena<T: DeserializeOwned>(&mut self, name: &str, id: fn(&T) -> &str) -> Vec<T> {
-        self.arena_spans(name, id)
-            .into_iter()
-            .map(|(record, _)| record)
-            .collect()
-    }
-
-    fn arena_keeping_spans<T: DeserializeOwned>(
+    fn arena<T: DeserializeOwned>(
         &mut self,
         name: &str,
         id: fn(&T) -> &str,
+        keep_spans: bool,
     ) -> Vec<T> {
-        let records = self.arena_spans(name, id);
-        records
+        self.arena_spans(name, id)
             .into_iter()
             .map(|(record, span)| {
-                self.spans.insert(format!("{name}/{}", id(&record)), span);
+                if keep_spans {
+                    self.spans.insert(format!("{name}/{}", id(&record)), span);
+                }
                 record
             })
             .collect()
@@ -1627,7 +1622,7 @@ macro_rules! declare_home_reads {
             fn topology(&mut self) -> Topology {
                 let mut wire = TopologyReadWire::default();
                 $(in_home!(geometry $home {
-                    wire.$field = self.arena_keeping_spans(stringify!($field), model_read_id!($field, $ty));
+                    wire.$field = self.arena(stringify!($field), model_read_id!($field, $ty), true);
                 });)*
                 let read = Topology::from_read_wire(wire, &mut |arena, id, error| {
                     self.give_up_record(arena, id, &error);
@@ -1642,7 +1637,7 @@ macro_rules! declare_home_reads {
             fn model(&mut self) -> Model {
                 let mut model = Model::default();
                 $(in_home!(model $home {
-                    model.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity);
+                    model.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 model
             }
@@ -1650,7 +1645,7 @@ macro_rules! declare_home_reads {
             fn design(&mut self) -> Design {
                 let mut design = Design::default();
                 $(in_home!(design $home {
-                    design.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity);
+                    design.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 design.names = self.names();
                 design
@@ -1659,7 +1654,7 @@ macro_rules! declare_home_reads {
             fn process(&mut self) -> Process {
                 let mut process = Process::default();
                 $(in_home!(process $home {
-                    process.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity);
+                    process.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 process
             }
