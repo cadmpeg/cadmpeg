@@ -133,8 +133,8 @@ impl<'a> ParameterIndex<'a> {
         }
     }
 
-    fn length_dim(&self, name: &str, negated: bool) -> Option<Dimension<Length>> {
-        let param = self.unique(name, Quantity::LENGTH)?;
+    fn dim<Q>(&self, name: &str, quantity: Quantity, negated: bool) -> Option<Dimension<Q>> {
+        let param = self.unique(name, quantity)?;
         Some(if negated {
             Dimension::Negated(param.id.clone())
         } else {
@@ -142,20 +142,29 @@ impl<'a> ParameterIndex<'a> {
         })
     }
 
-    fn nonzero_length_dim(&self, name: &str) -> Option<Dimension<Length>> {
-        let param = self.unique(name, Quantity::LENGTH)?;
-        if Self::cached_number(param).is_some_and(|v| v == 0.0) {
+    fn checked_dim<Q>(
+        &self,
+        name: &str,
+        quantity: Quantity,
+        reject: impl FnOnce(f64) -> bool,
+    ) -> Option<Dimension<Q>> {
+        let param = self.unique(name, quantity)?;
+        if Self::cached_number(param).is_some_and(reject) {
             return None;
         }
         Some(Dimension::Parameter(param.id.clone()))
     }
 
+    fn length_dim(&self, name: &str, negated: bool) -> Option<Dimension<Length>> {
+        self.dim(name, Quantity::LENGTH, negated)
+    }
+
+    fn nonzero_length_dim(&self, name: &str) -> Option<Dimension<Length>> {
+        self.checked_dim(name, Quantity::LENGTH, |v| v == 0.0)
+    }
+
     pub(super) fn positive_length_dim(&self, name: &str) -> Option<Dimension<PositiveLength>> {
-        let param = self.unique(name, Quantity::LENGTH)?;
-        if Self::cached_number(param).is_some_and(|v| v <= 0.0) {
-            return None;
-        }
-        Some(Dimension::Parameter(param.id.clone()))
+        self.checked_dim(name, Quantity::LENGTH, |v| v <= 0.0)
     }
 
     fn positive_abs_length_dim(&self, name: &str) -> Option<(Dimension<PositiveLength>, bool)> {
@@ -171,30 +180,19 @@ impl<'a> ParameterIndex<'a> {
     }
 
     fn angle_dim(&self, name: &str, negated: bool) -> Option<Dimension<Angle>> {
-        let param = self.unique(name, Quantity::ANGLE)?;
-        Some(if negated {
-            Dimension::Negated(param.id.clone())
-        } else {
-            Dimension::Parameter(param.id.clone())
-        })
+        self.dim(name, Quantity::ANGLE, negated)
     }
 
     pub(super) fn interior_angle_dim(&self, name: &str) -> Option<Dimension<InteriorAngle>> {
-        let param = self.unique(name, Quantity::ANGLE)?;
-        if Self::cached_number(param).is_some_and(|v| v <= 0.0 || v >= std::f64::consts::PI) {
-            return None;
-        }
-        Some(Dimension::Parameter(param.id.clone()))
+        self.checked_dim(name, Quantity::ANGLE, |v| {
+            v <= 0.0 || v >= std::f64::consts::PI
+        })
     }
 
     fn slope_angle_dim(&self, name: &str) -> Option<Dimension<SlopeAngle>> {
-        let param = self.unique(name, Quantity::ANGLE)?;
-        if Self::cached_number(param)
-            .is_some_and(|v| v.abs() >= std::f64::consts::FRAC_PI_2 || v == 0.0)
-        {
-            return None;
-        }
-        Some(Dimension::Parameter(param.id.clone()))
+        self.checked_dim(name, Quantity::ANGLE, |v| {
+            v.abs() >= std::f64::consts::FRAC_PI_2 || v == 0.0
+        })
     }
 }
 
