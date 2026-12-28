@@ -3,10 +3,10 @@
 use super::*;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{
+    Angle, DirectedParameterRange, FinitePoint2, Length, PositiveLength, UnitVector2,
+};
 use std::f64::consts::{PI, TAU};
 
 fn id(name: &str) -> SketchEntityId {

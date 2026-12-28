@@ -7,7 +7,8 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::topology::parallel;
 
 use super::super::names::class;
 use super::Reader;
@@ -19,26 +20,29 @@ const EPS_AXIS_SINE: f64 = 4.472_135_953_881_545e-5;
 pub(super) fn reference(reader: &Reader<'_>, sides: &[Vec<u32>], angle: f64) -> Option<usize> {
     let source = reader.record.source_value()?;
     let chamfers = surfaces(
-        reader,
-        |values| matches!(values, [class::FILLET, producer, ..] if *producer == source),
+        reader.context,
+        reader
+            .context
+            .identities_of_producer(source)
+            .iter()
+            .filter(|identity| matches!(identity.values[..], [class::FILLET, ..]))
+            .map(|identity| &identity.target),
     )?;
     let [one, other] = sides else {
         return None;
     };
-    let one = surfaces(reader, |values| values == one)?;
-    let other = surfaces(reader, |values| values == other)?;
+    let one = surfaces(reader.context, reader.context.names.faces_of(one))?;
+    let other = surfaces(reader.context, reader.context.names.faces_of(other))?;
     side(&chamfers, [&one, &other], angle)
 }
 
 fn surfaces<'a>(
-    reader: &Reader<'a>,
-    of: impl Fn(&[u32]) -> bool,
+    context: &super::super::swept::Context<'a>,
+    faces: impl IntoIterator<Item = &'a cadmpeg_ir::ids::FaceId>,
 ) -> Option<Vec<&'a SurfaceGeometry>> {
-    let context = reader.context;
-    let identities = context.names.identities().iter();
-    let faces = identities.filter(|identity| of(&identity.values));
     let found = faces
-        .map(|identity| Some(&context.surface_of(&identity.target)?.geometry))
+        .into_iter()
+        .map(|face| Some(&context.surface_of(face)?.geometry))
         .collect::<Option<Vec<_>>>()?;
     (!found.is_empty()).then_some(found)
 }

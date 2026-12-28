@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch, LayerInstance};
 use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;

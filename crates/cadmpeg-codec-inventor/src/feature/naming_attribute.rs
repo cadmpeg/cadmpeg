@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The generated-name attribute of the ASM kernel stream.
 
+use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
-
-use super::edge_selection::history_section;
 
 const CUSTOM_CLASS: &str = "ATTRIB_CUSTOM";
 const COMMON_FIELDS: usize = 5;
@@ -57,7 +56,7 @@ impl AttributeFields for Vec<Option<AttributeValue>> {
 }
 
 pub(crate) fn leading_class(record: &Record) -> Option<&str> {
-    if history_section(&record.name) {
+    if KernelFamily::of_history_section_end(&record.name).is_some() {
         match record.tokens.first()? {
             Token::SubIdent(class) => Some(class),
             _ => None,
@@ -73,7 +72,7 @@ pub(crate) fn is_custom(record: &Record) -> bool {
 
 pub(crate) fn chain_ends_with(record: &Record, classes: &[&str]) -> bool {
     let last = classes.iter().rev().copied();
-    if !history_section(&record.name) {
+    if KernelFamily::of_history_section_end(&record.name).is_none() {
         return record.name.rsplit('-').take(classes.len()).eq(last);
     }
     let chain: Vec<_> = record

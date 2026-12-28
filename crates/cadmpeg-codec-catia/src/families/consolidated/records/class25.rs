@@ -2,8 +2,8 @@
 //! Class-25 parameter maps between source-local curve representations.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, NonZeroReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
 use crate::families::parameter_map::paired_sites;

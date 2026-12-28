@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::surface_point_solved;
+use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::geometry::analytic::{DegenerateCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
@@ -12,11 +12,11 @@ use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PcurveId, PointId, Vert
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::{charges, write};
 use crate::loss::F3dLossCode;
@@ -255,7 +255,7 @@ fn plane_pcurve(
         .and_then(|row| row.geometry.solved())
         .expect("face plane");
     let at = |u, v| {
-        surface_point_solved(EvaluationAdmission::Standard, plane, u, v)
+        surface_point(EvaluationAdmission::Standard, plane, u, v)
             .expect("plane point")
             .get()
     };
@@ -731,7 +731,7 @@ fn a_vertex_raised_by_one_edge_prevents_false_record_invalid_on_a_sibling_edge()
         .expect("e1 curve row")
         .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
         FinitePoint3::new(Point3::new(0.0, 0.2, 0.0)).unwrap(),
-        cadmpeg_ir::units::UnitVector3::try_from(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::UnitVector3::try_from(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
     )));
     ir.geometry
         .curves
@@ -740,7 +740,7 @@ fn a_vertex_raised_by_one_edge_prevents_false_record_invalid_on_a_sibling_edge()
         .expect("e2 curve row")
         .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
         FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        cadmpeg_ir::units::UnitVector3::try_from(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::UnitVector3::try_from(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
     )));
     ir.geometry.edges[0].ends = Some(EdgeEnds::new(v_id.clone(), x_id));
     ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(e1_curve), None).unwrap();

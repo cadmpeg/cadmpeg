@@ -13,7 +13,9 @@
 
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
+use cadmpeg_ir::eval::end_order::{
+    clamped_edge_tolerance, sense_from_arc_length, EndMisses, EndOrder,
+};
 use cadmpeg_ir::math::array::{add, cross, distance, dot, norm, scale, sub};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
@@ -24,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 
-use super::eval::NEAREST_POINT_WORK;
+use super::eval::nearest_point_work;
 use super::model::{CurveGeometry, ExactModel, Face, Vec2, Vec3};
 use super::resolve::{
     band_winding, closure_gap, coedge_geometry, domain_periods, domain_point, edges_along,
@@ -47,6 +49,7 @@ const PARTIAL_WINDING_FLOOR: f64 = 1.0e-6;
 pub(crate) const MAX_TOPOLOGY_WORK: usize = 1 << 24;
 const TOPOLOGY_WORK_PER_RECORD: usize = 1 << 10;
 const PARTNER_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
+const ARC_LENGTH_DIVISIONS: usize = 12;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoopTopology {
@@ -409,6 +412,8 @@ fn class_uses(
 struct EdgeShape {
     ends: [Vec3; 2],
     interior: Vec<Vec3>,
+    samples: Vec<Point3>,
+    length: f64,
     interval: Vec2,
 }
 
@@ -421,13 +426,63 @@ impl EdgeShape {
             .map(|fraction| at(*fraction))
             .collect::<Option<Vec<Vec3>>>()?;
         let ends = [at(0.0)?, at(1.0)?];
+        let samples = match curve {
+            CurveGeometry::Line { .. } => Vec::new(),
+            CurveGeometry::Bspline(bspline) => {
+                let mut breaks = vec![low];
+                for knot in bspline
+                    .knots
+                    .iter()
+                    .copied()
+                    .filter(|knot| *knot > low && *knot < high)
+                {
+                    if breaks.last().is_some_and(|prev| knot > *prev) {
+                        breaks.push(knot);
+                    }
+                }
+                breaks.push(high);
+                let per_span = ARC_LENGTH_DIVISIONS.div_ceil(breaks.len() - 1).max(1);
+                let mut params = Vec::new();
+                for pair in breaks.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    for step in 0..per_span {
+                        let fraction = f64::from(u32::try_from(step).ok()?)
+                            / f64::from(u32::try_from(per_span).ok()?);
+                        params.push(a + (b - a) * fraction);
+                    }
+                }
+                params.push(high);
+                params
+                    .into_iter()
+                    .map(|t| super::eval::curve_point(curve, t).map(Point3::from))
+                    .collect::<Option<Vec<Point3>>>()?
+            }
+            _ => (0..=ARC_LENGTH_DIVISIONS)
+                .map(|step| {
+                    let fraction = f64::from(u32::try_from(step).ok()?)
+                        / f64::from(u32::try_from(ARC_LENGTH_DIVISIONS).ok()?);
+                    at(fraction).map(Point3::from)
+                })
+                .collect::<Option<Vec<Point3>>>()?,
+        };
+        let length: f64 = if samples.is_empty() {
+            distance(ends[0], ends[1])
+        } else {
+            samples
+                .windows(2)
+                .map(|pair| pair[0].distance(pair[1]))
+                .sum()
+        };
         let finite = ends
             .iter()
             .chain(&interior)
-            .all(|point| point.iter().all(|value| value.is_finite()));
+            .all(|point| point.iter().all(|value| value.is_finite()))
+            && length.is_finite();
         finite.then_some(Self {
             ends,
             interior,
+            samples,
+            length,
             interval: [low, high],
         })
     }
@@ -437,12 +492,13 @@ fn coincidence_gap(
     model: &ExactModel,
     (edge, shape): (usize, &EdgeShape),
     (other, other_shape): (usize, &EdgeShape),
+    tolerance: f64,
 ) -> Option<f64> {
     let gaps = |points: &[Vec3], curve: usize, interval: Vec2| {
         points.iter().try_fold(0.0_f64, |worst, point| {
             let gap =
                 super::eval::nearest_distance(&model.edges[curve].geometry, interval, *point)?;
-            (gap <= ENDPOINT_TOLERANCE).then_some(worst.max(gap))
+            (gap <= tolerance).then_some(worst.max(gap))
         })
     };
     Some(
@@ -494,43 +550,60 @@ fn coincident_partners(
                 break 'edges;
             }
             let (other, other_shape) = &shapes[*later];
+            let tolerance =
+                clamped_edge_tolerance(ENDPOINT_TOLERANCE, shape.length, other_shape.length);
             let misses = EndMisses::new(
                 shape.ends.map(Point3::from),
                 other_shape.ends.map(Point3::from),
             );
-            let same = match misses.within(ENDPOINT_TOLERANCE) {
+            let same = match misses.within(tolerance) {
                 None => continue,
                 Some(EndOrder::Along) => true,
                 Some(EndOrder::Against) => false,
                 Some(EndOrder::Either) => {
-                    let [early, .., late] = other_shape.interior.as_slice() else {
-                        continue;
-                    };
-                    let probe = shape.interior[0].into();
-                    sense_from_inside(probe, [(*early).into(), (*late).into()])
-                        != Some(Sense::Reversed)
+                    sense_from_arc_length(
+                        &shape.samples,
+                        shape.length,
+                        &other_shape.samples,
+                        other_shape.length,
+                        ARC_LENGTH_DIVISIONS,
+                    ) != Some(Sense::Reversed)
                 }
             };
-            let matched = shape
-                .interior
-                .iter()
-                .zip(if same {
-                    other_shape.interior.clone()
-                } else {
-                    other_shape.interior.iter().rev().copied().collect()
-                })
-                .map(|(a, b)| distance(*a, b))
-                .fold(0.0_f64, f64::max);
-            let gap = if matched <= ENDPOINT_TOLERANCE {
+            let matched = if same {
+                shape
+                    .interior
+                    .iter()
+                    .zip(other_shape.interior.iter())
+                    .map(|(a, b)| distance(*a, *b))
+                    .fold(0.0_f64, f64::max)
+            } else {
+                shape
+                    .interior
+                    .iter()
+                    .zip(other_shape.interior.iter().rev())
+                    .map(|(a, b)| distance(*a, *b))
+                    .fold(0.0_f64, f64::max)
+            };
+            let gap = if matched <= tolerance {
                 matched
             } else {
-                // The searches from the samples of both curves.
-                let charged = usize::try_from(NEAREST_POINT_WORK)
-                    .is_ok_and(|search| budget.charge_by(2 * PARTNER_FRACTIONS.len() * search));
-                if !charged {
+                // The searches from the samples of both curves, scaled by knot spans.
+                let Some(work) = nearest_point_work(&model.edges[*edge].geometry, shape.interval)
+                    .zip(nearest_point_work(
+                        &model.edges[*other].geometry,
+                        other_shape.interval,
+                    ))
+                    .and_then(|(a, b)| a.checked_add(b))
+                    .and_then(|sum| sum.checked_mul(PARTNER_FRACTIONS.len()))
+                else {
+                    break 'edges;
+                };
+                if !budget.charge_by(work) {
                     break 'edges;
                 }
-                let Some(gap) = coincidence_gap(model, (*edge, shape), (*other, other_shape))
+                let Some(gap) =
+                    coincidence_gap(model, (*edge, shape), (*other, other_shape), tolerance)
                 else {
                     continue;
                 };
@@ -604,7 +677,21 @@ fn orient(
         }
         let owners: BTreeSet<usize> = list.iter().map(|(face, _)| group_of(*face)).collect();
         for owner in &owners {
-            if list.len() == 2 && owners.len() == 1 {
+            let balanced = owners.len() == 1 && {
+                let mut balance = cadmpeg_ir::topology::edge_balance::EdgeBalance::default();
+                for &(face, along) in list {
+                    balance.add(
+                        (),
+                        if along == faces[face].reversed {
+                            Sense::Reversed
+                        } else {
+                            Sense::Forward
+                        },
+                    );
+                }
+                balance.closes() == Some(true)
+            };
+            if balanced {
                 closed_classes[*owner] += 1;
             } else {
                 open_classes[*owner] += 1;

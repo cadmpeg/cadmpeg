@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use crate::feature_list::{
     construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,

@@ -347,6 +347,38 @@ fn a_body_placed_twice_in_the_subtree_gives_no_rows() {
 }
 
 #[test]
+fn a_subtree_of_doubled_definitions_stops_at_the_limit() {
+    let mut ir = placed_block();
+    let step = |level: usize| {
+        ProductDefinitionId::mint(format!("test:model:product-definition#step{level}"))
+            .expect("identity")
+    };
+    for level in 0..=40 {
+        ir.model
+            .product_definitions
+            .push(definition(step(level), Vec::new()));
+    }
+    for level in 0..40 {
+        for side in ["left", "right"] {
+            place(
+                &mut ir,
+                &step(level),
+                placing(step(level + 1), &format!("{side}{level}"), MOVE_X),
+            );
+        }
+    }
+    place(&mut ir, &assembly_id(), placing(step(0), "ladder", MOVE_X));
+    ir.finalize();
+    let space = crate::occurrence::space(&ir, &[], &occurrence_id("ladder")).expect("occurrence");
+    let unavailable = space.unavailable().expect("too many paths");
+    assert_eq!(
+        unavailable.reason(),
+        UnavailableReason::EvaluationWorkExhausted
+    );
+    assert!(space.report.descendants.is_empty());
+}
+
+#[test]
 fn an_occurrence_with_no_body_in_its_subtree_gives_no_rows() {
     let mut ir = placed_block();
     let hollow =

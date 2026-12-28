@@ -32,7 +32,13 @@ pub(crate) fn insert_key(scope: &DesignParameterScope) -> Option<(&str, &str)> {
     ))
 }
 
-pub(crate) struct OperandKeys<'a>(BTreeMap<&'a str, &'a str>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyMode {
+    NativeOnly,
+    NativeAndSegment,
+}
+
+pub(crate) struct OperandKeys<'a>(BTreeMap<&'a str, (Option<&'a str>, &'a str)>);
 
 impl<'a> OperandKeys<'a> {
     pub(crate) fn new(
@@ -40,33 +46,55 @@ impl<'a> OperandKeys<'a> {
         references: &'a [XrefReference],
         scopes: &'a [DesignParameterScope],
     ) -> Self {
-        Self(
-            carriers
-                .iter()
-                .map(carrier_key)
-                .chain(references.iter().filter_map(reference_key))
-                .chain(scopes.iter().filter_map(insert_key))
-                .collect(),
-        )
+        let carriers = carriers.iter().map(|carrier| {
+            let (id, key) = carrier_key(carrier);
+            (id, (cadmpeg_f3d_native::ids::native_stream(id), key))
+        });
+        let references = references.iter().filter_map(|reference| {
+            let (id, key) = reference_key(reference)?;
+            let stream = reference.placement_source.as_ref()?.stream.as_str();
+            Some((id, (Some(stream), key)))
+        });
+        let scopes = scopes.iter().filter_map(|scope| {
+            let (id, key) = insert_key(scope)?;
+            Some((id, (cadmpeg_f3d_native::ids::native_stream(id), key)))
+        });
+        Self(carriers.chain(references).chain(scopes).collect())
+    }
+
+    pub(crate) fn native_with_stream(
+        &self,
+        child: &Occurrence,
+    ) -> Option<(Option<&'a str>, &'a str)> {
+        let record = child.native_ref.as_ref()?;
+        self.0.get(record.as_str()).copied()
     }
 
     fn native<'s>(&'s self, child: &Occurrence) -> Option<&'s str> {
-        let record = child.native_ref.as_ref()?;
-        self.0.get(record.as_str()).copied()
+        self.native_with_stream(child).map(|(_, key)| key)
+    }
+
+    pub(crate) fn index_with<'c, P: Clone + Eq + Hash, C: Copy + Eq>(
+        &self,
+        mode: KeyMode,
+        children: impl IntoIterator<Item = (P, C, &'c Occurrence)>,
+    ) -> KeyedChildren<P, C> {
+        let mut index = KeyedChildren::new();
+        for (parent, value, child) in children {
+            let segment =
+                (mode == KeyMode::NativeAndSegment).then(|| super::identity_segment(&child.id));
+            for key in segment.into_iter().chain(self.native(child)) {
+                index.insert(parent.clone(), key, value);
+            }
+        }
+        index
     }
 
     pub(crate) fn index<'c, P: Clone + Eq + Hash, C: Copy + Eq>(
         &self,
         children: impl IntoIterator<Item = (P, C, &'c Occurrence)>,
     ) -> KeyedChildren<P, C> {
-        let mut index = KeyedChildren::new();
-        for (parent, value, child) in children {
-            let segment = super::identity_segment(&child.id);
-            for key in std::iter::once(segment).chain(self.native(child)) {
-                index.insert(parent.clone(), key, value);
-            }
-        }
-        index
+        self.index_with(KeyMode::NativeAndSegment, children)
     }
 
     pub(crate) fn children<'o>(

@@ -121,17 +121,18 @@ fn thru_curve_payload_branch(
     at: usize,
 ) -> Option<(ThruCurveBranch<()>, usize)> {
     let payload = record.payload();
-    let frame = read_branch_frame(payload, at, |bytes, mut cursor, declared_count| {
-        (bytes.get(cursor..cursor + 2) == Some(&[0x01, declared_count])).then_some(())?;
-        cursor += 2;
-        let standard_len = usize::from(declared_count) + 3;
-        let lane = bytes.get(cursor..cursor + standard_len)?;
-        let lane = if lane.iter().all(|&byte| byte == 0) {
-            lane
+    let frame = read_branch_frame(payload, at, |bytes, cursor, declared_count| {
+        let (witnessed, lane, end) = super::branch_items::read_state_lane(bytes, cursor)?;
+        if witnessed != Some(declared_count) {
+            return None;
+        }
+        let (lane, end) = if lane.iter().all(|&byte| byte == 0) {
+            (lane, end)
         } else {
-            bytes.get(cursor..cursor + 18)?
+            let start = cursor + 2;
+            (bytes.get(start..start + 18)?, start + 18)
         };
-        Some((lane, cursor + lane.len()))
+        Some((lane, end))
     })?;
     let mode = NonZeroU8::new(frame.mode)?;
     let members = frame.members.map_indexed(|_, token| (token, ())).into_vec();

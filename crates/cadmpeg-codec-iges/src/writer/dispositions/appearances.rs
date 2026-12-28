@@ -109,7 +109,7 @@ impl AppearanceDrops {
             if let Some(reason) = binding_drop(binding, appearance, carrying) {
                 drops
                     .bindings
-                    .insert(binding.id.as_str().to_owned(), reason.to_owned());
+                    .insert(binding.id.as_str().to_owned(), reason);
             }
         }
         let named = synthesis
@@ -177,33 +177,36 @@ fn binding_drop(
     binding: &AppearanceBinding,
     appearance: Option<&Appearance>,
     carrying: Option<&[&Presented]>,
-) -> Option<&'static str> {
+) -> Option<String> {
     if !holds_everywhere(binding) {
-        return Some(BINDING_PATH);
+        return Some(BINDING_PATH.to_owned());
     }
     if binding.target.entity == AppearanceTarget::Unresolved {
-        return Some(BINDING_UNRESOLVED);
+        return Some(BINDING_UNRESOLVED.to_owned());
     }
     let Some(carrying) = carrying else {
-        return Some(BINDING_TARGET);
+        return Some(BINDING_TARGET.to_owned());
     };
     if carrying.is_empty() {
-        return Some(BINDING_UNWRITTEN);
+        return Some(BINDING_UNWRITTEN.to_owned());
     }
     let on_a_body = matches!(binding.target.entity, AppearanceTarget::Body(_));
-    if binding.precedence.is_some() || (binding.visible.is_some() && !on_a_body) {
-        return Some(BINDING_FIELDS);
-    }
-    let Some(color) = appearance.and_then(|appearance| appearance.base_color) else {
-        return Some(BINDING_NO_COLOR);
-    };
-    if carrying
-        .iter()
-        .any(|presented| presented.color != super::opaque(color))
-    {
-        return Some(BINDING_COLOR);
-    }
-    None
+    let fields_lost = binding.precedence.is_some() || (binding.visible.is_some() && !on_a_body);
+    let color = appearance.and_then(|appearance| appearance.base_color);
+    let color_lost = color.is_some_and(|color| {
+        carrying
+            .iter()
+            .any(|presented| presented.color != super::opaque(color))
+    });
+    let reasons = [
+        (fields_lost, BINDING_FIELDS),
+        (color.is_none(), BINDING_NO_COLOR),
+        (color_lost, BINDING_COLOR),
+    ]
+    .into_iter()
+    .filter_map(|(lost, reason)| lost.then_some(reason))
+    .collect::<Vec<_>>();
+    (!reasons.is_empty()).then(|| reasons.join(", and "))
 }
 
 fn states_more_than_a_colour(appearance: &Appearance) -> bool {

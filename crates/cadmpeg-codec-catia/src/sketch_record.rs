@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{
     DerivationMode, EntityRole, Planar, PlanarCurve, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SketchFrame {

@@ -120,6 +120,20 @@ DECLARATION_OR_ATTRIBUTE = re.compile(
 )
 
 
+FORWARD_MACRO_RE = re.compile(r"\bforward_to_deserialize_any\s*!\s*\{")
+
+
+def blank_forward_macros(code):
+    """Replace `forward_to_deserialize_any! { ... }` bodies with spaces so
+    `struct`/`enum` token names are not parsed as item declarations."""
+    for match in reversed(list(FORWARD_MACRO_RE.finditer(code))):
+        close = SOURCE_POLICY.matching_close(code, match.end() - 1)
+        if close is not None:
+            inner = re.sub(r"[^\n]", " ", code[match.end():close])
+            code = code[:match.end()] + inner + code[close:]
+    return code
+
+
 class Item:
     def __init__(self, path, line, kind, name, attrs, body, scope=None,
                  start=0, end=None, reader_proven=False):
@@ -218,6 +232,7 @@ def collect_items(path):
     if "struct" not in source and "enum" not in source and "type" not in source:
         return []
     code, _ = SOURCE_POLICY.production_source(source)
+    code = blank_forward_macros(code)
     if "struct" not in code and "enum" not in code and "type" not in code:
         return []
     offsets, scopes = lexical_scopes(code)

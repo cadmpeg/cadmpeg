@@ -44,10 +44,36 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
             continue;
         };
         let name = stream.path();
-        if xml_carrier(name) {
+        let is_xml = xml_carrier(name);
+        if is_xml
+            || matches!(
+                name.trim_start_matches('\u{5}'),
+                "SummaryInformation" | "DocumentSummaryInformation"
+            )
+        {
             let original = snapshot.open(&ctx, stream)?;
             let mut patched = original.window().to_vec();
-            xml_properties(&ctx, &mut patched, name, &mut report);
+            let opened = open(original);
+            let is_binary_header = matches!(original.window().get(..2), Some([0xfe, 0xff]));
+            if is_xml && opened.is_err() && !is_binary_header {
+                xml_properties(&ctx, &mut patched, name, &mut report);
+            } else {
+                let start = report.changed.len();
+                let read = ctx.run_part(|| match opened {
+                    Ok(set) => properties(&ctx, original, set, &mut patched, name, &mut report),
+                    Err(error) => Err(error),
+                })?;
+                if read.is_err() {
+                    report.changed.truncate(start);
+                    report
+                        .unchecked
+                        .push(format!("{name}: malformed property set"));
+                    continue;
+                }
+                report
+                    .unchecked
+                    .push(format!("{name}: header and unused bytes"));
+            }
             let mut offset = 0;
             for chunk in snapshot.stream_chunks(stream)? {
                 let end = offset + chunk.window().len();
@@ -56,33 +82,7 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
             }
             continue;
         }
-        if !matches!(
-            name.trim_start_matches('\u{5}'),
-            "SummaryInformation" | "DocumentSummaryInformation"
-        ) {
-            report.unchecked.push(name.to_owned());
-            continue;
-        }
-        let original = snapshot.open(&ctx, stream)?;
-        let mut patched = original.window().to_vec();
-        let start = report.changed.len();
-        let read = ctx.run_part(|| properties(&ctx, original, &mut patched, name, &mut report))?;
-        if read.is_err() {
-            report.changed.truncate(start);
-            report
-                .unchecked
-                .push(format!("{name}: malformed property set"));
-            continue;
-        }
-        let mut offset = 0;
-        for chunk in snapshot.stream_chunks(stream)? {
-            let end = offset + chunk.window().len();
-            output[chunk.start()..chunk.end()].copy_from_slice(&patched[offset..end]);
-            offset = end;
-        }
-        report
-            .unchecked
-            .push(format!("{name}: header and unused bytes"));
+        report.unchecked.push(name.to_owned());
     }
     report.clean = report.unchecked.is_empty();
     Ok((output, report))
@@ -91,11 +91,12 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
 fn properties(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
+    set: cadmpeg_container::property_set::frame::PropertySetStream<'_>,
     patched: &mut [u8],
     name: &str,
     report: &mut ScrubReport,
 ) -> Result<(), CodecError> {
-    for (index, entry) in open(stream)?.sections().enumerate() {
+    for (index, entry) in set.sections().enumerate() {
         if !matches!(
             entry.fmtid,
             SUMMARY_INFORMATION | DOCUMENT_SUMMARY_INFORMATION | USER_DEFINED_PROPERTIES
@@ -203,7 +204,21 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "property")
     {
-        let value = sole(property.children().filter(roxmltree::Node::is_element));
+        let mut fpvals = Vec::new();
+        let value = sole(
+            property
+                .children()
+                .filter(roxmltree::Node::is_element)
+                .filter(|child| {
+                    if child.tag_name().name() == "FPVals" && child.tag_name().namespace().is_none()
+                    {
+                        fpvals.push(*child);
+                        false
+                    } else {
+                        true
+                    }
+                }),
+        );
         let equation = property.attributes().any(|attribute| {
             !matches!(attribute.name(), "name" | "pid" | "fmtid" | "IsEquation")
                 || (attribute.name() == "IsEquation" && attribute.value() != "False")
@@ -214,25 +229,10 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
                 .push(format!("{name}: XML formula or unsupported property"));
             continue;
         };
-        if value.tag_name().namespace()
-            != Some("http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes")
-            || !matches!(value.tag_name().name(), "lpstr" | "lpwstr" | "bstr")
-            || value.attributes().len() != 0
-            || value.children().any(|node| !node.is_text())
-        {
-            report
-                .unchecked
-                .push(format!("{name}: unsupported XML value"));
-            continue;
-        }
-        for node in value.children() {
-            let range = document.source_range(node.range());
-            match text.get(range.clone()) {
-                Some(raw) if !raw.contains(['<', '>']) => ranges.push(range),
-                Some(_) => report.unchecked.push(format!("{name}: XML CDATA retained")),
-                None => report
-                    .unchecked
-                    .push(format!("{name}: XML value outside the stream")),
+        push_xml_value_ranges(&document, text, name, value, false, &mut ranges, report);
+        for cache in fpvals {
+            for child in cache.children().filter(roxmltree::Node::is_element) {
+                push_xml_value_ranges(&document, text, name, child, true, &mut ranges, report);
             }
         }
     }
@@ -246,6 +246,41 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
     report
         .unchecked
         .push(format!("{name}: XML names, dependencies and other content"));
+}
+
+fn push_xml_value_ranges(
+    document: &cadmpeg_core::decode::tree::XmlDocument<'_>,
+    text: &str,
+    name: &str,
+    value: roxmltree::Node<'_, '_>,
+    allow_fpval: bool,
+    ranges: &mut Vec<std::ops::Range<usize>>,
+    report: &mut ScrubReport,
+) {
+    let is_vtype_string = value.tag_name().namespace()
+        == Some("http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes")
+        && matches!(value.tag_name().name(), "lpstr" | "lpwstr" | "bstr");
+    let is_fpval =
+        allow_fpval && value.tag_name().namespace().is_none() && value.tag_name().name() == "FPVal";
+    if (!is_vtype_string && !is_fpval)
+        || value.attributes().len() != 0
+        || value.children().any(|node| !node.is_text())
+    {
+        report
+            .unchecked
+            .push(format!("{name}: unsupported XML value"));
+        return;
+    }
+    for node in value.children() {
+        let range = document.source_range(node.range());
+        match text.get(range.clone()) {
+            Some(raw) if !raw.contains(['<', '>']) => ranges.push(range),
+            Some(_) => report.unchecked.push(format!("{name}: XML CDATA retained")),
+            None => report
+                .unchecked
+                .push(format!("{name}: XML value outside the stream")),
+        }
+    }
 }
 
 #[cfg(test)]

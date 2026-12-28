@@ -11,8 +11,8 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::pmi::{DimensionDisplay, Placement, PmiDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 
 use super::super::geometry::GeometryData;
 use super::super::placement2::{placement2, placement2_references, Placement2};

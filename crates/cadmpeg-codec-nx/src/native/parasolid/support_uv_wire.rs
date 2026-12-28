@@ -9,7 +9,6 @@ use cadmpeg_parasolid::xt::carrier::intersection::SupportUvFraming;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct SupportUvWire {
     id: String,
     stream_ordinal: u32,
@@ -21,47 +20,40 @@ pub(super) struct SupportUvWire {
     inflated_offset: u64,
 }
 
-#[derive(Serialize)]
-struct SupportUvRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    xmt: cadmpeg_parasolid::xmt::NonNullXmt,
-    count: u32,
-    marker: u8,
-    values: &'a [cadmpeg_ir::scalar::FiniteReal],
-    framing: SupportUvFraming,
-    inflated_offset: u64,
+struct SupportUvFields<'a>(&'a SupportUvValues);
+
+impl Serialize for SupportUvFields<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(3))?;
+        map.serialize_entry("count", &self.0.count())?;
+        map.serialize_entry("marker", &self.0.marker())?;
+        map.serialize_entry("values", self.0.values())?;
+        map.end()
+    }
 }
 
 impl Serialize for ParasolidSupportUvRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SupportUvRef {
+        #[derive(Serialize)]
+        struct View<'a> {
+            id: &'a str,
+            stream_ordinal: u32,
+            xmt: cadmpeg_parasolid::xmt::NonNullXmt,
+            #[serde(flatten)]
+            values: SupportUvFields<'a>,
+            framing: SupportUvFraming,
+            inflated_offset: u64,
+        }
+        View {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             xmt: self.xmt,
-            count: self.values.count(),
-            marker: self.values.marker(),
-            values: self.values.values(),
+            values: SupportUvFields(&self.values),
             framing: self.framing,
             inflated_offset: self.inflated_offset,
         }
         .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<ParasolidSupportUvRecord> for SupportUvWire {
-    fn from(value: ParasolidSupportUvRecord) -> Self {
-        Self {
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            xmt: value.xmt,
-            count: value.values.count(),
-            marker: value.values.marker(),
-            values: value.values.into_values(),
-            framing: value.framing,
-            inflated_offset: value.inflated_offset,
-        }
     }
 }
 impl TryFrom<SupportUvWire> for ParasolidSupportUvRecord {

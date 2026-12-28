@@ -88,7 +88,7 @@ pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
         .chain(resolved.values().map(RequiredXrefText::as_str))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let name_of = |path: &str| message_name(path, known.iter().map(String::as_str)).into_owned();
+    let name_of = |path: &str| message_name(path, known.iter().map(String::as_str));
     for (path, count) in &ambiguous {
         let name = name_of(path.as_str());
         table.identity_losses.push(F3dLossCode::XrefLineageAmbiguous.note(format!(

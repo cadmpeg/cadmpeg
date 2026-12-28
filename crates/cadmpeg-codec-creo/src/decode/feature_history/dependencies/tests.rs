@@ -44,7 +44,7 @@ fn reconciled(
 ) -> Reconciled {
     let mut carriers = SourceUnitCarriers::default();
     for feature in features {
-        carriers.admit_feature(feature).expect("feature admission");
+        carriers.admit_feature(feature);
     }
     super::reconcile_feature_links(scan, &CadIr::empty(), &mut carriers, prototype_dependencies)
         .expect("feature link reconciliation");
@@ -153,4 +153,100 @@ fn recipe_parent_naming_its_own_feature_is_no_dependency() {
     }
     let reconciled = reconciled(&scan, [merge(PARENT), merge(CHILD)], &BTreeMap::new());
     assert_eq!(reconciled.dependencies(CHILD), []);
+}
+
+#[test]
+fn merge_resolves_single_external_producer_with_repeated_rows_or_self_row() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::feature::rows::{AffectedIdKind, FeatureAffectedIds};
+
+    let entry = |entity_id, class_id, offset| FeatureEntityTableEntry {
+        entity_id,
+        payload: entry_payload(class_id, None, None, None),
+        prefixed: false,
+        offset,
+        end_offset: offset + 1,
+    };
+    let affected = vec![FeatureAffectedIds {
+        feature_id: 2,
+        kind: AffectedIdKind::Quilts,
+        ids: vec![50],
+        offset: 100,
+    }];
+    let duplicate_upstream = vec![
+        FeatureEntityTable::new(
+            1,
+            29,
+            vec![entry(50, 200, 10), entry(50, 200, 20)],
+            &std::collections::BTreeSet::new(),
+            5,
+        ),
+        FeatureEntityTable::new(
+            2,
+            100,
+            vec![entry(50, 200, 110)],
+            &std::collections::BTreeSet::new(),
+            105,
+        ),
+    ];
+    assert_eq!(
+        super::surface_merge_entity_dependencies(&affected, &[], &duplicate_upstream, 2),
+        vec![1]
+    );
+    let self_and_upstream = vec![
+        FeatureEntityTable::new(
+            1,
+            29,
+            vec![entry(50, 200, 10)],
+            &std::collections::BTreeSet::new(),
+            5,
+        ),
+        FeatureEntityTable::new(
+            2,
+            29,
+            vec![entry(50, 200, 20)],
+            &std::collections::BTreeSet::new(),
+            15,
+        ),
+        FeatureEntityTable::new(
+            2,
+            100,
+            vec![entry(50, 200, 110)],
+            &std::collections::BTreeSet::new(),
+            105,
+        ),
+    ];
+    assert_eq!(
+        super::surface_merge_entity_dependencies(&affected, &[], &self_and_upstream, 2),
+        vec![1]
+    );
+    assert_eq!(
+        super::super::knit::knit_class_100_operand_entity_ids(2, &duplicate_upstream),
+        Some(vec![50])
+    );
+}
+
+#[test]
+fn a_later_row_for_the_same_entity_is_no_second_producer() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+
+    let table = |feature_id, table_class_id, offset| {
+        FeatureEntityTable::new(
+            feature_id,
+            table_class_id,
+            vec![FeatureEntityTableEntry {
+                entity_id: 50,
+                payload: entry_payload(200, None, None, None),
+                prefixed: false,
+                offset,
+                end_offset: offset + 1,
+            }],
+            &std::collections::BTreeSet::new(),
+            offset,
+        )
+    };
+    let tables = [table(1, 29, 10), table(2, 100, 20), table(3, 29, 30)];
+    assert_eq!(super::feature_entity_dependencies(&tables, 2), [1]);
+    let ambiguous = [table(1, 29, 10), table(3, 29, 15), table(2, 100, 20)];
+    assert!(super::feature_entity_dependencies(&ambiguous, 2).is_empty());
 }

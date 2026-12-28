@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Range guards for deferred curve speed bounds.
 
-use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
 

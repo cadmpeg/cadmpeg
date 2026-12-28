@@ -142,18 +142,30 @@ pub(in super::super) fn retained_table_circle_profile_source(
                 .flat_map(|order| order.rows.iter().map(|row| row.external_id)),
         )
         .collect::<BTreeSet<_>>();
-    retained_table_circle_source(feature_id, &section_ids, tables, rows)
-}
-
-fn retained_table_circle_source(
-    feature_id: u32,
-    section_ids: &BTreeSet<u32>,
-    tables: &[crate::feature::entity::FeatureEntityTable],
-    rows: &[crate::surface::SurfaceRow],
-) -> Option<u32> {
     let table = exactly_one(tables.iter().filter(|table| {
         table.feature_id == feature_id && table.surface_ids_iter().next().is_some()
     }))?;
+    if table
+        .entries
+        .iter()
+        .skip(2)
+        .filter(|entry| entry.source_entity_id().is_some())
+        .any(|entry| !table.contains_non_surface_entity_id(entry.entity_id))
+    {
+        return None;
+    }
+    circular_profile_table_source(feature_id, table, rows, true, |source| {
+        section_ids.contains(&source)
+    })
+}
+
+fn circular_profile_table_source(
+    feature_id: u32,
+    table: &crate::feature::entity::FeatureEntityTable,
+    rows: &[crate::surface::SurfaceRow],
+    first_cap_materialized: bool,
+    matches_profile: impl Fn(u32) -> bool,
+) -> Option<u32> {
     let [first, second, rest @ ..] = table.entries.as_slice() else {
         return None;
     };
@@ -161,22 +173,29 @@ fn retained_table_circle_source(
         rest.iter()
             .filter(|entry| entry.source_entity_id().is_none()),
     )?;
-    let profile = exactly_one(rest.iter().filter(|entry| {
-        entry
-            .source_entity_id()
-            .is_some_and(|source| section_ids.contains(&source))
-    }))?;
+    let profile = exactly_one(
+        rest.iter()
+            .filter(|entry| entry.source_entity_id().is_some_and(&matches_profile)),
+    )?;
+    let expected_surfaces = if first_cap_materialized { 3 } else { 2 };
+    let first_ok = if first_cap_materialized {
+        table.contains_surface_id(first.entity_id)
+            && crate::surface::unique_surface_row(rows, first.entity_id).is_some_and(|row| {
+                row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
+            })
+    } else {
+        table.contains_non_surface_entity_id(first.entity_id)
+    };
     if table.table_class_id != 29
         || first.class_id() != 204
         || second.class_id() != 203
         || first.source_entity_id().is_some()
         || second.source_entity_id().is_some()
+        || !first_ok
         || !rest.iter().all(|entry| entry.class_id() == 200)
-        || !rest
-            .iter()
-            .filter(|entry| entry.source_entity_id().is_some())
-            .all(|entry| table.contains_non_surface_entity_id(entry.entity_id))
-        || table.surface_ids_iter().count() != 3
+        || !table.contains_non_surface_entity_id(profile.entity_id)
+        || table.contains_surface_id(profile.entity_id)
+        || table.surface_ids_iter().count() != expected_surfaces
         || table.entries.iter().enumerate().any(|(index, entry)| {
             table.entries[..index]
                 .iter()
@@ -186,7 +205,6 @@ fn retained_table_circle_source(
         return None;
     }
     let owned = [
-        (first, crate::surface::SurfaceKind::Plane),
         (second, crate::surface::SurfaceKind::Plane),
         (cylinder, crate::surface::SurfaceKind::Cylinder),
     ]
@@ -255,30 +273,11 @@ pub(in super::super) fn section_entity_is_generated_profile(
     }
     let mut blind_cylinders = tables
         .iter()
-        .filter(|table| table.feature_id == feature_id)
+        .filter(|table| table.feature_id == feature_id && table.entries.len() == 4)
         .filter_map(|table| {
-            let [rowless_cap, cap, profile, cylinder] = table.entries.as_slice() else {
-                return None;
-            };
-            ([
-                rowless_cap.class_id(),
-                cap.class_id(),
-                profile.class_id(),
-                cylinder.class_id(),
-            ] == [204, 203, 200, 200]
-                && profile.source_entity_id() == Some(source_entity_id)
-                && cylinder.source_entity_id().is_none()
-                && table.contains_surface_id(cap.entity_id)
-                && table.contains_surface_id(cylinder.entity_id)
-                && table.contains_non_surface_entity_id(rowless_cap.entity_id)
-                && table.contains_non_surface_entity_id(profile.entity_id)
-                && crate::surface::unique_surface_row(rows, cylinder.entity_id).is_some_and(
-                    |row| {
-                        row.feature_id == feature_id
-                            && row.kind == crate::surface::SurfaceKind::Cylinder
-                    },
-                ))
-            .then_some(cylinder.entity_id)
+            circular_profile_table_source(feature_id, table, rows, false, |source| {
+                source == source_entity_id
+            })
         });
     blind_cylinders.next().is_some() && blind_cylinders.next().is_none()
 }
@@ -294,42 +293,11 @@ fn two_cap_circular_profile_source(
     })) else {
         return false;
     };
-    let [first, second, profile, cylinder] = table.entries.as_slice() else {
-        return false;
-    };
-    if table.table_class_id != 29
-        || [
-            first.class_id(),
-            second.class_id(),
-            profile.class_id(),
-            cylinder.class_id(),
-        ] != [204, 203, 200, 200]
-        || first.source_entity_id().is_some()
-        || second.source_entity_id().is_some()
-        || profile.source_entity_id() != Some(source_entity_id)
-        || cylinder.source_entity_id().is_some()
-        || !table.contains_non_surface_entity_id(profile.entity_id)
-        || table.contains_surface_id(profile.entity_id)
-        || table.surface_ids_iter().count() != 3
-        || table.entries.iter().enumerate().any(|(index, entry)| {
-            table.entries[..index]
-                .iter()
-                .any(|prior| prior.entity_id == entry.entity_id)
+    table.entries.len() == 4
+        && circular_profile_table_source(feature_id, table, rows, true, |source| {
+            source == source_entity_id
         })
-    {
-        return false;
-    }
-    [
-        (first, crate::surface::SurfaceKind::Plane),
-        (second, crate::surface::SurfaceKind::Plane),
-        (cylinder, crate::surface::SurfaceKind::Cylinder),
-    ]
-    .into_iter()
-    .all(|(entry, kind)| {
-        table.contains_surface_id(entry.entity_id)
-            && crate::surface::unique_surface_row(rows, entry.entity_id)
-                .is_some_and(|row| row.feature_id == feature_id && row.kind == kind)
-    })
+        .is_some()
 }
 
 fn generated_profile_table_shape(table: &crate::feature::entity::FeatureEntityTable) -> bool {
@@ -449,4 +417,74 @@ pub(in super::super) fn profile_segment_ids(
         }
     }
     ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::section_entity_is_generated_profile;
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::surface::SurfaceKind;
+    use crate::test_support::surface_row;
+    use std::collections::BTreeSet;
+
+    fn entry(id: u32, class_id: u32, source: Option<u32>) -> FeatureEntityTableEntry {
+        FeatureEntityTableEntry {
+            entity_id: id,
+            payload: entry_payload(class_id, source, None, None),
+            prefixed: false,
+            offset: 0,
+            end_offset: 1,
+        }
+    }
+
+    #[test]
+    fn blind_cylinder_profile_requires_class_29_and_owned_plane_cap() {
+        let entries = vec![
+            entry(1, 204, None),
+            entry(2, 203, None),
+            entry(3, 200, Some(77)),
+            entry(4, 200, None),
+        ];
+        let surface_ids = BTreeSet::from([2, 4]);
+        let wrong_class = [FeatureEntityTable::new(
+            10,
+            99,
+            entries.clone(),
+            &surface_ids,
+            0,
+        )];
+        let rows = [
+            surface_row(2, SurfaceKind::Plane, 10, 1),
+            surface_row(4, SurfaceKind::Cylinder, 10, 2),
+        ];
+        assert!(!section_entity_is_generated_profile(
+            true,
+            Some(10),
+            77,
+            &[SurfaceKind::Cylinder],
+            &wrong_class,
+            &rows,
+        ));
+        let valid_class = [FeatureEntityTable::new(10, 29, entries, &surface_ids, 0)];
+        let non_plane_cap = [
+            surface_row(2, SurfaceKind::Cylinder, 10, 1),
+            surface_row(4, SurfaceKind::Cylinder, 10, 2),
+        ];
+        assert!(!section_entity_is_generated_profile(
+            true,
+            Some(10),
+            77,
+            &[SurfaceKind::Cylinder],
+            &valid_class,
+            &non_plane_cap,
+        ));
+        assert!(section_entity_is_generated_profile(
+            true,
+            Some(10),
+            77,
+            &[SurfaceKind::Cylinder],
+            &valid_class,
+            &rows,
+        ));
+    }
 }

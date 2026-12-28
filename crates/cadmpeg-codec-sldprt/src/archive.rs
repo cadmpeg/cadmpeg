@@ -51,7 +51,7 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 use crate::container::ContainerScan;
 use crate::declaration::{declarations, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
-use crate::word::{word_at, Word, CLASS_TAG_BIT};
+use crate::word::{is_class_token, word_at, Word, CLASS_TAG_BIT};
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_configuration_count");
@@ -594,7 +594,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             let Some(word) = View::u16_le_at(payload, at) else {
                 break;
             };
-            if word & CLASS_TAG_BIT != 0 && word != u16::MAX {
+            if is_class_token(word) {
                 let index = i64::from(word & !CLASS_TAG_BIT);
                 let held = self
                     .known
@@ -951,7 +951,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             let Some(word) = View::u16_le_at(payload, tag_at) else {
                 continue;
             };
-            if word & CLASS_TAG_BIT == 0 || word == u16::MAX {
+            if !is_class_token(word) {
                 continue;
             }
             let shift = sub(i64::from(word & !CLASS_TAG_BIT), index)?;
@@ -1056,9 +1056,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             return true;
         }
         View::u16_le_at(payload, at).is_some_and(|word| {
-            word & CLASS_TAG_BIT != 0
-                && word != u16::MAX
-                && self.known.contains_key(&i64::from(word & !CLASS_TAG_BIT))
+            is_class_token(word) && self.known.contains_key(&i64::from(word & !CLASS_TAG_BIT))
         })
     }
 }
@@ -1090,8 +1088,7 @@ fn declared_first_index(payload: &[u8]) -> Option<i64> {
         .checked_mul(DECLARATION_INDICES)?;
     while at.checked_add(2 + STRING_MARKER.len())? <= payload.len() {
         let word = View::u16_le_at(payload, at)?;
-        if word & CLASS_TAG_BIT != 0
-            && word != u16::MAX
+        if is_class_token(word)
             && payload.get(at + 2..at + 2 + STRING_MARKER.len()) == Some(&STRING_MARKER[..])
         {
             let first = i64::from(word & !CLASS_TAG_BIT).checked_sub(before)?;

@@ -14,18 +14,16 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 fn thickened_feature() -> SourceUnitCarriers {
     let id = |id| cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar");
     let mut carriers = SourceUnitCarriers::default();
-    carriers
-        .admit_feature(FeatureRecord::new(
-            id("creo:model:feature#10"),
-            Operation::Thicken(Thicken {
-                faces: Operand::generated(
-                    vec![(id("creo:model:feature#50"), 7)],
-                    "creo:generated-face#7".to_string(),
-                ),
-                offset: None,
-            }),
-        ))
-        .expect("feature admission");
+    carriers.admit_feature(FeatureRecord::new(
+        id("creo:model:feature#10"),
+        Operation::Thicken(Thicken {
+            faces: Operand::generated(
+                vec![(id("creo:model:feature#50"), 7)],
+                "creo:generated-face#7".to_string(),
+            ),
+            offset: None,
+        }),
+    ));
     carriers
 }
 
@@ -45,18 +43,16 @@ fn suffix_refresh_follows_an_earlier_producers_generated_input() {
         0
     ));
     let id = |id| cadmpeg_ir::design::ids::FeatureId::mint(id).unwrap();
-    carriers
-        .admit_feature(FeatureRecord::new(
-            id("creo:model:feature#20"),
-            Operation::Thicken(Thicken {
-                faces: Operand::generated(
-                    vec![(id("creo:model:feature#10"), 8)],
-                    "creo:generated-face#8".to_string(),
-                ),
-                offset: None,
-            }),
-        ))
-        .unwrap();
+    carriers.admit_feature(FeatureRecord::new(
+        id("creo:model:feature#20"),
+        Operation::Thicken(Thicken {
+            faces: Operand::generated(
+                vec![(id("creo:model:feature#10"), 8)],
+                "creo:generated-face#8".to_string(),
+            ),
+            offset: None,
+        }),
+    ));
     assert!(!FeatureOutputIndex::index_features(
         &mut positions,
         carriers.features(),

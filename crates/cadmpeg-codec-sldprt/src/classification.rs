@@ -11,6 +11,16 @@ pub(crate) enum PrincipalPlane {
     Right,
 }
 
+impl PrincipalPlane {
+    pub(crate) const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
+
+    pub(crate) fn from_ordinal(ordinal: u32) -> Option<Self> {
+        Self::ALL
+            .get(usize::try_from(ordinal.checked_sub(2)?).ok()?)
+            .copied()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureClass {
     Sketch,

@@ -88,14 +88,17 @@ fn container_scan_preserves_utf16_envelope() {
     let (ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
     let scan = container::scan(&ctx, root).unwrap();
+    let decoded = container::xml_text_checked(&payload).expect("UTF-16LE envelope decodes lossily");
     assert_eq!(
-        container::xml_text(&payload).as_deref(),
-        Some(format!("<swSolidWorks>{}</swSolidWorks>", "\u{FFFD}".repeat(1000)).as_str())
+        decoded.text.as_ref(),
+        format!("<swSolidWorks>{}</swSolidWorks>", "\u{FFFD}".repeat(1000))
     );
+    assert!(decoded.utf16_damaged);
     assert_eq!(
         container::solidworks_envelope(&scan),
         Some(&container::SolidWorksEnvelope::default())
     );
+    assert_eq!(scan.solidworks.utf16_damaged, vec!["Contents/SolidWorks"]);
 }
 
 #[test]
@@ -820,10 +823,15 @@ fn lead_byte_85_is_xml_only_before_a_declaration() {
 
 #[test]
 fn xml_utf16_replacement_decodes_unpaired_surrogate() {
-    assert_eq!(
-        container::xml_text(&[0xff, 0xfe, 0, 0xd8, 0x5a]).as_deref(),
-        Some("\u{FFFD}")
-    );
+    let decoded = container::xml_text_checked(&[0xff, 0xfe, 0, 0xd8, 0x5a]).unwrap();
+    assert_eq!(decoded.text.as_ref(), "\u{FFFD}");
+    assert!(decoded.utf16_damaged);
+    let odd = container::xml_text_checked(&[0xff, 0xfe, b'<', 0, 0x5a]).unwrap();
+    assert_eq!(odd.text.as_ref(), "<");
+    assert!(odd.utf16_damaged);
+    let clean = container::xml_text_checked(&[0xff, 0xfe, b'<', 0]).unwrap();
+    assert_eq!(clean.text.as_ref(), "<");
+    assert!(!clean.utf16_damaged);
 }
 
 #[test]
