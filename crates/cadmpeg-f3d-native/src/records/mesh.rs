@@ -2100,16 +2100,6 @@ impl DesignMeshCollection {
     pub fn record(&self) -> &DesignMeshRecordIdentity {
         &self.record
     }
-    #[cfg(test)]
-    fn base_record(&self) -> DesignMeshRecordIdentity {
-        let prefix = self.prefix_len();
-        DesignMeshRecordIdentity {
-            class_tag: self.base_class_tag.clone(),
-            record_index: self.record.record_index,
-            byte_offset: self.record.byte_offset() + prefix,
-            frame_length: self.record.frame_length() - prefix,
-        }
-    }
     fn body_count(&self) -> u64 {
         u64::from(self.body_count)
     }
@@ -2668,64 +2658,6 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
     }
 }
 
-#[cfg(test)]
-impl From<DesignMeshFeature> for DesignMeshFeatureWire {
-    #[allow(clippy::disallowed_methods)]
-    fn from(value: DesignMeshFeature) -> Self {
-        let mut body_record_indices = Vec::with_capacity(value.bodies.len());
-        let body_count_offsets = value.body_count_offsets();
-        let scope_body_reference_offsets = value.scope_body_reference_offsets().collect();
-        let collection_body_reference_offsets = value.collection_body_reference_offsets().collect();
-        let mut bodies = Vec::with_capacity(value.bodies.len());
-        for body in value.bodies {
-            body_record_indices.push(body.placement.record().record_index());
-            bodies.push(body.into());
-        }
-        let owner = value.collection_owner.as_ref();
-        let collection_owner_backlink_offset =
-            owner.map(DesignMeshCollectionOwner::backlink_offset);
-        let collection_owner_name_count = owner.and_then(DesignMeshCollectionOwner::name_count);
-        let collection_owner_native_frame = owner.and_then(|owner| owner.native_frame().cloned());
-        let table = value.texture_table.map(DesignMeshTextureTable::into_wire);
-        let (
-            texture_table_record,
-            texture_flags_count_offset,
-            texture_filename_count_offset,
-            textures,
-        ) = match table {
-            Some((record, flags, filenames, rows)) => {
-                (Some(record), Some(flags), Some(filenames), rows)
-            }
-            None => (None, None, None, Vec::new()),
-        };
-        Self {
-            operation_bodies: value.operation_bodies,
-            unjoined_bodies: value.unjoined_bodies,
-            body_record_indices,
-            scope_body_reference_offsets,
-            collection_body_reference_offsets,
-            bodies,
-            id: value.id,
-            scopes: value.scopes.into_iter().map(MeshScopeWire::from).collect(),
-            collection_record: value.collection.record().clone(),
-            collection_base_record: value.collection.base_record(),
-            collection_flagged_data: value.collection.flagged_data.clone(),
-            collection_received_count: value.collection.received_count(),
-            texture_table_record,
-            body_count_offsets,
-            texture_table_reference_offset: value.collection.texture_table_reference_offset(),
-            collection_owner_record: value.collection_owner.map(|owner| owner.record),
-            collection_owner_reference_offset: value.collection.owner_reference_offset(),
-            collection_owner_backlink_offset,
-            collection_owner_name_count,
-            collection_owner_native_frame,
-            texture_flags_count_offset,
-            texture_filename_count_offset,
-            textures,
-        }
-    }
-}
-
 /// Exact identity and source extent of one indexed Design mesh record.
 #[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
 #[serde(try_from = "DesignMeshRecordIdentityWire")]
@@ -2772,29 +2704,27 @@ impl DesignMeshRecordIdentity {
     }
 }
 
-/// Exact identity and source extent of one indexed Design mesh record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DesignMeshRecordIdentityWire {
-    /// Source per-file dynamic three-digit ASCII class tag.
-    class_tag: String,
-    /// Stream-local indexed-record identity.
-    record_index: u32,
-    /// Byte offset of the indexed header in the Design `BulkStream`.
-    byte_offset: u64,
-    /// Complete primary or nested record length in bytes.
-    frame_length: u64,
+crate::wire_forms::wire_forms! {
+    /// Exact identity and source extent of one indexed Design mesh record.
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    struct DesignMeshRecordIdentityWire;
+    #[derive(Serialize)]
+    struct DesignMeshRecordIdentityWireRef<'a>;
+    {
+        /// Source per-file dynamic three-digit ASCII class tag.
+        class_tag: String => &'a str,
+        /// Stream-local indexed-record identity.
+        record_index: u32,
+        /// Byte offset of the indexed header in the Design `BulkStream`.
+        byte_offset: u64,
+        /// Complete primary or nested record length in bytes.
+        frame_length: u64,
+    }
 }
 
 impl Serialize for DesignMeshRecordIdentity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            class_tag: &'a str,
-            record_index: u32,
-            byte_offset: u64,
-            frame_length: u64,
-        }
-        WireRef {
+        DesignMeshRecordIdentityWireRef {
             class_tag: self.class_tag.as_str(),
             record_index: self.record_index.get(),
             byte_offset: self.byte_offset,
@@ -2813,18 +2743,6 @@ impl TryFrom<DesignMeshRecordIdentityWire> for DesignMeshRecordIdentity {
             wire.byte_offset,
             wire.frame_length,
         )
-    }
-}
-
-#[cfg(test)]
-impl From<DesignMeshRecordIdentity> for DesignMeshRecordIdentityWire {
-    fn from(record: DesignMeshRecordIdentity) -> Self {
-        Self {
-            class_tag: record.class_tag.into(),
-            record_index: record.record_index.get(),
-            byte_offset: record.byte_offset,
-            frame_length: record.frame_length,
-        }
     }
 }
 

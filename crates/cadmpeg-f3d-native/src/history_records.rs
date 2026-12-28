@@ -1639,39 +1639,32 @@ impl AsmHistoricalEdgeSample {
 
 impl Serialize for AsmHistoricalEdgeSample {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let bounds = self.extra.as_ref().and_then(|extra| extra.bounds.as_ref());
-        let carrier = self.extra.as_ref().and_then(|extra| extra.carrier.as_ref());
-        let count = 2
-            + usize::from(self.tangent.is_some())
-            + usize::from(bounds.is_some())
-            + usize::from(carrier.is_some());
-        let mut state = serializer.serialize_struct("AsmHistoricalEdgeSample", count)?;
-        state.serialize_field("edge", &self.edge)?;
-        state.serialize_field("interior", &self.interior)?;
-        if let Some(tangent) = &self.tangent {
-            state.serialize_field("tangent", tangent)?;
+        AsmHistoricalEdgeSampleWireRef {
+            edge: self.edge,
+            interior: self.interior,
+            tangent: self.tangent,
+            bounds: self.extra.as_ref().and_then(|extra| extra.bounds.as_ref()),
+            carrier: self.carrier(),
         }
-        if let Some(bounds) = bounds {
-            state.serialize_field("bounds", bounds)?;
-        }
-        if let Some(carrier) = carrier {
-            state.serialize_field("carrier", carrier)?;
-        }
-        state.end()
+        .serialize(serializer)
     }
 }
 
-#[derive(Deserialize)]
-struct AsmHistoricalEdgeSampleWire {
-    edge: i64,
-    interior: Point3,
-    #[serde(default, deserialize_with = "deserialize_edge_sample_tangent")]
-    tangent: Option<Vector3>,
-    #[serde(default, deserialize_with = "deserialize_edge_sample_bounds")]
-    bounds: Option<[Point3; 2]>,
-    #[serde(default, deserialize_with = "deserialize_edge_sample_carrier")]
-    carrier: Option<HistoricalEdgeCarrier>,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct AsmHistoricalEdgeSampleWire;
+    #[derive(Serialize)]
+    struct AsmHistoricalEdgeSampleWireRef<'a>;
+    {
+        edge: i64,
+        interior: Point3,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_edge_sample_tangent")]
+        tangent: Option<Vector3>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_edge_sample_bounds")]
+        bounds: Option<[Point3; 2]> => Option<&'a [Point3; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_edge_sample_carrier")]
+        carrier: Option<HistoricalEdgeCarrier> => Option<&'a HistoricalEdgeCarrier>,
+    }
 }
 
 impl<'de> Deserialize<'de> for AsmHistoricalEdgeSample {
@@ -1993,22 +1986,6 @@ pub struct AsmHistoryRecord {
     pub raw_bytes: NativeBytes<Vec<u8>>,
 }
 
-#[derive(Serialize)]
-struct AsmHistoryRecordWireRef<'a> {
-    id: &'a str,
-    parent: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision_id: Option<i64>,
-    index: u64,
-    byte_offset: u64,
-    name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    framing_error: Option<&'a str>,
-    #[serde(skip_serializing_if = "<[i64]>::is_empty")]
-    entity_references: &'a [i64],
-    raw_bytes: NativeBytes<&'a [u8]>,
-}
-
 impl Serialize for AsmHistoryRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (index, name, framing_error, entity_references) = match &self.framing {
@@ -2064,37 +2041,33 @@ impl AsmHistoryRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct AsmHistoryRecordWire {
-    id: SharedText,
-    parent: SharedText,
-    /// Construction-history revision identity paired from the ordered
-    /// old-reference run; absent only for the stream terminator or an opaque
-    /// snapshot whose pairing cannot be established.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_revision_id"
-    )]
-    revision_id: Option<i64>,
-    /// Snapshot-local record ordinal. This is not the revision identity.
-    index: u64,
-    /// Byte offset of the record in the decompressed ASM stream.
-    #[serde(default)]
-    byte_offset: u64,
-    name: String,
-    /// Framing failure that forced this span to remain opaque.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_framing_error"
-    )]
-    framing_error: Option<String>,
-    /// Ordered `0x0c` entity-reference tokens in the history revision namespace.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    entity_references: Vec<i64>,
-    raw_bytes: NativeBytes<Vec<u8>>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct AsmHistoryRecordWire;
+    #[derive(Serialize)]
+    struct AsmHistoryRecordWireRef<'a>;
+    {
+        id: SharedText => &'a str,
+        parent: SharedText => &'a str,
+        /// Construction-history revision identity paired from the ordered
+        /// old-reference run; absent only for the stream terminator or an opaque
+        /// snapshot whose pairing cannot be established.
+        #[serde(default, deserialize_with = "deserialize_revision_id", skip_serializing_if = "Option::is_none")]
+        revision_id: Option<i64>,
+        /// Snapshot-local record ordinal. This is not the revision identity.
+        index: u64,
+        /// Byte offset of the record in the decompressed ASM stream.
+        #[serde(default)]
+        byte_offset: u64,
+        name: String => &'a str,
+        /// Framing failure that forced this span to remain opaque.
+        #[serde(default, deserialize_with = "deserialize_framing_error", skip_serializing_if = "Option::is_none")]
+        framing_error: Option<String> => Option<&'a str>,
+        /// Ordered `0x0c` entity-reference tokens in the history revision namespace.
+        #[serde(default, skip_serializing_if = "<[i64]>::is_empty")]
+        entity_references: Vec<i64> => &'a [i64],
+        raw_bytes: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+    }
 }
 
 impl TryFrom<AsmHistoryRecordWire> for AsmHistoryRecord {
@@ -2125,33 +2098,6 @@ impl TryFrom<AsmHistoryRecordWire> for AsmHistoryRecord {
             framing,
             raw_bytes: (wire.raw_bytes),
         })
-    }
-}
-
-#[cfg(test)]
-impl From<AsmHistoryRecord> for AsmHistoryRecordWire {
-    fn from(record: AsmHistoryRecord) -> Self {
-        let (index, name, framing_error, entity_references) = match record.framing {
-            AsmHistoryRecordFraming::Framed {
-                index,
-                name,
-                entity_references,
-            } => (index, name, None, entity_references),
-            AsmHistoryRecordFraming::Opaque { error } => {
-                (0, "opaque_history_payload".into(), Some(error), Vec::new())
-            }
-        };
-        Self {
-            id: record.id,
-            parent: record.parent,
-            revision_id: record.revision_id,
-            index,
-            byte_offset: record.byte_offset,
-            name,
-            framing_error,
-            entity_references,
-            raw_bytes: (record.raw_bytes),
-        }
     }
 }
 
@@ -2249,18 +2195,6 @@ pub struct AsmEntityChange {
     pub kind: AsmEntityChangeKind,
 }
 
-#[derive(Serialize)]
-struct AsmEntityChangeWireRef<'a> {
-    id: &'a str,
-    parent: &'a str,
-    byte_offset: u64,
-    kind: AsmEntityChangeKindWire,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    old_ref: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    new_ref: Option<i64>,
-}
-
 impl Serialize for AsmEntityChange {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let kind = match self.kind {
@@ -2306,25 +2240,21 @@ impl AsmEntityChange {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct AsmEntityChangeSerde {
-    id: SharedText,
-    parent: SharedText,
-    byte_offset: u64,
-    kind: AsmEntityChangeKindWire,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_old_ref"
-    )]
-    old_ref: Option<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_new_ref"
-    )]
-    new_ref: Option<i64>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct AsmEntityChangeSerde;
+    #[derive(Serialize)]
+    struct AsmEntityChangeWireRef<'a>;
+    {
+        id: SharedText => &'a str,
+        parent: SharedText => &'a str,
+        byte_offset: u64,
+        kind: AsmEntityChangeKindWire,
+        #[serde(default, deserialize_with = "deserialize_old_ref", skip_serializing_if = "Option::is_none")]
+        old_ref: Option<i64>,
+        #[serde(default, deserialize_with = "deserialize_new_ref", skip_serializing_if = "Option::is_none")]
+        new_ref: Option<i64>,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2359,31 +2289,6 @@ impl TryFrom<AsmEntityChangeSerde> for AsmEntityChange {
             byte_offset: wire.byte_offset,
             kind,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<AsmEntityChange> for AsmEntityChangeSerde {
-    fn from(change: AsmEntityChange) -> Self {
-        let (kind, old_ref, new_ref) = match change.kind {
-            AsmEntityChangeKind::Insert { new } => {
-                (AsmEntityChangeKindWire::Insert, None, Some(new))
-            }
-            AsmEntityChangeKind::Delete { old } => {
-                (AsmEntityChangeKindWire::Delete, Some(old), None)
-            }
-            AsmEntityChangeKind::Update { old, new } => {
-                (AsmEntityChangeKindWire::Update, Some(old), Some(new))
-            }
-        };
-        Self {
-            id: change.id,
-            parent: change.parent,
-            byte_offset: change.byte_offset,
-            kind,
-            old_ref,
-            new_ref,
-        }
     }
 }
 

@@ -280,17 +280,6 @@ impl<T, O> ReferenceRun<T, O> {
                 .collect(),
         ))
     }
-
-    #[cfg(test)]
-    pub(super) fn into_wire(self) -> (Vec<T>, Vec<O>) {
-        match self.0 {
-            ReferenceRunData::Unlocated(values) => (values, Vec::new()),
-            ReferenceRunData::Located(values) => values
-                .into_iter()
-                .map(|row| (row.value, row.offset))
-                .unzip(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,11 +292,6 @@ impl<T> NonEmptyVec<T> {
 
     pub(super) fn as_slice(&self) -> &[T] {
         &self.0
-    }
-
-    #[cfg(test)]
-    pub(super) fn into_vec(self) -> Vec<T> {
-        self.0
     }
 }
 
@@ -392,15 +376,6 @@ impl<T: Copy> MaybeRecordedValue<T> {
             })
         })
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::ref_option)]
-pub(super) fn serialize_absent_u64_offset<S: serde::Serializer>(
-    value: &Option<u64>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_u64(value.unwrap_or(0))
 }
 
 pub(super) fn deserialize_absent_u64_offset<'de, D: Deserializer<'de>>(

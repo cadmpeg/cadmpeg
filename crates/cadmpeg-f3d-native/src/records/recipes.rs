@@ -137,77 +137,45 @@ pub struct ConstructionRecipe {
     pub record_index: Option<RecordedValue<i32>>,
 }
 
-/// One source-framed parametric regeneration recipe.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct ConstructionRecipeWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Byte offset of this recipe's family marker in its Design `BulkStream`.
-    byte_offset: u64,
-    /// Byte offset of `record_index` in the Design `BulkStream`, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_record_index_offset"
-    )]
-    record_index_offset: Option<u64>,
-    /// Topology kind this recipe regenerates on replay.
-    kind: ConstructionRecipeKind,
-    /// Design entity id of the body this recipe is keyed to, if the source record
-    /// carried a `generic_tag_attrib_def` construction id; `None` for body-less recipes.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_design_id"
-    )]
-    design_id: Option<String>,
-    /// Byte offset of `design_id` in the Design `BulkStream`, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_design_id_offset"
-    )]
-    design_id_offset: Option<u64>,
-    /// Selector following the Design entity id, when the recipe carries that id.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_design_selector"
-    )]
-    design_selector: Option<ConstructionRecipeSelector>,
-    /// Position of this recipe in the `BulkStream` recipe sequence, in source order.
-    recipe_index: u32,
-    /// Source `BulkStream` record index this recipe was decoded from, when the
-    /// stream states one.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_record_index"
-    )]
-    record_index: Option<i32>,
+crate::wire_forms::wire_forms! {
+    /// One source-framed parametric regeneration recipe.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct ConstructionRecipeWire;
+    #[derive(Serialize)]
+    struct ConstructionRecipeWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Byte offset of this recipe's family marker in its Design `BulkStream`.
+        byte_offset: u64,
+        /// Byte offset of `record_index` in the Design `BulkStream`, when present.
+        #[serde(default, deserialize_with = "deserialize_record_index_offset", skip_serializing_if = "Option::is_none")]
+        record_index_offset: Option<u64>,
+        /// Topology kind this recipe regenerates on replay.
+        kind: ConstructionRecipeKind,
+        /// Design entity id of the body this recipe is keyed to, if the source record
+        /// carried a `generic_tag_attrib_def` construction id; `None` for body-less recipes.
+        #[serde(default, deserialize_with = "deserialize_design_id", skip_serializing_if = "Option::is_none")]
+        design_id: Option<String> => Option<&'a str>,
+        /// Byte offset of `design_id` in the Design `BulkStream`, when present.
+        #[serde(default, deserialize_with = "deserialize_design_id_offset", skip_serializing_if = "Option::is_none")]
+        design_id_offset: Option<u64>,
+        /// Selector following the Design entity id, when the recipe carries that id.
+        #[serde(default, deserialize_with = "deserialize_design_selector", skip_serializing_if = "Option::is_none")]
+        design_selector: Option<ConstructionRecipeSelector>,
+        /// Position of this recipe in the `BulkStream` recipe sequence, in source order.
+        recipe_index: u32,
+        /// Source `BulkStream` record index this recipe was decoded from, when the
+        /// stream states one.
+        #[serde(default, deserialize_with = "deserialize_record_index", skip_serializing_if = "Option::is_none")]
+        record_index: Option<i32>,
+    }
 }
 
 impl Serialize for ConstructionRecipe {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            byte_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            record_index_offset: Option<u64>,
-            kind: ConstructionRecipeKind,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            design_id: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            design_id_offset: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            design_selector: Option<ConstructionRecipeSelector>,
-            recipe_index: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            record_index: Option<i32>,
-        }
         let design = self.design.as_ref();
-        WireRef {
+        ConstructionRecipeWireRef {
             id: &self.id,
             byte_offset: self.byte_offset,
             record_index_offset: self.record_index.map(|record| record.offset),
@@ -243,35 +211,6 @@ impl TryFrom<ConstructionRecipeWire> for ConstructionRecipe {
             recipe_index: wire.recipe_index,
             record_index,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<ConstructionRecipe> for ConstructionRecipeWire {
-    fn from(value: ConstructionRecipe) -> Self {
-        let (design_id, design_id_offset, design_selector) = match value.design {
-            Some(design) => (
-                Some(design.id.value),
-                Some(design.id.offset),
-                design.selector,
-            ),
-            None => (None, None, None),
-        };
-        let (record_index, record_index_offset) = match value.record_index {
-            Some(record_index) => (Some(record_index.value), Some(record_index.offset)),
-            None => (None, None),
-        };
-        Self {
-            id: value.id,
-            byte_offset: value.byte_offset,
-            record_index_offset,
-            kind: value.kind,
-            design_id,
-            design_id_offset,
-            design_selector,
-            recipe_index: value.recipe_index,
-            record_index,
-        }
     }
 }
 

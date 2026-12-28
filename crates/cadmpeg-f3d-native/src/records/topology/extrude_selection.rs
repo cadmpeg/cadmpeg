@@ -51,29 +51,7 @@ pub struct DesignExtrudeSelectionGroup {
 
 impl Serialize for DesignExtrudeSelectionGroup {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            scope_record_index: u32,
-            scope_reference_ordinal: u32,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            member_count_offset: u64,
-            members: SliceColumn<'a, Located<u32>, u32>,
-            member_offsets: SliceColumn<'a, Located<u32>, u64>,
-            opaque_index: u32,
-            opaque_index_offset: u64,
-            opaque_scalar: f64,
-            opaque_scalar_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            variant: Option<bool>,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            typed_references: bool,
-            paired_class_tag: &'a str,
-            paired_byte_offset: u64,
-        }
-        WireRef {
+        DesignExtrudeSelectionGroupWireRef {
             id: &self.id,
             scope_record_index: self.scope_record_index,
             scope_reference_ordinal: self.scope_reference_ordinal,
@@ -96,50 +74,51 @@ impl Serialize for DesignExtrudeSelectionGroup {
     }
 }
 
-/// Counted selection group owned by an Extrude or Emboss parameter scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DesignExtrudeSelectionGroupWire {
-    /// Globally unique deterministic identifier for this native group.
-    pub id: String,
-    /// Owning feature parameter-scope record.
-    pub scope_record_index: u32,
-    /// Zero-based position in the scope's ordered reference table.
-    pub scope_reference_ordinal: u32,
-    /// Primary indexed-record identity named by the scope table.
-    pub record_index: u32,
-    /// Byte offset of the primary indexed-record header.
-    pub byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
-    pub class_tag: String,
-    /// Byte offset of the counted member-run length.
-    pub member_count_offset: u64,
-    /// Ordered indexed selection-member records.
-    pub members: Vec<u32>,
-    /// Byte offsets parallel to `members`.
-    pub member_offsets: Vec<u64>,
-    /// Opaque nonzero u32 repeated around the f64 scalar.
-    pub opaque_index: u32,
-    /// Byte offset of the first `opaque_index` copy.
-    pub opaque_index_offset: u64,
-    /// Opaque finite f64 between the repeated u32 copies.
-    pub opaque_scalar: f64,
-    /// Byte offset of `opaque_scalar`.
-    pub opaque_scalar_offset: u64,
-    /// Boolean byte between the two nested-record references; absent in the
-    /// two-zero-byte separator form.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_variant"
-    )]
-    pub variant: Option<bool>,
-    /// Whether every reference uses the 51-byte typed spelling.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub typed_references: bool,
-    /// Source per-file dynamic three-digit ASCII paired class tag.
-    pub paired_class_tag: String,
-    /// Byte offset of the same-index paired header.
-    pub paired_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+    /// Counted selection group owned by an Extrude or Emboss parameter scope.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub struct DesignExtrudeSelectionGroupWire;
+    #[derive(Serialize)]
+    struct DesignExtrudeSelectionGroupWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native group.
+        pub id: String => &'a str,
+        /// Owning feature parameter-scope record.
+        pub scope_record_index: u32,
+        /// Zero-based position in the scope's ordered reference table.
+        pub scope_reference_ordinal: u32,
+        /// Primary indexed-record identity named by the scope table.
+        pub record_index: u32,
+        /// Byte offset of the primary indexed-record header.
+        pub byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII primary class tag.
+        pub class_tag: String => &'a str,
+        /// Byte offset of the counted member-run length.
+        pub member_count_offset: u64,
+        /// Ordered indexed selection-member records.
+        pub members: Vec<u32> => SliceColumn<'a, Located<u32>, u32>,
+        /// Byte offsets parallel to `members`.
+        pub member_offsets: Vec<u64> => SliceColumn<'a, Located<u32>, u64>,
+        /// Opaque nonzero u32 repeated around the f64 scalar.
+        pub opaque_index: u32,
+        /// Byte offset of the first `opaque_index` copy.
+        pub opaque_index_offset: u64,
+        /// Opaque finite f64 between the repeated u32 copies.
+        pub opaque_scalar: f64,
+        /// Byte offset of `opaque_scalar`.
+        pub opaque_scalar_offset: u64,
+        /// Boolean byte between the two nested-record references; absent in the
+        /// two-zero-byte separator form.
+        #[serde(default, deserialize_with = "deserialize_variant", skip_serializing_if = "Option::is_none")]
+        pub variant: Option<bool>,
+        /// Whether every reference uses the 51-byte typed spelling.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub typed_references: bool,
+        /// Source per-file dynamic three-digit ASCII paired class tag.
+        pub paired_class_tag: String => &'a str,
+        /// Byte offset of the same-index paired header.
+        pub paired_byte_offset: u64,
+    }
 }
 
 impl DesignExtrudeSelectionGroup {
@@ -673,35 +652,6 @@ impl TryFrom<DesignExtrudeSelectionMemberDraft> for DesignExtrudeSelectionMember
     type Error = String;
     fn try_from(draft: DesignExtrudeSelectionMemberDraft) -> Result<Self, String> {
         Self::try_new(draft)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignExtrudeSelectionMember> for DesignExtrudeSelectionMemberDraft {
-    fn from(value: DesignExtrudeSelectionMember) -> Self {
-        let value = value.into_draft();
-        Self {
-            id: value.id,
-            group_record_index: value.group_record_index,
-            group_member_ordinal: value.group_member_ordinal,
-            record_index: value.record_index,
-            byte_offset: value.byte_offset,
-            class_tag: value.class_tag,
-            local_id: value.local_id,
-            local_id_offset: value.local_id_offset,
-            asset_id: value.asset_id,
-            asset_id_offset: value.asset_id_offset,
-            context_id: value.context_id,
-            context_id_offset: value.context_id_offset,
-            tail_slot_present: value.tail_slot_present,
-            tail_slot_offset: value.tail_slot_offset,
-            scope_tail: value.scope_tail,
-            resolved_geometry: value.resolved_geometry,
-            operand_identity_ids: value.operand_identity_ids,
-            historical: value.historical,
-            next_record_index: value.next_record_index,
-            next_byte_offset: value.next_byte_offset,
-        }
     }
 }
 
