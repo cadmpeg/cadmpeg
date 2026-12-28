@@ -399,7 +399,7 @@ impl Reader<'_, '_> {
             .stored("SavedGeometry")
             .is_some_and(|saved| saved.type_name == "Part::PropertyTopoShapeList")
         {
-            self.facts.consumed.insert("SavedGeometry");
+            self.facts.consumed.mark("SavedGeometry");
         }
         let mut dimension = PmiDimension::new(self.kind(&kind));
         let angular = dimension.dimension.is_angular();
@@ -438,14 +438,14 @@ impl Reader<'_, '_> {
                 .filter(|text| !text.trim().is_empty())
                 .map(str::to_owned);
             if text.is_some() {
-                self.facts.consumed.extend(["Arbitrary", "FormatSpec"]);
+                self.facts.consumed.mark_all(["Arbitrary", "FormatSpec"]);
             }
         } else {
             self.facts
                 .consume_typed(&["Arbitrary"], "App::PropertyBool");
             number = format.and_then(number_format);
             if let Some(number) = &mut number {
-                self.facts.consumed.insert("FormatSpec");
+                self.facts.consumed.mark("FormatSpec");
                 number.unit_shown = self.facts.flag("ShowUnits");
             }
         }
@@ -516,7 +516,7 @@ impl Reader<'_, '_> {
         };
         for (name, value) in std::mem::take(&mut self.options) {
             if let Some(key) = codec_name(name) {
-                self.facts.consumed.insert(name);
+                self.facts.consumed.mark(name);
                 place(name, key, value);
             }
         }
@@ -531,7 +531,7 @@ impl Reader<'_, '_> {
                         .map(NativeOption::Vector)
                 });
                 if let Some(points) = points.collect() {
-                    self.facts.consumed.insert(name);
+                    self.facts.consumed.mark(name);
                     place(name, key, NativeOption::List(points));
                 }
             }
@@ -619,7 +619,7 @@ impl Reader<'_, '_> {
     fn offset(&mut self) -> Option<FiniteVector<2>> {
         let position = self.position();
         if position.is_some() {
-            self.facts.consumed.extend(["X", "Y"]);
+            self.facts.consumed.mark_all(["X", "Y"]);
         }
         position
     }
@@ -664,7 +664,7 @@ impl Reader<'_, '_> {
             FiniteVector::new([x * scale.get(), y * scale.get()])
         });
         if at.is_some() {
-            self.facts.consumed.extend(["X", "Y"]);
+            self.facts.consumed.mark_all(["X", "Y"]);
         }
         at
     }
@@ -682,7 +682,7 @@ impl Reader<'_, '_> {
             .zip(y)
             .and_then(|(x, y)| FiniteVector::new([x.parse().ok()?, y.parse().ok()?]));
         if tip.is_some() {
-            self.facts.consumed.extend(["OriginX", "OriginY"]);
+            self.facts.consumed.mark_all(["OriginX", "OriginY"]);
         }
         tip
     }
@@ -716,7 +716,7 @@ impl Reader<'_, '_> {
         }) else {
             return nothing;
         };
-        self.facts.consumed.extend(["X", "Y"]);
+        self.facts.consumed.mark_all(["X", "Y"]);
         let at = FiniteVector::new(attach);
         let pixels = rotates.is_none() || self.pixel_leaders.contains(self.record.object.as_str());
         let Some(points) = self
@@ -749,7 +749,7 @@ impl Reader<'_, '_> {
         let Some(path) = path else {
             return (at, Vec::new());
         };
-        self.facts.consumed.insert("WayPoints");
+        self.facts.consumed.mark("WayPoints");
         self.facts.consume_typed(
             &["Scalable", "RotatesWithParent", "AutoHorizontal"],
             "App::PropertyBool",
@@ -766,12 +766,12 @@ impl Reader<'_, '_> {
         let vector = |name| optional_vector_property(self.facts.owned, name);
         let [x, y, z] = if self.record.kind == AnnotationRuntimeType::Annotation {
             let position = vector("Position")?;
-            self.facts.consumed.insert("Position");
+            self.facts.consumed.mark("Position");
             position.get()
         } else {
             let base = vector("BasePosition").map_or([0.0; 3], FiniteVector::get);
             let text = vector("TextPosition")?;
-            self.facts.consumed.insert("TextPosition");
+            self.facts.consumed.mark("TextPosition");
             let text = text.get();
             [base[0] + text[0], base[1] + text[1], base[2] + text[2]]
         };
@@ -780,7 +780,7 @@ impl Reader<'_, '_> {
 
     fn lines(&mut self, name: &'static str, lines: Option<Vec<String>>) -> Option<String> {
         let text = lines?.join("\n");
-        self.facts.consumed.insert(name);
+        self.facts.consumed.mark(name);
         (!text.is_empty()).then_some(text)
     }
 
@@ -788,7 +788,7 @@ impl Reader<'_, '_> {
         let stored = text?.join("\n");
         let shown = super::text::plain(&stored);
         if shown == stored {
-            self.facts.consumed.insert("AnnoText");
+            self.facts.consumed.mark("AnnoText");
         }
         (!shown.trim().is_empty()).then_some(shown)
     }
@@ -855,7 +855,7 @@ impl Reader<'_, '_> {
             _ => None,
         };
         if measured.is_some() {
-            self.facts.consumed.insert("MeasureType");
+            self.facts.consumed.mark("MeasureType");
         }
         measured
     }
@@ -874,7 +874,7 @@ impl Reader<'_, '_> {
                 Some("1") => MeasuredAlong::SheetY,
                 _ => return None,
             };
-            self.facts.consumed.insert("DirExtent");
+            self.facts.consumed.mark("DirExtent");
             return Some(along);
         }
         let along = match kind {
@@ -882,7 +882,7 @@ impl Reader<'_, '_> {
             DimensionType::DistanceY => MeasuredAlong::SheetY,
             _ => return None,
         };
-        self.facts.consumed.insert("Type");
+        self.facts.consumed.mark("Type");
         Some(along)
     }
 
@@ -891,7 +891,7 @@ impl Reader<'_, '_> {
         let owned = self.facts.owned;
         let texts = bool_property(owned, "ArbitraryTolerances");
         if texts == Some(false) {
-            self.facts.consumed.insert("ArbitraryTolerances");
+            self.facts.consumed.mark("ArbitraryTolerances");
         }
         let texts = texts == Some(true);
         let equal = bool_property(owned, "EqualTolerance") == Some(true);
@@ -927,7 +927,7 @@ impl Reader<'_, '_> {
         ] {
             let Some(value) = stored else { continue };
             if value == 0.0 || stated && limit == Some(value) {
-                self.facts.consumed.insert(name);
+                self.facts.consumed.mark(name);
             } else if let Some(option) = quantity_option(value, quantity) {
                 self.options.insert(name, option);
             }
@@ -943,7 +943,7 @@ impl Reader<'_, '_> {
         match bool_property(self.facts.owned, "AngleOverride") {
             Some(true) if admitted => {}
             Some(false) => {
-                self.facts.consumed.insert("AngleOverride");
+                self.facts.consumed.mark("AngleOverride");
                 return None;
             }
             _ => return None,
@@ -955,7 +955,7 @@ impl Reader<'_, '_> {
         let (dimension_line, extension_lines) = angle("LineAngle").zip(angle("ExtensionAngle"))?;
         self.facts
             .consumed
-            .extend(["AngleOverride", "LineAngle", "ExtensionAngle"]);
+            .mark_all(["AngleOverride", "LineAngle", "ExtensionAngle"]);
         Some(LineDirections {
             dimension_line,
             extension_lines,

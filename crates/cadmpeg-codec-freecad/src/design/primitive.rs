@@ -212,12 +212,19 @@ pub(super) fn read(
     let mut skew = None;
     if kind.ends_with("Cylinder") || kind.ends_with("Prism") {
         let mut angles = [Some(Angle::ZERO); 2];
+        let mut driven = false;
+        let engine = crate::native::property(properties, "ExpressionEngine");
         for (read, name) in angles.iter_mut().zip(["FirstAngle", "SecondAngle"]) {
             if crate::native::property(properties, name).is_some() {
                 *read = angle(name)?;
+                driven |= engine.is_some_and(|engine| {
+                    engine
+                        .bindings()
+                        .any(|binding| binding.path == name && binding.expression.is_some())
+                });
             }
         }
-        if angles != [Some(Angle::ZERO); 2] {
+        if driven || angles != [Some(Angle::ZERO); 2] {
             skew = Some(angles);
         }
     }
