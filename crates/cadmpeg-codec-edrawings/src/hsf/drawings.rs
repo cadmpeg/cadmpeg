@@ -43,12 +43,14 @@ use super::tree::{
 };
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
+pub(super) use geometry::decode_poly_polyline_points_3d;
 use geometry::{
     decode_circle_or_arc, decode_clip, decode_ellipse, decode_line, decode_nurbs_curve,
     decode_poly_polyline, decode_poly_record, make_curve, nonzero_angle, Affine2D, DecodedClip,
     CURVE_BYTES, RETAIN_DRAWING,
 };
-use text::{apply_colour, decode_alignment, format_named_style, text_rotation};
+pub(super) use text::{apply_colour, decode_alignment};
+use text::{format_named_style, text_rotation};
 
 const MM_PER_M: f64 = super::shape::MILLIMETRES_PER_METRE;
 const KEY_FIT_WIDTH: &str = "fit width";
@@ -67,7 +69,7 @@ const SEG_PERVIEW: &str = "perview";
 const SEG_NAME: &str = "name";
 const ATTR_CURVE_STYLE: &str = "edrawings.curve_style";
 const ATTR_LINE_STYLE: &str = "edrawings.line_style";
-const ATTR_TEXT_COLOUR: &str = "edrawings.text_colour";
+pub(super) const ATTR_TEXT_COLOUR: &str = "edrawings.text_colour";
 const ADMIT_DRAWINGS: &str = "edrawings_drawings";
 const ADMIT_BATCH: usize = 256;
 const TEXT_OVERHEAD_BYTES: u64 = 128;
