@@ -661,27 +661,33 @@ fn isoline(
             .iter()
             .map(|at| at.feet[side].partials[axis].norm())
             .fold(0.0, f64::max);
-        let (low, high) = rows
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), row| {
-                (low.min(row[0]), high.max(row[0]))
-            });
-        if (high - low) * speed > 2.0 * PASSED_MM {
-            continue;
-        }
         let (degree, knots, count) = if axis == 0 {
             (surface.u_degree(), surface.u_knots(), surface.u_count())
         } else {
             (surface.v_degree(), surface.v_knots(), surface.v_count())
         };
-        let mut fixed = 0.5 * (low + high);
-        if let Some(domain) = nurbs_pcurve_parameter_domain(degree, knots.as_ref(), count) {
-            for border in domain.endpoints() {
-                if (border - fixed).abs() * speed <= PASSED_MM {
-                    fixed = border;
-                }
-            }
-        }
+        let borders = nurbs_pcurve_parameter_domain(degree, knots.as_ref(), count)
+            .map(IncreasingParameterInterval::endpoints);
+        let border_at = |fixed: f64| {
+            let mut borders = borders.into_iter().flatten();
+            borders.find(|border| (border - fixed).abs() * speed <= PASSED_MM)
+        };
+        // The feet of points on a seam can lie at both ends of the parameter.
+        let on_borders = rows.iter().map(|row| border_at(row[0]));
+        let fixed = if let Some(borders) = on_borders.collect::<Option<Vec<_>>>() {
+            borders.first().copied()
+        } else {
+            let (low, high) = rows
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), row| {
+                    (low.min(row[0]), high.max(row[0]))
+                });
+            let middle = 0.5 * (low + high);
+            ((high - low) * speed <= 2.0 * PASSED_MM).then(|| border_at(middle).unwrap_or(middle))
+        };
+        let Some(fixed) = fixed else {
+            continue;
+        };
         let rising = rows.windows(2).all(|pair| pair[0][1] < pair[1][1]);
         if !rising && !rows.windows(2).all(|pair| pair[0][1] > pair[1][1]) {
             continue;

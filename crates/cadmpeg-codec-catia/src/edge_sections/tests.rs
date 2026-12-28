@@ -1761,6 +1761,12 @@ fn a_foot_past_a_corner_goes_along_the_nearer_edge() {
 }
 
 fn closed_cylinder(periodic: bool) -> NurbsSurface {
+    closed_tube(periodic, &[[0.0, 0.0], [0.0, 1.0]])
+}
+
+/// A tube of the radius 1 with a seam, whose centers are the Bezier curve with
+/// the poles `[x, z]`.
+fn closed_tube(periodic: bool, centers: &[[f64; 2]]) -> NurbsSurface {
     let q = FRAC_PI_2;
     let w = std::f64::consts::FRAC_1_SQRT_2;
     let ring = [
@@ -1793,12 +1799,24 @@ fn closed_cylinder(periodic: bool) -> NurbsSurface {
             ],
             periodic,
         ),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(
+            u32::try_from(centers.len() - 1).expect("degree"),
+            [vec![0.0; centers.len()], vec![1.0; centers.len()]].concat(),
+            false,
+        ),
         NurbsSurfaceLanes::new(
             ring.iter()
-                .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+                .map(|&(x, y, _)| {
+                    let row = centers.iter();
+                    row.map(|&[along, z]| Point3::new(x + along, y, z))
+                        .collect()
+                })
                 .collect(),
-            Some(ring.iter().map(|&(_, _, wt)| vec![wt, wt]).collect()),
+            Some(
+                ring.iter()
+                    .map(|&(_, _, wt)| vec![wt; centers.len()])
+                    .collect(),
+            ),
         ),
         false,
     )
@@ -1864,6 +1882,27 @@ fn an_edge_that_ends_just_past_a_seam_keeps_its_parameter_curve_on_one_side() {
         assert!(complete(&mut ir).is_empty());
         assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-3, 1.1e-4);
     }
+}
+
+#[test]
+fn an_edge_along_a_seam_is_the_seam_though_its_points_lie_on_both_sides() {
+    let samples = [0.0_f64, 0.2, 0.5, 0.8, 1.0].map(|z| {
+        let (sine, cosine) = (if z == 0.2 || z == 0.8 {
+            -2.0e-6
+        } else {
+            2.0e-6_f64
+        })
+        .sin_cos();
+        Point3::new(cosine + z * (1.0 - z), sine, z)
+    });
+    let centers = [[0.0, 0.0], [0.5, 0.5], [0.0, 1.0]];
+    let tube = || SolvedSurfaceGeometry::Nurbs(closed_tube(false, &centers));
+    let mut ir = edge_between([tube(), tube()], &samples, true);
+    assert!(complete(&mut ir).is_empty());
+    let SolvedCurveGeometry::Nurbs(found) = curve(&ir).0 else {
+        panic!("the seam is a spline");
+    };
+    assert_eq!((found.degree(), found.control_points().len()), (2, 3));
 }
 
 #[test]
