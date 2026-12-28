@@ -30,6 +30,15 @@ pub(in super::super) fn resolved_revolution_axis(
     definition: &crate::feature::definitions::FeatureDefinition,
     transform: &crate::placement::FeatureSectionTransform,
 ) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
+    resolved_revolution_axis_with_points(ctx, definition, transform, None)
+}
+
+fn resolved_revolution_axis_with_points(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    transform: &crate::placement::FeatureSectionTransform,
+    cached_points: Option<&BTreeMap<u32, [f64; 2]>>,
+) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
     let Some(segments) = definition
         .variables
         .as_ref()
@@ -38,7 +47,10 @@ pub(in super::super) fn resolved_revolution_axis(
     else {
         return Ok(None);
     };
-    let points = resolved_section_points(ctx, definition)?;
+    let points = match cached_points {
+        Some(points) => points.clone(),
+        None => resolved_section_points(ctx, definition)?,
+    };
     let mut candidates = segments
         .rows
         .ordinary()
@@ -181,7 +193,10 @@ pub(in super::super) fn revolution_axis_for_transfer(
     extent: Option<PositiveAngle>,
 ) -> Result<Option<RevolutionAxis>, cadmpeg_core::CodecError> {
     let (definition, transform) = section;
-    if let Some(axis) = resolved_revolution_axis(ctx, definition, transform)? {
+    let points = source_carriers.resolved_section_points(ctx, definition)?;
+    if let Some(axis) =
+        resolved_revolution_axis_with_points(ctx, definition, transform, Some(&points))?
+    {
         Ok(Some(axis))
     } else {
         Ok(full_turn_revolution_carrier_axis(
@@ -214,7 +229,10 @@ pub(super) fn feature_revolution_axis_for_transfer(
         .filter(|transform| transform.feature_id == Some(feature_id));
     let transform = transforms.next().filter(|_| transforms.next().is_none());
     let axis = match definition.zip(transform) {
-        Some((definition, transform)) => resolved_revolution_axis(ctx, definition, transform)?,
+        Some((definition, transform)) => {
+            let points = source_carriers.resolved_section_points(ctx, definition)?;
+            resolved_revolution_axis_with_points(ctx, definition, transform, Some(&points))?
+        }
         None => None,
     };
     if let Some(axis) = axis {

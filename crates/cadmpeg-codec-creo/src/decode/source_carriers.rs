@@ -180,7 +180,7 @@ impl CarrierRecord<'_> {
     }
 }
 
-type ResolvedSectionValues = (BTreeMap<u32, [Option<f64>; 2]>, BTreeMap<u32, f64>);
+type ResolvedSectionValues = (BTreeMap<u32, [Option<f64>; 2]>, Option<BTreeMap<u32, f64>>);
 
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
@@ -415,6 +415,42 @@ impl SourceUnitCarriers {
         self.length_scale_mm
     }
 
+    pub(super) fn record_resolved_section_coordinates(
+        &mut self,
+        offset: usize,
+        definition_id: u32,
+        coordinates: BTreeMap<u32, [Option<f64>; 2]>,
+    ) {
+        self.resolved_sections
+            .entry((offset, definition_id))
+            .or_insert((coordinates, None));
+    }
+
+    pub(super) fn resolved_section_coordinates(
+        &self,
+        offset: usize,
+        definition_id: u32,
+    ) -> Option<&BTreeMap<u32, [Option<f64>; 2]>> {
+        self.resolved_sections
+            .get(&(offset, definition_id))
+            .map(|(coordinates, _)| coordinates)
+    }
+
+    pub(super) fn resolved_section_points(
+        &self,
+        ctx: &DecodeContext<'_>,
+        definition: &crate::feature::definitions::FeatureDefinition,
+    ) -> Result<BTreeMap<u32, [f64; 2]>, CodecError> {
+        if let Some(coordinates) =
+            self.resolved_section_coordinates(definition.offset, definition.identity.id())
+        {
+            return Ok(
+                super::sketch::coordinates::resolved_section_points_from_coordinates(coordinates),
+            );
+        }
+        super::sketch::coordinates::resolved_section_points(ctx, definition)
+    }
+
     pub(super) fn record_resolved_section(
         &mut self,
         offset: usize,
@@ -423,7 +459,7 @@ impl SourceUnitCarriers {
         radii: BTreeMap<u32, f64>,
     ) {
         self.resolved_sections
-            .insert((offset, definition_id), (coordinates, radii));
+            .insert((offset, definition_id), (coordinates, Some(radii)));
     }
 
     pub(super) fn take_resolved_section(

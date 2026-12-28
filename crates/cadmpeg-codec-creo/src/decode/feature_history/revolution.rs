@@ -2,7 +2,6 @@
 //! Resolved revolution and extrusion surface and vertex-orbit transfer.
 
 use super::super::native::annotate;
-use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_entity_geometry,
 };
@@ -156,7 +155,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         else {
             continue;
         };
-        let points = resolved_section_points(ctx, definition)?;
+        let points = source_carriers.resolved_section_points(ctx, definition)?;
         let mut generating_ids = BTreeSet::new();
         for id in definition
             .trim_entities

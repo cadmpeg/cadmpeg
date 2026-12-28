@@ -6,7 +6,6 @@ use super::super::feature_history::link::{
     analytic_surface_id_for_feature, generated_surface_id_for_feature, surface_kind_for_geometry,
 };
 use super::super::native::annotate;
-use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_entity_geometry,
 };
@@ -437,7 +436,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         let Some(order_table) = &definition.order_table else {
             continue;
         };
-        let points = resolved_section_points(ctx, definition)?;
+        let points = source_carriers.resolved_section_points(ctx, definition)?;
         let solved = extrusion_solved_segment_ids(definition);
         let segments = definition
             .segments

@@ -177,13 +177,15 @@ pub(in super::super) fn transfer_sketches(
                 coverage.record_family_rows(family, count);
             }
         }
-        let variable_points = resolved_section_coordinates(ctx, definition)?;
-        let mut points = BTreeMap::new();
-        for (point, [u, v]) in &variable_points {
-            if let (Some(u), Some(v)) = (u, v) {
-                points.insert(*point, [*u, *v]);
-            }
-        }
+        let variable_points = match source_carriers
+            .resolved_section_coordinates(definition.offset, definition.identity.id())
+        {
+            Some(cached) => cached.clone(),
+            None => resolved_section_coordinates(ctx, definition)?,
+        };
+        let points = crate::decode::sketch::coordinates::resolved_section_points_from_coordinates(
+            &variable_points,
+        );
         let radii = section_radii_with_coordinates(definition, &variable_points);
         let missing_line_geometry = saved_section_missing_line_geometry(definition);
         let solved = collect_numeric_set(
@@ -868,6 +870,7 @@ pub(in super::super) fn transfer_sketches(
             definition,
             &sketch_id,
             Some(&emitted_entity_geometry),
+            Some(&points),
         )? {
             if !constraint_entities_are_emitted(&constraint.kind, &emitted_entity_ids)
                 || !constraint.kind.is_stated()

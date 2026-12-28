@@ -295,13 +295,19 @@ pub(super) struct CreoFeatureAffectedIdsRecord<'a> {
 }
 
 #[derive(Serialize)]
-pub(super) struct CreoFeatureReplayAffectedIdsRecord<'a> {
-    pub(super) id: String,
+struct CreoReplayAffectedIdsCore<'a> {
     owner_feature_id: u32,
     geometry_ids: &'a [u32],
     edge_ids: &'a [u32],
     geometry_extent: &'static str,
     edge_extent: &'static str,
+}
+
+#[derive(Serialize)]
+pub(super) struct CreoFeatureReplayAffectedIdsRecord<'a> {
+    pub(super) id: String,
+    #[serde(flatten)]
+    core: CreoReplayAffectedIdsCore<'a>,
     pub(super) offset: usize,
     pub(super) source_section: &'a str,
 }
@@ -309,12 +315,9 @@ pub(super) struct CreoFeatureReplayAffectedIdsRecord<'a> {
 #[derive(Serialize)]
 pub(super) struct CreoSurfaceMergeReplayAffectedIdsRecord<'a> {
     pub(super) id: String,
-    owner_feature_id: u32,
-    geometry_ids: &'a [u32],
-    edge_ids: &'a [u32],
+    #[serde(flatten)]
+    core: CreoReplayAffectedIdsCore<'a>,
     quilt_ids: &'a [u32],
-    geometry_extent: &'static str,
-    edge_extent: &'static str,
     quilt_extent: &'static str,
     pub(super) offset: usize,
     pub(super) source_section: &'a str,
@@ -839,6 +842,26 @@ fn offset_record_id(prefix: &str, offset: usize) -> String {
     format!("{prefix}#{offset}")
 }
 
+fn map_offset_records<'a, T, R>(
+    scan: &'a ContainerScan,
+    items: &'a [T],
+    prefix: &str,
+    offset: impl Fn(&T) -> usize,
+    build: impl Fn(&'a T, String, &'a str) -> R,
+) -> Vec<R> {
+    items
+        .iter()
+        .map(|item| {
+            let at = offset(item);
+            build(
+                item,
+                offset_record_id(prefix, at),
+                source_section_ref(scan, at),
+            )
+        })
+        .collect()
+}
+
 fn repeated_number_id(prefix: &str, number: u32, offset: usize, unique: &HashSet<u32>) -> String {
     if unique.contains(&number) {
         format!("{prefix}{number}")
@@ -958,29 +981,32 @@ pub(super) fn feature_entity_table_records(
 pub(super) fn feature_geometry_table_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureGeometryTableRecord<'a>> {
-    let mut records = Vec::new();
-    for table in &scan.features.geometry_tables {
-        let id = offset_record_id("creo:feature:geometry_table", table.offset);
-        records.push(CreoFeatureGeometryTableRecord {
+    map_offset_records(
+        scan,
+        &scan.features.geometry_tables,
+        "creo:feature:geometry_table",
+        |table| table.offset,
+        |table, id, source_section| CreoFeatureGeometryTableRecord {
             id,
             owner_feature_id: table.feature_id,
             kind: &table.kind,
             declared_count: table.count,
             entity_class_id: table.entity_class,
             offset: table.offset,
-            source_section: source_section_ref(scan, table.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn feature_loop_history_entry_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureLoopHistoryEntryRecord<'a>> {
-    let mut records = Vec::new();
-    for entry in &scan.features.loop_history_entries {
-        let id = offset_record_id("creo:feature:loop_history_entry", entry.offset);
-        records.push(CreoFeatureLoopHistoryEntryRecord {
+    map_offset_records(
+        scan,
+        &scan.features.loop_history_entries,
+        "creo:feature:loop_history_entry",
+        |entry| entry.offset,
+        |entry, id, source_section| CreoFeatureLoopHistoryEntryRecord {
             id,
             owner_feature_id: entry.feature_id,
             ordinal: entry.ordinal,
@@ -998,82 +1024,87 @@ pub(super) fn feature_loop_history_entry_records<'a>(
             boundary: &entry.boundary,
             offset: entry.offset,
             end_offset: entry.end_offset,
-            source_section: source_section_ref(scan, entry.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn feature_affected_id_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureAffectedIdsRecord<'a>> {
-    let mut records = Vec::new();
-    for record in &scan.features.affected_ids {
-        let id = offset_record_id("creo:feature:affected_ids", record.offset);
-        records.push(CreoFeatureAffectedIdsRecord {
+    map_offset_records(
+        scan,
+        &scan.features.affected_ids,
+        "creo:feature:affected_ids",
+        |record| record.offset,
+        |record, id, source_section| CreoFeatureAffectedIdsRecord {
             id,
             owner_feature_id: record.feature_id,
             kind: affected_kind(record.kind),
             ids: &record.ids,
             offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn feature_replay_affected_id_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureReplayAffectedIdsRecord<'a>> {
-    let mut records = Vec::new();
-    for record in &scan.features.replay_affected_ids {
-        let id = offset_record_id("creo:feature:replay_affected_ids", record.offset);
-        records.push(CreoFeatureReplayAffectedIdsRecord {
+    map_offset_records(
+        scan,
+        &scan.features.replay_affected_ids,
+        "creo:feature:replay_affected_ids",
+        |record| record.offset,
+        |record, id, source_section| CreoFeatureReplayAffectedIdsRecord {
             id,
-            owner_feature_id: record.feature_id,
-            geometry_ids: &record.geometry_ids,
-            edge_ids: &record.edge_ids,
-            geometry_extent: extent_source(record.geometry_extent),
-            edge_extent: extent_source(record.edge_extent),
+            core: CreoReplayAffectedIdsCore {
+                owner_feature_id: record.feature_id,
+                geometry_ids: &record.geometry_ids,
+                edge_ids: &record.edge_ids,
+                geometry_extent: extent_source(record.geometry_extent),
+                edge_extent: extent_source(record.edge_extent),
+            },
             offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn surface_merge_replay_affected_id_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoSurfaceMergeReplayAffectedIdsRecord<'a>> {
-    let mut records = Vec::new();
-    for record in &scan.features.surface_merge_replay_affected_ids {
-        let id = offset_record_id(
-            "creo:feature:surface_merge_replay_affected_ids",
-            record.offset,
-        );
-        records.push(CreoSurfaceMergeReplayAffectedIdsRecord {
+    map_offset_records(
+        scan,
+        &scan.features.surface_merge_replay_affected_ids,
+        "creo:feature:surface_merge_replay_affected_ids",
+        |record| record.offset,
+        |record, id, source_section| CreoSurfaceMergeReplayAffectedIdsRecord {
             id,
-            owner_feature_id: record.feature_id,
-            geometry_ids: &record.geometry_ids,
-            edge_ids: &record.edge_ids,
+            core: CreoReplayAffectedIdsCore {
+                owner_feature_id: record.feature_id,
+                geometry_ids: &record.geometry_ids,
+                edge_ids: &record.edge_ids,
+                geometry_extent: extent_source(record.geometry_extent),
+                edge_extent: extent_source(record.edge_extent),
+            },
             quilt_ids: &record.quilt_ids,
-            geometry_extent: extent_source(record.geometry_extent),
-            edge_extent: extent_source(record.edge_extent),
             quilt_extent: extent_source(record.quilt_extent),
             offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn feature_loop_restore_direction_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureLoopRestoreDirectionRecord<'a>> {
-    let mut records = Vec::new();
-    for record in &scan.features.loop_restore_directions {
-        let id = offset_record_id("creo:feature:loop_restore_direction", record.offset);
-        records.push(CreoFeatureLoopRestoreDirectionRecord {
+    map_offset_records(
+        scan,
+        &scan.features.loop_restore_directions,
+        "creo:feature:loop_restore_direction",
+        |record| record.offset,
+        |record, id, source_section| CreoFeatureLoopRestoreDirectionRecord {
             id,
             owner_feature_id: record.feature_id,
             lane: match record.lane {
@@ -1082,37 +1113,39 @@ pub(super) fn feature_loop_restore_direction_records<'a>(
             },
             value: record.value,
             offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn feature_revolution_extent_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureRevolutionExtentRecord<'a>> {
-    let mut records = Vec::new();
-    for record in &scan.features.revolution_extents {
-        let id = offset_record_id("creo:feature:revolution_extent", record.offset);
-        records.push(CreoFeatureRevolutionExtentRecord {
+    map_offset_records(
+        scan,
+        &scan.features.revolution_extents,
+        "creo:feature:revolution_extent",
+        |record| record.offset,
+        |record, id, source_section| CreoFeatureRevolutionExtentRecord {
             id,
             owner_feature_id: record.feature_id,
             kind: "full_turn",
             angle_radians: std::f64::consts::TAU,
             offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn feature_choice_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureChoiceRecord<'a>> {
-    let mut records = Vec::new();
-    for choice in &scan.features.choices {
-        let id = offset_record_id("creo:feature:choice", choice.offset);
-        records.push(CreoFeatureChoiceRecord {
+    map_offset_records(
+        scan,
+        &scan.features.choices,
+        "creo:feature:choice",
+        |choice| choice.offset,
+        |choice, id, source_section| CreoFeatureChoiceRecord {
             id,
             owner_feature_id: choice.feature_id,
             label: &choice.label,
@@ -1120,10 +1153,9 @@ pub(super) fn feature_choice_records<'a>(
             payload: (&choice.payload).into(),
             payload_offset: choice.payload_offset,
             offset: choice.offset,
-            source_section: source_section_ref(scan, choice.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 fn feature_rows<'a>(
@@ -1179,10 +1211,12 @@ fn feature_row_record<'a>(
 pub(super) fn feature_choice_field_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureChoiceFieldRecord<'a>> {
-    let mut records = Vec::new();
-    for field in &scan.features.choice_fields {
-        let id = offset_record_id("creo:feature:choice_field", field.offset);
-        records.push(CreoFeatureChoiceFieldRecord {
+    map_offset_records(
+        scan,
+        &scan.features.choice_fields,
+        "creo:feature:choice_field",
+        |field| field.offset,
+        |field, id, source_section| CreoFeatureChoiceFieldRecord {
             id,
             owner_feature_id: field.feature_id,
             choice_label: &field.choice_label,
@@ -1219,10 +1253,9 @@ pub(super) fn feature_choice_field_records<'a>(
                 },
             },
             offset: field.offset,
-            source_section: source_section_ref(scan, field.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn half_edge_records<'a>(scan: &'a ContainerScan) -> Vec<CreoHalfEdgeRecord<'a>> {
@@ -1300,10 +1333,12 @@ pub(super) fn loop_array_frame_records<'a>(
 pub(super) fn loop_array_record_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoLoopArrayRecord<'a>> {
-    let mut records = Vec::new();
-    for record in &scan.loop_arrays.records {
-        let id = offset_record_id("creo:loop_array:record", record.offset);
-        records.push(CreoLoopArrayRecord {
+    map_offset_records(
+        scan,
+        &scan.loop_arrays.records,
+        "creo:loop_array:record",
+        |record| record.offset,
+        |record, id, source_section| CreoLoopArrayRecord {
             id,
             frame_offset: record.frame_offset,
             lo_id: record.lo_id,
@@ -1316,10 +1351,9 @@ pub(super) fn loop_array_record_records<'a>(
             body: (&record.body).into(),
             offset: record.offset,
             body_offset: record.body_offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn topological_vertex_records<'a>(
@@ -2048,51 +2082,53 @@ pub(super) fn surface_prototype_records<'a>(
             record.tabulated_cylinder_cubic_knots()
         });
     }
-    let mut records = Vec::new();
-    for record in prototypes {
-        let id = offset_record_id(
-            &format!("creo:{id_namespace}:surface_prototype"),
-            record.offset,
-        );
-        let family = match &record.family {
-            SurfacePrototypeFamily::Plane => std::borrow::Cow::Borrowed("plane"),
-            SurfacePrototypeFamily::Cylinder => std::borrow::Cow::Borrowed("cylinder"),
-            SurfacePrototypeFamily::Cone => std::borrow::Cow::Borrowed("cone"),
-            SurfacePrototypeFamily::Torus(_) => std::borrow::Cow::Borrowed("torus_or_sphere"),
-            SurfacePrototypeFamily::Spline(_) => std::borrow::Cow::Borrowed("spline"),
-            SurfacePrototypeFamily::Fillet(_) => std::borrow::Cow::Borrowed("fillet"),
-            SurfacePrototypeFamily::Extrusion(_) => std::borrow::Cow::Borrowed("extrusion"),
-            SurfacePrototypeFamily::Other(name) => std::borrow::Cow::Owned(format!("other:{name}")),
-        };
-        let knots = unique_knots.get(&record.offset).copied().flatten();
-        let mut parameters = Vec::new();
-        for parameter in &record.parameters {
-            let value = if parameter.name == "params" {
-                knots.map_or(
-                    SurfaceNamedValueProjection::Generic(&parameter.value),
-                    SurfaceNamedValueProjection::CubicKnots,
-                )
-            } else {
-                SurfaceNamedValueProjection::Generic(&parameter.value)
+    map_offset_records(
+        scan,
+        prototypes,
+        &format!("creo:{id_namespace}:surface_prototype"),
+        |record| record.offset,
+        |record, id, source_section| {
+            let family = match &record.family {
+                SurfacePrototypeFamily::Plane => std::borrow::Cow::Borrowed("plane"),
+                SurfacePrototypeFamily::Cylinder => std::borrow::Cow::Borrowed("cylinder"),
+                SurfacePrototypeFamily::Cone => std::borrow::Cow::Borrowed("cone"),
+                SurfacePrototypeFamily::Torus(_) => std::borrow::Cow::Borrowed("torus_or_sphere"),
+                SurfacePrototypeFamily::Spline(_) => std::borrow::Cow::Borrowed("spline"),
+                SurfacePrototypeFamily::Fillet(_) => std::borrow::Cow::Borrowed("fillet"),
+                SurfacePrototypeFamily::Extrusion(_) => std::borrow::Cow::Borrowed("extrusion"),
+                SurfacePrototypeFamily::Other(name) => {
+                    std::borrow::Cow::Owned(format!("other:{name}"))
+                }
             };
-            parameters.push(CreoSurfaceNamedParameterRecord {
-                name: &parameter.name,
-                value,
-                body: (&parameter.body).into(),
-                offset: parameter.offset,
-                value_offset: parameter.value_offset,
-            });
-        }
-        records.push(CreoSurfacePrototypeRecord {
-            id,
-            declared_family: record.family.name(),
-            family,
-            parameters,
-            offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            let knots = unique_knots.get(&record.offset).copied().flatten();
+            let mut parameters = Vec::new();
+            for parameter in &record.parameters {
+                let value = if parameter.name == "params" {
+                    knots.map_or(
+                        SurfaceNamedValueProjection::Generic(&parameter.value),
+                        SurfaceNamedValueProjection::CubicKnots,
+                    )
+                } else {
+                    SurfaceNamedValueProjection::Generic(&parameter.value)
+                };
+                parameters.push(CreoSurfaceNamedParameterRecord {
+                    name: &parameter.name,
+                    value,
+                    body: (&parameter.body).into(),
+                    offset: parameter.offset,
+                    value_offset: parameter.value_offset,
+                });
+            }
+            CreoSurfacePrototypeRecord {
+                id,
+                declared_family: record.family.name(),
+                family,
+                parameters,
+                offset: record.offset,
+                source_section,
+            }
+        },
+    )
 }
 
 pub(super) fn surface_contour_records<'a>(
@@ -2768,7 +2804,11 @@ pub(super) fn sketch_records<'a>(
                 let (resolved_coordinates, resolved_radii) = match source_carriers
                     .take_resolved_section(definition.offset, definition.identity.id())
                 {
-                    Some(cached) => cached,
+                    Some((coordinates, Some(radii))) => (coordinates, radii),
+                    Some((coordinates, None)) => {
+                        let radii = section_radii_with_coordinates(definition, &coordinates);
+                        (coordinates, radii)
+                    }
                     None => {
                         let coordinates = resolved_section_coordinates(ctx, definition)?;
                         let radii = section_radii_with_coordinates(definition, &coordinates);

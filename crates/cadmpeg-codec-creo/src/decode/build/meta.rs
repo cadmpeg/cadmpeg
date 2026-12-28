@@ -44,6 +44,7 @@ pub(super) fn source_meta(
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    mut source_carriers: Option<&mut super::super::source_carriers::SourceUnitCarriers>,
 ) -> Result<(SourceMeta, cadmpeg_ir::report::decode::Coverage), cadmpeg_core::CodecError> {
     losses.extend(super::super::feature_history::dimensions::diameter_projection_losses(scan));
     let mut attributes = BTreeMap::new();
@@ -697,7 +698,14 @@ pub(super) fn source_meta(
         opaque_lanes,
     );
     for definition in &scan.features.definitions {
-        resolved_section_coordinates_with_losses(ctx, definition, losses)?;
+        let coords = resolved_section_coordinates_with_losses(ctx, definition, losses)?;
+        if let Some(carriers) = source_carriers.as_deref_mut() {
+            carriers.record_resolved_section_coordinates(
+                definition.offset,
+                definition.identity.id(),
+                coords,
+            );
+        }
     }
     coverage.record(
         crate::coverage::DECODED_FEATURE_CIRCLE_SEGMENT_COUNT,
