@@ -912,3 +912,33 @@ fn valid_arrays_report_unprojected_loss_for_each_entity() {
         .count();
     assert_eq!(array_losses, 2, "losses={:#?}", result.report().losses);
 }
+
+#[test]
+fn valid_solid_instances_and_assemblies_report_unprojected_loss() {
+    let source = crate::test_support::test_owned::owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(150, 0, "BLOCK", "00000000", "150,1,2,3,0,0,0,1,0,0,0,1,0;"),
+            OwnedTestEntity::new(124, 0, "XFORM", "00000000", "124,1,0,0,5,0,1,0,0,0,0,1,0;"),
+            OwnedTestEntity::new(430, 0, "SINST", "00000000", "430,1;"),
+            OwnedTestEntity::new(184, 0, "SASM", "00000200", "184,1,1,3;"),
+        ],
+        crate::test_support::FIXTURE_GLOBAL,
+        crate::test_support::test_owned::DirectoryFields {
+            transforms: &[(5, 3)],
+            ..crate::test_support::test_owned::DirectoryFields::default()
+        },
+    );
+    let result = decode(source);
+    let tags = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == IgesLossCode::EntityRetainedUnprojected.kind())
+        .filter_map(|loss| loss.provenance.as_ref().and_then(|p| p.tag.as_deref()))
+        .collect::<Vec<_>>();
+    assert!(
+        tags.contains(&"directory_entry:D5") && tags.contains(&"directory_entry:D7"),
+        "tags={tags:?} losses={:#?}",
+        result.report().losses
+    );
+}

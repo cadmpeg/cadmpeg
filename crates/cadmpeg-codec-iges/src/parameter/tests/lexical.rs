@@ -308,3 +308,94 @@ fn parallel_back_pointer_and_trailing_analysis_match_serial() {
         Some(4299)
     );
 }
+
+#[test]
+fn parameter_real_with_trailing_dot_after_exponent_recovers_with_loss() {
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        110,
+        0,
+        "LINE",
+        "00000000",
+        "110,1.E5.,0.0,0.0,0.0,1.0,0.0;",
+    )]));
+    assert_eq!(
+        result.ir().geometry.curves.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    let line = result.ir().geometry.curves[0]
+        .geometry
+        .solved()
+        .expect("solved line");
+    let cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line) = line else {
+        panic!("expected line curve");
+    };
+    assert!((line.origin().x - 100_000.0).abs() < 1e-6);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("1.E5.")),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn parameter_hollerith_header_crossing_card_keeps_other_fields() {
+    let mut padding = String::new();
+    padding.extend(std::iter::repeat_n('0', 55));
+    let raw = format!("212,2,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,{padding}12HHELLO WORLD!;");
+    let result = decode(owned_test_file_with_raw_parameters(&[
+        OwnedTestEntity::new(212, 0, "NOTE", "00000100", raw),
+    ]));
+    assert_eq!(
+        crate::test_support::code_count(result.report(), IgesLossCode::ParameterDataQuarantined),
+        0,
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::ParameterLiteralUnusable.kind()),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn parameter_hollerith_forbidden_byte_keeps_entity_and_other_fields() {
+    let mut bytes = owned_test_file(&[OwnedTestEntity::new(
+        406,
+        15,
+        "NAME",
+        "00010000",
+        "406,2,5HCafX!,5HWorld;",
+    )]);
+    let pos = bytes
+        .windows(b"CafX!".len())
+        .position(|w| w == b"CafX!")
+        .expect("payload marker");
+    bytes[pos + 3] = 0xE9;
+    let result = decode(bytes);
+    assert_eq!(
+        crate::test_support::code_count(result.report(), IgesLossCode::ParameterDataQuarantined),
+        0,
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::ParameterLiteralUnusable.kind()),
+        "{:#?}",
+        result.report().losses
+    );
+}
