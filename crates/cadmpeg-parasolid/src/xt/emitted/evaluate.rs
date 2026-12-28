@@ -698,12 +698,8 @@ pub(crate) enum HoistedFoot {
     Cone {
         base: cadmpeg_ir::math::Point3,
         axis: cadmpeg_ir::math::Vector3,
-        reference: cadmpeg_ir::math::Vector3,
-        transverse: cadmpeg_ir::math::Vector3,
         radius: f64,
         ratio: f64,
-        slope: f64,
-        init_tan: f64,
         cos_alpha: f64,
         sin_alpha: f64,
         orthonormal: bool,
@@ -751,7 +747,6 @@ impl HoistedFoot {
     #[must_use]
     pub(crate) fn new_solved(solved: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> Option<Self> {
         use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
-        use cadmpeg_ir::math::portable::Portable;
         use cadmpeg_ir::math::Vector3;
         match solved {
             S::Plane(plane) => {
@@ -814,12 +809,8 @@ impl HoistedFoot {
                 Some(Self::Cone {
                     base: cone.origin().get(),
                     axis,
-                    reference,
-                    transverse,
                     radius: cone.radius().get(),
                     ratio: cone.ratio().get(),
-                    slope: half_angle.tan(),
-                    init_tan: half_angle.portable_tan(),
                     cos_alpha,
                     sin_alpha,
                     orthonormal,
@@ -1163,6 +1154,7 @@ impl HoistedFoot {
                     (p.u, p.v)
                 }
             }
+            Self::Cone { .. } => return None,
             Self::Sphere {
                 base,
                 axis,
@@ -1247,7 +1239,7 @@ impl HoistedFoot {
         let mut last = None;
         for step in 0..MAX_FOOT_STEPS {
             let (base, point_offset, du, dv) = match *self {
-                Self::Plane { .. } => return None,
+                Self::Plane { .. } | Self::Cone { .. } => return None,
                 Self::Cylinder {
                     base,
                     axis,
