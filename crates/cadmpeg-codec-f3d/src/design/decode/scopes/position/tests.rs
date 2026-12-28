@@ -431,7 +431,7 @@ fn an_untyped_path_record_before_the_end_of_the_stream_keeps_the_row() {
         read(&bytes, &scope, &types).unwrap().rows[0].path_index,
         Some(0)
     );
-    types.remove(&701);
+    types.insert(701, ("00000000-0000-4000-8000-000000000002", 4));
     let positions = read(&bytes, &scope, &types).unwrap();
     assert!(positions.rows[0].path_index.is_none());
     assert!(positions.rows[0].matrix.is_some());

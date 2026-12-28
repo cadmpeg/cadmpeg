@@ -211,7 +211,6 @@ mod tests {
 
     #[test]
     fn the_omitted_text_counts_unresolved_rows_and_rows_with_native_steps() {
-        let (_, scope, _) = crate::test_support::position::fixture(&[]);
         let row = |target| DesignCapturedPosition {
             flag: false,
             target: Located {
