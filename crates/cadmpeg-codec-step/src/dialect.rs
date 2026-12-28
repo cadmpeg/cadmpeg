@@ -411,16 +411,6 @@ macro_rules! writer_vocabulary {
     ($(#[$all_meta:meta])* $count:literal; $($variant:ident),+ $(,)?) => {
         $(#[$all_meta])*
         pub(crate) const ALL: [Self; $count] = [$(Self::$variant),+];
-        pub(crate) const TARGETS: &'static [TargetDescriptor] = &[
-            $(Self::$variant.descriptor()),+
-        ];
-        pub(crate) const fn from_target_index(index: usize) -> Option<Self> {
-            if index < Self::ALL.len() {
-                Some(Self::ALL[index])
-            } else {
-                None
-            }
-        }
     };
 }
 
@@ -441,6 +431,7 @@ impl StepSchema {
     );
 
     pub(crate) const DEFAULT_INDEX: usize = 2;
+    #[cfg(test)]
     pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
 
     /// Exact schema identifier written in `FILE_SCHEMA`.
@@ -550,6 +541,73 @@ impl StepSchema {
                 "ap242_managed_model_based_3d_engineering",
                 2022,
             ),
+        }
+    }
+}
+
+/// Every write target exposed by [`crate::StepCodec`]'s encoder catalog.
+///
+/// The first six rows delegate directly to [`StepSchema`] (Part 21 clear-text
+/// exchanges). The two AP242 XML rows emit BO-Model XML (ISO/TS 10303-3001) and
+/// Domain Model XML (ISO/TS 10303-4442) packages respectively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum StepWriteTarget {
+    Part21(StepSchema),
+    Ap242BoModelXml,
+    Ap242DomainModelXml,
+}
+
+impl StepWriteTarget {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Part21(StepSchema::Ap203Edition1),
+        Self::Part21(StepSchema::Ap203Edition2),
+        Self::Part21(StepSchema::Ap214),
+        Self::Part21(StepSchema::Ap242Edition1),
+        Self::Part21(StepSchema::Ap242Edition2),
+        Self::Part21(StepSchema::Ap242Edition3),
+        Self::Ap242BoModelXml,
+        Self::Ap242DomainModelXml,
+    ];
+
+    pub(crate) const TARGETS: &'static [TargetDescriptor] = &[
+        Self::ALL[0].descriptor(),
+        Self::ALL[1].descriptor(),
+        Self::ALL[2].descriptor(),
+        Self::ALL[3].descriptor(),
+        Self::ALL[4].descriptor(),
+        Self::ALL[5].descriptor(),
+        Self::ALL[6].descriptor(),
+        Self::ALL[7].descriptor(),
+    ];
+
+    pub(crate) const DEFAULT_INDEX: usize = StepSchema::DEFAULT_INDEX;
+    pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
+
+    pub(crate) const fn from_target_index(index: usize) -> Option<Self> {
+        if index < Self::ALL.len() {
+            Some(Self::ALL[index])
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn descriptor(self) -> TargetDescriptor {
+        match self {
+            Self::Part21(schema) => schema.descriptor(),
+            Self::Ap242BoModelXml => TargetDescriptor {
+                id: STEP_AP242_BO_MODEL_XML,
+                aliases: ["ap242-bo-model-xml", "bo-model-xml", "stpx-bo"].as_slice(),
+            },
+            Self::Ap242DomainModelXml => TargetDescriptor {
+                id: STEP_AP242_DOMAIN_MODEL_XML,
+                aliases: [
+                    "ap242-domain-model-xml",
+                    "domain-model-xml",
+                    "stpx",
+                    "stpxz",
+                ]
+                .as_slice(),
+            },
         }
     }
 }

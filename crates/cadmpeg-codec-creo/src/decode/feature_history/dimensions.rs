@@ -17,6 +17,45 @@ use super::super::sketch_ids::{
     sketch_identity_scope,
 };
 
+pub(in super::super) fn has_feature_form(
+    scan: &ContainerScan,
+    feature_id: u32,
+    class: crate::feature::schema::SchemaClass,
+    form: u32,
+) -> bool {
+    let mut rows = scan
+        .features
+        .rows
+        .iter()
+        .filter(|row| row.feature_id == feature_id)
+        .peekable();
+    rows.peek().is_some()
+        && rows.all(|row| row.root_schema_class == Some(class) && row.feature_form() == Some(form))
+}
+
+pub(in super::super) fn unique_dimension_value<T: PartialEq>(
+    dimensions: &[crate::feature::dimensions::ModelDimension],
+    feature_id: u32,
+    dim_type: u32,
+    convert: impl Fn(f64) -> Option<T>,
+) -> Option<T> {
+    let mut value = None;
+    for dimension in dimensions
+        .iter()
+        .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == dim_type)
+    {
+        let candidate = convert(dimension.value?)?;
+        if value
+            .as_ref()
+            .is_some_and(|previous| previous != &candidate)
+        {
+            return None;
+        }
+        value = Some(candidate);
+    }
+    value
+}
+
 pub(in crate::decode) fn dimension_measurement_value(
     dimension: &crate::feature::definitions::FeatureDimension,
 ) -> Option<f64> {
@@ -286,7 +325,7 @@ pub(in super::super) fn transfer_feature_dimensions(
             },
             dependencies: Vec::new(),
             native_ref: feature_sketch_record_id_in_scan(scan, definition),
-        })?;
+        });
     }
     Ok((transferred, relation_parameters))
 }

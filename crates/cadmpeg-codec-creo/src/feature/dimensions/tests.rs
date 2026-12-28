@@ -147,3 +147,22 @@ fn shell_wall_dimension_requires_unique_positive_kind_209() {
     let rows = make(&[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(unread)]);
     assert_eq!(super::shell_thickness(&rows, 100), None);
 }
+
+#[test]
+fn shell_wall_dimension_ignores_unrelated_dimension_kind() {
+    let rows = [
+        ModelDimension {
+            offset: 0,
+            dim_type: 209,
+            feature_id: Some(100),
+            value: Some(2.5),
+        },
+        ModelDimension {
+            offset: 10,
+            dim_type: 21,
+            feature_id: Some(100),
+            value: Some(45.0),
+        },
+    ];
+    assert_eq!(super::shell_thickness(&rows, 100), Some(positive(2.5)));
+}
