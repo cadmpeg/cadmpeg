@@ -7,6 +7,7 @@ use crate::design::edge_resolve::{
     fillet_scope_groups, partition_leftover_treatment_groups, ScopeGroupSelection,
     ScopeTreatmentGroup, ScopeTreatmentInputs,
 };
+use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::edge_identity::{
@@ -82,9 +83,9 @@ fn scope() -> Scope {
 fn inputs(scope: &Scope) -> ScopeTreatmentInputs<'_> {
     ScopeTreatmentInputs {
         groups: &scope.groups,
-        operands: &scope.operands,
-        identity_operands: &scope.identities,
-        vertex_operands: &[],
+        operands: Operands::held(&scope.operands),
+        identity_operands: Operands::held(&scope.identities),
+        vertex_operands: Operands::held(&[]),
         histories: &[],
         previous_state_id: Some(7),
     }

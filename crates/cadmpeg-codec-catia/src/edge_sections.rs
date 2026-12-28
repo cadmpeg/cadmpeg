@@ -568,7 +568,7 @@ fn lies_on(others: &Sides<'_, '_, '_, '_>, found: &Completed) -> Result<bool, Co
     let mut near = Vec::new();
     for step in 0..=LIFT_STEPS {
         let fraction = f64::from(step) / f64::from(LIFT_STEPS);
-        let point = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+        let point = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             others.ctx,
             &found.geometry,
             low + (high - low) * fraction,
@@ -955,7 +955,7 @@ fn fitted_lift(
             for step in 0..LIFT_STEPS {
                 let fraction = (f64::from(step) + 0.5) / f64::from(LIFT_STEPS);
                 let parameter = low + (high - low) * fraction;
-                let point = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+                let point = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                     sides.ctx, geometry, parameter,
                 ))?;
                 let (Some(point), Some(lifted)) = (point, at(parameter)?) else {
@@ -1193,7 +1193,7 @@ fn meets(
     ends: [Point3; 2],
 ) -> Result<bool, ResourceLimit> {
     for (parameter, end) in found.range.endpoints().into_iter().zip(ends) {
-        let point = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+        let point = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             ctx,
             &found.geometry,
             parameter,

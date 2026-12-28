@@ -4,7 +4,7 @@
 use super::super::expr::{parts_copies, pitch_total, turn_degrees};
 use super::{
     configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
-    welded, Construct, EntityIndices, SketchEntityMap,
+    welded, Construct, EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
 };
 use crate::history::{rounded_turn, COUNT_EXTENT};
 use cadmpeg_core::{json, CodecError};
@@ -20,7 +20,6 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const POINT_AGREEMENT_MM: f64 = 1.0e-7;
 const RADIUS_AGREEMENT_MM: f64 = 1.0e-8;
 
 fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<String>), CodecError> {

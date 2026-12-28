@@ -76,34 +76,58 @@ fn take_key(rest: &str) -> serde_json::Result<(Cow<'_, str>, &str)> {
     Ok((key, after))
 }
 
+fn scan_delimited<'a, E>(
+    json: &'a str,
+    open: char,
+    close: char,
+    expected: &'static str,
+    mut on_item: impl FnMut(&'a str) -> Result<&'a str, E>,
+    map_err: impl Fn(serde_json::Error) -> E,
+) -> Result<(), E> {
+    let Some(mut rest) = trim_json_ws(json).strip_prefix(open) else {
+        return Err(map_err(de::Error::custom(expected)));
+    };
+    rest = trim_json_ws(rest);
+    if let Some(after) = rest.strip_prefix(close) {
+        return ensure_eof(after).map_err(&map_err);
+    }
+    loop {
+        rest = trim_json_ws(on_item(rest)?);
+        if let Some(after_comma) = rest.strip_prefix(',') {
+            rest = trim_json_ws(after_comma);
+        } else if let Some(after_close) = rest.strip_prefix(close) {
+            return ensure_eof(after_close).map_err(&map_err);
+        } else {
+            return Err(map_err(de::Error::custom(if close == '}' {
+                "expected `,` or `}`"
+            } else {
+                "expected `,` or `]`"
+            })));
+        }
+    }
+}
+
 fn scan_object<'a, E>(
     json: &'a str,
     mut on_member: impl FnMut(Cow<'a, str>, &'a str) -> Result<(), E>,
     map_err: impl Fn(serde_json::Error) -> E,
 ) -> Result<(), E> {
-    let Some(mut rest) = trim_json_ws(json).strip_prefix('{') else {
-        return Err(map_err(de::Error::custom("expected a JSON object")));
-    };
-    rest = trim_json_ws(rest);
-    if let Some(after) = rest.strip_prefix('}') {
-        return ensure_eof(after).map_err(&map_err);
-    }
-    loop {
-        let (key, after_key) = take_key(rest).map_err(&map_err)?;
-        let Some(after_colon) = trim_json_ws(after_key).strip_prefix(':') else {
-            return Err(map_err(de::Error::custom("expected `:`")));
-        };
-        let (value, after_value) = take_value(after_colon).map_err(&map_err)?;
-        on_member(key, value)?;
-        rest = trim_json_ws(after_value);
-        if let Some(after_comma) = rest.strip_prefix(',') {
-            rest = trim_json_ws(after_comma);
-        } else if let Some(after_close) = rest.strip_prefix('}') {
-            return ensure_eof(after_close).map_err(&map_err);
-        } else {
-            return Err(map_err(de::Error::custom("expected `,` or `}`")));
-        }
-    }
+    scan_delimited(
+        json,
+        '{',
+        '}',
+        "expected a JSON object",
+        |rest| {
+            let (key, after_key) = take_key(rest).map_err(&map_err)?;
+            let Some(after_colon) = trim_json_ws(after_key).strip_prefix(':') else {
+                return Err(map_err(de::Error::custom("expected `:`")));
+            };
+            let (value, after_value) = take_value(after_colon).map_err(&map_err)?;
+            on_member(key, value)?;
+            Ok(after_value)
+        },
+        &map_err,
+    )
 }
 
 fn scan_array<'a, E>(
@@ -111,28 +135,21 @@ fn scan_array<'a, E>(
     mut on_element: impl FnMut(&'a str) -> Result<(), E>,
     map_err: impl Fn(serde_json::Error) -> E,
 ) -> Result<(), E> {
-    let Some(mut rest) = trim_json_ws(json).strip_prefix('[') else {
-        return Err(map_err(de::Error::custom("expected a JSON array")));
-    };
-    rest = trim_json_ws(rest);
-    if let Some(after) = rest.strip_prefix(']') {
-        return ensure_eof(after).map_err(&map_err);
-    }
-    loop {
-        let (value, after_value) = take_value(rest).map_err(&map_err)?;
-        on_element(value)?;
-        rest = trim_json_ws(after_value);
-        if let Some(after_comma) = rest.strip_prefix(',') {
-            rest = trim_json_ws(after_comma);
-        } else if let Some(after_close) = rest.strip_prefix(']') {
-            return ensure_eof(after_close).map_err(&map_err);
-        } else {
-            return Err(map_err(de::Error::custom("expected `,` or `]`")));
-        }
-    }
+    scan_delimited(
+        json,
+        '[',
+        ']',
+        "expected a JSON array",
+        |rest| {
+            let (value, after_value) = take_value(rest).map_err(&map_err)?;
+            on_element(value)?;
+            Ok(after_value)
+        },
+        &map_err,
+    )
 }
 
-pub(super) fn emit<S: ser::Serializer>(
+pub(crate) fn emit<S: ser::Serializer>(
     json: &str,
     serializer: S,
     depth: usize,
@@ -180,28 +197,34 @@ pub(super) fn emit<S: ser::Serializer>(
         return ser::SerializeMap::end(map);
     }
     let mut deserializer = serde_json::Deserializer::from_str(trimmed);
-    let emitted = de::Deserializer::deserialize_any(&mut deserializer, EmitScalar(serializer))
-        .map_err(de_to_ser)?;
+    let emitted =
+        de::Deserializer::deserialize_any(&mut deserializer, Transcode::<_, false>(serializer))
+            .map_err(de_to_ser)?;
     deserializer.end().map_err(de_to_ser)?;
     Ok(emitted)
 }
 
-pub(super) fn transcode<S: ser::Serializer>(json: &str, serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn transcode<S: ser::Serializer>(json: &str, serializer: S) -> Result<S::Ok, S::Error> {
     let mut deserializer = serde_json::Deserializer::from_str(json);
     deserializer.disable_recursion_limit();
-    let written = de::Deserializer::deserialize_any(&mut deserializer, Transcode(serializer))
-        .map_err(de_to_ser)?;
+    let written =
+        de::Deserializer::deserialize_any(&mut deserializer, Transcode::<_, true>(serializer))
+            .map_err(de_to_ser)?;
     deserializer.end().map_err(de_to_ser)?;
     Ok(written)
 }
 
-struct Transcode<S>(S);
+struct Transcode<S, const COMPOUND: bool>(S);
 
-impl<'de, S: ser::Serializer> de::Visitor<'de> for Transcode<S> {
+impl<'de, S: ser::Serializer, const COMPOUND: bool> de::Visitor<'de> for Transcode<S, COMPOUND> {
     type Value = S::Ok;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str("a JSON value")
+        formatter.write_str(if COMPOUND {
+            "a JSON value"
+        } else {
+            "a JSON scalar value"
+        })
     }
 
     fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
@@ -220,6 +243,14 @@ impl<'de, S: ser::Serializer> de::Visitor<'de> for Transcode<S> {
         self.0.serialize_u64(value).map_err(ser_to_de)
     }
 
+    fn visit_i128<E: de::Error>(self, value: i128) -> Result<Self::Value, E> {
+        self.0.serialize_i128(value).map_err(ser_to_de)
+    }
+
+    fn visit_u128<E: de::Error>(self, value: u128) -> Result<Self::Value, E> {
+        self.0.serialize_u128(value).map_err(ser_to_de)
+    }
+
     fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
         self.0.serialize_f64(value).map_err(ser_to_de)
     }
@@ -229,6 +260,9 @@ impl<'de, S: ser::Serializer> de::Visitor<'de> for Transcode<S> {
     }
 
     fn visit_seq<A: de::SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+        if !COMPOUND {
+            return Err(de::Error::invalid_type(de::Unexpected::Seq, &self));
+        }
         let mut sequence = self
             .0
             .serialize_seq(access.size_hint())
@@ -238,6 +272,9 @@ impl<'de, S: ser::Serializer> de::Visitor<'de> for Transcode<S> {
     }
 
     fn visit_map<A: de::MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+        if !COMPOUND {
+            return Err(de::Error::invalid_type(de::Unexpected::Map, &self));
+        }
         let mut map = self
             .0
             .serialize_map(access.size_hint())
@@ -290,7 +327,7 @@ impl<'de, D: de::Deserializer<'de>> ser::Serialize for Pending<D> {
             .take()
             .ok_or_else(|| ser::Error::custom("a stored native value is read once"))?;
         deserializer
-            .deserialize_any(Transcode(serializer))
+            .deserialize_any(Transcode::<_, true>(serializer))
             .map_err(de_to_ser)
     }
 }
@@ -378,7 +415,7 @@ impl<'de> de::Visitor<'de> for Plain {
     }
 }
 
-pub(super) fn member<'a>(json: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn member<'a>(json: &'a str, name: &str) -> Option<&'a str> {
     let mut found = None;
     scan_object(
         json,
@@ -394,9 +431,9 @@ pub(super) fn member<'a>(json: &'a str, name: &str) -> Option<&'a str> {
     found
 }
 
-pub(super) type MemberTexts<'a> = Vec<(Cow<'a, str>, &'a str)>;
+pub(crate) type MemberTexts<'a> = Vec<(Cow<'a, str>, &'a str)>;
 
-pub(super) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool {
+pub(crate) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool {
     scan_object(
         json,
         |key, value| {
@@ -408,12 +445,12 @@ pub(super) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool 
     .is_ok()
 }
 
-pub(super) struct Elements<'a> {
+pub(crate) struct Elements<'a> {
     rest: Option<&'a str>,
 }
 
 impl<'a> Elements<'a> {
-    pub(super) fn of(json: &'a str) -> Option<Self> {
+    pub(crate) fn of(json: &'a str) -> Option<Self> {
         let rest = trim_json_ws(json).strip_prefix('[')?;
         Some(Self { rest: Some(rest) })
     }
@@ -440,48 +477,6 @@ fn ser_to_de<S: ser::Error, D: de::Error>(error: S) -> D {
 
 fn de_to_ser<D: de::Error, S: ser::Error>(error: D) -> S {
     ser::Error::custom(error)
-}
-
-struct EmitScalar<S>(S);
-
-impl<S: ser::Serializer> de::Visitor<'_> for EmitScalar<S> {
-    type Value = S::Ok;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str("a JSON scalar value")
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        self.0.serialize_unit().map_err(ser_to_de)
-    }
-
-    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
-        self.0.serialize_bool(value).map_err(ser_to_de)
-    }
-
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
-        self.0.serialize_i64(value).map_err(ser_to_de)
-    }
-
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
-        self.0.serialize_u64(value).map_err(ser_to_de)
-    }
-
-    fn visit_i128<E: de::Error>(self, value: i128) -> Result<Self::Value, E> {
-        self.0.serialize_i128(value).map_err(ser_to_de)
-    }
-
-    fn visit_u128<E: de::Error>(self, value: u128) -> Result<Self::Value, E> {
-        self.0.serialize_u128(value).map_err(ser_to_de)
-    }
-
-    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
-        self.0.serialize_f64(value).map_err(ser_to_de)
-    }
-
-    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
-        self.0.serialize_str(value).map_err(ser_to_de)
-    }
 }
 
 struct Replay<'a> {
@@ -532,7 +527,7 @@ impl<'de> de::Visitor<'de> for Key {
 mod tests {
 
     use super::emit;
-    use crate::native::MAX_NATIVE_NESTING_DEPTH;
+    use crate::json_text::MAX_NATIVE_NESTING_DEPTH;
     use cadmpeg_core::serde_erase::json;
     use serde_json::Value;
 

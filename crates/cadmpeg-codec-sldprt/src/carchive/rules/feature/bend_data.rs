@@ -2,6 +2,7 @@
 //! A Convert to Sheet Metal bend element's data (`moSingleBendData_c`).
 
 use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
+use crate::carchive::rules::sketch::three_sentinel_head_at;
 use crate::layout::bend_line_reference_tail as tail;
 
 const BEND_FLAG_MAX: u32 = 1;
@@ -27,9 +28,7 @@ pub(crate) fn line_tail(r: &mut Reader<'_>) -> Res<Option<V>> {
         return Ok(None);
     };
     let at = run + super::M12345.len();
-    if !(r.zeros(at + tail::ZERO, tail::VERSION - tail::ZERO)
-        && super::isver(r, at + tail::VERSION)
-        && r.zeros(at + tail::VERSION_GAP, tail::MINUS_ONE - tail::VERSION_GAP)
+    if !(three_sentinel_head_at(r, run)
         && r.ffs(at + tail::MINUS_ONE, tail::VALUES_LEAD - tail::MINUS_ONE)
         && r.zeros(at + tail::VALUES_LEAD, tail::VALUES - tail::VALUES_LEAD)
         && r.zeros(at + tail::TRAILER, tail::LEN - tail::TRAILER))

@@ -289,7 +289,7 @@ impl Reader {
 fn json(text: &[u8]) -> Option<Value> {
     std::str::from_utf8(text)
         .ok()
-        .and_then(|text| cadmpeg_ir::native::replay::value(text).ok())
+        .and_then(|text| cadmpeg_ir::json_text::replay::value(text).ok())
 }
 
 fn string(text: &[u8]) -> Option<String> {

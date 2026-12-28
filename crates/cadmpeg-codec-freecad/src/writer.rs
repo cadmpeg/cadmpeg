@@ -182,6 +182,13 @@ fn write_seekable(
          their stored shapes, and their schema-2 declarations hold no recompute mark",
         written.stale,
     ));
+    for id in written.omitted_text {
+        losses.push(
+            crate::loss::FreecadLossCode::WriterRecordOmitted.note(format!(
+                "FCStd export omits control characters in {id}: XML has no form for them"
+            )),
+        );
+    }
     let notes = vec![
         format!(
             "semantic FCStd archive written for {} (SchemaVersion={} FileVersion={})",
@@ -278,6 +285,7 @@ struct WrittenDocument {
     stale: BTreeSet<String>,
     unheld: BTreeSet<String>,
     omitted_properties: Vec<String>,
+    omitted_text: Vec<String>,
     members: HashSet<String>,
 }
 
@@ -289,6 +297,7 @@ impl WrittenDocument {
         held: &HashSet<&str>,
         stale: BTreeSet<String>,
         unheld: Unheld,
+        omitted_text: Vec<String>,
     ) -> Self {
         let (objects, extensions) = declarations;
         let none = BTreeSet::new();
@@ -301,6 +310,7 @@ impl WrittenDocument {
             stale,
             unheld: unheld.emptied,
             omitted_properties: unheld.omitted,
+            omitted_text,
             members: unheld.members,
         }
     }
@@ -452,6 +462,7 @@ fn written_document(
             )?;
             let unheld =
                 Unheld::split(properties, originals, &unheld, (&kept, &left_out), &removed);
+            let omitted_text = kept_omitted_text(patch.omitted_text, &left_out);
             return Ok(WrittenDocument::read_back_as(
                 written.xml,
                 &written.graph,
@@ -459,6 +470,7 @@ fn written_document(
                 &held,
                 written.stale,
                 unheld,
+                omitted_text,
             ));
         }
         fall_back(&mut writable, &mut stored, &mut kept, differing);
@@ -470,6 +482,13 @@ fn written_document(
         &held,
         &removed,
     )
+}
+
+fn kept_omitted_text(omitted_text: Vec<String>, left_out: &BTreeSet<String>) -> Vec<String> {
+    omitted_text
+        .into_iter()
+        .filter(|id| !left_out.contains(id))
+        .collect()
 }
 
 struct Written {
@@ -686,6 +705,7 @@ fn stored_document(
                     held,
                     stale,
                     unheld,
+                    patch.omitted_text,
                 ));
             }
         }
@@ -696,6 +716,7 @@ fn stored_document(
         stale: BTreeSet::new(),
         unheld: BTreeSet::new(),
         omitted_properties: Vec::new(),
+        omitted_text: Vec::new(),
         members: HashSet::new(),
     })
 }
@@ -1021,6 +1042,7 @@ struct PatchedProperties {
     changed_inputs: HashSet<String>,
     edited: BTreeSet<String>,
     unwritten: BTreeSet<String>,
+    omitted_text: Vec<String>,
 }
 
 fn patch_document(
@@ -1039,6 +1061,7 @@ fn patch_document(
         changed_inputs: HashSet::new(),
         edited: BTreeSet::new(),
         unwritten: BTreeSet::new(),
+        omitted_text: Vec::new(),
     };
     let mut cursor = 0usize;
     for property in ordered {
@@ -1046,7 +1069,7 @@ fn patch_document(
             patched.unwritten.insert(property.id.clone());
             continue;
         };
-        let serialized = match serialize_property(ctx, property) {
+        let (serialized, dropped_text) = match serialize_property(ctx, property) {
             Ok(serialized) => serialized,
             Err(error) => {
                 recover(error)?;
@@ -1054,6 +1077,9 @@ fn patch_document(
                 continue;
             }
         };
+        if dropped_text {
+            patched.omitted_text.push(property.id.clone());
+        }
         if serialized != property.xml.text() {
             patched.edited.insert(property.id.clone());
             if crate::mutation::requires_recompute(property) {
@@ -1095,12 +1121,12 @@ fn parse_retained<'input>(
 fn serialize_property(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
-) -> Result<String, CodecError> {
+) -> Result<(String, bool), CodecError> {
     let wrapped = format!("<Root>{}</Root>", property.xml.text());
     let parsed = parse_retained(ctx, &wrapped, RETAINED_PROPERTY)?;
     validate_property_wrapper(&parsed, property)?;
     if matches!(property.body, PropertyBody::Unreadable(_)) {
-        return Ok(property.xml.text().to_owned());
+        return Ok((property.xml.text().to_owned(), false));
     }
     let mut replacement = property.xml.text().to_owned();
 
@@ -1122,8 +1148,10 @@ fn serialize_property(
         )));
     }
     let mut edits = Vec::new();
+    let mut dropped = false;
     for (value, (start, end)) in property.values().iter().zip(source_ranges) {
-        let serialized = serialize_value(ctx, value)?;
+        let (serialized, value_dropped) = serialize_value(ctx, value)?;
+        dropped |= value_dropped;
         if serialized == value.raw_xml {
             continue;
         }
@@ -1145,7 +1173,7 @@ fn serialize_property(
     for (start, end, serialized) in edits.into_iter().rev() {
         replacement.replace_range(start..end, &serialized);
     }
-    Ok(replacement)
+    Ok((replacement, dropped))
 }
 
 fn validate_property_wrapper(
@@ -1179,7 +1207,10 @@ fn validate_property_wrapper(
     Ok(())
 }
 
-fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<String, CodecError> {
+fn serialize_value(
+    ctx: &DecodeContext<'_>,
+    value: &ValueRecord,
+) -> Result<(String, bool), CodecError> {
     let wrapped = format!("<Root>{}</Root>", value.raw_xml);
     let parsed = parse_retained(ctx, &wrapped, RETAINED_VALUE)?;
     let original = parsed
@@ -1198,7 +1229,7 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         && original_attributes == value.attributes
         && original_text == value.text
     {
-        return Ok(value.raw_xml.clone());
+        return Ok((value.raw_xml.clone(), false));
     }
     if original.children().any(|node| node.is_element()) {
         return Err(CodecError::NotImplemented(format!(
@@ -1207,26 +1238,27 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         )));
     }
     let mut serialized = String::new();
+    let mut dropped = false;
     serialized.push('<');
     serialized.push_str(&value.tag);
     for (name, content) in &value.attributes {
         serialized.push(' ');
         serialized.push_str(name);
         serialized.push_str("=\"");
-        push_xml(&mut serialized, content, XmlPlace::Attribute);
+        dropped |= push_xml(&mut serialized, content, XmlPlace::Attribute);
         serialized.push('"');
     }
     match &value.text {
         Some(text) => {
             serialized.push('>');
-            push_xml(&mut serialized, text, XmlPlace::Content);
+            dropped |= push_xml(&mut serialized, text, XmlPlace::Content);
             serialized.push_str("</");
             serialized.push_str(&value.tag);
             serialized.push('>');
         }
         None => serialized.push_str("/>"),
     }
-    Ok(serialized)
+    Ok((serialized, dropped))
 }
 
 #[cfg(test)]

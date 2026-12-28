@@ -5,22 +5,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native_refs;
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::report::Severity;
 
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    const RULE: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("native_links.native-ref-does-not-resolve");
     native_refs::of_model(&ir.model, &mut |owner, target| {
-        if !ids.native_record_owns(target.as_str()) {
-            super::record_finding(
-                findings,
-                Check::NativeLinks,
-                Severity::Error,
-                Some(owner),
-                cadmpeg_ir::rule!(
-                    "native_links.native-ref-does-not-resolve",
-                    "native_ref `{target}` does not resolve"
-                ),
-            );
-        }
+        super::check_native_ref(ids, Check::NativeLinks, &RULE, owner, target, findings);
     });
 }
 

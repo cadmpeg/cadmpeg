@@ -706,61 +706,8 @@ impl DesignHoleFaceSelection {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DesignHoleFaceSelectionWire {
-    /// Indexed record carrying the persistent selection envelope.
-    record_index: u32,
-    /// Byte offset of the selection envelope header.
-    byte_offset: u64,
-    /// Source per-file dynamic primary class tag.
-    class_tag: String,
-    /// Asset UUID qualifying the selection namespace.
-    asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
-    asset_id_offset: u64,
-    /// UUID of the selection context.
-    context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    context_id_offset: u64,
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    serialization_form: SelectionSerializationForm,
-    /// Nested indexed record carrying the persistent identity.
-    identity_record_index: u32,
-    /// Byte offset of the nested identity record.
-    identity_record_offset: u64,
-    /// Primary persistent identity of the selected face.
-    primary_identity: u64,
-    /// Byte offset of the primary persistent identity.
-    primary_identity_offset: u64,
-    /// Optional secondary persistent identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_secondary_identity"
-    )]
-    secondary_identity: Option<u64>,
-    /// Byte offset of the optional secondary persistent identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_secondary_identity_offset"
-    )]
-    secondary_identity_offset: Option<u64>,
-    /// Optional secondary identity of a selected Sketch curve.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_curve_secondary_identity"
-    )]
-    curve_secondary_identity: Option<u64>,
-    /// Byte offset of the optional Sketch-curve secondary identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_curve_secondary_identity_offset"
-    )]
-    curve_secondary_identity_offset: Option<u64>,
-    /// History-qualified face proofs for the primary identity.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
+    #[serde(flatten)]
+    envelope: crate::records::topology::entity_selection::EntitySelectionEnvelopeWire,
     /// Face slot that the stored placement selects where the identity binds no face.
     #[serde(
         default,
@@ -768,104 +715,74 @@ struct DesignHoleFaceSelectionWire {
         deserialize_with = "deserialize_placement_face"
     )]
     placement_face: Option<DesignPlacementFace>,
-    /// Indexed record immediately following the selection envelope.
-    next_record_index: u32,
-    /// Byte offset of the following indexed record.
-    next_byte_offset: u64,
 }
 
 impl TryFrom<DesignHoleFaceSelectionWire> for DesignHoleFaceSelection {
     type Error = String;
     fn try_from(wire: DesignHoleFaceSelectionWire) -> Result<Self, Self::Error> {
+        let envelope = wire.envelope.into_parts()?;
         Ok(Self {
-            record_index: wire.record_index,
-            byte_offset: wire.byte_offset,
-            class_tag: wire.class_tag.try_into()?,
-            asset_id: wire.asset_id,
-            asset_id_offset: wire.asset_id_offset,
-            context_id: wire.context_id,
-            context_id_offset: wire.context_id_offset,
-            serialization_form: wire.serialization_form,
-            identity_record_index: wire.identity_record_index,
-            identity_record_offset: wire.identity_record_offset,
-            primary_identity: wire.primary_identity,
-            primary_identity_offset: wire.primary_identity_offset,
-            secondary: DesignSecondaryIdentity::from_wire(
-                Located::from_wire(
-                    wire.secondary_identity,
-                    wire.secondary_identity_offset,
-                    "secondary_identity",
-                )?,
-                Located::from_wire(
-                    wire.curve_secondary_identity,
-                    wire.curve_secondary_identity_offset,
-                    "curve_secondary_identity",
-                )?,
-            )?,
-            historical_face_candidates: wire.historical_face_candidates,
+            record_index: envelope.record_index,
+            byte_offset: envelope.byte_offset,
+            class_tag: envelope.class_tag,
+            asset_id: envelope.asset_id,
+            asset_id_offset: envelope.asset_id_offset,
+            context_id: envelope.context_id,
+            context_id_offset: envelope.context_id_offset,
+            serialization_form: envelope.serialization_form,
+            identity_record_index: envelope.identity_record_index,
+            identity_record_offset: envelope.identity_record_offset,
+            primary_identity: envelope.primary_identity,
+            primary_identity_offset: envelope.primary_identity_offset,
+            secondary: envelope.secondary,
+            historical_face_candidates: envelope.historical_face_candidates,
             placement_face: wire.placement_face,
-            next_record_index: wire.next_record_index,
-            next_byte_offset: wire.next_byte_offset,
+            next_record_index: envelope.next_record_index,
+            next_byte_offset: envelope.next_byte_offset,
         })
     }
 }
 
 #[derive(Serialize)]
 struct HoleFaceSelectionView<'a> {
-    record_index: u32,
-    byte_offset: u64,
-    class_tag: &'a str,
-    asset_id: &'a DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: &'a DesignRelaxedGuidText,
-    context_id_offset: u64,
-    #[serde(skip_serializing_if = "crate::history_records::is_default")]
-    serialization_form: SelectionSerializationForm,
-    identity_record_index: u32,
-    identity_record_offset: u64,
-    primary_identity: u64,
-    primary_identity_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    secondary_identity: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    secondary_identity_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    curve_secondary_identity: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    curve_secondary_identity_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    historical_face_candidates: &'a Vec<DesignEntitySelectionFaceCandidate>,
+    #[serde(flatten)]
+    envelope: crate::records::topology::entity_selection::EntitySelectionEnvelopeView<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     placement_face: Option<DesignPlacementFace>,
-    next_record_index: u32,
-    next_byte_offset: u64,
 }
 
 impl Serialize for DesignHoleFaceSelection {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let secondary = self.secondary;
-        let curve = secondary.and_then(|value| value.curve_identity);
+        use crate::records::topology::entity_selection::EntitySelectionEnvelopeView;
+        let (
+            secondary_identity,
+            secondary_identity_offset,
+            curve_secondary_identity,
+            curve_secondary_identity_offset,
+        ) = EntitySelectionEnvelopeView::split_secondary(self.secondary);
         HoleFaceSelectionView {
-            record_index: self.record_index,
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.as_str(),
-            asset_id: &self.asset_id,
-            asset_id_offset: self.asset_id_offset,
-            context_id: &self.context_id,
-            context_id_offset: self.context_id_offset,
-            serialization_form: self.serialization_form,
-            identity_record_index: self.identity_record_index,
-            identity_record_offset: self.identity_record_offset,
-            primary_identity: self.primary_identity,
-            primary_identity_offset: self.primary_identity_offset,
-            secondary_identity: secondary.map(|value| value.identity.value),
-            secondary_identity_offset: secondary.map(|value| value.identity.offset),
-            curve_secondary_identity: curve.map(|value| value.value),
-            curve_secondary_identity_offset: curve.map(|value| value.offset),
-            historical_face_candidates: &self.historical_face_candidates,
+            envelope: EntitySelectionEnvelopeView {
+                record_index: self.record_index,
+                byte_offset: self.byte_offset,
+                class_tag: self.class_tag.as_str(),
+                asset_id: self.asset_id.as_str(),
+                asset_id_offset: self.asset_id_offset,
+                context_id: self.context_id.as_str(),
+                context_id_offset: self.context_id_offset,
+                serialization_form: self.serialization_form,
+                identity_record_index: self.identity_record_index,
+                identity_record_offset: self.identity_record_offset,
+                primary_identity: self.primary_identity,
+                primary_identity_offset: self.primary_identity_offset,
+                secondary_identity,
+                secondary_identity_offset,
+                curve_secondary_identity,
+                curve_secondary_identity_offset,
+                historical_face_candidates: &self.historical_face_candidates,
+                next_record_index: self.next_record_index,
+                next_byte_offset: self.next_byte_offset,
+            },
             placement_face: self.placement_face,
-            next_record_index: self.next_record_index,
-            next_byte_offset: self.next_byte_offset,
         }
         .serialize(serializer)
     }

@@ -39,8 +39,6 @@ use std::collections::{BTreeMap, HashMap};
 
 const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
 
-const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
-
 /// Largest distance, in millimetres, of the centre of a Decal from the plane
 /// of its target face, and outside the cylinder of its target face.
 const EPS_DECAL_CENTER_MM: f64 = 1.0e-5;
@@ -545,16 +543,25 @@ impl<'a> Surroundings<'a> {
                 point.vector_from(origin).dot(normal).abs() <= EPS_DATUM_INPUT_MM
             })
         };
-        let along = |direction: Vector3, cosine: f64| {
-            plane
-                .zip(direction.unit())
-                .is_some_and(|((_, normal), direction)| {
-                    (normal.dot(direction).abs() - cosine).abs() <= EPS_DATUM_INPUT_AXIS
-                })
+        let normal_to = |point, direction: Vector3| {
+            holds(point)
+                && plane
+                    .and_then(|(_, normal)| {
+                        parallel::directions(
+                            UnitVector3::normalized(normal)?,
+                            UnitVector3::normalized(direction)?,
+                            DATUM_INPUT_LINE_SINE,
+                        )
+                    })
+                    .is_some()
         };
-        let normal_to = |point, direction| holds(point) && along(direction, 1.0);
-        let on_line = |point, direction| {
-            holds(point) && along(direction, 0.0)
+        let on_line = |point, direction: Vector3| {
+            holds(point)
+                && plane
+                    .zip(direction.unit())
+                    .is_some_and(|((_, normal), direction)| {
+                        normal.dot(direction).abs() <= DATUM_INPUT_LINE_SINE
+                    })
                 || sole(
                     self.topology
                         .surface_axes
