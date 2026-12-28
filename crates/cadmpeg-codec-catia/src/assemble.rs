@@ -225,28 +225,6 @@ enum Carrier<'a> {
     Surface(&'a str),
 }
 
-#[derive(Default)]
-struct ResolvedCarriers<'a> {
-    curves: HashSet<&'a str>,
-    surfaces: HashSet<&'a str>,
-}
-
-impl<'a> ResolvedCarriers<'a> {
-    fn contains(&self, carrier: Carrier<'_>) -> bool {
-        match carrier {
-            Carrier::Curve(id) => self.curves.contains(id),
-            Carrier::Surface(id) => self.surfaces.contains(id),
-        }
-    }
-
-    fn insert(&mut self, carrier: Carrier<'a>) -> bool {
-        match carrier {
-            Carrier::Curve(id) => self.curves.insert(id),
-            Carrier::Surface(id) => self.surfaces.insert(id),
-        }
-    }
-}
-
 fn surface_construction_reads(
     definition: &ProceduralSurfaceDefinition,
 ) -> Option<Vec<Carrier<'_>>> {
@@ -311,15 +289,15 @@ fn unique_owners<'a, K: Eq + std::hash::Hash>(
     )
 }
 
-fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
-    let mut resolved = ResolvedCarriers::default();
+fn resolved_carriers(ir: &CadIr) -> HashSet<Carrier<'_>> {
+    let mut resolved = HashSet::new();
     for curve in &ir.geometry.curves {
         if !matches!(
             curve.geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
                 | CurveGeometry::Procedural { .. }
         ) {
-            resolved.curves.insert(curve.id.as_str());
+            resolved.insert(Carrier::Curve(curve.id.as_str()));
         }
     }
     for surface in &ir.geometry.surfaces {
@@ -328,7 +306,7 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
                 | SurfaceGeometry::Procedural { .. }
         ) {
-            resolved.surfaces.insert(surface.id.as_str());
+            resolved.insert(Carrier::Surface(surface.id.as_str()));
         }
     }
     let surface_owners = unique_owners(ir.geometry.surfaces.iter().map(|surface| {
@@ -364,9 +342,9 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
     let mut ready = Vec::new();
     for (index, (owner, reads)) in constructions.iter().enumerate() {
         let mut pending = false;
-        for &read in reads {
+        for read in reads {
             if !resolved.contains(read) {
-                waiting.entry(read).or_default().push(index);
+                waiting.entry(*read).or_default().push(index);
                 pending = true;
             }
         }
@@ -380,7 +358,7 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
         }
         for index in waiting.remove(&carrier).into_iter().flatten() {
             let (owner, reads) = &constructions[index];
-            if reads.iter().all(|read| resolved.contains(*read)) {
+            if reads.iter().all(|read| resolved.contains(read)) {
                 ready.push(*owner);
             }
         }
@@ -389,22 +367,13 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
 }
 
 fn unresolved_carrier_ids(ir: &CadIr) -> (Vec<&str>, Vec<&str>) {
-    let ResolvedCarriers {
-        curves: resolved_curves,
-        surfaces: resolved_surfaces,
-    } = resolved_carriers(ir);
+    let resolved = resolved_carriers(ir);
     let curves = ir
         .geometry
         .curves
         .iter()
-        .filter(|curve| {
-            matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-                    | CurveGeometry::Procedural { .. }
-            ) && !resolved_curves.contains(curve.id.as_str())
-        })
         .map(|curve| curve.id.as_str())
+        .filter(|id| !resolved.contains(&Carrier::Curve(id)))
         .chain(
             ir.geometry
                 .edges
@@ -417,14 +386,8 @@ fn unresolved_carrier_ids(ir: &CadIr) -> (Vec<&str>, Vec<&str>) {
         .geometry
         .surfaces
         .iter()
-        .filter(|surface| {
-            matches!(
-                surface.geometry,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-                    | SurfaceGeometry::Procedural { .. }
-            ) && !resolved_surfaces.contains(surface.id.as_str())
-        })
         .map(|surface| surface.id.as_str())
+        .filter(|id| !resolved.contains(&Carrier::Surface(id)))
         .collect::<Vec<_>>();
     (curves, surfaces)
 }

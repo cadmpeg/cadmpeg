@@ -398,7 +398,7 @@ pub(super) fn parameter_curve(
         let Some(point) = at(t)? else {
             return Ok(None);
         };
-        let Some(foot) = support.foot(ctx, point.get(), near)? else {
+        let Some(foot) = support.foot_beside(ctx, point.get(), near)? else {
             return Ok(None);
         };
         let uv = beside.map_or(foot.uv, |beside| lifted(foot.uv, beside, periods));

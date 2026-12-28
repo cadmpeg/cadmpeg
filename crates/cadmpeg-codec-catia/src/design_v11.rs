@@ -117,11 +117,11 @@ pub(crate) fn project<'n>(
         tree.nest(
             records.named,
             |entity_id| {
-                dimensions::feature_id(graph_offset, entity_id)
+                crate::native::member_feature_id(graph_offset, entity_id)
                     .is_ok_and(|feature| operations.contains(&feature))
             },
             |entity_id| {
-                dimensions::feature_id(graph_offset, entity_id)
+                crate::native::member_feature_id(graph_offset, entity_id)
                     .is_ok_and(|feature| sketch_ops.contains(&feature))
             },
         );

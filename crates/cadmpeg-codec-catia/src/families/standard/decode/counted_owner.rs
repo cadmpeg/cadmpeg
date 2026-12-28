@@ -8,10 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{annotations::AnnotationStorage, AnnotationBuilder};
 
-use super::face_carriers::{bind_owned_carriers, CarrierOwner};
+use super::face_carriers::{bind_owned_carriers, CarrierOwner, StatedBounds};
 use super::{has_unknown_surface, StandardConsolidatedSource};
 use crate::families::b2::counted_owner_tail::CountedOwnerBounds;
-use crate::families::standard::records::StandardFaceBounds;
 
 pub(super) const CHART_PARAMETER_TOLERANCE: f64 = 1.0e-9;
 
@@ -20,7 +19,7 @@ pub(super) fn bind_counted_owner_surfaces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
     source: StandardConsolidatedSource<'_>,
-    face_bounds: &[Option<StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     budget: &WorkBudget,
     carriers: &[crate::families::a5a8::records::FreeformSurface],
 ) -> Result<usize, CodecError> {
@@ -104,7 +103,8 @@ fn chart_matches_owner(chart: [[f64; 2]; 2], owner: CountedOwnerBounds) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use super::bind_counted_owner_surfaces;
+    use super::{bind_counted_owner_surfaces, StatedBounds};
+    use crate::face_family::FaceFamilies;
     use crate::families::standard::decode::StandardConsolidatedSource;
     use crate::wire::records::consolidated_records;
     use cadmpeg_core::decode::WorkBudget;
@@ -186,7 +186,10 @@ mod tests {
                     data: &bytes,
                     records: &records,
                 },
-                &[],
+                &StatedBounds {
+                    families: &FaceFamilies::default(),
+                    of_rows: &[],
+                },
                 &budget,
                 &carriers,
             )

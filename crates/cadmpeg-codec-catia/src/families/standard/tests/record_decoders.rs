@@ -5,11 +5,12 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
-use crate::families::standard::fbb::{boundary_cycles, FbbPopulationLayout};
+use crate::families::standard::fbb::FbbPopulationLayout;
 use crate::families::standard::records::{
     StandardCurveGeometry, StandardSurfacePopulation, StandardSurfaceRecord, SurfaceChain,
 };
 use crate::families::standard::tests::{trim_record_at, Spine};
+use crate::mesh_boundary::boundary_cycles;
 use crate::test_support::test_a5a8::{a8_freeform_curve_stream, a8_surface_stream};
 use crate::test_support::test_b5::{append_b5_record, b5_closed_triangle_stream};
 use crate::test_support::test_bytes::{le_f32, le_f64};

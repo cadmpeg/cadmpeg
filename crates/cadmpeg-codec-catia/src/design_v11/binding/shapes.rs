@@ -472,13 +472,6 @@ pub(super) fn on<K: ConstructionKind>(
     related(target, Relation::Coincident, None, reach)
 }
 
-fn on_each<K: ConstructionKind>(
-    target: Option<&Target>,
-    reach: Reach<'_>,
-) -> Result<Option<Construction<K>>, CodecError> {
-    target.map(|target| on(target, reach)).transpose()
-}
-
 pub(super) fn course(
     direction: &Heading,
     reversed: Option<bool>,
@@ -833,8 +826,8 @@ fn fit_point(point: &FitPoint, reach: Reach<'_>) -> Result<SplinePoint, CodecErr
 fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
     Ok(match wire {
         Wire::Intersection([first, second]) => CurveDefinition::Intersection {
-            first: each(first, reach)?,
-            second: each(second, reach)?,
+            first: reach.records_or_unread(first, Field::Any)?,
+            second: reach.records_or_unread(second, Field::Any)?,
         },
         Wire::Projection {
             source,
@@ -842,8 +835,8 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
             normal,
             along,
         } => CurveDefinition::Projection {
-            source: each(source, reach)?,
-            onto: each(onto, reach)?,
+            source: reach.records_or_unread(source, Field::Any)?,
+            onto: reach.records_or_unread(onto, Field::Any)?,
             direction: match along {
                 _ if *normal => Some(ProjectionDirection::SurfaceNormal),
                 Some(along) => heading(along, None, reach)?.map(ProjectionDirection::Along),
@@ -928,7 +921,7 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
         Wire::Connection(ends) => {
             let end = |stated: &crate::operation::shape::Connected| {
                 Ok::<_, CodecError>(BridgeEnd {
-                    at: on_each(stated.at.as_ref(), reach)?,
+                    at: stated.at.as_ref().map(|at| on(at, reach)).transpose()?,
                     continuity: stated.contact.map(|contact| match contact {
                         Contact::Point => Continuity::G0,
                         Contact::Tangent => Continuity::G1,
@@ -955,11 +948,4 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
             continuity: None,
         },
     })
-}
-
-fn each<O: MemberOrder>(targets: &[Target], reach: Reach<'_>) -> Result<Selection<O>, CodecError> {
-    if targets.is_empty() {
-        return Ok(selections::unread(reach.place.anchor()));
-    }
-    reach.records(targets, Field::Any)
 }
