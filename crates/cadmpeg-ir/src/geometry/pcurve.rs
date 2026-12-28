@@ -1658,7 +1658,61 @@ impl TryFrom<PolarPcurveNurbsWire> for PolarPcurveNurbs {
 #[identities(none)]
 pub struct PcurveNurbs(pub(super) SplineCurve<FinitePoint2>);
 
-super::nurbs::impl_spline_wrapper!(PcurveNurbs, FinitePoint2, Point2);
+impl std::ops::Deref for PcurveNurbs {
+    type Target = SplineCurve<FinitePoint2>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for PcurveNurbs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl std::fmt::Debug for PcurveNurbs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl crate::one_zero::OneZero for PcurveNurbs {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
+    }
+}
+
+#[cfg(feature = "schema")]
+impl JsonSchema for PcurveNurbs {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "PcurveNurbs".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        concat!(module_path!(), "::PcurveNurbs").into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        SplineCurve::<FinitePoint2>::json_schema(generator)
+    }
+}
+
+impl Serialize for PcurveNurbs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Serialize::serialize(&self.0, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PcurveNurbs {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = super::nurbs::SplineWire::<Point2>::deserialize(deserializer)?;
+        SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
 
 impl PcurveNurbs {
     /// Build a parameter-space NURBS with consistent knot, pole, and weight cardinalities.
@@ -1669,6 +1723,48 @@ impl PcurveNurbs {
         periodic: bool,
     ) -> Result<Self, NurbsError> {
         SplineCurve::new(degree, knots, poles, periodic).map(Self)
+    }
+
+    /// Pair raw pole and weight lanes, then build the curve.
+    pub fn from_lanes<Q: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<f64>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// Build from finite knots, poles, and weights.
+    pub fn from_finite_lanes(
+        degree: u32,
+        knots: Vec<FiniteReal>,
+        control_points: Vec<FinitePoint2>,
+        weights: Option<Vec<FiniteReal>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_finite_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// Build from knots, a pole lane, and an admitted weight lane.
+    pub fn from_checked_lanes<Q: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
+        degree: u32,
+        knots: K,
+        control_points: Vec<Q>,
+        weights: Option<Vec<NonZeroReal>>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::from_checked_lanes(degree, knots, control_points, weights, periodic).map(Self)
+    }
+
+    /// The clamped part of this curve over `range`.
+    pub fn restricted(
+        &self,
+        range: [f64; 2],
+        slack: f64,
+    ) -> Result<Self, super::nurbs::homogeneous::RestrictionError> {
+        self.0.restricted(range, slack).map(Self)
     }
 
     /// Map admitted pole positions in place without allocating storage.
