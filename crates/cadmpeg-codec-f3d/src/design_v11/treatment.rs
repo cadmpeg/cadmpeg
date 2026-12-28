@@ -26,7 +26,7 @@ use cadmpeg_f3d_native::records::feature::chamfer_set::{
     DesignChamferCornerType, DesignChamferScope, DesignChamferSet,
 };
 use cadmpeg_f3d_native::records::feature::fillet_set::{
-    DesignFilletScope, DesignFilletSetListForm,
+    DesignFilletScope, DesignFilletSet, DesignFilletSetListForm,
 };
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -258,9 +258,10 @@ fn lost_groups(source: &mut Source<'_>) {
 }
 
 fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
-    let by_order = rounds
-        .iter()
-        .any(|round| round.stored.is_some() && matches!(round.weight, Some(Scalar::Parameter(_))));
+    let by_order = rounds.iter().any(|round| {
+        round.stored.is_some_and(DesignFilletSet::is_short_constant)
+            && matches!(round.weight, Some(Scalar::Parameter(_)))
+    });
     if by_order {
         source.assume(
             F3dLossCode::FeatureFilletSetInputUnresolved,

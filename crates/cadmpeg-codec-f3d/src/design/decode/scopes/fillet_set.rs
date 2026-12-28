@@ -255,7 +255,7 @@ pub(super) fn fillet_set_list(
         }
         notes.earlier_form_assumed = true;
     }
-    if !(is_plain_compact && sets.iter().all(DesignFilletSet::is_short_constant)) {
+    if !(is_plain_compact && short_sets_keep_their_form(&sets, &ordinals)) {
         for set in sets.iter_mut().filter(|set| set.is_short_constant()) {
             set.tangent_chain = Some(false);
         }
@@ -268,6 +268,31 @@ pub(super) fn fillet_set_list(
         },
         notes,
     ))
+}
+
+/// Whether each set beside a short constant set has the current form, the
+/// form of version 9, or the short form, and the places of the short sets
+/// complete the ordinals of the others.
+fn short_sets_keep_their_form(sets: &[DesignFilletSet], ordinals: &[u32]) -> bool {
+    let version_9 = EarlierConstantLayout::of_version(9).map(|layout| layout.frame_length(0));
+    let placed = (0..)
+        .zip(sets)
+        .zip(ordinals)
+        .map(|((place, set), ordinal)| {
+            if set.is_short_constant() {
+                place
+            } else {
+                *ordinal
+            }
+        })
+        .collect::<Vec<u32>>();
+    ordinals_are_a_permutation(&placed)
+        && sets.iter().all(|set| {
+            set.is_short_constant()
+                || set.curvature_continuity.is_some()
+                || (matches!(set.law, DesignFilletSetLaw::Constant { .. })
+                    && usize::try_from(set.frame_length).ok() == version_9)
+        })
 }
 
 struct StoredSet {

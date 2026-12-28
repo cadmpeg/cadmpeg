@@ -6,7 +6,7 @@ use crate::design::decode::meta::StreamTypes;
 use crate::design::test_support::{indexed_record_offsets_for_test, parameter_owner_wire};
 use crate::test_support::indexed_header;
 use cadmpeg_f3d_native::records::feature::fillet_set::{
-    DesignFilletSetLaw, DesignFilletSetList, DesignFilletSetListForm,
+    DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList, DesignFilletSetListForm,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::{RecordedValue, ReferenceRun};
@@ -319,6 +319,46 @@ fn a_set_without_a_flag_an_ordinal_and_unset_bytes_has_the_short_form() {
         let mut sets = short.clone();
         sets[0][at] = 1;
         assert_eq!(is_short(&RUN, &sets), (vec![false, false], false), "{at}");
+    }
+    let mut unnamed = short.clone();
+    unnamed[0].truncate(version.length);
+    let mut typed = short.clone();
+    typed[0].splice(
+        version.group..version.group + 11,
+        typed_reference(GROUPS[0], OTHER_TYPE),
+    );
+    for sets in [unnamed, typed] {
+        assert_eq!(is_short(&RUN, &sets), (vec![false, false], false));
+    }
+    for (at, value) in [(0, 0), (1, 0)] {
+        let mut run = RUN;
+        run[at] = value;
+        assert_eq!(is_short(&run, &short), (vec![false, false], false), "{at}");
+    }
+    let typed_list = GROUPS.map(|group| typed_reference(group, OTHER_TYPE));
+    let (list, _) = read_scope(
+        scope_of(&SETS.map(reference), &typed_list, 0, &RUN),
+        2,
+        Some(version.number),
+        &short,
+        parameters(),
+    )
+    .expect("a list of two sets");
+    assert!(!list.sets.iter().any(DesignFilletSet::is_short_constant));
+
+    let beside = |stored: &Version, ordinal: u32| {
+        let mut frame = stored.set(0, 0);
+        put(&mut frame, stored.ordinal, &ordinal.to_le_bytes());
+        [frame, short[1].clone()]
+    };
+    let (version_6, version_9) = (&VERSIONS[2], &VERSIONS[4]);
+    for (sets, is_kept) in [
+        (beside(version_9, 0), true),
+        ([current_set(0), short[1].clone()], true),
+        (beside(version_9, 1), false),
+        (beside(version_6, 0), false),
+    ] {
+        assert_eq!(is_short(&RUN, &sets), (vec![false, is_kept], false));
     }
 }
 

@@ -113,20 +113,26 @@ pub(crate) fn rounds<'a>(
     } else {
         None
     };
-    let group_weights = radius_groups
+    let names_no_weight =
+        |set: &&DesignFilletSet| set.is_unweighted_constant() && !set.is_short_constant();
+    if rounds
         .iter()
-        .filter_map(|assigned| {
-            let weight = assigned.tangency_weight_parameter_record_index?;
-            Some((assigned.group_record_index, records.owner(weight)?))
-        })
-        .collect::<HashMap<_, _>>();
-    for round in &mut rounds {
-        let set = round
-            .stored
-            .filter(|set| set.is_unweighted_constant() && !set.is_short_constant());
-        if let Some(set) = set {
-            let weight = group_weights.get(&set.group_record_index);
-            round.weight = weight.copied().map(Scalar::Owner).or(sole_weight);
+        .any(|round| round.stored.as_ref().is_some_and(names_no_weight))
+    {
+        let group_weights = radius_groups
+            .iter()
+            .filter_map(|assigned| {
+                let weight = assigned.tangency_weight_parameter_record_index?;
+                Some((assigned.group_record_index, records.owner(weight)?))
+            })
+            .collect::<HashMap<_, _>>();
+        let is_sole = rounds.len() == 1;
+        for round in &mut rounds {
+            if let Some(set) = round.stored.filter(names_no_weight) {
+                let weight = group_weights.get(&set.group_record_index);
+                let sole = sole_weight.filter(|_| is_sole || round.group.is_some());
+                round.weight = weight.copied().map(Scalar::Owner).or(sole);
+            }
         }
     }
     for assignment in radius_groups {
@@ -134,7 +140,12 @@ pub(crate) fn rounds<'a>(
             .iter()
             .copied()
             .find(|group| group.record_index == assignment.group_record_index);
-        if !held(&rounds, group) {
+        let is_named = rounds.iter().any(|round| {
+            round
+                .stored
+                .is_some_and(|set| set.group_record_index == assignment.group_record_index)
+        });
+        if !is_named && !held(&rounds, group) {
             rounds.extend(assigned(assignment, group, records));
         }
     }
