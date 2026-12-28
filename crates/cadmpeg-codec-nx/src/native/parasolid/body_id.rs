@@ -20,6 +20,30 @@ pub(in crate::native) enum BodyIdEncoding {
     BrepInteger,
 }
 
+pub(in crate::native) fn encoding(
+    record: &crate::native::features::operation_record::FeatureOperationRecord,
+    labels: &std::collections::BTreeMap<
+        &str,
+        Option<&crate::native::features::FeatureOperationLabel>,
+    >,
+) -> Option<BodyIdEncoding> {
+    if matches!(
+        record.core,
+        Some(crate::om::operation_core::OperationCore::CurveMesh(_))
+    ) {
+        Some(BodyIdEncoding::CurveMeshIgnored)
+    } else if labels
+        .get(record.operation_label.as_str())
+        .copied()
+        .flatten()
+        .is_some_and(|owner| owner.value == "BREP")
+    {
+        Some(BodyIdEncoding::BrepInteger)
+    } else {
+        None
+    }
+}
+
 pub(in crate::native) fn resolve<'a>(
     identity: u8,
     encoding: BodyIdEncoding,

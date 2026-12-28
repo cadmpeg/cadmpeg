@@ -150,7 +150,7 @@ fn paged_shared_vec_differential_edits_splits_merges_and_serde() {
         deleted: vec![0, 3, 765, 768, 1533, 3597],
         updated: Vec::new(),
     };
-    super::apply_membership_paged(&delta, &mut slots, &[], false).unwrap();
+    super::apply_membership_paged(&delta, &mut slots, &[], super::ApplyMode::CheckAll).unwrap();
     model_slots.retain(|s| !delta.deleted.contains(s));
     model_slots.extend_from_slice(&delta.inserted);
     model_slots.sort_unstable();
@@ -177,7 +177,7 @@ fn paged_shared_vec_differential_edits_splits_merges_and_serde() {
             },
             &mut unsorted,
             &[],
-            false,
+            super::ApplyMode::CheckAll,
         ),
         Err(super::AsmTransitionError::UnsortedFamily)
     );

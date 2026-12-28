@@ -10,12 +10,12 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::framed_string::{string_at, MARKER as STRING_MARKER};
 use crate::stored::NATIVE_TO_IR;
+use crate::word::CLASS_TAG_BIT;
 
 use super::{instance_name, placement, Model, Walk};
 
 pub(super) const DISPLAY_SECTION: &str = "Contents/DisplayLists";
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
-const CLASS_REFERENCE_BIT: u16 = 0x8000;
 const EPS_SAME_TRANSLATION_MM: f64 = 1e-6;
 const EPS_SAME_ROTATION: f64 = 1e-9;
 
@@ -64,7 +64,7 @@ fn opens_instance_object(before: &[u8]) -> bool {
         || before
             .last_chunk::<2>()
             .and_then(|tag| View::over_retained(tag).u16_le())
-            .is_some_and(|tag| tag & CLASS_REFERENCE_BIT != 0)
+            .is_some_and(|tag| tag & CLASS_TAG_BIT != 0)
 }
 
 fn instance_record(

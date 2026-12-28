@@ -1049,7 +1049,11 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             }
             if let Some(admitted) = &mut state {
                 admitted.annotations_admitted = allowed == crate::validate::admit::ANNOTATED_DRAFT
-                    || admitted.annotation_owners_resolve(annotations);
+                    || (admitted.annotation_owners_resolve(annotations)
+                        && annotations
+                            .exactness()
+                            .values()
+                            .all(|note| note.fields().is_empty()));
             }
             self.state.admission = state;
         }

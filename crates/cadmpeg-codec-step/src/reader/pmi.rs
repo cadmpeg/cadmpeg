@@ -43,6 +43,7 @@ mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;
 mod frames;
+mod general_tolerance;
 mod notes;
 mod presentations;
 mod qualifications;
@@ -87,7 +88,11 @@ pub(super) fn decode(
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
     let notes = notes::properties(exchange);
-    if notes.is_empty() && !exchange.has_entity_matching(is_pmi_entity_name) {
+    let has_general_tolerance = general_tolerance::has_properties(exchange);
+    if notes.is_empty()
+        && !has_general_tolerance
+        && !exchange.has_entity_matching(is_pmi_entity_name)
+    {
         return Ok(StageOutcome {
             value: Outcome::default(),
             claims: Claims::default(),
@@ -98,6 +103,15 @@ pub(super) fn decode(
     let mut typed = HashSet::new();
     let mut losses = Vec::new();
     let mut annotations = Annotations::default();
+    let decoded_general = general_tolerance::Reader {
+        exchange,
+        geometry,
+        by_shape: products,
+        by_definition: prototypes,
+        typed: &mut typed,
+        losses: &mut losses,
+    }
+    .read(ir, ctx)?;
     let mut parameters =
         datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
     let characteristic_values =
@@ -660,10 +674,18 @@ pub(super) fn decode(
     }
 
     let mut theoretical = BTreeMap::<u64, &str>::new();
+    let mut general_marked = BTreeSet::<u64>::new();
     for (&id, values) in &characteristic_values {
         let mut notes = values.modifiers.iter();
         if let Some(note) = notes.find(|note| pmi_words::is_theoretical(note)) {
             theoretical.insert(id, note);
+        }
+        if values
+            .modifiers
+            .iter()
+            .any(|note| pmi_words::is_general_tolerance_note(note))
+        {
+            general_marked.insert(id);
         }
         if values.limited {
             stated.insert(id);
@@ -686,6 +708,14 @@ pub(super) fn decode(
             state_theoretical(annotation, text, stated.contains(&id));
         }
     }
+    general_tolerance::apply_to_dimensions(
+        &decoded_general,
+        &general_marked,
+        &stated,
+        &annotations,
+        ir,
+        &mut losses,
+    );
 
     for id in exchange.matching_entity_ids(|name| tolerance_kind(Some(name)).is_some()) {
         let Some(record) = exchange.records().get(id) else {
@@ -1075,7 +1105,9 @@ fn admit_dimension(
     }
     dimension.modifiers = notes
         .iter()
-        .filter(|note| !pmi_words::is_theoretical(note))
+        .filter(|note| {
+            !pmi_words::is_theoretical(note) && !pmi_words::is_general_tolerance_note(note)
+        })
         .filter_map(|note| pmi_words::dimension_modifier(note))
         .collect();
     Ok(AdmittedDimension {

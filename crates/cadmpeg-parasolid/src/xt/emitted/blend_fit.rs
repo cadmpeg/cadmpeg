@@ -24,7 +24,7 @@ use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point3;
 
 use super::blend_patches::{
-    build_surface, spline_closes, BlendPatch, Contacts, SectionPoles, SpineExtent,
+    build_surface, section_arc, spline_closes, BlendPatch, Contacts, SectionPoles, SpineExtent,
 };
 use super::replay_solves::{CompactInputKey, KeySink};
 use super::spine_samples::{closed_form_parameter, gap_squared, SpineSamples, SPINE_SECTION_STEPS};
@@ -41,7 +41,6 @@ const DIFFERENCE_STEP_FRACTION: f64 = 1.0e-4;
 const CHECK_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
 const CONTACT_RADIUS_RELATIVE: f64 = 1.0e-6;
 const ANGLE_TURN: [f64; 2] = [-std::f64::consts::PI, std::f64::consts::PI];
-const MIN_HALF_TURN_GAP: f64 = 1.0e-6;
 /// Equal steps over the local window around the last inverted spine parameter.
 const LOCAL_SPINE_STEPS: u32 = 16;
 const SOLVED_SPINE_BYTES: u64 = 16 * 1024 * 1024;
@@ -725,6 +724,32 @@ pub(crate) fn fit(
     fitter.finish(fitted)
 }
 
+fn closed_spline(ctx: &DecodeContext<'_>, spine: &CurveGeometry) -> Result<bool, CodecError> {
+    let CurveGeometry::Solved(solved @ SolvedCurveGeometry::Nurbs(nurbs)) = spine else {
+        return Ok(false);
+    };
+    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+        return Ok(false);
+    };
+    Ok(spline_closes(ctx, solved, nurbs, domain.endpoints())? == Some(true))
+}
+
+/// Whether [`fit`] reads the boundary samples: the vertices alone do not tell
+/// which part of a closed spine a blend covers.
+///
+/// # Errors
+///
+/// Propagates an evaluator's resource refusal.
+pub(crate) fn reads_boundary(
+    ctx: &DecodeContext<'_>,
+    spine: &CurveGeometry,
+) -> Result<bool, CodecError> {
+    Ok(matches!(
+        spine,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))
+    ) || closed_spline(ctx, spine)?)
+}
+
 const CENTER_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 // resource-cap: MAX_CENTER_STEPS = 4
 const MAX_CENTER_STEPS: usize = 32;
@@ -870,15 +895,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 .collect::<Vec<_>>()
         };
         let surface_feet = [hoist_side(&sides[0]), hoist_side(&sides[1])];
-        let closed = match spine {
-            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Nurbs(nurbs)) => {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(|domain| spline_closes(ctx, solved, nurbs, domain.endpoints()))
-            }
-            _ => None,
-        };
-        let (closed_spline, refusal) = match closed.transpose() {
-            Ok(closed) => (closed.flatten() == Some(true), None),
+        let (closed_spline, refusal) = match closed_spline(ctx, spine) {
+            Ok(closed) => (closed, None),
             Err(error) => (false, Some(error)),
         };
         Self {
@@ -2352,31 +2370,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             };
             *contact = found;
         }
-        let [first, second] = contacts;
-        let a = first.vector_from(center);
-        let b = second.vector_from(center);
-        let cosine = (a.dot(b) / (self.radius * self.radius)).clamp(-1.0, 1.0);
-        let angle = cosine.acos();
-        if std::f64::consts::PI - angle < MIN_HALF_TURN_GAP {
+        let arc = section_arc(center, contacts);
+        if arc.is_none() {
             self.fail(FitFailure::HalfTurn { s });
-            return None;
         }
-        let middle = Point3::new(
-            center.x + (a.x + b.x) / (1.0 + cosine),
-            center.y + (a.y + b.y) / (1.0 + cosine),
-            center.z + (a.z + b.z) / (1.0 + cosine),
-        );
-        let weight = (angle / 2.0).cos();
-        Some([
-            [first.x, first.y, first.z, 1.0],
-            [
-                middle.x * weight,
-                middle.y * weight,
-                middle.z * weight,
-                weight,
-            ],
-            [second.x, second.y, second.z, 1.0],
-        ])
+        arc
     }
 
     fn contact(&self, side: usize, center: Point3) -> Option<Point3> {
@@ -2854,7 +2852,7 @@ mod tests {
                     } else {
                         1.0 - v
                     };
-                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                    let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                         .unwrap()
                         .into_raw()
                         .point;
@@ -2864,7 +2862,7 @@ mod tests {
             for u in [0.0, 2.0] {
                 for sample in 0..=16 {
                     let v = f64::from(sample) / 16.0;
-                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                    let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                         .unwrap()
                         .into_raw()
                         .point;
@@ -2947,7 +2945,7 @@ mod tests {
                 (0.0, Point3::new(1.0, u, 0.0)),
                 (1.0, Point3::new(0.0, u, 1.0)),
             ] {
-                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                     .unwrap()
                     .into_raw()
                     .point;
@@ -3027,15 +3025,11 @@ mod tests {
                             continue;
                         }
                         let v = f64::from(across) / 16.0;
-                        let point = cadmpeg_ir::eval::surface_partials_solved(
-                            &ctx,
-                            &surface,
-                            direction * y,
-                            v,
-                        )
-                        .unwrap()
-                        .into_raw()
-                        .point;
+                        let point =
+                            cadmpeg_ir::eval::surface_partials(&ctx, &surface, direction * y, v)
+                                .unwrap()
+                                .into_raw()
+                                .point;
                         assert!((point.y - y).abs() <= super::BLEND_FIT_TOLERANCE_MM);
                         assert!(
                             ((point.x - 1.0).hypot(point.z - 1.0) - 1.0).abs()
@@ -3158,7 +3152,7 @@ mod tests {
         assert_eq!(fitted.surface.u_knots(), prior.surface.u_knots());
         let surface = SolvedSurfaceGeometry::Nurbs(fitted.surface);
         for expected in boundary {
-            let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, expected.y, 0.0)
+            let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, expected.y, 0.0)
                 .unwrap()
                 .into_raw()
                 .point;
@@ -3200,10 +3194,9 @@ mod tests {
                 let u = fitted.u_knots().as_slice();
                 let middle = u[0].midpoint(u[u.len() - 1]);
                 let geometry = SolvedSurfaceGeometry::Nurbs(fitted.clone());
-                let partials =
-                    cadmpeg_ir::eval::surface_partials_solved(&ctx, &geometry, middle, 0.5)
-                        .unwrap()
-                        .into_raw();
+                let partials = cadmpeg_ir::eval::surface_partials(&ctx, &geometry, middle, 0.5)
+                    .unwrap()
+                    .into_raw();
                 let mut normal = partials.du.cross(partials.dv);
                 if fitted.normal_reversed() {
                     normal = Vector3::new(-normal.x, -normal.y, -normal.z);
@@ -3385,7 +3378,7 @@ mod tests {
                 (0.0, Point3::new(1.0, y, 0.0)),
                 (1.0, Point3::new(0.0, y, 1.0)),
             ] {
-                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &geometry, t, v)
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &geometry, t, v)
                     .unwrap()
                     .into_raw()
                     .point;
@@ -3614,7 +3607,7 @@ mod tests {
         for station in 0..=12 {
             let u = std::f64::consts::FRAC_PI_2 * 1.0e-3 * f64::from(station) / 12.0;
             for (v, radius, height) in [(0.0, ring, 0.0), (1.0, pipe_radius, pipe_height)] {
-                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                     .unwrap()
                     .into_raw()
                     .point;
@@ -3725,7 +3718,7 @@ mod tests {
                 (0.0, Point3::new(1.0, u, 0.0)),
                 (1.0, Point3::new(0.0, u, 1.0)),
             ] {
-                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                     .unwrap()
                     .into_raw()
                     .point;
@@ -3836,7 +3829,7 @@ mod tests {
                 let policy = DecodePolicy::service();
                 let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
                 for v in [0.0, 0.5, 1.0] {
-                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, tip, v)
+                    let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, tip, v)
                         .unwrap()
                         .into_raw()
                         .point;
@@ -3996,7 +3989,7 @@ mod tests {
                 for step in 0..=20 {
                     let u = low + (high - low) * f64::from(step) / 20.0;
                     for v in [0.0, 0.4, 1.0] {
-                        let on = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                        let on = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                             .unwrap()
                             .into_raw()
                             .point;
@@ -4011,6 +4004,7 @@ mod tests {
                     middle,
                     None,
                     2.0 * fitted.fit_tolerance,
+                    None,
                 )
                 .unwrap();
                 assert!(nearest.is_some(), "{sweep}");

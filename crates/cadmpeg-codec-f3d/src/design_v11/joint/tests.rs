@@ -1576,3 +1576,22 @@ fn a_group_root_member_names_the_owning_definition() {
     assert_eq!(group.members, [path(&[]), path(&["c"])].into());
     assert_eq!(features[0].component, Some(definition("part-a")));
 }
+
+#[test]
+fn places_matches_ir_placements_first_wins_on_duplicate_owner() {
+    let shared = occurrence("shared");
+    let mut first = ProductDefinition::new(definition("first"), Storage::Embedded);
+    first.occurrences = vec![shared.clone()];
+    let mut second = ProductDefinition::new(definition("second"), Storage::Embedded);
+    second.occurrences = vec![shared.clone()];
+    let definitions = [first, second];
+    let occurrences = [Occurrence::new(
+        shared.clone(),
+        definition("part"),
+        Some(Transform::identity()),
+    )];
+    let ir_placements = cadmpeg_ir::products::Placements::new(&definitions, &occurrences);
+    let places = Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[]));
+    let expected = ir_placements.owner(&shared).map(|def| &def.id);
+    assert_eq!(places.owner(&shared), expected);
+}

@@ -88,6 +88,7 @@ fn an_empty_preview_placeholder_produces_no_stream_loss() {
                 body: crate::parasolid::StreamBody::Preview,
             },
         ],
+        losses: Vec::new(),
     };
     let mut body =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -128,6 +129,7 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     let scan = super::super::Scan {
         container,
         streams: Vec::new(),
+        losses: Vec::new(),
     };
     let mut decoded = cadmpeg_ir::codec::Decoded {
         ir: cadmpeg_ir::CadIr::empty(),
@@ -218,4 +220,89 @@ fn an_om_entry_keeps_only_a_digest_past_the_callers_retained_byte_ceiling() {
         past.contains("max_retained_bytes of 4096") && past.contains("length and digest"),
         "{past}"
     );
+}
+
+#[test]
+fn a_bounded_om_entry_already_retained_is_not_copied_twice() {
+    use cadmpeg_ir::annotations::AnnotationBuilder;
+    use cadmpeg_ir::hash::digest::Sha256Digest;
+    use cadmpeg_ir::ids::UnknownId;
+    use cadmpeg_ir::unknown::UnknownRecord;
+
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
+        "/Root/UG_PART/UG_PART",
+        crate::test_support::test_om::indexed_om_section(),
+    )]);
+    let container = crate::container::scan_bytes(file.as_slice()).unwrap();
+    container
+        .indexed_section_layouts
+        .set(crate::container::IndexedSectionCache::Borrowed {
+            sections: Vec::new(),
+            blocks: std::collections::BTreeMap::new(),
+            bounded_entries: vec![0],
+        })
+        .expect("the cache is empty");
+    let (offset, length) = container.entries[0]
+        .file_span()
+        .expect("the bounded entry is a file");
+    let start = usize::try_from(offset).expect("offset fits");
+    let end = start + usize::try_from(length).expect("length fits");
+    let scan = super::super::Scan {
+        container,
+        streams: Vec::new(),
+        losses: Vec::new(),
+    };
+    let id = UnknownId::mint("nx:container-entry:opaque#0").unwrap();
+    let mut annotations = AnnotationBuilder::new();
+    annotations.note(
+        &id,
+        &cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("nx:container")),
+        offset,
+        None,
+    );
+    let mut decoded = cadmpeg_ir::codec::Decoded {
+        ir: cadmpeg_ir::CadIr::empty(),
+        body: cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        )),
+        source_fidelity: cadmpeg_ir::SourceFidelity::with_annotations(
+            annotations.build(),
+            Sha256Digest::digest(file.as_slice()),
+        ),
+    };
+    crate::test_support::with_decode_context(|ctx| {
+        let already = UnknownRecord::retained(
+            id,
+            offset,
+            ctx.retained_copy(&file[start..end], "already retained")
+                .unwrap(),
+            Vec::new(),
+        );
+        decoded
+            .source_fidelity
+            .attach_native_unknown_records(&mut decoded.ir, "nx", vec![already], ctx)
+            .unwrap();
+        let before_with_data = decoded
+            .source_fidelity
+            .retained_records()
+            .values()
+            .filter(|r| r.data().is_some())
+            .count();
+        assert_eq!(before_with_data, 1);
+
+        super::super::give_up_bounded_om_entries(ctx, &scan, &mut decoded)
+            .expect("the bounded entry is given up");
+
+        let after_with_data = decoded
+            .source_fidelity
+            .retained_records()
+            .values()
+            .filter(|r| r.data().is_some())
+            .count();
+        assert_eq!(
+            after_with_data, 1,
+            "an already-retained span must not be copied and stored twice"
+        );
+    });
 }

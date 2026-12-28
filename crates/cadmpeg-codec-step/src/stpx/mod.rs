@@ -34,7 +34,10 @@ use crate::loss::StepLossCode;
 use crate::reader::product::{document_definition_id, MAX_OCCURRENCES};
 
 mod pmi;
+mod write;
 mod xml;
+
+pub(crate) use write::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
 
 const DEFAULT_XML_NODES_LIMIT: u32 = 2_000_000;
 
@@ -1697,3 +1700,5 @@ fn resolve_external_part21_members(
 mod pmi_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod write_tests;

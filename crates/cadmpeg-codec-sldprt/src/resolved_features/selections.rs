@@ -22,6 +22,7 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::classification::{
     classify_type_token, native_object_class, FeatureClass, NativeClassKind,
 };
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::variable_fillet_dimension_index_for_feature;
 use crate::records::{
@@ -2080,8 +2081,7 @@ pub(super) fn compact_component_reference_list(
             payload
                 .get(offset..offset + zero_count)
                 .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-                && payload.get(offset + zero_count..offset + zero_count + 3)
-                    == Some(&[0xff, 0xfe, 0xff])
+                && payload.get(offset + zero_count..offset + zero_count + 3) == Some(&STRING_MARKER)
         })
     };
 
@@ -2467,7 +2467,7 @@ fn compact_u16_edge_ids(payload: &[u8], cursor: usize, count: usize) -> Option<V
         ids.push(u32::from(id));
     }
     let sentinel_terminated = suffix.get(..19).is_some_and(|suffix| {
-        suffix[..16].iter().all(|byte| *byte == 0) && suffix[16..19] == [0xff, 0xfe, 0xff]
+        suffix[..16].iter().all(|byte| *byte == 0) && suffix[16..19] == STRING_MARKER
     });
     let object_terminated = suffix.get(..10).is_some_and(|suffix| {
         suffix[..8].iter().all(|byte| *byte == 0)
