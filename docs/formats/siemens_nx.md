@@ -498,6 +498,12 @@ uuid[uuid_count]
 uuid_index:u8[occurrence_count]
 ```
 
+A second `/Root/FastLoad/Structure` entry, a missing payload, an envelope
+other than that twelve-byte frame, or a payload that does not contain one
+complete roster leaves the component roster unread and reports
+`record.unreadable`. A part with no such entry has no component roster and no
+such loss. The rest of the part is kept.
+
 Each `metadata` and `prototype` is `04 record_len:u8`, followed by
 `record_len - 2` non-control UTF-8 bytes and a zero terminator; `record_len`
 counts its own length byte, the string bytes, and the terminator. The first
