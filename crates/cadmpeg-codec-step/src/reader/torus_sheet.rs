@@ -64,7 +64,7 @@ fn attach(
     );
     if let Err(error) = ir
         .geometry
-        .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
+        .add_procedural_batch(vec![(surface.clone(), procedural)])?
     {
         losses.push(StepLossCode::TorusSheetUnresolved.note(format!(
             "TOROIDAL_SURFACE {surface}: the {} sheet selection was refused: {error}",

@@ -33,6 +33,17 @@ pub enum ForcedInput {
     Cadir,
 }
 
+impl ForcedInput {
+    /// Registered name of this input selection (`cadir` or a codec id).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codec(codec) => codec.id().as_str(),
+            Self::Cadir => "cadir",
+        }
+    }
+}
+
 impl PartialEq for ForcedInput {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -55,7 +66,9 @@ pub struct NativeDescriptor {
 }
 
 impl NativeDescriptor {
-    pub(crate) const fn id(&self) -> FormatId {
+    /// Format identifier of this codec descriptor.
+    #[must_use]
+    pub const fn id(&self) -> FormatId {
         self.id
     }
 

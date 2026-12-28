@@ -276,7 +276,7 @@ fn a_derive_note_states_the_file_name_of_a_stored_path() {
 
     assert_eq!(notes.len(), 1);
     assert!(
-        notes[0].contains("of Host.f3d follows member Source.f3d ("),
+        notes[0].contains("of \"Host.f3d\" follows member \"Source.f3d\" ("),
         "{}",
         notes[0]
     );

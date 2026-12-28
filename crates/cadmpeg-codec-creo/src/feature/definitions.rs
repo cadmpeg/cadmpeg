@@ -1971,6 +1971,22 @@ enum PrototypeRow {
     Present,
 }
 
+/// Whether the bytes between two segment rows are a separator and not a
+/// damaged row: nothing, one compound close, or a structural trailer that ends
+/// in `e3 e2 <values> e2`.
+fn is_segment_row_separator(gap: &[u8]) -> bool {
+    if matches!(gap, [] | [0xe3]) {
+        return true;
+    }
+    let mut parts = gap.split(|byte| *byte == 0xe2);
+    let (Some(head), Some(values), Some([]), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    head.last() == Some(&0xe3) && !values.is_empty()
+}
+
 fn segment_table_body(
     payload: &[u8],
     table: usize,
@@ -2060,11 +2076,6 @@ fn segment_table_body(
     let mut first_unread = None;
     while cursor < region_end && rows.len() < row_limit {
         let row_start = cursor;
-        if row_start != next_row
-            && !(row_start == next_row + 1 && payload.get(next_row) == Some(&0xe3))
-        {
-            first_unread.get_or_insert(next_row);
-        }
         let kind_offset = if matches!(
             payload.get(cursor..cursor + 2),
             Some([0xc0, 0x80] | [0xc1, 0x00])
@@ -2145,9 +2156,13 @@ fn segment_table_body(
                     _ => {}
                 }
                 rows.push(row);
-                if first_unread.is_none() {
-                    next_row = p + 1;
+                if !payload
+                    .get(next_row..row_start)
+                    .is_some_and(is_segment_row_separator)
+                {
+                    first_unread.get_or_insert(next_row);
                 }
+                next_row = p + 1;
             }
             cursor = p + 1;
         } else {
@@ -3260,9 +3275,9 @@ fn trim_vertex_corner_with(
             .filter(|id| common.all(|other| other == *id) && !ambiguous_points.contains(id))
             .and_then(|id| finite_point(points.get(&id).copied()?));
         if let Some(stored) = stored {
-            let agrees = [first, second].into_iter().all(|segment| {
+            let contradicted = [first, second].into_iter().any(|segment| {
                 let FeatureSegmentKind::Arc(_) = segment.kind else {
-                    return true;
+                    return false;
                 };
                 let Some(center) = segment
                     .center_id
@@ -3270,24 +3285,17 @@ fn trim_vertex_corner_with(
                 else {
                     return false;
                 };
-                let Some(radius_ref) = segment.radius_ref else {
-                    return trim_endpoint_radius(segment, [center.u, center.v], points).is_ok();
-                };
-                let Ok(stored_radius) =
-                    resolved_trim_scalar(variables, VariableType::Radius, radius_ref)
-                else {
-                    return false;
+                let stored_radius = segment.radius_ref.and_then(|radius_ref| {
+                    resolved_trim_scalar(variables, VariableType::Radius, radius_ref).ok()?
+                });
+                let Some(radius) = stored_radius else {
+                    return trim_endpoint_radius(segment, [center.u, center.v], points).is_err();
                 };
                 let distance = (stored.u - center.u).hypot(stored.v - center.v);
-                match stored_radius {
-                    Some(radius) => {
-                        let scale = radius.get().abs().max(distance.abs()).max(1.0);
-                        (radius.get() - distance).abs() <= TRIM_COORDINATE_EPS * scale
-                    }
-                    None => trim_endpoint_radius(segment, [center.u, center.v], points).is_ok(),
-                }
+                let scale = radius.get().abs().max(distance).max(1.0);
+                (radius.get() - distance).abs() > TRIM_COORDINATE_EPS * scale
             });
-            if agrees {
+            if !contradicted {
                 return Some(stored);
             }
         }

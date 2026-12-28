@@ -859,6 +859,9 @@ fn decode_container<'a>(
                             &decoded.header.metadata,
                             &mut losses,
                         );
+                        if let Some(text) = decoded.unread_tail {
+                            losses.push(InventorLossCode::KernelRecordsUnread.note(text));
+                        }
                         Some(decoded.brep)
                     }
                     Err(error) => {

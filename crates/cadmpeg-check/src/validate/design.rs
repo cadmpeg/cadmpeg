@@ -17,7 +17,7 @@ pub(in crate::validate) mod configurations;
 mod constructions;
 mod containers;
 mod dimensions;
-pub(super) mod evaluations;
+pub(in crate::validate) mod evaluations;
 pub(super) mod expressions;
 mod fit;
 #[cfg(test)]

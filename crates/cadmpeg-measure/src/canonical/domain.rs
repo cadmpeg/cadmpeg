@@ -464,7 +464,7 @@ pub(crate) fn sampled_blend_facing_away(
     let mut partials = Vec::with_capacity(3);
     for v in [v_low, v_low.midpoint(v_high), v_high] {
         let Some(at) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_partials(ctx, fit, u, v),
+            cadmpeg_ir::eval::nurbs_surface_partials(ctx, fit, u, v, None),
         )?
         else {
             return Ok(geometry);
