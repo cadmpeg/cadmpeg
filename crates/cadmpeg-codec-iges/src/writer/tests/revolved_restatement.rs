@@ -12,7 +12,7 @@ use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
 };
@@ -670,7 +670,7 @@ fn edge_points(read: &CadIr) -> Vec<Point3> {
         for step in 0..=32 {
             let parameter = (f64::from(step) / 32.0).mul_add(end - start, start);
             points.push(
-                curve_point_solved(&ctx, geometry, parameter)
+                curve_point(&ctx, geometry, parameter)
                     .expect("a point on the edge")
                     .get(),
             );
@@ -744,7 +744,7 @@ fn support_points(read: &CadIr) -> Vec<Point3> {
     for u in 0..=24 {
         for v in 0..=24 {
             points.push(
-                surface_point_solved(&ctx, support, at(u_domain, u), at(v_domain, v))
+                surface_point(&ctx, support, at(u_domain, u), at(v_domain, v))
                     .expect("a point on the support")
                     .get(),
             );
@@ -1675,7 +1675,7 @@ fn tube_angles_between_loops(read: &CadIr, stretch: Stretch) -> Vec<f64> {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(middles.len(), 2, "{middles:?}");
-            let point = surface_point_solved(
+            let point = surface_point(
                 &ctx,
                 support,
                 0.5 * (middles[0].u + middles[1].u),

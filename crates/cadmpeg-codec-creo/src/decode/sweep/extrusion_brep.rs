@@ -428,7 +428,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     source_carriers
                         .admit_point(ir, Point::new(copy_id!(point_id), finite_position, None))?;
                     ctx.charge_entities(1, "admit Creo model vertices")?;
-                    source_carriers.admit_vertex(ir, Vertex::new(copy_id!(vertex_id), point_id))?;
+                    source_carriers.admit_vertex(ir, Vertex::new(copy_id!(vertex_id), point_id));
                     arena.push(vertex_id);
                 }
             }
@@ -862,7 +862,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         side_sense(&sketch_geometry, entity.reversed()),
                         cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
                     ),
-                )?;
+                );
             }
         }
         ctx.charge_entities(1, "admit Creo model faces")?;
@@ -875,7 +875,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 Sense::Reversed,
                 cadmpeg_ir::topology::FaceLoops::unspecified(bottom_loops),
             ),
-        )?;
+        );
         ctx.charge_entities(1, "admit Creo model faces")?;
         source_carriers.admit_face(
             ir,
@@ -886,7 +886,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 Sense::Forward,
                 cadmpeg_ir::topology::FaceLoops::unspecified(top_loops),
             ),
-        )?;
+        );
         ctx.charge_entities(1, "admit Creo model shells")?;
         ir.geometry.shells.push(shell);
         ctx.charge_entities(1, "admit Creo model regions")?;

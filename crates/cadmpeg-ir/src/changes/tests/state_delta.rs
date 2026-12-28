@@ -92,7 +92,7 @@ fn a_delta_holds_the_carrier_of_each_procedural_record_it_holds() {
         ProceduralCurveDefinition::Exact { cache: None },
     );
     state
-        .add_procedural_curves(vec![(carrier(1).id, construction)])
+        .add_procedural_batch(vec![(carrier(1).id, construction)])
         .expect("resource")
         .expect("owner");
     base.curves.clone_from(&state.curves);

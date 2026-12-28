@@ -443,3 +443,72 @@ fn parameter_override_values_follow_the_parameter_kind() {
         .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
     assert!(!has_mismatch(&ir));
 }
+
+#[test]
+fn a_single_limit_parameter_needs_a_value() {
+    let mut ir = document();
+    let mut p = parameter("p", ValueKind::Quantity(Quantity::LENGTH));
+    p.value = None;
+    p.tolerance = Some(Tolerance::SingleLimit(
+        cadmpeg_ir::design::parameter::LimitSide::Maximum,
+    ));
+    ir.design.parameters.push(p);
+    assert_finding(&ir, "design.single-limit-tolerance-without-value");
+}
+
+#[test]
+fn decimals_on_a_parameter_need_a_length_or_angle() {
+    let mass = Quantity {
+        length: 0,
+        mass: 1,
+        angle: 0,
+        time: 0,
+    };
+    for kind in [
+        ValueKind::Boolean,
+        ValueKind::Integer,
+        ValueKind::Text,
+        ValueKind::Quantity(mass),
+    ] {
+        let mut ir = document();
+        let mut p = parameter("p", kind);
+        p.decimals = Some(2);
+        ir.design.parameters.push(p);
+        assert_finding(&ir, "design.parameter-states-decimals-no-length");
+    }
+}
+
+#[test]
+fn a_parameter_fit_and_its_mate_state_the_other_zone() {
+    use cadmpeg_ir::pmi::FitZone;
+    use cadmpeg_ir::test_support::designation;
+    let fit = |fit: FitZone, mate: Option<FitZone>| Tolerance::Fit {
+        fit: designation("H", fit),
+        mate: mate.map(|zone| designation("G", zone)),
+        deviations: None,
+    };
+    for (own, mate) in [
+        (FitZone::Hole, Some(FitZone::Shaft)),
+        (FitZone::Shaft, Some(FitZone::Hole)),
+        (FitZone::Hole, None),
+    ] {
+        let mut ir = document();
+        let mut bore = parameter("bore", ValueKind::Quantity(Quantity::LENGTH));
+        bore.tolerance = Some(fit(own, mate));
+        ir.design.parameters.push(bore);
+        let findings = design_findings(&ir);
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule.as_str() == "design.parameter-fit-mate-state-same-zone"),
+            "{findings:#?}"
+        );
+    }
+    for zone in [FitZone::Hole, FitZone::Shaft] {
+        let mut ir = document();
+        let mut bore = parameter("bore", ValueKind::Quantity(Quantity::LENGTH));
+        bore.tolerance = Some(fit(zone, Some(zone)));
+        ir.design.parameters.push(bore);
+        assert_finding(&ir, "design.parameter-fit-mate-state-same-zone");
+    }
+}

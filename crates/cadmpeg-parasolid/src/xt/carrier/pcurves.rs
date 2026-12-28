@@ -3804,7 +3804,7 @@ fn decoded_solved_surface_point_with_budget(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
     direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
-        cadmpeg_ir::eval::decode::surface_point_solved(admission, geometry, u, v)
+        cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
     })
 }
 
@@ -4924,7 +4924,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
             },
         ));
 
-        let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
+        let _attached = procedural_admission.add(&mut ir.geometry, &curve_id, procedural)?;
     }
     Ok(())
 }

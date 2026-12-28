@@ -216,6 +216,7 @@ pub(crate) struct SegmentStreamWrapper {
     pub(crate) wrapper_byte_len: usize,
     pub(crate) zlib_offset: usize,
     pub(crate) compressed_byte_len: usize,
+    pub(crate) strict: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,6 +372,8 @@ impl<'a> Container<'a> {
                                 let compressed_word =
                                     View::u32_le_at(wrapper, stream_wrapper::COMPRESSED_BYTE_LEN)?;
                                 let compressed_byte_len = usize::try_from(compressed_word).ok()?;
+                                let strict = wrapper_word == 0xa000_0000
+                                    || (wrapper_word & 0xc000_0000) == 0xc000_0000;
                                 let wrapper_byte_len = if wrapper_word == 0xa000_0000 {
                                     (View::u32_le_at(wrapper, wrapper_a0::DUPLICATE_BYTE_LEN)?
                                         == compressed_word
@@ -438,6 +441,7 @@ impl<'a> Container<'a> {
                                         wrapper_byte_len,
                                         zlib_offset: entry_start.checked_add(zlib_relative)?,
                                         compressed_byte_len,
+                                        strict,
                                     })
                             })
                     })
