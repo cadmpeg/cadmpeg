@@ -73,7 +73,12 @@ fn a_current_base_feature_has_an_explicit_after_state_without_copying_geometry()
         assert!(losses.is_empty());
         let mut out = std::mem::take(&mut design.ir.design.evaluations);
         crate::test_support::with_decode_context(|ctx| {
-            super::super::current_base(ctx, &design.ir, &design.scope, &mut out)
+            use super::super::WalkBackend;
+            super::super::EagerBackend { out: &mut out }.finish_current_base(
+                ctx,
+                &design.ir,
+                &design.scope,
+            )
         })
         .unwrap();
         assert_eq!(out.len(), 1);
@@ -93,7 +98,11 @@ fn a_current_base_feature_has_an_explicit_after_state_without_copying_geometry()
         design.ir.design.features[0].suppressed = Some(Dimension::Literal(true));
         let mut suppressed = Vec::new();
         crate::test_support::with_decode_context(|ctx| {
-            super::super::current_base(ctx, &design.ir, &design.scope, &mut suppressed)
+            use super::super::WalkBackend;
+            super::super::EagerBackend {
+                out: &mut suppressed,
+            }
+            .finish_current_base(ctx, &design.ir, &design.scope)
         })
         .unwrap();
         assert!(suppressed.is_empty());
@@ -113,7 +122,12 @@ fn a_current_linked_feature_has_an_explicit_after_state() {
     };
     let mut out = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
-        super::super::current_base(ctx, &design.ir, &design.scope, &mut out)
+        use super::super::WalkBackend;
+        super::super::EagerBackend { out: &mut out }.finish_current_base(
+            ctx,
+            &design.ir,
+            &design.scope,
+        )
     })
     .unwrap();
     let [after] = out.as_slice() else {

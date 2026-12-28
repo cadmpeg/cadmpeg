@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admitted placement frames.
 
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::ProperRigidTransform;
 use serde::{Deserialize, Serialize};
 
 /// A finite right-handed orthonormal affine frame.

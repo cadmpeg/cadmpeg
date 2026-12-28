@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr_eval::cache_value;
@@ -17,13 +17,13 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId}
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::configured::{ConfiguredFeature, ConfiguredParameter};
 use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
 use cadmpeg_ir::queries::state_view::ResolvedState;
+use cadmpeg_ir::queries::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
 use super::expr::{self, Names, Rendered};
@@ -33,6 +33,46 @@ pub(super) struct PlaneFrame {
     pub origin: [f64; 3],
     pub x_axis: [f64; 3],
     pub normal: [f64; 3],
+}
+
+impl PlaneFrame {
+    pub(super) fn from_axes(
+        origin: cadmpeg_ir::scalar::FinitePoint3,
+        x_axis: cadmpeg_ir::scalar::UnitVector3,
+        normal: cadmpeg_ir::scalar::UnitVector3,
+    ) -> Self {
+        let origin = origin.get();
+        let x_axis = cadmpeg_ir::math::Vector3::from(x_axis);
+        let normal = cadmpeg_ir::math::Vector3::from(normal);
+        Self {
+            origin: [origin.x, origin.y, origin.z],
+            x_axis: [x_axis.x, x_axis.y, x_axis.z],
+            normal: [normal.x, normal.y, normal.z],
+        }
+    }
+
+    pub(super) fn agrees(&self, other: &Self, tolerance: f64) -> bool {
+        let close = |left: [f64; 3], right: [f64; 3]| {
+            left.iter()
+                .zip(right)
+                .all(|(left, right)| (left - right).abs() <= tolerance)
+        };
+        close(self.origin, other.origin)
+            && close(self.x_axis, other.x_axis)
+            && close(self.normal, other.normal)
+    }
+}
+
+impl From<&cadmpeg_ir::design::construction::PlaneValue> for PlaneFrame {
+    fn from(plane: &cadmpeg_ir::design::construction::PlaneValue) -> Self {
+        Self::from_axes(plane.origin, plane.x_axis, plane.normal)
+    }
+}
+
+impl From<&cadmpeg_ir::design::construction::FrameValue> for PlaneFrame {
+    fn from(frame: &cadmpeg_ir::design::construction::FrameValue) -> Self {
+        Self::from_axes(frame.origin, frame.x_axis, frame.z_axis)
+    }
 }
 
 pub(super) struct SplitFaceMeta {
@@ -274,7 +314,7 @@ fn identifier(name: &str) -> String {
         });
     }
     if !result.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || matches!(result.as_str(), "pi" | "PI")
+        || crate::history::is_reserved_name(result.as_str())
     {
         result.insert(0, '_');
     }
@@ -365,14 +405,16 @@ pub(super) fn lower_parameters(
             })
         },
     );
-    losses.extend(dependency_cycle_broken(
-        "SolidCraft",
-        "does not write the expressions of these parameters, each of which closes a cycle of \
+    losses.extend(
+        ListedExportLoss::DependencyCycleBroken.note(
+            "SolidCraft",
+            "does not write the expressions of these parameters, each of which closes a cycle of \
          parameter references",
-        table
-            .cycle_breaks()
-            .map(|index| parameters[index].id.to_string()),
-    ));
+            table
+                .cycle_breaks()
+                .map(|index| parameters[index].id.to_string()),
+        ),
+    );
     let entry = |index: usize, reason: &NoExpression<String>| {
         let id = &parameters[index].id;
         match reason {
@@ -381,7 +423,7 @@ pub(super) fn lower_parameters(
             NoExpression::ClosesCycle => format!("{id} (closes a cycle of references)"),
         }
     };
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "SolidCraft",
         "writes cached values for parameters",
         table.rows.iter().filter_map(|row| match &row.instead {
@@ -389,14 +431,16 @@ pub(super) fn lower_parameters(
             Some(reason) => Some(entry(row.index, reason)),
         }),
     ));
-    losses.extend(parameter_flattened(
-        "SolidCraft",
-        "omits parameters without a writable expression or usable cache",
-        table
-            .omitted
-            .iter()
-            .map(|(index, reason)| entry(*index, reason)),
-    ));
+    losses.extend(
+        ListedExportLoss::ParameterFlattened.note(
+            "SolidCraft",
+            "omits parameters without a writable expression or usable cache",
+            table
+                .omitted
+                .iter()
+                .map(|(index, reason)| entry(*index, reason)),
+        ),
+    );
     table.rows.sort_unstable_by_key(|row| row.index);
     let mut measures = Vec::new();
     let mut renamed = Vec::new();
@@ -424,12 +468,12 @@ pub(super) fn lower_parameters(
             unit: super::parameter_unit(parameter).map(UnitSymbol::name),
         });
     }
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "SolidCraft",
         "replaces measures with cached literals in parameters",
         measures,
     ));
-    losses.extend(parameter_renamed(
+    losses.extend(ListedExportLoss::ParameterRenamed.note(
         "SolidCraft",
         "renames parameters",
         renamed,
@@ -649,11 +693,14 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
             &feature.suppressed
         {
-            lineage.losses.get_mut().extend(parameter_flattened(
-                "SolidCraft",
-                "writes fixed suppression for parameter and feature",
-                [format!("{parameter} -> {id}")],
-            ));
+            lineage
+                .losses
+                .get_mut()
+                .extend(ListedExportLoss::ParameterFlattened.note(
+                    "SolidCraft",
+                    "writes fixed suppression for parameter and feature",
+                    [format!("{parameter} -> {id}")],
+                ));
         }
         let target = u64_from_index(features.len()) + 1;
         lineage.features.insert(id, target);
@@ -1176,5 +1223,34 @@ mod tests {
                 .collect::<Vec<_>>(),
             [false, true]
         );
+    }
+
+    #[test]
+    fn unit_and_function_parameter_names_are_escaped() {
+        let mut ir = ir();
+        for reserved in ["m", "mm", "sin", "pi", "PI"] {
+            let mut parameter = ir.design.parameters[0].clone();
+            parameter.id = format!("test:lower:parameter#{reserved}")
+                .try_into()
+                .unwrap();
+            parameter.name = NonBlankString::new(reserved);
+            parameter.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                parse("1", &[], &[]).unwrap(),
+            )));
+            parameter.kind = Some(ValueKind::Quantity(Quantity::REAL));
+            parameter.unit = None;
+            ir.design.parameters.push(parameter);
+        }
+        let lowered = lower(&ir).unwrap();
+        for reserved in ["m", "mm", "sin", "pi", "PI"] {
+            let id: ParameterId = format!("test:lower:parameter#{reserved}")
+                .try_into()
+                .unwrap();
+            let written = &lowered.lineage.parameters[&id];
+            assert_ne!(
+                written, reserved,
+                "reserved word {reserved} was not escaped"
+            );
+        }
     }
 }

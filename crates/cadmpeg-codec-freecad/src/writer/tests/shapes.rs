@@ -3,8 +3,8 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{

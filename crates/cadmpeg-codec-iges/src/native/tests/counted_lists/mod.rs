@@ -1,35 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{decode, iges_arena};
+use crate::test_support::{assert_lossless, decode, iges_arena};
 
 use super::code_count;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_owned::{owned_spec, owned_test_file, OwnedTestEntity};
-
-#[test]
-fn decode_bounds_declared_attribute_counts_by_record_tokens() {
-    let bytes = owned_test_file(&[OwnedTestEntity::new(
-        322,
-        0,
-        "BADCOUNT",
-        "00000200",
-        "322,,0,9223372036854775807;",
-    )]);
-    let result = decode(bytes);
-
-    let definitions =
-        &result.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_definitions"];
-    assert_eq!(definitions.len(), 1);
-    assert!(definitions[0].fields().unwrap()["attributes"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("attribute-table definition")));
-}
 
 #[test]
 fn decode_stops_cursor_records_after_an_overlong_nested_count() {
@@ -58,29 +33,27 @@ fn decode_stops_cursor_records_after_an_overlong_nested_count() {
         ),
     ]);
     let result = decode(bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-
-    let characters = native.arenas()["text_fonts"][0].fields().unwrap()["characters"]
+    let characters = iges_arena(&result, "text_fonts")[0].fields().unwrap()["characters"]
         .as_array()
         .unwrap()
         .clone();
     assert_eq!(characters.len(), 0);
     assert_eq!(
-        native.arenas()["text_fonts"][0].fields().unwrap()["declared_character_count"],
+        iges_arena(&result, "text_fonts")[0].fields().unwrap()["declared_character_count"],
         2
     );
 
-    let classes = native.arenas()["associativities"][0].fields().unwrap()["classes"]
+    let classes = iges_arena(&result, "associativities")[0].fields().unwrap()["classes"]
         .as_array()
         .unwrap()
         .clone();
     assert_eq!(classes.len(), 0);
     assert_eq!(
-        native.arenas()["associativities"][0].fields().unwrap()["declared_class_count"],
+        iges_arena(&result, "associativities")[0].fields().unwrap()["declared_class_count"],
         2
     );
 
-    let definitions = &native.arenas()["attribute_table_definitions"];
+    let definitions = iges_arena(&result, "attribute_table_definitions");
     let attributes = |definition: usize| {
         definitions[definition].fields().unwrap()["attributes"]
             .as_array()
@@ -312,11 +285,7 @@ ASSOC@00010100 212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
         [82, 69, 70, 48, 48, 49]
     );
     assert_eq!(fields["entries"][0]["entity"], "iges:entity:directory#1");
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]
@@ -340,10 +309,19 @@ ASSOC@00010100 212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
     assert_eq!(fields["declared_geometry_count"], 1);
     assert_eq!(fields["dimension"], "iges:entity:directory#7");
     assert_eq!(fields["geometry"][0], "iges:entity:directory#9");
-    assert!(
-        result.report().losses.is_empty(),
+    assert_eq!(
+        result.report().losses.len(),
+        1,
         "{:#?}",
         result.report().losses
+    );
+    assert_eq!(
+        result.report().losses[0].code,
+        IgesLossCode::EntityRetainedUnprojected.kind()
+    );
+    assert_eq!(
+        crate::test_support::source_tag(&result.report().losses[0]),
+        Some("directory_entry:D7")
     );
 }
 
@@ -356,9 +334,8 @@ fn decode_view_visibility_counts_use_the_table_boundary() {
         OwnedTestEntity::new(406, 7, "PROP", "00000200", "406,1,1HX;"),
     ]);
     let result = decode(bytes);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let entity = &native.arenas()["entities"][0];
-    let visibility = &native.arenas()["view_visibility"][0];
+    let entity = &iges_arena(&result, "entities")[0];
+    let visibility = &iges_arena(&result, "view_visibility")[0];
     let fields = visibility.fields().unwrap();
 
     assert!(entity.fields().unwrap()["property_links"]
@@ -539,6 +516,13 @@ fn decode_bounds_declared_counts_by_record_tokens() {
             Some(("boolean_trees", "terms")),
             false,
         ),
+        (
+            "decode_bounds_declared_attribute_counts_by_record_tokens",
+            "BADCOUNT@00000200 322,,0,9223372036854775807;",
+            "attribute-table definition",
+            Some(("attribute_table_definitions", "attributes")),
+            false,
+        ),
     ];
 
     for &(name, spec, loss_fragment, native_empty_field, check_vertices_empty) in cases {
@@ -604,11 +588,7 @@ fn decode_text_score_forms_uses_counted_ranges_before_trailing_associations() {
             cadmpeg_core::json!(["iges:entity:directory#1"])
         );
     }
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]

@@ -17,7 +17,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Coupling, Joint, JointConnector, JointKind, JointMotion,
     JointOffset,
@@ -1029,17 +1029,14 @@ impl<'a> Products<'a> {
 
 pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
     let context = (!path.is_empty()).then(|| PickContext::Occurrence(path.into_iter().collect()));
-    match NonBlankString::new(element) {
+    match crate::facts::native_name(element) {
         None => Picked {
             context,
             ..Picked::new(PickTarget::Component)
         },
-        Some(element) => Picked {
+        native => Picked {
             context,
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: NativeNameValue::Text(element),
-            }),
+            native,
             ..Picked::new(PickTarget::Native { within: None })
         },
     }

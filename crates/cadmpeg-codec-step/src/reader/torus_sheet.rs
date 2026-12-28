@@ -8,8 +8,8 @@ use crate::loss::StepLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::torus_sheet::{spindle_sheet_selections, Sheet};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::torus_sheet::{spindle_sheet_selections, Sheet};
 use cadmpeg_ir::geometry::ProceduralSurface;
 use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -64,7 +64,7 @@ fn attach(
     );
     if let Err(error) = ir
         .geometry
-        .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
+        .add_procedural_batch(vec![(surface.clone(), procedural)])?
     {
         losses.push(StepLossCode::TorusSheetUnresolved.note(format!(
             "TOROIDAL_SURFACE {surface}: the {} sheet selection was refused: {error}",

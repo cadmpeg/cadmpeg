@@ -26,7 +26,10 @@ pub(crate) fn transfer(
         let support = stored_property(owned, current);
         let mode = stored_property(owned, "MapMode");
         let primitive = crate::type_names::is_primitive(&object.type_name);
-        let former = if mode.is_some() && (primitive || support.is_none()) {
+        // A sketch of an early version states no mode. A shape binder names its
+        // own operand `Support`, so an object without a mode is taken only there.
+        let attached = mode.is_some() || crate::type_names::is_sketch(&object.type_name);
+        let former = if attached && (primitive || support.is_none()) {
             stored_property(owned, former)
         } else {
             None
@@ -70,6 +73,14 @@ fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, C
         }
     }
     Ok(property.links().to_vec())
+}
+
+/// The mode of an attachment that states no `MapMode`. An early version names
+/// the one flat face of a sketch in an `App::PropertyLinkSub`.
+pub(crate) fn implied_map_mode(support: &PropertyRecord) -> Option<&'static str> {
+    let mut links = support.links().iter().flatten();
+    (support.type_name == "App::PropertyLinkSub" && links.any(|link| link.object().is_some()))
+        .then_some("FlatFace")
 }
 
 pub(crate) fn map_mode_name(property: &PropertyRecord) -> Option<&'static str> {

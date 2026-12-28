@@ -336,7 +336,7 @@ fn project_read_with_loss(
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = std::mem::take(&mut typed.sketches.records);
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );

@@ -14,8 +14,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 
-use super::{code_of, governing_rule_id, millimetres, option_key};
-use crate::extents::{named_of_class, slot, FeatureSlots};
+use super::{code_of, governing_rule_id, option_key};
+use crate::extents::{named_of_class, nonnegative_mm, slot, FeatureSlots};
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -126,10 +126,9 @@ pub(crate) fn project(
             };
             let length = |after: usize, what: &str| {
                 let metres = slots.scalar(after, what, Measure)?;
-                millimetres(metres)
-                    .filter(|_| metres >= 0.0)
-                    .map(|length| NativeOption::Length(Dimension::Literal(length)))
-                    .ok_or_else(|| format!("the {what} {metres} is not a length"))
+                Ok(NativeOption::Length(Dimension::Literal(
+                    nonnegative_mm(metres, what)?.into(),
+                )))
             };
             let ratio = |after: usize, what: &str| {
                 let stored = slots.scalar(after, what, Double)?;

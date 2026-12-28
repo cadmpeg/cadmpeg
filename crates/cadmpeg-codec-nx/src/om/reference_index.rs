@@ -26,12 +26,19 @@ impl ReferenceIndexToken {
     }
 
     pub(super) fn read_feature(bytes: &[u8]) -> Option<Self> {
-        match bytes {
-            [value @ 0..=0x7f, ..] => Some(Self(Encoding::Direct(*value), 1)),
-            [high @ 0x80..=0x8f, low, ..] => Some(Self(Encoding::Compact([*high, *low]), 2)),
-            [0x90, high, low, ..] => Some(Self(Encoding::Word([0x90, *high, *low]), 3)),
-            _ => None,
+        let &first = bytes.first()?;
+        if !matches!(first, 0x00..=0x90) {
+            return None;
         }
+        let width = super::state_index::index_token_width(first)?;
+        let raw = bytes.get(..width)?;
+        let encoding = match raw {
+            [value] => Encoding::Direct(*value),
+            [high, low] => Encoding::Compact([*high, *low]),
+            [0x90, high, low] => Encoding::Word([0x90, *high, *low]),
+            _ => return None,
+        };
+        Some(Self(encoding, u8::try_from(width).ok()?))
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {

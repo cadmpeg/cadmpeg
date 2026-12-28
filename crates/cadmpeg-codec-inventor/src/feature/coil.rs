@@ -160,20 +160,12 @@ pub(super) fn parse_extent(
     source: cadmpeg_core::decode::View<'_>,
     version: u8,
 ) -> Result<super::PmDcFeaturePropertyPayload, cadmpeg_core::CodecError> {
-    super::parse_property(source, version, "coil extent", |cursor| {
-        let type_value = cursor.i16("coil extent type")?;
-        let value = cursor.u16("coil extent value")?;
-        if cursor.u32("coil extent terminal")? != 0 {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "Inventor Coil extent terminal is invalid",
-            ));
-        }
-        Ok(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::Auxiliary,
-            type_value,
-            value,
-        })
-    })
+    super::parse_terminated_enumeration(
+        source,
+        version,
+        "coil extent",
+        PmDcFeatureEnumFamily::Auxiliary,
+    )
 }
 
 pub(super) fn project(
@@ -326,7 +318,8 @@ fn axis_frame(
 > {
     use cadmpeg_ir::design::construction::Construction;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::units::{reference::ReferenceRule, FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::reference::ReferenceRule;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     let origin = origin.map(cadmpeg_ir::scalar::FiniteReal::get);
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let sign = if reversed { -1.0 } else { 1.0 };

@@ -582,6 +582,18 @@ impl<T: FormatIdentityPayload> FormatIdentity<T> {
     }
 }
 
+impl<T: FormatIdentityPayload> From<T> for FormatIdentity<T> {
+    fn from(payload: T) -> Self {
+        Self::classified(payload)
+    }
+}
+
+impl<T: FormatIdentityPayload> From<CodecId> for FormatIdentity<T> {
+    fn from(format: CodecId) -> Self {
+        Self::unclassified(format)
+    }
+}
+
 impl DialectMatch {
     fn with_admission(dialect: DialectId, admission: Admission) -> Self {
         Self {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet radius groups and fixed fillet assignments.
 
+use crate::design::scope_members::ScopeGroups;
 use crate::design::treatment_sets::{lane_groups, law_of_roles, Law};
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use cadmpeg_f3d_native::ids::native_stream;
@@ -54,21 +55,15 @@ pub(crate) fn fillet_edge_and_face_groups<'a>(
 
 pub(crate) fn fixed_fillet_assignment_is_unresolved(
     scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
+    groups: &ScopeGroups<'_>,
     edges: &EdgeOperandKeys<'_>,
 ) -> bool {
     let Some(fixed) = scope.fixed_fillet_parameters() else {
         return false;
     };
     let stream = native_stream(&scope.id);
-    let mut scope_groups = groups
-        .iter()
-        .filter(|group| {
-            native_stream(&group.id) == stream
-                && group.scope_record_index == scope.record_index
-                && !group.members().is_empty()
-        })
-        .collect::<Vec<_>>();
+    let mut scope_groups = groups.of_scope(scope).to_vec();
+    scope_groups.retain(|group| !group.members().is_empty());
     scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
     !scope_groups.is_empty()
         && lane_groups(fixed.groups.len(), &scope_groups, |record| {
@@ -95,7 +90,7 @@ pub(crate) fn edge_operand_keys(operands: &[DesignEdgeOperand]) -> EdgeOperandKe
 /// parameters, neither fixed lanes nor an admitted list of sets, and no radius
 pub(crate) fn fillet_set_list_is_unadmitted(
     scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
+    groups: &ScopeGroups<'_>,
     radius_groups: &[DesignFilletRadiusGroup],
     owners: &[DesignParameterOwner],
 ) -> bool {
@@ -108,9 +103,7 @@ pub(crate) fn fillet_set_list_is_unadmitted(
     }
     let stream = native_stream(&scope.id);
     scope.referenced_owners(owners).next().is_some()
-        && groups.iter().any(|group| {
-            native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
-        })
+        && !groups.of_scope(scope).is_empty()
         && radius_groups.iter().all(|group| {
             native_stream(&group.id) != stream || group.scope_record_index != scope.record_index
         })
@@ -122,9 +115,10 @@ pub(crate) fn fillet_set_list_losses(
     radius_groups: &[DesignFilletRadiusGroup],
     owners: &[DesignParameterOwner],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let groups = ScopeGroups::of(groups);
     scopes
         .iter()
-        .filter(|scope| fillet_set_list_is_unadmitted(scope, groups, radius_groups, owners))
+        .filter(|scope| fillet_set_list_is_unadmitted(scope, &groups, radius_groups, owners))
         .map(|scope| {
             crate::loss::F3dLossCode::FeatureFilletSetListNative.note(format!(
                 "scope {} retains its operand groups and owned parameters because its fillet set list is not an admitted form",
@@ -146,9 +140,10 @@ pub(crate) fn fixed_fillet_assignment_losses(
         return Vec::new();
     }
     let edges = edge_operand_keys(edge_operands);
+    let groups = ScopeGroups::of(groups);
     scopes
         .iter()
-        .filter(|scope| fixed_fillet_assignment_is_unresolved(scope, groups, &edges))
+        .filter(|scope| fixed_fillet_assignment_is_unresolved(scope, &groups, &edges))
         .map(|scope| crate::loss::F3dLossCode::FeatureFixedFilletAssignmentNative.note(format!(
             "scope {} retains its fixed Fillet scalar lanes and operand groups because their radius assignment is unresolved", scope.id
         )))
@@ -161,6 +156,7 @@ pub(crate) fn decode_fillet_radius_groups(
     owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
 ) -> Vec<DesignFilletRadiusGroup> {
+    let groups = ScopeGroups::of(groups);
     let mut parameter_index = HashMap::new();
     for parameter in parameters {
         let Some(stream) = native_stream(&parameter.id) else {
@@ -177,13 +173,7 @@ pub(crate) fn decode_fillet_radius_groups(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let mut scope_groups = groups
-            .iter()
-            .filter(|group| {
-                native_stream(&group.id) == Some(stream)
-                    && group.scope_record_index == scope.record_index
-            })
-            .collect::<Vec<_>>();
+        let mut scope_groups = groups.of_scope(scope).to_vec();
         if scope.fillet_sets().is_some_and(|sets| {
             sets.projects_short_sets(
                 scope_groups

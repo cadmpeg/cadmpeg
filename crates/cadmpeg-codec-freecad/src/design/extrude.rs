@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, SlopeAngle};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{
     face_maker_class, face_maker_mode, Links, ReadBoolean, ReadProfile, ReadSelection,
@@ -216,7 +216,7 @@ fn part_extrusion(
         }
         2 => (
             profile_normal
-                .or(raw_direction.map(cadmpeg_ir::units::FiniteVector3::get))
+                .or(raw_direction.map(cadmpeg_ir::scalar::FiniteVector3::get))
                 .and_then(UnitVector3::normalized),
             ReadDirectionSource::ProfileNormal,
         ),
@@ -527,7 +527,8 @@ fn pad_side(
     let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
     let angle = match (taper_angle(ctx, properties, names.taper)?, &termination) {
         (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
-        (angle, _) => angle,
+        (angle, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => angle,
+        (_, _) => None,
     };
     Ok(Some(ReadSide {
         names,

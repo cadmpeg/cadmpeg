@@ -6,7 +6,7 @@ use std::io::SeekFrom;
 use cadmpeg_container::compound::read_detection_prefix;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions, View};
 use cadmpeg_core::{CodecError, ReadSeek};
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::{ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, Selection};

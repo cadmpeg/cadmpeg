@@ -9,12 +9,12 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::DerivedPassPolicy;
 use crate::xt::emitted::project::seams::{synthesize_sphere_seams, SeamStep, SphereSeamInputs};
@@ -170,4 +170,23 @@ fn an_edge_without_a_curve_off_the_poles_stays_as_it_is_stored() {
         let brep = three_circles_and_one_bare_edge(corners);
         assert!(degenerate_points(&brep).is_empty(), "{corners:?}");
     }
+}
+
+#[test]
+fn an_edge_that_two_sphere_faces_share_collapses_once() {
+    let pole = Point3::new(0.0, 0.0, 2.0);
+    let mut brep = three_circles_and_one_bare_edge([pole, EQUATOR[0], EQUATOR[1], pole]);
+    let owner_loop = LoopId::mint("test:pole:loop#2").unwrap();
+    let mut face = brep.faces[0].clone();
+    face.id = FaceId::mint("test:pole:face#2").unwrap();
+    face.loops = FaceLoops::Unspecified {
+        loops: vec![owner_loop.clone()],
+    };
+    brep.loops.push(Loop {
+        id: owner_loop,
+        face: face.id.clone(),
+        boundary: brep.loops[0].boundary.clone(),
+    });
+    brep.faces.push(face);
+    assert_eq!(degenerate_points(&brep), [pole]);
 }

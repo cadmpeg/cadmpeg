@@ -24,8 +24,11 @@ fn inserted_document_path_reaches_the_nested_occurrence_then_its_native_child() 
         (local.id.clone(), inserted.id.clone()),
     ]);
     let keys = OperandKeys(BTreeMap::from([
-        ("f3d:design:carrier#inserted", "native-inserted-guid"),
-        ("f3d:design:carrier#local", "native-local-guid"),
+        (
+            "f3d:design:carrier#inserted",
+            (None, "native-inserted-guid"),
+        ),
+        ("f3d:design:carrier#local", (None, "native-local-guid")),
     ]));
     let path = ["XREF-0-0", "NATIVE-LOCAL-GUID", "face"].map(String::from);
     let occurrences = [outer, inserted, local];
@@ -46,7 +49,10 @@ fn identity_and_native_key_matches_on_distinct_children_leave_the_path_unconsume
         (inserted.id.clone(), outer.id.clone()),
         (other.id.clone(), outer.id.clone()),
     ]);
-    let keys = OperandKeys(BTreeMap::from([("f3d:design:carrier#other", "xref-0-0")]));
+    let keys = OperandKeys(BTreeMap::from([(
+        "f3d:design:carrier#other",
+        (None, "xref-0-0"),
+    )]));
     let path = ["xref-0-0".to_owned()];
     let occurrences = [outer, inserted, other];
     let children = keys.children(&occurrences, &parents);

@@ -12,6 +12,7 @@
 
 use std::ops::Range;
 
+use crate::records::node_type;
 use crate::records::PrimaryRecords;
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 
@@ -75,13 +76,11 @@ pub trait FixedLayout {
     }
 }
 
-const LIMIT: u16 = 41;
-
 #[must_use]
 pub(crate) fn limit_term_use(primary: &PrimaryRecords<'_>) -> bool {
     primary
         .nodes()
-        .find(|node| node.kind() == LIMIT)
+        .find(|node| node.kind() == node_type::LIMIT)
         .is_none_or(|node| node.field_range("term_use").is_some())
 }
 

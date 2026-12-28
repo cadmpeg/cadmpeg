@@ -7,8 +7,8 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Cursor<'a> {
@@ -68,6 +68,10 @@ impl Cursor<'_> {
     /// Reads a finite eight-byte little-endian `f64`, rejecting NaN/infinity.
     pub(crate) fn f64(&mut self) -> Option<FiniteReal> {
         FiniteReal::new(self.f64_raw()?)
+    }
+
+    pub(crate) fn pair(&mut self) -> Option<[f64; 2]> {
+        Some([self.f64()?.get(), self.f64()?.get()])
     }
 
     pub(crate) fn point3(&mut self) -> Option<FinitePoint3> {

@@ -17,6 +17,7 @@ use super::{
     has_unknown_surface, invariant_face_carrier_bindings, point_on_nurbs_surface,
     NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
 };
+use crate::face_family::FaceFamilies;
 use crate::families::a5a8::records::FreeformSurface;
 use crate::families::standard::records::StandardFaceBounds;
 use crate::places::Places;
@@ -46,9 +47,18 @@ pub(super) fn unknown_faces(ir: &CadIr, places: &Places) -> Vec<UnknownFace> {
         .collect()
 }
 
-pub(super) fn standard_ordinal(face: &Face) -> Option<usize> {
-    let ordinal = face.id.as_str().strip_prefix("catia:standard:face#")?;
-    ordinal.parse().ok()
+/// The bounds that the face rows of one population state.
+#[derive(Clone, Copy)]
+pub(super) struct StatedBounds<'a> {
+    pub(super) families: &'a FaceFamilies,
+    pub(super) of_rows: &'a [Option<StandardFaceBounds>],
+}
+
+impl StatedBounds<'_> {
+    pub(super) fn of(&self, face: &Face) -> Option<StandardFaceBounds> {
+        let (_, row) = self.families.get(&face.id)?.population_row()?;
+        *self.of_rows.get(row)?
+    }
 }
 
 pub(super) fn boundary_witnesses(
@@ -127,7 +137,7 @@ pub(super) fn bind_owned_carriers(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
-    face_bounds: &[Option<StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     owners: &[CarrierOwner],
     carriers: &[FreeformSurface],
     budget: &WorkBudget,
@@ -136,19 +146,16 @@ pub(super) fn bind_owned_carriers(
         return Ok(0);
     }
     let places = Places::new(ir);
-    let faces: Vec<_> = unknown_faces(ir, &places)
-        .into_iter()
-        .filter_map(|item| Some((item, standard_ordinal(&ir.geometry.faces[item.face])?)))
-        .collect();
+    let faces = unknown_faces(ir, &places);
     if faces.is_empty() {
         return Ok(0);
     }
     let mut domains = Vec::new();
-    for &(item, ordinal) in &faces {
-        let Some(Some(bounds)) = face_bounds.get(ordinal) else {
+    for item in &faces {
+        let face = &ir.geometry.faces[item.face];
+        let Some(bounds) = face_bounds.of(face) else {
             return Ok(0);
         };
-        let face = &ir.geometry.faces[item.face];
         let Some(points) = boundary_witnesses(ctx, ir, &places, face)?
             .filter(|points| points.len() >= SPLINE_WITNESSES)
         else {
@@ -157,7 +164,7 @@ pub(super) fn bind_owned_carriers(
         let mut membership = HashMap::<usize, bool>::new();
         let mut domain = Vec::new();
         for (place, owner) in owners.iter().enumerate() {
-            if owner.carriers.is_empty() || !owner.contains(bounds) {
+            if owner.carriers.is_empty() || !owner.contains(&bounds) {
                 continue;
             }
             let mut admitted = Vec::new();
@@ -188,13 +195,10 @@ pub(super) fn bind_owned_carriers(
     let Some(bindings) = invariant_face_carrier_bindings(&domains, owners.len(), budget) else {
         return Ok(0);
     };
-    let bound = faces
-        .iter()
-        .zip(bindings)
-        .filter_map(|((item, _), carrier)| {
-            let geometry = carriers[carrier?].geometry.clone();
-            Some((item.surface, SolvedSurfaceGeometry::Nurbs(geometry)))
-        });
+    let bound = faces.iter().zip(bindings).filter_map(|(item, carrier)| {
+        let geometry = carriers[carrier?].geometry.clone();
+        Some((item.surface, SolvedSurfaceGeometry::Nurbs(geometry)))
+    });
     write_carriers(ir, annotations, bound)
 }
 
@@ -232,8 +236,8 @@ mod tests {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::{FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Face, FaceLoops, Loop, LoopBoundary, Point, Sense, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
 
     #[test]
     fn face_vertex_witness_includes_vertex_only_loops() {
