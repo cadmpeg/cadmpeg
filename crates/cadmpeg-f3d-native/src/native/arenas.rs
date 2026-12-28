@@ -255,7 +255,7 @@ macro_rules! store {
     };
     ($name:ident optional) => {
         |native, ctx, namespace, name| match native.$name.as_slice() {
-            [] => Ok(()),
+            [] if !namespace.arenas().contains_key(name) => Ok(()),
             rows => store_rows(ctx, namespace, name, rows),
         }
     };
@@ -325,8 +325,8 @@ macro_rules! arenas {
 }
 
 // `table`: a field of `F3dNative` holds the records. `optional`: a table that
-// writes no arena without records. `stored_by`: the field has
-// its own writer. `apart`: the records are inside `asm_histories`.
+// adds no arena without records. `stored_by`: the field has its own writer.
+// `apart`: the records are inside `asm_histories`.
 arenas! {
     act_component_links: table, source_only;
     act_entities: table, source_only;
