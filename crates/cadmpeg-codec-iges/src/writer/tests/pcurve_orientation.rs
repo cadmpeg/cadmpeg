@@ -227,8 +227,8 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
-    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 
     test_ctx!(ctx);
     let surface = SurfaceGeometry::Solved(origin_plane());
@@ -341,8 +341,8 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
-    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 
     test_ctx!(ctx);
     let surface = SurfaceGeometry::Solved(origin_plane());
