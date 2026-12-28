@@ -65,6 +65,21 @@ const NAMED_CONIC: &[u8] = b"ent_list(conic)\0\
     \xe0\x02t1\0\x11\xe0\x02c1\0\x43\xf0\x00\xe0\x02c2\0\xe4\
     \xe0\x02local_sys\0\xf9\x04\x03\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f\xf2\xf7\x0e\xe3";
 
+#[test]
+fn a_driver_table_that_does_not_read_is_reported() {
+    let table = |object: &str| {
+        let part = format!(
+            "#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n\
+             @Sld_FamilyInfo 1 0\n@{object} 2 0\n0 1 ->\n1 2 ->\n\
+             #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Version H-01-21\n"
+        );
+        let result = decode(part.into_bytes());
+        charged(&result, CreoLossCode::ConfigurationDriverUnresolved)
+    };
+    assert_eq!(table("drv_tbl_ptr"), 1);
+    assert_eq!(table("other_ptr"), 0);
+}
+
 fn reference_section(section: &[u8]) -> EditableDecodeResult {
     decode(build_prt("reference", &[("MdlRefInfo", section.to_vec())]))
 }

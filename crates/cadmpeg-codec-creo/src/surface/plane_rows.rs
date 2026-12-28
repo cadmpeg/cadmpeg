@@ -39,8 +39,7 @@ pub(super) fn read_row<'a>(
 pub(super) fn read_body(body: &[u8]) -> Option<PlaneRow<'_>> {
     let (envelope, tokens, scalar_end) = slots::<10>(body, 0)?;
     let envelope_end = if body.get(scalar_end) == Some(&psb::token::ENTITY_REF) {
-        let (id, end) = psb::reference_id(body, scalar_end.checked_add(1)?).ok()?;
-        (id != 0).then_some(())?;
+        let (_, end) = psb::entity_ref(body, scalar_end).filter(|&(id, _)| id != 0)?;
         end
     } else {
         scalar_end

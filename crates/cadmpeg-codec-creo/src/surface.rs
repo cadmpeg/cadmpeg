@@ -1663,15 +1663,10 @@ impl SurfaceParameterRecord {
             *value = decoded;
             cursor = next;
         }
-        let generated_entity_reference = if self.body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-            let (reference, end) = psb::reference_id(&self.body, cursor + 1).ok()?;
-            cursor = end;
-            Some(reference)
-        } else {
-            None
-        };
+        let close = psb::skip_entity_ref(&self.body, cursor)?;
+        let generated_entity_reference = psb::entity_ref(&self.body, cursor).map(|(id, _)| id);
         let valid_end =
-            cursor == self.body.len() || self.body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE);
+            close == self.body.len() || self.body.get(close) == Some(&psb::token::COMPOUND_CLOSE);
         valid_end.then_some(())?;
         let [first_x, first_y, first_z, second_x, second_y, second_z] = values;
         let values = [

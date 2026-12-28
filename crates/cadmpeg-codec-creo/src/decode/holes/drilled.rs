@@ -404,17 +404,13 @@ fn drilled_patch_corners_after_parameters(body: &[u8], mut cursor: usize) -> Opt
             cursor = next;
         }
     }
-    if body.get(cursor) == Some(&crate::psb::token::ENTITY_REF) {
-        let (_, next) = crate::psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-        if body.get(cursor) == Some(&crate::psb::token::COMPOUND_CLOSE) {
-            return Some(corners);
-        }
-    }
-    if body.get(cursor) == Some(&crate::psb::token::COMPOUND_CLOSE) {
-        cursor += 1;
-    }
-    (cursor == body.len()).then_some(corners)
+    let end = crate::psb::skip_entity_ref(body, cursor)?;
+    let closed = match body.get(end..)? {
+        [] => true,
+        [crate::psb::token::COMPOUND_CLOSE, tail @ ..] => end > cursor || tail.is_empty(),
+        _ => false,
+    };
+    closed.then_some(corners)
 }
 
 fn simple_drilled_hole_corner_envelopes(
