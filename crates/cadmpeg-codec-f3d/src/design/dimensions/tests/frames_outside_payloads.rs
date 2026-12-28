@@ -600,21 +600,21 @@ fn a_distance_with_its_members_in_either_order_is_one_relation() {
     let document = Diameters::new(&[(20, 5.0)], &[(101, 5.0)]);
     let frame = frame(20, 101, false, annotation(0, 0.25));
     let parameter = neutral_parameter_id(&document.parameters[0]);
-    let constraint = |native_ref: &str, definition| SketchConstraint {
-        id: SketchConstraintId::mint(format!("synthetic:test:constraint#{native_ref}")).unwrap(),
+    let constraint = |id: &str, native_ref: &str, definition| SketchConstraint {
+        id: SketchConstraintId::mint(format!("synthetic:test:constraint#{id}")).unwrap(),
         sketch: neutral_sketch_id(&placement()),
         definition,
         driving: None,
         native_ref: Some(native_ref.to_owned()),
     };
     let is_reported = |settled: SketchConstraintDefinition, stated| {
-        let settled = constraint("companion", settled);
+        let settled = constraint("settled", "companion", settled);
         let (constraints, conflicts) =
             document.with_inputs(std::slice::from_ref(&frame), |inputs| {
                 add_relations(
                     inputs,
                     (vec![settled.clone()], TypedFrameConflicts::default()),
-                    vec![constraint(&frame.id, stated)],
+                    vec![constraint("stated", &frame.id, stated)],
                     &HashSet::new(),
                     EPS_DIMENSION_PROJECTION_LINEAR,
                 )
