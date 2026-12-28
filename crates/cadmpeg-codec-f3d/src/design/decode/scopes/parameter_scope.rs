@@ -180,11 +180,29 @@ pub(crate) fn decode_parameter_scopes_with_mode(
         &entries,
         |ctx, entry| read_streams(ctx, scan, sources, mode, std::slice::from_ref(entry)),
     )?;
-    for part in parts {
-        given_up.extend(part.given_up);
-        out.extend(part.scopes);
-        losses.extend(part.losses);
-        work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+    let mut waiting = Vec::new();
+    for (entry, part) in entries.iter().zip(parts) {
+        let StreamScopes {
+            decoded,
+            open_paths,
+        } = part;
+        given_up.extend(decoded.given_up);
+        let first = out.len();
+        out.extend(decoded.scopes);
+        losses.extend(decoded.losses);
+        work_plane_inferred_axes.extend(decoded.work_plane_inferred_axes);
+        waiting.push((entry, first..out.len(), open_paths));
+    }
+    for (entry, range, open_paths) in waiting {
+        join_position_paths(
+            ctx,
+            scan,
+            sources,
+            entry,
+            &mut out[range],
+            open_paths,
+            &mut losses,
+        );
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out.dedup_by(|a, b| a.id == b.id);
@@ -280,6 +298,14 @@ struct HeaderChunkOutput {
     work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
     direct_joint_origin_offsets: HashSet<u64>,
     identity_joint_origins: HashMap<u64, scope::DesignJointOriginTransform>,
+    open_paths: HashMap<String, super::position::OpenPaths>,
+}
+
+/// The scopes of one stream, and the Position paths, by scope, that wait until
+/// the scopes of every stream are read.
+struct StreamScopes {
+    decoded: DecodedParameterScopes,
+    open_paths: HashMap<String, super::position::OpenPaths>,
 }
 
 fn read_streams(
@@ -288,7 +314,7 @@ fn read_streams(
     sources: &ParameterScopeSources<'_>,
     mode: PrereqMode,
     entries: &[&cadmpeg_core::ContainerEntry],
-) -> Result<DecodedParameterScopes, CodecError> {
+) -> Result<StreamScopes, CodecError> {
     let ParameterScopeSources {
         types,
         parameter_owners,
@@ -298,6 +324,7 @@ fn read_streams(
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut work_plane_inferred_axes = HashMap::new();
+    let mut open_paths = HashMap::new();
     let full_history_payloads = mode == PrereqMode::FullDesign;
     for &entry in entries {
         let stream_scope_start = out.len();
@@ -470,6 +497,7 @@ fn read_streams(
             work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
             direct_joint_origin_offsets.extend(part.direct_joint_origin_offsets);
             identity_joint_origins.extend(part.identity_joint_origins);
+            open_paths.extend(part.open_paths);
         }
         super::edge_flange::bind(
             ctx,
@@ -536,12 +564,48 @@ fn read_streams(
             );
         }
     }
-    Ok(DecodedParameterScopes {
-        given_up,
-        scopes: out,
-        losses,
-        work_plane_inferred_axes,
+    Ok(StreamScopes {
+        decoded: DecodedParameterScopes {
+            given_up,
+            scopes: out,
+            losses,
+            work_plane_inferred_axes,
+        },
+        open_paths,
     })
+}
+
+fn join_position_paths(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    sources: &ParameterScopeSources<'_>,
+    entry: &cadmpeg_core::ContainerEntry,
+    scopes: &mut [DesignParameterScope],
+    mut open_paths: HashMap<String, super::position::OpenPaths>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    if open_paths.is_empty() {
+        return;
+    }
+    let Some(view) = scan.entry_view(&entry.name) else {
+        return;
+    };
+    let bytes = view.window();
+    let types = crate::design::decode::meta::stream_types_by_entity(sources.types, &entry.name);
+    for scope in scopes {
+        let Some(open) = open_paths.remove(&scope.id) else {
+            continue;
+        };
+        let Some(mut positions) = scope.captured_positions.take() else {
+            continue;
+        };
+        let set_aside =
+            super::position::join_paths(ctx, bytes, scope, &types, &mut positions, open);
+        losses.extend(super::position::assumptions(
+            bytes, scope, &types, &positions, set_aside,
+        ));
+        scope.captured_positions = Some(positions);
+    }
 }
 
 /// The records of each feature type that have no admitted scope. The type table
@@ -640,6 +704,7 @@ fn decode_header_chunk(
     let losses = &mut out.losses;
     let work_plane_inferred_axes = &mut out.work_plane_inferred_axes;
     let direct_joint_origin_offsets = &mut out.direct_joint_origin_offsets;
+    let open_paths = &mut out.open_paths;
     for header in headers {
         let type_guid = header
             .class_tag
@@ -821,14 +886,20 @@ fn decode_header_chunk(
                 stream_ctx.operation_base,
             )?;
             losses.extend(match &captured {
-                Some((positions, set_aside)) => {
-                    super::position::assumptions(bytes, &scope, stream_types, positions, *set_aside)
+                Some((_, open)) if !open.is_empty() => None,
+                Some((positions, _)) => {
+                    super::position::assumptions(bytes, &scope, stream_types, positions, false)
                 },
                 None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
                     "Position scope {} has no admitted captured-position envelope, or its rows, joints and paths exceed the retained budget; the decoder retains its native scope.", scope.id
                 ))),
             });
-            scope.captured_positions = captured.map(|(positions, _)| Box::new(positions));
+            scope.captured_positions = captured.map(|(positions, open)| {
+                if !open.is_empty() {
+                    open_paths.insert(scope.id.clone(), open);
+                }
+                Box::new(positions)
+            });
         }
         let normal = super::super::patch::surface_patch_normal(bytes, &scope, type_info);
         let selection =

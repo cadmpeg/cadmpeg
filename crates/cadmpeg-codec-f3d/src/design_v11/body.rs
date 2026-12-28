@@ -40,6 +40,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::Exactness;
 
+use super::captured_positions::Captured;
 use super::exactness::{self, Mark, MarkOwner};
 use super::extrude::absent_limit::AbsentLimit;
 use super::parameters::OwnerPlace;
@@ -678,19 +679,20 @@ fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Di
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Inputs<'a> {
+pub(super) struct Inputs<'a, 's> {
     pub(super) parameters: &'a [&'a DesignParameter],
-    pub(super) scopes: &'a [DesignParameterScope],
+    pub(super) scopes: &'s [DesignParameterScope],
     pub(super) places: &'a HashMap<String, OwnerPlace>,
     pub(super) transfers: &'a HashMap<FeatureId, cadmpeg_ir::ids::OccurrenceId>,
 }
 
-pub(super) struct Projected {
+pub(super) struct Projected<'a> {
     pub(super) marks: Vec<Mark>,
     pub(super) incomplete: BTreeSet<FeatureId>,
     pub(super) native: BTreeSet<FeatureId>,
     pub(super) bound_move_faces: BTreeSet<FeatureId>,
     pub(super) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
+    pub(super) captured: Vec<Captured<'a>>,
     /// The sketches that the operations own, with their entities.
     pub(super) sketches: super::sketch::Sketches,
 }
@@ -699,13 +701,13 @@ pub(super) struct Projected {
 /// unresolved or native and whose operands the decoder read. The operation
 /// states every operand that was read, and the feature is marked where another
 /// operand that the source holds has no unread form (§5.10).
-pub(super) fn project(
+pub(super) fn project<'s>(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
     read: &Read<'_>,
-    inputs: Inputs<'_>,
+    inputs: Inputs<'_, 's>,
     losses: &mut Vec<LossNote>,
-) -> Result<Projected, CodecError> {
+) -> Result<Projected<'s>, CodecError> {
     let Inputs {
         parameters,
         scopes,
@@ -717,6 +719,7 @@ pub(super) fn project(
     let mut native = BTreeSet::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
+    let mut captured = Vec::new();
     let mut sketches = super::sketch::Sketches::default();
     let mut by_id = HashMap::new();
     for scope in scopes {
@@ -737,6 +740,7 @@ pub(super) fn project(
         else {
             continue;
         };
+        let scope = *scope;
         let mut source = Source {
             feature: &feature.id,
             scope,
@@ -885,23 +889,14 @@ pub(super) fn project(
                     )));
                 }
             } else if let Some(positions) = &scope.captured_positions {
-                let stated = super::captured_positions::state(ctx, scope, positions, |path| {
-                    read.captured_path(scope, path, feature.component.as_ref())
+                let component = feature.component.as_ref();
+                captured.push(Captured {
+                    feature: feature.id.clone(),
+                    component: component.unwrap_or_else(|| read.definition()).clone(),
+                    scope,
+                    positions,
+                    silent,
                 });
-                if stated.options.is_none() || silent {
-                    losses.push(
-                        F3dLossCode::FeatureNativeValueOmitted
-                            .note(format!("feature {}: {}.", feature.id, stated.omitted)),
-                    );
-                }
-                if let FeatureOperation::Native { native_options, .. }
-                | FeatureOperation::Unresolved { native_options, .. } =
-                    &mut feature.definition.operation
-                {
-                    for (key, option) in stated.options.into_iter().flatten() {
-                        native_options.entry(key).or_insert(option);
-                    }
-                }
             } else if silent && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
@@ -925,6 +920,7 @@ pub(super) fn project(
         native,
         bound_move_faces,
         absent_limits,
+        captured,
         sketches,
     })
 }

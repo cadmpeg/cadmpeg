@@ -100,9 +100,15 @@ fn a_moved_insert_carrier_requires_a_transform_that_only_the_scope_stores() {
         .unwrap()
         .get("carrier_moved")
         .is_none());
-    assert!(insert(5.0, &[scope, carrier], Some(true)).is_err());
     assert!(insert(5.0, &[scope, carrier], None).is_ok());
-    assert!(insert(0.0, &[], Some(true)).is_err());
+    assert!(insert(0.0, &[], None).is_ok());
+    for refused in [
+        insert(5.0, &[scope, carrier], Some(true)),
+        insert(0.0, &[], Some(true)),
+    ] {
+        let error = refused.unwrap_err().to_string();
+        assert!(error.contains("carrier_moved requires"), "{error}");
+    }
 }
 
 #[test]

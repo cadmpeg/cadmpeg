@@ -1,5 +1,6 @@
 use super::assembly_operand_paths::{
-    position_envelope, position_operand_paths, PathForm, WIDE_PATH_LOCATOR_TYPE_GUID,
+    admitted_position_path, position_operand_path, PositionLocators, PositionPath,
+    WIDE_PATH_LOCATOR_TYPE_GUID,
 };
 use super::shared_frames::zeros;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
@@ -187,10 +188,10 @@ pub(super) fn assumptions(
     })
 }
 
-fn attempt(
+fn attempt<T>(
     ctx: &DecodeContext<'_>,
-    reading: impl FnOnce(&DecodeContext<'_>) -> Result<Option<DesignCapturedPositions>, CodecError>,
-) -> Result<Option<DesignCapturedPositions>, CodecError> {
+    reading: impl FnOnce(&DecodeContext<'_>) -> Result<Option<T>, CodecError>,
+) -> Result<Option<T>, CodecError> {
     let arena = DecodeArena::new();
     let read = ctx.try_transaction(&arena, |task| match reading(task) {
         Ok(Some(positions)) => Ok(positions),
@@ -204,8 +205,18 @@ fn attempt(
     }
 }
 
-/// The captured positions of `scope`, and whether the reading sets aside a
-/// complete locator path.
+/// The locators of the paths that [`join_paths`] reads, by the row target.
+#[derive(Default)]
+pub(in crate::design) struct OpenPaths(Vec<(Located<u32>, PositionLocators)>);
+
+impl OpenPaths {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// The captured positions of `scope`, and the paths that wait for
+/// [`join_paths`].
 pub(in crate::design) fn decode(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -213,8 +224,7 @@ pub(in crate::design) fn decode(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     operation_base: Option<u32>,
-) -> Result<Option<(DesignCapturedPositions, bool)>, CodecError> {
-    let set_aside = std::cell::Cell::new(false);
+) -> Result<Option<(DesignCapturedPositions, OpenPaths)>, CodecError> {
     let Some(version) = registered(scope, types) else {
         return Ok(None);
     };
@@ -240,58 +250,101 @@ pub(in crate::design) fn decode(
             rows,
             paths: Vec::new(),
         };
-        with_paths(ctx, (bytes, records), scope, types, positions, &set_aside)
+        with_paths(ctx, bytes, records, scope, types, positions)
     };
     let general = attempt(ctx, |ctx| match read_prefix(ctx, bounded, scope, version) {
         Some((prefix, view, count)) => read(ctx, Some(prefix), view, count),
         None => Ok(None),
     })?;
-    if let Some(positions) = general {
-        return Ok(Some((positions, set_aside.get())));
+    if general.is_some() {
+        return Ok(general);
     }
-    set_aside.set(false);
-    let Some((view, count)) = single_row(bounded, end, scope, version) else {
-        return Ok(None);
-    };
-    let single = attempt(ctx, |ctx| read(ctx, None, view, count))?;
-    Ok(single.map(|positions| (positions, set_aside.get())))
+    match single_row(bounded, end, scope, version) {
+        Some((view, count)) => attempt(ctx, |ctx| read(ctx, None, view, count)),
+        None => Ok(None),
+    }
 }
 
 fn with_paths(
     ctx: &DecodeContext<'_>,
-    (bytes, records): (&[u8], &IndexedRecordOffsets),
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     mut positions: DesignCapturedPositions,
-    set_aside: &std::cell::Cell<bool>,
-) -> Result<Option<DesignCapturedPositions>, CodecError> {
-    let read = |target: &Located<u32>, form| {
-        position_operand_paths(ctx, bytes, records, scope, types, target, form)
-    };
-    let mut stated = std::collections::BTreeMap::new();
-    for position in &positions.rows {
-        if let std::collections::btree_map::Entry::Vacant(entry) =
-            stated.entry(position.target.value)
+) -> Result<Option<(DesignCapturedPositions, OpenPaths)>, CodecError> {
+    let mut open = OpenPaths::default();
+    let mut by_target = std::collections::BTreeMap::new();
+    for position in &mut positions.rows {
+        position.path_index = match by_target.entry(position.target.value) {
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let read =
+                    position_operand_path(ctx, bytes, records, scope, types, &position.target)?;
+                let (index, locators) = match read {
+                    PositionPath::Common(path, locators) => {
+                        positions.paths.push(*path);
+                        (positions.paths.len().checked_sub(1), locators)
+                    }
+                    PositionPath::Other(locators) => (None, locators),
+                };
+                if !locators.is_empty() {
+                    open.0.push((position.target, locators));
+                }
+                *entry.insert(index)
+            }
+        };
+    }
+    Ok(positions
+        .valid_for_scope(scope)
+        .then_some((positions, open)))
+}
+
+/// Gives the rows of `positions` the paths of `open` that the budget holds, and
+/// says whether a path has priority over another complete path. Each scope of
+/// the stream reads its own rows and paths before this.
+pub(super) fn join_paths(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    positions: &mut DesignCapturedPositions,
+    open: OpenPaths,
+) -> bool {
+    let mut set_aside = false;
+    let mut joined = std::collections::BTreeMap::new();
+    let mut read = positions
+        .paths
+        .iter()
+        .map(|path| path.link().locator_record_index)
+        .collect::<std::collections::BTreeSet<_>>();
+    for (target, locators) in open.0 {
+        if !read.insert(target.value) {
+            set_aside = true;
+        } else if let Some((path, preferred)) =
+            admitted_position_path(ctx, bytes, scope, types, &target, locators)
         {
-            let paths = read(&position.target, PathForm::Common)?;
-            entry.insert((position.target, paths));
+            set_aside |= preferred;
+            joined.insert(target.value, path);
         }
     }
-    for (target, paths) in stated.values_mut() {
-        paths.extend(read(target, PathForm::Position)?);
+    if joined.is_empty() {
+        return set_aside;
     }
+    joined.extend(
+        std::mem::take(&mut positions.paths)
+            .into_iter()
+            .map(|path| (path.link().locator_record_index, path)),
+    );
     let mut indices = std::collections::BTreeMap::new();
     for position in &mut positions.rows {
         let target = position.target.value;
         position.path_index = *indices.entry(target).or_insert_with(|| {
-            let (_, paths) = stated.remove(&target)?;
-            let (path, preferred) = position_envelope(bytes, paths)?;
-            set_aside.set(set_aside.get() || preferred);
-            positions.paths.push(path);
+            positions.paths.push(joined.remove(&target)?);
             positions.paths.len().checked_sub(1)
         });
     }
-    Ok(positions.valid_for_scope(scope).then_some(positions))
+    set_aside
 }
 
 fn read_rows(

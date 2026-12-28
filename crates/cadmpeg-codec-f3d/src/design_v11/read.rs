@@ -314,8 +314,6 @@ pub(super) struct Scope<'a> {
     pub(super) definitions: &'a BTreeMap<String, ProductDefinitionId>,
     pub(super) places: &'a Places<'a>,
     pub(super) inserted: Option<&'a Inserted<'a>>,
-    /// Present when a scope captures positions.
-    pub(super) targets: Option<&'a super::grounded::Targets<'a>>,
 }
 
 /// The procedural surfaces of the faces of each body.
@@ -1647,27 +1645,6 @@ impl<'a> Read<'a> {
         self.scope
             .places
             .path(occurrence, component.unwrap_or(self.scope.definition))
-    }
-
-    pub(super) fn captured_path(
-        &self,
-        scope: &DesignParameterScope,
-        operand: &cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath,
-        component: Option<&ProductDefinitionId>,
-    ) -> Option<OccurrencePath> {
-        if !operand.occurrence_lists().is_empty() {
-            return None;
-        }
-        let keys = operand
-            .occurrence_guids()
-            .iter()
-            .map(|key| key.value.as_str().to_ascii_lowercase())
-            .collect::<Vec<_>>();
-        self.scope.targets?.path(
-            component.unwrap_or(self.scope.definition),
-            cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
-            &keys,
-        )
     }
 
     fn context(
@@ -3766,7 +3743,6 @@ mod tests {
                 definitions: &definitions,
                 places: &places,
                 inserted: None,
-                targets: None,
             },
         ));
     }
@@ -3990,7 +3966,6 @@ mod tests {
                     definitions: &definitions,
                     places: &places,
                     inserted: None,
-                    targets: None,
                 },
             );
             read.order = Some(FeatureOrder::new(&timeline(members)));

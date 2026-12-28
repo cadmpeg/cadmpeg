@@ -104,36 +104,6 @@ pub(super) fn unique_envelope(
     found
 }
 
-/// The one locator path of a Position row, and whether it has priority over
-/// another complete path. A path of one record or of a marker-one wrapper comes
-/// first, then a path of several records of a zero-marker wrapper, then a path
-/// whose wrapper ends the stream.
-pub(super) fn position_envelope(
-    bytes: &[u8],
-    paths: impl IntoIterator<Item = DesignAssemblyOperandPath>,
-) -> Option<(DesignAssemblyOperandPath, bool)> {
-    let mut forms: [Vec<DesignAssemblyOperandPath>; 3] = Default::default();
-    for path in paths {
-        let ends_stream = usize::try_from(path.link().wrapper_byte_offset)
-            .ok()
-            .and_then(|at| next_indexed_record_offset(bytes, at.checked_add(1)?))
-            .is_none();
-        let [one, several, last] = &mut forms;
-        let form = if ends_stream {
-            last
-        } else if super::position::joins_path_records(bytes, &path) {
-            several
-        } else {
-            one
-        };
-        form.push(path);
-    }
-    let mut stated = forms.into_iter().filter(|form| !form.is_empty());
-    let mut first = stated.next()?;
-    let path = first.pop().filter(|_| first.is_empty())?;
-    Some((path, stated.next().is_some()))
-}
-
 pub(super) fn separate_envelopes<'p>(
     bytes: &[u8],
     paths: impl IntoIterator<Item = &'p DesignAssemblyOperandPath>,
@@ -214,64 +184,149 @@ pub(super) fn exact_rigid_group_member_paths(
     separate_envelopes(bytes, leading.iter().chain(&paths)).then_some(paths)
 }
 
-/// The locator paths of a Position row that have `form`. Two common paths give
-/// the row none, so no more than two are read.
-pub(super) fn position_operand_paths(
+/// The locators of one Position row whose path has one of the forms that only a
+/// Position row can have.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PositionLocators {
+    joined: Found,
+    last: Found,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Found {
+    #[default]
+    Nothing,
+    One(usize),
+    Several,
+}
+
+impl Found {
+    fn add(&mut self, at: usize) {
+        *self = match self {
+            Self::Nothing => Self::One(at),
+            Self::One(_) | Self::Several => Self::Several,
+        };
+    }
+}
+
+impl PositionLocators {
+    pub(super) fn is_empty(self) -> bool {
+        matches!((self.joined, self.last), (Found::Nothing, Found::Nothing))
+    }
+
+    /// The locator of the path that has priority, and whether another complete
+    /// path stands back.
+    fn first(self) -> Option<(usize, bool)> {
+        match (self.joined, self.last) {
+            (Found::One(at), last) => Some((at, !matches!(last, Found::Nothing))),
+            (Found::Nothing, Found::One(at)) => Some((at, false)),
+            _ => None,
+        }
+    }
+}
+
+/// The locator path of a Position row in a form that each scope can have, or the
+/// locators of its other complete paths. Two paths of the first kind give the
+/// row neither.
+pub(super) enum PositionPath {
+    Common(Box<DesignAssemblyOperandPath>, PositionLocators),
+    Other(PositionLocators),
+}
+
+fn position_locator_start(
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    target: &Located<u32>,
+) -> Option<usize> {
+    let position = super::position::registered(scope, types)?;
+    types
+        .get(u64::from(target.value))
+        .is_some_and(|(guid, version)| {
+            super::position::admits_locator_version(position, version)
+                && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
+        })
+        .then(|| envelope_search_start(scope))
+        .flatten()
+}
+
+pub(super) fn position_operand_path(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     target: &Located<u32>,
-    form: PathForm,
-) -> Result<Vec<DesignAssemblyOperandPath>, CodecError> {
-    let Some(position) = super::position::registered(scope, types) else {
-        return Ok(Vec::new());
-    };
-    if !types
-        .get(u64::from(target.value))
-        .is_some_and(|(guid, version)| {
-            super::position::admits_locator_version(position, version)
-                && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
-        })
-    {
-        return Ok(Vec::new());
-    }
-    let Some(start) = envelope_search_start(scope) else {
-        return Ok(Vec::new());
+) -> Result<PositionPath, CodecError> {
+    let mut others = PositionLocators::default();
+    let Some(start) = position_locator_start(scope, types, target) else {
+        return Ok(PositionPath::Other(others));
     };
     let mut refused = None;
-    let offsets = records.offsets(target.value).iter().copied();
-    let paths = offsets.filter(|at| *at >= start).filter_map(|at| {
-        exact_assembly_operand_path_envelope(
+    let mut found = false;
+    let path = unique_envelope(records, target.value, start, |at| {
+        let mut form = PathForm::Common;
+        let path = exact_assembly_operand_path_envelope(
             bytes,
             scope,
             types,
             target.value,
             target.offset,
             at,
-            |retained, found| {
-                if found != form {
-                    return None;
-                }
-                if form == PathForm::Position {
-                    return ctx
-                        .admit_optional(retained, 0, "state F3D Position locator path")
-                        .ok();
+            |retained, read| {
+                form = read;
+                if form != PathForm::Common {
+                    return Some(());
                 }
                 ctx.retain_bytes(retained, "retain F3D Position locator path")
                     .map_err(|error| refused = Some(error))
                     .ok()
             },
         )
-        .filter(DesignAssemblyOperandPath::admitted_by_type)
+        .filter(DesignAssemblyOperandPath::admitted_by_type)?;
+        match form {
+            PathForm::Common => {
+                found = true;
+                return Some(path);
+            }
+            PathForm::Joined => others.joined.add(at),
+            PathForm::Last => others.last.add(at),
+        }
+        None
     });
-    let most = match form {
-        PathForm::Common => 2,
-        PathForm::Position => usize::MAX,
-    };
-    let paths = paths.take(most).collect();
-    refused.map_or(Ok(paths), Err)
+    if let Some(error) = refused {
+        return Err(error);
+    }
+    Ok(match path {
+        Some(path) => PositionPath::Common(Box::new(path), others),
+        None if found => PositionPath::Other(PositionLocators::default()),
+        None => PositionPath::Other(others),
+    })
+}
+
+/// The path at the locator of `locators` that has priority, where the budget
+/// holds it, and whether another complete path stands back.
+pub(super) fn admitted_position_path(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    target: &Located<u32>,
+    locators: PositionLocators,
+) -> Option<(DesignAssemblyOperandPath, bool)> {
+    let (at, set_aside) = locators.first()?;
+    let path = exact_assembly_operand_path_envelope(
+        bytes,
+        scope,
+        types,
+        target.value,
+        target.offset,
+        at,
+        |retained, _| {
+            ctx.admit_optional(retained, 0, "state F3D Position locator path")
+                .ok()
+        },
+    )?;
+    Some((path, set_aside))
 }
 
 pub(super) fn version_four_wide_prefix_loss(
@@ -320,12 +375,13 @@ pub(super) fn path_locator_body(bytes: &[u8], locator_at: usize) -> Option<()> {
     .then_some(())
 }
 
-/// Whether each scope can have a path, or only the identity locator of a
-/// Position row.
+/// The form of a path. Each scope can have a common path. The wrapper of a
+/// Position path can also join several path records, or end the stream.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PathForm {
+enum PathForm {
     Common,
-    Position,
+    Joined,
+    Last,
 }
 
 fn exact_assembly_operand_path_envelope(
@@ -638,8 +694,10 @@ fn exact_assembly_operand_path_envelope(
         .ok()?
         .checked_mul(RETAINED_BYTES_PER_SOURCE_BYTE)?;
     let joins_records = zero_marker_position_wrapper && path_spans.len() > 1;
-    let form = if next_record.is_none() || joins_records {
-        PathForm::Position
+    let form = if next_record.is_none() {
+        PathForm::Last
+    } else if joins_records {
+        PathForm::Joined
     } else {
         PathForm::Common
     };

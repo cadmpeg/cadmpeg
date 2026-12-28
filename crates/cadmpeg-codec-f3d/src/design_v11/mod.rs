@@ -653,17 +653,6 @@ pub(crate) fn project(
         &ir.model.occurrences,
         &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
-    let position_targets = records
-        .design_parameter_scopes
-        .iter()
-        .any(|scope| scope.captured_positions.is_some())
-        .then(|| {
-            grounded::Targets::new(
-                &ir.model.product_definitions,
-                &ir.model.occurrences,
-                records,
-            )
-        });
     let scope_histories = member_scope_histories.or_else(|| walk.map(|walk| walk.scope_histories));
     let mut index = read::Index::new(
         records,
@@ -701,6 +690,7 @@ pub(crate) fn project(
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
+    let mut captured = Vec::new();
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -795,7 +785,6 @@ pub(crate) fn project(
                 definitions: &definitions,
                 places: &component_places,
                 inserted: inserted.as_ref(),
-                targets: position_targets.as_ref(),
             },
         );
         read.tolerances = ir.tolerances;
@@ -853,6 +842,7 @@ pub(crate) fn project(
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
+        captured.extend(body_projected.captured);
         sketches.append(scope_sketches);
         sketches.append(body_projected.sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
@@ -874,6 +864,14 @@ pub(crate) fn project(
                 first_container..ir.design.containers.len(),
             ));
         }
+    }
+    if !captured.is_empty() {
+        let targets = grounded::Targets::new(
+            &ir.model.product_definitions,
+            &ir.model.occurrences,
+            records,
+        );
+        captured_positions::state(ctx, &captured, &targets, &mut projected_features, losses);
     }
     place::names(
         &mut projected_features,

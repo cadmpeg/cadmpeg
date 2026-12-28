@@ -606,7 +606,10 @@ fn an_assembly_joint_without_a_record_imports_the_bodies() {
     let mut joint = joint_from_source();
     joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
     design::push_feature(&mut ir, "Joint", FeatureOperation::Joint(Box::new(joint)));
-    assert!(document(&ir, Encoding::Json, None).is_err());
+    assert!(matches!(
+        document(&ir, Encoding::Json, None),
+        Err(CodecError::NotImplemented(_))
+    ));
     let (output, _, imported, _, losses) =
         document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
     assert!(imported);
