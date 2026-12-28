@@ -239,4 +239,50 @@ mod tests {
             assert_eq!(first.body_population(&body(id)), population, "{id}");
         }
     }
+
+    #[test]
+    fn an_ordinal_past_u32_names_the_family_that_recorded_it() {
+        let face = |id: &str| FaceId::mint(id.to_owned()).expect("a face id");
+        let past = usize::from(u32::MAX) + 1;
+        let mut families = FaceFamilies::default();
+        let mesh = families.record_mesh_bound(face("catia:mesh:face#0"), 0, past, 0);
+        let point = families.record_point_run(face("catia:point-run:face#0"), past);
+        let message = |result: Result<(), CodecError>| match result {
+            Err(CodecError::Malformed(message)) => message,
+            other => panic!("expected a malformed ordinal, got {other:?}"),
+        };
+        assert_eq!(message(mesh), "mesh-bound face ordinal does not fit in u32");
+        assert_eq!(message(point), "point-run face ordinal does not fit in u32");
+    }
+
+    #[test]
+    fn rescope_keeps_a_copied_mark_on_a_face_outside_the_standard_population() {
+        let face = |id: &str| FaceId::mint(id.to_owned()).expect("a face id");
+        let mut families = FaceFamilies::default();
+        let point_run = face("catia:point-run:face#1");
+        families.record(point_run.clone(), FaceFamily::PointRun { ordinal: 1 });
+        families.record_copied(point_run.clone());
+        let standard = face("catia:standard:face#3");
+        families
+            .record_standard(standard.clone(), 3)
+            .expect("a row");
+        families.record_copied(standard.clone());
+        families
+            .rescope_standard_population(2, |id| format!("scoped:{id}"))
+            .expect("the ids hold");
+        assert!(
+            families.has_copied_surface(&point_run),
+            "a face that is not standard keeps its copied mark"
+        );
+        assert!(
+            !families.has_copied_surface(&face("scoped:catia:point-run:face#1")),
+            "the mark does not move onto a new id"
+        );
+        assert!(families.has_copied_surface(&face("scoped:catia:standard:face#3")));
+        assert!(!families.has_copied_surface(&standard));
+        assert_eq!(
+            families.get(&point_run),
+            Some(FaceFamily::PointRun { ordinal: 1 })
+        );
+    }
 }
