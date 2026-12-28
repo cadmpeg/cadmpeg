@@ -1989,6 +1989,7 @@ fn trace_tolerance(brep: &Brep) -> f64 {
 pub(crate) struct Converted {
     pub(crate) brep: Brep,
     pub(crate) trimmed: bool,
+    pub(crate) unprojected_guides: usize,
 }
 
 pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
@@ -2170,9 +2171,13 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     };
     let mapped = Schedule::default().map(owners.len(), pcurve);
     let mut untrimmed = None;
+    let mut unprojected_guides = 0;
     for (oriented, mapped) in mapped.into_iter().enumerate() {
         match mapped {
-            Some(curve) => pcurves.push(curve),
+            Some((curve, kept)) => {
+                unprojected_guides += usize::from(kept);
+                pcurves.push(curve);
+            }
             None => {
                 trimmed = false;
                 untrimmed = Some(oriented);
@@ -2207,7 +2212,11 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             boundary_loop(&mut out, &mut grid, face, trimmed, false)?;
         }
     }
-    Ok(Converted { brep: out, trimmed })
+    Ok(Converted {
+        brep: out,
+        trimmed,
+        unprojected_guides: if trimmed { unprojected_guides } else { 0 },
+    })
 }
 
 /// Whether edge `index` of `brep`, which has no curve and one vertex at both
@@ -2382,7 +2391,7 @@ fn oriented_pcurve(
     tolerance: f64,
     (index, face): (usize, usize),
     edge_seeds: &[std::sync::OnceLock<Option<super::nurbs::OwnedSeeds<3>>>],
-) -> Option<NurbsCurveRecord<2>> {
+) -> Option<(NurbsCurveRecord<2>, bool)> {
     let oriented = brep.oriented_edges.get(index)?;
     let (carrier, surface_maps) = maps.get(face)?;
     let tolerance = TraceTolerance {
@@ -2409,7 +2418,7 @@ fn oriented_pcurve(
             })
     });
     if collapsed_edge {
-        return mapped_pcurve(&curve, surface_maps, tolerance);
+        return mapped_pcurve(&curve, surface_maps, tolerance).map(|curve| (curve, false));
     }
     let revolved = match carrier {
         (Catalog::Analytic, index) => brep.analytic_surfaces.get(*index).filter(|surface| {
@@ -2442,8 +2451,9 @@ fn oriented_pcurve(
             oriented.orientation,
             surface_maps,
             tolerance,
-        ),
-        None if plane => mapped_pcurve(&curve, surface_maps, tolerance),
+        )
+        .map(|curve| (curve, false)),
+        None if plane => mapped_pcurve(&curve, surface_maps, tolerance).map(|curve| (curve, false)),
         None => {
             let guide = mapped_pcurve(&curve, surface_maps, tolerance)?;
             let surface = out.nurbs_surfaces.get(face)?;
@@ -2455,15 +2465,20 @@ fn oriented_pcurve(
                 out.tolerance,
                 edge_seeds.get(oriented.edge),
             ) {
-                return Some(guide);
+                return Some((guide, false));
             }
-            projected_nurbs_pcurve(
-                surface,
-                &guide,
-                edge_curve,
-                range,
-                oriented.orientation,
-                tolerance,
+            Some(
+                match projected_nurbs_pcurve(
+                    surface,
+                    &guide,
+                    edge_curve,
+                    range,
+                    oriented.orientation,
+                    tolerance,
+                ) {
+                    Some(projected) => (projected, false),
+                    None => (guide, true),
+                },
             )
         }
     }

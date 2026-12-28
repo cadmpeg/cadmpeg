@@ -935,7 +935,7 @@ fn line_nurbs<const N: usize>(a: [f64; N], b: [f64; N]) -> NurbsCurveRecord<N> {
 }
 
 #[test]
-fn an_off_edge_guide_that_fails_projection_drops_trims() {
+fn an_off_edge_guide_that_fails_projection_is_kept_and_counted() {
     let brep = Brep {
         vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
         edges: vec![EdgeRecord {
@@ -975,9 +975,10 @@ fn an_off_edge_guide_that_fails_projection_drops_trims() {
     };
     let converted = nurbs_only(&brep).expect("convert");
     assert!(
-        !converted.trimmed,
-        "off-edge guide that failed projection should drop trims"
+        converted.trimmed,
+        "guide that failed projection should be kept rather than dropping all trims"
     );
+    assert_eq!(converted.unprojected_guides, 1);
 }
 
 #[test]
