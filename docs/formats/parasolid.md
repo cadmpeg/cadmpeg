@@ -1618,12 +1618,15 @@ cross-section remain in the construction. A construction that no solved cache
 carries lists its supports in rail order: the support whose contact is the
 `s = 0` rail of the canal law comes first, so that the construction's `v`
 runs from its first support as the FIN and intersection SP_CURVEs on the
-blend state `s`. The rail order is read at the spine parameters nearest the
-vertices of the blend's FACEs. Where these sections disagree, the one whose two
-contact directions are farthest from parallel decides: where the two contacts
-almost meet, `a(t)` is close to a tie, and the chord error of a coarse spine can
-invert it. A construction whose sections there do not
-evaluate keeps the serialized order. A lane that the reader derives
+blend state `s`. The curves in which the blend meets its two supports
+are its rails, so that they decide the order: a point of each, at the same
+section and at the distance `r` from `C`, gives `E0` and `E1`. This holds where
+the two points are farther apart than the tolerance that the source states for
+the spine; nearer points do not show the sign of `(E0×E1)·T`. Without such
+curves, the rail order is read at the spine parameters nearest the vertices of
+the blend's FACEs. A contact solved there from a coarse spine can invert `a(t)`;
+a construction whose sections do not evaluate, or disagree, keeps the serialized
+order. A lane that the reader derives
 for the intersection of the blend with one of its two supports lies on the rail of
 that support when its `v` is constant. The support gives that rail, not a measured
 distance: beside a coarse spine both rails can lie equally far from the curve. The
@@ -1666,7 +1669,7 @@ A nested circular-blend support obtains its contact direction from the closest s
 
 For a finite NURBS spine, failure of the nearest-centre initial pair invokes a bounded canonical-patch search over the complete active spine domain and section interval `s ∈ [0,1]`. A `9 × 5` grid includes both domain boundaries. Undefined canal evaluations reject only their grid positions. The closest finite grid position seeds the same decreasing-residual refinement, and a refined fallback leaving the closed section interval is rejected. Forward evaluation within `chordal_error` remains mandatory.
 
-When a BLEND_SURF spine is itself a procedural curve represented by a cached carrier, forward support-chart evaluation uses the sum of the chart's `chordal_error` and the spine carrier's cache-fit tolerance. The sum is a bound and not a measured distance. A stored support-UV lane that reproduces CHART_s within `chordal_error` transfers as it stands. A stored lane that reproduces CHART_s only within the sum seeds the inverse solve of the chart, and a solved lane takes its place when it reproduces CHART_s within `chordal_error` and the farthest distance of the stored lane from the chart, at its points and between them, is more than twice that of the solved lane. Both distances hold the error of the cached spine, so that a smaller difference does not show which lane is nearer. A solved lane that leaves the section interval `s ∈ [0,1]` does not take the place of a stored lane: it is not on the blend, and only makes up for the error of the cached spine. Without such a solved lane, the stored lane transfers. A completed support lane raises the dependent intersection curve's effective cache-fit tolerance to at least that sum, unless the ends of its lanes, in the final rail order of the blend, meet the curve ends within the stated tolerance. The CHART_s `chordal_error` keeps its serialized value, and the decoded construction retains that value as its stated tolerance next to the effective one. An exact line or NURBS spine contributes no additional tolerance. This propagation preserves the independently serialized radius and bounds the accumulated deviation of nested cached constructions.
+When a BLEND_SURF spine is itself a procedural curve represented by a cached carrier, forward support-chart evaluation uses the sum of the chart's `chordal_error` and the spine carrier's cache-fit tolerance. The sum is a bound and not a measured distance. A stored support-UV lane that reproduces CHART_s within `chordal_error` transfers as it stands. A stored lane that reproduces CHART_s only within the sum seeds the inverse solve of the chart, and a solved lane takes its place when it reproduces CHART_s within `chordal_error` and the farthest distance of the stored lane from the chart, at its points and between them, is more than twice that of the solved lane. Both distances hold the error of the cached spine, so that a smaller difference does not show which lane is nearer. A solved lane that leaves the section interval `s ∈ [0,1]` does not take the place of a stored lane: it is not on the blend, and only makes up for the error of the cached spine. Without such a solved lane, the stored lane transfers. A completed support lane whose ends, in the final rail order of the blend, miss the curve ends by more than the stated tolerance raises the dependent intersection curve's effective cache-fit tolerance to the measured distance of its lanes from the curve, at most that sum. The CHART_s `chordal_error` keeps its serialized value, and the decoded construction retains that value as its stated tolerance next to the effective one. An exact line or NURBS spine contributes no additional tolerance. This propagation preserves the independently serialized radius and bounds the accumulated deviation of nested cached constructions.
 
 When pcurve inversion produces multiple equal-distance parameters, every parameter remains available to the model-space boundary witness. The preceding accepted parameter orders those candidates but does not eliminate a candidate before forward boundary evaluation. The first candidate whose boundary point reproduces the solved intersection point within `chordal_error` selects the branch.
 

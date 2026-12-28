@@ -578,6 +578,11 @@ fn a_completed_lane_beside_its_curve_raises_the_cache_tolerance_and_is_counted()
             unverified: 0,
         };
         assert_eq!(raises, expected);
+        let stated = ir.geometry.procedural_curves[0]
+            .cache_fit_tolerance()
+            .map_or(0.0, FitTolerance::get);
+        let measured = 0.5 * EFFECTIVE * std::f64::consts::SQRT_2;
+        assert!((stated - measured).abs() < 1.0e-9, "{stated}");
     });
 }
 

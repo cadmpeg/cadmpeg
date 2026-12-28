@@ -186,53 +186,83 @@ fn a_blend_whose_first_rail_is_on_its_first_support_keeps_its_order() {
     });
 }
 
-/// The contacts of a ball between the planes are a right angle apart. Along the
-/// last chord of the spine they are nearly parallel as seen along the spine, and
-/// the chord turns them the other way.
-#[test]
-fn the_section_with_the_widest_turn_decides_the_rail_order() {
-    let [first, second] = ["first-plane", "second-plane"].map(|name| id!(SurfaceId, name));
-    for (z, supports) in [(1.0, [&second, &first]), (-1.0, [&first, &second])] {
-        crate::test_support::with_decode_context(|ctx| {
-            let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, z));
-            let end = Point3::new(5.0, 5.0, 9.8 * z);
-            let spine = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                1,
-                vec![0.0, 0.0, 10.0, 14.0, 14.0],
-                vec![
-                    Point3::new(RADIUS, RADIUS, 0.0),
-                    Point3::new(RADIUS, RADIUS, 10.0 * z),
-                    end,
-                ],
-                None,
-                false,
-            )
-            .unwrap();
-            ir.geometry.curves[0].geometry =
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine));
-            let beside = Point3::new(0.0, RADIUS, z);
-            for (name, position) in [("first-contact", beside), ("second-contact", end)] {
-                let point = ir
-                    .geometry
-                    .points
-                    .iter_mut()
-                    .find(|point| point.id == id!(PointId, name))
-                    .unwrap();
-                *point = Point::new(point.id.clone(), FinitePoint3::new(position).unwrap(), None);
-            }
-            super::super::state_blend_supports_in_rail_order(
-                ctx,
-                &mut ir,
-                &super::super::CompletedRailOrders::default(),
-            )
-            .unwrap();
-            let stated = blend(&ir)
-                .supports()
-                .each_ref()
-                .map(|support| &support.as_ref().unwrap().surface);
-            assert_eq!(stated, supports, "{z}");
-        });
+/// The first support of a blend between the planes after the reorder. Its spine
+/// runs along `z` and turns back in the last chord, so that its sections
+/// disagree. With `rails`, the model has the curves in which it meets the planes.
+fn first_support_beside_a_coarse_spine(z: f64, rails: bool, tolerance: f64) -> SurfaceId {
+    let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, z));
+    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(tolerance).unwrap();
+    let end = Point3::new(5.0, 5.0, 9.8 * z);
+    let spine = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 10.0, 14.0, 14.0],
+        vec![
+            Point3::new(RADIUS, RADIUS, 0.0),
+            Point3::new(RADIUS, RADIUS, 10.0 * z),
+            end,
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine));
+    let contacts = [Point3::new(0.0, RADIUS, 0.0), Point3::new(RADIUS, 0.0, 0.0)];
+    let vertices = [Point3::new(0.0, RADIUS, z), end];
+    for (name, position) in ["first-contact", "second-contact"]
+        .into_iter()
+        .zip(vertices)
+    {
+        let id = id!(PointId, name);
+        let mut points = ir.geometry.points.iter_mut();
+        let point = points.find(|point| point.id == id).unwrap();
+        *point = Point::new(id, FinitePoint3::new(position).unwrap(), None);
     }
+    let planes = ["first-plane", "second-plane"].into_iter().zip(contacts);
+    for (plane, contact) in planes.filter(|_| rails) {
+        let rail = id!(CurveId, format!("{plane}-rail"));
+        let line = LineCurve::try_new(contact, Vector3::new(0.0, 0.0, z)).unwrap();
+        ir.geometry.curves.push(Curve::new(
+            rail.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ));
+        let sides = [plane, "blend"].map(|surface| IntcurveSupportSide {
+            surface: Some(id!(SurfaceId, surface)),
+            ..IntcurveSupportSide::new()
+        });
+        let context = IntcurveSupportContext::try_new(
+            sides,
+            [0.0, 8.0],
+            [Vec::new(), Vec::new(), Vec::new()],
+        );
+        let construction = ProceduralCurve::new(
+            id!(ProceduralCurveId, format!("{plane}-rail-construction")),
+            ProceduralCurveDefinition::Intersection {
+                context: context.unwrap(),
+                asm: None,
+                cache: None,
+            },
+        );
+        ir.geometry
+            .add_procedural_curve(&rail, construction)
+            .unwrap();
+    }
+    crate::test_support::with_decode_context(|ctx| {
+        let completed = super::super::CompletedRailOrders::default();
+        super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+    });
+    blend(&ir).supports()[0].as_ref().unwrap().surface.clone()
+}
+
+#[test]
+fn the_curves_on_the_supports_decide_the_rail_order_where_the_sections_disagree() {
+    let [first, second] = ["first-plane", "second-plane"].map(|name| id!(SurfaceId, name));
+    let after = first_support_beside_a_coarse_spine;
+    assert_eq!(after(1.0, true, 1.0e-6), second);
+    assert_eq!(after(-1.0, true, 1.0e-6), first);
+    // Without the curves, or where the rails are nearer than the tolerance, the
+    // serialized order stays.
+    assert_eq!(after(1.0, false, 1.0e-6), first);
+    assert_eq!(after(1.0, true, 5.0), first);
 }
 
 #[test]

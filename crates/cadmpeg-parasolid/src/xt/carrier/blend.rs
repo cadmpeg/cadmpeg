@@ -2564,6 +2564,20 @@ fn curve_fit_tolerance_with_index(
         .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
 }
 
+/// The fit tolerance that the source states for the cache of `curve`, below any
+/// raise that a completed lane gave it.
+fn stated_curve_fit_tolerance(index: &cadmpeg_ir::index::ModelIndex<'_>, curve: &CurveId) -> f64 {
+    index
+        .procedural_curves_for_curve(curve.as_str(), cadmpeg_ir::index::StandardIndex)
+        .and_then(|procedurals| procedurals.first().copied())
+        .and_then(|procedural| {
+            procedural
+                .stated_cache_fit_tolerance()
+                .or_else(|| procedural.cache_fit_tolerance())
+        })
+        .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
+}
+
 fn support_pair_edge_contact_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     query: &BallContactQuery<'_>,
@@ -5205,10 +5219,10 @@ fn signed_angle(first: Vector3, second: Vector3, axis: UnitVector3) -> f64 {
 mod tests;
 
 const RAIL_ORDER_STATIONS: usize = 8;
+/// Two contacts belong to one section when their stations are nearer than this
+/// share of the spine between the outermost contacts.
+const RAIL_SECTION_SHARE: f64 = 1.0 / 16.0;
 
-/// The support whose contact is the `s = 0` rail at the station of `stations`
-/// where the two contact directions are farthest from parallel. Where they are
-/// almost parallel, the fit of a coarse spine decides the sign of their turn.
 fn blend_rail_start_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -5216,29 +5230,110 @@ fn blend_rail_start_with_index_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
-    let mut widest = [0.0_f64; 2];
+    let mut rail_start = None;
     let mut contact_seeds = BlendContactSeedCache::default();
     for station in stations {
+        let mut found = None;
         for allow_offset_contact in [false, true] {
-            if let Some(((_, tangent, first, second, _), start)) =
-                blend_section_frame_with_index_and_budget_and_options(
-                    index,
-                    surface,
-                    *station,
-                    depth,
-                    allow_offset_contact,
-                    &mut contact_seeds,
-                    geometry_budget,
-                )?
-            {
-                let turn = first.cross(second).dot(*tangent.as_raw()).abs();
-                widest[start] = widest[start].max(turn);
+            if let Some((_, start)) = blend_section_frame_with_index_and_budget_and_options(
+                index,
+                surface,
+                *station,
+                depth,
+                allow_offset_contact,
+                &mut contact_seeds,
+                geometry_budget,
+            )? {
+                found = Some(start);
                 break;
             }
         }
+        let Some(found) = found else {
+            continue;
+        };
+        if rail_start.is_some_and(|start| start != found) {
+            return Ok(None);
+        }
+        rail_start = Some(found);
     }
-    let [first, second] = widest;
-    Ok((first != second).then(|| usize::from(first < second)))
+    Ok(rail_start)
+}
+
+/// The support on the `s = 0` rail, read from the curves in which the blend meets
+/// its supports: they are its rails. The two contacts of one section count where
+/// they lie on the ball and turn farthest from parallel, and where they are
+/// farther apart than the stated tolerance of the spine. Nearer contacts do not
+/// show on which side of each other they lie.
+fn blend_rail_start_on_curves(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    candidate: &RailCandidate<'_>,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
+    let RailCandidate { spine, radius, .. } = *candidate;
+    if candidate.rails.iter().any(Vec::is_empty) {
+        return Ok(None);
+    }
+    let budget =
+        GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
+    let tolerance = index
+        .ir()
+        .tolerances
+        .linear
+        .get()
+        .max(stated_curve_fit_tolerance(index, spine));
+    let mut contacts = [Vec::new(), Vec::new()];
+    for (rail, contacts) in candidate.rails.iter().zip(&mut contacts) {
+        for &(curve, [first, last]) in rail {
+            for sample in 0..=RAIL_ORDER_STATIONS {
+                let share = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
+                    / cadmpeg_core::convert::f64_from_index(RAIL_ORDER_STATIONS).unwrap_or(1.0);
+                let at = first + share * (last - first);
+                let Some(contact) =
+                    model_curve_point_with_index_and_budget(index, curve, at, &budget)?
+                else {
+                    continue;
+                };
+                let Some(station) = closest_spine_parameter_with_index_and_budget(
+                    index, spine, contact, None, &budget,
+                ) else {
+                    continue;
+                };
+                let Some(center) =
+                    model_curve_point_with_index_and_budget(index, spine, station, &budget)?
+                else {
+                    continue;
+                };
+                let arm = contact.vector_from(center);
+                if (arm.norm() - radius).abs() <= tolerance {
+                    contacts.push((station, arm));
+                }
+            }
+        }
+    }
+    let stations = || contacts.iter().flatten().map(|(station, _)| *station);
+    let reach = (stations().fold(f64::NEG_INFINITY, f64::max)
+        - stations().fold(f64::INFINITY, f64::min))
+        * RAIL_SECTION_SHARE;
+    let [first, second] = &contacts;
+    let mut widest = 0.0_f64;
+    for &(station, arm) in first {
+        let Some(tangent) =
+            model_curve_tangent_with_index_and_budget(index, spine, station, &budget)?
+                .and_then(UnitVector3::new)
+        else {
+            continue;
+        };
+        for (_, opposite) in second
+            .iter()
+            .filter(|(other, _)| (other - station).abs() <= reach)
+        {
+            let turn = arm.cross(*opposite).dot(*tangent.as_raw()) / radius;
+            if turn.abs() > widest.abs() {
+                widest = turn;
+            }
+        }
+    }
+    Ok((widest.abs() > tolerance).then_some(usize::from(widest > 0.0)))
 }
 
 fn blend_rail_start_at_points(
@@ -5654,10 +5749,11 @@ pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<Pcu
 /// rail of the stored `(t, s)` parameterization (`parasolid.md` §6.5) comes
 /// first, so that the construction's `v` runs from its first support and the
 /// FIN and intersection pcurves on the blend keep their stored parameters.
-/// The rail order is read at the spine parameters nearest the vertices of the
-/// blend's faces, from the section whose contact directions are farthest from
-/// parallel; a blend whose sections there do not evaluate keeps its serialized
-/// order. Each blend reads its rail order under a work
+/// The curves in which the blend meets its two supports give the rail order
+/// where they are farther apart than the stated tolerance of the spine. Else it
+/// is read at the spine parameters nearest the vertices of the blend's faces; a
+/// blend whose sections there do not evaluate, or disagree, keeps its
+/// serialized order. Each blend reads its rail order under a work
 /// slice of its own. A blend whose lanes `completed` states in the serialized
 /// order, read from its sections, keeps that order. A reordered blend whose
 /// lanes completion derived under an assumed order takes those lanes, and the
@@ -5836,7 +5932,11 @@ struct RailCandidate<'a> {
     surface: &'a SurfaceId,
     procedural: &'a cadmpeg_ir::ids::ProceduralSurfaceId,
     spine: &'a CurveId,
+    radius: f64,
     points: &'a [Point3],
+    /// The curves in which the blend meets each of its supports, with their
+    /// parameter ranges.
+    rails: [Vec<(&'a CurveId, [f64; 2])>; 2],
 }
 
 pub(crate) mod rail_inputs;
@@ -5952,27 +6052,55 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let mut candidates = Vec::new();
+        let mut slots = Lookup::default();
         for surface in &ir.geometry.surfaces {
             if completed.serialized.contains(surface.id.as_str()) {
                 continue;
             }
-            let Some((procedural, CircularBlendDefinition { spine, .. })) =
-                blend_without_a_solved_form(&index, surface)
-            else {
+            let Some((procedural, blend)) = blend_without_a_solved_form(&index, surface) else {
                 continue;
             };
             let Some(points) = surface_points.get(&surface.id) else {
                 continue;
             };
+            slots.insert(&surface.id, (candidates.len(), blend.supports));
             candidates.push(RailCandidate {
                 surface: &surface.id,
                 procedural: &procedural.id,
-                spine,
+                spine: blend.spine,
+                radius: blend.radius,
                 points,
+                rails: [Vec::new(), Vec::new()],
             });
         }
         if candidates.is_empty() {
             break 'reordered BTreeMap::new();
+        }
+        let owners = ir.geometry.procedural_curve_owners();
+        for procedural in &ir.geometry.procedural_curves {
+            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+            else {
+                continue;
+            };
+            let [Some(first), Some(second)] =
+                context.sides().each_ref().map(|side| side.surface.as_ref())
+            else {
+                continue;
+            };
+            for (surface, opposite) in [(first, second), (second, first)] {
+                let Some((slot, supports)) = slots.get(surface) else {
+                    continue;
+                };
+                let rail = match supports.map(|support| support == opposite) {
+                    [true, false] => 0,
+                    [false, true] => 1,
+                    _ => continue,
+                };
+                if let Some(curve) = owners.get(procedural.id.as_str()) {
+                    candidates[*slot].rails[rail]
+                        .push((curve, context.parameter_range().endpoints()));
+                }
+            }
         }
         let version = solves.and_then(ReplaySolves::version);
         let starts = ReplaySolves::rail_starts(
@@ -5981,6 +6109,9 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             cadmpeg_core::parallelism(),
             &candidates,
             |ctx, candidate| {
+                if let Some(start) = blend_rail_start_on_curves(&index, candidate, ctx)? {
+                    return Ok(Some(start));
+                }
                 let run = || {
                     blend_rail_start_at_points(
                         &index,
