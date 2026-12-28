@@ -42,6 +42,8 @@ mod saved;
 
 pub(super) use saved::is_saved_view;
 
+pub(crate) const ORIGIN_ASSUMED: &str = "origin assumed";
+
 struct Area<'a> {
     name: &'a Value,
     items: Option<&'a [Value]>,
@@ -1065,7 +1067,7 @@ impl Projection {
                         Some(_) => model_record.parameter(0),
                         None => named_parameter(model_record, "REPRESENTATION_ITEM", 0),
                     },
-                    Some(Value::String(name)) if name[..] == b"origin assumed"[..]
+                    Some(Value::String(name)) if name[..] == *ORIGIN_ASSUMED.as_bytes()
                 ),
                 system: system.reference()?,
                 central: volume.first()?.enumeration() == Some("CENTRAL"),

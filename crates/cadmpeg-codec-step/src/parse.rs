@@ -1300,11 +1300,12 @@ impl Parser<'_, '_, '_> {
                             !matches!(value, Value::String(_) | Value::Omitted | Value::Derived)
                         })
                     {
-                        self.diagnostics.push(ParseDiagnostic {
-                            offset: record.span.start,
-                            kind: ParseDiagnosticKind::EntityNameUnreadable,
-                            message: format!("{} #{id} has a non-string name; parameter positions and exact source retained", partial.name),
-                        });
+                        push_diagnostic(
+                            &mut self.diagnostics,
+                            record.span.start,
+                            ParseDiagnosticKind::EntityNameUnreadable,
+                            format_args!("{} #{id} has a non-string name; parameter positions and exact source retained", partial.name),
+                        );
                     }
                 }
             }
@@ -1325,13 +1326,14 @@ impl Parser<'_, '_, '_> {
             &mut omitted_spans,
         )?;
         if let Some((offset, count)) = self.omitted_entity_names {
-            self.diagnostics.push(ParseDiagnostic {
+            push_diagnostic(
+                &mut self.diagnostics,
                 offset,
-                kind: ParseDiagnosticKind::OmittedEntityName,
-                message: format!(
+                ParseDiagnosticKind::OmittedEntityName,
+                format_args!(
                     "recovered {count} simple named carrier instance(s) with an omitted leading name attribute by inserting an empty name"
                 ),
-            });
+            );
         }
         header.shrink_to_fit();
         anchors.shrink_to_fit();
@@ -1452,16 +1454,16 @@ impl Parser<'_, '_, '_> {
                 .windows(2)
                 .all(|window| window[0].name < window[1].name)
             {
-                let message = format!(
-                    "complex partial records are not alphabetical: observed ({}), expected ({})",
-                    PartialNameList(&parts),
-                    SortedPartialNameList(&canonical_names),
+                push_diagnostic(
+                    &mut self.diagnostics,
+                    start,
+                    ParseDiagnosticKind::ComplexPartialsNotAlphabetical,
+                    format_args!(
+                        "complex partial records are not alphabetical: observed ({}), expected ({})",
+                        PartialNameList(&parts),
+                        SortedPartialNameList(&canonical_names),
+                    ),
                 );
-                self.diagnostics.push(ParseDiagnostic {
-                    offset: start,
-                    kind: ParseDiagnosticKind::ComplexPartialsNotAlphabetical,
-                    message,
-                });
             }
             parts
         } else {
@@ -1517,11 +1519,12 @@ impl Parser<'_, '_, '_> {
                 None => None,
             };
             if let Some((kind, what)) = literal {
-                self.diagnostics.push(ParseDiagnostic {
+                push_diagnostic(
+                    &mut self.diagnostics,
                     offset,
                     kind,
-                    message: format!("{name} contains {what}; exact record retained"),
-                });
+                    format_args!("{name} contains {what}; exact record retained"),
+                );
             }
         }
         let name = match self.entity_names.get(name.as_str()) {
@@ -1835,12 +1838,15 @@ fn validate_header(
     };
     let declaration = DeclaredImplementationLevel::new(text);
     if declaration.is_unverified() {
-        let message = format!("FILE_DESCRIPTION implementation level {:?} has no implemented grammar; parsed with the 4;3 grammar", declaration.text());
-        diagnostics.push(ParseDiagnostic {
-            offset: description.map_or(offset, |record| record.offset),
-            kind: ParseDiagnosticKind::ImplementationLevelUnverified,
-            message,
-        });
+        push_diagnostic(
+            &mut diagnostics,
+            description.map_or(offset, |record| record.offset),
+            ParseDiagnosticKind::ImplementationLevelUnverified,
+            format_args!(
+                "FILE_DESCRIPTION implementation level {:?} has no implemented grammar; parsed with the 4;3 grammar",
+                declaration.text()
+            ),
+        );
     }
     let implementation_level = declaration.level();
     for name in ["FILE_DESCRIPTION", "FILE_NAME"] {

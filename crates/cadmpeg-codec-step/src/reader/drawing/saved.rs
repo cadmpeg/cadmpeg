@@ -24,6 +24,7 @@ use super::super::pmi::{is_supported_invisibility_target as is_annotation, pmi_i
 use super::super::product::{mapped_item_definition, mapped_item_transform};
 use super::{
     area, drawing_id, named_parameter, representation, Projection, Reader, RecordExt, ValueExt,
+    ORIGIN_ASSUMED,
 };
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -34,7 +35,6 @@ const DEFAULT_VIEW: &str = "DEFAULT_MODEL_GEOMETRIC_VIEW";
 
 pub(super) const TYPES: [&str; 3] = [MODEL, VIEW, DEFAULT_VIEW];
 
-const ORIGIN_ASSUMED: &str = "origin assumed";
 const VIEW_COUNT: &str = "number of views";
 
 const PLACEMENT_LENGTH_TOLERANCE: f64 = 1.0e-6;

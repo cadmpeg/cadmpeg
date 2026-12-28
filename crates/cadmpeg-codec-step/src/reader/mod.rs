@@ -42,6 +42,7 @@ mod composites;
 mod csg;
 pub(crate) mod dependencies;
 mod drawing;
+pub(crate) use self::drawing::ORIGIN_ASSUMED;
 pub(crate) mod geometry;
 mod groups;
 mod header;
