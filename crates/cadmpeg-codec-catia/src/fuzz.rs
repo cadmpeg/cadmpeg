@@ -77,7 +77,7 @@ pub fn standard_topology(data: &[u8]) {
     };
     let tables = crate::visualization_table::VisualizationTables::read(data);
     let owners = (0..edges).map(|_| [0, 0]).collect::<Vec<_>>();
-    let _probe = StoredBoundaries::read(&ctx, &tables, data, &owners);
+    let _probe = StoredBoundaries::read(&ctx, &tables, data, &owners, &[]);
 }
 
 /// Exercise `7C0B` value-block parsing.

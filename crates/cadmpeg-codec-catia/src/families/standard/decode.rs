@@ -4680,17 +4680,6 @@ fn attach_standard_topology(
         .iter()
         .map(|support| support.faces)
         .collect::<Vec<_>>();
-    let Some(StoredBoundaries {
-        topology,
-        owners,
-        body_kind,
-        edge_samples,
-        assumptions,
-    }) = StoredBoundaries::read(ctx, tables, spine, &owners)
-        .map_err(StandardTopologyError::Codec)?
-    else {
-        return Err(StandardTopologyFailure::NoTopologySolution.into());
-    };
     let surface_indices = ir
         .geometry
         .surfaces
@@ -4698,6 +4687,27 @@ fn attach_standard_topology(
         .enumerate()
         .map(|(index, surface)| (surface.id.clone(), index))
         .collect::<HashMap<_, _>>();
+    let whole = bindings
+        .iter()
+        .map(|(id, _, _)| {
+            surface_indices
+                .get(id)
+                .and_then(|&index| ir.geometry.surfaces.get(index))
+                .and_then(|surface| surface.geometry.solved())
+                .is_some_and(SolvedSurfaceGeometry::sphere_or_torus)
+        })
+        .collect::<Vec<_>>();
+    let Some(StoredBoundaries {
+        topology,
+        owners,
+        body_kind,
+        edge_samples,
+        assumptions,
+    }) = StoredBoundaries::read(ctx, tables, spine, &owners, &whole)
+        .map_err(StandardTopologyError::Codec)?
+    else {
+        return Err(StandardTopologyFailure::NoTopologySolution.into());
+    };
     if owners
         .iter()
         .flatten()

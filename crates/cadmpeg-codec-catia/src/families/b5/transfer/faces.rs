@@ -55,6 +55,13 @@ pub(super) fn native_carrier_face_sense(
     loop_orientation: &BTreeMap<u32, OrientedLoop>,
 ) -> Option<Sense> {
     let reverse_chart = carrier_chart_reversed(graph, face)?;
+    if face.loops.is_empty() {
+        return Some(if reverse_chart {
+            Sense::Reversed
+        } else {
+            Sense::Forward
+        });
+    }
     let mut outer = None;
     for loop_id in &face.loops {
         let loop_ = graph.loops.get(loop_id)?;
@@ -87,10 +94,16 @@ pub(super) fn ownership_plan(
     let mut face_ids = HashSet::new();
 
     let mut loop_owners = HashMap::<u32, usize>::new();
+    let mut whole = Vec::with_capacity(graph.faces.len());
     for (face_index, face) in graph.faces.iter().enumerate() {
-        if !face_ids.insert(face.object_id) || face.loops.is_empty() {
+        let is_whole = matches!(
+            graph.surfaces.get(&face.surface),
+            Some(B5Surface::Sphere { .. } | B5Surface::Torus { .. })
+        );
+        if !face_ids.insert(face.object_id) || (face.loops.is_empty() && !is_whole) {
             return Ok(None);
         }
+        whole.push(is_whole);
         for loop_id in &face.loops {
             if loop_owners.insert(*loop_id, face_index).is_some() {
                 return Ok(None);
@@ -115,7 +128,7 @@ pub(super) fn ownership_plan(
             edge_uses.push((face, member.edge));
         }
     }
-    let groups = face_groups(ctx, graph.faces.len(), &edge_uses)?;
+    let groups = face_groups(ctx, graph.faces.len(), &edge_uses, &whole)?;
     Ok(Some(OwnershipPlan {
         bodies: vec![BodyPlan {
             group: None,
