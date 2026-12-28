@@ -2,9 +2,9 @@
 //! Right-handed frames and rigid motions for CSG primitives.
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Frame {

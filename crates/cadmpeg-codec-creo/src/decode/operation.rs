@@ -12,11 +12,12 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{
     Angle, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-use cadmpeg_ir::units::{Tolerances, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::Tolerances;
 
 use super::build::units::{
     scale_finite_point3_checked, scale_length_checked, scale_nonzero_length_checked,

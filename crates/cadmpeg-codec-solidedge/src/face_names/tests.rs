@@ -717,7 +717,7 @@ fn rule_seed_edge_monikers_resolve_to_bounded_names_and_keep_resolved_witnesses(
     }
     let witness_pick = Picked {
         witness: Some(cadmpeg_ir::design::selection::Witness {
-            point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            point: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 1.0, 2.0, 3.0,
             )),
             ..cadmpeg_ir::design::selection::Witness::new()

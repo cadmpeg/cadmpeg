@@ -20,8 +20,8 @@ use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use crate::counted_rows;
 use crate::extents::slot;

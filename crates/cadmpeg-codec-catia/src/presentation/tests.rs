@@ -11,8 +11,7 @@ use cadmpeg_ir::topology::{Body, BodyKind, Color};
 use cadmpeg_ir::{AnnotationBuilder, CadIr};
 
 use super::{
-    body_colors, materials, places, standard_population_index, state_bodies, state_materials,
-    Lacking, Materials, Part, Place,
+    body_colors, materials, places, state_bodies, state_materials, Lacking, Materials, Part, Place,
 };
 use crate::container::scene_tree::SceneTree;
 use crate::native::display::BlockDisplay;
@@ -20,6 +19,7 @@ use crate::native::material::{Described, Rendering, StoredDensity, StoredRenderi
 use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
 use crate::object_graph::ModelingGraphScope;
+use crate::test_support::test_face_family::face_families;
 use crate::test_support::test_feature_tree::{
     display_value, displayed_part, DISPLAYED, VP_GLOBAL, VP_LINE, VP_MESH,
 };
@@ -69,8 +69,9 @@ fn with_places<T>(
     let displays = BlockDisplay::all(&native);
     let part = Part::read(&native, &displays, &ModelingGraphScope::Unscoped).expect("one part");
     let tree = mds.map(|mds| SceneTree::read(mds).expect("the tree has a reading"));
-    let starts = mds.map(face_starts).unwrap_or_default();
-    let places = places(ir, tree.as_ref(), Some(&part), &starts);
+    let mut families = face_families(ir);
+    families.population_starts = mds.map(face_starts).unwrap_or_default();
+    let places = places(ir, tree.as_ref(), Some(&part), &families);
     read(&part, &places)
 }
 
@@ -386,22 +387,5 @@ fn one_material_record_serves_each_target_of_its_name() {
             (body(0), Some(wood.id.clone())),
             (body(1), Some(steel.id.clone())),
         ]
-    );
-}
-
-#[test]
-fn unbound_points_body_is_not_standard_population_zero() {
-    assert_eq!(standard_population_index("catia:standard:body#0"), Some(0));
-    assert_eq!(
-        standard_population_index("catia:standard:population-2/body#0"),
-        Some(2)
-    );
-    assert_eq!(
-        standard_population_index("catia:standard:body#unbound-points"),
-        None
-    );
-    assert_eq!(
-        standard_population_index("catia:standard:population-2/body#unbound-points"),
-        Some(2)
     );
 }

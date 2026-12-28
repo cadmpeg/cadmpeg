@@ -21,10 +21,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::topology::edge_balance::Boundaries;
 use cadmpeg_ir::topology::{EdgeCarrier, Sense};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 use crate::fast_hash::{FastMap, FastSet};
 
@@ -113,7 +113,7 @@ pub(super) fn norm3(v: [f64; 3]) -> f64 {
 
 /// The parameter scale of a `straight` record: how far a unit of edge
 /// parameter runs along the line, in the stored length unit (`asm.md` §6.3).
-pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
+pub fn straight_parameter_scale(rec: &Record) -> f64 {
     let Some(at) = rec
         .tokens
         .iter()
@@ -263,7 +263,7 @@ pub(super) fn tolerant_coedge_extension(
                         Some(Token::Long(value)),
                         None,
                     ) if *value >= 0 => (
-                        Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                        Some(cadmpeg_ir::scalar::FiniteVector::new([*start, *end])?),
                         (*value != 0).then_some(*value),
                     ),
                     _ => return None,
@@ -283,7 +283,7 @@ pub(super) fn tolerant_coedge_extension(
                         Some(Token::Double(end)),
                         None,
                     ) => (
-                        Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                        Some(cadmpeg_ir::scalar::FiniteVector::new([*start, *end])?),
                         None,
                     ),
                     _ => return None,
@@ -331,7 +331,7 @@ pub(super) fn coedge_pcurve_interval(
     }
     let on_domain = |ends: [f64; 2]| {
         let held = |value| {
-            cadmpeg_ir::math::parameter_in_domain(
+            cadmpeg_ir::scalar::parameter_in_domain(
                 value,
                 [first, last],
                 EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9,
@@ -728,7 +728,7 @@ fn analytic_rolling_ball_surface(
                 FinitePoint3::new(origin)?,
                 OrthonormalFrame3::from_units(
                     axis,
-                    UnitVector3::new(cadmpeg_ir::geometry::derive_reference_direction(
+                    UnitVector3::new(cadmpeg_ir::scalar::reference::derive_reference_direction(
                         *axis.as_raw(),
                     ))?,
                 )?,
@@ -1365,17 +1365,17 @@ mod tests {
         assert_eq!(
             out.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([-1e-10, 5e-13])
         );
         out.edges[0].set_param_range(Some(
-            cadmpeg_ir::topology::ParameterInterval::new([-1e-23, 5e-13]).unwrap(),
+            cadmpeg_ir::scalar::ParameterInterval::new([-1e-23, 5e-13]).unwrap(),
         ));
         super::clamp_edge_ranges_to_carrier_domains(&mut out).unwrap();
         assert_eq!(
             out.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0., 5e-13])
         );
     }
@@ -1424,7 +1424,7 @@ mod tests {
         assert_eq!(
             out.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some(range)
         );
     }

@@ -48,7 +48,7 @@ pub(crate) fn add_sheet(ir: &mut CadIr, name: &str, z: f64) {
         let coedge = CoedgeId::mint(corner("coedge", index)).expect("coedge");
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
             None,
         ));
         ir.geometry

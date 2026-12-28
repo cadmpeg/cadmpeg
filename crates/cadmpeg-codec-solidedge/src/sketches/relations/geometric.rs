@@ -10,8 +10,8 @@ use cadmpeg_ir::design::ops::sketch::{
     Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
-use cadmpeg_ir::math::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::super::current_members::curve_ends;
@@ -870,7 +870,7 @@ fn project_offset(
 mod tests {
     use super::*;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+    use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
     fn pt(u: f64, v: f64) -> FinitePoint2 {
         FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).expect("finite point")

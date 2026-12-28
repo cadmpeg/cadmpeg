@@ -83,7 +83,7 @@ fn duplicate_identity_findings_keep_model_then_native_visit_order() {
     ] {
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             id.try_into().unwrap(),
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
                 .unwrap(),
             None,
         ));

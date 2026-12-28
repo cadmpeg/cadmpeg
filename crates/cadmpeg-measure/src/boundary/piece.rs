@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::math::minimum::{sampled, Minimum};
 use cadmpeg_ir::math::period::nearest_lift;
-use cadmpeg_ir::math::solve::LeastSquares2x3;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::minimum::{sampled, Minimum};
+use cadmpeg_ir::numeric::solve::LeastSquares2x3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::Coedge;
-use cadmpeg_ir::units::FiniteVector3;
 
 use super::pcurve::Span;
 use crate::canonical::column::PcurveSpanPower;

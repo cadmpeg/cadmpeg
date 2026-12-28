@@ -614,8 +614,8 @@ fn notched_band(sense: Sense) -> (CadIr, FaceId) {
         let chord = sub(to, from);
         (
             SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(from).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(from).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::normalized(chord).unwrap(),
             )),
             [0.0, chord.norm()],
         )
@@ -753,8 +753,8 @@ fn accordion_strip(folds: u16, first: u16, last: u16) -> (CadIr, FaceId, Vec<Poi
     };
     let ruling = |at: Point3| {
         SolvedCurveGeometry::Line(LineCurve::new(
-            cadmpeg_ir::units::FinitePoint3::new(at).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(at).unwrap(),
+            cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         ))
     };
     let edges = [

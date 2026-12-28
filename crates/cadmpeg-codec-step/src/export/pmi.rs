@@ -9,9 +9,9 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
 };
+use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::CadIr;
 
 use super::charges::{Charged, Charges};
@@ -195,7 +195,8 @@ impl<'a> Builder<'a> {
         }
         self.charge(&charges);
         for (why, ids) in restated {
-            let restated = cadmpeg_ir::codec::write::fit_restated("STEP", why, ids);
+            let restated =
+                cadmpeg_ir::codec::write::ListedExportLoss::FitRestated.note("STEP", why, ids);
             self.losses.extend(restated);
         }
         drawn

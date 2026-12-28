@@ -11,9 +11,9 @@ use crate::native::operation::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::ProceduralOwners;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
-use cadmpeg_ir::document::{CadIr, ProceduralOwners};
-use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -22,15 +22,16 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
 use cadmpeg_ir::scalar::{
     FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength,
 };
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{
     Body, BodyKind, ChildLists, Coedge, Face, FaceBoundary, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct SolidBodyIndex<'a> {
@@ -1665,7 +1666,7 @@ pub(super) struct BlindBoreCylinderWitness {
 }
 
 pub(super) fn canonical_axis(
-    axis: cadmpeg_ir::units::UnitVector3,
+    axis: cadmpeg_ir::scalar::UnitVector3,
     angular_tolerance: f64,
 ) -> Option<Vector3> {
     let mut axis = *axis.to_unit_length_charted().as_raw();

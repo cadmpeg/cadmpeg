@@ -40,7 +40,7 @@ pub(super) fn admit_procedural_surface(
 ) -> Result<
     (
         ProceduralSurfaceId,
-        Result<(), cadmpeg_ir::document::ProceduralCarrierError>,
+        Result<(), cadmpeg_ir::brep::ProceduralCarrierError>,
     ),
     CodecError,
 > {
@@ -55,7 +55,7 @@ pub(super) fn admit_procedural_surface(
             cache: None,
         },
     ));
-    let admitted = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry).add(
+    let admitted = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry).add(
         &mut ir.geometry,
         owner,
         ProceduralSurface::new(construction.clone(), definition, None),

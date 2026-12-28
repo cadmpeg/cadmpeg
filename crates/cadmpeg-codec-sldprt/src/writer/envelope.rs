@@ -181,7 +181,7 @@ impl Regenerated {
     pub(super) fn losses(&self) -> impl Iterator<Item = LossNote> {
         auxiliary_loss(self.omitted_envelope_bytes)
             .into_iter()
-            .chain(cadmpeg_ir::codec::write::record_residual_unavailable(
+            .chain(cadmpeg_ir::codec::write::ListedExportLoss::RecordResidualUnavailable.note(
                 "SLDPRT",
                 "writes these opaque envelope tokens with values of its own, since no stated rule \
                  gives the values SolidWorks stores (open item CM-16): a synthesized envelope \
@@ -190,14 +190,14 @@ impl Regenerated {
                  envelope whose members disagree takes the first member's token",
                 self.residual.iter().cloned(),
             ))
-            .chain(cadmpeg_ir::codec::write::record_residual_unavailable(
+            .chain(cadmpeg_ir::codec::write::ListedExportLoss::RecordResidualUnavailable.note(
                 "SLDPRT",
                 "writes placeholders in these member fields, since no stated rule gives the values \
                  SolidWorks stores (open item CM-16): a time/date word of 0x20 plus the member's \
                  index, and internal_attrs 0",
                 self.placeholders.iter().cloned(),
             ))
-            .chain(cadmpeg_ir::codec::write::value_unwritable(
+            .chain(cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "SLDPRT",
                 "writes no member for these sections, whose name, member count or offset the \
                  native envelope cannot store",

@@ -18,9 +18,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::OrthonormalFrame3;
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::next_class_wrapper;
@@ -494,7 +494,7 @@ pub(crate) fn piece_ends(
     };
     let domain = match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            match cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) {
+            match cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) {
                 Some(domain) => domain.endpoints(),
                 None => return Ok(None),
             }
@@ -536,9 +536,9 @@ fn fit_polycurve_piece(
                 } else if parameter == last {
                     Some(target[1])
                 } else {
-                    cadmpeg_ir::math::parameter_fraction(parameter, first, last).and_then(
+                    cadmpeg_ir::scalar::parameter_fraction(parameter, first, last).and_then(
                         |fraction| {
-                            cadmpeg_ir::math::interpolate(
+                            cadmpeg_ir::scalar::interpolate(
                                 target[0].get(),
                                 target[1].get(),
                                 fraction.get(),
@@ -1239,9 +1239,9 @@ mod tests {
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::portable::Portable;
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::OrthonormalFrame3;
     use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-    use cadmpeg_ir::units::FinitePoint3;
-    use cadmpeg_ir::units::OrthonormalFrame3;
 
     const EPS_EXACT_ARC: f64 = 1.0e-12;
 
