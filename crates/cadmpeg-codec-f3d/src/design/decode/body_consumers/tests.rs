@@ -805,89 +805,27 @@ fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
     }
 }
 
-/// The timeline record 69 with the context 900 and the items `items`, where 0
-/// is a null item.
-fn append_timeline(bytes: &mut Vec<u8>, meta: &mut MetaStream, items: &[u64]) {
-    append_items(bytes, meta, &[(FEATURE_TIMELINE_TYPE_GUID, 69, 900)]);
-    bytes.extend_from_slice(&u32::try_from(items.len()).unwrap().to_le_bytes());
-    for item in items {
-        if *item == 0 {
-            bytes.push(0);
-        } else {
-            local(bytes, *item);
-        }
-    }
-}
-
-const NAMES_NODE_30: Runs = Runs {
-    prologue: PROLOGUE,
-    created: &[],
-    consumed: &[30],
-    typed: false,
-};
-
 #[test]
-fn a_timeline_lists_its_items_and_the_linked_scopes_of_their_type() {
-    for (scope, items, linked, listed) in [
-        (COMBINE_TYPE_GUID, &[40][..], true, Some(&[40, 41][..])),
-        (COMBINE_TYPE_GUID, &[40][..], false, Some(&[40][..])),
-        (COMBINE_TYPE_GUID, &[0, 40][..], false, Some(&[40][..])),
-        (REMOVE_BODY_TYPE_GUID, &[40][..], true, Some(&[40][..])),
-        (COMBINE_TYPE_GUID, &[][..], true, None),
-        (COMBINE_TYPE_GUID, &[0][..], true, None),
-    ] {
-        let (mut bytes, mut meta) = extrude_source(1, &NAMES_NODE_30, true);
-        meta.types[1] = design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![40]);
-        append_later(&mut bytes, &mut meta, scope, &[]);
-        append_timeline(&mut bytes, &mut meta, items);
-        if linked {
-            link(&mut bytes, &mut meta, 40, &[40, 41]);
-        }
-        assert_eq!(
-            listed_operations(&bytes, &meta).unwrap(),
-            listed.map(|listed| listed.iter().copied().collect()),
-            "{scope} {items:?} {linked}"
-        );
-    }
-}
-
-#[test]
-fn a_stream_without_a_readable_timeline_lists_nothing() {
-    let (mut bytes, mut meta) = extrude_source(1, &NAMES_NODE_30, true);
-    assert_eq!(listed_operations(&bytes, &meta).unwrap(), None);
-    append_timeline(&mut bytes, &mut meta, &[40]);
-    assert!(listed_operations(&bytes, &meta).unwrap().is_some());
-    bytes.pop();
-    assert_eq!(listed_operations(&bytes, &meta).unwrap(), None);
-}
-
-#[test]
-fn a_listed_body_to_component_object_lists_the_base_feature_that_it_owns() {
-    let names_41 = Runs {
-        consumed: &[41],
-        ..NAMES_NODE_30
-    };
-    for (object, scope, listed) in [
+fn a_removal_is_read_with_the_listed_item_that_owns_it_and_consumes_its_body() {
+    let combine = (COMBINE_TYPE_GUID, 70, 40);
+    let lists_combine = (FEATURE_TIMELINE_TYPE_GUID, 72, 70);
+    for (items, hidden, read) in [
+        (&[combine, lists_combine][..], true, &[40][..]),
+        (&[combine, lists_combine][..], false, &[][..]),
+        (&[combine][..], true, &[][..]),
+        (&[LISTS_40][..], true, &[][..]),
         (
-            BODY_TO_COMPONENT_TYPE_GUID,
-            BASE_FEATURE_TYPE_GUID,
-            &[40, 41][..],
+            &[combine, (COMBINE_TYPE_GUID, 71, 40), lists_combine][..],
+            true,
+            &[][..],
         ),
-        (
-            BODY_TO_COMPONENT_TYPE_GUID,
-            REMOVE_BODY_TYPE_GUID,
-            &[40][..],
-        ),
-        (PASTE_BODIES_TYPE_GUID, BASE_FEATURE_TYPE_GUID, &[40][..]),
     ] {
-        let (mut bytes, mut meta) = extrude_source(1, &names_41, true);
-        meta.types[1] = design_type(object, None, 1, "Fusion", vec![40]);
-        append_later(&mut bytes, &mut meta, scope, &[]);
-        append_timeline(&mut bytes, &mut meta, &[40]);
+        let (mut bytes, mut meta) = source(REMOVE_BODY_TYPE_GUID, hidden, false, false);
+        append_items(&mut bytes, &mut meta, items);
         assert_eq!(
-            listed_operations(&bytes, &meta).unwrap(),
-            Some(listed.iter().copied().collect()),
-            "{object} {scope}"
+            removals_read_with_their_item(View::over_retained(&bytes), &meta).unwrap(),
+            read.iter().copied().collect(),
+            "{items:?} {hidden}"
         );
     }
 }

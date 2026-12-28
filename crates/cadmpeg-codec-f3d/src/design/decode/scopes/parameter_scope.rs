@@ -87,7 +87,7 @@ use super::work_geometry::{
 };
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
-use crate::design::decode::body_consumers::{listed_operations, EXTRUDE_TYPE_GUID};
+use crate::design::decode::body_consumers::{removals_read_with_their_item, EXTRUDE_TYPE_GUID};
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::item_tail::{self, ClosingForm as ItemClosingForm};
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -527,16 +527,19 @@ fn read_streams(
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            let unread =
+            let mut unread =
                 records_without_scope(bytes, &records, &stream_types, &out[stream_scope_start..]);
             if !unread.is_empty() {
-                let listed =
+                let removals =
                     crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
-                        .map(|meta| listed_operations(bytes, &meta))
+                        .map(|meta| removals_read_with_their_item(stream_view, &meta))
                         .transpose()?
-                        .flatten();
+                        .unwrap_or_default();
+                for records in unread.values_mut() {
+                    records.retain(|record| !removals.contains(&u64::from(*record)));
+                }
                 losses.extend(unread.iter().filter_map(|(family, records)| {
-                    unread_records_loss(family, records, listed.as_ref(), &entry.name)
+                    unread_records_loss(family, records, &entry.name)
                 }));
             }
         }
@@ -594,20 +597,10 @@ fn records_without_scope(
 }
 
 /// The loss for the `records` of one feature type that have no admitted scope.
-/// `listed` holds the records that the timeline items of the stream perform; a
-/// record outside it is no step of its own. Without `listed` every record is
-/// reported.
-fn unread_records_loss(
-    family: &str,
-    records: &BTreeSet<u32>,
-    listed: Option<&HashSet<u64>>,
-    stream: &str,
-) -> Option<LossNote> {
+fn unread_records_loss(family: &str, records: &BTreeSet<u32>, stream: &str) -> Option<LossNote> {
     let mut named = NamedRecords::default();
     for record in records {
-        if listed.is_none_or(|listed| listed.contains(&u64::from(*record))) {
-            named.push(&record.to_string());
-        }
+        named.push(&record.to_string());
     }
     let code = if family == "Position" {
         crate::loss::F3dLossCode::PositionEnvelopeUnparsed
