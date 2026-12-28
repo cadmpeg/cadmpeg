@@ -2,7 +2,7 @@
 //! The frames in which annotation entities state their text and lines.
 
 use cadmpeg_ir::design::construction::FrameValue;
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::Placement;
 use cadmpeg_ir::scalar::{Angle, FiniteVector, FiniteVector3, UnitVector3};
@@ -134,7 +134,7 @@ mod tests {
     use cadmpeg_ir::pmi::Placement;
     use cadmpeg_ir::transform::Transform;
 
-    fn sheet() -> cadmpeg_ir::drawings::DrawingId {
+    fn sheet() -> cadmpeg_ir::ids::DrawingId {
         crate::ids::drawing(&crate::ids::Stem::directory(1_u32))
     }
 
