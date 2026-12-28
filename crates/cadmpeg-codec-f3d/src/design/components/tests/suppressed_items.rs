@@ -472,8 +472,8 @@ fn an_insert_whose_relation_is_read_takes_the_occurrences_of_its_carrier_out() {
     let one = [reference.clone()];
     let two = [reference, second];
     // One reference is the occurrence of the insert. Two references of the
-    // carrier select none, and the insert also has one at its own placement.
-    for (references, stated) in [(&one[..], 1), (&two[..], 3)] {
+    // carrier select none, and the insert has none at its own placement.
+    for (references, stated) in [(&one[..], 1), (&two[..], 2)] {
         for (tail, suppressed, losses) in [
             (flags(true, false), Some(true), assumed()),
             (flags(false, true), None, Vec::new()),
