@@ -105,6 +105,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Quality Information Framework (`.qif`)             | L0    |
 | VDA-FS `.vda`                                      | L0    |
 | Scalable Vector Graphics `.svg`                    | L2    |
+| Autodesk Navisworks `.nwd` and `.nwc`              | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1665,6 +1666,32 @@ Content detection separating `<svg>` from non-SVG XML formats, physical unit (`m
 - **Write:** None.
 
 See [`formats/svg.md`](formats/svg.md) and [`formats/svg-open-items.md`](formats/svg-open-items.md).
+
+## Autodesk Navisworks `.nwd` and `.nwc`
+
+**Container and kernel:** Autodesk Navisworks proprietary `#LcUStream` binary stream containers (PRONOM `fmt/857`..`fmt/860`) for published federated review documents (`.nwd`, `nwd:nwd`) and single-source conversion caches (`.nwc`, `nwd:nwc`), plus explicit `NavisWorks`/`Navisworks` labeled binary headers and Navisworks-specific Compound File Binary wrappers.
+
+<!-- generated: dialects nwd -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `nwd:nwd`     | detected               | none  |
+| `nwd:nwc`     | detected               | none  |
+| `nwd:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects nwd -->
+
+Content detection distinguishing Navisworks `#LcUStream`, labeled binary, and Navisworks-specific CFB containers from Revit, SolidWorks, Inventor, Solid Edge, DWG, DWF, and generic ZIP/OLE2 files, container header parsing, bounded embedded zlib stream inspection under `WorkBudget`, publish metadata and read-only protection/expiry flag extraction, and explicit typed losses establish L0. Opaque `lichunk` binary serialization, scene-graph hierarchy, tessellated geometry fragments, saved viewpoints, clash tests, and object property tables block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects `#LcUStream-V<major>.<minor>` binary streams (`lichunk-*`, `navisworks:*`, `lizlib`, `nwd`/`nwc`), explicit `NavisWorks`/`Navisworks` labeled binary headers, and CFB containers carrying Navisworks-exclusive streams while rejecting unrelated binary, ZIP, and OLE2 formats. Recovers truncated `#LcUStream` prefixes under `nwd:unknown` with `nwd/container.noncanonical` and `nwd/header.unreadable` on forced open.
+- **Metadata, streams, and protection flags:** Probes embedded RFC 1950 zlib streams and raw body segments under `WorkBudget` and `DecodeContext` decompression limits; extracts bounded publish metadata (`title`, `author`, `publisher`, `copyright`, `subject`, `published_for`, `comments`, `keywords`, `source_file`) and read-only protection/expiry indicators (`password_protected`, `display_at_password`, `expiry_date`, `may_be_resaved`, `prevent_property_export`) without circumventing access controls; and emits explicit pending losses (`nwd/scene-graph.decode-pending`, `nwd/geometry.decode-pending`, `nwd/viewpoints.decode-pending`, `nwd/clash-tests.decode-pending`, `nwd/property-tables.decode-pending`, `nwd/security.password-protected`, `nwd/security.expiry-present`).
+- **Write:** None.
+
+See [`formats/nwd.md`](formats/nwd.md) and [`formats/nwd-open-items.md`](formats/nwd-open-items.md).
 
 ## Maintaining these profiles
 

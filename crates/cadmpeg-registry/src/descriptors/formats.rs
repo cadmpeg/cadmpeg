@@ -126,6 +126,10 @@ reader!(IRONCAD, cadmpeg_ir::format_id!("ironcad"), &["ics"], || {
 reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
     cadmpeg_codec_jt::JtCodec
 ));
+#[cfg(feature = "nwd")]
+reader!(NWD, cadmpeg_ir::format_id!("nwd"), &["nwd", "nwc"], || {
+    Box::new(cadmpeg_codec_nwd::NwdCodec)
+});
 #[cfg(feature = "nx")]
 reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
@@ -311,6 +315,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &IRONCAD,
     #[cfg(feature = "jt")]
     &JT,
+    #[cfg(feature = "nwd")]
+    &NWD,
     #[cfg(feature = "nx")]
     &NX,
     #[cfg(feature = "onshape")]
