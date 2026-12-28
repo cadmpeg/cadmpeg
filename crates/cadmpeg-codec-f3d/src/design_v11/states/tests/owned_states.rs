@@ -976,15 +976,21 @@ fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
         ((STREAM, 72), tail(3, 2, None)),
     ]);
     let records = document(vec![mirror(72, (2, 3), 11, false)], &[10, 11, 12]);
-    let (losses, _) = super::starts::project_records(&mut design, &tails, &smbh, &[], records);
-    assert_eq!(
-        ["source", "a"].map(|name| super::held_states::removed_bodies(&design, name)),
-        [Some(0), Some(1)]
+    let (losses, _) = super::starts::project_records(
+        &mut design,
+        &tails,
+        &smbh,
+        &[],
+        (records, "BREP.body.smbh"),
     );
     assert!(
         losses
             .iter()
             .all(|loss| loss.code != F3dLossCode::HistoryStateUnread.kind()),
         "{losses:#?}"
+    );
+    assert_eq!(
+        ["source", "a"].map(|name| super::held_states::removed_bodies(&design, name)),
+        [Some(0), Some(1)]
     );
 }

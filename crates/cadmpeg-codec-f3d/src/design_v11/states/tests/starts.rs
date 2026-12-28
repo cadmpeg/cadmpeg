@@ -2,6 +2,7 @@
 //! The state before the first item of a history that a stated state holds.
 
 use super::*;
+use crate::test_support::zip_fixture::manifest_archive;
 
 #[test]
 fn a_walk_charges_the_body_before_the_first_item_as_inferred_in_place_of_unread() {
@@ -67,36 +68,44 @@ pub(super) fn project_scopes(
         design_parameter_scopes: scopes,
         ..Default::default()
     };
-    project_records(design, tails, smbh, body_states, records)
+    project_records(design, tails, smbh, body_states, (records, "Body1.smbh"))
 }
 
 /// [`project_blob`] of a document with the records `records`, with the features
-/// whose bodies its states give.
+/// whose bodies its states give. The file `blob` stores the
+/// history, and each scope binds it where the name has the form of a BREP blob.
 pub(super) fn project_records(
     design: &mut Design,
     tails: &Tails<'_>,
     smbh: &[u8],
     body_states: &[i64],
-    records: crate::design_v11::records::Records,
+    (records, blob): (crate::design_v11::records::Records, &str),
 ) -> (Vec<LossNote>, crate::design_v11::StatedOutputs) {
-    let bytes = f3d_with_smbh(smbh);
+    let path = format!("FusionAssetName[Active]/Breps.BlobParts/{blob}");
+    let bytes = manifest_archive(&[(path.as_str(), smbh)]);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, root) =
         DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("the archive opens");
     let scan = crate::container::scan(&ctx, root).expect("the archive scans");
     let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
-    let scope_histories = std::collections::HashMap::new();
+    let source = crate::design_v11::states::HistorySource::Member(&scan);
+    let stored = crate::design_v11::states::histories(source)
+        .expect("the archive reads")
+        .unwrap_or_default();
+    let scope_histories = records
+        .design_parameter_scopes
+        .iter()
+        .map(|scope| (scope.id.clone(), format!("f3d:Breps/{blob}:asm-history")))
+        .collect();
     let history_owners = std::collections::HashMap::new();
     let walk = crate::design_v11::Walk {
-        histories: crate::design_v11::states::HistorySource::Member(&scan),
+        histories: source,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
         fidelity: &fidelity,
     };
-    let body_states = crate::design_v11::states::histories(walk.histories)
-        .expect("the archive reads")
-        .unwrap_or_default()
+    let body_states = stored
         .iter()
         .flat_map(|history| {
             body_states
