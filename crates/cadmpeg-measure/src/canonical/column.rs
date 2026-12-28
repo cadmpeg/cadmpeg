@@ -9161,7 +9161,7 @@ mod batch_curve_tests {
         let knots = |degree: u32| {
             [0.0, 1.0]
                 .into_iter()
-                .flat_map(|end| std::iter::repeat_n(end, degree as usize + 1))
+                .flat_map(|end| std::iter::repeat_n(end, usize::try_from(degree).unwrap() + 1))
                 .collect::<Vec<_>>()
         };
         let left = 2.0_f64.powi(-20);
@@ -9178,7 +9178,7 @@ mod batch_curve_tests {
             let mut builder = Builder::new();
             let across = [row(0.0), row(1.0)];
             let id = if along_u {
-                let columns = (0..=curved as usize)
+                let columns = (0..=usize::try_from(curved).unwrap())
                     .map(|i| vec![across[0][i], across[1][i]])
                     .collect::<Vec<_>>();
                 builder.nurbs((curved, knots(curved)), (1, knots(1)), &columns)
