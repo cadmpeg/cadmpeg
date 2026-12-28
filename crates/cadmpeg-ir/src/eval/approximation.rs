@@ -1072,7 +1072,9 @@ fn fit_surface(
 impl Approximator<'_> {
     /// A B-spline carrier on the exact intersection of two solved surfaces, for
     /// an intersection curve whose stored carrier is a coarse degree-one chart. It
-    /// keeps the chart's parameter interval, so edge ranges and pcurves stay valid.
+    /// keeps the chart's parameters, so edge ranges and pcurves stay valid. Where
+    /// the whole chart has no exact curve, for example because it runs past the
+    /// border of a surface, the curve covers the stretch that the edges use.
     pub fn exact_intersection(&mut self, curve: &str) -> Option<SolvedCurveGeometry> {
         self.resolve_curve(curve, CurveSlot::Exact)
     }
@@ -1408,6 +1410,7 @@ fn fit_exact_intersection(
     let free_form = carrier.has_free_form_surface();
     let range = nurbs_curve_parameter_domain(chart)
         .map(crate::topology::IncreasingParameterInterval::endpoints)?;
+    let stretch = stretch_of_edges(edges.get(owner), range);
     let seeds = &SmoothChart::of(chart)?;
     let attempts: &[(f64, &WorkBudget)] = if free_form {
         &[
@@ -1422,53 +1425,71 @@ fn fit_exact_intersection(
     };
     Arc::<SupportFeet>::default().scope(|| {
         crate::eval::with_section_memo(|| {
-            let mut fit = None;
-            for (attempt, &(tolerance, work)) in attempts.iter().enumerate() {
-                let mut evaluate = |u: f64| {
-                    let point = keep_refusal(
-                        &evaluation.refusal,
-                        evaluation
-                            .admission()
-                            .within_work_slice(work, |admission| match carrier {
-                                ExactCarrier::Intersection(supports) => {
-                                    exact_intersection_point(admission, supports, seeds, u)
-                                }
-                                ExactCarrier::BlendRail {
-                                    supports,
-                                    side,
-                                    radius,
-                                } => exact_blend_rail_point(
-                                    admission, supports, side, radius, seeds, u,
-                                ),
-                                ExactCarrier::BlendCap {
-                                    supports,
-                                    radius,
-                                    other,
-                                } => exact_blend_cap_point(
-                                    admission, supports, radius, other, seeds, u,
-                                ),
-                            }),
-                    );
-                    evaluation.settle(1);
-                    point.map(crate::units::FinitePoint3::get)
-                };
-                let axis = Axis::new(range, &[], SEED_PATCHES)?;
-                if let Some((curve, _)) = fit_curve(axis, tolerance, budget, &mut evaluate) {
-                    fit = Some(CurveFit {
-                        curve: SolvedCurveGeometry::Nurbs(curve),
-                        relaxed: free_form && attempt > 0,
-                    });
-                    break;
-                }
-                if evaluation.ahead.as_ref().is_some_and(|drawn| {
-                    drawn.strict_interrupted.get() || drawn.hard_interrupted.get()
-                }) {
-                    break;
+            for range in std::iter::once(range).chain(stretch) {
+                for (attempt, &(tolerance, work)) in attempts.iter().enumerate() {
+                    let mut evaluate = |u: f64| {
+                        let point = keep_refusal(
+                            &evaluation.refusal,
+                            evaluation.admission().within_work_slice(
+                                work,
+                                |admission| match carrier {
+                                    ExactCarrier::Intersection(supports) => {
+                                        exact_intersection_point(admission, supports, seeds, u)
+                                    }
+                                    ExactCarrier::BlendRail {
+                                        supports,
+                                        side,
+                                        radius,
+                                    } => exact_blend_rail_point(
+                                        admission, supports, side, radius, seeds, u,
+                                    ),
+                                    ExactCarrier::BlendCap {
+                                        supports,
+                                        radius,
+                                        other,
+                                    } => exact_blend_cap_point(
+                                        admission, supports, radius, other, seeds, u,
+                                    ),
+                                },
+                            ),
+                        );
+                        evaluation.settle(1);
+                        point.map(crate::units::FinitePoint3::get)
+                    };
+                    let axis = Axis::new(range, &[], SEED_PATCHES)?;
+                    if let Some((curve, _)) = fit_curve(axis, tolerance, budget, &mut evaluate) {
+                        return Some(CurveFit {
+                            curve: SolvedCurveGeometry::Nurbs(curve),
+                            relaxed: free_form && attempt > 0,
+                        });
+                    }
+                    if evaluation.ahead.as_ref().is_some_and(|drawn| {
+                        drawn.strict_interrupted.get() || drawn.hard_interrupted.get()
+                    }) {
+                        return None;
+                    }
                 }
             }
-            fit
+            None
         })
     })
+}
+
+/// The part of `range` that the edges on a curve use, where it is shorter.
+fn stretch_of_edges(edges: &[&Edge], range: [f64; 2]) -> Option<[f64; 2]> {
+    let slack = DOMAIN_SLACK_RELATIVE * (range[1] - range[0]).abs().max(1.0);
+    let mut stretch = [f64::INFINITY, f64::NEG_INFINITY];
+    for edge in edges {
+        let [start, end] = edge.param_range()?.get();
+        stretch = [
+            stretch[0].min(start.min(end)),
+            stretch[1].max(start.max(end)),
+        ];
+    }
+    let inside = stretch[0] >= range[0] - slack && stretch[1] <= range[1] + slack;
+    let stretch = [stretch[0].max(range[0]), stretch[1].min(range[1])];
+    let shorter = stretch[0] > range[0] || stretch[1] < range[1];
+    (inside && shorter && stretch[0] < stretch[1]).then_some(stretch)
 }
 
 fn sample_curve(
