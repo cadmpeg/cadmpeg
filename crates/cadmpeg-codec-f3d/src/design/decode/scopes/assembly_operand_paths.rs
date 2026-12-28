@@ -84,24 +84,41 @@ pub(super) fn envelope_search_start(scope: &DesignParameterScope) -> Option<usiz
         .checked_add(crate::layout::indexed_design_record_header::LEN)
 }
 
+/// The one path that `parse` reads for a record. A path whose wrapper has a
+/// record after it has priority over a path whose wrapper ends the stream.
 pub(super) fn unique_envelope(
+    bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
     start: usize,
     mut parse: impl FnMut(usize) -> Option<DesignAssemblyOperandPath>,
 ) -> Option<DesignAssemblyOperandPath> {
-    let mut found = None;
+    let ends_stream = |path: &DesignAssemblyOperandPath| {
+        usize::try_from(path.link().wrapper_byte_offset)
+            .ok()
+            .and_then(|at| next_indexed_record_offset(bytes, at.checked_add(1)?))
+            .is_none()
+    };
+    let mut found: Option<(bool, DesignAssemblyOperandPath)> = None;
+    let mut repeated = false;
     for &at in records.offsets(record_index) {
         if at < start {
             continue;
         }
-        if let Some(path) = parse(at) {
-            if found.replace(path).is_some() {
-                return None;
+        let Some(path) = parse(at) else {
+            continue;
+        };
+        let last = ends_stream(&path);
+        match &found {
+            Some((held_last, _)) if *held_last == last => repeated = true,
+            Some((false, _)) => {}
+            _ => {
+                repeated = false;
+                found = Some((last, path));
             }
         }
     }
-    found
+    found.filter(|_| !repeated).map(|(_, path)| path)
 }
 
 pub(super) fn separate_envelopes<'p>(
@@ -143,7 +160,7 @@ fn referenced_operand_path(
     let ((locator_record_index, locator_reference_offset), start) =
         local_record_reference(bytes, reference_at, typed_references)
             .zip(envelope_search_start(scope))?;
-    unique_envelope(records, locator_record_index, start, |locator_at| {
+    unique_envelope(bytes, records, locator_record_index, start, |locator_at| {
         exact_assembly_operand_path_envelope(
             bytes,
             scope,
@@ -208,7 +225,7 @@ pub(super) fn exact_position_operand_path(
         return Ok(None);
     };
     let mut refused = None;
-    let path = unique_envelope(records, target.value, start, |at| {
+    let path = unique_envelope(bytes, records, target.value, start, |at| {
         exact_assembly_operand_path_envelope(
             bytes,
             scope,

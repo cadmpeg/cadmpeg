@@ -1408,7 +1408,8 @@ fn joint_inputs<'a>(
                 &records.design_component_occurrences,
                 &records.xref_references,
                 scopes,
-            ),
+            )
+            .among(&model.occurrences),
         ),
     )
     .with_geometric_relationships(joint::GeometricInputs::new(

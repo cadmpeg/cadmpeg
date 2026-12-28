@@ -26780,14 +26780,14 @@ name = "metadata_guid_a"
 offset = 241
 type = "bytes[76]"
 source = "spec"
-anchor = "two LP-UTF16 GUIDs, the second of which is the occurrence key"
+anchor = "and two LP-UTF16 GUIDs. A ten-byte member"
 
 [[record.field]]
 name = "metadata_guid_b"
 offset = 317
 type = "bytes[76]"
 source = "spec"
-anchor = "two LP-UTF16 GUIDs, the second of which is the occurrence key"
+anchor = "and two LP-UTF16 GUIDs. A ten-byte member"
 
 [[record.field]]
 name = "placement_marker"

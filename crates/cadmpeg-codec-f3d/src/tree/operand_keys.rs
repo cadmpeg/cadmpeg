@@ -2,7 +2,7 @@
 //! The native keys that name an occurrence below its parent, and the walk from
 //! an occurrence down the keys of a joint operand.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 
 use crate::xref::InsertReferenceMatch;
@@ -29,10 +29,11 @@ pub(crate) fn insert_key(scope: &DesignParameterScope) -> Option<(&str, &str)> {
     Some((scope.id.as_str(), scope.component_insert_occurrence_key()?))
 }
 
-/// The record that an occurrence of `scope` names, and the key of that
-/// occurrence: the reference that the insert joins, or the scope. An insert
-/// that joins no reference has no key when a reference has the same key. An
-/// insert that agrees with several references has no occurrence and no key.
+/// The record that takes the key of an insert, and the key: the reference that
+/// the insert joins, or the scope. A reference with a key of its own takes
+/// none. An insert that joins no reference gives its key to none when a
+/// reference has the same key. An insert that agrees with several references has
+/// no occurrence and no key.
 pub(crate) fn placed_insert_key<'a>(
     references: &'a [XrefReference],
     scope: &'a DesignParameterScope,
@@ -40,8 +41,9 @@ pub(crate) fn placed_insert_key<'a>(
     let (id, key) = insert_key(scope)?;
     match crate::xref::component_insert_scope_reference(references, scope) {
         InsertReferenceMatch::One(reference) => {
-            let own = reference_key(reference).map(|(_, own)| own);
-            return Some((reference.id.as_str(), own.unwrap_or(key)));
+            return reference_key(reference)
+                .is_none()
+                .then_some((reference.id.as_str(), key));
         }
         InsertReferenceMatch::Ambiguous(_) => return None,
         InsertReferenceMatch::None => {}
@@ -63,7 +65,10 @@ pub(crate) enum KeyMode {
     NativeAndSegment,
 }
 
-pub(crate) struct OperandKeys<'a>(BTreeMap<&'a str, (Option<&'a str>, &'a str)>);
+pub(crate) struct OperandKeys<'a> {
+    keys: BTreeMap<&'a str, (Option<&'a str>, &'a str)>,
+    inserted: BTreeSet<&'a str>,
+}
 
 impl<'a> OperandKeys<'a> {
     pub(crate) fn new(
@@ -75,16 +80,59 @@ impl<'a> OperandKeys<'a> {
             let (id, key) = carrier_key(carrier);
             (id, (cadmpeg_f3d_native::ids::native_stream(id), key))
         });
-        let inserts = scopes.iter().filter_map(|scope| {
-            let (id, key) = placed_insert_key(references, scope)?;
-            Some((id, (cadmpeg_f3d_native::ids::native_stream(&scope.id), key)))
-        });
+        let inserts = scopes
+            .iter()
+            .filter_map(|scope| {
+                let (id, key) = placed_insert_key(references, scope)?;
+                Some((id, (cadmpeg_f3d_native::ids::native_stream(&scope.id), key)))
+            })
+            .collect::<Vec<_>>();
+        let inserted = inserts.iter().map(|(id, _)| *id).collect();
         let references = references.iter().filter_map(|reference| {
             let (id, key) = reference_key(reference)?;
             let stream = reference.placement_source.as_ref()?.stream.as_str();
             Some((id, (Some(stream), key)))
         });
-        Self(carriers.chain(inserts).chain(references).collect())
+        Self {
+            keys: carriers.chain(inserts).chain(references).collect(),
+            inserted,
+        }
+    }
+
+    /// These keys without each insert key that another placed record of the
+    /// same stream has, so that an insert makes no other occurrence ambiguous.
+    pub(crate) fn among(mut self, occurrences: &[Occurrence]) -> Self {
+        let mut owners = HashMap::<_, BTreeSet<&str>>::new();
+        for occurrence in occurrences {
+            let Some((id, (stream, key))) = occurrence
+                .native_ref
+                .as_ref()
+                .and_then(|record| self.keys.get_key_value(record.as_str()))
+            else {
+                continue;
+            };
+            owners
+                .entry((*stream, key.to_ascii_lowercase()))
+                .or_default()
+                .insert(*id);
+        }
+        for ids in owners.values().filter(|ids| ids.len() > 1) {
+            for id in ids {
+                if self.inserted.remove(id) {
+                    self.keys.remove(id);
+                }
+            }
+        }
+        self
+    }
+
+    pub(crate) fn key(&self, record: &str) -> Option<&'a str> {
+        self.keys.get(record).map(|(_, key)| *key)
+    }
+
+    /// Whether an insert gives `record` its key.
+    pub(crate) fn is_inserted(&self, record: &str) -> bool {
+        self.inserted.contains(record)
     }
 
     pub(crate) fn native_with_stream(
@@ -92,7 +140,7 @@ impl<'a> OperandKeys<'a> {
         child: &Occurrence,
     ) -> Option<(Option<&'a str>, &'a str)> {
         let record = child.native_ref.as_ref()?;
-        self.0.get(record.as_str()).copied()
+        self.keys.get(record.as_str()).copied()
     }
 
     fn native<'s>(&'s self, child: &Occurrence) -> Option<&'s str> {

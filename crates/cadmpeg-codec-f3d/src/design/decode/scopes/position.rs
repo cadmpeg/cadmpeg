@@ -5,12 +5,14 @@ use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     captured_position_prefix as prefix, captured_position_row as row,
     captured_position_suffix as suffix, captured_position_v4 as v4,
+    captured_position_v4_path_wrapper as v4_wrapper,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReferenceFields};
 use cadmpeg_f3d_native::bytes::skip_empty_prologue;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::position::{
     suffix_zero_counts, DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition,
     DesignCapturedPositions, DesignCapturedPrefix, DesignPositionVersion, FREEDOM_FIXED_LEN,
@@ -97,6 +99,17 @@ fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamT
             })
 }
 
+/// Whether the zero-marker wrapper of `path` names several path records.
+fn joins_path_records(bytes: &[u8], path: &DesignAssemblyOperandPath) -> bool {
+    let link = path.link();
+    path.record_index.checked_add(1) < Some(link.wrapper_record_index)
+        && usize::try_from(link.wrapper_byte_offset)
+            .ok()
+            .and_then(|at| at.checked_add(v4_wrapper::MARKER))
+            .and_then(|at| bytes.get(at))
+            == Some(&v4_wrapper::MARKER_VALUE)
+}
+
 /// The loss for the assumptions that read `positions` (DR-4471).
 pub(super) fn assumptions(
     bytes: &[u8],
@@ -135,6 +148,16 @@ pub(super) fn assumptions(
                 );
             }
         }
+    }
+    if positions
+        .paths
+        .iter()
+        .any(|path| joins_path_records(bytes, path))
+    {
+        assumed.push(
+            "the path records of one wrapper are read as one path in the order of the references (DR-550)"
+                .to_owned(),
+        );
     }
     if positions.rows.iter().any(|row| row.flag) {
         assumed.push("the set flag byte of a row does not change the row".to_owned());

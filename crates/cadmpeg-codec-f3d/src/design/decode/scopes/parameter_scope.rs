@@ -1524,6 +1524,9 @@ fn decode_header_chunk(
                 slot.construction = construction;
                 slot.unresolved_placement = unresolved_placement;
             }
+            losses.extend(super::component_constructions::assumed_occurrence_key(
+                bytes, records, &scope,
+            )?);
         }
         {
             let construction =

@@ -3610,6 +3610,13 @@ pub(crate) fn placement_occurrence_key(
     }))
 }
 
+/// Whether the carrier `body` has none of the forms in which the key of an
+/// external occurrence is settled.
+pub(crate) fn assumes_occurrence_key(body: &[u8]) -> Result<bool, CodecError> {
+    Ok(legacy_external_placement_details(body).is_none()
+        && repeated_target_occurrence_placement_details(body)?.is_none())
+}
+
 struct LegacyOccurrencePrefix {
     /// The offset after the second target reference.
     end: usize,

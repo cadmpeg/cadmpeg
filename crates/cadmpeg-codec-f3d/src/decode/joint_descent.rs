@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::loss::F3dLossCode;
 use crate::tree::operand_keys::{
-    carrier_key, placed_insert_key, reference_key, KeyedChildren, KeyedOccurrences,
+    carrier_key, insert_key, reference_key, KeyedChildren, KeyedOccurrences, OperandKeys,
 };
 use cadmpeg_f3d_native::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
 
@@ -58,14 +58,14 @@ pub(crate) fn rebind_joint_descent(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(());
     };
-    let carriers = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
-        .map(|carrier| {
-            carrier.map(|carrier| {
-                let (id, key) = carrier_key(&carrier);
-                (id.to_owned(), key.to_owned())
-            })
-        })
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let component_occurrences =
+        cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
+            .collect::<Result<Vec<_>, _>>()?;
+    let carriers = component_occurrences
+        .iter()
+        .map(carrier_key)
+        .map(|(id, key)| (id.to_owned(), key.to_owned()))
+        .collect::<BTreeMap<_, _>>();
     let references = cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
     let external = references
@@ -73,17 +73,19 @@ pub(crate) fn rebind_joint_descent(
         .filter_map(reference_key)
         .map(|(id, key)| (id.to_owned(), key.to_owned()))
         .collect::<BTreeMap<_, _>>();
-    let mut insertion_keys = external.clone();
+    let mut inserts = Vec::new();
     let types = cadmpeg_f3d_native::native::iter_design_types(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
     let mut complete_scopes = CompleteJointScopes::new(&types);
     for scope in cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace) {
         let scope = scope?;
-        if let Some((id, key)) = placed_insert_key(&references, &scope) {
-            insertion_keys.insert(id.to_owned(), key.to_owned());
+        if insert_key(&scope).is_some() {
+            inserts.push(scope.clone());
         }
         complete_scopes.add(scope);
     }
+    let keys = OperandKeys::new(&component_occurrences, &references, &inserts)
+        .among(&ir.model.occurrences);
     let parents = crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences);
     let mut children = KeyedChildren::new();
     add_joint_children(
@@ -107,12 +109,24 @@ pub(crate) fn rebind_joint_descent(
         .iter()
         .filter_map(|occurrence| {
             let native = occurrence.native_ref.as_ref()?.as_str();
-            let key = insertion_keys
-                .get(native)
-                .or_else(|| carriers.get(native))?;
-            Some((occurrence.id.clone(), key.to_ascii_lowercase()))
+            Some((
+                occurrence.id.clone(),
+                keys.key(native)?.to_ascii_lowercase(),
+            ))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
+    let inserted = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .is_some_and(|native| keys.is_inserted(native.as_str()))
+        })
+        .map(|occurrence| &occurrence.id)
+        .collect();
     for joint in joints.iter_mut() {
         let binding_prefix = format!("joint {}: linked assembly member", joint.id);
         losses.retain(|note| {
@@ -133,6 +147,7 @@ pub(crate) fn rebind_joint_descent(
     rebind_joints(
         &mut JointRows {
             occurrences: &ir.model.occurrences,
+            inserted: &inserted,
             joints,
         },
         &children,
@@ -259,6 +274,8 @@ fn add_joint_children<'o>(
 
 pub(crate) struct JointRows<'a> {
     pub(crate) occurrences: &'a [cadmpeg_ir::products::Occurrence],
+    /// The occurrences whose key an insert gives.
+    pub(crate) inserted: &'a std::collections::BTreeSet<&'a OccurrenceId>,
     pub(crate) joints: &'a mut Vec<ScopeJoint>,
 }
 
@@ -279,7 +296,14 @@ pub(crate) fn rebind_joints(
     for joint in model.joints.iter_mut() {
         let joint_id = joint.id.clone();
         if complete_scopes.contains(&joint.scope) && !joint.has_native_connector() {
-            if !retain_complete_joint(joint, complete_children, &instances, mode, losses) {
+            if !retain_complete_joint(
+                joint,
+                complete_children,
+                &instances,
+                model.inserted,
+                mode,
+                losses,
+            ) {
                 refused.insert(joint_id.clone());
             }
             continue;
@@ -347,6 +371,7 @@ pub(crate) fn retain_complete_joint(
     joint: &mut ScopeJoint,
     children: &KeyedOccurrences<'_>,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
+    inserted: &std::collections::BTreeSet<&OccurrenceId>,
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> bool {
@@ -355,7 +380,10 @@ pub(crate) fn retain_complete_joint(
         *joint = descended;
         return true;
     }
-    if mode == JointRebind::CompleteScopes {
+    let retained = mode == JointRebind::CompleteScopes
+        || stops_inside_insert(joint, inserted)
+        || has_external_operand(joint);
+    if retained {
         let mut nested = joint.clone();
         if nest_residual_descent(&mut nested, children, instances) {
             losses.push(F3dLossCode::AssemblyOperandNestedPathRetained.note(format!(
@@ -366,7 +394,7 @@ pub(crate) fn retain_complete_joint(
             return true;
         }
     }
-    if mode == JointRebind::CompleteScopes || has_qualified_external_operands(joint, instances) {
+    if mode == JointRebind::CompleteScopes || retained && has_qualified_operands(joint, instances) {
         losses.push(F3dLossCode::AssemblyJointSourceBindingAssumed.note(format!(
             "joint {}: the timeline feature uses the decoded joint with unresolved source operand identities; their document and occurrence bindings are assumed",
             joint.id
@@ -379,23 +407,40 @@ pub(crate) fn retain_complete_joint(
     false
 }
 
-fn has_qualified_external_operands(
+fn stops_inside_insert(
+    joint: &ScopeJoint,
+    inserted: &std::collections::BTreeSet<&OccurrenceId>,
+) -> bool {
+    joint.connectors.iter().any(|connector| {
+        matches!(
+            &connector.operand.container,
+            OperandContainer::Occurrence { occurrence, .. }
+                if inserted.contains(occurrence) && !connector.operand.subelements.is_empty()
+        )
+    })
+}
+
+fn has_external_operand(joint: &ScopeJoint) -> bool {
+    joint.connectors.iter().any(|connector| {
+        matches!(
+            connector.operand.container,
+            OperandContainer::External { .. }
+        )
+    })
+}
+
+fn has_qualified_operands(
     joint: &ScopeJoint,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
 ) -> bool {
-    let mut external = false;
     joint
         .connectors
         .iter()
         .all(|connector| match &connector.operand.container {
             OperandContainer::Root => true,
             OperandContainer::Occurrence { occurrence, .. } => instances.contains(occurrence),
-            OperandContainer::External { document } => {
-                external = true;
-                document.is_some()
-            }
+            OperandContainer::External { document } => document.is_some(),
         })
-        && external
 }
 
 fn descend_occurrence_operands(

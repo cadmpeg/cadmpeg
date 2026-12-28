@@ -29,7 +29,7 @@ use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJ
 use cadmpeg_f3d_native::records::scene::{DisplayPose, SceneBinding};
 
 pub(crate) mod operand_keys;
-use operand_keys::{carrier_key, placed_insert_key, reference_key, KeyedChildren, Named};
+use operand_keys::{insert_key, KeyedChildren, Named, OperandKeys};
 
 pub(crate) fn file_root_id() -> ProductDefinitionId {
     ProductDefinitionId::compose(
@@ -880,34 +880,29 @@ pub(crate) fn own_once(
     }
 
     if !joints.is_empty() {
-        let mut native_keys = BTreeMap::new();
+        let mut carriers = Vec::new();
+        let mut references = Vec::new();
+        let mut inserts = Vec::new();
         if let Some(namespace) = ir.native.own(token) {
-            for carrier in cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace) {
-                let carrier = carrier?;
-                let (id, key) = carrier_key(&carrier);
-                native_keys.insert(id.to_owned(), key.to_owned());
-            }
-            let references = cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace)
-                .collect::<Result<Vec<_>, _>>()?;
-            for reference in &references {
-                if let Some((id, key)) = reference_key(reference) {
-                    native_keys.insert(id.to_owned(), key.to_owned());
-                }
-            }
+            carriers = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
+                .collect::<Result<_, _>>()?;
+            references = cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace)
+                .collect::<Result<_, _>>()?;
             for scope in cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace) {
                 let scope = scope?;
-                if let Some((id, key)) = placed_insert_key(&references, &scope) {
-                    native_keys.insert(id.to_owned(), key.to_owned());
+                if insert_key(&scope).is_some() {
+                    inserts.push(scope);
                 }
             }
         }
+        let native_keys = OperandKeys::new(&carriers, &references, &inserts).among(&occurrences);
         let native_key = |at: usize| {
             let source = &occurrences[nodes[at].occurrence];
             source
                 .native_ref
                 .as_ref()
-                .and_then(|id| native_keys.get(id.as_str()))
-                .cloned()
+                .and_then(|id| native_keys.key(id.as_str()))
+                .map(str::to_owned)
                 .or_else(|| {
                     let parent = nodes[at].parent.map(|p| &occurrences[nodes[p].occurrence]);
                     let relative = relative_key(source, parent);

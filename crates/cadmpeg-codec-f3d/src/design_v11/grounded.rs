@@ -280,7 +280,8 @@ impl<'a> Targets<'a> {
             &records.design_component_occurrences,
             &records.xref_references,
             &records.design_parameter_scopes,
-        );
+        )
+        .among(occurrences);
         let places = Places::new(definitions, occurrences, &keys);
         let native = keys.index_with(
             KeyMode::NativeOnly,

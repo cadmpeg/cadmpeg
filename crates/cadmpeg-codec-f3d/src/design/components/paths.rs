@@ -268,7 +268,8 @@ impl LocalOccurrencePaths {
         scopes: &[DesignParameterScope],
     ) -> Self {
         let parents = crate::tree::parent_ids(definitions, occurrences);
-        let operand_keys = crate::tree::operand_keys::OperandKeys::new(native, external, scopes);
+        let operand_keys = crate::tree::operand_keys::OperandKeys::new(native, external, scopes)
+            .among(occurrences);
         let inserted = scopes
             .iter()
             .filter_map(crate::tree::operand_keys::insert_key)

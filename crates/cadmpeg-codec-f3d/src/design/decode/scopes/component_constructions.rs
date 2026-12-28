@@ -1000,6 +1000,42 @@ fn carrier_occurrence_key(
     )
 }
 
+/// The loss for a carrier whose second GUID is assumed to be the occurrence key.
+pub(crate) fn assumed_occurrence_key(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> Result<Option<LossNote>, CodecError> {
+    let stored = scope
+        .component_insert_construction()
+        .map(|insert| (Some(insert.carrier_record_index), &insert.occurrence_key))
+        .or_else(|| {
+            scope
+                .component_insert_placement()
+                .map(|insert| (insert.carrier_record_index, &insert.occurrence_key))
+        });
+    let Some((Some(carrier), Some(key))) = stored else {
+        return Ok(None);
+    };
+    let Some(body) = usize::try_from(key.offset).ok().and_then(|key_at| {
+        let at = records
+            .offsets(carrier)
+            .iter()
+            .copied()
+            .filter(|at| *at < key_at)
+            .max()?;
+        bytes.get(at..next_indexed_record_offset(bytes, at.checked_add(1)?)?)
+    }) else {
+        return Ok(None);
+    };
+    Ok(crate::xref::assumes_occurrence_key(body)?.then(|| {
+        F3dLossCode::FeatureComponentInsertKeyAssumed.note(format!(
+            "{}: the second GUID of carrier record {carrier} is assumed to be the occurrence key of the insert (DR-550).",
+            scope.id
+        ))
+    }))
+}
+
 /// The carrier that the relation of an insert names, and its occurrence key.
 pub(super) fn unresolved_component_insert_carrier(
     bytes: &[u8],

@@ -803,6 +803,7 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
     crate::decode::joint_descent::rebind_joints(
         &mut crate::decode::joint_descent::JointRows {
             occurrences: &model.occurrences,
+            inserted: &std::collections::BTreeSet::new(),
             joints: &mut joints,
         },
         &children,
@@ -825,6 +826,58 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
         }
     );
     assert!(operand.subelements.is_empty());
+}
+
+#[test]
+fn an_archive_joint_whose_path_stops_inside_an_insert_is_kept() {
+    const NESTED: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for (merged, keyed_by_insert, kept) in [
+        (
+            false,
+            true,
+            Some(crate::loss::F3dLossCode::AssemblyOperandNestedPathRetained),
+        ),
+        (
+            true,
+            true,
+            Some(crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed),
+        ),
+        (true, false, None),
+    ] {
+        let (model, mut joints, insertion) = standalone_joint_model(vec![NESTED.into()]);
+        let decoded = joints.clone();
+        let other =
+            cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#insertion:other").unwrap();
+        let mut children = KeyedChildren::new();
+        if merged {
+            children.insert(insertion.clone(), "another-key", &other);
+        }
+        let inserted = keyed_by_insert.then_some(&insertion).into_iter().collect();
+        let mut losses = Vec::new();
+        crate::decode::joint_descent::rebind_joints(
+            &mut crate::decode::joint_descent::JointRows {
+                occurrences: &model.occurrences,
+                inserted: &inserted,
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
+            crate::decode::joint_descent::JointRebind::All,
+            &mut losses,
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            kept.unwrap_or(crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved)
+                .kind()
+        );
+        assert_eq!(joints.len(), usize::from(kept.is_some()));
+        if merged && kept.is_some() {
+            assert_eq!(joints, decoded);
+        }
+    }
 }
 
 #[test]
@@ -865,6 +918,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut joint,
             &children,
             &instances,
+            &std::collections::BTreeSet::new(),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -889,6 +943,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut external,
             &children,
             &instances,
+            &std::collections::BTreeSet::new(),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -913,6 +968,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut absent,
             &children,
             &instances,
+            &std::collections::BTreeSet::new(),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -934,6 +990,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
                 &mut invalid,
                 &missing,
                 &instances,
+                &std::collections::BTreeSet::new(),
                 crate::decode::joint_descent::JointRebind::All,
                 &mut losses
             ));
@@ -971,6 +1028,7 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
         crate::decode::joint_descent::rebind_joints(
             &mut crate::decode::joint_descent::JointRows {
                 occurrences: &model.occurrences,
+                inserted: &std::collections::BTreeSet::new(),
                 joints: &mut joints,
             },
             &children,

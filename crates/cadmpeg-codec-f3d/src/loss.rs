@@ -348,6 +348,7 @@ pub(crate) enum F3dLossCode {
     FeatureComponentInsertMembershipAssumed,
     FeatureComponentInsertAmbiguous,
     FeatureComponentInsertFrameFormAssumed,
+    FeatureComponentInsertKeyAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
     FeatureDerivedInstanceUnplacedSuppressed,
@@ -1382,6 +1383,7 @@ impl F3dLossCode {
             Self::FeatureComponentInsertFrameFormAssumed => {
                 "feature.component-insert-frame-form-assumed"
             }
+            Self::FeatureComponentInsertKeyAssumed => "feature.component-insert-key-assumed",
             Self::FeatureDerivedInstanceSourcesUnresolved => {
                 "feature.derived-instance-sources-unresolved"
             }
@@ -2603,6 +2605,7 @@ impl F3dLossCode {
             | Self::FeatureComponentInsertMembershipAssumed
             | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
+            | Self::FeatureComponentInsertKeyAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
@@ -3392,6 +3395,7 @@ impl F3dLossCode {
             | Self::FeatureComponentInsertMembershipAssumed
             | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
+            | Self::FeatureComponentInsertKeyAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed

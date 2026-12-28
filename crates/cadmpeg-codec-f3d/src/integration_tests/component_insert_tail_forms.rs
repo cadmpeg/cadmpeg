@@ -233,6 +233,8 @@ fn each_tail_form_refuses_another_head_and_another_placement() {
 
 #[test]
 fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
+    use crate::loss::F3dLossCode;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
     const PLACED: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
     const REPEATED: &str = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
     let (compact, compact_scope, _) = fixture(&compact_carrier(2, TRANSFORM), 57, SHIFTED_MATRIX);
@@ -259,13 +261,13 @@ fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
     let mut elsewhere = TRANSFORM;
     elsewhere[0][3] += 1.0;
     let (differing, differing_scope) = typed_fixture(true, true, Some(elsewhere), 30);
-    for (bytes, scope, expected) in [
-        (compact, compact_scope, Some(PLACED)),
-        (identity, identity_scope, Some(PLACED)),
-        (generic, generic_scope, None),
-        (typed, typed_scope, Some(REPEATED)),
-        (unposed, unposed_scope, Some(REPEATED)),
-        (differing, differing_scope, Some(REPEATED)),
+    for (bytes, mut scope, expected, assumed) in [
+        (compact, compact_scope, Some(PLACED), false),
+        (identity, identity_scope, Some(PLACED), true),
+        (generic, generic_scope, None, false),
+        (typed, typed_scope, Some(REPEATED), false),
+        (unposed, unposed_scope, Some(REPEATED), false),
+        (differing, differing_scope, Some(REPEATED), false),
     ] {
         let (construction, _) = tail_form(&bytes, &scope).unwrap();
         assert!(!construction.carrier_moved);
@@ -286,6 +288,18 @@ fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
                 .collect::<Vec<_>>();
             assert_eq!(&bytes[at..at + text.len()], text);
         }
+        if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
+            slot.construction = Some(construction);
+        }
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let loss = crate::design::decode::scopes::component_constructions::assumed_occurrence_key(
+            &bytes, &records, &scope,
+        )
+        .unwrap();
+        assert_eq!(
+            loss.map(|loss| loss.code),
+            assumed.then(|| F3dLossCode::FeatureComponentInsertKeyAssumed.kind())
+        );
     }
 }
 

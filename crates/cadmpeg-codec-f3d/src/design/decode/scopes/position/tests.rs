@@ -91,6 +91,12 @@ fn a_zero_marker_wrapper_joins_the_keys_of_each_path_record_that_it_names() {
                 KEYS
             );
             assert!(positions.valid_for_scope(&scope));
+            let joined = "the path records of one wrapper are read as one path";
+            let assumed = |bytes: &[u8], positions| {
+                assumptions(bytes, &scope, &types, positions)
+                    .is_some_and(|loss| loss.message.contains(joined))
+            };
+            assert!(assumed(&bytes, &positions));
             let mut last_of_stream = bytes.clone();
             last_of_stream.truncate(bytes.len() - 11);
             assert_eq!(read(&last_of_stream, &scope, &types), Some(positions));
@@ -99,6 +105,29 @@ fn a_zero_marker_wrapper_joins_the_keys_of_each_path_record_that_it_names() {
             assert!(positions.rows[0].path_index.is_none());
         }
     }
+}
+
+#[test]
+fn a_wrapper_that_ends_the_stream_yields_to_one_with_a_record_after_it() {
+    let (scope_bytes, scope, mut types) = fixture(&[Some(MOVED)]);
+    let mut bytes = scope_bytes.clone();
+    crate::test_support::position::append_identity_locator_paths(
+        &mut bytes,
+        &mut types,
+        6,
+        &[&[OCCURRENCE_KEY]],
+    );
+    let closing = bytes.split_off(bytes.len() - 11);
+    let single = read(&[bytes.as_slice(), &closing].concat(), &scope, &types).unwrap();
+    assert_eq!(single.rows[0].path_index, Some(0));
+    assert!(assumptions(&bytes, &scope, &types, &single)
+        .is_none_or(|loss| !loss.message.contains("one wrapper")));
+    let envelope = bytes[scope_bytes.len()..].to_vec();
+    bytes.extend(envelope);
+    assert_eq!(read(&bytes, &scope, &types), Some(single));
+    bytes.extend(closing);
+    let repeated = read(&bytes, &scope, &types).unwrap();
+    assert!(repeated.rows[0].path_index.is_none());
 }
 
 #[test]

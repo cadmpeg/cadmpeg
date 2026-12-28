@@ -11,6 +11,13 @@ fn occurrence(name: &str) -> Occurrence {
     )
 }
 
+fn carried<'a>(keys: BTreeMap<&'a str, (Option<&'a str>, &'a str)>) -> OperandKeys<'a> {
+    OperandKeys {
+        keys,
+        inserted: BTreeSet::new(),
+    }
+}
+
 #[test]
 fn inserted_document_path_reaches_the_nested_occurrence_then_its_native_child() {
     let outer = occurrence("outer");
@@ -23,7 +30,7 @@ fn inserted_document_path_reaches_the_nested_occurrence_then_its_native_child() 
         (inserted.id.clone(), outer.id.clone()),
         (local.id.clone(), inserted.id.clone()),
     ]);
-    let keys = OperandKeys(BTreeMap::from([
+    let keys = carried(BTreeMap::from([
         (
             "f3d:design:carrier#inserted",
             (None, "native-inserted-guid"),
@@ -49,7 +56,7 @@ fn identity_and_native_key_matches_on_distinct_children_leave_the_path_unconsume
         (inserted.id.clone(), outer.id.clone()),
         (other.id.clone(), outer.id.clone()),
     ]);
-    let keys = OperandKeys(BTreeMap::from([(
+    let keys = carried(BTreeMap::from([(
         "f3d:design:carrier#other",
         (None, "xref-0-0"),
     )]));
@@ -60,4 +67,50 @@ fn identity_and_native_key_matches_on_distinct_children_leave_the_path_unconsume
     assert_eq!(descent.occurrence, &occurrences[0].id);
     assert_eq!(descent.consumed, 0);
     assert_eq!(descent.ambiguous, Some("xref-0-0"));
+}
+
+#[test]
+fn an_insert_key_yields_to_each_other_placed_record_with_the_same_key() {
+    const STREAM: Option<&str> = Some("f3d:Design/BulkStream.dat");
+    let placed = |name: &str| {
+        let mut placed = occurrence(name);
+        placed.native_ref = Some(cadmpeg_ir::ids::Identity::new(format!("f3d:{name}")).unwrap());
+        placed
+    };
+    let rows = [
+        ("f3d:local", (STREAM, "KEY")),
+        ("f3d:insert", (STREAM, "key")),
+        ("f3d:other", (Some("f3d:Other/BulkStream.dat"), "key")),
+        ("f3d:twin-a", (STREAM, "twin")),
+        ("f3d:twin-b", (STREAM, "twin")),
+    ];
+    let keys = |occurrences: &[Occurrence]| {
+        let keys = OperandKeys {
+            keys: BTreeMap::from(rows),
+            inserted: BTreeSet::from(["f3d:insert", "f3d:other", "f3d:twin-a", "f3d:twin-b"]),
+        }
+        .among(occurrences);
+        rows.map(|(id, _)| (keys.key(id).is_some(), keys.is_inserted(id)))
+    };
+    let all = ["local", "insert", "other", "twin-a", "twin-b"].map(placed);
+    assert_eq!(
+        keys(&all),
+        [
+            (true, false),
+            (false, false),
+            (true, true),
+            (false, false),
+            (false, false),
+        ]
+    );
+    assert_eq!(
+        keys(&["insert", "insert", "twin-a"].map(placed)),
+        [
+            (true, false),
+            (true, true),
+            (true, true),
+            (true, true),
+            (true, true),
+        ]
+    );
 }
