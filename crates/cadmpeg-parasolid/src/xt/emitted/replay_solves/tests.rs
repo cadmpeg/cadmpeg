@@ -554,9 +554,24 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     let ok_ctx = DecodeContext::new(&arena, &ok_policy, DecodeDepth::Design);
     let key1 = endpoint_key(&ir);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), None);
-    s1.record_support_endpoint_check(&ok_ctx, key1, 0b11);
+    let ((), trace) = ok_ctx.record_trace(|| {
+        ok_ctx.admit_optional(0, 1, "endpoint-check").unwrap();
+    });
+    s1.record_support_endpoint_check(&ok_ctx, key1, 0b11, trace);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
+    let zero_entity_policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let tight_ctx = DecodeContext::new(&arena, &zero_entity_policy, DecodeDepth::Design);
+    assert_eq!(
+        s2.cached_support_endpoint_check(&tight_ctx, &key1),
+        None,
+        "cached endpoint check must reject when ctx cannot afford its recorded trace"
+    );
 
     let mut ir_tol = ir.clone();
     ir_tol.tolerances.linear = PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
@@ -617,7 +632,8 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert!(refused_ctx.retain_bytes(1, "fuse").is_err());
     assert!(refused_ctx.resource_refusal().is_some());
     assert_eq!(s2.cached_support_endpoint_check(&refused_ctx, &key1), None);
-    s2.record_support_endpoint_check(&refused_ctx, key_tol, 0b01);
+    let ((), refused_trace) = refused_ctx.record_trace(|| {});
+    s2.record_support_endpoint_check(&refused_ctx, key_tol, 0b01, refused_trace);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 }
 

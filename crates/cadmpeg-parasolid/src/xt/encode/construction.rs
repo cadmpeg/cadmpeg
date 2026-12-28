@@ -52,11 +52,10 @@ pub(super) fn surface_has_record(geometry: &SolvedSurfaceGeometry) -> bool {
         | SolvedSurfaceGeometry::Cylinder(_)
         | SolvedSurfaceGeometry::Sphere(_)
         | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Nurbs(_) => true,
+        | SolvedSurfaceGeometry::Nurbs(_)
+        | SolvedSurfaceGeometry::Polygonal(_) => true,
         SolvedSurfaceGeometry::Cone(cone) => NoConeRecord::of(cone).is_none(),
-        SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => false,
+        SolvedSurfaceGeometry::Transformed(_) | SolvedSurfaceGeometry::Unknown { .. } => false,
     }
 }
 
