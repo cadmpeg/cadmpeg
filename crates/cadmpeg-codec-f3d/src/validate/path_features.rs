@@ -212,8 +212,9 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
                 );
                 let guide_surface_groups = guide_profile_frame
-                    && (path_count, profile_count, guide_surface_count) == (1, 2, 1)
-                    && (groups.len(), expected_body_count) == (4, 0);
+                    && (path_count, profile_count, guide_surface_count, body_count)
+                        == (1, 2, 1, expected_body_count)
+                    && groups.len() == 4 + expected_body_count;
                 let guideless_groups = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
                     roles_fit_with_unclosed(
                         &[
