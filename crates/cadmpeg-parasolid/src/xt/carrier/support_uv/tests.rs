@@ -944,7 +944,7 @@ fn a_solved_lane_that_leaves_the_section_of_a_blend_is_not_nearer() {
             .geometry;
         let budget = GeometryWorkBudget::from_context(ctx, 1 << 24);
         for (v, nearer) in [(0.01, true), (-0.01, false), (1.01, false)] {
-            let lane = |v: f64| rail.stored.iter().map(|row| Point2::new(row.u, v));
+            let lane = |v: f64| rail.stored.iter().map(move |row| Point2::new(row.u, v));
             let solved: Vec<_> = lane(v).collect();
             let stored: Vec<_> = lane(v.clamp(0.0, 1.0).round()).collect();
             let chart: Vec<_> = solved
