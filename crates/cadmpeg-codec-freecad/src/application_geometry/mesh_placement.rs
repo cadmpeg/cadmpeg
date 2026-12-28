@@ -7,9 +7,10 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Tessellation, TessellationId};
+use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::FreecadLossCode;

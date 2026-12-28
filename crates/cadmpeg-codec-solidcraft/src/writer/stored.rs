@@ -37,7 +37,7 @@ pub(super) struct StoredRequest<'a> {
     pub suppressed: bool,
     pub id: u64,
     pub bodies: &'a [BodyId],
-    pub tessellations: &'a [cadmpeg_ir::tessellation::TessellationId],
+    pub tessellations: &'a [cadmpeg_ir::ids::TessellationId],
     pub native_options: &'a cadmpeg_ir::design::options::NativeOptions,
     pub has_later_features: bool,
     pub body_counter: &'a crate::body_counter::BodyCounter<FeatureId>,

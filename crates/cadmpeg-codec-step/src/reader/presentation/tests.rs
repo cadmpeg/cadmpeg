@@ -1347,9 +1347,8 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
     use cadmpeg_ir::ids::{LayerId, OccurrenceId, PmiId, ProductDefinitionId};
     use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
     use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-    use cadmpeg_ir::products::{
-        ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-    };
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();

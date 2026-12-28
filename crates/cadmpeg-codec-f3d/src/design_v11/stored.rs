@@ -278,7 +278,7 @@ pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
         .iter()
         .filter(|body| body.geometry_scope_record_index.is_none())
         .filter_map(|body| body.tessellation_id.as_deref())
-        .filter_map(|id| cadmpeg_ir::tessellation::TessellationId::mint(id).ok())
+        .filter_map(|id| cadmpeg_ir::ids::TessellationId::mint(id).ok())
         .collect::<Vec<_>>();
     if tessellations.is_empty() {
         return None;
@@ -315,7 +315,7 @@ pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
         .inline_mesh(source.scope)?
         .tessellation_id
         .clone();
-    let tessellation = cadmpeg_ir::tessellation::TessellationId::mint(id).ok()?;
+    let tessellation = cadmpeg_ir::ids::TessellationId::mint(id).ok()?;
     Some(FeatureOperation::Stored {
         bodies: Some(Vec::new()),
         tessellations: vec![tessellation],

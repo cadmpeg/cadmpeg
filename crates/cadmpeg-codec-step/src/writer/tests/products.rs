@@ -3,10 +3,11 @@
 
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::assembly::{
     part_definition, push_placing_timeline, resolved_transform, translation,
 };
@@ -529,8 +530,8 @@ fn nested_override(
     transform: Option<Transform>,
     suppressed: Option<bool>,
     visible: Option<bool>,
-) -> cadmpeg_ir::products::NestedOverride {
-    let mut value: cadmpeg_ir::products::NestedOverride =
+) -> cadmpeg_ir::design::nested_override::NestedOverride {
+    let mut value: cadmpeg_ir::design::nested_override::NestedOverride =
         cadmpeg_core::serde_erase::json::from_value(
             cadmpeg_core::json!({"path": path(&["test:model:occurrence#component"])}),
         )
@@ -884,7 +885,7 @@ fn a_suppressed_only_product_does_not_become_a_root() {
 fn triangle(id: &str, of: Meshed) -> Tessellation {
     let point = cadmpeg_ir::math::Point3::new;
     Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::ids::TessellationId::mint(id).expect("identity grammar"),
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices: vec![
                 point(0.0, 0.0, 0.0),

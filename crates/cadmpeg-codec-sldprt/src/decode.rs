@@ -175,20 +175,25 @@ fn decode_scanned(
         .as_ref()
         .map(crate::assembly::AssemblyProjection::virtual_site_keys)
         .unwrap_or_default();
-    let part = assembly.is_none();
+    let part = assembly
+        .as_ref()
+        .is_none_or(crate::assembly::AssemblyProjection::keeps_design);
     let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
+    let without_history = part && !ctx.wants(Product::ModelingHistory);
+    // The components below give the root every body that no definition has.
+    let part_bodies = without_history
+        .then(|| {
+            let definitions = &decoded.ir.model.product_definitions;
+            let root = definitions.iter().find(|definition| definition.is_root())?;
+            Some(root.bodies.iter().cloned().collect())
+        })
+        .flatten();
     if let Some(assembly) = assembly {
         assembly.apply(ctx, token, &mut decoded)?;
         repoint_assembly_cam_setups(&mut decoded);
     }
-    let current = if !ctx.wants(Product::ModelingHistory) && part {
-        decoded
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.bodies.iter().cloned().collect())
+    let current = if without_history {
+        part_bodies
     } else {
         (!decoded.ir.design.scopes.is_empty()).then(|| {
             decoded
@@ -210,7 +215,7 @@ fn decode_scanned(
     if let Some(root) = decoded.ir.state_root_definition(
         ctx,
         root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )? {
         if let Some(current) = &current {
             root.bodies.retain(|body| current.contains(body));
@@ -2491,7 +2496,7 @@ fn push_display_meshes_with_schedule(
             let invalid = |error: &dyn std::fmt::Display| {
                 CodecError::malformed(format_args!("invalid display tessellation: {error}"))
             };
-            let built = cadmpeg_ir::tessellation::TessellationId::mint(id.clone())
+            let built = cadmpeg_ir::ids::TessellationId::mint(id.clone())
                 .map_err(|error| invalid(&error))
                 .and_then(|tessellation_id| {
                     let tessellation = face
