@@ -119,3 +119,12 @@ fn a_region_with_unread_long_sides_stays_open() {
     let changed = with_top_and_bottom(FIRST, [[1, 3], [3, 3]]);
     assert_eq!(cut(&[changed, SECOND, FOURTH]), None);
 }
+
+/// The ring around the second cell gives the area at its border to the first
+/// cell too, so no ring gives it to the second cell, which the Cut changes.
+#[test]
+fn a_border_of_two_picked_regions_that_names_one_of_them_leaves_the_pick_open() {
+    let mut turned = SECOND;
+    turned[3].1 = false;
+    assert_eq!(cut(&[FIRST, turned, FOURTH]), None);
+}
