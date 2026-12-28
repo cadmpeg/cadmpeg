@@ -172,10 +172,31 @@ impl UnresolvedCause {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DefaultUnresolvedCause {
+    MultipleDefaultStyles,
+    RenderingStyleMissing,
+    CatalogJoinAmbiguous,
+    FallbackColorsAbsent,
+    ColorInvalid,
+}
+
+impl DefaultUnresolvedCause {
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::MultipleDefaultStyles => "multiple default-style records are present",
+            Self::RenderingStyleMissing => "rendering style reference is missing or ambiguous",
+            Self::CatalogJoinAmbiguous => "catalog appearance join is ambiguous",
+            Self::FallbackColorsAbsent => "fallback style colors are absent",
+            Self::ColorInvalid => "primary diffuse color is invalid",
+        }
+    }
+}
+
 pub(crate) struct PresentationProjection {
     pub(crate) appearances: Vec<Appearance>,
     pub(crate) bindings: Vec<AppearanceBinding>,
-    pub(crate) unresolved_defaults: usize,
+    pub(crate) unresolved_default: Option<DefaultUnresolvedCause>,
     pub(crate) face_color_appearances: usize,
     pub(crate) additional_style_bindings: usize,
     pub(crate) unresolved_face_overrides: BTreeMap<UnresolvedCause, NonZeroUsize>,
@@ -219,7 +240,8 @@ fn project_default_bindings(
             bindings: Vec::new(),
             face_color_appearances: 0,
             additional_style_bindings: 0,
-            unresolved_defaults: usize::from(!inventory.default_styles.is_empty()),
+            unresolved_default: (!inventory.default_styles.is_empty())
+                .then_some(DefaultUnresolvedCause::MultipleDefaultStyles),
             unresolved_face_overrides: BTreeMap::new(),
         });
     };
@@ -245,7 +267,7 @@ fn project_default_bindings(
             bindings: Vec::new(),
             face_color_appearances: 0,
             additional_style_bindings: 0,
-            unresolved_defaults: 1,
+            unresolved_default: Some(DefaultUnresolvedCause::RenderingStyleMissing),
             unresolved_face_overrides: BTreeMap::new(),
         });
     };
@@ -278,20 +300,20 @@ fn project_default_bindings(
         bindings: Vec::new(),
         face_color_appearances: 0,
         additional_style_bindings: 0,
-        unresolved_defaults: 0,
+        unresolved_default: None,
         unresolved_face_overrides: BTreeMap::new(),
     };
     let appearance = match matches.as_slice() {
         [only] => only.id.clone(),
         [] => {
             let Some(colors) = style.colors else {
-                projection.unresolved_defaults = 1;
+                projection.unresolved_default = Some(DefaultUnresolvedCause::FallbackColorsAbsent);
                 return Ok(projection);
             };
             let [r, g, b, a] = colors[1].map(cadmpeg_ir::scalar::FiniteBinary32::get);
             let Some(color) = Color::new(f64::from(r), f64::from(g), f64::from(b), f64::from(a))
             else {
-                projection.unresolved_defaults = 1;
+                projection.unresolved_default = Some(DefaultUnresolvedCause::ColorInvalid);
                 return Ok(projection);
             };
             ctx.charge_entities(1, "project Inventor default appearance")?;
@@ -306,7 +328,7 @@ fn project_default_bindings(
             id
         }
         _ => {
-            projection.unresolved_defaults = 1;
+            projection.unresolved_default = Some(DefaultUnresolvedCause::CatalogJoinAmbiguous);
             return Ok(projection);
         }
     };
@@ -1412,7 +1434,7 @@ mod tests {
         )
         .expect("default binding projection");
 
-        assert_eq!(projection.unresolved_defaults, 0);
+        assert_eq!(projection.unresolved_default, None);
         let [binding] = projection.bindings.as_slice() else {
             panic!("one body binding must be projected");
         };
@@ -1486,7 +1508,7 @@ mod tests {
             project_default_bindings(&ctx, &inventory, &[], std::slice::from_ref(&body))
                 .expect("default binding projection");
 
-        assert_eq!(projection.unresolved_defaults, 0);
+        assert_eq!(projection.unresolved_default, None);
         let [appearance] = projection.appearances.as_slice() else {
             panic!("one fallback appearance must be projected");
         };
@@ -1524,7 +1546,10 @@ mod tests {
         let projection = project_default_bindings(&ctx, &inventory, &[], &[body])
             .expect("default binding projection");
 
-        assert_eq!(projection.unresolved_defaults, 1);
+        assert_eq!(
+            projection.unresolved_default,
+            Some(DefaultUnresolvedCause::FallbackColorsAbsent)
+        );
         assert!(projection.bindings.is_empty());
         assert!(projection.appearances.is_empty());
     }
@@ -1563,7 +1588,10 @@ mod tests {
         let projection = project_default_bindings(&ctx, &inventory, &appearances, &[body])
             .expect("default binding projection");
 
-        assert_eq!(projection.unresolved_defaults, 1);
+        assert_eq!(
+            projection.unresolved_default,
+            Some(DefaultUnresolvedCause::CatalogJoinAmbiguous)
+        );
         assert!(projection.bindings.is_empty());
         assert!(projection.appearances.is_empty());
     }
