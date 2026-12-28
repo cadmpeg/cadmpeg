@@ -698,6 +698,71 @@ mod tests {
         assert_detected_as(&catalog, &dwfx, "dwf");
     }
 
+    #[cfg(feature = "qif")]
+    #[test]
+    fn a_qif_source_resolves_to_the_read_only_qif_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "qif", &["qif"]);
+        assert!(crate::Format::from_name("qif")
+            .expect("registry loads")
+            .is_none());
+
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\" versionQIF=\"3.0.0\"/>",
+            "qif",
+        );
+        assert_detected_as(
+            &catalog,
+            b"\xef\xbb\xbf<!-- qif --><qif:QIFDocument xmlns:qif=\"http://qifstandards.org/xsd/qif3\" versionQIF=\"3.0.0\"/>",
+            "qif",
+        );
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><widget xmlns=\"http://example.com/ns\"/>",
+                None
+            )
+            .expect("non-qif xml"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
+    #[cfg(feature = "vda")]
+    #[test]
+    fn vda_sources_resolve_and_disambiguate_against_other_ascii_codecs() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "vda", &["vda"]);
+        assert!(crate::Format::from_name("vda")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("vdafs")
+            .expect("registry loads")
+            .is_none());
+
+        let vda_v1 = b"\
+H1      = HEADER / 2                                                    00000010\n\
+VDA-FS 1.0 REGISTRY TEST                                                00000020\n\
+AUTHOR = TEST                                                           00000030\n\
+P1      = POINT / 0.0, 0.0, 0.0                                         00000040\n\
+END                                                                     00000050\n";
+        assert_detected_as(&catalog, vda_v1, "vda");
+
+        #[cfg(feature = "iges")]
+        {
+            let iges = concat!(
+                "                                                                        S      1\n",
+                "1H,,1H;,4Htest,8Htest.igs,4Hnone,4Hnone,32,38,6,308,15,,1.0,2,2HMM,1,   G      1\n",
+                "0.01,100.0,4Hnone,4Hnone,11,0,15H20260101.000000;                       G      2\n",
+                "     116       1       0       0       0       0       0       000000000D      1\n",
+                "     116       0       0       1       0                               0D      2\n",
+                "116,0.0,0.0,0.0,0;                                                     1P      1\n",
+                "S      1G      2D      2P      1                                        T      1\n",
+            );
+            assert_detected_as(&catalog, iges.as_bytes(), "iges");
+        }
+    }
+
     #[cfg(feature = "skp")]
     #[test]
     fn skp_is_registered_as_a_read_only_codec() {
@@ -913,6 +978,67 @@ synthetic",
         assert_detected_as(&catalog, b"#usda 1.0\ndef Xform \"A\"\n{\n}\n", "usd");
     }
 
+    #[cfg(feature = "svg")]
+    #[test]
+    fn an_svg_document_resolves_to_the_read_only_svg_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "svg", &["svg"]);
+        assert!(crate::Format::from_name("svg")
+            .expect("embedded registry loads")
+            .is_none());
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10mm\" height=\"10mm\"/>",
+            "svg",
+        );
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\"/>",
+                None
+            )
+            .expect("qif xml must not match svg"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
+    #[cfg(feature = "xt")]
+    #[test]
+    fn parasolid_xmt_bin_and_xmt_txt_resolve_to_the_xt_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "xt", &["x_b", "x_t", "xmt_bin", "xmt_txt"]);
+        assert_eq!(
+            crate::Format::from_name("xt").expect("embedded registry loads"),
+            Some(crate::Format::Xt)
+        );
+        assert_eq!(
+            crate::Format::from_extension("xmt_bin"),
+            Some(crate::Format::Xt)
+        );
+        assert_eq!(crate::Format::from_extension("xmt_txt"), None);
+        assert_eq!(
+            crate::Format::read_only_extension("xmt_txt"),
+            Some(crate::Format::Xt)
+        );
+
+        let banner = concat!(
+            "**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz**************************\n",
+            "**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789**************************\n",
+        );
+        let xmt_bin = format!(
+            "{banner}**PART1;\nFORMAT=binary;GUISE=transmit;FILE=part.xmt_bin;\n\
+             **PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n\
+             **END_OF_HEADER*****************************************************************\nPS"
+        );
+        let xmt_txt = format!(
+            "{banner}**PART1;\nFORMAT=text;GUISE=transmit;FILE=part.xmt_txt;\n\
+             **PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n\
+             **END_OF_HEADER*****************************************************************\nT"
+        );
+        assert_detected_as(&catalog, xmt_bin.as_bytes(), "xt");
+        assert_detected_as(&catalog, xmt_txt.as_bytes(), "xt");
+    }
+
     #[test]
     fn resolve_source_shares_forced_and_detected_paths() {
         let catalog = InputCatalog::with_builtins();
@@ -954,5 +1080,54 @@ synthetic",
             .expect("step is registered");
         assert!(matches!(resolve(&catalog, b"", Some(forced)),
             Err(ResolveSourceError::Unregistered(id)) if id == cadmpeg_ir::format_id!("step")));
+    }
+
+    #[cfg(feature = "nwd")]
+    #[test]
+    fn nwd_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "nwd", &["nwd", "nwc"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("nwd")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("navisworks").expect("registry loads"));
+        assert!(crate::Format::is_known_name("nwc").expect("registry loads"));
+
+        assert_detected_as(
+            &catalog,
+            b"#LcUStream-V1.1 binary double release C lichunk-007 navisworks:448 lizlib\nLcOpPublish\0Title=Model\0",
+            "nwd",
+        );
+        assert_detected_as(
+            &catalog,
+            b"#LcUStream-V1.1 binary double release C lichunk-007 nwc:448 lizlib\nLcNwc\0SourceFile=a.rvt\0",
+            "nwd",
+        );
+        assert_detected_as(&catalog, b"NavisWorks NWD V2024\nTitle=Labeled\0", "nwd");
+
+        // Navisworks-specific CFB resolves to `nwd`, while Revit CFB stays `rvt`.
+        let mut nwd_cfb = compound_fixture();
+        let dir = &mut nwd_cfb[512..1024];
+        directory_entry(dir, 1, "NwdDocument", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &nwd_cfb, "nwd");
+
+        #[cfg(feature = "rvt")]
+        {
+            let mut rvt_cfb = compound_fixture();
+            let dir = &mut rvt_cfb[512..1024];
+            directory_entry(dir, 1, "BasicFileInfo", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "RevitPreview4.0", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &rvt_cfb, "rvt");
+        }
+
+        #[cfg(feature = "dwf")]
+        {
+            assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Sheet')(EndOfDWF)", "dwf");
+        }
     }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Homogeneous Bezier extraction and rational boundary bounds.
 
+use std::borrow::Cow;
+
 use super::{NurbsCurve, PoleValue};
 use crate::scalar::sum::ExactSignedSum;
 use crate::scalar::FinitePoint3;
@@ -333,39 +335,67 @@ pub fn binomial(n: usize, k: usize) -> Option<f64> {
     })
 }
 
+/// The highest degree with a stored row of binomial coefficients. Each
+/// coefficient up to it is a whole number that `f64` holds exactly.
+const STORED_BINOMIAL_DEGREE: usize = 24;
+
+static BINOMIAL_ROWS: [[f64; STORED_BINOMIAL_DEGREE + 1]; STORED_BINOMIAL_DEGREE + 1] = {
+    let mut rows = [[0.0; STORED_BINOMIAL_DEGREE + 1]; STORED_BINOMIAL_DEGREE + 1];
+    let mut n = 0;
+    while n <= STORED_BINOMIAL_DEGREE {
+        rows[n][0] = 1.0;
+        let mut k = 1;
+        while k <= n {
+            rows[n][k] = rows[n - 1][k - 1] + rows[n - 1][k];
+            k += 1;
+        }
+        n += 1;
+    }
+    rows
+};
+
+/// The binomial coefficients of `degree`, `None` where one is not finite.
+fn binomial_row(degree: usize) -> Option<Cow<'static, [f64]>> {
+    if let Some(row) = BINOMIAL_ROWS.get(degree) {
+        return row.get(..=degree).map(Cow::Borrowed);
+    }
+    (0..=degree)
+        .map(|index| binomial(degree, index))
+        .collect::<Option<Vec<_>>>()
+        .map(Cow::Owned)
+}
+
 /// The Bernstein coefficients of the product of two polynomials that `first`
 /// and `second` state by their Bernstein coefficients on one interval. `None`
 /// where a list is empty or a coefficient is not finite.
 #[must_use]
 pub fn bernstein_product(first: &[f64], second: &[f64]) -> Option<Vec<f64>> {
-    let row = |degree| {
-        (0..=degree)
-            .map(|index| binomial(degree, index))
-            .collect::<Option<Vec<_>>>()
-    };
     let first_degree = first.len().checked_sub(1)?;
     let second_degree = second.len().checked_sub(1)?;
-    let first_row = row(first_degree)?;
-    let second_row = row(second_degree)?;
-    row(first_degree.checked_add(second_degree)?)?
-        .iter()
-        .enumerate()
-        .map(|(index, denominator)| {
-            let lower = index - index.min(second_degree);
-            let upper = index.min(first_degree);
-            let value = (lower..=upper)
-                .map(|first_index| {
-                    let second_index = index - first_index;
-                    first[first_index]
-                        * second[second_index]
-                        * first_row[first_index]
-                        * second_row[second_index]
-                        / denominator
-                })
-                .sum::<f64>();
-            value.is_finite().then_some(value)
-        })
-        .collect()
+    let first_row = binomial_row(first_degree)?;
+    let second_row = binomial_row(second_degree)?;
+    let row = binomial_row(first_degree.checked_add(second_degree)?)?;
+    let mut product = Vec::new();
+    product.try_reserve_exact(row.len()).ok()?;
+    for (index, denominator) in row.iter().enumerate() {
+        let lower = index - index.min(second_degree);
+        let upper = index.min(first_degree);
+        let value = (lower..=upper)
+            .map(|first_index| {
+                let second_index = index - first_index;
+                first[first_index]
+                    * second[second_index]
+                    * first_row[first_index]
+                    * second_row[second_index]
+                    / denominator
+            })
+            .sum::<f64>();
+        if !value.is_finite() {
+            return None;
+        }
+        product.push(value);
+    }
+    Some(product)
 }
 
 /// Prove equal-degree positive-weight rational Bezier boundaries agree.

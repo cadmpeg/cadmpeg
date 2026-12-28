@@ -35,6 +35,7 @@ mod stored_shape;
 
 pub(crate) mod assembly;
 mod corpus;
+mod drawing;
 mod freedom;
 mod mate_operands;
 mod mates;

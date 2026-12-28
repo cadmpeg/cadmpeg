@@ -980,6 +980,16 @@ specimens and their part files; the format has no recorded evaluation, so the
 row stays at the snapshot-domain floor"""
 
 [[support]]
+dialect = "alibre:ad-drw"
+read = "detected"
+write = "none"
+reason = """
+decoded for container summary, document metadata, sheet and template records,
+and external model references with explicit losses for unmodeled 2D drawing
+sheets, views, dimensions, and annotations; no committed `.AD_DRW` corpus
+specimen exists yet, so the row stays at the snapshot-domain floor"""
+
+[[support]]
 dialect = "alibre:unknown"
 read = "refused"
 refusal = "no-framing-grammar"
@@ -1382,13 +1392,19 @@ write = "none"
 reason = "Content detection, compound stream listing, frame inflation, ACIS and Parasolid B-rep body decoding, units, and scene placement; legacy scenes without Brep Data or with unrecognized kernel record tags and feature history remain open."
 
 [[support]]
+dialect = "ironcad:icd"
+read = "detected"
+write = "none"
+reason = "Content detection, compound stream listing, OLE2 document and summary property extraction, preview bitmap extraction, referenced scene and sheet/view metadata inspection, and explicit pending losses for unmodeled 2D drawing sheets, views, dimensions, and annotations. No committed .icd corpus fixtures exist yet."
+
+[[support]]
 dialect = "ironcad:unknown"
 read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`ironcad:unknown` means no IronCAD scene identity matched. Detection returns
-Confidence::No and the forced codec path returns WrongFormat"""
+`ironcad:unknown` means no IronCAD scene or drawing identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.onshape]
 level = 4
@@ -1540,17 +1556,19 @@ dialect = "xt:transmit-binary"
 read = "detected"
 write = "emitted"
 reason = """
-the shared Parasolid driver decodes the stream after the preamble. The golden
-that pins the row is code-built. The writer synthesizes the preamble and one
-neutral-binary transmit stream from neutral IR (encode.rs)"""
+the shared Parasolid driver decodes the binary transmit stream (.x_b, .xmt_bin)
+after the preamble. The golden that pins the row is code-built. The writer
+synthesizes the preamble and one neutral-binary transmit stream from neutral IR
+(encode.rs)"""
 
 [[support]]
 dialect = "xt:transmit-text"
 read = "detected"
 write = "none"
 reason = """
-the text tokens are read into the neutral-binary stream they state, and the
-shared Parasolid driver decodes that stream as for `xt:transmit-binary`"""
+the text tokens (.x_t, .xmt_txt) are read into the neutral-binary stream they
+state, and the shared Parasolid driver decodes that stream as for
+`xt:transmit-binary`"""
 
 [[support]]
 dialect = "xt:unknown"
@@ -2605,3 +2623,149 @@ reason = """
 `u3d:unknown` means neither a standalone U3D stream nor a 3D PDF with embedded
 U3D matched. Detection returns Confidence::No and the forced codec path returns
 WrongFormat."""
+
+
+# --------------------------------------------------------------------------
+# qif
+# --------------------------------------------------------------------------
+
+[format.qif]
+level = 0
+scored = [
+  "qif:3.0",
+  "qif:2.1",
+  "qif:2.0",
+]
+
+[[support]]
+dialect = "qif:3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy and transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, PMI/GD&T and metrology inventories, and explicit pending losses for QIF 3.0. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:2.1"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy, mesh/point-cloud lowering, PMI/metrology inventories, and explicit pending losses for QIF 2.1. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy, mesh/point-cloud lowering, PMI/metrology inventories, and explicit pending losses for QIF 2.0. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`qif:unknown` admits QIF XML documents with an unrecognized or absent `versionQIF` using the `qif:3.0` grammar and charges `qif/source.dialect-unverified`."
+
+
+# --------------------------------------------------------------------------
+# vda
+# --------------------------------------------------------------------------
+
+[format.vda]
+level = 0
+scored = ["vda:v1", "vda:v2"]
+
+[[support]]
+dialect = "vda:v1"
+read = "detected"
+write = "none"
+reason = "Content detection, 80-column ASCII framing inspection, HEADER metadata extraction, POINT/PSET/MDI/GROUP lowering, and exact power-basis to B-spline/NURBS conversion for CURVE and SURF."
+
+[[support]]
+dialect = "vda:v2"
+read = "detected"
+write = "none"
+reason = "Content detection, VDA-FS 2.0 HEADER/CIRCLE/CURVE/SURF/TMAT/TLIST/TRANS/COPY/SET/BEGINSET lowering, untrimmed FACE surface transfer, and explicit losses for CONS trimming loops, TOP adjacency, and standalone transforms."
+
+[[support]]
+dialect = "vda:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`vda:unknown` means no DIN 66301 VDA-FS ASCII statement grammar matched.
+Detection returns Confidence::No and the decoder refuses the input with
+WrongFormat.
+"""
+
+
+# --------------------------------------------------------------------------
+# svg
+# --------------------------------------------------------------------------
+
+[format.svg]
+level = 2
+inapplicable = [3, 4, 6, 7]
+scored = [
+  "svg:1.0",
+  "svg:1.1",
+  "svg:1.2",
+  "svg:2.0",
+]
+
+[[support]]
+dialect = "svg:1.0"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:1.1"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:1.2"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "An `<svg>` document declaring an unrecognized `version` attribute recovers under `svg:unknown` using the `svg:2.0` grammar with an explicit `svg/version.unknown` loss."
+
+
+# --------------------------------------------------------------------------
+# nwd
+# --------------------------------------------------------------------------
+
+[format.nwd]
+level = 0
+scored = ["nwd:nwd", "nwd:nwc"]
+
+[[support]]
+dialect = "nwd:nwd"
+read = "detected"
+write = "none"
+reason = "Content detection, `#LcUStream` / labeled binary / CFB container inspection, bounded embedded zlib stream probing under WorkBudget, publish metadata and read-only protection/expiry flag extraction, and explicit pending losses for opaque scene graph, tessellated geometry, viewpoints, clash tests, and property tables."
+
+[[support]]
+dialect = "nwd:nwc"
+read = "detected"
+write = "none"
+reason = "Content detection, `#LcUStream` / labeled binary / CFB cache container inspection, bounded embedded zlib stream probing under WorkBudget, source-cache metadata extraction, and explicit pending losses for opaque scene graph, tessellated geometry, and property tables."
+
+[[support]]
+dialect = "nwd:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = """
+A truncated or noncanonical `#LcUStream` or `NavisWorks` prefix that fails
+canonical detection is recovered under `nwd:unknown` with explicit
+`nwd/container.noncanonical` and `nwd/header.unreadable` losses when opened
+with forced codec selection.
+"""
