@@ -15,9 +15,9 @@ use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::queries::state_view::StateBodies;
-use cadmpeg_ir::topology::{Face, Unstated};
+use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
-use super::super::ops::UNREAD_BOOLEAN;
+use super::super::ops::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 pub(in crate::design_v11) struct Settled<'a> {
     pub(in crate::design_v11) scope: &'a ProductDefinitionId,
@@ -50,11 +50,7 @@ pub(in crate::design_v11) fn settle(
             continue;
         }
         let own = after.get(&feature.id);
-        let earlier = features[..index].iter().rev().find(|earlier| {
-            let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
-            !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
-        });
-        let before = earlier.and_then(|earlier| after.get(&earlier.id));
+        let before = state_before(&features[..index], &after);
         let stored = before
             .zip(own)
             .and_then(|(before, own)| combination(before, own, &feature.id, states.faces));
@@ -79,6 +75,62 @@ pub(in crate::design_v11) fn settle(
         stated.push(feature.id.clone());
     }
     stated
+}
+
+/// Makes a body of its own of each feature that joins a solid where the stored state before it holds
+/// none, and gives these features, each with the field of its Boolean.
+pub(in crate::design_v11) fn separate_joins(
+    features: &mut [Feature],
+    states: &Settled<'_>,
+    limits: &ResourceLimits,
+    bodies: &[Body],
+) -> Vec<(FeatureId, &'static str)> {
+    let after = states_after(states, limits);
+    let stored = states.evaluations.iter();
+    let stored = stored.filter_map(|evaluation| evaluation.content.as_ref());
+    let stored = stored.flat_map(|content| &content.delta.records.bodies);
+    let solids = bodies.iter().chain(stored);
+    let solids = solids.filter(|body| matches!(body.kind, BodyKind::Solid | BodyKind::General));
+    let solids = solids.map(|body| body.id.as_str()).collect::<HashSet<_>>();
+    let mut separate = Vec::new();
+    for index in 0..features.len() {
+        let before = state_before(&features[..index], &after);
+        if !before.is_some_and(|before| before.bodies.iter().all(|body| !solids.contains(body))) {
+            continue;
+        }
+        let feature = &mut features[index];
+        let (boolean, field) =
+            if let FeatureOperation::Thicken(thicken) = &mut feature.definition.operation {
+                (thicken.boolean.as_mut(), OWN_BOOLEAN_FIELD)
+            } else {
+                let output = feature.definition.operation.solid_output_mut();
+                (
+                    output.and_then(|output| output.boolean.as_mut()),
+                    BOOLEAN_FIELD,
+                )
+            };
+        let joins = |boolean: &&mut Boolean| {
+            let join = BooleanOp::Join;
+            matches!(boolean, Boolean::Apply { op, .. } if *op == join)
+        };
+        if let Some(boolean) = boolean.filter(joins) {
+            *boolean = Boolean::NewBody;
+            separate.push((feature.id.clone(), field));
+        }
+    }
+    separate
+}
+
+/// The stored state after the last of the features `earlier` that changes a state.
+fn state_before<'s, 'a>(
+    earlier: &[Feature],
+    after: &'s HashMap<&'a FeatureId, After<'a>>,
+) -> Option<&'s After<'a>> {
+    let last = earlier.iter().rev().find(|earlier| {
+        let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
+        !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
+    });
+    after.get(&last?.id)
 }
 
 fn combination(

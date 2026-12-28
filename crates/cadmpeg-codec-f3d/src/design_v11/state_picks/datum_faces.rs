@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, InputReference,
+    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, InputReference, InputRole,
     PlaneValue, Relation, ScalarDimension,
 };
 use cadmpeg_ir::design::dimension::Dimension;
@@ -17,8 +17,11 @@ use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::Exactness;
+
+use crate::history::datum_inputs::DATUM_INPUT_LINE_SINE;
 
 use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
 
@@ -32,7 +35,27 @@ pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId,
         .collect()
 }
 
+/// Whether an input of `role` is a face that the datum is normal to.
+pub(super) fn is_normal(role: Option<&InputRole>) -> bool {
+    role.is_some_and(|role| matches!(role.relation, Relation::Perpendicular))
+}
+
 impl FeatureWalker<'_, '_> {
+    /// Whether `resolved` is a plane face whose normal runs along the solved
+    /// axis that the face is normal to in no stored state.
+    pub(super) fn turns_from_datum(&self, resolved: &[EntityRef]) -> bool {
+        let (Some(direction), [EntityRef::Face(face)]) = (self.datum_face_normal, resolved) else {
+            return false;
+        };
+        let turned = |normal: &UnitVector3| {
+            parallel::directions(direction, *normal, DATUM_INPUT_LINE_SINE).is_none()
+        };
+        self.states
+            .topo
+            .stored_plane_normals(face)
+            .is_some_and(|normals| !normals.is_empty() && normals.iter().all(turned))
+    }
+
     pub(super) fn datum_recipe_faces(
         &self,
         stored: &[&LiveState],

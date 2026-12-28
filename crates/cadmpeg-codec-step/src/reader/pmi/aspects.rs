@@ -96,6 +96,7 @@ pub(in crate::reader) struct Aspects<'a> {
     target_features: HashMap<u64, Link>,
     claims: HashSet<u64>,
     charged: BTreeSet<u64>,
+    missing_occurrences: BTreeSet<(u64, u64)>,
     assumed: BTreeSet<u64>,
     losses: Vec<LossNote>,
 }
@@ -175,6 +176,7 @@ impl<'a> Aspects<'a> {
             target_features: datum_target_features(exchange),
             claims: HashSet::new(),
             charged: BTreeSet::new(),
+            missing_occurrences: BTreeSet::new(),
             assumed: BTreeSet::new(),
             losses: Vec::new(),
         })
@@ -365,7 +367,7 @@ impl<'a> Aspects<'a> {
         if let Some(component) = component_path(record) {
             let place = Place {
                 location: component.location,
-                path: self.occurrence_path(component.location),
+                path: self.occurrence_path(aspect, component.location),
             };
             let by_targets = self.collect(component.aspect, Some(&place), found, ctx)?;
             self.claims.insert(aspect);
@@ -581,12 +583,12 @@ impl<'a> Aspects<'a> {
             .collect()
     }
 
-    fn occurrence_path(&self, location: u64) -> OccurrencePath {
+    fn occurrence_path(&mut self, aspect: u64, location: u64) -> OccurrencePath {
         let record = self.exchange.records().get(location);
         let multi = record.and_then(|record| {
             introduced(record, "MULTI_LEVEL_REFERENCE_DESIGNATOR", 6, 0).and_then(ValueExt::list)
         });
-        let usages = match multi {
+        let usages: Vec<u64> = match multi {
             Some(usages) => usages.iter().filter_map(ValueExt::reference).collect(),
             None => vec![location],
         };
@@ -594,7 +596,13 @@ impl<'a> Aspects<'a> {
         let mut held = true;
         for usage in usages {
             let id = occurrence_id(usage);
-            held &= self.occurrences.contains(&id);
+            let present = self.occurrences.contains(&id);
+            held &= present;
+            if !held && self.missing_occurrences.insert((aspect, usage)) {
+                self.losses.push(StepLossCode::PmiAspectUnresolved.note(format!(
+                    "COMPONENT_PATH_SHAPE_ASPECT #{aspect} references occurrence #{usage}, which is not a decoded occurrence of the assembly"
+                )));
+            }
             steps.push(PathStep::new(if held {
                 StepRef::Occurrence(id)
             } else {

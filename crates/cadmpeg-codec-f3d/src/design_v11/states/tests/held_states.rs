@@ -1,4 +1,6 @@
 use super::*;
+use cadmpeg_ir::design::ops::surface::{MeshFeature, MeshKind};
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 
 #[track_caller]
 fn assert_holds_the_state_before_it(item: &str) {
@@ -34,7 +36,7 @@ fn assert_holds_the_state_before_it(item: &str) {
     assert_eq!(poses.code, F3dLossCode::HistoryStatePosesAssumed.kind());
     assert!(
         poses.message.contains(&format!(
-            "the states after features {} take the current occurrence poses",
+            "the states after features {} take the current membership",
             feature_id("a")
         )) && poses
             .message
@@ -80,7 +82,9 @@ fn assumes_poses(names: &[&str]) -> bool {
     }];
     let (entries, _) = walk(&design, kinds, &stored);
     let Plan { planned, .. } = plan_of(&entries, &stored);
-    poses_assumed(&design.scope.definition, &entries, &planned).is_some()
+    PoseGap::new(&design.scope.definition, &entries, &planned)
+        .loss(|_| false)
+        .is_some()
 }
 
 #[test]
@@ -382,4 +386,39 @@ fn a_stored_feature_of_meshes_alone_is_outside_the_histories() {
     assert!(!Role::Outside.moves(&bound(0, 1, None)));
     assert_eq!(Role::Context.settled(Some(false)), Role::Outside);
     assert_eq!(Role::Context.settled(None), Role::Geometry);
+}
+
+#[test]
+fn an_edit_of_mesh_bodies_holds_the_bodies_of_the_stored_history() {
+    let (design, losses) = between_two_bodies("facets", true);
+    assert_eq!(
+        ["facets", "a"].map(|name| removed_bodies(&design, name)),
+        [Some(1), Some(0)]
+    );
+    let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+    assert!(
+        !codes.contains(&&F3dLossCode::HistoryStateUnread.kind()),
+        "{losses:#?}"
+    );
+}
+
+#[test]
+fn an_operation_that_makes_or_takes_brep_bodies_is_not_outside_the_histories() {
+    let mesh = |kind| {
+        role(&FeatureOperation::Mesh(Box::new(MeshFeature::new(
+            Selection::new(Anchor::Input, Picks::Unread),
+            kind,
+        ))))
+    };
+    assert_eq!(mesh(MeshKind::Repair), Role::Outside);
+    assert_eq!(mesh(MeshKind::Remove), Role::Outside);
+    assert_eq!(mesh(MeshKind::Convert { method: None }), Role::Geometry);
+    for (kind, expected) in [
+        ("MeshReduce", Role::Outside),
+        ("MeshSection", Role::Outside),
+        ("Convert Mesh", Role::Geometry),
+        ("MeshTessellate", Role::Geometry),
+    ] {
+        assert_eq!(role(&native(kind)), expected, "{kind}");
+    }
 }
