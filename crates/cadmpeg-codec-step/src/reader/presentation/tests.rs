@@ -1569,3 +1569,57 @@ fn face_overriding_styled_item_keeps_body_styled_item_active_and_typed() {
     }
     assert_valid(result.ir());
 }
+
+#[test]
+fn invisibility_hides_typed_styled_item_reference() {
+    let result = decode_inline(
+        "#1=COLOUR_RGB('red',1.,0.,0.);
+#2=SURFACE_STYLE_RENDERING(#1,$,$,$,$,$);
+#3=PRESENTATION_STYLE_ASSIGNMENT((#2));
+#4=STYLED_ITEM('',(#3),#5);
+#5=(ADVANCED_FACE() FACE_SURFACE());
+#6=INVISIBILITY((STYLED_ITEM(#4)));",
+    );
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert_eq!(
+        result.ir().model.appearance_bindings[0].visible,
+        Some(false),
+        "INVISIBILITY wrapping STYLED_ITEM(#4) in a typed select must hide the binding"
+    );
+}
+
+#[test]
+fn incompatible_style_branch_is_not_claimed_as_decoded() {
+    let result = decode_inline(
+        "#1=COLOUR_RGB('red',1.,0.,0.);
+#2=COLOUR_RGB('blue',0.,0.,1.);
+#3=CURVE_STYLE('',#1,$,$);
+#4=SURFACE_STYLE_RENDERING(#2,$,$,$,$,$);
+#5=PRESENTATION_STYLE_ASSIGNMENT((#3,#4));
+#6=STYLED_ITEM('',(#5),#7);
+#7=(ADVANCED_FACE() FACE_SURFACE());",
+    );
+    assert_sole_opaque_color(result.ir(), 0.0, 0.0, 1.0);
+    for id in [1u64, 3] {
+        assert!(
+            crate::test_support::retains_record_number(result.ir(), id),
+            "incompatible curve style record #{id} must not be silently claimed as decoded"
+        );
+    }
+}
+
+#[test]
+fn curve_bounded_and_linear_extrusion_surfaces_use_surface_style_domain() {
+    for entity in ["SURFACE_OF_LINEAR_EXTRUSION", "CURVE_BOUNDED_SURFACE"] {
+        let result = decode_inline(&format!(
+            "#1=COLOUR_RGB('curve_black',0.,0.,0.);
+#2=COLOUR_RGB('surface_red',1.,0.,0.);
+#3=CURVE_STYLE('',#1,$,$);
+#4=SURFACE_STYLE_RENDERING(#2,$,$,$,$,$);
+#5=PRESENTATION_STYLE_ASSIGNMENT((#3,#4));
+#6=STYLED_ITEM('',(#5),#7);
+#7={entity}('',$);"
+        ));
+        assert_sole_opaque_color(result.ir(), 1.0, 0.0, 0.0);
+    }
+}

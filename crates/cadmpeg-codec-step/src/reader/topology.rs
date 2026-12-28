@@ -274,11 +274,6 @@ fn shape_representation_relationships(exchange: &Exchange) -> BTreeMap<u64, BTre
     })
 }
 
-pub(super) fn representation_item_values(record: &RawRecord) -> Option<&[Value]> {
-    super::representation::item_values(record)
-        .filter(|items| items.iter().all(|item| item.reference().is_some()))
-}
-
 fn named_attribute<'a, T>(
     record: &'a RawRecord,
     name: &str,
@@ -404,10 +399,10 @@ pub(super) fn decode(
     let mut unresolved = Vec::new();
     let mut built_wire_sets = BTreeSet::new();
     for (&representation, record) in exchange.records() {
-        let Some(items) = representation_item_values(record) else {
+        let Some(items) = super::representation::items(record) else {
             continue;
         };
-        for model in items.iter().filter_map(Value::reference) {
+        for model in items {
             if exchange
                 .records()
                 .get(model)
@@ -896,17 +891,12 @@ fn geometric_sets<'a>(
     representation: &'a RawRecord,
     exchange: &'a Exchange,
 ) -> Option<impl Iterator<Item = (u64, &'a [Value])>> {
-    let set_ids = representation_item_values(representation)?;
-    Some(
-        set_ids
-            .iter()
-            .filter_map(Value::reference)
-            .filter_map(|set_id| {
-                let set = exchange.records().get(set_id)?;
-                let set_type = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"])?;
-                Some((set_id, named_reference_values(set, set_type, 1)?))
-            }),
-    )
+    let set_ids = super::representation::items(representation)?;
+    Some(set_ids.filter_map(|set_id| {
+        let set = exchange.records().get(set_id)?;
+        let set_type = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"])?;
+        Some((set_id, named_reference_values(set, set_type, 1)?))
+    }))
 }
 
 fn has_carrier(carrier_index: &CarrierIndex, id: u64) -> bool {
@@ -1537,7 +1527,7 @@ fn build_geometric_set(
         tolerance,
         ctx,
     } = sources;
-    let Some(set_ids) = representation_item_values(representation) else {
+    let Some(set_ids) = super::representation::items(representation) else {
         losses.push(StepLossCode::DecodeWarning.note(format!(
             "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} has no item list"
         )));
@@ -1553,7 +1543,7 @@ fn build_geometric_set(
     ));
     let mut faces = Vec::new();
     let mut bounded = BoundedFaceParts::default();
-    for set_id in set_ids.iter().filter_map(ValueExt::reference) {
+    for set_id in set_ids {
         let Some(set) = exchange.records().get(set_id) else {
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} skipped missing set #{set_id}"

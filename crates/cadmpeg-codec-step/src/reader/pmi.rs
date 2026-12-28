@@ -1052,6 +1052,9 @@ fn step_fit(
     } else {
         (form_variance, grade.trim())
     };
+    if grade.is_empty() || !grade.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
     let zone = if letters.is_empty() || !letters.chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
     } else if let Some(zone) = named {
@@ -1585,6 +1588,7 @@ fn visit_datum_ids(
     let _nested = ctx.enter_nested("step_pmi_datum_id_walk")?;
     match value {
         Value::Reference(id) => visitor(*id)?,
+        Value::Typed(_, inner) => visit_datum_ids(inner, ctx, visitor)?,
         Value::List(values) => {
             for value in values {
                 visit_datum_ids(value, ctx, visitor)?;
@@ -1750,6 +1754,10 @@ fn datum_target_identification_parameter(record: &RawRecord) -> Option<&Value> {
         .partial("DATUM_TARGET")
         .and_then(|partial| partial.parameters.last())
         .or_else(|| record.parameter(4))
+}
+
+fn is_datum_feature_name(name: &str) -> bool {
+    name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
 }
 
 fn is_datum_target_name(name: &str) -> bool {
@@ -2090,7 +2098,15 @@ fn characteristic_values(
             });
         let parameters = representation_items
             .map_or(MeasureParameters::Record(record), MeasureParameters::Items);
-        let values = characteristic_measure_values(&parameters, exchange, &mut measurements, ctx)?;
+        let mut modifiers = BTreeSet::new();
+        let values = characteristic_measure_values(
+            &parameters,
+            exchange,
+            &mut measurements,
+            &mut modifiers,
+            typed,
+            ctx,
+        )?;
         let mut nominals = Vec::new();
         let mut lower_limits = Vec::new();
         let mut upper_limits = Vec::new();
@@ -2139,19 +2155,6 @@ fn characteristic_values(
                 None
             }
         };
-        let mut modifiers = BTreeSet::new();
-        let mut visited = HashSet::new();
-        parameters.visit(|value| {
-            dimension_modifiers(
-                value,
-                exchange,
-                &mut visited,
-                &mut modifiers,
-                typed,
-                losses,
-                ctx,
-            )
-        })?;
         let modifiers: Vec<String> = modifiers.into_iter().collect();
         if nominal.is_some() || limited || !modifiers.is_empty() {
             let previous = result
@@ -2197,105 +2200,6 @@ fn characteristic_values(
     Ok(result)
 }
 
-fn dimension_modifiers(
-    value: &Value,
-    exchange: &Exchange,
-    visited: &mut HashSet<u64>,
-    output: &mut BTreeSet<String>,
-    typed: &mut HashSet<u64>,
-    losses: &mut Vec<LossNote>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _depth = ctx.enter_nested("step_dimension_modifier_walk")?;
-    let Some(id) = value.reference() else {
-        return Ok(());
-    };
-    if !visited.insert(id) {
-        return Ok(());
-    }
-    let Some(record) = exchange.records().get(id) else {
-        return Ok(());
-    };
-    if let Some(partial) = record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "DESCRIPTIVE_REPRESENTATION_ITEM")
-    {
-        let simple = record.simple_name().is_some();
-        let name = if simple {
-            partial.parameters.first()
-        } else {
-            named_parameter(record, "REPRESENTATION_ITEM", 0)
-        };
-        let name = name.and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "dimension modifier role",
-                StepLossCode::MetadataStringInvalid,
-            )
-        });
-        if name
-            .as_deref()
-            .is_some_and(|name| name.eq_ignore_ascii_case("dimensional note"))
-        {
-            let description = partial
-                .parameters
-                .get(usize::from(simple))
-                .and_then(|value| {
-                    decode_text(
-                        exchange,
-                        value,
-                        losses,
-                        id,
-                        "dimension modifier",
-                        StepLossCode::MetadataStringInvalid,
-                    )
-                })
-                .filter(|value| !value.trim().is_empty());
-            if let Some(description) = description {
-                output.insert(description);
-                typed.insert(id);
-            } else {
-                losses.push(
-                    StepLossCode::PmiDimensionModifierUnresolved
-                        .note(format!("dimensional note #{id} has no modifier value")),
-                );
-            }
-        }
-    } else if let Some(partial) = record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "COMPOUND_REPRESENTATION_ITEM")
-    {
-        let index = usize::from(record.simple_name().is_some());
-        if let Some(items) = partial.parameters.get(index) {
-            let mut complete = true;
-            let mut any = false;
-            for item in references(items, ctx) {
-                let item = item?;
-                dimension_modifiers(
-                    &Value::Reference(item),
-                    exchange,
-                    visited,
-                    output,
-                    typed,
-                    losses,
-                    ctx,
-                )?;
-                complete &= typed.contains(&item);
-                any = true;
-            }
-            if complete && any {
-                typed.insert(id);
-            }
-        }
-    }
-    Ok(())
-}
-
 enum MeasureParameters<'a> {
     Items(&'a [Value]),
     Record(&'a RawRecord),
@@ -2331,13 +2235,22 @@ fn characteristic_measure_values(
     parameters: &MeasureParameters<'_>,
     exchange: &Exchange,
     measurements: &mut MeasureContext<'_>,
+    modifiers: &mut BTreeSet<String>,
+    typed: &mut HashSet<u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Vec<NamedMeasure>, CodecError> {
     let mut measure_ids = BTreeSet::new();
     let mut visited = BTreeSet::new();
-    parameters.visit(|parameter| {
-        collect_measure_ids(parameter, exchange, &mut visited, &mut measure_ids, ctx)
-    })?;
+    let mut walk = CharacteristicWalk {
+        exchange,
+        visited: &mut visited,
+        measure_ids: &mut measure_ids,
+        modifiers,
+        typed,
+        losses: measurements.losses,
+        ctx,
+    };
+    parameters.visit(|parameter| collect_measure_ids(parameter, &mut walk))?;
     let mut values = Vec::new();
     for id in measure_ids {
         let value = measure(&Value::Reference(id), exchange, measurements, ctx)?;
@@ -2361,26 +2274,106 @@ fn characteristic_measure_values(
     Ok(values)
 }
 
+struct CharacteristicWalk<'a, 'ctx> {
+    exchange: &'a Exchange,
+    visited: &'a mut BTreeSet<u64>,
+    measure_ids: &'a mut BTreeSet<u64>,
+    modifiers: &'a mut BTreeSet<String>,
+    typed: &'a mut HashSet<u64>,
+    losses: &'a mut Vec<LossNote>,
+    ctx: &'a DecodeContext<'ctx>,
+}
+
 fn collect_measure_ids(
     value: &Value,
-    exchange: &Exchange,
-    visited: &mut BTreeSet<u64>,
-    measure_ids: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
+    walk: &mut CharacteristicWalk<'_, '_>,
 ) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_pmi_measure_id_walk")?;
+    let _nested = walk.ctx.enter_nested("step_pmi_measure_id_walk")?;
     match value {
         Value::Reference(id) => {
-            if !visited.insert(*id) {
+            if !walk.visited.insert(*id) {
                 return Ok(());
             }
-            if let Some(record) = exchange.records().get(*id) {
+            if let Some(record) = walk.exchange.records().get(*id) {
                 if is_measure_record(record) {
-                    measure_ids.insert(*id);
+                    walk.measure_ids.insert(*id);
+                } else if let Some(partial) = record
+                    .partials
+                    .iter()
+                    .find(|partial| partial.name == "DESCRIPTIVE_REPRESENTATION_ITEM")
+                {
+                    let simple = record.simple_name().is_some();
+                    let name = if simple {
+                        partial.parameters.first()
+                    } else {
+                        named_parameter(record, "REPRESENTATION_ITEM", 0)
+                    };
+                    let name = name.and_then(|value| {
+                        decode_text(
+                            walk.exchange,
+                            value,
+                            walk.losses,
+                            *id,
+                            "dimension modifier role",
+                            StepLossCode::MetadataStringInvalid,
+                        )
+                    });
+                    if name
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("dimensional note"))
+                    {
+                        let description = partial
+                            .parameters
+                            .get(usize::from(simple))
+                            .and_then(|value| {
+                                decode_text(
+                                    walk.exchange,
+                                    value,
+                                    walk.losses,
+                                    *id,
+                                    "dimension modifier",
+                                    StepLossCode::MetadataStringInvalid,
+                                )
+                            })
+                            .filter(|value| !value.trim().is_empty());
+                        if let Some(description) = description {
+                            walk.modifiers.insert(description);
+                            walk.typed.insert(*id);
+                        } else {
+                            walk.losses.push(
+                                StepLossCode::PmiDimensionModifierUnresolved
+                                    .note(format!("dimensional note #{id} has no modifier value")),
+                            );
+                        }
+                    }
+                } else if let Some(partial) = record
+                    .partials
+                    .iter()
+                    .find(|partial| partial.name == "COMPOUND_REPRESENTATION_ITEM")
+                {
+                    let index = usize::from(record.simple_name().is_some());
+                    if let Some(items) = partial.parameters.get(index) {
+                        let mut complete = true;
+                        let mut any = false;
+                        for item in references(items, walk.ctx) {
+                            let item = item?;
+                            collect_measure_ids(&Value::Reference(item), walk)?;
+                            complete &= walk.typed.contains(&item);
+                            any = true;
+                        }
+                        if complete && any {
+                            walk.typed.insert(*id);
+                        }
+                    }
+                    for (param_index, parameter) in partial.parameters.iter().enumerate() {
+                        if param_index != index {
+                            collect_measure_ids(parameter, walk)?;
+                        }
+                    }
                 } else {
                     for partial in &record.partials {
                         for parameter in &partial.parameters {
-                            collect_measure_ids(parameter, exchange, visited, measure_ids, ctx)?;
+                            collect_measure_ids(parameter, walk)?;
                         }
                     }
                 }
@@ -2388,12 +2381,10 @@ fn collect_measure_ids(
         }
         Value::List(values) => {
             for value in values {
-                collect_measure_ids(value, exchange, visited, measure_ids, ctx)?;
+                collect_measure_ids(value, walk)?;
             }
         }
-        Value::Typed(_, value) => {
-            collect_measure_ids(value, exchange, visited, measure_ids, ctx)?;
-        }
+        Value::Typed(_, value) => collect_measure_ids(value, walk)?,
         _ => {}
     }
     Ok(())
@@ -2542,9 +2533,17 @@ fn measure_inner(
                     if let Some(scale) = resolved {
                         scale.get()
                     } else {
-                        measurements.losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
-                                "PMI length measure #{id} unit scale did not resolve; the document length scale was used"
-                            )));
+                        let message = match unit {
+                            Some(unit) => format!(
+                                "PMI length measure #{id} unit #{unit} scale did not resolve; the document length scale was used"
+                            ),
+                            None => format!(
+                                "PMI length measure #{id} has no unit reference; the document length scale was used"
+                            ),
+                        };
+                        measurements
+                            .losses
+                            .push(StepLossCode::PmiLengthUnitUnresolved.note(message));
                         measurements.length_scale
                     }
                 }
@@ -2561,9 +2560,17 @@ fn measure_inner(
                     if let Some(scale) = resolved {
                         scale.get()
                     } else {
-                        measurements.losses.push(StepLossCode::PmiAngleUnitUnresolved.note(format!(
-                                "PMI angle measure #{id} unit scale did not resolve; the document plane-angle scale was used"
-                            )));
+                        let message = match unit {
+                            Some(unit) => format!(
+                                "PMI angle measure #{id} unit #{unit} scale did not resolve; the document plane-angle scale was used"
+                            ),
+                            None => format!(
+                                "PMI angle measure #{id} has no unit reference; the document plane-angle scale was used"
+                            ),
+                        };
+                        measurements
+                            .losses
+                            .push(StepLossCode::PmiAngleUnitUnresolved.note(message));
                         measurements.angle_scale
                     }
                 }

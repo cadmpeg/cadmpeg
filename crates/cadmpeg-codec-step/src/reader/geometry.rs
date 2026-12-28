@@ -53,7 +53,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
-use super::placement2::placement2_references;
+use super::placement2::{direction2_of, pair2, resolve_placement2};
 use super::topology::pcurve_has_angular_parameterization;
 use super::{opaque_record_id, StageOutcome};
 
@@ -669,8 +669,8 @@ pub(super) fn decode(
                 {
                     point_entries.push((id, position));
                     typed.insert(id);
-                } else if let Some(position) = named_coordinates2(record, "CARTESIAN_POINT", 1) {
-                    point2_entries.push((id, position));
+                } else if let Some([x, y]) = pair2(record, "CARTESIAN_POINT") {
+                    point2_entries.push((id, Point2::new(x, y)));
                     typed.insert(id);
                 } else {
                     exchange.lost().give_up_for(
@@ -687,8 +687,7 @@ pub(super) fn decode(
                 {
                     direction_entries.push((id, direction));
                     typed.insert(id);
-                } else if let Some(direction) = direction2(named_parameter(record, "DIRECTION", 1))
-                {
+                } else if let Some(direction) = direction2_of(record) {
                     direction2_entries.push((id, direction));
                     typed.insert(id);
                 } else {
@@ -965,14 +964,12 @@ pub(super) fn decode(
         if record.partial("AXIS2_PLACEMENT_2D").is_none() {
             continue;
         }
-        let placement = placement2_references(record).and_then(|(location, direction)| {
-            let origin = *points2.get(&location)?;
-            let x_axis = match direction {
-                Some(direction) => *directions2.get(&direction)?,
-                None => HypotDirection2::X_AXIS,
-            };
-            Some((origin, x_axis, x_axis.quarter_turn()))
-        });
+        let placement = resolve_placement2(
+            record,
+            |location| points2.get(&location).copied(),
+            |direction| directions2.get(&direction).copied(),
+        )
+        .map(|(origin, x_axis)| (origin, x_axis, x_axis.quarter_turn()));
         if let Some(placement) = placement {
             placements2.insert(id, placement);
             typed.insert(id);
@@ -4683,14 +4680,6 @@ fn coordinates_cause(value: Option<&Value>) -> Cause {
     }
 }
 
-fn named_coordinates2(record: &RawRecord, name: &str, index: usize) -> Option<Point2> {
-    let values = named_parameter(record, name, index)?.list()?;
-    if values.len() != 2 {
-        return None;
-    }
-    Some(Point2::new(values[0].number()?, values[1].number()?))
-}
-
 fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
     let values = value?.list()?;
     if values.len() != N {
@@ -4701,10 +4690,6 @@ fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
         *number = value.number()?;
     }
     Some(numbers)
-}
-
-fn direction2(value: Option<&Value>) -> Option<HypotDirection2> {
-    HypotDirection2::normalized_with_length(fixed_numbers(value)?).map(|(direction, _)| direction)
 }
 
 fn vector3(value: Option<&Value>, scale: f64) -> Option<Vector3> {

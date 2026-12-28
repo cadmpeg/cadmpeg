@@ -8,20 +8,19 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::TessellationId;
-use cadmpeg_ir::ids::{CurveId, OccurrenceId, PointId, SurfaceId};
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::super::source_entities::{source_entities, topology_entities, SourceEntity};
-use super::super::topology::TopologyData;
-use super::super::{
-    entity_type, named_parameter, source_numeric_id, step_source_id, RecordExt, ValueExt,
+use super::super::source_entities::{
+    all_entities, impl_from_source_entity, Carriers, SourceEntity,
 };
+use super::super::topology::TopologyData;
+use super::super::{entity_type, named_parameter, step_source_id, RecordExt, ValueExt};
 use super::{
-    introduced, is_datum_target_name, is_dimension_name, is_pmi_entity_name, is_shape_aspect_name,
-    references,
+    introduced, is_datum_feature_name, is_datum_target_name, is_dimension_name, is_pmi_entity_name,
+    is_shape_aspect_name, references,
 };
 use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
@@ -36,53 +35,6 @@ struct Usage {
 struct Link {
     id: u64,
     aspect: u64,
-}
-
-#[derive(Default)]
-pub(super) struct Carriers {
-    points: BTreeMap<u64, Vec<PointId>>,
-    pub(super) curves: BTreeMap<u64, Vec<CurveId>>,
-    surfaces: BTreeMap<u64, Vec<SurfaceId>>,
-    meshes: BTreeSet<TessellationId>,
-}
-
-impl Carriers {
-    fn of(ir: &CadIr) -> Self {
-        let mut carriers = Self::default();
-        for point in &ir.geometry.points {
-            if let Some(source) = source_numeric_id(point.id.as_str(), "point") {
-                let ids = carriers.points.entry(source).or_default();
-                ids.push(point.id.clone());
-            }
-        }
-        for curve in &ir.geometry.curves {
-            if let Some(source) = source_numeric_id(curve.id.as_str(), "curve") {
-                let ids = carriers.curves.entry(source).or_default();
-                ids.push(curve.id.clone());
-            }
-        }
-        for surface in &ir.geometry.surfaces {
-            if let Some(source) = source_numeric_id(surface.id.as_str(), "surface") {
-                let ids = carriers.surfaces.entry(source).or_default();
-                ids.push(surface.id.clone());
-            }
-        }
-        let meshes = ir.model.tessellations.iter();
-        carriers.meshes = meshes.map(|mesh| mesh.id.clone()).collect();
-        carriers
-    }
-
-    fn of_record(&self, id: u64) -> impl Iterator<Item = SourceEntity> + '_ {
-        let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), id));
-        source_entities(&self.points, id, SourceEntity::Point)
-            .chain(source_entities(&self.curves, id, SourceEntity::Curve))
-            .chain(source_entities(&self.surfaces, id, SourceEntity::Surface))
-            .chain(
-                self.meshes
-                    .contains(&mesh)
-                    .then_some(SourceEntity::Mesh(mesh)),
-            )
-    }
 }
 
 pub(in crate::reader) struct Aspects<'a> {
@@ -256,9 +208,7 @@ impl<'a> Aspects<'a> {
     }
 
     pub(super) fn datum_of(&self, feature: u64) -> Option<u64> {
-        if !self.has_partial(feature, |name| {
-            name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
-        }) {
+        if !self.has_partial(feature, is_datum_feature_name) {
             return None;
         }
         let links = self.related.get(&feature).into_iter().flatten();
@@ -428,9 +378,7 @@ impl<'a> Aspects<'a> {
     }
 
     fn sole_datum_with_items(&self, feature: u64) -> Option<u64> {
-        if !self.has_partial(feature, |name| {
-            name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
-        }) {
+        if !self.has_partial(feature, is_datum_feature_name) {
             return None;
         }
         let is_datum = |id: &u64| self.has_partial(*id, |name| name == "DATUM");
@@ -528,13 +476,14 @@ impl<'a> Aspects<'a> {
         if self.has_partial(aspect, |name| name == "DATUM") {
             let links = self.relating.get(&aspect).into_iter().flatten();
             let links = links.chain(related).copied().collect::<Vec<_>>();
-            for established_by in ["DATUM_FEATURE", "DATUM_TARGET"] {
+            for established_by in [
+                is_datum_feature_name as fn(&str) -> bool,
+                is_datum_target_name,
+            ] {
                 let parts = links
                     .iter()
                     .copied()
-                    .filter(|link| {
-                        self.has_partial(link.aspect, |name| name.contains(established_by))
-                    })
+                    .filter(|link| self.has_partial(link.aspect, established_by))
                     .collect::<Vec<_>>();
                 if !parts.is_empty() {
                     return parts;
@@ -576,8 +525,8 @@ impl<'a> Aspects<'a> {
                 self.usages.contains_key(&link.aspect)
                     && !self.has_partial(link.aspect, |name| {
                         name == "COMMON_DATUM"
-                            || name.contains("DATUM_TARGET")
-                            || name.starts_with("DATUM") && name != "DATUM_FEATURE"
+                            || is_datum_target_name(name)
+                            || name.starts_with("DATUM") && !is_datum_feature_name(name)
                     })
             })
             .collect()
@@ -635,9 +584,7 @@ impl<'a> Aspects<'a> {
     }
 
     fn entities(&self, item: u64) -> Vec<SourceEntity> {
-        topology_entities(item, self.topology)
-            .chain(self.carriers.of_record(item))
-            .collect()
+        all_entities(item, self.topology, &self.carriers).collect()
     }
 }
 
@@ -656,20 +603,7 @@ fn pmi_targets(targets: Vec<InstanceTarget<SourceEntity>>) -> Vec<InstanceTarget
         .collect()
 }
 
-impl From<SourceEntity> for PmiTarget {
-    fn from(entity: SourceEntity) -> Self {
-        match entity {
-            SourceEntity::Body(body) => Self::Body { body },
-            SourceEntity::Face(face) => Self::Face { face },
-            SourceEntity::Edge(edge) => Self::Edge { edge },
-            SourceEntity::Vertex(vertex) => Self::Vertex { vertex },
-            SourceEntity::Point(point) => Self::Point { point },
-            SourceEntity::Curve(curve) => Self::Curve { curve },
-            SourceEntity::Surface(surface) => Self::Surface { surface },
-            SourceEntity::Mesh(tessellation) => Self::Tessellation { tessellation },
-        }
-    }
-}
+impl_from_source_entity!(struct PmiTarget);
 
 fn is_aspect(exchange: &Exchange, id: u64) -> bool {
     exchange.records().get(id).is_some_and(|record| {
