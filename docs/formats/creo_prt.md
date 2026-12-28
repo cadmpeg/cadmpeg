@@ -4375,7 +4375,10 @@ no variable row body validates; its derived point set is then empty.
 The `segtab_ptr` header retains its declared count and table-class reference
 when no segment row body validates.
 After the positional table prototype closes, each replay row begins either
-immediately or after a compound-close-terminated structural trailer. A replay
+immediately, after one `e3`, or after a structural trailer. A trailer is an
+optional attribute head, then `e3 e2 <values> e2`, and holds no other `e2`.
+Other bytes between two rows are a damaged row, and the table is incomplete
+even when the number of decoded rows equals the declared count. A replay
 row is admitted only when its complete fixed field sequence and final
 compound-close decode within the table extent.
 A type-10 `segtab` row is a full circle. It has no endpoint identifiers;

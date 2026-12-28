@@ -319,3 +319,71 @@ fn an_edge_without_a_curve_keeps_its_two_vertices() {
         }
     }
 }
+
+#[test]
+fn short_perpendicular_edges_do_not_pair_as_coincident() {
+    let len = 1.5e-5;
+    let partners = partners_of(vec![
+        line([0.0, 0.0, 0.0], [len, 0.0, 0.0]),
+        line([0.0, 0.0, 0.0], [0.0, len, 0.0]),
+    ]);
+    assert!(
+        partners.is_empty(),
+        "short perpendicular edges paired: {partners:?}"
+    );
+}
+
+#[test]
+fn skewed_closed_bspline_edges_pick_the_true_relative_direction() {
+    use crate::brep::model::BsplineCurve;
+    let forward = CurveGeometry::Bspline(BsplineCurve {
+        rational: false,
+        order: 2,
+        knots: vec![0.0, 0.0, 0.1, 0.5, 0.9, 1.0, 1.0],
+        weighted: vec![
+            [0.0, 0.0, 0.0],
+            [0.01, 0.0, 0.0],
+            [0.01, 0.01, 0.0],
+            [0.0, 0.01, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        weights: vec![1.0; 5],
+        range: None,
+    });
+    let reversed = CurveGeometry::Bspline(BsplineCurve {
+        rational: false,
+        order: 2,
+        knots: vec![0.0, 0.0, 0.02, 0.04, 0.35, 1.0, 1.0],
+        weighted: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 0.01, 0.0],
+            [0.01, 0.01, 0.0],
+            [0.01, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        weights: vec![1.0; 5],
+        range: None,
+    });
+    let partners = partners_of(vec![forward, reversed]);
+    assert_eq!(partners.get(&1), Some(&(0, false)));
+}
+
+#[test]
+fn identical_one_span_closed_bsplines_pair_as_same_direction() {
+    use crate::brep::model::BsplineCurve;
+    let loop_curve = CurveGeometry::Bspline(BsplineCurve {
+        rational: false,
+        order: 4,
+        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        weighted: vec![
+            [0.0, 0.0, 0.0],
+            [0.01, 0.0, 0.0],
+            [0.0, 0.01, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        weights: vec![1.0; 4],
+        range: None,
+    });
+    let partners = partners_of(vec![loop_curve.clone(), loop_curve]);
+    assert_eq!(partners.get(&1), Some(&(0, true)));
+}

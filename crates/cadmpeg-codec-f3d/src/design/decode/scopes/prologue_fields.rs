@@ -114,21 +114,23 @@ macro_rules! prologue {
     ($variant:ident, $fields:expr, $offsets:expr, $codes:expr, { $($own:ident: $value:expr,)* }) => {
         DesignExtrudePrologue::$variant {
             $($own: $value,)*
-            operation: $fields.operation,
-            operation_offset: $fields.offset(operation_fields::OPERATION),
-            direction_face_extend_values: $fields.direction_face_extend_values,
-            side_extent_discriminators: $codes,
-            side_extent_discriminator_offsets: $offsets.map(u64_from_index),
-            direction_face_extend_offsets: [
-                $fields.offset(operation_fields::DIRECTION),
-                $fields.offset(operation_fields::FACE_EXTEND),
-            ],
-            direction_reversed: $fields.direction_reversed,
-            direction_reversed_offset: $fields.offset(operation_fields::DIRECTION_REVERSED),
-            solid_operation: $fields.solid_operation,
-            solid_operation_offset: $fields.offset(operation_fields::GEOMETRY_KIND),
-            start: $fields.start,
-            start_offset: $fields.offset(operation_fields::START_SUPPORT),
+            common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                operation: $fields.operation,
+                operation_offset: $fields.offset(operation_fields::OPERATION),
+                direction_face_extend_values: $fields.direction_face_extend_values,
+                side_extent_discriminators: $codes,
+                side_extent_discriminator_offsets: $offsets.map(u64_from_index),
+                direction_face_extend_offsets: [
+                    $fields.offset(operation_fields::DIRECTION),
+                    $fields.offset(operation_fields::FACE_EXTEND),
+                ],
+                direction_reversed: $fields.direction_reversed,
+                direction_reversed_offset: $fields.offset(operation_fields::DIRECTION_REVERSED),
+                solid_operation: $fields.solid_operation,
+                solid_operation_offset: $fields.offset(operation_fields::GEOMETRY_KIND),
+                start: $fields.start,
+                start_offset: $fields.offset(operation_fields::START_SUPPORT),
+            },
         }
     };
 }

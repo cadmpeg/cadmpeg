@@ -807,7 +807,7 @@ fn nurbs_at(
     let [du, dv] = match partials {
         Some(partials) => partials,
         None => match finite_or_refusal(outer_refusal(nurbs_surface_partials(
-            ctx, surface, uv.u, uv.v,
+            ctx, surface, uv.u, uv.v, None,
         ))?)? {
             Some(partials) => [partials.du, partials.dv],
             None => return Ok(None),

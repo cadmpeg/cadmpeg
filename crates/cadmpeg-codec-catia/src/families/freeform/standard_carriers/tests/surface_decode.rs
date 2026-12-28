@@ -575,7 +575,7 @@ fn lift_pcurve_on_cylinder_constant_v_is_exact_circle() {
     .expect("lifted interior")
     .get();
     let expected_at =
-        eval::decode::surface_point_solved(EvaluationAdmission::Standard, &surface, interior, 3.0)
+        eval::decode::surface_point(EvaluationAdmission::Standard, &surface, interior, 3.0)
             .expect("surface interior")
             .get();
     assert!(
@@ -608,7 +608,7 @@ fn lift_pcurve_on_cylinder_constant_v_is_exact_circle() {
             .expect("pcurve interior")
             .get();
         let surf_pt =
-            eval::decode::surface_point_solved(EvaluationAdmission::Standard, &surface, uv.u, uv.v)
+            eval::decode::surface_point(EvaluationAdmission::Standard, &surface, uv.u, uv.v)
                 .expect("surface at pcurve interior")
                 .get();
         assert!(

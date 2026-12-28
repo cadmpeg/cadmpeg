@@ -88,9 +88,7 @@ fn indexed_curve_batch_preserves_single_attachment_rejections() {
         let before = geometry.clone();
         let mut scanned = geometry.clone();
         let expected = scanned.add_procedural_curve(&rows[0].0, rows[0].1.clone());
-        let actual = geometry
-            .add_procedural_curves(vec![rows.remove(0)])
-            .unwrap();
+        let actual = geometry.add_procedural_batch(vec![rows.remove(0)]).unwrap();
         assert_eq!(
             actual.as_ref().map_err(ToString::to_string),
             expected.as_ref().map_err(ToString::to_string)
@@ -113,7 +111,7 @@ fn indexed_batch_rejects_repeated_constructions_and_owners_after_the_accepted_pr
             rows[1].0 = rows[0].0.clone();
         }
         let before = geometry.clone();
-        assert!(geometry.add_procedural_surfaces(rows).unwrap().is_err());
+        assert!(geometry.add_procedural_batch(rows).unwrap().is_err());
         assert_eq!(geometry.surfaces[1], before.surfaces[1]);
         assert_eq!(geometry.procedural_surfaces.len(), 1);
         assert!(geometry.surfaces[0]
@@ -130,19 +128,17 @@ fn indexed_admission_rejects_another_model_and_a_changed_owner_slot() {
         let mut admission = ProceduralIndex::new(&geometry);
         let (owner, procedural) = rows.remove(0);
         admission
-            .add_curve(&mut geometry, &owner, procedural)
+            .add(&mut geometry, &owner, procedural)
             .unwrap()
             .unwrap();
         let (owner, procedural) = rows.remove(0);
         let error = if another_model {
             let mut other = geometry.clone();
-            admission
-                .add_curve(&mut other, &owner, procedural)
-                .unwrap_err()
+            admission.add(&mut other, &owner, procedural).unwrap_err()
         } else {
             geometry.curves.swap(0, 1);
             admission
-                .add_curve(&mut geometry, &owner, procedural)
+                .add(&mut geometry, &owner, procedural)
                 .unwrap_err()
         };
         assert!(matches!(error, CodecError::Malformed(_)));
@@ -153,10 +149,10 @@ fn indexed_admission_rejects_another_model_and_a_changed_owner_slot() {
 #[test]
 fn procedural_round_trip_and_snapshot_keep_thousands_of_owner_rows() {
     let (mut geometry, rows) = curves(4096);
-    geometry.add_procedural_curves(rows).unwrap().unwrap();
+    geometry.add_procedural_batch(rows).unwrap().unwrap();
     let (surface_model, rows) = surfaces(4096);
     geometry.surfaces = surface_model.surfaces;
-    geometry.add_procedural_surfaces(rows).unwrap().unwrap();
+    geometry.add_procedural_batch(rows).unwrap().unwrap();
     let encoded = json::to_value(&geometry).unwrap();
     let reconstructed: Topology = json::from_value(encoded.clone()).unwrap();
     assert_eq!(reconstructed, geometry);
@@ -214,7 +210,7 @@ fn an_attached_construction_caches_only_what_its_carrier_states() {
                 cache: cached.then_some(geometry),
             }
         );
-        model.add_constructed_curve(carrier, procedural).unwrap();
+        model.add_constructed(carrier, procedural).unwrap();
         assert_eq!(model.curves, [attached]);
         let written = json::to_value(&model).unwrap();
         assert_eq!(json::from_value::<Topology>(written).unwrap(), model);
@@ -229,7 +225,7 @@ fn indexed_admission_tracks_carriers_appended_after_it_was_built() {
     for (carrier, (owner, procedural)) in carriers.into_iter().zip(rows) {
         geometry.curves.push(carrier);
         admission
-            .add_curve(&mut geometry, &owner, procedural)
+            .add(&mut geometry, &owner, procedural)
             .unwrap()
             .unwrap();
     }

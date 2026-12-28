@@ -386,17 +386,17 @@ pub(super) fn check_native_refs(
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
+    const RULE: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("process.native-ref-does-not-resolve");
     native_refs::of_process(&records.ir.process, &mut |owner, target| {
-        if !ids.native_record_owns(target.as_str()) {
-            super::error(
-                findings,
-                owner,
-                cadmpeg_ir::rule!(
-                    "process.native-ref-does-not-resolve",
-                    "native_ref `{target}` does not resolve"
-                ),
-            );
-        }
+        crate::validate::check_native_ref(
+            ids,
+            cadmpeg_ir::report::check::Check::Process,
+            &RULE,
+            owner,
+            target,
+            findings,
+        );
     });
 }
 

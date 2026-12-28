@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino appearance, grouping, and lighting presentation records.
 
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
 use crate::loss::Diagnostics;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::ops::Range;
 
@@ -163,6 +162,8 @@ struct MaterialRecord {
     archive_index: Option<i32>,
     source_uuid: Option<String>,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_name: Option<String>,
     plugin_uuid: String,
     ambient: NativeBytes<[u8; 4]>,
     diffuse: NativeBytes<[u8; 4]>,
@@ -798,6 +799,7 @@ struct TextureMappingRecord {
     mapping_type: u32,
     projection: u32,
     primitive_transform: [[FiniteReal; 4]; 4],
+    primitive_transform_units: &'static str,
     uvw_transform: [[FiniteReal; 4]; 4],
     primitive_class_uuid: Option<String>,
     texture_space: u32,
@@ -809,35 +811,13 @@ struct RenderingMaterialReference {
     plugin_uuid: String,
     front_material_uuid: String,
     #[serde(flatten)]
-    back_face: RenderingMaterialBackFaceSlot,
+    back_face: RenderingMaterialBackFace,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default, Serialize)]
 struct RenderingMaterialBackFace {
     back_material_uuid: Option<String>,
-    material_source: u8,
-}
-
-#[derive(Debug)]
-struct RenderingMaterialBackFaceSlot(Option<RenderingMaterialBackFace>);
-
-impl Serialize for RenderingMaterialBackFaceSlot {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let back_face = self.0.as_ref();
-        let mut fields = serializer.serialize_struct("RenderingMaterialBackFace", 2)?;
-        fields.serialize_field(
-            "back_material_uuid",
-            &back_face
-                .as_ref()
-                .and_then(|value| value.back_material_uuid.as_ref()),
-        )?;
-        fields.serialize_field(
-            "material_source",
-            &back_face.as_ref().map(|value| value.material_source),
-        )?;
-        fields.end()
-    }
+    material_source: Option<u8>,
 }
 
 #[derive(Debug, Serialize)]
@@ -861,202 +841,6 @@ struct RenderingAttributesPresentation {
     casts_shadows: Option<bool>,
     receives_shadows: Option<bool>,
     advanced_texture_preview: Option<bool>,
-}
-
-#[derive(Debug, Serialize)]
-struct MeshModifiersRecord {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    displacement: Option<DisplacementRecord>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    edge_softening: Option<EdgeSofteningRecord>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thickening: Option<ThickeningRecord>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    curve_piping: Option<CurvePipingRecord>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    shut_lining: Option<ShutLiningRecord>,
-}
-
-#[derive(Debug, Serialize)]
-struct DisplacementRecord {
-    xml_version: i32,
-    on: bool,
-    texture: Option<String>,
-    channel: i32,
-    black_point: FiniteReal,
-    white_point: FiniteReal,
-    sweep_pitch: i32,
-    refine_steps: i32,
-    refine_sensitivity: FiniteReal,
-    face_count_limit_enabled: bool,
-    face_count_limit: i32,
-    post_weld_angle: FiniteReal,
-    mesh_memory_limit: i32,
-    fairing_enabled: bool,
-    fairing_amount: i32,
-    sub_object_count: Option<i32>,
-    sweep_resolution_formula: i32,
-    sub_items: Vec<DisplacementSubItemRecord>,
-}
-
-#[derive(Debug, Serialize)]
-struct DisplacementSubItemRecord {
-    face_index: i32,
-    on: bool,
-    texture: Option<String>,
-    channel: i32,
-    black_point: FiniteReal,
-    white_point: FiniteReal,
-}
-
-#[derive(Debug, Serialize)]
-struct EdgeSofteningRecord {
-    xml_version: i32,
-    on: bool,
-    softening: FiniteReal,
-    #[serde(flatten)]
-    options: crate::mesh_modifiers::EdgeSofteningOptions,
-    edge_angle_threshold: FiniteReal,
-}
-
-#[derive(Debug, Serialize)]
-struct ThickeningRecord {
-    xml_version: i32,
-    on: bool,
-    #[serde(flatten)]
-    options: crate::mesh_modifiers::ThickeningOptions,
-    distance: FiniteReal,
-}
-
-#[derive(Debug, Serialize)]
-struct CurvePipingRecord {
-    xml_version: i32,
-    on: bool,
-    radius: FiniteReal,
-    segments: i32,
-    faceted: bool,
-    accuracy: i32,
-    cap_type: crate::mesh_modifiers::CapType,
-}
-
-#[derive(Debug, Serialize)]
-struct ShutLiningRecord {
-    xml_version: i32,
-    on: bool,
-    #[serde(flatten)]
-    options: crate::mesh_modifiers::ShutLiningOptions,
-    curves: Vec<ShutLiningCurveRecord>,
-}
-
-#[derive(Debug, Serialize)]
-struct ShutLiningCurveRecord {
-    uuid: Option<String>,
-    radius: FiniteReal,
-    profile: i32,
-    enabled: bool,
-    pull: bool,
-    is_bump: bool,
-}
-
-fn mesh_modifiers_record(modifiers: &crate::mesh_modifiers::MeshModifiers) -> MeshModifiersRecord {
-    MeshModifiersRecord {
-        displacement: modifiers.displacement.as_ref().map(displacement_record),
-        edge_softening: modifiers.edge_softening.as_ref().map(edge_softening_record),
-        thickening: modifiers.thickening.as_ref().map(thickening_record),
-        curve_piping: modifiers.curve_piping.as_ref().map(curve_piping_record),
-        shut_lining: modifiers.shut_lining.as_ref().map(shut_lining_record),
-    }
-}
-
-fn displacement_record(
-    displacement: &crate::mesh_modifiers::DisplacementModifier,
-) -> DisplacementRecord {
-    let mut sub_items = Vec::new();
-    for item in &displacement.sub_items {
-        sub_items.push(DisplacementSubItemRecord {
-            face_index: item.face_index,
-            on: item.on,
-            texture: item.texture.map(|uuid| format!("{uuid}")),
-            channel: item.channel,
-            black_point: item.black_point,
-            white_point: item.white_point,
-        });
-    }
-    DisplacementRecord {
-        xml_version: displacement.xml_version,
-        on: displacement.on,
-        texture: displacement.texture.map(|uuid| format!("{uuid}")),
-        channel: displacement.channel,
-        black_point: displacement.black_point,
-        white_point: displacement.white_point,
-        sweep_pitch: displacement.sweep_pitch,
-        refine_steps: displacement.refine_steps,
-        refine_sensitivity: displacement.refine_sensitivity,
-        face_count_limit_enabled: displacement.face_count_limit_enabled,
-        face_count_limit: displacement.face_count_limit,
-        post_weld_angle: displacement.post_weld_angle,
-        mesh_memory_limit: displacement.mesh_memory_limit,
-        fairing_enabled: displacement.fairing_enabled,
-        fairing_amount: displacement.fairing_amount,
-        sub_object_count: displacement.sub_object_count,
-        sweep_resolution_formula: displacement.sweep_resolution_formula,
-        sub_items,
-    }
-}
-
-fn edge_softening_record(
-    edge_softening: &crate::mesh_modifiers::EdgeSofteningModifier,
-) -> EdgeSofteningRecord {
-    EdgeSofteningRecord {
-        xml_version: edge_softening.xml_version,
-        on: edge_softening.on,
-        softening: edge_softening.softening,
-        options: edge_softening.options.clone(),
-        edge_angle_threshold: edge_softening.edge_angle_threshold,
-    }
-}
-
-fn thickening_record(thickening: &crate::mesh_modifiers::ThickeningModifier) -> ThickeningRecord {
-    ThickeningRecord {
-        xml_version: thickening.xml_version,
-        on: thickening.on,
-        options: thickening.options.clone(),
-        distance: thickening.distance,
-    }
-}
-
-fn curve_piping_record(
-    curve_piping: &crate::mesh_modifiers::CurvePipingModifier,
-) -> CurvePipingRecord {
-    CurvePipingRecord {
-        xml_version: curve_piping.xml_version,
-        on: curve_piping.on,
-        radius: curve_piping.radius,
-        segments: curve_piping.segments,
-        faceted: curve_piping.faceted,
-        accuracy: curve_piping.accuracy,
-        cap_type: curve_piping.cap_type,
-    }
-}
-
-fn shut_lining_record(shut_lining: &crate::mesh_modifiers::ShutLiningModifier) -> ShutLiningRecord {
-    let mut curves = Vec::new();
-    for curve in &shut_lining.curves {
-        curves.push(ShutLiningCurveRecord {
-            uuid: curve.uuid.map(|uuid| format!("{uuid}")),
-            radius: curve.radius,
-            profile: curve.profile,
-            enabled: curve.enabled,
-            pull: curve.pull,
-            is_bump: curve.is_bump,
-        });
-    }
-    ShutLiningRecord {
-        xml_version: shut_lining.xml_version,
-        on: shut_lining.on,
-        options: shut_lining.options.clone(),
-        curves,
-    }
 }
 
 impl Serialize for settings::LayerPerViewportSettings {
@@ -1083,40 +867,16 @@ impl Serialize for settings::LayerPerViewportSettings {
     }
 }
 
-#[derive(Debug)]
-struct LayerHierarchySlot(Option<settings::LayerHierarchy>);
-
-impl Serialize for LayerHierarchySlot {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-
-        let hierarchy = self.0.as_ref();
-        let mut record = serializer.serialize_struct("LayerHierarchy", 2)?;
-        record.serialize_field(
-            "parent_uuid",
-            &hierarchy
-                .map(|value| value.parent_id)
-                .filter(|id| !id.is_nil())
-                .map(|id| id.to_string()),
-        )?;
-        record.serialize_field("expanded", &hierarchy.map(|value| value.expanded))?;
-        record.end()
-    }
+#[derive(Debug, Default, Serialize)]
+struct LayerHierarchyPresentation {
+    parent_uuid: Option<String>,
+    expanded: Option<bool>,
 }
 
-#[derive(Debug)]
-struct LayerPlotSlot(Option<settings::LayerPlot>);
-
-impl Serialize for LayerPlotSlot {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-
-        let plot = self.0.as_ref();
-        let mut record = serializer.serialize_struct("LayerPlot", 2)?;
-        record.serialize_field("plot_color", &plot.map(|value| value.color))?;
-        record.serialize_field("plot_weight_mm", &plot.map(|value| value.weight_mm))?;
-        record.end()
-    }
+#[derive(Debug, Default, Serialize)]
+struct LayerPlotPresentation {
+    plot_color: Option<[u32; 4]>,
+    plot_weight_mm: Option<FiniteReal>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1126,7 +886,7 @@ struct LayerPresentationRecord {
     archive_index: i32,
     source_uuid: Option<String>,
     #[serde(flatten)]
-    hierarchy: LayerHierarchySlot,
+    hierarchy: LayerHierarchyPresentation,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
@@ -1138,7 +898,7 @@ struct LayerPresentationRecord {
     material_index: i32,
     linetype_index: Option<i32>,
     #[serde(flatten)]
-    plot: LayerPlotSlot,
+    plot: LayerPlotPresentation,
     display_material_uuid: Option<String>,
     clipping_planes_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1201,7 +961,7 @@ struct ObjectAttributesPresentation {
     #[serde(skip_serializing_if = "Option::is_none")]
     custom_render_mesh: Option<settings::MeshParameters>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    mesh_modifiers: Option<MeshModifiersRecord>,
+    mesh_modifiers: Option<crate::mesh_modifiers::MeshModifiers>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1422,10 +1182,7 @@ fn object_attributes_presentation(
         user_strings,
         attribute_user_strings,
         custom_render_mesh: attributes.custom_render_mesh.clone(),
-        mesh_modifiers: attributes
-            .mesh_modifiers
-            .as_ref()
-            .map(mesh_modifiers_record),
+        mesh_modifiers: attributes.mesh_modifiers.clone(),
     })
 }
 
@@ -1759,21 +1516,33 @@ fn rdk_material_records(
     )
 }
 
+fn find_rdk_material_userdata<'a, U, T>(
+    records: impl Iterator<Item = &'a ClassUserdata>,
+    mut parse: impl FnMut(Range<usize>) -> Result<U, FramingError>,
+    mut accept: impl FnMut(Result<U, FramingError>) -> Option<T>,
+) -> Result<Option<T>, CodecError> {
+    for value in records {
+        let result = parse(value.payload_range.clone());
+        if let Err(FramingError::Resource(limit)) = &result {
+            return Err(CodecError::ResourceLimit(*limit));
+        }
+        if let Some(found) = accept(result) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
 fn legacy_rdk_material_instance_id(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<Option<Uuid>, CodecError> {
-    for value in rdk_material_records(userdata).rev() {
-        match parse_legacy_rdk_material_instance_id(ctx, data, value.payload_range.clone()) {
-            Ok(Some(instance)) => return Ok(Some(instance)),
-            Ok(None) => {}
-            Err(error) => {
-                error.unless_limit()?;
-            }
-        }
-    }
-    Ok(None)
+    find_rdk_material_userdata(
+        rdk_material_records(userdata).rev(),
+        |range| parse_legacy_rdk_material_instance_id(ctx, data, range),
+        |result| result.ok().flatten(),
+    )
 }
 
 fn rdk_material_userdata_requires_opaque(
@@ -1781,17 +1550,12 @@ fn rdk_material_userdata_requires_opaque(
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<bool, CodecError> {
-    for value in rdk_material_records(userdata) {
-        match classify_rdk_material_payload(ctx, data, value.payload_range.clone()) {
-            Ok(RdkMaterialPayload::Compatibility(_)) => {}
-            Ok(RdkMaterialPayload::CallbackOwned) => return Ok(true),
-            Err(error) => {
-                error.unless_limit()?;
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
+    Ok(find_rdk_material_userdata(
+        rdk_material_records(userdata),
+        |range| classify_rdk_material_payload(ctx, data, range),
+        |result| (!matches!(result, Ok(RdkMaterialPayload::Compatibility(_)))).then_some(()),
+    )?
+    .is_some())
 }
 
 fn wide_string(
@@ -1836,8 +1600,7 @@ fn class_data(
     archive: ArchiveVersion,
     expected: Uuid,
 ) -> Result<Range<usize>, FramingError> {
-    let class = parse_class_wrapper(data, record.body(), archive, &mut Diagnostics::new())?;
-    expect_class(class, record, expected)
+    class_data_with_userdata(data, record, archive, expected).map(|(range, _)| range)
 }
 
 fn class_data_prefix(
@@ -1882,65 +1645,24 @@ fn parse_light_record_attributes(
     // discarded-value: the class prefix is checked and skipped; ? states the refusal and its range has no reader
     let _ = class_data_prefix(data, record, archive, LIGHT)?;
     let wrapper = chunk_at(data, record.body().start, record.body().end, archive, false)?;
-    let mut offset = wrapper.next_offset();
-    let mut attributes_chunk = None;
-    let mut attributes_userdata_body_range = None;
-    let mut phase = 0_u8;
-    let mut record_end_seen = false;
-    while offset < record.body().end {
-        let item = chunk_at(data, offset, record.body().end, archive, false)?;
-        if item.typecode == LIGHT_RECORD_END {
-            if !item.short() || item.value()? != 0 {
-                return Err(FramingError::structural(
-                    item.header_start,
-                    "light record end must be short with value zero",
-                ));
-            }
-            if item.next_offset() != record.body().end {
-                return Err(FramingError::structural(
-                    item.header_start,
-                    "light record end is not final",
-                ));
-            }
-            record_end_seen = true;
-            break;
-        }
-        match item.typecode {
-            LIGHT_RECORD_ATTRIBUTES if phase == 0 => {
-                if item.short() {
-                    return Err(FramingError::structural(
-                        item.header_start,
-                        "light record attributes must be a long chunk",
-                    ));
-                }
-                attributes_chunk = Some(item.clone());
-                phase = 1;
-            }
-            LIGHT_RECORD_ATTRIBUTES_USERDATA if phase <= 1 => {
-                if item.short() {
-                    return Err(FramingError::structural(
-                        item.header_start,
-                        "light attribute userdata must be a long chunk",
-                    ));
-                }
-                attributes_userdata_body_range = Some(item.body().clone());
-                phase = 2;
-            }
-            _ => {
-                return Err(FramingError::structural(
-                    item.header_start,
-                    format!("unexpected light record child {:#x}", item.typecode),
-                ));
-            }
-        }
-        offset = item.next_offset();
-    }
-    if !record_end_seen {
-        return Err(FramingError::structural(
-            record.body().end,
-            "light record is missing light record end",
-        ));
-    }
+    let crate::objects::RecordTrailer {
+        attributes_chunk,
+        attributes_userdata_body_range,
+        ..
+    } = crate::objects::walk_record_trailer(
+        data,
+        wrapper.next_offset(),
+        record.body().end,
+        archive,
+        &crate::objects::TrailerSpec {
+            attributes: LIGHT_RECORD_ATTRIBUTES,
+            attributes_userdata: LIGHT_RECORD_ATTRIBUTES_USERDATA,
+            history: None,
+            end: LIGHT_RECORD_END,
+            allow_unknown: false,
+            label: "light",
+        },
+    )?;
 
     let mut attributes = attributes_chunk
         .as_ref()
@@ -2438,7 +2160,11 @@ fn parse_v2_v3_material(
 
     let archive_index = reader.i32()?;
     let plugin = uuid(&mut reader)?;
-    crate::settings::utf16_deferred(&mut reader)?;
+    let file_name = named(&crate::settings::utf16_retained(
+        ctx,
+        &mut reader,
+        "Rhino V2/V3 material file name",
+    )?);
     let name = crate::settings::utf16_retained(ctx, &mut reader, "Rhino V2/V3 material name")?;
     let (id, reflection, transparent, index_of_refraction) = if minor >= 1 {
         (
@@ -2457,15 +2183,12 @@ fn parse_v2_v3_material(
     };
     reader.skip_remaining()?;
     Ok(MaterialRecord {
-        id: if id.is_nil() {
-            format!("rhino:presentation:material#record-{source_offset}")
-        } else {
-            format!("rhino:presentation:material#{id}")
-        },
+        id: presentation_record_id("material", id, format_args!("record-{source_offset}")),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         archive_index: Some(archive_index),
         source_uuid: (!id.is_nil()).then(|| format!("{id}")),
         name,
+        file_name,
         plugin_uuid: format!("{plugin}"),
         ambient: (ambient).into(),
         diffuse: (diffuse).into(),
@@ -2590,9 +2313,15 @@ fn parse_material(
     let transparency = read_finite(&mut reader, "transparency")?;
     let (textures, textures_range) =
         texture_array(ctx, data, &mut reader, archive, losses, &mut warnings)?;
-    if !modern && minor >= 1 {
-        crate::settings::utf16_deferred(&mut reader)?;
-    }
+    let file_name = if !modern && minor >= 1 {
+        named(&crate::settings::utf16_retained(
+            ctx,
+            &mut reader,
+            "Rhino material file name",
+        )?)
+    } else {
+        None
+    };
     let mut channels = Vec::new();
     if minor >= 2 || modern {
         let count = reader.i32()?;
@@ -2651,15 +2380,16 @@ fn parse_material(
     }
     push_integrity_warnings(losses, warnings, "material", source_offset);
     Ok(MaterialRecord {
-        id: if component.id.is_nil() {
-            format!("rhino:presentation:material#record-{source_offset}")
-        } else {
-            format!("rhino:presentation:material#{}", component.id)
-        },
+        id: presentation_record_id(
+            "material",
+            component.id,
+            format_args!("record-{source_offset}"),
+        ),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         archive_index: component.index,
         source_uuid: (!component.id.is_nil()).then(|| format!("{}", component.id)),
         name: component.name,
+        file_name,
         plugin_uuid: format!("{plugin}"),
         ambient: (ambient).into(),
         diffuse: (diffuse).into(),
@@ -2704,48 +2434,32 @@ fn parse_group(
         None
     };
     reader.skip_remaining()?;
-    let id = id.filter(|id| !id.is_nil());
+    let id = id.unwrap_or_else(Uuid::nil);
     Ok(GroupRecord {
-        id: if let Some(id) = id {
-            format!("rhino:presentation:group#{id}")
-        } else {
-            format!("rhino:presentation:group#index-{index}")
-        },
+        id: presentation_record_id("group", id, format_args!("index-{index}")),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         archive_index: index,
-        source_uuid: id.map(|id| format!("{id}")),
+        source_uuid: (!id.is_nil()).then(|| format!("{id}")),
         name,
         links: Vec::new(),
     })
 }
 
-fn separate_repeated_ids(
-    losses: &mut Vec<LossNote>,
-    kind: &str,
-    mut rows: Vec<(&mut String, u64)>,
-) {
-    let ids = unique_index(rows.iter().map(|(id, _)| (id.as_str(), ())));
-    let repeated = rows
-        .iter()
-        .map(|(id, _)| ids.get(id.as_str()) == Some(&None))
-        .collect::<Vec<_>>();
-    drop(ids);
+fn separate_repeated_ids(losses: &mut Vec<LossNote>, kind: &str, rows: Vec<(&mut String, u64)>) {
+    let mut seen = HashSet::new();
     let mut separated = 0_usize;
-    for (order, ((id, source_offset), _)) in rows
-        .iter_mut()
-        .zip(repeated)
-        .enumerate()
-        .filter(|(_, (_, repeated))| *repeated)
-    {
-        **id = format!("{id}-source-offset-{source_offset:016x}-record-{order:06}");
-        separated += 1;
+    for (order, (id, source_offset)) in rows.into_iter().enumerate() {
+        if !seen.insert(id.clone()) {
+            *id = format!("{id}-source-offset-{source_offset:016x}-record-{order:06}");
+            separated += 1;
+        }
     }
     if separated != 0 {
         push_presentation_loss(
             losses,
             RhinoLossCode::DuplicateRecordResolved,
             format_args!(
-                "{separated} {kind} source identities were disambiguated by source offset"
+                "{separated} repeated {kind} source identities were disambiguated by source offset; first record owns the identity key"
             ),
         );
     }
@@ -2778,7 +2492,7 @@ fn parse_light(
     let mut location = finite3(&mut reader, "light location")?;
     let spot_angle_degrees = read_finite(&mut reader, "spot angle")?;
     let mut spot_exponent = read_finite(&mut reader, "spot exponent")?;
-    let attenuation = finite3(&mut reader, "light attenuation")?;
+    let mut attenuation = finite3(&mut reader, "light attenuation")?;
     let shadow_intensity = read_finite(&mut reader, "shadow intensity")?;
     let index = reader.i32()?;
     let id = uuid(&mut reader)?;
@@ -2807,6 +2521,14 @@ fn parse_light(
             })?;
         }
     }
+    let factor = scale.value();
+    for (power, index) in [(1, 1), (2, 2)] {
+        let coeff = &mut attenuation[index];
+        let divisor = factor.powi(power);
+        *coeff = FiniteReal::new(coeff.get() / divisor).ok_or_else(|| {
+            FramingError::structural(range.start, "scaled light attenuation is invalid")
+        })?;
+    }
     let mut links = Vec::new();
     if let Some(order) = link_order {
         let link = crate::records::object_record_id(order).to_string();
@@ -2814,11 +2536,7 @@ fn parse_light(
         links.push(link);
     }
     Ok(LightRecord {
-        id: if id.is_nil() {
-            format!("rhino:presentation:light#record-{source_offset}")
-        } else {
-            format!("rhino:presentation:light#{id}")
-        },
+        id: presentation_record_id("light", id, format_args!("record-{source_offset}")),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         source_uuid: format!("{id}"),
         archive_index: index,
@@ -2939,11 +2657,7 @@ fn parse_linetype(
     }
     let id = component.id;
     Ok(LinetypeRecord {
-        id: if id.is_nil() {
-            format!("rhino:presentation:linetype#record-{source_offset}")
-        } else {
-            format!("rhino:presentation:linetype#{id}")
-        },
+        id: presentation_record_id("linetype", id, format_args!("record-{source_offset}")),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         archive_index: component.index,
         source_uuid: (!id.is_nil()).then(|| format!("{id}")),
@@ -3177,11 +2891,11 @@ fn parse_hatch_pattern(
         projected
     };
     Ok(HatchPatternRecord {
-        id: if component.id.is_nil() {
-            format!("rhino:presentation:hatch_pattern#record-{source_offset}")
-        } else {
-            format!("rhino:presentation:hatch_pattern#{}", component.id)
-        },
+        id: presentation_record_id(
+            "hatch_pattern",
+            component.id,
+            format_args!("record-{source_offset}"),
+        ),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         archive_index: component.index,
         source_uuid: (!component.id.is_nil()).then(|| format!("{}", component.id)),
@@ -3207,10 +2921,11 @@ fn scaled_length(
     })
 }
 
-fn named_child(
+fn named_child_with(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
+    decode: impl FnOnce(Range<usize>) -> Result<Option<serde_json::Value>, FramingError>,
 ) -> Result<(serde_json::Value, Range<usize>), FramingError> {
     let offset = reader.position();
     let chunk = chunk_at(data, offset, reader.end(), archive, false)?;
@@ -3220,28 +2935,183 @@ fn named_child(
             "dimension-style child wrapper is invalid",
         ));
     }
-    reader.skip(chunk.next_offset() - offset)?;
-    Ok((
-        cadmpeg_core::json!({
-            "offset": offset,
-            "byte_len": chunk.next_offset() - offset,
-            "sha256": lower_hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
-        }),
-        chunk.range(),
-    ))
+    let next = chunk.next_offset();
+    reader.skip(next - offset)?;
+    let mut meta = cadmpeg_core::json!({
+        "offset": offset,
+        "byte_len": next - offset,
+        "sha256": lower_hex(&cadmpeg_ir::hash::sha256(&data[offset..next])),
+    });
+    if !chunk.body().is_empty() {
+        if let Some(decoded) = decode(chunk.range())? {
+            meta["decoded"] = decoded;
+        }
+    }
+    Ok((meta, chunk.range()))
+}
+
+fn parse_dimstyle_text_mask(
+    data: &[u8],
+    range: Range<usize>,
+    archive: ArchiveVersion,
+) -> Result<Option<serde_json::Value>, FramingError> {
+    let (_, mut reader, version) = anonymous(data, range, archive)?;
+    if version.0 != 1 || version.1 < 0 {
+        return Err(FramingError::unsupported(
+            reader.position(),
+            "text-mask version is unsupported",
+        ));
+    }
+    if reader.remaining() == 0 {
+        return Ok(None);
+    }
+    let draw_mask = reader.bool()?;
+    let mask_type = reader.i32()?;
+    let mask_color: [u8; 4] = reader.array()?;
+    let mask_border = read_finite(&mut reader, "text mask border")?;
+    let mask_frame = (version.1 >= 1).then(|| reader.i32()).transpose()?;
+    reader.skip_remaining()?;
+    let mut value = cadmpeg_core::json!({
+        "draw_mask": draw_mask,
+        "mask_type": mask_type,
+        "mask_color": mask_color,
+        "mask_border": mask_border,
+    });
+    if let Some(frame) = mask_frame {
+        value["mask_frame"] = cadmpeg_core::json!(frame);
+    }
+    Ok(Some(value))
+}
+
+fn parse_dimstyle_length_value(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+) -> Result<serde_json::Value, FramingError> {
+    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
+    if chunk.typecode != ANONYMOUS || chunk.short() {
+        return Err(FramingError::structural(
+            reader.position(),
+            "length-value wrapper is invalid",
+        ));
+    }
+    let mut body = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (major, minor) = (body.i32()?, body.i32()?);
+    if major != 1 || minor < 0 {
+        return Err(FramingError::unsupported(
+            body.position(),
+            "length-value version is unsupported",
+        ));
+    }
+    let length = read_finite(&mut body, "length value")?;
+    let unit_chunk = chunk_at(data, body.position(), body.end(), archive, false)?;
+    let (_, mut unit_reader, unit_version) = anonymous(data, unit_chunk.range(), archive)?;
+    if unit_version.0 != 1 || unit_version.1 < 0 {
+        return Err(FramingError::unsupported(
+            unit_reader.position(),
+            "unit-system version is unsupported",
+        ));
+    }
+    let unit_system = unit_reader.u32()?;
+    let meters_per_unit = read_finite(&mut unit_reader, "length-value meters per unit")?;
+    let custom_unit_name =
+        crate::settings::utf16_retained(ctx, &mut unit_reader, "Rhino length-value unit name")?;
+    unit_reader.skip_remaining()?;
+    body.skip(unit_chunk.next_offset() - body.position())?;
+    let context_angle_unit = body.i32()?;
+    let context_locale_id = body.i32()?;
+    let length_as_string =
+        crate::settings::utf16_retained(ctx, &mut body, "Rhino length value text")?;
+    let string_format = (minor >= 1).then(|| body.i32()).transpose()?;
+    body.skip_remaining()?;
+    reader.skip(chunk.next_offset() - reader.position())?;
+    let mut value = cadmpeg_core::json!({
+        "length": length,
+        "unit_system": unit_system,
+        "context_angle_unit": context_angle_unit,
+        "context_locale_id": context_locale_id,
+        "text": length_as_string,
+    });
+    if unit_system == 11 {
+        value["meters_per_unit"] = cadmpeg_core::json!(meters_per_unit);
+        value["custom_unit_name"] = cadmpeg_core::json!(custom_unit_name);
+    }
+    if let Some(fmt) = string_format {
+        value["string_format"] = cadmpeg_core::json!(fmt);
+    }
+    Ok(value)
+}
+
+fn parse_dimstyle_scale_value(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+    range: Range<usize>,
+    archive: ArchiveVersion,
+) -> Result<Option<serde_json::Value>, FramingError> {
+    let (_, mut reader, version) = anonymous(data, range, archive)?;
+    if version.0 != 1 || version.1 < 0 {
+        return Err(FramingError::unsupported(
+            reader.position(),
+            "scale-value version is unsupported",
+        ));
+    }
+    if reader.remaining() == 0 {
+        return Ok(None);
+    }
+    let left_to_right_scale = read_finite(&mut reader, "left-to-right scale")?;
+    let right_to_left_scale = read_finite(&mut reader, "right-to-left scale")?;
+    let context_locale_id = reader.i32()?;
+    let context_length_unit = reader.i32()?;
+    let context_angle_unit = reader.i32()?;
+    let scale_as_string =
+        crate::settings::utf16_retained(ctx, &mut reader, "Rhino scale value text")?;
+    let left_length = parse_dimstyle_length_value(ctx, data, &mut reader, archive)?;
+    let right_length = parse_dimstyle_length_value(ctx, data, &mut reader, archive)?;
+    let string_format_preference = (version.1 >= 1).then(|| reader.i32()).transpose()?;
+    reader.skip_remaining()?;
+    let mut value = cadmpeg_core::json!({
+        "left_to_right_scale": left_to_right_scale,
+        "right_to_left_scale": right_to_left_scale,
+        "context_locale_id": context_locale_id,
+        "context_length_unit": context_length_unit,
+        "context_angle_unit": context_angle_unit,
+        "text": scale_as_string,
+        "left_length": left_length,
+        "right_length": right_length,
+    });
+    if let Some(pref) = string_format_preference {
+        value["string_format_preference"] = cadmpeg_core::json!(pref);
+    }
+    Ok(Some(value))
 }
 
 const DIMSTYLE_NO_ARROW_BLOCK_UUIDS_MAX_VERSION: i64 = 2_348_833_437;
 
-fn dimension_style_controls(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
+#[derive(Clone, Copy)]
+struct DimStyleControlsInput<'a> {
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
+    data: &'a [u8],
     archive: ArchiveVersion,
     writer_version: Option<i64>,
     scale: MillimeterScale,
     minor: i32,
+}
+
+fn dimension_style_controls(
+    input: DimStyleControlsInput<'_>,
+    reader: &mut BoundedReader<'_>,
     child_ranges: &mut Vec<Range<usize>>,
+    warnings: &mut Diagnostics,
 ) -> Result<DimensionControlEntries, FramingError> {
+    let DimStyleControlsInput {
+        ctx,
+        data,
+        archive,
+        writer_version,
+        scale,
+        minor,
+    } = input;
     let mut values = DimensionControlEntries::default();
     macro_rules! put {
         ($name:literal, $value:expr) => {{
@@ -3385,18 +3255,34 @@ fn dimension_style_controls(
         put!("obsolete_leader_horizontal_alignment", reader.u32()?);
         put!("draw_forward", reader.bool()?);
         put!("signed_ordinate", reader.bool()?);
-        let (scale_value, range) = named_child(data, reader, archive)?;
+        let (scale_value, range) = named_child_with(data, reader, archive, |range| {
+            parse_dimstyle_scale_value(ctx, data, range, archive)
+        })?;
         child_ranges.push(range);
         put!("scale_value", scale_value);
         put!("unit_system", reader.u32()?);
     }
     if minor >= 2 {
-        let (font_characteristics, range) = named_child(data, reader, archive)?;
+        let (font_characteristics, range) = named_child_with(data, reader, archive, |range| {
+            let (_, body, _) = anonymous(data, range.clone(), archive)?;
+            if body.remaining() == 0 {
+                return Ok(None);
+            }
+            let mut sub = BoundedReader::new(data, range.start, range.end)?;
+            let (font, _) = parse_font(ctx, data, &mut sub, archive, writer_version, warnings)?;
+            Ok(Some(
+                cadmpeg_core::serde_erase::json::to_value(&font).map_err(|error| {
+                    FramingError::structural(range.start, format!("font JSON: {error}"))
+                })?,
+            ))
+        })?;
         child_ranges.push(range);
         put!("font_characteristics", font_characteristics);
     }
     if minor >= 3 {
-        let (text_mask, range) = named_child(data, reader, archive)?;
+        let (text_mask, range) = named_child_with(data, reader, archive, |range| {
+            parse_dimstyle_text_mask(data, range, archive)
+        })?;
         child_ranges.push(range);
         put!("text_mask", text_mask);
     }
@@ -3661,11 +3547,11 @@ fn parse_v5_dimension_style(
         Ok(cadmpeg_core::json!(leader_arrow_type))
     })?;
     Ok(DimensionStyleRecord {
-        id: if id.is_nil() {
-            format!("rhino:presentation:dimension_style#record-{source_offset}")
-        } else {
-            format!("rhino:presentation:dimension_style#{id}")
-        },
+        id: presentation_record_id(
+            "dimension_style",
+            id,
+            format_args!("record-{source_offset}"),
+        ),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         archive_index: Some(archive_index),
         source_uuid: (!id.is_nil()).then(|| format!("{id}")),
@@ -3758,21 +3644,25 @@ fn parse_dimension_style(
     let parent = uuid(&mut reader)?;
     let mut child_ranges = vec![component_range];
     let controls = dimension_style_controls(
-        data,
+        DimStyleControlsInput {
+            ctx,
+            data,
+            archive,
+            writer_version,
+            scale,
+            minor: version.1,
+        },
         &mut reader,
-        archive,
-        writer_version,
-        scale,
-        version.1,
         &mut child_ranges,
+        warnings,
     )?;
     warn_direct_checksum(data, &chunk, &child_ranges, "dimension style", warnings)?;
     Ok(DimensionStyleRecord {
-        id: if component.id.is_nil() {
-            format!("rhino:presentation:dimension_style#record-{source_offset}")
-        } else {
-            format!("rhino:presentation:dimension_style#{}", component.id)
-        },
+        id: presentation_record_id(
+            "dimension_style",
+            component.id,
+            format_args!("record-{source_offset}"),
+        ),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         archive_index: component.index,
         source_uuid: (!component.id.is_nil()).then(|| format!("{}", component.id)),
@@ -4041,15 +3931,11 @@ fn parse_embedded_image(
         String::new()
     };
     reader.skip_remaining()?;
-    let source_uuid = source_uuid.filter(|id| !id.is_nil());
+    let source_uuid = source_uuid.unwrap_or_else(Uuid::nil);
     Ok(EmbeddedImageRecord {
-        id: if let Some(id) = source_uuid {
-            format!("rhino:presentation:image#{id}")
-        } else {
-            format!("rhino:presentation:image#record-{source_offset}")
-        },
+        id: presentation_record_id("image", source_uuid, format_args!("record-{source_offset}")),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
-        source_uuid: source_uuid.map(|id| format!("{id}")),
+        source_uuid: (!source_uuid.is_nil()).then(|| format!("{source_uuid}")),
         name,
         file_path,
         image_crc32,
@@ -4062,49 +3948,55 @@ fn parse_embedded_image(
 }
 
 fn bitmap_buffer(
-    data: &[u8],
+    expand: crate::mesh::MeshExpand<'_>,
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
+    budget: &mut crate::mesh::MeshBudget,
+    warnings: &mut Diagnostics,
 ) -> Result<(Range<usize>, usize), FramingError> {
     let start = reader.position();
-    let declared = reader.u32()?;
-    let uncompressed_byte_len = usize::try_from(declared)
-        .map_err(|_| FramingError::structural(start, "bitmap buffer size overflows usize"))?;
-    if uncompressed_byte_len == 0 {
-        return Ok((start..reader.position(), uncompressed_byte_len));
-    }
-    reader.skip(4)?;
-    let method = reader.u8()?;
-    match method {
-        0 => reader.skip(uncompressed_byte_len)?,
-        1 => {
-            let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-            if chunk.typecode != ANONYMOUS || chunk.short() || chunk.body().is_empty() {
-                return Err(FramingError::structural(
-                    reader.position(),
-                    "Windows bitmap compressed buffer chunk is invalid",
-                ));
-            }
-            reader.skip(chunk.next_offset() - reader.position())?;
+    let uncompressed_byte_len = crate::mesh::read_compressed_buffer(
+        expand,
+        reader,
+        "Windows bitmap",
+        warnings,
+        budget,
+        archive,
+    )
+    .map_err(|error| match error {
+        crate::geometry_error::GeometryError::UnsupportedVersion { offset, message } => {
+            FramingError::unsupported(offset, message)
         }
-        _ => {
-            return Err(FramingError::unsupported(
-                reader.position() - 1,
-                "Windows bitmap compressed buffer method is unsupported",
-            ));
-        }
-    }
+        crate::geometry_error::GeometryError::Codec(error) => match error {
+            CodecError::ResourceLimit(limit) => FramingError::Resource(limit),
+            other => FramingError::structural(start, other.to_string()),
+        },
+        crate::geometry_error::GeometryError::Malformed(error) => error,
+    })?
+    .map_or(0, |bytes| bytes.len());
     Ok((start..reader.position(), uncompressed_byte_len))
 }
 
-fn parse_windows_bitmap(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    data: &[u8],
+struct WindowsBitmapInput {
     range: Range<usize>,
     class_uuid: Uuid,
     archive: ArchiveVersion,
     source_offset: usize,
+}
+
+fn parse_windows_bitmap(
+    expand: crate::mesh::MeshExpand<'_>,
+    data: &[u8],
+    input: WindowsBitmapInput,
+    budget: &mut crate::mesh::MeshBudget,
+    warnings: &mut Diagnostics,
 ) -> Result<WindowsBitmapRecord, FramingError> {
+    let WindowsBitmapInput {
+        range,
+        class_uuid,
+        archive,
+        source_offset,
+    } = input;
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let file_path = if class_uuid == WINDOWS_BITMAP_EX {
         if reader.u8()? >> 4 != 1 {
@@ -4113,7 +4005,7 @@ fn parse_windows_bitmap(
                 "Windows bitmap version is unsupported",
             ));
         }
-        crate::settings::utf16_retained(ctx, &mut reader, "Rhino Windows bitmap path")?
+        crate::settings::utf16_retained(expand.ctx(), &mut reader, "Rhino Windows bitmap path")?
     } else {
         String::new()
     };
@@ -4161,7 +4053,8 @@ fn parse_windows_bitmap(
         reader.skip(raw_size)?;
         reader.position()
     } else {
-        let (first_buffer, first_size) = bitmap_buffer(data, &mut reader, archive)?;
+        let (first_buffer, first_size) =
+            bitmap_buffer(expand, &mut reader, archive, budget, warnings)?;
         let combined_size = palette_byte_len
             .checked_add(image_byte_len)
             .ok_or_else(|| {
@@ -4174,7 +4067,7 @@ fn parse_windows_bitmap(
                     "Windows bitmap buffer size does not match the header",
                 ));
             }
-            let (_, second_size) = bitmap_buffer(data, &mut reader, archive)?;
+            let (_, second_size) = bitmap_buffer(expand, &mut reader, archive, budget, warnings)?;
             if second_size != image_byte_len {
                 return Err(FramingError::structural(
                     reader.position(),
@@ -4233,6 +4126,7 @@ fn parse_texture_mapping(
     data: &[u8],
     range: Range<usize>,
     archive: ArchiveVersion,
+    physical_scale: Option<MillimeterScale>,
     source_offset: usize,
     warnings: &mut Diagnostics,
 ) -> Result<ParsedTextureMapping, FramingError> {
@@ -4246,7 +4140,23 @@ fn parse_texture_mapping(
     let id = uuid(&mut reader)?;
     let mapping_type = reader.u32()?;
     let projection = reader.u32()?;
-    let primitive_transform = xform(&mut reader)?;
+    let mut primitive_transform = xform(&mut reader)?;
+    let primitive_transform_units = if let Some(scale) = physical_scale {
+        let factor = scale.value();
+        for row in &mut primitive_transform {
+            for entry in &mut row[..3] {
+                *entry = FiniteReal::new(entry.get() / factor).ok_or_else(|| {
+                    FramingError::structural(
+                        reader.position(),
+                        "scaled texture mapping primitive transform is invalid",
+                    )
+                })?;
+            }
+        }
+        "millimeter"
+    } else {
+        "file_units"
+    };
     let uvw_transform = xform(&mut reader)?;
     let name = crate::settings::utf16_retained(ctx, &mut reader, "Rhino texture mapping name")?;
     let object = chunk_at(data, reader.position(), reader.end(), archive, false)?;
@@ -4277,17 +4187,18 @@ fn parse_texture_mapping(
     )?;
     Ok(ParsedTextureMapping {
         value: TextureMappingRecord {
-            id: if id.is_nil() {
-                format!("rhino:presentation:texture_mapping#record-{source_offset}")
-            } else {
-                format!("rhino:presentation:texture_mapping#{id}")
-            },
+            id: presentation_record_id(
+                "texture_mapping",
+                id,
+                format_args!("record-{source_offset}"),
+            ),
             source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
             source_uuid: (!id.is_nil()).then(|| format!("{id}")),
             name,
             mapping_type,
             projection,
             primitive_transform,
+            primitive_transform_units,
             uvw_transform,
             primitive_class_uuid,
             texture_space,
@@ -4311,12 +4222,13 @@ fn rendering_attributes(
             .map(|material| RenderingMaterialReference {
                 plugin_uuid: material.plugin.to_string(),
                 front_material_uuid: material.front.to_string(),
-                back_face: RenderingMaterialBackFaceSlot(material.back_face.map(
+                back_face: material.back_face.map_or_else(
+                    RenderingMaterialBackFace::default,
                     |(back, source)| RenderingMaterialBackFace {
                         back_material_uuid: (!back.is_nil()).then(|| back.to_string()),
-                        material_source: source,
+                        material_source: Some(source),
                     },
-                )),
+                ),
             })
             .collect(),
         mappings: values
@@ -4420,21 +4332,16 @@ fn parse_font(
             crate::settings::utf16_retained(ctx, &mut value, "Rhino font localized face name")?;
         font.english_face_name =
             crate::settings::utf16_retained(ctx, &mut value, "Rhino font English face name")?;
-        let panose = chunk_at(data, value.position(), value.end(), archive, false)?;
-        if panose.typecode != ANONYMOUS || panose.short() {
-            return Err(FramingError::structural(
-                value.position(),
-                "font PANOSE wrapper is invalid",
-            ));
-        }
-        let mut bytes = BoundedReader::new(data, panose.body().start, panose.body().end)?;
-        if bytes.u8()? != 0x10 || bytes.remaining() != 10 {
+        let (panose, mut bytes, panose_version) =
+            anonymous(data, value.position()..value.end(), archive)?;
+        if panose_version.0 != 1 || panose_version.1 < 1 {
             return Err(FramingError::unsupported(
                 bytes.position(),
                 "font PANOSE version is unsupported",
             ));
         }
         font.panose = Some(bytes.array()?.into());
+        bytes.skip_remaining()?;
         warn_checksum(data, &panose, "font PANOSE", warnings)?;
         child_ranges.push(panose.range());
         value.skip(panose.next_offset() - value.position())?;
@@ -4526,7 +4433,11 @@ fn parse_text_style(
         };
         reader.skip_remaining()?;
         return Ok(TextStyleRecord {
-            id: format!("rhino:presentation:text_style#index-{index}-offset-{source_offset}"),
+            id: presentation_record_id(
+                "text_style",
+                id,
+                format_args!("index-{index}-offset-{source_offset}"),
+            ),
             source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
             archive_index: Some(index),
             source_uuid: (!id.is_nil()).then(|| format!("{id}")),
@@ -4580,16 +4491,17 @@ fn parse_text_style(
     push_integrity_warnings(losses, warnings, "text style", source_offset);
     let index = component.index;
     Ok(TextStyleRecord {
-        id: if id.is_nil() {
-            index.map_or_else(
-                || format!("rhino:presentation:text_style#offset-{source_offset}"),
-                |index| {
-                    format!("rhino:presentation:text_style#index-{index}-offset-{source_offset}")
-                },
-            )
-        } else {
-            format!("rhino:presentation:text_style#{id}")
-        },
+        id: presentation_record_id(
+            "text_style",
+            id,
+            format_args!(
+                "{}",
+                index.map_or_else(
+                    || format!("offset-{source_offset}"),
+                    |index| format!("index-{index}-offset-{source_offset}"),
+                )
+            ),
+        ),
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         archive_index: index,
         source_uuid: (!id.is_nil()).then(|| format!("{id}")),
@@ -4626,16 +4538,21 @@ impl LayerKey {
 }
 
 pub(crate) fn layer_keys(layers: &[settings::LayerRecord]) -> Vec<LayerKey> {
-    let unique = cadmpeg_core::decode::unique_keys(layers.iter().filter_map(|layer| layer.id));
+    let mut seen = HashSet::new();
     layers
         .iter()
         .map(|layer| {
-            let uuid = layer.id.filter(|id| unique.contains(id));
-            let key = uuid.map_or_else(
-                || format!("index-{}-offset-{}", layer.index, layer.source.range.start),
-                |id| id.to_string(),
+            let id = layer.id.unwrap_or_else(Uuid::nil);
+            let had_id = !id.is_nil() && !seen.contains(&id);
+            let key = crate::wire::record_key(
+                &mut seen,
+                id,
+                format_args!("index-{}-offset-{}", layer.index, layer.source.range.start),
             );
-            LayerKey { uuid, key }
+            LayerKey {
+                uuid: had_id.then_some(id),
+                key,
+            }
         })
         .collect()
 }
@@ -4688,12 +4605,22 @@ pub(crate) fn material_diffuse_colors(
     Ok(colors)
 }
 
+fn presentation_record_id(kind: &str, id: Uuid, fallback: std::fmt::Arguments<'_>) -> String {
+    if id.is_nil() {
+        format!("rhino:presentation:{kind}#{fallback}")
+    } else {
+        format!("rhino:presentation:{kind}#{id}")
+    }
+}
+
 pub(crate) fn install(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    expand: crate::mesh::MeshExpand<'_>,
     token: NativeToken,
     scan: &Scan<'_>,
     ir: &mut CadIr,
 ) -> Result<NativeInstall, CodecError> {
+    let ctx = expand.ctx();
+    let mut bitmap_budget = crate::mesh::MeshBudget::new();
     let binding = UnitBinding::from_units(scan.metadata.settings.units.as_ref());
     let physical_scale = binding.neutral_scale();
     let mut groups = Vec::new();
@@ -5109,17 +5036,28 @@ pub(crate) fn install(
                     state_in(&mut failure),
                 )? {
                     if matches!(class.class_uuid, WINDOWS_BITMAP | WINDOWS_BITMAP_EX) {
+                        let mut warnings = Diagnostics::new();
                         if let Some(value) = kept(
                             parse_windows_bitmap(
-                                ctx,
+                                expand,
                                 scan.data,
-                                class.class_data_range,
-                                class.class_uuid,
-                                scan.archive,
-                                record.range.start,
+                                WindowsBitmapInput {
+                                    range: class.class_data_range,
+                                    class_uuid: class.class_uuid,
+                                    archive: scan.archive,
+                                    source_offset: record.range.start,
+                                },
+                                &mut bitmap_budget,
+                                &mut warnings,
                             ),
                             state_in(&mut failure),
                         )? {
+                            push_integrity_warnings(
+                                &mut losses,
+                                warnings,
+                                "Windows bitmap",
+                                record.range.start,
+                            );
                             windows_bitmaps.push(value);
                             parsed = true;
                         }
@@ -5142,6 +5080,7 @@ pub(crate) fn install(
                             scan.data,
                             range,
                             scan.archive,
+                            physical_scale,
                             record.range.start,
                             &mut warnings,
                         ),
@@ -5337,7 +5276,15 @@ pub(crate) fn install(
             source_offset: cadmpeg_core::decode::u64_from_index(layer.source.range.start),
             archive_index: layer.index,
             source_uuid: layer.id.map(|id| format!("{id}")),
-            hierarchy: LayerHierarchySlot(layer.hierarchy),
+            hierarchy: layer
+                .hierarchy
+                .map_or_else(LayerHierarchyPresentation::default, |value| {
+                    LayerHierarchyPresentation {
+                        parent_uuid: (!value.parent_id.is_nil())
+                            .then(|| value.parent_id.to_string()),
+                        expanded: Some(value.expanded),
+                    }
+                }),
             name: layer.name.clone(),
             description: layer
                 .description
@@ -5349,7 +5296,14 @@ pub(crate) fn install(
             color: (layer.color).into(),
             material_index: layer.render_material_index,
             linetype_index: layer.linetype_index,
-            plot: LayerPlotSlot(layer.plot),
+            plot: layer
+                .plot
+                .map_or_else(LayerPlotPresentation::default, |value| {
+                    LayerPlotPresentation {
+                        plot_color: Some(value.color.map(u32::from)),
+                        plot_weight_mm: Some(value.weight_mm),
+                    }
+                }),
             display_material_uuid: layer
                 .display_material_id
                 .filter(|id| !id.is_nil())
@@ -5368,9 +5322,9 @@ pub(crate) fn install(
         if *count > 1 {
             push_presentation_loss(
                 &mut losses,
-                RhinoLossCode::PresentationRecordDropped,
+                RhinoLossCode::DuplicateRecordResolved,
                 format_args!(
-                    "group index {index} occurs {count} times; ambiguous member links were dropped"
+                    "group index {index} occurs {count} times; member links resolve to the first group record"
                 ),
             );
         }
@@ -5399,14 +5353,25 @@ pub(crate) fn install(
         "text style": text_styles,
     );
     for group in &mut groups {
-        group.links = if group_index_counts.get(&group.archive_index) == Some(&1) {
-            group_members
-                .remove(&group.archive_index)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        group.links = group_members
+            .remove(&group.archive_index)
+            .unwrap_or_default();
         group.links.sort();
+    }
+    let mut undefined_groups = group_members
+        .into_iter()
+        .filter(|(index, _)| !group_index_counts.contains_key(index))
+        .collect::<Vec<_>>();
+    undefined_groups.sort_by_key(|(index, _)| *index);
+    for (index, members) in undefined_groups {
+        push_presentation_loss(
+            &mut losses,
+            RhinoLossCode::PresentationRecordDropped,
+            format_args!(
+                "group index {index} is not defined; {} member link(s) were dropped",
+                members.len()
+            ),
+        );
     }
     let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "groups", &groups)?;

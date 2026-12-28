@@ -695,11 +695,7 @@ pub(super) fn project(
                 let offset_direction = normal_direction.cross(direction);
                 let Some(source_start) =
                     finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point_solved(
-                            ctx,
-                            &offset_source_geometry,
-                            start,
-                        ),
+                        cadmpeg_ir::eval::decode::curve_point(ctx, &*offset_source_geometry, start),
                     )?)?
                 else {
                     super::push_geometry_loss(
@@ -711,7 +707,7 @@ pub(super) fn project(
                     continue;
                 };
                 let Some(source_end) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, &offset_source_geometry, end),
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &*offset_source_geometry, end),
                 )?)?
                 else {
                     super::push_geometry_loss(
@@ -944,9 +940,9 @@ pub(super) fn project(
                     };
                     let independent = inverse_parameter(function_parameter);
                     let Some(base) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point_solved(
+                        cadmpeg_ir::eval::decode::curve_point(
                             ctx,
-                            &offset_source_geometry,
+                            &*offset_source_geometry,
                             source_parameter(independent),
                         ),
                     )?)?
@@ -1188,7 +1184,7 @@ pub(super) fn project(
         let edge_id = staged.push(ir, sequences);
 
         ctx.charge_entities(1, "iges_geometry_offsets")?;
-        let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
+        let _attached = procedural_admission.add(&mut ir.geometry, &curve_id, procedural)?;
 
         wire_edges.push(edge_id);
         decoded.insert(entry.sequence);

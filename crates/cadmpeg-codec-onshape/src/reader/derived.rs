@@ -172,20 +172,18 @@ pub(super) fn frozen_insert(
     Ok((snapshot, results, text(parameter, "namespace")?.to_owned()))
 }
 
-fn at_default_flag(parameter: &Value, key: &str, default: bool) -> Mapping<()> {
-    if parameter.get("value").and_then(Value::as_bool) == Some(default) {
-        Ok(())
-    } else {
-        Err(format!("derived parameter {key} is not at its default; the insert placement and content must be resolved"))
-    }
-}
-
-fn at_default_quantity(parameter: &Value, key: &str, default: f64) -> Mapping<()> {
-    if parameter.get("value").and_then(Value::as_f64) == Some(default) {
+fn at_default<T: PartialEq>(
+    parameter: &Value,
+    key: &str,
+    read: fn(&Value) -> Option<T>,
+    default: T,
+    unresolved: &str,
+) -> Mapping<()> {
+    if parameter.get("value").and_then(read) == Some(default) {
         Ok(())
     } else {
         Err(format!(
-            "derived parameter {key} is not at its default; the insert placement must be resolved"
+            "derived parameter {key} is not at its default; the {unresolved} must be resolved"
         ))
     }
 }
@@ -288,18 +286,34 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
         let key = text(parameter, "parameterId")?;
         match key {
             "newUI" | "includeMateConnectors" | "includeProperties" => {
-                at_default_flag(parameter, key, true)?;
+                at_default(
+                    parameter,
+                    key,
+                    Value::as_bool,
+                    true,
+                    "insert placement and content",
+                )?;
             }
-            "preserveActiveSheetMetal" => at_default_flag(parameter, key, false)?,
+            "preserveActiveSheetMetal" => {
+                at_default(
+                    parameter,
+                    key,
+                    Value::as_bool,
+                    false,
+                    "insert placement and content",
+                )?;
+            }
             "placement" => {
                 if parameter.get("value").and_then(Value::as_str) != Some("AT_ORIGIN") {
                     return Err("derived placement at a mate connector is not supported yet; the insert placement must be resolved".into());
                 }
             }
             "mateConnectorIndex" | "mateConnectorIndexInFeature" => {
-                at_default_quantity(parameter, key, -1.0)?;
+                at_default(parameter, key, Value::as_f64, -1.0, "insert placement")?;
             }
-            "mateConnectorId" => at_default_quantity(parameter, key, 0.0)?,
+            "mateConnectorId" => {
+                at_default(parameter, key, Value::as_f64, 0.0, "insert placement")?;
+            }
             "location" | "parts" => empty_query(parameter, key)?,
             "buildFunction" => {
                 if !empty_build_function(parameter) {
@@ -515,6 +529,7 @@ pub(super) fn map(
     let definition = super::design::external_definition_id(d, v, e)?;
     let rehome = super::assembly::Rehome::for_definition(&source.ir, &definition)?;
     let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+    let source_body_count = source_bodies.len();
     let mut bodies = Vec::new();
     let mut names = BTreeSet::new();
     for body in source_bodies {
@@ -567,7 +582,10 @@ pub(super) fn map(
                     let matching: Vec<_> = parts
                         .iter()
                         .filter(|(_, part_name)| {
-                            part_name.as_deref() == Some(name) || parts.len() == 1
+                            part_name.as_deref() == Some(name)
+                                || (source_body_count == 1
+                                    && parts.len() == 1
+                                    && part_name.is_none())
                         })
                         .map(|(part_id, _)| part_id.as_str())
                         .collect();

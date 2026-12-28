@@ -22,7 +22,7 @@ impl SpanBasis {
     #[must_use]
     pub fn at(knots: &[f64], count: usize, t: f64) -> Option<Self> {
         let degree = knots.len().checked_sub(count.checked_add(1)?)?;
-        let span = bspline_span_hinted(knots, degree, count, t, None)?;
+        let span = bspline_span_search(knots, degree, count, t, None, None)?;
         let scratch = decode::Scratch::new(EvaluationAdmission::Standard);
         Some(Self {
             first: span - degree,
@@ -61,12 +61,44 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
 ) -> Result<Option<usize>, EvaluationRefusal> {
     let admission = admission.into();
     let mut steps = 0_usize;
-    let span = bspline_span_counting(knots, degree, count, t, &mut steps);
+    let span = bspline_span_search(knots, degree, count, t, None, Some(&mut steps));
     if !super::charges_each_step() && steps <= admission.work_allowance() {
         admission.work(steps)?;
         return Ok(span);
     }
     admission.work(0)?;
+    bspline_span_with(knots, degree, count, t, None, || admission.work(1))
+}
+
+#[inline]
+pub(super) fn bspline_span_search(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    t: f64,
+    hint: Option<usize>,
+    mut steps: Option<&mut usize>,
+) -> Option<usize> {
+    match bspline_span_with(knots, degree, count, t, hint, || {
+        if let Some(steps) = steps.as_deref_mut() {
+            *steps += 1;
+        }
+        Ok::<_, std::convert::Infallible>(())
+    }) {
+        Ok(span) => span,
+        Err(never) => match never {},
+    }
+}
+
+#[inline]
+fn bspline_span_with<E>(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    t: f64,
+    hint: Option<usize>,
+    mut on_step: impl FnMut() -> Result<(), E>,
+) -> Result<Option<usize>, E> {
     let Some(required) = count
         .checked_add(degree)
         .and_then(|size| size.checked_add(1))
@@ -79,16 +111,18 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
     if t >= knots[count] {
         return Ok(Some(count - 1));
     }
-    if t <= knots[degree] {
+    if t <= knots[degree] || count - degree == 1 {
         return Ok(Some(degree));
     }
-    if count - degree == 1 {
-        return Ok(Some(degree));
+    if let Some(h) = hint {
+        if degree <= h && h < count && knots[h] <= t && t < knots[h + 1] {
+            return Ok(Some(h));
+        }
     }
     let mut lo = degree;
     let mut hi = count;
     while lo < hi {
-        admission.work(1)?;
+        on_step()?;
         let mid = usize::midpoint(lo, hi);
         if t < knots[mid] {
             hi = mid;
@@ -99,78 +133,6 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
         }
     }
     Ok(Some(lo))
-}
-
-#[inline]
-pub(super) fn bspline_span_counting(
-    knots: &[f64],
-    degree: usize,
-    count: usize,
-    t: f64,
-    steps: &mut usize,
-) -> Option<usize> {
-    let required = count.checked_add(degree)?.checked_add(1)?;
-    if count <= degree || knots.len() < required {
-        return None;
-    }
-    if t >= knots[count] {
-        return Some(count - 1);
-    }
-    if t <= knots[degree] || count - degree == 1 {
-        return Some(degree);
-    }
-    let mut lo = degree;
-    let mut hi = count;
-    while lo < hi {
-        *steps += 1;
-        let mid = usize::midpoint(lo, hi);
-        if t < knots[mid] {
-            hi = mid;
-        } else if t >= knots[mid + 1] {
-            lo = mid + 1;
-        } else {
-            return Some(mid);
-        }
-    }
-    Some(lo)
-}
-
-#[inline]
-pub(super) fn bspline_span_hinted(
-    knots: &[f64],
-    degree: usize,
-    count: usize,
-    t: f64,
-    hint: Option<usize>,
-) -> Option<usize> {
-    let required = count.checked_add(degree)?.checked_add(1)?;
-    if count <= degree || knots.len() < required {
-        return None;
-    }
-    if t >= knots[count] {
-        return Some(count - 1);
-    }
-    if t <= knots[degree] || count - degree == 1 {
-        return Some(degree);
-    }
-    if let Some(h) = hint {
-        if degree <= h && h < count && knots[h] <= t && t < knots[h + 1] {
-            return Some(h);
-        }
-    }
-    let mut lo = degree;
-    let mut hi = count;
-    while lo < hi {
-        let mid = usize::midpoint(lo, hi);
-        if t < knots[mid] {
-            hi = mid;
-        } else if t >= knots[mid + 1] {
-            lo = mid + 1;
-        } else {
-            return Some(mid);
-        }
-    }
-    Some(lo)
 }
 
 /// Non-zero basis function values at `t` for the given span (Cox–de Boor).
@@ -350,18 +312,15 @@ fn nan_quotient(scratch: &decode::Scratch<'_, '_>, lanes: Option<[FiniteReal; 3]
     Some(quotient.map_or(f64::NAN, FiniteReal::get))
 }
 
-fn differentiated_basis(
+fn derivative_level(
     scratch: &decode::Scratch<'_, '_>,
     knots: &[f64],
     degree: usize,
     span: usize,
-    lower_level: impl FnOnce() -> Option<decode::SupportValues<f64>>,
+    lower: &[f64],
+    scale: Option<PositiveReal>,
 ) -> Option<decode::SupportValues<f64>> {
     let degree_real = f64_from_index(degree)?;
-    let lower = lower_level()?;
-    if let Some(values) = finite_derivative_level(scratch, knots, degree, span, &lower) {
-        return Some(values);
-    }
     let lower_start = span - (degree - 1);
     scratch.support_values((0..degree.checked_add(1)?).map(|local| {
         let index = span - degree + local;
@@ -372,38 +331,61 @@ fn differentiated_basis(
                 .copied()
                 .unwrap_or(0.0)
         };
-        let left_denominator = knots[index + degree] - knots[index];
-        let right_denominator = knots[index + degree + 1] - knots[index + 1];
-        let left = if left_denominator == 0.0 {
-            0.0
-        } else if left_denominator.is_finite() {
-            degree_real * lower_at(index) / left_denominator
-        } else {
-            nan_quotient(
-                scratch,
-                FiniteReal::admit([
-                    degree_real * lower_at(index),
-                    knots[index + degree],
-                    knots[index],
-                ]),
-            )?
-        };
-        let right = if right_denominator == 0.0 {
-            0.0
-        } else if right_denominator.is_finite() {
-            degree_real * lower_at(index + 1) / right_denominator
-        } else {
-            nan_quotient(
-                scratch,
-                FiniteReal::admit([
-                    degree_real * lower_at(index + 1),
-                    knots[index + degree + 1],
-                    knots[index + 1],
-                ]),
-            )?
-        };
-        Some(left - right)
+        let (a, b) = (lower_at(index), lower_at(index + 1));
+        match scale {
+            None => {
+                let term = |value: f64, hi: usize, lo: usize| {
+                    let denominator = knots[hi] - knots[lo];
+                    if denominator == 0.0 {
+                        Some(0.0)
+                    } else if denominator.is_finite() {
+                        Some(degree_real * value / denominator)
+                    } else {
+                        nan_quotient(
+                            scratch,
+                            FiniteReal::admit([degree_real * value, knots[hi], knots[lo]]),
+                        )
+                    }
+                };
+                Some(term(a, index + degree, index)? - term(b, index + degree + 1, index + 1)?)
+            }
+            Some(scale) => {
+                let ratio = |hi: usize, lo: usize| {
+                    if knots[hi] == knots[lo] {
+                        Some(0.0)
+                    } else {
+                        let [hi_knot, lo_knot] = FiniteReal::admit([knots[hi], knots[lo]])?;
+                        scratch
+                            .admit(finite_or_refusal(difference_quotient(
+                                scale.into(),
+                                FiniteReal::ZERO,
+                                hi_knot,
+                                lo_knot,
+                            )))?
+                            .map(FiniteReal::get)
+                    }
+                };
+                let left = ratio(index + degree, index)?;
+                let right = ratio(index + degree + 1, index + 1)?;
+                let derivative = degree_real * (left * a - right * b);
+                derivative.is_finite().then_some(derivative)
+            }
+        }
     }))
+}
+
+fn differentiated_basis(
+    scratch: &decode::Scratch<'_, '_>,
+    knots: &[f64],
+    degree: usize,
+    span: usize,
+    lower_level: impl FnOnce() -> Option<decode::SupportValues<f64>>,
+) -> Option<decode::SupportValues<f64>> {
+    let lower = lower_level()?;
+    if let Some(values) = finite_derivative_level(scratch, knots, degree, span, &lower) {
+        return Some(values);
+    }
+    derivative_level(scratch, knots, degree, span, &lower, None)
 }
 
 pub(super) fn bspline_basis_derivative(
@@ -432,38 +414,14 @@ fn finite_derivative_level(
     if super::charges_each_step()
         || len > decode::INLINE_SUPPORT
         || len > scratch.admission.work_allowance()
+        || lower.len() < degree
     {
         return None;
     }
-    let degree_real = f64_from_index(degree)?;
-    let lower_start = span - (degree - 1);
-    let lower_at = |global: usize| {
-        global
-            .checked_sub(lower_start)
-            .and_then(|at| lower.get(at))
-            .copied()
-            .unwrap_or(0.0)
-    };
     let mut values = [0.0; decode::INLINE_SUPPORT];
-    for (local, value) in values[..len].iter_mut().enumerate() {
-        let index = span - degree + local;
-        let left_denominator = knots[index + degree] - knots[index];
-        let right_denominator = knots[index + degree + 1] - knots[index + 1];
-        if !left_denominator.is_finite() || !right_denominator.is_finite() {
-            return None;
-        }
-        let left = if left_denominator == 0.0 {
-            0.0
-        } else {
-            degree_real * lower_at(index) / left_denominator
-        };
-        let right = if right_denominator == 0.0 {
-            0.0
-        } else {
-            degree_real * lower_at(index + 1) / right_denominator
-        };
-        *value = left - right;
-    }
+    values[..degree].copy_from_slice(&lower[..degree]);
+    let window = &knots[span - degree..=span + degree + 1];
+    differentiate_window(degree, window, &mut values[..len])?;
     scratch.work(len)?;
     Some(decode::SupportValues::Inline { values, len })
 }
@@ -510,64 +468,16 @@ pub(super) fn bspline_basis_scaled_derivatives(
         });
     }
     let lower = bspline_basis(scratch, knots, degree - 1, span, t)?;
-    let first = bspline_basis_scaled_derivative_level(scratch, knots, degree, span, scale, &lower)?;
+    let first = derivative_level(scratch, knots, degree, span, &lower, Some(scale))?;
     let second = if degree == 1 {
         scratch.support_values(std::iter::repeat_n(Some(0.0), 2))?
     } else {
         let lower_lower = bspline_basis(scratch, knots, degree - 2, span, t)?;
-        let lower_first = bspline_basis_scaled_derivative_level(
-            scratch,
-            knots,
-            degree - 1,
-            span,
-            scale,
-            &lower_lower,
-        )?;
-        bspline_basis_scaled_derivative_level(scratch, knots, degree, span, scale, &lower_first)?
+        let lower_first =
+            derivative_level(scratch, knots, degree - 1, span, &lower_lower, Some(scale))?;
+        derivative_level(scratch, knots, degree, span, &lower_first, Some(scale))?
     };
     Some(ScaledBasisDerivatives { first, second })
-}
-
-fn bspline_basis_scaled_derivative_level(
-    scratch: &decode::Scratch<'_, '_>,
-    knots: &[f64],
-    degree: usize,
-    span: usize,
-    scale: PositiveReal,
-    lower: &[f64],
-) -> Option<decode::SupportValues<f64>> {
-    let degree_real = f64_from_index(degree)?;
-    let lower_start = span - (degree - 1);
-    scratch.support_values((0..degree.checked_add(1)?).map(|local| {
-        let index = span - degree + local;
-        let lower_at = |values: &[f64], global: usize| {
-            global
-                .checked_sub(lower_start)
-                .and_then(|at| values.get(at))
-                .copied()
-                .unwrap_or(0.0)
-        };
-        let ratio = |hi: usize, lo: usize| {
-            if knots[hi] == knots[lo] {
-                Some(0.0)
-            } else {
-                let [hi_knot, lo_knot] = FiniteReal::admit([knots[hi], knots[lo]])?;
-                scratch
-                    .admit(finite_or_refusal(difference_quotient(
-                        scale.into(),
-                        FiniteReal::ZERO,
-                        hi_knot,
-                        lo_knot,
-                    )))?
-                    .map(FiniteReal::get)
-            }
-        };
-        let left = ratio(index + degree, index)?;
-        let right = ratio(index + degree + 1, index + 1)?;
-        let derivative =
-            degree_real * (left * lower_at(lower, index) - right * lower_at(lower, index + 1));
-        derivative.is_finite().then_some(derivative)
-    }))
 }
 
 /// Replace the basis one degree below `DEGREE` with the derivative
@@ -584,32 +494,37 @@ pub fn differentiate_window_const<const DEGREE: usize>(
     window: &[f64],
     level: &mut [f64],
 ) -> Option<()> {
+    differentiate_window(DEGREE, &window[..2 * DEGREE + 2], &mut level[..=DEGREE])
+}
+
+#[inline]
+pub(super) fn differentiate_window(degree: usize, window: &[f64], level: &mut [f64]) -> Option<()> {
     const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
-    let degree_real = if DEGREE < DEGREE_F64.len() {
-        DEGREE_F64[DEGREE]
+    let degree_real = if degree < DEGREE_F64.len() {
+        DEGREE_F64[degree]
     } else {
-        f64_from_index(DEGREE)?
+        f64_from_index(degree)?
     };
-    let w = &window[..2 * DEGREE + 2];
-    let lv = &mut level[..=DEGREE];
-    if !(w[DEGREE] - w[0]).is_finite() || !(w[2 * DEGREE + 1] - w[DEGREE + 1]).is_finite() {
+    if !(window[degree] - window[0]).is_finite()
+        || !(window[2 * degree + 1] - window[degree + 1]).is_finite()
+    {
         return None;
     }
     let mut left = 0.0;
-    for local in 0..DEGREE {
-        let denominator = w[DEGREE + 1 + local] - w[local + 1];
+    for local in 0..degree {
+        let denominator = window[degree + 1 + local] - window[local + 1];
         if !denominator.is_finite() {
             return None;
         }
         let right = if denominator == 0.0 {
             0.0
         } else {
-            degree_real * lv[local] / denominator
+            degree_real * level[local] / denominator
         };
-        lv[local] = left - right;
+        level[local] = left - right;
         left = right;
     }
-    lv[DEGREE] = left;
+    level[degree] = left;
     Some(())
 }
 

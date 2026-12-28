@@ -341,3 +341,38 @@ fn accounted_commit_does_not_hide_annotation_errors_from_the_next_candidate() {
         cadmpeg_ir::Exactness::Derived
     );
 }
+
+#[test]
+fn instance_admission_does_not_skip_unresolved_exactness_field_path_for_draft() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut session = CommitSession::new(CadIr::empty(), &ctx, Some("test")).unwrap();
+    session
+        .append_model_mut()
+        .unwrap()
+        .assets
+        .extend(asset_candidate(0).model.assets);
+    let mut builder = cadmpeg_ir::AnnotationBuilder::new();
+    builder
+        .field_exactness(
+            "test:model:asset#00000000",
+            "missing_field",
+            cadmpeg_ir::Exactness::Derived,
+        )
+        .unwrap();
+    let annotations = builder.build();
+    assert!(session
+        .admit_appended(&annotations, crate::validate::admit::DRAFT_CORE)
+        .unwrap()
+        .unwrap()
+        .is_ok());
+    let report = session
+        .admit_appended(&annotations, crate::validate::admit::ANNOTATED_DRAFT)
+        .unwrap()
+        .unwrap();
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.rule.as_str() == "annotations_native.exactness-field-path-does-not-resolve"
+        }),
+        "expected unresolved exactness field path finding, got {report:?}"
+    );
+}
