@@ -89,7 +89,6 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
 #[cfg(test)]
 mod tests {
     use super::FamilyEntityAdmission;
-    use cadmpeg_core::CodecError;
 
     #[test]
     fn only_a_kept_transfer_is_charged() {
