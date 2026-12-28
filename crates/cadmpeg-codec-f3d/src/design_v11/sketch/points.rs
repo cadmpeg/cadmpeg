@@ -259,6 +259,20 @@ impl<'a> Points<'a> {
         points_close(position, FinitePoint2::ZERO.get(), self.linear)
     }
 
+    pub(super) fn close(&self, a: FinitePoint2, b: FinitePoint2) -> bool {
+        points_close(a.get(), b.get(), self.linear)
+    }
+
+    /// The point entity that stands at `point` of `curve`, by the names that
+    /// the records give the points.
+    pub(super) fn standing(
+        &self,
+        curve: &SketchEntityId,
+        point: CurvePoint,
+    ) -> Option<&'a SketchEntityId> {
+        self.stored.standing(curve, point)
+    }
+
     pub(super) fn is_origin(&self, id: &SketchEntityId) -> bool {
         self.origins.contains(id)
     }
