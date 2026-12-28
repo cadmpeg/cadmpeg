@@ -301,7 +301,7 @@ fn read_stream<T>(
 ) -> Result<Option<T>, CodecError> {
     let mut local = MemberResidue::default();
     let value = ctx.decode_part(part, Cause::Unreadable, given_up, || {
-        crate::gzip::expand(ctx, stored)
+        cadmpeg_container::compression::inflate_gzip_member(ctx, stored)
             .and_then(|stream| read(stream, &mut local))
             .map_err(|error| match error {
                 error @ (CodecError::Io(_) | CodecError::ResourceLimit(_)) => error,

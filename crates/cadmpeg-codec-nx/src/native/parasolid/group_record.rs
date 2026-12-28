@@ -58,7 +58,6 @@ impl GroupOrigin {
 }
 
 #[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct GroupWire {
     id: String,
     stream_ordinal: u32,
@@ -118,24 +117,6 @@ impl Serialize for ParasolidGroupRecord {
     }
 }
 
-#[cfg(test)]
-impl From<ParasolidGroupRecord> for GroupWire {
-    fn from(value: ParasolidGroupRecord) -> Self {
-        Self {
-            id: value.id,
-            stream_ordinal: value.origin.stream_ordinal(),
-            stream_kind: value.origin.stream_kind(),
-            partition_stream_ordinal: value.origin.partition_stream_ordinal(),
-            xmt: value.xmt,
-            node_id: value.node_id,
-            references: value.references.to_vec(),
-            selector: value.selector,
-            linked_reference_status: value.origin.linked_reference_status(),
-            byte_len: value.byte_len,
-            inflated_offset: value.inflated_offset,
-        }
-    }
-}
 impl TryFrom<GroupWire> for ParasolidGroupRecord {
     type Error = &'static str;
     fn try_from(wire: GroupWire) -> Result<Self, Self::Error> {

@@ -300,9 +300,11 @@ pub(crate) fn decode(
             },
             version_offset,
         )?;
+        let mut start_warnings = Diagnostics::new();
+        source.append_warnings(expand.ctx(), &mut start_warnings, None::<&str>)?;
         let start_curve = DecodedCurve::leaf(
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(start_nurbs.clone())),
-            source.into_warnings(),
+            start_warnings,
         );
         let start_frame = cap_frame(xaxis.into(), up, tangent, active_miters[0], version_offset)?;
         let end_frame = cap_frame(xaxis.into(), up, tangent, active_miters[1], version_offset)?;
@@ -1765,5 +1767,52 @@ pub(crate) mod tests {
         let slots = [damaged, good, null_object_wrapper()].concat();
         let meshes = read_cache_userdata(&slots).expect("the V5 cache survives a damaged slot");
         assert_eq!(meshes.len(), 1);
+    }
+
+    #[test]
+    fn polycurve_extrusion_keeps_child_curve_warnings() {
+        let mut child = polyline_wrapper(false, true);
+        let child_uuid = [
+            0xe6, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01,
+            0x22, 0xf0,
+        ];
+        let pos = child
+            .windows(child_uuid.len())
+            .position(|window| window == child_uuid)
+            .expect("child polyline class UUID");
+        child[pos + child_uuid.len()] ^= 1;
+
+        let mut payload = vec![0x10];
+        push_i32(&mut payload, 1);
+        push_i32(&mut payload, 0);
+        push_i32(&mut payload, 0);
+        payload.extend([0_u8; 48]);
+        push_i32(&mut payload, 2);
+        for value in [0.0, 1.0] {
+            push_f64(&mut payload, value);
+        }
+        payload.extend(child);
+        let poly_uuid = [
+            0xe0, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01,
+            0x22, 0xf0,
+        ];
+        let mut class_body = crc_chunk(CHUNKS, 0x0002_fffb, &poly_uuid);
+        class_body.extend(crc_chunk(CHUNKS, 0x0002_fffc, &payload));
+        class_body.extend(0x8002_7fff_u32.to_le_bytes());
+        class_body.extend(0_i64.to_le_bytes());
+        let poly_wrapper = long_chunk(CHUNKS, 0x0002_7ffa, &class_body);
+
+        let bytes = payload_with_profile(3, [false, false], None, poly_wrapper);
+        let decoded = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
+            .expect("polycurve extrusion decodes");
+        assert!(
+            decoded.boundaries[0]
+                .start_curve
+                .warnings()
+                .iter()
+                .any(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)),
+            "expected child wrapper CRC warning to be preserved: {:?}",
+            decoded.boundaries[0].start_curve.warnings()
+        );
     }
 }

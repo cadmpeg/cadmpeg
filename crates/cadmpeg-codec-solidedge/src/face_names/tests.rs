@@ -148,7 +148,7 @@ fn partition_with_face_attrs(
 }
 
 fn feature(id: u32, operation: FeatureOperation) -> Feature {
-    cadmpeg_test_support::design::bare_feature(feature_id(id), operation)
+    crate::test_support::feature_of(id, operation)
 }
 
 fn edge_moniker_bytes(guid: [u8; 16], side0: (u32, u32), side1: (u32, u32)) -> Vec<u8> {

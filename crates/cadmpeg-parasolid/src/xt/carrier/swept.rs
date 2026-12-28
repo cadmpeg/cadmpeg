@@ -8,8 +8,7 @@ use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
 use cadmpeg_ir::eval::{
-    curve_second_derivative_solved, curve_tangent_solved, finite_or_refusal,
-    model_curve_point_by_id, nurbs_curve_parameter_domain,
+    curve_derivative, finite_or_refusal, model_curve_point_by_id, nurbs_curve_parameter_domain,
 };
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::SurfaceId;
@@ -128,11 +127,21 @@ fn curvature_radius(
     curve: &SolvedCurveGeometry,
     parameter: f64,
 ) -> Result<Option<f64>, ResourceLimit> {
-    let Some(first) = finite_or_refusal(curve_tangent_solved(admission, curve, parameter))? else {
+    let Some(first) = finite_or_refusal(curve_derivative(
+        admission,
+        curve,
+        parameter,
+        cadmpeg_ir::eval::CurveDerivative::First,
+    ))?
+    else {
         return Ok(None);
     };
-    let Some(second) =
-        finite_or_refusal(curve_second_derivative_solved(admission, curve, parameter))?
+    let Some(second) = finite_or_refusal(curve_derivative(
+        admission,
+        curve,
+        parameter,
+        cadmpeg_ir::eval::CurveDerivative::Second,
+    ))?
     else {
         return Ok(None);
     };

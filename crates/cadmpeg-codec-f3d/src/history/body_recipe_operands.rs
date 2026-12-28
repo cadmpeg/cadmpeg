@@ -692,6 +692,7 @@ fn body_recipe_operand_history_pair_for_scope<'a>(
         histories,
         state_id,
         previous_state_id,
+        None,
     )
     .map(|pair| (pair, true))
 }

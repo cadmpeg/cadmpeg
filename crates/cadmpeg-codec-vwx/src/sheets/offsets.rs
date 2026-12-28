@@ -309,17 +309,6 @@ pub(super) fn decode_utf16le_cstr_printable(bytes: &[u8]) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// Identify PNG or JPEG image bytes by magic prefix.
-pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        Some("image/jpeg")
-    } else {
-        None
-    }
-}
-
 /// Check if an optional 16-byte `dexa` metadata header sits at `start`,
 /// returning the adjusted image byte start offset.
 pub(super) fn skip_dexa_prefix(payload: &[u8], start: usize) -> usize {

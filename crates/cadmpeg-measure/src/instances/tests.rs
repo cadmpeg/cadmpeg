@@ -132,6 +132,32 @@ fn skips_external_and_inactive_and_uses_instance_bodies() {
 }
 
 #[test]
+fn a_ladder_of_doubled_definitions_stops_at_the_limit() {
+    let mut ir = two_level_assembly();
+    for level in 0..40 {
+        let mut step = ProductDefinition::new(prod(&format!("step{level}")), Storage::Embedded);
+        for side in ["left", "right"] {
+            let id = occ(&format!("{side}{level}"));
+            step.occurrences.push(id.clone());
+            let next = prod(&format!("step{}", level + 1));
+            ir.model.occurrences.push(Occurrence::new(id, next, None));
+        }
+        ir.model.product_definitions.push(step);
+    }
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(prod("step40"), Storage::Embedded));
+    ir.model
+        .occurrences
+        .push(Occurrence::new(occ("ladder"), prod("step0"), None));
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(occ("ladder"));
+    let err = enumerate_instances(&ir).err().expect("too many paths");
+    assert_eq!(err.reason, UnavailableReason::EvaluationWorkExhausted);
+}
+
+#[test]
 fn cycle_reports_occurrence_chain_broken() {
     let mut ir = two_level_assembly();
     ir.model

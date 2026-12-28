@@ -299,7 +299,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             ctx.charge_entities(1, "admit Creo model points")?;
             source_carriers.admit_point(ir, Point::new(point_id.clone(), finite_position, None))?;
             ctx.charge_entities(1, "admit Creo model vertices")?;
-            source_carriers.admit_vertex(ir, Vertex::new(vertex_id.clone(), point_id))?;
+            source_carriers.admit_vertex(ir, Vertex::new(vertex_id.clone(), point_id));
             ctx.charge_entities(1, "admit Creo model edges")?;
             source_carriers.admit_edge(
                 ctx,
@@ -421,7 +421,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     face_sense,
                     cadmpeg_ir::topology::FaceLoops::unspecified(loops),
                 ),
-            )?;
+            );
             faces.push(face_id);
         }
         if faces.is_empty() {

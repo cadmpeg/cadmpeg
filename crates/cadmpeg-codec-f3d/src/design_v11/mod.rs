@@ -98,10 +98,10 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::UnresolvedPickReason;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;
@@ -208,18 +208,6 @@ pub(crate) fn restate_incomplete(
 }
 
 pub(crate) fn project(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &mut CadIr,
-    depth: DecodeDepth,
-    linear_tolerances: &HashMap<String, f64>,
-    reads: Reads<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Projected, CodecError> {
-    project_with_states(ctx, token, ir, depth, linear_tolerances, reads, losses)
-}
-
-pub(crate) fn project_with_states(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &mut CadIr,
@@ -1842,22 +1830,8 @@ fn restrict_group_spans(
             continue;
         };
         let mut previous = assigned.definitions.clone();
-        for record in &ir.model.product_definitions {
-            let own = scopes
-                .iter()
-                .find(|(_, (scoped, _))| scoped == &record.id)
-                .map(|(prefix, _)| prefix.clone());
-            let candidate = match &record.storage {
-                _ if own.is_some() => own,
-                Storage::Embedded => placers.nearest(
-                    cadmpeg_f3d_native::ids::document_prefix(record.id.as_str()),
-                    scopes,
-                ),
-                Storage::File { .. } | Storage::External(_) => None,
-            };
-            if candidate.as_ref() == Some(prefix) {
-                previous.insert(record.id.clone());
-            }
+        if let Some(held) = held.get(prefix) {
+            previous.extend(held.iter().cloned());
         }
         assigned.bodies.clear();
         for record in &ir.model.product_definitions {

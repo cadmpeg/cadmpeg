@@ -5,7 +5,7 @@ use super::super::arc::RationalArc;
 use super::super::{index_knots, linear_knots, NurbsCurve};
 use super::SplineFormError;
 use crate::eval::admission::EvaluationAdmission::Standard;
-use crate::eval::decode::{curve_point_solved, nurbs_curve_point_at};
+use crate::eval::decode::{curve_point, nurbs_curve_point_at};
 use crate::geometry::analytic::{
     CircleCurve, DegenerateCurve, EllipseCurve, HyperbolaCurve, LineCurve, ParabolaCurve,
 };
@@ -31,7 +31,7 @@ fn assert_nurbs_equals(
     assert_eq!([knots[0], knots[knots.len() - 1]], range);
     for step in 0..=8 {
         let parameter = range[0] + (range[1] - range[0]) * f64::from(step) / 8.0;
-        let expected = curve_point_solved(Standard, curve, parameter)
+        let expected = curve_point(Standard, curve, parameter)
             .expect("the curve has a point")
             .get();
         let actual = nurbs_curve_point_at(Standard, &nurbs, map(parameter))

@@ -79,6 +79,11 @@ fn project(
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    if table.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(
+            owner.source_stream().as_str(),
+        ));
+    }
     let mut unusable = BTreeSet::new();
     for (name, selection) in table.selections() {
         match selection {

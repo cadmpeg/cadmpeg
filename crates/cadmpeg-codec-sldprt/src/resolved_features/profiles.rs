@@ -78,7 +78,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
-use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{class_tag_at, CLASS_TAG_BIT};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -596,13 +596,12 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
     }
 
-    pub(crate) fn mirror_plane(
+    pub(crate) fn mirror(
         &self,
         lane: &str,
         name: &str,
-    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+    ) -> Option<&crate::carchive::reader::WalkedMirror> {
         sole::sole_in(&self.walks.get(lane)?.mirrors, |held| held.name == name)
-            .map(|held| &held.plane)
     }
 
     /// The points at which the references of the lane `lane` name a face of the Hole Wizard feature
@@ -727,15 +726,9 @@ impl ExactProfiles {
     ) -> Option<&str> {
         let long = end
             .checked_sub(6)
-            .filter(|&at| View::u16_le_at(payload, at) == Some(LONG_TAG_WORD))
-            .and_then(|at| View::u32_le_at(payload, at + 2))
-            .filter(|index| index & LONG_CLASS_TAG_BIT != 0)
-            .and_then(|index| {
-                self.walks
-                    .get(lane)?
-                    .long_tags
-                    .get(&(index & !LONG_CLASS_TAG_BIT))
-            });
+            .and_then(|at| class_tag_at(payload, at))
+            .filter(|&(_, tag_end)| tag_end == end)
+            .and_then(|(index, _)| self.walks.get(lane)?.long_tags.get(&index));
         if let Some(class) = long {
             return Some(class);
         }

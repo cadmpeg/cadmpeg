@@ -148,22 +148,9 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
 }
 
 fn lattice(head: u8, view: &mut View<'_>) -> Option<f64> {
-    let (rank, first) = match head {
-        0x19..=0x31 => (head.checked_sub(0x19)?, 0x3cu8),
-        0x32..=0x4a => (head.checked_sub(0x32)?, 0xbcu8),
-        _ => return None,
-    };
-    let lead = [first.checked_add(rank / 5)?];
-    match rank % 5 {
-        0 => leading_bytes(&lead, view.take(7)?),
-        1 => {
-            let [second, fill] = view.array()?;
-            leading_bytes(&lead, &[second, fill, fill, fill, fill, fill, fill])
-        }
-        2 => leading_bytes(&lead, view.take(2)?),
-        3 => leading_bytes(&lead, view.take(3)?),
-        _ => leading_bytes(&lead, view.take(6)?),
-    }
+    let mut raw = [0; 8];
+    scalar::decode_grouped_ieee(head, view, &mut raw)?;
+    View::f64_be_at(&raw, 0)
 }
 
 fn leading_bytes(lead: &[u8], tail: &[u8]) -> Option<f64> {

@@ -11,13 +11,12 @@ use crate::loss::IgesLossCode;
 use crate::representation::Representation;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
-use crate::test_support::{detect_and_decode, global_with_version_flag, only_match};
+use crate::test_support::{
+    code_count, detect_and_decode, global_with_version_flag, inspect_default, only_match,
+};
 use crate::version::VersionFlag;
-use crate::IgesCodec;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_core::dialect::DialectId;
-use cadmpeg_ir::codec::Codec;
-use std::io::Cursor;
 
 #[test]
 fn representation_version_products_and_registry_rows_are_closed_bidirectionally(
@@ -220,14 +219,6 @@ fn each_declaration_classifies_into_the_row_its_discriminants_match() {
     }
 }
 
-fn charges_dialect_unverified(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
-    result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::SourceDialectUnverified.kind())
-}
-
 #[test]
 fn a_legacy_fixed_ascii_declaration_decodes_into_its_own_row_unverified() {
     let bytes = point_file_with_global(&global_with_version_flag("2"));
@@ -244,17 +235,12 @@ fn a_legacy_fixed_ascii_declaration_decodes_into_its_own_row_unverified() {
     );
     assert_eq!(matched.declared()["version_flag"], "2");
     assert_eq!(matched.declared()["effective_version"], "ANSI-Y14.26M-1981");
-    assert!(charges_dialect_unverified(&decoded));
+    assert!(code_count(decoded.report(), IgesLossCode::SourceDialectUnverified) > 0);
 
     let source = decoded.ir().source.as_ref().unwrap();
     assert_eq!(source.dialect(), Some(matched));
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = inspect_default(&bytes);
     assert_eq!(only_match(summary.dialects()), matched);
     assert!(summary.notes.contains(&"iges_version=unverified".into()));
     assert!(summary

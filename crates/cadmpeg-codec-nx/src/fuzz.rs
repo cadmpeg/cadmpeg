@@ -69,7 +69,8 @@ pub fn parasolid(data: &[u8]) {
     let Ok(container) = crate::container::scan_bytes(data.to_vec()) else {
         return;
     };
-    if let Ok(streams) = crate::parasolid::extract_streams(&ctx, root, &container) {
+    if let Ok(streams) = crate::parasolid::extract_streams(&ctx, root, &container, &mut Vec::new())
+    {
         for stream in streams {
             let _ = stream.consumed;
         }

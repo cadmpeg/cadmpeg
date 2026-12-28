@@ -111,6 +111,7 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
                 operands: std::slice::from_ref(&operand),
                 recipes: std::slice::from_ref(&recipe),
                 tags,
+                primary_brep: None,
             },
             &histories,
             &[],
@@ -137,6 +138,21 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
     assert!(!bind(&mixed).contains_key(&scope.id));
     let unqualified = [tag(1, "f3d:brep:entity#4")];
     assert!(!bind(&unqualified).contains_key(&scope.id));
+    let bound_primary = bind_scope_histories(
+        std::slice::from_ref(&scope),
+        &[],
+        &[],
+        crate::history::edge_recipe_scope::Sources {
+            operands: std::slice::from_ref(&operand),
+            recipes: std::slice::from_ref(&recipe),
+            tags: &unqualified,
+            primary_brep: Some("Breps.BlobParts/BREP.first.smbh"),
+        },
+        &histories,
+        &[],
+        &mut Vec::new(),
+    );
+    assert_eq!(bound_primary[&scope.id], histories[0].id);
     assert!(!bind(&[]).contains_key(&scope.id));
     let mut discriminated = tag(2, "f3d:brep/first.smbh/brep:entity#7");
     discriminated.discriminator = 0x0400_0200;

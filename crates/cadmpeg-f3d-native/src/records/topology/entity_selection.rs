@@ -85,6 +85,166 @@ pub struct DesignEntitySelectionOperand {
     pub resolved_edge_slot: Option<i64>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct EntitySelectionEnvelopeView<'a> {
+    pub(crate) record_index: u32,
+    pub(crate) byte_offset: u64,
+    pub(crate) class_tag: &'a str,
+    pub(crate) asset_id: &'a str,
+    pub(crate) asset_id_offset: u64,
+    pub(crate) context_id: &'a str,
+    pub(crate) context_id_offset: u64,
+    #[serde(skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) serialization_form: SelectionSerializationForm,
+    pub(crate) identity_record_index: u32,
+    pub(crate) identity_record_offset: u64,
+    pub(crate) primary_identity: u64,
+    pub(crate) primary_identity_offset: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) secondary_identity: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) secondary_identity_offset: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) curve_secondary_identity: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) curve_secondary_identity_offset: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) historical_face_candidates: &'a Vec<DesignEntitySelectionFaceCandidate>,
+    pub(crate) next_record_index: u32,
+    pub(crate) next_byte_offset: u64,
+}
+
+impl EntitySelectionEnvelopeView<'_> {
+    pub(crate) fn split_secondary(
+        secondary: Option<DesignSecondaryIdentity<Located<u64>>>,
+    ) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
+        let curve = secondary.and_then(|value| value.curve_identity);
+        (
+            secondary.map(|value| value.identity.value),
+            secondary.map(|value| value.identity.offset),
+            curve.map(|value| value.value),
+            curve.map(|value| value.offset),
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct EntitySelectionEnvelopeWire {
+    /// Primary indexed-header identity.
+    pub(crate) record_index: u32,
+    /// Primary indexed-header byte offset.
+    pub(crate) byte_offset: u64,
+    /// Source per-file dynamic primary class tag.
+    pub(crate) class_tag: String,
+    /// Asset UUID qualifying the selection namespace.
+    pub(crate) asset_id: String,
+    /// Byte offset of the asset identifier's UTF-16LE code units.
+    pub(crate) asset_id_offset: u64,
+    /// UUID of the selection context.
+    pub(crate) context_id: String,
+    /// Byte offset of the context UUID's UTF-16LE code units.
+    pub(crate) context_id_offset: u64,
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) serialization_form: SelectionSerializationForm,
+    /// Nested indexed record that carries the persistent entity identity.
+    pub(crate) identity_record_index: u32,
+    /// Byte offset of the nested identity record.
+    pub(crate) identity_record_offset: u64,
+    /// Primary entity identity in the nested identity pair.
+    pub(crate) primary_identity: u64,
+    /// Byte offset of `primary_identity`.
+    pub(crate) primary_identity_offset: u64,
+    /// Secondary identity in the nested pair.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_secondary_identity"
+    )]
+    pub(crate) secondary_identity: Option<u64>,
+    /// Byte offset of `secondary_identity`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_secondary_identity_offset"
+    )]
+    pub(crate) secondary_identity_offset: Option<u64>,
+    /// Optional secondary identity of the selected Sketch curve.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_curve_secondary_identity"
+    )]
+    pub(crate) curve_secondary_identity: Option<u64>,
+    /// Byte offset of `curve_secondary_identity`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_curve_secondary_identity_offset"
+    )]
+    pub(crate) curve_secondary_identity_offset: Option<u64>,
+    /// History-qualified face proofs derived from the primary identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
+    /// Identity of the indexed record immediately following the identity record.
+    pub(crate) next_record_index: u32,
+    /// Byte offset of the indexed record immediately following the identity record.
+    pub(crate) next_byte_offset: u64,
+}
+
+pub(crate) struct EntitySelectionEnvelope {
+    pub(crate) record_index: u32,
+    pub(crate) byte_offset: u64,
+    pub(crate) class_tag: DesignClassTag,
+    pub(crate) asset_id: DesignRelaxedGuidText,
+    pub(crate) asset_id_offset: u64,
+    pub(crate) context_id: DesignRelaxedGuidText,
+    pub(crate) context_id_offset: u64,
+    pub(crate) serialization_form: SelectionSerializationForm,
+    pub(crate) identity_record_index: u32,
+    pub(crate) identity_record_offset: u64,
+    pub(crate) primary_identity: u64,
+    pub(crate) primary_identity_offset: u64,
+    pub(crate) secondary: Option<DesignSecondaryIdentity<Located<u64>>>,
+    pub(crate) historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
+    pub(crate) next_record_index: u32,
+    pub(crate) next_byte_offset: u64,
+}
+
+impl EntitySelectionEnvelopeWire {
+    pub(crate) fn into_parts(self) -> Result<EntitySelectionEnvelope, String> {
+        let secondary = DesignSecondaryIdentity::from_wire(
+            Located::from_wire(
+                self.secondary_identity,
+                self.secondary_identity_offset,
+                "secondary_identity",
+            )?,
+            Located::from_wire(
+                self.curve_secondary_identity,
+                self.curve_secondary_identity_offset,
+                "curve_secondary_identity",
+            )?,
+        )?;
+        Ok(EntitySelectionEnvelope {
+            record_index: self.record_index,
+            byte_offset: self.byte_offset,
+            class_tag: self.class_tag.try_into()?,
+            asset_id: self.asset_id.try_into()?,
+            asset_id_offset: self.asset_id_offset,
+            context_id: self.context_id.try_into()?,
+            context_id_offset: self.context_id_offset,
+            serialization_form: self.serialization_form,
+            identity_record_index: self.identity_record_index,
+            identity_record_offset: self.identity_record_offset,
+            primary_identity: self.primary_identity,
+            primary_identity_offset: self.primary_identity_offset,
+            secondary,
+            historical_face_candidates: self.historical_face_candidates,
+            next_record_index: self.next_record_index,
+            next_byte_offset: self.next_byte_offset,
+        })
+    }
+}
+
 impl Serialize for DesignEntitySelectionOperand {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -93,67 +253,47 @@ impl Serialize for DesignEntitySelectionOperand {
             scope_record_index: u32,
             group_record_index: u32,
             group_member_ordinal: u32,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            asset_id: &'a str,
-            asset_id_offset: u64,
-            context_id: &'a str,
-            context_id_offset: u64,
-            #[serde(skip_serializing_if = "crate::history_records::is_default")]
-            serialization_form: SelectionSerializationForm,
-            identity_record_index: u32,
-            identity_record_offset: u64,
-            primary_identity: u64,
-            primary_identity_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            secondary_identity: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            secondary_identity_offset: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            curve_secondary_identity: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            curve_secondary_identity_offset: Option<u64>,
+            #[serde(flatten)]
+            envelope: EntitySelectionEnvelopeView<'a>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             historical_edge_candidates: &'a Vec<DesignEntitySelectionEdgeCandidate>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            historical_face_candidates: &'a Vec<DesignEntitySelectionFaceCandidate>,
             #[serde(skip_serializing_if = "Option::is_none")]
             resolved_edge_slot: Option<i64>,
-            next_record_index: u32,
-            next_byte_offset: u64,
         }
-        let secondary = self.secondary();
+        let (
+            secondary_identity,
+            secondary_identity_offset,
+            curve_secondary_identity,
+            curve_secondary_identity_offset,
+        ) = EntitySelectionEnvelopeView::split_secondary(self.secondary());
         BorrowedWire {
             id: &self.id,
             scope_record_index: self.scope_record_index,
             group_record_index: self.group_record_index,
             group_member_ordinal: self.group_member_ordinal,
-            record_index: self.record_index(),
-            byte_offset: self.byte_offset(),
-            class_tag: self.class_tag.as_str(),
-            asset_id: self.asset_id.as_str(),
-            asset_id_offset: self.asset_id_offset,
-            context_id: self.context_id.as_str(),
-            context_id_offset: self.context_id_offset,
-            serialization_form: self.serialization_form,
-            identity_record_index: self.identity_record_index(),
-            identity_record_offset: self.identity_record_offset,
-            primary_identity: self.primary_identity,
-            primary_identity_offset: self.primary_identity_offset(),
-            secondary_identity: secondary.map(|value| value.identity.value),
-            secondary_identity_offset: secondary.map(|value| value.identity.offset),
-            curve_secondary_identity: secondary
-                .and_then(|value| value.curve_identity)
-                .map(|value| value.value),
-            curve_secondary_identity_offset: secondary
-                .and_then(|value| value.curve_identity)
-                .map(|value| value.offset),
+            envelope: EntitySelectionEnvelopeView {
+                record_index: self.record_index(),
+                byte_offset: self.byte_offset(),
+                class_tag: self.class_tag.as_str(),
+                asset_id: self.asset_id.as_str(),
+                asset_id_offset: self.asset_id_offset,
+                context_id: self.context_id.as_str(),
+                context_id_offset: self.context_id_offset,
+                serialization_form: self.serialization_form,
+                identity_record_index: self.identity_record_index(),
+                identity_record_offset: self.identity_record_offset,
+                primary_identity: self.primary_identity,
+                primary_identity_offset: self.primary_identity_offset(),
+                secondary_identity,
+                secondary_identity_offset,
+                curve_secondary_identity,
+                curve_secondary_identity_offset,
+                historical_face_candidates: &self.historical_face_candidates,
+                next_record_index: self.next_record_index(),
+                next_byte_offset: self.next_byte_offset(),
+            },
             historical_edge_candidates: &self.historical_edge_candidates,
-            historical_face_candidates: &self.historical_face_candidates,
             resolved_edge_slot: self.resolved_edge_slot,
-            next_record_index: self.next_record_index(),
-            next_byte_offset: self.next_byte_offset(),
         }
         .serialize(serializer)
     }
@@ -410,66 +550,11 @@ struct DesignEntitySelectionOperandWire {
     group_record_index: u32,
     /// Zero-based position in the group's ordered member run.
     group_member_ordinal: u32,
-    /// Primary indexed-record identity.
-    record_index: u32,
-    /// Primary indexed-header byte offset.
-    byte_offset: u64,
-    /// Source per-file dynamic primary class tag.
-    class_tag: String,
-    /// Asset UUID qualifying the selection namespace.
-    asset_id: String,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
-    asset_id_offset: u64,
-    /// UUID of the selection context.
-    context_id: String,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    context_id_offset: u64,
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    serialization_form: SelectionSerializationForm,
-    /// Nested indexed record that carries the persistent entity identity.
-    identity_record_index: u32,
-    /// Byte offset of the nested identity record.
-    identity_record_offset: u64,
-    /// Primary entity identity in the nested identity pair; for a Sketch
-    /// curve selection, this is the owning Sketch entity suffix.
-    primary_identity: u64,
-    /// Byte offset of `primary_identity`.
-    primary_identity_offset: u64,
-    /// Secondary identity in the nested pair; for a Sketch curve selection,
-    /// this is the curve's primary persistent identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_secondary_identity"
-    )]
-    secondary_identity: Option<u64>,
-    /// Byte offset of `secondary_identity`.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_secondary_identity_offset"
-    )]
-    secondary_identity_offset: Option<u64>,
-    /// Optional secondary identity of the selected Sketch curve.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_curve_secondary_identity"
-    )]
-    curve_secondary_identity: Option<u64>,
-    /// Byte offset of `curve_secondary_identity`.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_curve_secondary_identity_offset"
-    )]
-    curve_secondary_identity_offset: Option<u64>,
+    #[serde(flatten)]
+    envelope: EntitySelectionEnvelopeWire,
     /// Input-state edge proofs derived from the two serialized identities.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     historical_edge_candidates: Vec<DesignEntitySelectionEdgeCandidate>,
-    /// History-qualified face proofs derived from the primary identity.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
     /// Unique input-state edge selected by every available identity proof.
     #[serde(
         default,
@@ -477,49 +562,35 @@ struct DesignEntitySelectionOperandWire {
         deserialize_with = "deserialize_resolved_edge_slot"
     )]
     resolved_edge_slot: Option<i64>,
-    /// Identity of the indexed record immediately following the identity record.
-    next_record_index: u32,
-    /// Byte offset of the indexed record immediately following the identity record.
-    next_byte_offset: u64,
 }
 
 impl TryFrom<DesignEntitySelectionOperandWire> for DesignEntitySelectionOperand {
     type Error = String;
     fn try_from(wire: DesignEntitySelectionOperandWire) -> Result<Self, Self::Error> {
+        let envelope = wire.envelope.into_parts()?;
         Self::try_new(DesignEntitySelectionOperandDraft {
             id: wire.id,
             scope_record_index: wire.scope_record_index,
             group_record_index: wire.group_record_index,
             group_member_ordinal: wire.group_member_ordinal,
-            record_index: wire.record_index,
-            byte_offset: wire.byte_offset,
-            class_tag: wire.class_tag.try_into()?,
-            asset_id: wire.asset_id.try_into()?,
-            asset_id_offset: wire.asset_id_offset,
-            context_id: wire.context_id.try_into()?,
-            context_id_offset: wire.context_id_offset,
-            serialization_form: wire.serialization_form,
-            identity_record_index: wire.identity_record_index,
-            identity_record_offset: wire.identity_record_offset,
-            primary_identity: wire.primary_identity,
-            primary_identity_offset: wire.primary_identity_offset,
-            secondary: DesignSecondaryIdentity::from_wire(
-                Located::from_wire(
-                    wire.secondary_identity,
-                    wire.secondary_identity_offset,
-                    "secondary_identity",
-                )?,
-                Located::from_wire(
-                    wire.curve_secondary_identity,
-                    wire.curve_secondary_identity_offset,
-                    "curve_secondary_identity",
-                )?,
-            )?,
+            record_index: envelope.record_index,
+            byte_offset: envelope.byte_offset,
+            class_tag: envelope.class_tag,
+            asset_id: envelope.asset_id,
+            asset_id_offset: envelope.asset_id_offset,
+            context_id: envelope.context_id,
+            context_id_offset: envelope.context_id_offset,
+            serialization_form: envelope.serialization_form,
+            identity_record_index: envelope.identity_record_index,
+            identity_record_offset: envelope.identity_record_offset,
+            primary_identity: envelope.primary_identity,
+            primary_identity_offset: envelope.primary_identity_offset,
+            secondary: envelope.secondary,
             historical_edge_candidates: wire.historical_edge_candidates,
-            historical_face_candidates: wire.historical_face_candidates,
+            historical_face_candidates: envelope.historical_face_candidates,
             resolved_edge_slot: wire.resolved_edge_slot,
-            next_record_index: wire.next_record_index,
-            next_byte_offset: wire.next_byte_offset,
+            next_record_index: envelope.next_record_index,
+            next_byte_offset: envelope.next_byte_offset,
         })
     }
 }
@@ -533,33 +604,37 @@ impl From<DesignEntitySelectionOperand> for DesignEntitySelectionOperandWire {
             scope_record_index: record.scope_record_index,
             group_record_index: record.group_record_index,
             group_member_ordinal: record.group_member_ordinal,
-            record_index: record.record_index,
-            byte_offset: record.byte_offset,
-            class_tag: record.class_tag.into(),
-            asset_id: record.asset_id.into(),
-            asset_id_offset: record.asset_id_offset,
-            context_id: record.context_id.into(),
-            context_id_offset: record.context_id_offset,
-            serialization_form: record.serialization_form,
-            identity_record_index: record.identity_record_index,
-            identity_record_offset: record.identity_record_offset,
-            primary_identity: record.primary_identity,
-            primary_identity_offset: record.primary_identity_offset,
-            secondary_identity: record.secondary.map(|secondary| secondary.identity.value),
-            secondary_identity_offset: record.secondary.map(|secondary| secondary.identity.offset),
-            curve_secondary_identity: record
-                .secondary
-                .and_then(|secondary| secondary.curve_identity)
-                .map(|identity| identity.value),
-            curve_secondary_identity_offset: record
-                .secondary
-                .and_then(|secondary| secondary.curve_identity)
-                .map(|identity| identity.offset),
+            envelope: EntitySelectionEnvelopeWire {
+                record_index: record.record_index,
+                byte_offset: record.byte_offset,
+                class_tag: record.class_tag.into(),
+                asset_id: record.asset_id.into(),
+                asset_id_offset: record.asset_id_offset,
+                context_id: record.context_id.into(),
+                context_id_offset: record.context_id_offset,
+                serialization_form: record.serialization_form,
+                identity_record_index: record.identity_record_index,
+                identity_record_offset: record.identity_record_offset,
+                primary_identity: record.primary_identity,
+                primary_identity_offset: record.primary_identity_offset,
+                secondary_identity: record.secondary.map(|secondary| secondary.identity.value),
+                secondary_identity_offset: record
+                    .secondary
+                    .map(|secondary| secondary.identity.offset),
+                curve_secondary_identity: record
+                    .secondary
+                    .and_then(|secondary| secondary.curve_identity)
+                    .map(|identity| identity.value),
+                curve_secondary_identity_offset: record
+                    .secondary
+                    .and_then(|secondary| secondary.curve_identity)
+                    .map(|identity| identity.offset),
+                historical_face_candidates: record.historical_face_candidates,
+                next_record_index: record.next_record_index,
+                next_byte_offset: record.next_byte_offset,
+            },
             historical_edge_candidates: record.historical_edge_candidates,
-            historical_face_candidates: record.historical_face_candidates,
             resolved_edge_slot: record.resolved_edge_slot,
-            next_record_index: record.next_record_index,
-            next_byte_offset: record.next_byte_offset,
         }
     }
 }
@@ -905,29 +980,27 @@ enum EntitySelectionFrame {
 }
 
 impl EntitySelectionFrame {
-    fn primary_delta(self) -> u64 {
+    fn layout(self) -> (u64, u64) {
         match self {
-            Self::CompactPrimary { .. } | Self::Primary { .. } => 21,
-            Self::Pair { .. } => 29,
-            Self::SketchPoint { .. } => u64_from_index(
-                crate::layout::work_point_sketch_point_compact_identity::SKETCH_RECORD_INDEX,
+            Self::CompactPrimary { .. } | Self::Primary { .. } => (21, 29),
+            Self::Pair { .. } => (29, 45),
+            Self::SketchPoint { .. } => (
+                u64_from_index(
+                    crate::layout::work_point_sketch_point_compact_identity::SKETCH_RECORD_INDEX,
+                ),
+                u64_from_index(crate::layout::work_point_sketch_point_compact_identity::LEN),
             ),
-            Self::SketchCurve { .. } => {
-                u64_from_index(crate::layout::marked_sketch_curve_identity::OWNER_RECORD_INDEX)
-            }
+            Self::SketchCurve { .. } => (
+                u64_from_index(crate::layout::marked_sketch_curve_identity::OWNER_RECORD_INDEX),
+                u64_from_index(crate::layout::marked_sketch_curve_identity::LEN),
+            ),
         }
     }
+    fn primary_delta(self) -> u64 {
+        self.layout().0
+    }
     fn length(self) -> u64 {
-        match self {
-            Self::CompactPrimary { .. } | Self::Primary { .. } => 29,
-            Self::Pair { .. } => 45,
-            Self::SketchPoint { .. } => {
-                u64_from_index(crate::layout::work_point_sketch_point_compact_identity::LEN)
-            }
-            Self::SketchCurve { .. } => {
-                u64_from_index(crate::layout::marked_sketch_curve_identity::LEN)
-            }
-        }
+        self.layout().1
     }
     fn secondary(self, offset: u64) -> Option<DesignSecondaryIdentity<Located<u64>>> {
         match self {

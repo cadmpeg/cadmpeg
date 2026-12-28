@@ -137,6 +137,39 @@ fn close_open_record(
     Ok(())
 }
 
+/// Frames one complete logical record (including its opening marker) into
+/// paged `InstanceProperties` / `DefinitionIteratorProperties` storage.
+pub fn page_logical(logical: &[u8]) -> Result<Vec<u8>, CodecError> {
+    let mut bytes = u32::try_from(PAGE_SIZE)
+        .map_err(|_| CodecError::malformed("Protein page size exceeds u32"))?
+        .to_le_bytes()
+        .to_vec();
+    bytes.extend_from_slice(&[0xff; 8]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    let first = logical.len().min(PAGE_SIZE - 4);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&logical[..first]);
+    bytes.resize(STREAM_HEADER_LEN + PAGE_SIZE, 0);
+    let mut rest = &logical[first..];
+    while rest.len() > PAGE_SIZE - 8 {
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(CONTINUATION_MARKER);
+        bytes.extend_from_slice(&rest[..PAGE_SIZE - 8]);
+        rest = &rest[PAGE_SIZE - 8..];
+    }
+    if !rest.is_empty() {
+        bytes.extend_from_slice(TERMINAL_MARKER);
+        let length = u16::try_from(rest.len())
+            .map_err(|_| CodecError::Malformed("Protein tail page exceeds u16::MAX".into()))?;
+        bytes.extend_from_slice(&length.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(rest);
+        let end = STREAM_HEADER_LEN + (bytes.len() - STREAM_HEADER_LEN).next_multiple_of(PAGE_SIZE);
+        bytes.resize(end, 0);
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     fn paged(pages: &[(i32, u16, u16, u8)]) -> Vec<u8> {
