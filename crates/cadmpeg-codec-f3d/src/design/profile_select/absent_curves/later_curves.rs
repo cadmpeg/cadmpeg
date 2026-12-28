@@ -16,8 +16,8 @@ use super::{area_beside, one_sided_curves, HeldCurves, StaleProfile, StoredProfi
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
-use cadmpeg_ir::math::planar::boxes_overlap;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::boxes_overlap;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use std::collections::btree_map::Entry as Place;
 use std::collections::{BTreeMap, BTreeSet};
 
