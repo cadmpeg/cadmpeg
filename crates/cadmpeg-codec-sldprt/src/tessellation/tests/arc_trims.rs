@@ -73,7 +73,7 @@ fn circular_arc_trim_disambiguates_coincident_planar_supports() {
 
 #[test]
 fn major_circular_arc_trim_uses_edge_parameter_range() {
-    use cadmpeg_ir::topology::ParameterInterval;
+    use cadmpeg_ir::scalar::ParameterInterval;
     let mut ir = model_with_body();
     let plane = || {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(

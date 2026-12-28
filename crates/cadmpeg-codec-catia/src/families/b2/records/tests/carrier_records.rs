@@ -27,7 +27,7 @@ fn analytic_point_lifts_bound_tiny_parameter_domains_by_span() {
     let tiny = 1e-200_f64;
     let mut cylinder = crate::families::b2::records::b2_cylinders(&b2_cylinder_stream()).remove(0);
     cylinder.carrier.bounds = [[0.0, tiny]; 2].map(|range| {
-        cadmpeg_ir::topology::IncreasingParameterInterval::new(range).expect("increasing range")
+        cadmpeg_ir::scalar::IncreasingParameterInterval::new(range).expect("increasing range")
     });
     assert!(crate::families::b2::records::b2_cylinder_point(&cylinder, [tiny, tiny]).is_some());
     assert!(
@@ -38,7 +38,7 @@ fn analytic_point_lifts_bound_tiny_parameter_domains_by_span() {
     );
 
     let mut cone = crate::families::b2::records::b2_cones(&b2_cone_stream()).remove(0);
-    cone.slant_range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, tiny])
+    cone.slant_range = cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, tiny])
         .expect("increasing slant range");
     assert!(crate::families::b2::records::b2_cone_point(&cone, [0.0, tiny]).is_some());
     assert!(crate::families::b2::records::b2_cone_point(&cone, [0.0, 2.0 * tiny]).is_none());
@@ -46,7 +46,7 @@ fn analytic_point_lifts_bound_tiny_parameter_domains_by_span() {
 
 #[test]
 fn analytic_point_lifts_admit_finite_parameters_across_wide_domains() {
-    let wide = cadmpeg_ir::topology::IncreasingParameterInterval::new([-f64::MAX, f64::MAX])
+    let wide = cadmpeg_ir::scalar::IncreasingParameterInterval::new([-f64::MAX, f64::MAX])
         .expect("finite wide range");
     let mut cylinder = crate::families::b2::records::b2_cylinders(&b2_cylinder_stream()).remove(0);
     cylinder.carrier.bounds = [wide; 2];

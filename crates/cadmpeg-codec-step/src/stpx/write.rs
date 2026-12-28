@@ -36,11 +36,12 @@ use cadmpeg_ir::pmi::{
     DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiQuantity, PmiTarget,
 };
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::dialect::StepSchema;
@@ -717,7 +718,15 @@ fn render_xml_document(input: XmlRenderInput<'_>) -> String {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .map_or_else(|| format!("occ.{nauo_counter}"), str::to_owned);
-                let transform = occ.transform.unwrap_or_else(Transform::identity);
+                let transform = match occ.transform {
+                    Some(t) => t,
+                    None => {
+                        losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
+                            "AP242 XML occurrence '{rel_id}' has no resolved placement transform; writing identity"
+                        )));
+                        Transform::identity()
+                    }
+                };
                 let rows = transform.affine_rows();
                 writeln!(
                     out,

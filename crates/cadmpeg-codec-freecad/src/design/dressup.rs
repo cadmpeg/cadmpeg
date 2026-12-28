@@ -3,8 +3,8 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroLength, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::operand::{Links, ReadEdges, ReadFaces, ReadSelection};
 use super::{

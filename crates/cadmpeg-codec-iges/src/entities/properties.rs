@@ -4,7 +4,7 @@
 
 use crate::directory::DirectoryEntry;
 use crate::parameter::{trailing_groups, ParameterRecord, ResolvedGroups, TrailingPointerAnalysis};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

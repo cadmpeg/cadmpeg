@@ -2,8 +2,8 @@
 
 use cadmpeg_core::decode::test_support::work_charged;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::{split_shared_positions, RowUses, StoredBoundaries};
 use crate::families::standard::decode::point_table::{BoundTable, SpineRows, StoredPositions};

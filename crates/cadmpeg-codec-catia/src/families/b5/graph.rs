@@ -16,13 +16,14 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
-use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::{
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{
     FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
-    COINCIDENCE_TOLERANCE,
 };
+use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 /// Bodies that class-`5b` groups own.
 pub(in crate::families) mod body_groups;
@@ -3801,7 +3802,7 @@ fn parse_extrusion_directrix(
         .endpoints()
         .into_iter()
         .all(|value| {
-            cadmpeg_ir::math::parameter_in_domain(
+            cadmpeg_ir::scalar::parameter_in_domain(
                 value,
                 first.2.map(FiniteReal::get),
                 64.0 * f64::EPSILON,
@@ -3877,7 +3878,7 @@ fn parse_surface_curve_directrix(
     parameter_range
         .into_iter()
         .all(|value| {
-            cadmpeg_ir::math::parameter_in_domain(
+            cadmpeg_ir::scalar::parameter_in_domain(
                 value.get(),
                 pcurve_range.map(FiniteReal::get),
                 64.0 * f64::EPSILON,

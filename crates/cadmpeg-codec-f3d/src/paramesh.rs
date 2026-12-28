@@ -16,9 +16,9 @@
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
@@ -2425,7 +2425,7 @@ mod tests {
         });
     }
 
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     #[test]
     fn corner_deltas_resolve_against_the_vertex_domain() {

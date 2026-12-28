@@ -13,9 +13,9 @@
 
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 

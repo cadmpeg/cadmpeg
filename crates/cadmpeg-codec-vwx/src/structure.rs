@@ -9,26 +9,26 @@ use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, TextureAssetId,
-    TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearanceTarget, TextureAssetId, TextureMap2d, TextureRef,
 };
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::units::UnitSystem;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, BodyId, Identity, IdentityKey, LayerId,
     OccurrenceId, ProductDefinitionId,
 };
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::loss::VwxLossCode;
 use crate::records::{kind, Record, RecordHeaderLayout, RecordTree};

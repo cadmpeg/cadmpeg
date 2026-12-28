@@ -16,8 +16,8 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
     let doc_builder = length(
         document(to(DesignExtrudeExtent::SymmetricDistance)),

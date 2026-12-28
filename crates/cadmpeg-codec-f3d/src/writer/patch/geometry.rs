@@ -221,7 +221,7 @@ fn patch_asm_geometry(
             let offset = edit.stored_uv_offset();
             geometry.try_map_control_points(|_, point| {
                 let point = point.get();
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     point.u - offset[0],
                     point.v - offset[1],
                 ))

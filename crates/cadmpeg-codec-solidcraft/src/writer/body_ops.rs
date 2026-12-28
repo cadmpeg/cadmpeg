@@ -656,7 +656,7 @@ mod tests {
     use cadmpeg_ir::design::ops::shared::LinearLayout;
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::selection::{Members, PickDomain, Picked};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design;
 
     fn deletion() -> DeleteBodies {
@@ -800,7 +800,7 @@ mod tests {
     fn a_circular_pattern_writes_the_total_angle_of_its_spacing() {
         use cadmpeg_ir::design::construction::AxisValue;
         use cadmpeg_ir::design::ops::shared::CircularLayout;
-        use cadmpeg_ir::units::FinitePoint3;
+        use cadmpeg_ir::scalar::FinitePoint3;
         use std::f64::consts::{FRAC_PI_2, TAU};
 
         let mut ir = design::cube();

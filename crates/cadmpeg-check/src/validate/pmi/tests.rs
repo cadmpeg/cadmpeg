@@ -12,25 +12,26 @@ use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, Deviations, FitDeviations, LimitSide, Tolerance,
 };
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Sheet, Template};
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
 use cadmpeg_ir::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
-    AngleSelection, DimensionDisplay, DimensionModifier, FitZone, GeometricToleranceKind,
-    LimitsAndFits, MeasuredAlong, MeasuredIn, Movable, Placement, PmiAnnotation, PmiDefinition,
-    PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue, Presentation,
-    PresentationForm, ViewElementRef,
+    AngleSelection, DimensionDisplay, DimensionModifier, GeometricToleranceKind, MeasuredAlong,
+    MeasuredIn, Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
+    PmiMagnitude, PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, ViewElementRef,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 fn named(text: &str) -> NativeName {
     NativeName::text(
@@ -1344,7 +1345,7 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
             ..Movable::new()
         })
     };
-    let up = cadmpeg_ir::units::NonzeroVector::new([0.0, 0.0, 1.0]);
+    let up = cadmpeg_ir::scalar::NonzeroVector::new([0.0, 0.0, 1.0]);
     assert_no_pmi_errors(&mut target(Some("datum"), rigid, moves(up), true, 2));
     assert_no_pmi_errors(&mut target(None, rigid, moves(up), false, 1));
     assert_no_pmi_errors(&mut target(None, None, moves(None), false, 2));

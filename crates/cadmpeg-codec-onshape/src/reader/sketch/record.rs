@@ -16,8 +16,8 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
 
 use crate::reader::topology::EdgeSample;

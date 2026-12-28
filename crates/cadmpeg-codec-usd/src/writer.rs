@@ -45,7 +45,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -377,7 +377,7 @@ enum Geometry<'ir> {
     Mesh(&'ir Tessellation),
     Meshed(
         Option<Box<Tessellation>>,
-        cadmpeg_ir::tessellation::TessellationId,
+        cadmpeg_ir::ids::TessellationId,
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
@@ -660,7 +660,7 @@ struct Writer<'ir, 'spool> {
     positions: FastMap<&'ir str, u32>,
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
     preformatted_meshes: std::collections::HashMap<
-        &'ir cadmpeg_ir::tessellation::TessellationId,
+        &'ir cadmpeg_ir::ids::TessellationId,
         text::Finished,
         cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
@@ -682,7 +682,7 @@ struct Writer<'ir, 'spool> {
 #[derive(Clone, Copy)]
 enum MeshTessellation<'a> {
     Loaded(&'a Tessellation),
-    Consumed(&'a cadmpeg_ir::tessellation::TessellationId),
+    Consumed(&'a cadmpeg_ir::ids::TessellationId),
 }
 
 impl<'ir, 'spool> Writer<'ir, 'spool> {
@@ -1306,7 +1306,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let path = self.material_path(binding)?;
         self.written_bindings.insert(&binding.id);
         let strength = match binding.precedence {
-            Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer) => "strongerThanDescendants",
+            Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer) => {
+                "strongerThanDescendants"
+            }
             _ => "weakerThanDescendants",
         };
         Some(format!(
@@ -2725,7 +2727,9 @@ impl<'ir> Writer<'ir, '_> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
-        let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         let open = edge.start() != edge.end();
         let nurbs = matches!(
             curve.geometry.solved().map(SolvedCurveGeometry::unplaced),
@@ -2758,8 +2762,8 @@ impl<'ir> Writer<'ir, '_> {
         curve: &cadmpeg_ir::geometry::Curve,
         segments: &cadmpeg_ir::geometry::CompositeCurveSegments,
     ) -> bool {
-        let Some([start, end]) = (curve.parameter_range)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        let Some([start, end]) =
+            (curve.parameter_range).map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             return false;
         };
@@ -3449,7 +3453,7 @@ fn curve_nurbs(
     let across_seam = match (geometry.unplaced(), range) {
         (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
             .period()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .filter(|[low, high]| start < *low || *high < end),
         _ => None,
     };

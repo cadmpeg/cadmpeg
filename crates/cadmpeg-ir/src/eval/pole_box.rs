@@ -10,7 +10,7 @@
 
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::math::Point3;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 

@@ -16,11 +16,11 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::written;
@@ -1305,7 +1305,7 @@ fn with_other_face(band: &CadIr, edge: &str, coedge: &str, pcurve: Option<&str>)
             ),
             metadata: PcurveMetadata::general(
                 None,
-                Some(cadmpeg_ir::units::FiniteVector::new([0.0, TAU]).expect("a range")),
+                Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, TAU]).expect("a range")),
                 None,
             ),
         });

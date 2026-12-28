@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only decoder for Dassault Systèmes `3DXML` (`.3dxml`) archives and
-//! standalone `XML` documents into [`cadmpeg_ir::CadIr`].
+//! Read-only decoder for Dassault Systèmes `3DXML` (`.3dxml`) archives,
+//! authored `3DXML` v4.x/v5.x packages, `CATIA V6` / `3DEXPERIENCE` `.3dxc`
+//! exchange packages, and standalone `XML` documents into [`cadmpeg_ir::CadIr`].
 //!
-//! [`ThreeDxmlCodec`] detects `3DXML` ZIP packages (`Manifest.xml`) and
-//! standalone `Model_3dxml` documents, classifies archive entries, extracts
-//! `Manifest.xml` and root `Model_3dxml` header and product-structure
-//! inventories, and reports explicit pending losses for representations,
-//! assembly structure, and materials.
+//! [`ThreeDxmlCodec`] detects `3DXML` ZIP packages (`Manifest.xml`),
+//! `3DEXPERIENCE` `.3dxc` exchange packages (`Manifest.xml` / `3dxc.xml` /
+//! `3DXCManifest.xml`), and standalone `Model_3dxml` documents, classifies
+//! embedded representation payloads (`.3drep`, `.cgr`, `.CATPart`, `.CATShape`,
+//! `.3dxml`, binary authoring streams), extracts package metadata and
+//! `VPMReference` / `VPMInstance` / `Reference3D` / `Instance3D` product
+//! structure into `CADIR`, and reports explicit typed losses for opaque
+//! authored B-rep, feature, tessellation, and material streams.
 //!
 //! <!-- generated: capability 3dxml -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#3dxml-3dxml)).
@@ -25,7 +29,7 @@ use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
-/// Read-only Dassault Systèmes `3DXML` codec.
+/// Read-only Dassault Systèmes `3DXML` and `3DEXPERIENCE` `.3dxc` codec.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ThreeDxmlCodec;
 
@@ -41,11 +45,11 @@ impl CodecBackend for ThreeDxmlCodec {
     }
 
     fn is_package(members: &[&str]) -> bool {
-        members.iter().any(|name| container::is_manifest_name(name))
+        container::is_package(members)
     }
 
     fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
-        container::is_manifest_name(name) && start.is_some_and(xml::looks_like_manifest_prefix)
+        container::is_package_member(name, start)
     }
 
     fn detect_whole_impl(
