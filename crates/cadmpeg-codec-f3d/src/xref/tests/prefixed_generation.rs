@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact legacy placements with a one-byte ordinal prefix.
 
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use super::compact_generation::carrier;
@@ -296,7 +297,29 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
         ] {
             assert_eq!(charged(&decoded, code), !joined, "{code:?}");
         }
+        if joined {
+            let (mut ir, _, _) = decoded.into_parts();
+            assert!(!paired_frame_rejected(&ir));
+            if let DesignScopePayloadMut::ComponentInsert(slot) =
+                crate::test_support::native_fixture::f3d_native_mut(&mut ir).design_parameter_scopes
+                    [0]
+                .payload_mut()
+            {
+                let placement = slot.unresolved_placement.as_mut().unwrap();
+                placement.carrier_record_index = None;
+            }
+            assert!(paired_frame_rejected(&ir));
+        }
     }
+}
+
+fn paired_frame_rejected(ir: &cadmpeg_ir::CadIr) -> bool {
+    crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, ir))
+        .unwrap()
+        .iter()
+        .any(|finding| {
+            finding.message == "Fusion Design parameter scope has an invalid paired frame"
+        })
 }
 
 fn decode(document: Vec<u8>) -> DecodeResult {
