@@ -20,7 +20,7 @@ use crate::test_support::multiple_profiles::{
     fixture_with_member_ring, fixture_with_nested_records,
 };
 use crate::test_support::zip_fixture::with_scan;
-use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
@@ -123,6 +123,42 @@ fn an_open_loft_section_is_one_chain_without_a_gap_or_a_branch() {
     }
 }
 
+#[test]
+fn an_open_loft_section_accepts_three_sides_of_a_closed_rectangle() {
+    let shapes = vec![
+        line((0.0, 0.0), (2.0, 0.0)),
+        line((2.0, 0.0), (2.0, 1.0)),
+        line((2.0, 1.0), (0.0, 1.0)),
+        line((0.0, 1.0), (0.0, 0.0)),
+    ];
+    let (placements, mut sketches, entities, curves) = sketch_of(shapes);
+    sketches[0].profiles = vec![entities
+        .iter()
+        .map(|entity| crate::design::sketches::SketchEntityUse {
+            entity: entity.id().clone(),
+            reversed: false,
+        })
+        .collect()];
+    let named: Vec<u64> = vec![1, 2, 3];
+    let mut selection = loop_selection(100, 0, &named, true);
+    selection.id = format!("{STREAM}:profile-100");
+    selection.owner_text = OWNER.to_string();
+    let (archive, ..) = fixture_with_member_ring(&named, [0, 1, 1]);
+    let resolution = SketchProfileResolution {
+        paths: EntitySelectionPathResolution {
+            profile_curves: std::slice::from_ref(&selection),
+            ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities).paths
+        },
+        ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities)
+    };
+    let (section, unresolved) = bind_loft(&archive, &[], &resolution);
+    let ProfileRef::Planar(PlanarProfileRef::SketchEntities { entities: got, .. }) = section else {
+        panic!("three rectangle sides form an open chain: {section:?}");
+    };
+    assert_eq!(got.len(), 3);
+    assert!(!unresolved);
+}
+
 type Ends = [(f64, f64, f64); 2];
 
 fn spatial_shape([start, end]: Ends) -> SpatialSketchGeometry {
@@ -146,7 +182,7 @@ fn spatial_section(shapes: &[SpatialSketchGeometry], linear_tolerance: f64) -> (
     let entities: Vec<SpatialSketchEntity> = (1..)
         .zip(shapes)
         .map(|(primary, shape)| {
-            let curve = neutral_spatial_sketch_curve_id(&id, primary, 0);
+            let curve = neutral_sketch_curve_id(&id, primary, 0);
             SpatialSketchEntity::new(curve, id.clone(), shape.clone())
         })
         .collect();

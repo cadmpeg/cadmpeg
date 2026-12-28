@@ -781,7 +781,7 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
         let Some(store) = tokens
             .indices()
             .next()
-            .and_then(|row| row.target.rsplit_once(":block#").map(|(store, _)| store))
+            .and_then(|row| crate::container::OffsetBlockId::store(row.target))
         else {
             continue;
         };
@@ -807,11 +807,10 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
         else {
             continue;
         };
-        if data_blocks.iter().any(|block| {
-            block
-                .rsplit_once(":block#")
-                .is_none_or(|(prefix, _)| prefix != store)
-        }) {
+        if data_blocks
+            .iter()
+            .any(|block| crate::container::OffsetBlockId::store(block) != Some(store))
+        {
             continue;
         }
         let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {

@@ -15,7 +15,7 @@ use crate::design::feature_project::revolve::{
 };
 use crate::design::profile_select::named_curves::named_curves;
 use crate::design::profile_select::SketchProfileResolution;
-use cadmpeg_f3d_native::ids::native_stream;
+use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveConstruction;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -50,24 +50,21 @@ pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     sources: &Sources<'_>,
 ) -> Vec<Revolution<'a>> {
+    let groups = ScopeGroups::of(sources.groups);
     let read = |scope: &'a DesignParameterScope| {
         let DesignScopePayload::Revolve(Some(stored)) = scope.payload() else {
             return None;
         };
         let sole = |role| {
-            let mut held = sources.groups.iter().filter(|group| {
-                native_stream(&group.id) == native_stream(&scope.id)
-                    && group.scope_record_index == scope.record_index
-                    && group.role() == role
-            });
-            let group = held.next()?;
-            held.next().is_none().then_some(group)
+            let held = groups.of_scope(scope).iter().copied();
+            cadmpeg_f3d_native::records::feature::scope_layout::sole(
+                held.filter(|group| group.role() == role),
+            )
         };
-        let elsewhere = sources.groups.iter().any(|group| {
-            native_stream(&group.id) == native_stream(&scope.id)
-                && group.scope_record_index == scope.record_index
-                && sources.places.iter().any(|(id, _)| *id == group.id)
-        });
+        let elsewhere = groups
+            .of_scope(scope)
+            .iter()
+            .any(|group| sources.places.iter().any(|(id, _)| *id == group.id));
         Some(Revolution {
             scope,
             stored,
@@ -110,6 +107,7 @@ pub(crate) fn bind_face_profiles(
     groups: &[DesignConstructionOperandGroup],
     faces: &[DesignFaceOperand],
 ) {
+    let faces = Operands::of(faces);
     for revolution in revolutions {
         if revolution.profile.is_some() {
             continue;
@@ -118,7 +116,7 @@ pub(crate) fn bind_face_profiles(
             continue;
         };
         revolution.profile =
-            crate::design::face_resolve::group_faces(revolution.scope, group, faces)
+            crate::design::face_resolve::group_faces(revolution.scope, group, &faces)
                 .and_then(|(state, slots)| {
                     PlanarProfileRef::historical_faces(state, slots, vec![group.id.clone()]).ok()
                 })

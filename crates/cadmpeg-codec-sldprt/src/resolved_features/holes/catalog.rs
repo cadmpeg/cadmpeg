@@ -8,6 +8,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 
 use crate::framed_string::text_at;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::{hole_wizard_data_header as header, hole_wizard_second_data_form as second};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,7 +200,7 @@ pub(crate) fn read(bytes: &[u8]) -> HoleData {
     bytes
         .windows(3)
         .enumerate()
-        .filter(|(_, tag)| *tag == [0xff, 0xfe, 0xff])
+        .filter(|(_, tag)| *tag == STRING_MARKER)
         .filter_map(|(offset, _)| record(bytes, offset))
         .fold(HoleData::UNSTATED, HoleData::merge)
 }

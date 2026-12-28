@@ -7,7 +7,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::carrier::pcurves::MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES;
 use cadmpeg_parasolid::xt::driver::XtStats;
-use cadmpeg_parasolid::xt::issue::{completion_bound_facts, intersection_rejection_message};
+use cadmpeg_parasolid::xt::issue::{
+    completion_bound_facts, intersection_rejection_message, unconfirmed_pcurves_message,
+};
 use std::collections::BTreeMap;
 use std::fmt::{self, Display};
 
@@ -71,6 +73,9 @@ fn push_bounded_completion_losses(losses: &mut Vec<LossNote>, ir: &CadIr, stats:
     }
     if let Some(message) = facts.unresolved_message() {
         losses.push(NxLossCode::IntersectionPcurveCompletionUnresolved.note(message));
+    }
+    if let Some(message) = unconfirmed_pcurves_message(stats) {
+        losses.push(NxLossCode::IntersectionPcurveCompletionBounded.note(message));
     }
 
     if facts.adaptive_geometry_exhausted {

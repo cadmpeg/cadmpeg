@@ -12,8 +12,8 @@ use std::ops::Range;
 
 use cadmpeg_core::decode::View;
 
-use crate::pointer;
 use crate::xmt::NonNullXmt;
+use crate::xt::framing::read_xmt_width as xmt_at;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ArrayValues<'a> {
@@ -48,13 +48,7 @@ impl ArrayValues<'_> {
         let ArrayValues::U16(raw) = self else {
             return None;
         };
-        let raw = count.checked_mul(2).and_then(|end| raw.get(..end))?;
-
-        let mut values = Vec::new();
-        for bytes in raw.chunks_exact(2) {
-            values.push(View::u16_be_at(bytes, 0)?);
-        }
-        Some(values)
+        read_prefix(raw, count, 2, View::u16_be_at)
     }
 
     /// The first `count` type-128 values.
@@ -63,14 +57,20 @@ impl ArrayValues<'_> {
         let ArrayValues::F64(raw) = self else {
             return None;
         };
-        let raw = count.checked_mul(8).and_then(|end| raw.get(..end))?;
-
-        let mut values = Vec::new();
-        for bytes in raw.chunks_exact(8) {
-            values.push(View::f64_be_at(bytes, 0)?);
-        }
-        Some(values)
+        read_prefix(raw, count, 8, View::f64_be_at)
     }
+}
+
+fn read_prefix<T>(
+    raw: &[u8],
+    count: usize,
+    stride: usize,
+    read: fn(&[u8], usize) -> Option<T>,
+) -> Option<Vec<T>> {
+    let raw = count.checked_mul(stride).and_then(|end| raw.get(..end))?;
+    raw.chunks_exact(stride)
+        .map(|bytes| read(bytes, 0))
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -225,12 +225,6 @@ fn counted_payload(
     let raw = bytes.get(data..end)?;
     finite_f64_bytes(raw)?;
     Some((xmt, Payload { raw, vertices }, count_at..end))
-}
-
-fn xmt_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
-    let mut end = at;
-    let value = pointer::read_at(bytes, &mut end)?;
-    Some((value, end.checked_sub(at)?))
 }
 
 /// Whether `raw` is a whole number of finite big-endian `f64` values.

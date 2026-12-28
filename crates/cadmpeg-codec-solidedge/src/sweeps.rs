@@ -171,10 +171,20 @@ fn sweep(
         .collect::<Result<Vec<_>, _>>()?;
     let mut guide_curves = Vec::new();
     for guide in guides {
-        let guide = trace(cluster, types, listed, ir, object.id, *guide, "guide")?;
-        incomplete |= !guide.stated;
-        dropped.extend(guide.losses);
-        guide_curves.push(guide.selection);
+        match trace(cluster, types, listed, ir, object.id, *guide, "guide") {
+            Ok(guide) => {
+                incomplete |= !guide.stated;
+                dropped.extend(guide.losses);
+                guide_curves.push(guide.selection);
+            }
+            Err(reason) => {
+                incomplete = true;
+                dropped.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "the guide of sweep feature object {:#x} does not read: {reason}; the sweep states its path, section and other guides",
+                    object.id
+                )));
+            }
+        }
     }
     let scaling = match scale(cluster, types, object, lists.end) {
         Ok(value) => value,

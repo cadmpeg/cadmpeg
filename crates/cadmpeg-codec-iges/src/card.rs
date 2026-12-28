@@ -100,7 +100,7 @@ impl SourceEnd {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LineEnding {
+pub(crate) enum LineEnding {
     Lf,
     CrLf,
     Cr,
@@ -393,11 +393,30 @@ fn absent_terminate_message(absent: AbsentTerminate) -> String {
     }
 }
 
+/// Splits the first line from `input`, returning `(payload, ending, rest)`.
+/// Returns `None` for empty input; the last line without a terminator returns
+/// `LineEnding::None` and an empty `rest`.
+pub(crate) fn next_line(input: &[u8]) -> Option<(&[u8], LineEnding, &[u8])> {
+    if input.is_empty() {
+        return None;
+    }
+    let Some(end) = memchr::memchr2(b'\r', b'\n', input) else {
+        return Some((input, LineEnding::None, &input[input.len()..]));
+    };
+    let (ending, len) = if input[end] == b'\r' && input.get(end + 1) == Some(&b'\n') {
+        (LineEnding::CrLf, 2)
+    } else if input[end] == b'\r' {
+        (LineEnding::Cr, 1)
+    } else {
+        (LineEnding::Lf, 1)
+    };
+    Some((&input[..end], ending, &input[end + len..]))
+}
+
 fn take_line(input: &[u8]) -> Option<(&[u8], &[u8])> {
-    let ending_at = memchr::memchr2(b'\r', b'\n', input)?;
-    let ending_len =
-        usize::from(input[ending_at] == b'\r' && input.get(ending_at + 1) == Some(&b'\n')) + 1;
-    Some((&input[..ending_at], &input[ending_at + ending_len..]))
+    next_line(input)
+        .filter(|(_, ending, _)| *ending != LineEnding::None)
+        .map(|(payload, _, rest)| (payload, rest))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -507,43 +526,29 @@ fn second_card_image<'a>(first: &'a [u8], rest: &'a [u8]) -> Option<&'a [u8]> {
 }
 
 fn exactly_one_start_card(bytes: &[u8]) -> bool {
-    let payload = match memchr::memchr2(b'\r', b'\n', bytes) {
-        Some(at) => {
-            let ending_len =
-                usize::from(bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n')) + 1;
-            if at.checked_add(ending_len) != Some(bytes.len()) {
-                return false;
-            }
-            &bytes[..at]
-        }
-        None => bytes,
+    let Some((payload, _, rest)) = next_line(bytes) else {
+        return false;
     };
-    payload.len() == CARD_WIDTH && matches!(header(payload), Some((b'S', 1..)))
+    rest.is_empty() && payload.len() == CARD_WIDTH && matches!(header(payload), Some((b'S', 1..)))
 }
 
 pub(crate) fn whole_file_fixed_ascii(bytes: &[u8]) -> bool {
     if exactly_one_start_card(bytes) {
         return true;
     }
-    let Some(at) = memchr::memchr2(b'\r', b'\n', bytes) else {
+    let Some((first, ending, rest)) = next_line(bytes) else {
         return false;
     };
-    let ending_len = usize::from(bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n')) + 1;
-    let Some(rest) = at.checked_add(ending_len).and_then(|end| bytes.get(end..)) else {
-        return false;
-    };
-    let first = &bytes[..at];
-    if first.len() != CARD_WIDTH || !matches!(header(first), Some((b'S', 1..))) {
+    if ending == LineEnding::None
+        || first.len() != CARD_WIDTH
+        || !matches!(header(first), Some((b'S', 1..)))
+    {
         return false;
     }
-    let Some(second_at) = memchr::memchr2(b'\r', b'\n', rest) else {
-        return !rest.is_empty() && rest.len() < CARD_WIDTH;
+    let Some((second, _, tail)) = next_line(rest) else {
+        return false;
     };
-    let second_ending =
-        usize::from(rest[second_at] == b'\r' && rest.get(second_at + 1) == Some(&b'\n')) + 1;
-    second_at > 0
-        && second_at < CARD_WIDTH
-        && second_at.checked_add(second_ending) == Some(rest.len())
+    !second.is_empty() && second.len() < CARD_WIDTH && tail.is_empty()
 }
 
 pub(crate) fn detect_fixed_ascii(prefix: &[u8]) -> Confidence {
@@ -577,26 +582,12 @@ fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
     let mut lines = Vec::new();
     let mut start = 0_usize;
     let mut terminated = false;
-    while start < source.len() {
-        let relative_end = memchr::memchr2(b'\r', b'\n', &source[start..]);
-        let (payload_end, ending, next) = match relative_end {
-            Some(relative) => {
-                let end = start
-                    .checked_add(relative)
-                    .ok_or_else(|| CodecError::Malformed("IGES line offset overflow".into()))?;
-                if source[end] == b'\r' && source.get(end + 1) == Some(&b'\n') {
-                    (end, LineEnding::CrLf, end + 2)
-                } else if source[end] == b'\r' {
-                    (end, LineEnding::Cr, end + 1)
-                } else {
-                    (end, LineEnding::Lf, end + 1)
-                }
-            }
-            None => (source.len(), LineEnding::None, source.len()),
-        };
-        let payload_width = payload_end
-            .checked_sub(start)
-            .ok_or_else(|| CodecError::Malformed("IGES line offset exceeds payload".into()))?;
+    while let Some((line_payload, ending, rest)) = next_line(&source[start..]) {
+        let payload_width = line_payload.len();
+        let payload_end = start
+            .checked_add(payload_width)
+            .ok_or_else(|| CodecError::Malformed("IGES line offset overflow".into()))?;
+        let next = source.len() - rest.len();
         let cards = if payload_width > CARD_WIDTH && !terminated {
             let fixed_end = start
                 .checked_add(CARD_WIDTH)

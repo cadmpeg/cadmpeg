@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::{CodecError, ReadSeek};
 
 use super::arena::DecodeArena;
-use super::budget::{DecodeBudget, DepthGuard};
+use super::budget::{Charge, DecodeBudget, DepthGuard};
 use super::demand::{DecodeDemand, Product};
 use super::depth::DecodeDepth;
 use super::policy::DecodePolicy;
@@ -88,7 +88,7 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Self, CodecError> {
         let ctx = Self::new(arena, policy, demand);
         ctx.budget
-            .charge_input(input_bytes, "admit loaded input length")?;
+            .charge_for(Charge::Input, input_bytes, "admit loaded input length")?;
         Ok(ctx)
     }
 
@@ -128,35 +128,22 @@ impl<'a> DecodeContext<'a> {
         policy: &DecodePolicy,
         demand: impl Into<DecodeDemand>,
     ) -> Result<(Self, View<'a>), CodecError> {
-        Self::from_bytes_limit(bytes, arena, policy, demand.into()).map_err(Into::into)
-    }
-
-    /// Builds a full-depth root context with a resource-only refusal channel.
-    pub fn from_root_bytes_limit(
-        bytes: &'a [u8],
-        arena: &'a DecodeArena,
-        policy: &DecodePolicy,
-    ) -> Result<(Self, View<'a>), ResourceLimit> {
-        Self::from_bytes_limit(bytes, arena, policy, DecodeDemand::everything())
-    }
-
-    fn from_bytes_limit(
-        bytes: &'a [u8],
-        arena: &'a DecodeArena,
-        policy: &DecodePolicy,
-        demand: DecodeDemand,
-    ) -> Result<(Self, View<'a>), ResourceLimit> {
         let length = u64_from_index(bytes.len());
         if length > policy.limits.max_input_bytes {
-            return Err(root_limit(
-                ResourceFailure::BudgetExceeded,
-                policy.limits.max_input_bytes,
-                length,
-            ));
+            return Err(ResourceLimit {
+                scope: LimitScope::Session,
+                dimension: ResourceDimension::InputBytes,
+                reason: ResourceFailure::BudgetExceeded,
+                limit: policy.limits.max_input_bytes,
+                used: length,
+                additional: length - policy.limits.max_input_bytes,
+                operation: "read_root",
+            }
+            .into());
         }
         let ctx = DecodeContext {
             arena,
-            demand,
+            demand: demand.into(),
             budget: DecodeBudget::new(*policy, length),
             derived_spaces: Cell::new(0),
             companions: None,
@@ -240,7 +227,7 @@ impl<'a> DecodeContext<'a> {
     /// Returns [`CodecError::ResourceLimit`] where the input ceiling refuses
     /// the charge or a refusal already fused the session.
     pub fn charge_input(&self, bytes: u64, operation: &'static str) -> Result<(), CodecError> {
-        self.budget.charge_input(bytes, operation)
+        self.budget.charge_for(Charge::Input, bytes, operation)
     }
 
     /// Opens `bytes`, held in memory, as input of this session: charges them
@@ -358,7 +345,7 @@ impl<'a> DecodeContext<'a> {
 
     /// Charges admitted entities.
     pub fn charge_entities(&self, count: u64, operation: &'static str) -> Result<(), CodecError> {
-        self.budget.charge_entities(count, operation)
+        self.budget.charge_for(Charge::Entities, count, operation)
     }
 
     /// Admits the bytes and records of one optional output together.
@@ -478,37 +465,50 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Copies several input extents into one derived view.
-    pub fn concat_views(&self, inputs: &[View<'_>]) -> Result<View<'a>, CodecError> {
+    fn concat_slices<'b>(
+        &self,
+        inputs: impl Iterator<Item = &'b [u8]> + Clone,
+        empty_message: &'static str,
+        operation: &'static str,
+    ) -> Result<Vec<u8>, CodecError> {
         if let Some(limit) = self.budget.fused() {
             return Err(CodecError::ResourceLimit(limit));
         }
-        if inputs.is_empty() {
-            return Err(CodecError::Malformed(
-                "cannot concatenate an empty view list".into(),
-            ));
+        if inputs.clone().next().is_none() {
+            return Err(CodecError::Malformed(empty_message.into()));
         }
-        let total = inputs.iter().try_fold(0usize, |total, view| {
-            total.checked_add(view.window().len()).ok_or_else(|| {
+        let total = inputs.clone().try_fold(0_usize, |total, slice| {
+            total.checked_add(slice.len()).ok_or_else(|| {
                 self.budget.refuse(
                     ResourceDimension::RetainedBytes,
                     ResourceFailure::BudgetExceeded,
                     self.budget.policy().limits.max_retained_bytes,
                     u64_from_index(total),
-                    u64_from_index(view.window().len()),
-                    "concat_views",
+                    u64_from_index(slice.len()),
+                    operation,
                 )
             })
         })?;
-        self.retain_bytes(u64_from_index(total), "concat_views")?;
+        let total_bytes = u64_from_index(total);
+        self.retain_bytes(total_bytes, operation)?;
         let mut buffer = Vec::new();
         buffer.try_reserve_exact(total).map_err(|_| {
             self.budget
-                .retained_allocation_failed(u64_from_index(total), "concat_views")
+                .retained_allocation_failed(total_bytes, operation)
         })?;
-        for view in inputs {
-            buffer.extend_from_slice(view.window());
+        for slice in inputs {
+            buffer.extend_from_slice(slice);
         }
+        Ok(buffer)
+    }
+
+    /// Copies several input extents into one derived view.
+    pub fn concat_views(&self, inputs: &[View<'_>]) -> Result<View<'a>, CodecError> {
+        let buffer = self.concat_slices(
+            inputs.iter().map(|view| view.window()),
+            "cannot concatenate an empty view list",
+            "concat_views",
+        )?;
         let bytes = self.arena.alloc(buffer.into_boxed_slice());
         let space = self.allocate_space()?;
         Ok(View::over_space(bytes, space))
@@ -534,30 +534,11 @@ impl<'a> DecodeContext<'a> {
         inputs: &[Vec<u8>],
         operation: &'static str,
     ) -> Result<Vec<u8>, CodecError> {
-        if let Some(limit) = self.budget.fused() {
-            return Err(CodecError::ResourceLimit(limit));
-        }
-        if inputs.is_empty() {
-            return Err(CodecError::Malformed(
-                "cannot concatenate an empty buffer list".into(),
-            ));
-        }
-        let total = inputs.iter().try_fold(0_usize, |total, input| {
-            total.checked_add(input.len()).ok_or_else(|| {
-                CodecError::NotImplemented("retained concatenation exceeds usize".into())
-            })
-        })?;
-        let total_bytes = crate::decode::u64_from_index(total);
-        self.retain_bytes(total_bytes, operation)?;
-        let mut buffer = Vec::new();
-        buffer.try_reserve_exact(total).map_err(|_| {
-            self.budget
-                .retained_allocation_failed(total_bytes, operation)
-        })?;
-        for input in inputs {
-            buffer.extend_from_slice(input);
-        }
-        Ok(buffer)
+        self.concat_slices(
+            inputs.iter().map(Vec::as_slice),
+            "cannot concatenate an empty buffer list",
+            operation,
+        )
     }
 
     /// Registers a stored (uncompressed) child range as a space that borrows
@@ -603,30 +584,6 @@ impl<'a> DecodeContext<'a> {
             return Err(CodecError::ResourceLimit(limit));
         }
         Ok(())
-    }
-}
-
-fn root_limit(reason: ResourceFailure, limit: u64, used: u64) -> ResourceLimit {
-    if used <= limit {
-        return ResourceLimit {
-            scope: LimitScope::Session,
-            dimension: ResourceDimension::InputBytes,
-            reason,
-            limit,
-            used,
-            additional: 0,
-            operation: "read_root",
-        };
-    }
-    let additional = used - limit;
-    ResourceLimit {
-        scope: LimitScope::Session,
-        dimension: ResourceDimension::InputBytes,
-        reason,
-        limit,
-        used,
-        additional,
-        operation: "read_root",
     }
 }
 
@@ -676,7 +633,9 @@ impl<'a> ExpandWriter<'_, 'a> {
                 "expand_write",
             ));
         }
-        self.ctx.budget.charge_decompressed(len, "expand_write")?;
+        self.ctx
+            .budget
+            .charge_for(Charge::Decompressed, len, "expand_write")?;
         self.buffer.try_reserve(data.len()).map_err(|_| {
             self.ctx.fuse(
                 ResourceFailure::AllocationFailed,
