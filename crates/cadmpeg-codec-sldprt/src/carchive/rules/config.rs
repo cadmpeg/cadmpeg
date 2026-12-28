@@ -4,6 +4,7 @@
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat};
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 
 /// The first `swVersion` whose marker block writes a leading u32.
 const MARKER_COUNTED_SINCE: u32 = 12_000;
@@ -125,7 +126,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
                 .map(|k| r.p + k)
                 .find(|&at| isclass(r, at, &["moVisualProperties_c"]).unwrap_or(false))
             {
-                r.p = at;
+                r.jump(at)?;
             }
         }
     }
@@ -245,7 +246,7 @@ fn assembly_tail(
         };
         if next > r.p {
             parts.push(V::Bytes(r.slice(r.p, next - r.p).to_vec()));
-            r.p = next;
+            r.jump(next)?;
         }
         if isclass(r, r.p, &["moExplViewManager_c"])? {
             r.mark();
@@ -700,7 +701,7 @@ fn version_records(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-const UNIT_VALUE_AT: usize = 10;
+const UNIT_VALUE_AT: usize = 8;
 const UNIT_VALUE_MIN: f64 = 1.0e-12;
 const UNIT_VALUE_MAX: f64 = 1.0e12;
 
@@ -728,19 +729,17 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
     let mut objects = 0_u32;
     while r.p + 1 < end {
         let at = r.p;
-        let word = r.pu16(at)?;
-        let held = (word & 0x8000 != 0 && word != u16::MAX)
-            .then(|| r.known.get(&u32::from(word & 0x7fff)).cloned())
-            .flatten();
-        let declared = word == u16::MAX && declared_class(r, at).is_some();
-        let kind = r.pu32(at + 2).unwrap_or(0);
+        let held = r.tagged_class_at(at).cloned();
+        let declared = r.pu16(at)? == u16::MAX && declared_class(r, at).is_some();
+        let body = r.tag_end(at);
+        let kind = r.pu32(body).unwrap_or(0);
         let unit = held.as_deref().is_some_and(|class| {
             (class.ends_with("Units_c")
                 && (1..UNIT_KIND_LIMIT).contains(&kind)
-                && r.pf64(at + UNIT_VALUE_AT).is_ok_and(|v| {
+                && r.pf64(body + UNIT_VALUE_AT).is_ok_and(|v| {
                     v == 0.0 || (UNIT_VALUE_MIN..=UNIT_VALUE_MAX).contains(&v.abs())
                 }))
-                || (class.ends_with("Parameter_c") && parameter_header_at(r, at + 2))
+                || (class.ends_with("Parameter_c") && parameter_header_at(r, body))
         });
         if declared || unit {
             let read = r.attempt(|r| {
@@ -782,17 +781,9 @@ fn parameter_header_at(r: &Reader<'_>, body: usize) -> bool {
 /// The end of a `moNodeName_c` object written in place at `at`: its class
 /// tag or class declaration, then its `CString`.
 fn in_place_name_end(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let name = if r
-        .tagged_class_at(at)
-        .is_some_and(|class| &**class == "moNodeName_c")
-    {
-        at + if r.pu16(at).ok()? == 0x7fff { 6 } else { 2 }
-    } else if r.pu16(at).ok()? == u16::MAX && declared_class(r, at) == Some("moNodeName_c") {
-        at + 6 + "moNodeName_c".len()
-    } else {
-        return None;
-    };
-    r.cstring_end(name)
+    isclass(r, at, &["moNodeName_c"])
+        .ok()?
+        .then(|| r.cstring_end(r.body_at(at).ok()?))?
 }
 
 const STORED_PART_NAME_REACH: usize = 32;
@@ -831,7 +822,7 @@ fn stored_part_tail(r: &mut Reader<'_>) -> Res<()> {
     // configuration name, a little-endian u32, the external object of the definition's
     // file and values up to the next object.
     let name = r
-        .find(&[0xff, 0xfe, 0xff], r.p, r.p + STORED_PART_NAME_REACH)
+        .find(&STRING_MARKER, r.p, r.p + STORED_PART_NAME_REACH)
         .filter(|&at| r.zeros(r.p, at - r.p))
         .ok_or_else(|| bad(format!("stored part: no configuration name after +{}", r.p)))?;
     r.p = name;
@@ -869,7 +860,7 @@ fn skip_to_object(r: &mut Reader<'_>) -> Res<()> {
     let next = (r.p..r.p + STORED_PART_VALUES_REACH)
         .find(|&q| objat(r, q))
         .ok_or_else(|| bad(format!("stored part: no object after +{}", r.p)))?;
-    r.p = next;
+    r.jump(next)?;
     Ok(())
 }
 
@@ -1136,7 +1127,7 @@ pub(crate) fn relation(r: &mut Reader<'_>) -> Res<V> {
     let text = r.cstring()?;
     r.skip(6);
     r.ptr(Some(&["moRelEquationSide_c"]))?;
-    let Some(unit) = r.find(&[0xff, 0xfe, 0xff], r.p, r.p + RELATION_UNIT_GAP) else {
+    let Some(unit) = r.find(&STRING_MARKER, r.p, r.p + RELATION_UNIT_GAP) else {
         return Err(bad("relation: no unit name"));
     };
     r.p = unit;
@@ -1175,7 +1166,7 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
         }
     }
     r.cstring()?;
-    if r.eq(r.p, &[0xff, 0xfe, 0xff]) {
+    if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     }
     r.skip(16);
@@ -1198,7 +1189,7 @@ pub(crate) fn reldimension(r: &mut Reader<'_>) -> Res<V> {
     let Some(name) = quoted_name(r, r.p) else {
         return Err(bad("relation dimension: no name token"));
     };
-    while r.p < name && !r.eq(r.p, &[0xff, 0xfe, 0xff]) {
+    while r.p < name && !r.eq(r.p, &STRING_MARKER) {
         let saved = r.snapshot();
         match r.ptr(None) {
             Ok(_) => {}
@@ -1225,7 +1216,7 @@ pub(crate) fn dimrefwrapper(r: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn relglobalvar(r: &mut Reader<'_>) -> Res<V> {
     r.u16()?;
     let wrapper = r.ptr(Some(&["moGlobalVarRefWrapper_c"]))?;
-    while !r.eq(r.p, &[0xff, 0xfe, 0xff]) {
+    while !r.eq(r.p, &STRING_MARKER) {
         r.ptr(None)?;
     }
     Ok(V::from(wrapper))
@@ -1233,7 +1224,7 @@ pub(crate) fn relglobalvar(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn relsharedparam(r: &mut Reader<'_>) -> Res<V> {
     let wrapper = r.ptr(Some(&["moParameterRefWrapper_c"]))?;
-    while !r.eq(r.p, &[0xff, 0xfe, 0xff]) {
+    while !r.eq(r.p, &STRING_MARKER) {
         r.ptr(None)?;
     }
     r.cstring()?;
@@ -1246,7 +1237,7 @@ pub(crate) fn relsharedparam(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn compglobalvar(r: &mut Reader<'_>) -> Res<V> {
     let component = r.ptr(Some(&["moUnitComponent_c"]))?;
-    let Some(name) = r.find(&[0xff, 0xfe, 0xff], r.p, r.p + GLOBAL_VAR_GAP) else {
+    let Some(name) = r.find(&STRING_MARKER, r.p, r.p + GLOBAL_VAR_GAP) else {
         return Err(bad("global variable: no name"));
     };
     r.p = name;
@@ -1256,10 +1247,11 @@ pub(crate) fn compglobalvar(r: &mut Reader<'_>) -> Res<V> {
 fn quoted_name(r: &Reader<'_>, from: usize) -> Option<usize> {
     let mut at = from;
     loop {
-        at = r.find(&[0xff, 0xfe, 0xff], at, from + NAME_TOKEN_REACH)?;
-        let units = usize::from(r.byte(at + 3).ok()?);
-        let end = at + 4 + 2 * units;
-        if units > 0 && r.eq(at + 4, &[b'"', 0]) && r.eq(end, &[1, 0, 0, 0]) {
+        at = r.find(&STRING_MARKER, at, from + NAME_TOKEN_REACH)?;
+        let text = text_range(r.b, at);
+        if text.is_some_and(|text| {
+            !text.is_empty() && r.eq(text.start, &[b'"', 0]) && r.eq(text.end, &[1, 0, 0, 0])
+        }) {
             return Some(at);
         }
         at += 3;

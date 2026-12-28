@@ -41,3 +41,11 @@
 **Known.** `jt.md` §1 "The version field begins with ASCII" specifies byte-order framing for the file header, TOC entries, segment headers, and element headers. `jt.md` §5 "An Int32 Compressed Data Packet Mk. 2 begins with" specifies little-endian code words and big-endian probability-context entry counts for little-endian JT 9 files.
 
 **Need.** Save one simple part in little-endian and big-endian JT 9 with identical geometry, and compare the inflated LSG and type-7 segment payloads byte for byte.
+
+### JT-5265E. JT 9 vertex-array and composite hash algorithm
+
+**Question.** Which hash algorithm and input byte layout produce the trailing `u32 LE` hash fields in JT 9 topologically compressed mesh payloads?
+
+**Known.** `jt.md` §5 defines five trailing `u32 LE` hash fields: `composite_hash` after the outer topology packet vectors, `coordinate_hash` after the coordinate packets, `normal_hash` after the normal packets, `color_hash` after the color packets, and `texture_coordinate_hash` after each texture-coordinate channel's packets. Each field occupies four bytes immediately following its packet group.
+
+**Need.** Save a minimal JT 9 single-body part with lossless coordinates, normals, colors, and texture coordinates, flip one decoded coordinate value and one decoded attribute value in separate saves with identical quantization, and compare each trailing `u32 LE` hash field to identify the algorithm and exact input encoding.
