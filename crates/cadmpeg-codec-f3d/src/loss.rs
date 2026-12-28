@@ -388,7 +388,7 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDistanceFormAssumed,
     FeaturePatternOptimizedComputeAssumed,
     FeatureRectangularPatternDirectionTwoRecordAssumed,
-    /// The auxiliary selection links of a 215- or 216-byte direction remain native.
+    /// The auxiliary selection links of a 215-, 216-, or 495-byte direction remain native.
     FeatureRectangularPatternDirectionLinksNative,
     FeatureCircularPatternAxisLinksNative,
     FeatureRectangularPatternConstructionNative,

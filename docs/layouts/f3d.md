@@ -10129,7 +10129,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | a three-component origin in centimetres at offset 25 |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | a three-component displacement in centimetres at offset 49 |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | Sixteen zero bytes follow the displacement. |
-| 89 | 4 | `entity_kind` | `u32` | little | spec | Offset 89 stores u32 `8` |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | Offset 89 stores the u32 entity kind |
 | 93 | 24 | `negative_ones` | `f64[3]` | little | spec | offsets 93, 101, and 109 store f64 `-1.0` |
 | 117 | 4 | `selection_count` | `u32` | little | spec | Offset 117 stores u32 `1` |
 | 121 | 11 | `selection_reference` | `bytes[11]` | little | spec | the marked selection-operand reference starts at offset 121, followed by two zero bytes |
