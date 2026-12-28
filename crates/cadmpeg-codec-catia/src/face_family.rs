@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn an_ordinal_past_u32_names_the_family_that_recorded_it() {
         let face = |id: &str| FaceId::mint(id.to_owned()).expect("a face id");
-        let past = usize::from(u32::MAX) + 1;
+        let past = usize::try_from(u64::from(u32::MAX) + 1).expect("a face ordinal past u32");
         let mut families = FaceFamilies::default();
         let mesh = families.record_mesh_bound(face("catia:mesh:face#0"), 0, past, 0);
         let point = families.record_point_run(face("catia:point-run:face#0"), past);
