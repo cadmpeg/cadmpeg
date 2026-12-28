@@ -1161,29 +1161,11 @@ fn in_rings(point: Point2, rings: &[Vec<Point2>]) -> bool {
 }
 
 fn inner_point(rings: &[Vec<Point2>]) -> Option<Point2> {
-    let mut heights = rings
-        .iter()
-        .flatten()
-        .map(|point| point.v)
-        .collect::<Vec<_>>();
-    heights.sort_by(f64::total_cmp);
-    let v = heights
-        .windows(2)
-        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
-        .map(|gap| f64::midpoint(gap[0], gap[1]))?;
-    let mut crossings = Vec::new();
+    let mut bounded = Vec::with_capacity(rings.len());
     for ring in rings {
-        for (start, end) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            if (start.v > v) != (end.v > v) {
-                crossings.push(start.u + (v - start.v) * (end.u - start.u) / (end.v - start.v));
-            }
-        }
+        bounded.push((ring.as_slice(), super::cap_regions::ring_bounds(ring)?));
     }
-    crossings.sort_by(f64::total_cmp);
-    crossings
-        .chunks_exact(2)
-        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
-        .map(|stretch| Point2::new(f64::midpoint(stretch[0], stretch[1]), v))
+    super::cap_regions::deepest_point(bounded.into_iter(), 0.0).map(|(point, _)| point)
 }
 
 #[cfg(test)]

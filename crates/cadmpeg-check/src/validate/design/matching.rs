@@ -430,10 +430,18 @@ impl<'a> Matcher<'a> {
         let mut candidates = name_index.names.get(&target).cloned().unwrap_or_default();
         match name {
             TopoName::Bounded { faces, .. } => {
-                candidates.extend(self.bounded_candidates(faces));
+                if let Some(topology) = self.topology() {
+                    candidates.extend(self.incident(faces, &topology.edge_faces, &self.face_edges));
+                }
             }
             TopoName::Meeting { faces, .. } => {
-                candidates.extend(self.meeting(faces));
+                if let Some(topology) = self.topology() {
+                    candidates.extend(
+                        self.incident(faces, &topology.vertex_faces, &self.face_vertices)
+                            .into_iter()
+                            .filter(|vertex| topology.vertices.contains_key(vertex)),
+                    );
+                }
             }
             _ => {}
         }
@@ -476,16 +484,6 @@ impl<'a> Matcher<'a> {
         kept
     }
 
-    fn bounded_candidates(&self, faces: &BTreeSet<TopoName>) -> Vec<&'a str> {
-        let Some(topology) = self.topology() else {
-            return Vec::new();
-        };
-        if faces.is_empty() {
-            return topology.edges.keys().copied().collect();
-        }
-        self.incident(faces, &topology.edge_faces, &self.face_edges)
-    }
-
     fn incident(
         &self,
         faces: &BTreeSet<TopoName>,
@@ -520,18 +518,6 @@ impl<'a> Matcher<'a> {
                     .all(|side| adjacent.iter().any(|face| side.contains(face)))
             })
             .collect()
-    }
-
-    fn meeting(&self, faces: &BTreeSet<TopoName>) -> Vec<&'a str> {
-        let Some(topology) = self.topology() else {
-            return Vec::new();
-        };
-        if faces.is_empty() {
-            return topology.vertices.keys().copied().collect();
-        }
-        let mut vertices = self.incident(faces, &topology.vertex_faces, &self.face_vertices);
-        vertices.retain(|vertex| topology.vertices.contains_key(vertex));
-        vertices
     }
 }
 

@@ -79,7 +79,12 @@ fn against(
         let outward = topology.outward_normal(*slot)?.unit()?;
         match normal {
             None => normal = Some(outward),
-            Some(held) if 1.0 - held.dot(outward) <= EPS_SAME_NORMAL => {}
+            Some(held)
+                if crate::design::face_resolve::parallel_vectors(
+                    held,
+                    outward,
+                    EPS_SAME_NORMAL,
+                ) == Some(cadmpeg_ir::topology::Sense::Forward) => {}
             Some(_) => return None,
         }
         points.extend(face_points.stated(*slot));

@@ -182,9 +182,10 @@ impl std::error::Error for MeshBrepError {}
 impl MeshBrepError {
     pub(crate) const fn cause(&self) -> Cause {
         match self {
-            Self::AllDegenerate | Self::IndexOutOfRange { .. } | Self::NonFinitePosition { .. } => {
-                Cause::Unreadable
-            }
+            Self::AllDegenerate
+            | Self::IndexOutOfRange { .. }
+            | Self::NonFinitePosition { .. }
+            | Self::NonFinitePlacement => Cause::Unreadable,
             Self::Empty
             | Self::Collapsed
             | Self::TooLarge

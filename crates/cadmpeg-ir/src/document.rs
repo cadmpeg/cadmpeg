@@ -460,59 +460,64 @@ impl Serialize for CurveWire<'_> {
     }
 }
 
-struct ProceduralSurfaceWire<'a> {
-    owner: Option<&'a SurfaceId>,
-    procedural: &'a ProceduralSurface,
+trait ProceduralWireCarrier: procedural::ProceduralCarrier {
+    fn serialize_row<S: Serializer>(
+        owner: Self::Id,
+        procedural: &Self::Construction,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>;
 }
 
-impl Serialize for ProceduralSurfaceWire<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let owner = self.owner.ok_or_else(|| {
-            <S::Error as serde::ser::Error>::custom(format_args!(
-                "procedural surface {} has no unique owning surface",
-                self.procedural.id
-            ))
-        })?;
-        ProceduralSurfaceRow::new(owner.clone(), self.procedural).serialize(serializer)
+impl ProceduralWireCarrier for Surface {
+    fn serialize_row<S: Serializer>(
+        owner: SurfaceId,
+        procedural: &ProceduralSurface,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        ProceduralSurfaceRow::new(owner, procedural).serialize(serializer)
     }
 }
 
-impl crate::document::records::RecordWeight for ProceduralSurfaceWire<'_> {
+impl ProceduralWireCarrier for Curve {
+    fn serialize_row<S: Serializer>(
+        owner: CurveId,
+        procedural: &ProceduralCurve,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        ProceduralCurveRow::new(owner, procedural).serialize(serializer)
+    }
+}
+
+struct ProceduralWire<'a, C: ProceduralWireCarrier> {
+    owner: Option<&'a C::Id>,
+    procedural: &'a C::Construction,
+}
+
+impl<C: ProceduralWireCarrier> crate::document::records::RecordWeight for ProceduralWire<'_, C> {
     const HEAVY: bool = false;
 }
 
-struct ProceduralCurveWire<'a> {
-    owner: Option<&'a CurveId>,
-    procedural: &'a ProceduralCurve,
-}
-
-impl crate::document::records::RecordWeight for ProceduralCurveWire<'_> {
-    const HEAVY: bool = false;
-}
-
-impl Serialize for ProceduralCurveWire<'_> {
+impl<C: ProceduralWireCarrier> Serialize for ProceduralWire<'_, C> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
         let owner = self.owner.ok_or_else(|| {
             <S::Error as serde::ser::Error>::custom(format_args!(
-                "procedural curve {} has no unique owning curve",
-                self.procedural.id
+                "procedural {noun} {id} has no unique owning {noun}",
+                noun = C::NOUN,
+                id = C::construction_id_str(C::construction_id(self.procedural)),
             ))
         })?;
-        ProceduralCurveRow::new(owner.clone(), self.procedural).serialize(serializer)
+        C::serialize_row(owner.clone(), self.procedural, serializer)
     }
 }
 
 macro_rules! model_write_type {
     (surfaces, $ty:ty, $l:lifetime) => { Vec<SurfaceWire<$l>> };
     (curves, $ty:ty, $l:lifetime) => { Vec<CurveWire<$l>> };
-    (procedural_surfaces, $ty:ty, $l:lifetime) => { Vec<ProceduralSurfaceWire<$l>> };
-    (procedural_curves, $ty:ty, $l:lifetime) => { Vec<ProceduralCurveWire<$l>> };
+    (procedural_surfaces, $ty:ty, $l:lifetime) => { Vec<ProceduralWire<$l, Surface>> };
+    (procedural_curves, $ty:ty, $l:lifetime) => { Vec<ProceduralWire<$l, Curve>> };
     ($field:ident, $ty:ty, $l:lifetime) => { &$l Vec<$ty> };
 }
 
@@ -531,7 +536,7 @@ macro_rules! model_write_value {
             $model
                 .procedural_surfaces
                 .iter()
-                .map(|procedural| ProceduralSurfaceWire {
+                .map(|procedural| ProceduralWire::<Surface> {
                     owner: owners.get(procedural.id.as_str()),
                     procedural,
                 })
@@ -546,7 +551,7 @@ macro_rules! model_write_value {
             $model
                 .procedural_curves
                 .iter()
-                .map(|procedural| ProceduralCurveWire {
+                .map(|procedural| ProceduralWire::<Curve> {
                     owner: owners.get(procedural.id.as_str()),
                     procedural,
                 })
@@ -591,8 +596,8 @@ macro_rules! model_read_value {
 macro_rules! sorted_model_type {
     (surfaces, $ty:ty, $l:lifetime) => { Vec<SurfaceWire<$l>> };
     (curves, $ty:ty, $l:lifetime) => { Vec<CurveWire<$l>> };
-    (procedural_surfaces, $ty:ty, $l:lifetime) => { Vec<ProceduralSurfaceWire<$l>> };
-    (procedural_curves, $ty:ty, $l:lifetime) => { Vec<ProceduralCurveWire<$l>> };
+    (procedural_surfaces, $ty:ty, $l:lifetime) => { Vec<ProceduralWire<$l, Surface>> };
+    (procedural_curves, $ty:ty, $l:lifetime) => { Vec<ProceduralWire<$l, Curve>> };
     ($field:ident, $ty:ty, $l:lifetime) => { Vec<&$l $ty> };
 }
 
@@ -608,11 +613,11 @@ macro_rules! sorted_model_value {
             Vec::new()
         } else {
             let owners = $model.procedural_surface_owners();
-            sorted_rows(&$model.procedural_surfaces, |procedural| {
-                ProceduralSurfaceWire {
-                    owner: owners.get(procedural.id.as_str()),
-                    procedural,
-                }
+            sorted_rows(&$model.procedural_surfaces, |procedural| ProceduralWire::<
+                Surface,
+            > {
+                owner: owners.get(procedural.id.as_str()),
+                procedural,
             })
         }
     };
@@ -621,11 +626,11 @@ macro_rules! sorted_model_value {
             Vec::new()
         } else {
             let owners = $model.procedural_curve_owners();
-            sorted_rows(&$model.procedural_curves, |procedural| {
-                ProceduralCurveWire {
-                    owner: owners.get(procedural.id.as_str()),
-                    procedural,
-                }
+            sorted_rows(&$model.procedural_curves, |procedural| ProceduralWire::<
+                Curve,
+            > {
+                owner: owners.get(procedural.id.as_str()),
+                procedural,
             })
         }
     };
@@ -978,7 +983,7 @@ macro_rules! declare_topology {
 
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 let wire = TopologyReadWire {
-                    $($field: home.arena_keeping_spans(stringify!($field), model_read_id!($field, $ty)),)*
+                    $($field: home.arena(stringify!($field), model_read_id!($field, $ty), true),)*
                 };
                 let read = Self::from_read_wire(wire, &mut |arena, id, error| {
                     home.give_up_record(arena, id, &error);
@@ -1003,7 +1008,7 @@ macro_rules! declare_topology {
                 for wire in procedural_surfaces {
                     let (owner, procedural) = wire.into_parts();
                     let id = procedural.id.as_str().to_owned();
-                    let attached = admission.add_surface(&mut topology, &owner, procedural);
+                    let attached = admission.add(&mut topology, &owner, procedural);
                     if let Some(error) = procedural::refusal(attached) {
                         refused("procedural_surfaces", &id, error)?;
                     }
@@ -1011,7 +1016,7 @@ macro_rules! declare_topology {
                 for wire in procedural_curves {
                     let (owner, procedural) = wire.into_parts();
                     let id = procedural.id.as_str().to_owned();
-                    let attached = admission.add_curve(&mut topology, &owner, procedural);
+                    let attached = admission.add(&mut topology, &owner, procedural);
                     if let Some(error) = procedural::refusal(attached) {
                         refused("procedural_curves", &id, error)?;
                     }
@@ -1226,7 +1231,7 @@ macro_rules! declare_design {
 
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
-                    $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
+                    $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity, false),)*
                     names: home.names(),
                 }
             }
@@ -1310,7 +1315,7 @@ macro_rules! declare_process {
 
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
-                    $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
+                    $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity, false),)*
                 }
             }
 
@@ -2018,7 +2023,7 @@ macro_rules! declare_model_wire {
 
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
-                    $($field: home.arena(stringify!($field), model_read_id!($field, $ty)),)*
+                    $($field: home.arena(stringify!($field), model_read_id!($field, $ty), false),)*
                 }
             }
         }
@@ -2391,26 +2396,14 @@ impl<'a, Id> ProceduralOwners<'a, Id> {
     }
 }
 
-impl<'a> ProceduralOwners<'a, SurfaceId> {
-    /// Returns the unique owning surface of every construction that
-    /// `surfaces` names.
-    #[must_use]
-    pub fn of_surfaces(surfaces: &'a [Surface]) -> Self {
-        Self::collect(surfaces.iter().filter_map(|surface| {
-            let construction = surface.geometry.procedural_construction()?;
-            Some((construction.as_str(), &surface.id))
-        }))
-    }
-}
-
-impl<'a> ProceduralOwners<'a, CurveId> {
-    /// Returns the unique owning curve of every construction that `curves`
+impl<'a, Id> ProceduralOwners<'a, Id> {
+    /// Returns the unique owning carrier of every construction that `carriers`
     /// names.
     #[must_use]
-    pub fn of_curves(curves: &'a [Curve]) -> Self {
-        Self::collect(curves.iter().filter_map(|curve| {
-            let construction = curve.geometry.procedural_construction()?;
-            Some((construction.as_str(), &curve.id))
+    pub fn of<C: procedural::ProceduralCarrier<Id = Id>>(carriers: &'a [C]) -> Self {
+        Self::collect(carriers.iter().filter_map(|carrier| {
+            let construction = carrier.procedural_construction()?;
+            Some((C::construction_id_str(construction), carrier.id()))
         }))
     }
 }
@@ -2447,29 +2440,32 @@ impl Topology {
         &mut self.bodies[index]
     }
 
+    /// Returns the unique carrier that carries `construction`.
+    #[must_use]
+    pub fn procedural_owner<C: procedural::ProceduralCarrier>(
+        &self,
+        construction: &C::ConstructionId,
+    ) -> Option<&C::Id> {
+        let mut owners = C::carriers(self)
+            .iter()
+            .filter(|carrier| carrier.procedural_construction() == Some(construction));
+        let owner = owners.next()?.id();
+        owners.next().is_none().then_some(owner)
+    }
+
     /// Returns the unique surface that carries `construction`.
     #[must_use]
     pub fn procedural_surface_owner(
         &self,
         construction: &ProceduralSurfaceId,
     ) -> Option<&SurfaceId> {
-        let mut owners = self
-            .surfaces
-            .iter()
-            .filter(|surface| surface.geometry.procedural_construction() == Some(construction));
-        let owner = &owners.next()?.id;
-        owners.next().is_none().then_some(owner)
+        self.procedural_owner::<Surface>(construction)
     }
 
     /// Returns the unique curve that carries `construction`.
     #[must_use]
     pub fn procedural_curve_owner(&self, construction: &ProceduralCurveId) -> Option<&CurveId> {
-        let mut owners = self
-            .curves
-            .iter()
-            .filter(|curve| curve.geometry.procedural_construction() == Some(construction));
-        let owner = &owners.next()?.id;
-        owners.next().is_none().then_some(owner)
+        self.procedural_owner::<Curve>(construction)
     }
 
     /// Returns the unique owning surface of every procedural surface construction.
@@ -2477,7 +2473,7 @@ impl Topology {
     /// Each lookup equals [`Model::procedural_surface_owner`].
     #[must_use]
     pub fn procedural_surface_owners(&self) -> ProceduralOwners<'_, SurfaceId> {
-        ProceduralOwners::of_surfaces(&self.surfaces)
+        ProceduralOwners::of(&self.surfaces)
     }
 
     /// Returns the unique owning curve of every procedural curve construction.
@@ -2485,7 +2481,70 @@ impl Topology {
     /// Each lookup equals [`Model::procedural_curve_owner`].
     #[must_use]
     pub fn procedural_curve_owners(&self) -> ProceduralOwners<'_, CurveId> {
-        ProceduralOwners::of_curves(&self.curves)
+        ProceduralOwners::of(&self.curves)
+    }
+
+    /// Attach a procedural construction to its owning carrier.
+    pub fn add_procedural<C: procedural::ProceduralCarrier>(
+        &mut self,
+        owner: &C::Id,
+        procedural: C::Construction,
+    ) -> Result<(), ProceduralCarrierError> {
+        let owner_id = C::id_str(owner);
+        let construction_id = C::construction_id_str(C::construction_id(&procedural));
+        let index = procedural::owner_slot(
+            C::NOUN,
+            owner_id,
+            construction_id,
+            C::constructions(self).iter().any(|existing| {
+                C::construction_id_str(C::construction_id(existing)) == construction_id
+            }),
+            || {
+                let mut owner_index = None;
+                for (index, carrier) in C::carriers(self).iter().enumerate() {
+                    let is_owner = C::id_str(carrier.id()) == owner_id;
+                    if owner_index.is_none() && is_owner {
+                        owner_index = Some(index);
+                    }
+                    if !is_owner
+                        && carrier
+                            .procedural_construction()
+                            .is_some_and(|construction| {
+                                C::construction_id_str(construction) == construction_id
+                            })
+                    {
+                        return Err(C::id_str(carrier.id()));
+                    }
+                }
+                Ok(owner_index)
+            },
+        )?;
+        self.attach_procedural::<C>(index, procedural)
+    }
+
+    pub(crate) fn attach_procedural<C: procedural::ProceduralCarrier>(
+        &mut self,
+        index: usize,
+        procedural: C::Construction,
+    ) -> Result<(), ProceduralCarrierError> {
+        let (carriers, constructions) = C::carriers_and_constructions_mut(self);
+        carriers[index].attach(&procedural)?;
+        constructions.push(procedural);
+        Ok(())
+    }
+
+    /// Append a new carrier with the construction that defines it. The model
+    /// holds neither identity yet.
+    pub fn add_constructed<C: procedural::ProceduralCarrier>(
+        &mut self,
+        mut carrier: C,
+        procedural: C::Construction,
+    ) -> Result<(), ProceduralCarrierError> {
+        carrier.attach(&procedural)?;
+        let (carriers, constructions) = C::carriers_and_constructions_mut(self);
+        carriers.push(carrier);
+        constructions.push(procedural);
+        Ok(())
     }
 
     /// Attach a procedural surface to its owning carrier.
@@ -2494,46 +2553,7 @@ impl Topology {
         owner: &SurfaceId,
         procedural: ProceduralSurface,
     ) -> Result<(), ProceduralCarrierError> {
-        let index = add_procedural_slot(
-            "surface",
-            owner.as_str(),
-            procedural.id.as_str(),
-            &self.surfaces,
-            |c| {
-                (
-                    c.id.as_str(),
-                    c.geometry
-                        .procedural_construction()
-                        .map(ProceduralSurfaceId::as_str),
-                )
-            },
-            &self.procedural_surfaces,
-            |p| p.id.as_str(),
-        )?;
-        self.attach_procedural_surface(index, procedural)
-    }
-
-    fn attach_procedural_surface(
-        &mut self,
-        index: usize,
-        procedural: ProceduralSurface,
-    ) -> Result<(), ProceduralCarrierError> {
-        self.surfaces[index].attach(&procedural)?;
-        self.procedural_surfaces.push(procedural);
-        Ok(())
-    }
-
-    /// Append a new surface with the construction that defines it. The model
-    /// holds neither identity yet.
-    pub fn add_constructed_surface(
-        &mut self,
-        mut surface: Surface,
-        procedural: ProceduralSurface,
-    ) -> Result<(), ProceduralCarrierError> {
-        surface.attach(&procedural)?;
-        self.surfaces.push(surface);
-        self.procedural_surfaces.push(procedural);
-        Ok(())
+        self.add_procedural::<Surface>(owner, procedural)
     }
 
     /// Attach a procedural curve to its owning carrier.
@@ -2542,80 +2562,8 @@ impl Topology {
         owner: &CurveId,
         procedural: ProceduralCurve,
     ) -> Result<(), ProceduralCarrierError> {
-        let index = add_procedural_slot(
-            "curve",
-            owner.as_str(),
-            procedural.id.as_str(),
-            &self.curves,
-            |c| {
-                (
-                    c.id.as_str(),
-                    c.geometry
-                        .procedural_construction()
-                        .map(ProceduralCurveId::as_str),
-                )
-            },
-            &self.procedural_curves,
-            |p| p.id.as_str(),
-        )?;
-        self.attach_procedural_curve(index, procedural)
+        self.add_procedural::<Curve>(owner, procedural)
     }
-
-    fn attach_procedural_curve(
-        &mut self,
-        index: usize,
-        procedural: ProceduralCurve,
-    ) -> Result<(), ProceduralCarrierError> {
-        self.curves[index].attach(&procedural)?;
-        self.procedural_curves.push(procedural);
-        Ok(())
-    }
-
-    /// Append a new curve with the construction that defines it. The model
-    /// holds neither identity yet.
-    pub fn add_constructed_curve(
-        &mut self,
-        mut curve: Curve,
-        procedural: ProceduralCurve,
-    ) -> Result<(), ProceduralCarrierError> {
-        curve.attach(&procedural)?;
-        self.curves.push(curve);
-        self.procedural_curves.push(procedural);
-        Ok(())
-    }
-}
-
-fn add_procedural_slot<'text, C, P>(
-    noun: &str,
-    owner: &str,
-    construction_id: &str,
-    carriers: &'text [C],
-    carrier_ids: impl Fn(&'text C) -> (&'text str, Option<&'text str>),
-    constructions: &[P],
-    existing_id: impl Fn(&P) -> &str,
-) -> Result<usize, ProceduralCarrierError> {
-    procedural::owner_slot(
-        noun,
-        owner,
-        construction_id,
-        constructions
-            .iter()
-            .any(|existing| existing_id(existing) == construction_id),
-        || {
-            let mut owner_index = None;
-            for (index, carrier) in carriers.iter().enumerate() {
-                let (id, attached) = carrier_ids(carrier);
-                let is_owner = id == owner;
-                if owner_index.is_none() && is_owner {
-                    owner_index = Some(index);
-                }
-                if !is_owner && attached == Some(construction_id) {
-                    return Err(id);
-                }
-            }
-            Ok(owner_index)
-        },
-    )
 }
 
 fn check_ir_version<E: serde::de::Error>(version: Option<&serde_json::Value>) -> Result<(), E> {
@@ -2895,6 +2843,24 @@ struct CadIrReadWire {
 }
 
 impl CadIr {
+    /// Visits every typed identity reference in `geometry` and `model` without
+    /// serializing to JSON.
+    #[doc(hidden)]
+    pub fn visit_identity_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        use crate::schema::rewrite::typed::RewriteIdentities;
+        macro_rules! visit_arenas {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+                $(self.$home.$field.visit_identity_references(ctx, visitor)?;)*
+            };
+        }
+        arena_registry!(visit_arenas);
+        Ok(())
+    }
+
     pub(crate) fn serialize_erased(
         &self,
         serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,
