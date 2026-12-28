@@ -139,14 +139,20 @@ fn zip_compact_targets<T, const N: usize>(
         .map_err(|_| "compact index count mismatch".to_string())
 }
 
+pub(in crate::native::om) struct IndexRowQuad<'a> {
+    pub(in crate::native::om) indices: &'a [u32; 4],
+    pub(in crate::native::om) raw: &'a [NativeBytes<Vec<u8>>; 4],
+    pub(in crate::native::om) offsets: [u64; 4],
+}
+
 pub(in crate::native::om) fn build_index_row<T>(
     first: (u32, &[u8], u64),
     flag: u8,
-    indices: (&[u32; 4], &[NativeBytes<Vec<u8>>; 4], [u64; 4]),
+    indices: IndexRowQuad<'_>,
     targets: [T; 4],
     source_offset: u64,
 ) -> Result<IndexRow<T, u64>, String> {
-    let indices_out = zip_compact_targets(indices.0, indices.1, targets)?;
+    let indices_out = zip_compact_targets(indices.indices, indices.raw, targets)?;
     let first_atom = atom(first.0, first.1, "first_index/raw_first_index")?;
     let flag = LinkedIndexFlag::try_from(flag).map_err(|_| "flag: must be 3 or 7")?;
     let frame = IndexRow::<T, u64>::new(first_atom, flag, indices_out, source_offset)
@@ -156,7 +162,7 @@ pub(in crate::native::om) fn build_index_row<T>(
         first.2,
         "first_index_source_offset",
     )?;
-    check_offsets(frame.indices().map(|index| index.offset), indices.2)?;
+    check_offsets(frame.indices().map(|index| index.offset), indices.offsets)?;
     Ok(frame)
 }
 
@@ -340,7 +346,11 @@ impl TryFrom<DataBlockIndexRowWire> for DataBlockIndexRow {
                 wire.first_index_source_offset,
             ),
             wire.flag,
-            (&wire.indices, &wire.raw_indices, wire.index_source_offsets),
+            IndexRowQuad {
+                indices: &wire.indices,
+                raw: &wire.raw_indices,
+                offsets: wire.index_source_offsets,
+            },
             wire.data_blocks,
             wire.meta.source_offset,
         )?;

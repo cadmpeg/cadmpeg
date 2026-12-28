@@ -5,6 +5,7 @@ use super::{ClassDefinition, FieldDefinition};
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
+#[derive(Clone, Copy)]
 struct RegistryDefinitionHead<'a> {
     id: &'a str,
     name: &'a str,

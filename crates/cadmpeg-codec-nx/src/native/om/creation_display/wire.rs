@@ -4,7 +4,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::super::column_row::wire::{
-    build_index_row, build_linked_row, build_target_row, LinkedRowEncodingWire,
+    build_index_row, build_linked_row, build_target_row, IndexRowQuad, LinkedRowEncodingWire,
     TargetRowEncodingWire,
 };
 use super::{
@@ -153,7 +153,11 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                 let row = build_index_row(
                     (first_index, &raw_first_index, first_index_source_offset),
                     flag,
-                    (&indices, &raw_indices, index_source_offsets),
+                    IndexRowQuad {
+                        indices: &indices,
+                        raw: &raw_indices,
+                        offsets: index_source_offsets,
+                    },
                     [(), (), (), ()],
                     wire.source_offset,
                 )?;
