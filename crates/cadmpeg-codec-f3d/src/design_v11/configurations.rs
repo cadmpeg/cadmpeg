@@ -28,7 +28,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::write::{edit_dropped, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::{
     DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     PartNumber,
@@ -37,7 +37,6 @@ use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::program::ParameterProgram;
-use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::ProductDefinition;
@@ -414,18 +413,17 @@ struct Charges {
 
 impl Restated {
     pub(crate) fn into_rows(self, losses: &mut Vec<LossNote>) -> RestatedRows {
-        losses.extend(edit_dropped(
-            EntityKind::DesignConfiguration,
+        losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignConfiguration).note(
             "F3D",
             "drops these configuration edits, which a row of the configuration table cannot state",
             self.charges.unstated,
         ));
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these parameter cells with the cached value each names: the writer cannot evaluate the cell's expression in the configuration of its row",
             self.charges.uncached,
         ));
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these parameter cells with the value of their expression in the configuration of their row in place of the value the configuration states, which that expression does not give there: a cell caches the value of its expression (f3d.md §1.2)",
             self.charges.stale,
@@ -823,7 +821,15 @@ fn overlay(
         .values()
         .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
-    let evaluations = |overrides| evaluations(overrides, &scoped, input.parameters, input.programs);
+    let evaluations = |overrides| {
+        parameter_values(
+            overrides,
+            &scoped,
+            input.parameters,
+            input.programs,
+            ParameterValueSource::EvaluatedOnly,
+        )
+    };
     let evaluated = evaluations(&resolved);
     let before = evaluations(&projected);
     for (id, stated) in &resolved.parameters {
@@ -1045,29 +1051,23 @@ fn overlay(
     }
 }
 
-/// The value of the expression of each parameter of `scoped` that has one in
-/// a configuration that resolves `overrides` (cadir-v11.md §5.11,
-/// Resolution): its override's expression, else its own. Each reference
-/// takes the value of the referenced parameter's expression, else the
-/// parameter's cache in the configuration.
-fn evaluations<'a>(
-    overrides: &'a Overrides,
-    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
-    parameters: &'a [DesignParameter],
-    programs: &'a [ParameterProgram],
-) -> HashMap<&'a ParameterId, ParameterValue> {
-    let [evaluated, _] = evaluated_and_held(overrides, scoped, parameters, programs);
-    evaluated
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ParameterValueSource {
+    EvaluatedOnly,
+    EvaluatedOrCached,
 }
 
-/// [`evaluations`], and the value of each parameter of `scoped` that has one:
-/// its expression's, else its cache in the configuration.
-fn evaluated_and_held<'a>(
+/// The value of each parameter of `scoped` under `overrides` (cadir-v11.md
+/// §5.11, Resolution): its expression's value (evaluated with referenced
+/// expression values or configuration caches), or with
+/// [`ParameterValueSource::EvaluatedOrCached`] falling back to its cache.
+pub(super) fn parameter_values<'a>(
     overrides: &'a Overrides,
     scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
     parameters: &'a [DesignParameter],
     programs: &'a [ParameterProgram],
-) -> [HashMap<&'a ParameterId, ParameterValue>; 2] {
+    source: ParameterValueSource,
+) -> HashMap<&'a ParameterId, ParameterValue> {
     let caches = overrides.parameter_caches(parameters, programs);
     let parameters: Vec<_> = scoped.values().copied().collect();
     let formulas = Formulas::new(parameters.iter().copied(), |parameter, _| {
@@ -1083,14 +1083,21 @@ fn evaluated_and_held<'a>(
     let mut found = HashMap::new();
     let held = formulas.settle(|place, evaluated| {
         let id = &parameters[place].id;
-        if let Some(value) = &evaluated {
-            found.insert(id, value.clone());
+        if source == ParameterValueSource::EvaluatedOnly {
+            if let Some(value) = &evaluated {
+                found.insert(id, value.clone());
+            }
         }
         evaluated.or_else(|| caches.get(id).copied().cloned())
     });
-    let held = parameters.iter().zip(held);
-    let held = held.filter_map(|(parameter, value)| Some((&parameter.id, value?)));
-    [found, held.collect()]
+    if source == ParameterValueSource::EvaluatedOnly {
+        return found;
+    }
+    parameters
+        .iter()
+        .zip(held)
+        .filter_map(|(parameter, value)| Some((&parameter.id, value?)))
+        .collect()
 }
 
 pub(crate) fn agree(left: &CellValue, right: &CellValue, tolerances: &Tolerances) -> bool {
@@ -1241,13 +1248,9 @@ pub(crate) fn spelled(
     expression: &Expression,
     names: &HashMap<&ParameterId, &str>,
 ) -> Option<String> {
-    formula::print(expression, &|id| names.get(id).copied(), number)
-}
-
-fn number(value: f64, unit: &Unit) -> Option<String> {
-    match unit.0.as_slice() {
-        [] => Some(format!("{value}")),
-        [factor] if factor.power.get() == 1 => Some(format!("{value} {}", factor.symbol.name())),
-        _ => None,
-    }
+    formula::print(
+        expression,
+        &|id| names.get(id).copied(),
+        crate::design::parameters::fusion_literal,
+    )
 }

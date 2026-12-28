@@ -643,13 +643,13 @@ mod tests {
                 .into_iter()
                 .filter_map(super::corner_carrier)
                 .collect::<Vec<_>>();
-            super::corner(&carriers).map(cadmpeg_ir::units::FinitePoint2::get)
+            super::corner(&carriers).map(cadmpeg_ir::scalar::FinitePoint2::get)
         };
         assert_eq!(meet(&line, &reference), Some(Point2::new(1.0, 1.0)));
         assert_eq!(meet(&line, &arc), Some(Point2::new(2.0, 1.0)));
         assert_eq!(meet(&reference, &arc), None);
         let point = SectionGeometry::Point {
-            position: cadmpeg_ir::units::FinitePoint2::new(Point2::new(0.0, 0.0))
+            position: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(0.0, 0.0))
                 .expect("finite point"),
         };
         assert_eq!(meet(&line, &point), None);

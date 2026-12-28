@@ -14,27 +14,29 @@ fn a_work_point_names_an_origin_plane_only_when_coincident() {
         let selection = DesignWorkPointOriginPlaneSelection::try_new(
             record_index,
             DesignWorkPointOriginPlaneSelectionDraft {
-                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("296".to_owned())
-                    .unwrap(),
-                asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-                asset_id_offset: 10,
-                context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
-                    .to_owned()
-                    .try_into()
-                    .unwrap(),
-                context_id_offset: 50,
-                serialization_form:
-                    cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
-                identity_record_index: record_index + 3,
-                identity_record_offset: 100,
+                header: cadmpeg_f3d_native::records::feature::work_geometry::WorkPointSelectionHeaderDraft {
+                    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("296".to_owned())
+                        .unwrap(),
+                    asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+                        .to_owned()
+                        .try_into()
+                        .unwrap(),
+                    asset_id_offset: 10,
+                    context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
+                        .to_owned()
+                        .try_into()
+                        .unwrap(),
+                    context_id_offset: 50,
+                    serialization_form:
+                        cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
+                    identity_record_index: record_index + 3,
+                    identity_record_offset: 100,
+                    next_record_index: record_index + 4,
+                    next_byte_offset: 129,
+                },
                 primary_identity,
                 primary_identity_offset: 121,
                 plane,
-                next_record_index: record_index + 4,
-                next_byte_offset: 129,
             },
         )
         .unwrap();

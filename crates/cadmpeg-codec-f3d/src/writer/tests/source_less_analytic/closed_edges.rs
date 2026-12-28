@@ -31,7 +31,10 @@ fn generated_source_less_closed_circle_edge_without_range_spans_one_revolution()
                 })
             })
         })
-        .map(|edge| edge.param_range().map(cadmpeg_ir::units::FiniteVector::get))
+        .map(|edge| {
+            edge.param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get)
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         circle_ranges,

@@ -26,7 +26,7 @@ pub(super) fn lift_plane_pcurve(
 
 const PLANE_CURVE_TOLERANCE_MM: f64 = 1.0e-3;
 
-pub(super) fn project_curve(
+pub(in crate::families::freeform) fn project_curve(
     curve: &NurbsCurve,
     plane: &PlaneSurface,
     refusal: &mut LaneRefusals,

@@ -24,9 +24,9 @@ use cadmpeg_ir::document::Design;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::report::strictness::Strictness;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 

@@ -4,9 +4,9 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::scan::Scan;
@@ -62,9 +62,10 @@ pub(crate) fn attach_container_layer(
     scan: &Scan,
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
+    losses: &mut Vec<LossNote>,
     typed_native: TypedNative,
 ) -> Result<(), CodecError> {
-    attach::attach_container_layer(ctx, ir, scan, annotations, unknowns, typed_native)
+    attach::attach_container_layer(ctx, ir, scan, annotations, unknowns, losses, typed_native)
 }
 
 pub(crate) fn admit_construction_records(

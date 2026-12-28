@@ -17,10 +17,10 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
 use super::SketchRecords;
-use crate::checked::RelaxedUnitVector2;
+use crate::checked::{is_unit_pair, RelaxedDeviation};
 use crate::classes::{EARLY_SKETCH, SKETCH_SUPPORTS};
 use crate::classes::{ELEMENT_PREFIX, FIT_POINT_CLASS, PROJECTED_CLASSES};
 use crate::design_feature::DesignFeatureTransfer;
@@ -339,7 +339,7 @@ fn point_of([origin_u, origin_v]: [FiniteReal; 2]) -> PlanarCurve {
 
 pub(crate) fn line_of(scalars: [FiniteReal; 7]) -> Option<PlanarCurve> {
     let [origin_u, origin_v, dir_u, dir_v, bound0, bound1, marker] = scalars;
-    RelaxedUnitVector2::from_hypot([dir_u.get(), dir_v.get()])?;
+    is_unit_pair::<RelaxedDeviation>([dir_u.get(), dir_v.get()]).then_some(())?;
     trace(marker)?;
     if bound0.get() == bound1.get() {
         return None;

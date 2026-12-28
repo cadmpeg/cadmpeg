@@ -16,7 +16,103 @@ use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::CadIr;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PrimitiveSolidKind {
+    Block,
+    RightAngularWedge,
+    RightCircularCylinder,
+    RightCircularConeFrustum,
+    Sphere,
+    Torus,
+    Ellipsoid,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PrimitiveLayout {
+    pub(crate) kind: PrimitiveSolidKind,
+    pub(crate) dimension_names: &'static [&'static str],
+    pub(crate) origin_start: usize,
+    pub(crate) x_axis_start: Option<usize>,
+    pub(crate) z_axis_start: Option<usize>,
+    pub(crate) last_dimension_default: Option<f64>,
+}
+
+pub(crate) const fn primitive_layout(entity_type: i64) -> Option<PrimitiveLayout> {
+    use PrimitiveSolidKind as K;
+    const fn row(
+        kind: PrimitiveSolidKind,
+        dimension_names: &'static [&'static str],
+        origin_start: usize,
+        x_axis_start: Option<usize>,
+        z_axis_start: Option<usize>,
+        last_dimension_default: Option<f64>,
+    ) -> PrimitiveLayout {
+        PrimitiveLayout {
+            kind,
+            dimension_names,
+            origin_start,
+            x_axis_start,
+            z_axis_start,
+            last_dimension_default,
+        }
+    }
+    Some(match entity_type {
+        150 => row(
+            K::Block,
+            &["x_length", "y_length", "z_length"],
+            4,
+            Some(7),
+            Some(10),
+            None,
+        ),
+        152 => row(
+            K::RightAngularWedge,
+            &["x_length", "y_length", "z_length", "top_x_length"],
+            5,
+            Some(8),
+            Some(11),
+            None,
+        ),
+        154 => row(
+            K::RightCircularCylinder,
+            &["height", "radius"],
+            3,
+            None,
+            Some(6),
+            None,
+        ),
+        156 => row(
+            K::RightCircularConeFrustum,
+            &["height", "large_radius", "small_radius"],
+            4,
+            None,
+            Some(7),
+            Some(0.0),
+        ),
+        158 => row(K::Sphere, &["radius"], 2, None, None, None),
+        160 => row(
+            K::Torus,
+            &["major_radius", "minor_radius"],
+            3,
+            None,
+            Some(6),
+            None,
+        ),
+        168 => row(
+            K::Ellipsoid,
+            &["x_radius", "y_radius", "z_radius"],
+            4,
+            Some(7),
+            Some(10),
+            None,
+        ),
+        _ => return None,
+    })
+}
 
 fn vector_or(record: &ParameterRecord, start: usize, default: Vector3) -> Option<Vector3> {
     Some(Vector3::new(
@@ -147,12 +243,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| primitive_solid_type(entry.entity_type) && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_retained_geometry_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
@@ -165,20 +257,23 @@ pub(super) fn project(
             );
             continue;
         }
-        let dimension_count = match entry.entity_type {
-            150 | 156 | 168 => 3,
-            152 => 4,
-            154 | 160 => 2,
-            158 => 1,
-            _ => 0,
+        let Some(layout) = primitive_layout(entry.entity_type) else {
+            super::push_retained_geometry_loss(
+                &mut losses,
+                entry,
+                format_args!("primitive solid type is unsupported"),
+            );
+            continue;
         };
+        let dimension_count = layout.dimension_names.len();
         let mut dimensions = [0.0; 4];
         let mut dimensions_present = true;
         for (index, dimension) in dimensions.iter_mut().enumerate().take(dimension_count) {
-            let value = if entry.entity_type == 156 && index == 2 {
-                record.number_or(index + 1, 0.0)
-            } else {
-                record.number(index + 1)
+            let value = match layout.last_dimension_default {
+                Some(default) if index + 1 == dimension_count => {
+                    record.number_or(index + 1, default)
+                }
+                _ => record.number(index + 1),
             };
             if let Some(value) = value {
                 *dimension = value;
@@ -238,23 +333,12 @@ pub(super) fn project(
             );
             continue;
         }
-        let (origin_start, x_axis_start, z_axis_start) = match entry.entity_type {
-            150 => (4, Some(7), Some(10)),
-            152 => (5, Some(8), Some(11)),
-            154 => (3, None, Some(6)),
-            156 => (4, None, Some(7)),
-            158 => (2, None, None),
-            160 => (3, None, Some(6)),
-            168 => (4, Some(7), Some(10)),
-            _ => {
-                super::push_retained_geometry_loss(
-                    &mut losses,
-                    entry,
-                    format_args!("primitive solid type is unsupported"),
-                );
-                continue;
-            }
-        };
+        let PrimitiveLayout {
+            origin_start,
+            x_axis_start,
+            z_axis_start,
+            ..
+        } = layout;
         let Some(origin) = vector_or(record, origin_start, Vector3::new(0.0, 0.0, 0.0)) else {
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -307,12 +391,8 @@ pub(super) fn project(
         (entry.entity_type == 162 && matches!(entry.form, 0 | 1))
             || (entry.entity_type == 164 && entry.form == 0)
     }) {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_retained_geometry_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let Some(profile) = pointer(record, 1) else {
@@ -339,10 +419,12 @@ pub(super) fn project(
             );
             continue;
         }
-        let Some(amount) = record
-            .number_or(2, 1.0)
-            .filter(|value| value.is_finite() && *value > 0.0)
-        else {
+        let raw_amount = if entry.entity_type == 162 {
+            record.number_or(2, 1.0)
+        } else {
+            record.number(2)
+        };
+        let Some(amount) = raw_amount.filter(|value| value.is_finite() && *value > 0.0) else {
             super::push_retained_geometry_loss(
                 &mut losses,
                 entry,
@@ -413,12 +495,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 180 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_retained_geometry_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let Some(count) = record.count(1).filter(|count| *count > 2) else {
@@ -531,12 +609,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 182 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_retained_geometry_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let Some(tree) = pointer(record, 1).filter(|sequence| {

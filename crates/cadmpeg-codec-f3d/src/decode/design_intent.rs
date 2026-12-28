@@ -27,6 +27,7 @@ use super::prereqs::{
 use super::{extend_unique_assets, F3dLossCode};
 use crate::container::{self, ContainerScan};
 use crate::design::decode::dimension_frames as frames;
+use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -72,8 +73,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct DesignInputs<'a> {
     pub(super) ctx: &'a DecodeContext<'a>,
     pub(super) scan: &'a ContainerScan<'a>,
-    pub(super) prereqs: &'a ProductPrereqs,
-    pub(super) timelines: &'a [DesignFeatureTimeline],
+    pub(super) prereqs: &'a mut ProductPrereqs,
     pub(super) products: DesignProducts<'a>,
     pub(super) geometry: DesignGeometry<'a>,
 }
@@ -822,19 +822,19 @@ pub(crate) fn inject_failure(failure: fn() -> CodecError) {
     INJECTED_FAILURE.with(|slot| slot.set(Some(failure)));
 }
 
-pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
+pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
     #[cfg(test)]
     if let Some(failure) = INJECTED_FAILURE.with(std::cell::Cell::take) {
         return Err(failure());
     }
-    let &DesignInputs {
+    let DesignInputs {
         ctx,
         scan,
-        prereqs,
-        timelines,
+        prereqs: settled,
         ref products,
         ref geometry,
     } = inputs;
+    let prereqs = &*settled;
     let mut design = DesignNative {
         design_parameter_scopes: prereqs.design_parameter_scopes.clone(),
         design_record_headers: prereqs.record_headers(),
@@ -964,6 +964,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         pre_body_bounds,
         given_up_frames,
     ) = pre_sketch_res?;
+    let roles = crate::design::parameter_roles::ParameterRoles::new(
+        &settled.design_parameter_owners,
+        &settled.design_parameter_scopes,
+        settled
+            .design_feature_timelines
+            .as_deref()
+            .unwrap_or_default(),
+        &sketch_relations,
+        &sketch_texts,
+    );
+    losses.extend(roles.settle(&mut settled.design_parameters));
+    let prereqs = &*settled;
+    let timelines = prereqs.feature_timelines().unwrap_or_default();
     let (given_up_res, placements_res) = {
         let workers = cadmpeg_core::parallelism();
         let warm_targets: Vec<usize> = if workers > 1 {
@@ -1338,7 +1351,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_locus_groups = groups;
     design.design_dimension_null_locus_pairs = null_pairs;
     losses.extend(dim_losses);
-    charge_unread_dimension_frames(scan, &design, &mut losses)?;
     settle_companion_payloads(prereqs, &mut design, &mut losses);
     crate::design::dimensions::remove_dimension_frame_relations(
         &mut design.sketch_relations,
@@ -1705,6 +1717,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.body_history_tails = body_tails;
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
     losses.extend(shell_losses);
+    charge_unread_dimension_frames(
+        scan,
+        &design,
+        &crate::design::dimensions::owners_of_stated_parameters(
+            &prereqs.design_parameter_owners,
+            &prereqs.design_parameters,
+            &sketches.constraints,
+            &sketches.spatial_constraints,
+        ),
+        &mut losses,
+    )?;
     let unprofiled_at = losses.len();
     losses.extend(sketch_losses);
     let mut extrusions = crate::design::extrusions::read(
@@ -1744,6 +1767,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         ),
     );
     let profile_work = crate::design::geometry::ProfileGeometryWork::new();
+    let entity_operands = Operands::of(&design.design_entity_selection_operands);
     let sketch_resolution = crate::design::profile_select::SketchProfileResolution {
         entities: &prereqs.design_entity_headers,
         histories: &design.asm_histories,
@@ -1752,7 +1776,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         angular_tolerance: geometry.tolerances.angular.get(),
         paths: crate::design::profile_select::EntitySelectionPathResolution {
             profile_curves: &design.design_profile_curve_selections,
-            operands: &design.design_entity_selection_operands,
+            operands: &entity_operands,
             placements: &design.design_sketch_placements,
             curve_identities: &design.sketch_curve_identities,
             sketches: &sketches.planar,
@@ -1784,8 +1808,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let mut contradicted = HashSet::new();
     let (mesh_records_res, face_profile_losses_res) = {
         let scopes_ref = &design.design_parameter_scopes;
-        let groups_ref = &design.design_construction_operand_groups;
-        let operands_ref = &design.design_face_operands;
+        let groups_ref = &ScopeGroups::of(&design.design_construction_operand_groups);
+        let operands_ref = &Operands::of(&design.design_face_operands);
         let histories_ref = &design.asm_histories;
         let scope_hist_ref = &scope_histories;
         let timeline_ref = &timeline_scopes;
@@ -1902,7 +1926,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                     groups: &design.design_construction_operand_groups,
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         profile_curves: &design.design_profile_curve_selections,
-                        operands: &design.design_entity_selection_operands,
+                        operands: &entity_operands,
                         placements: &design.design_sketch_placements,
                         curve_identities: &design.sketch_curve_identities,
                         sketches: &sketches.planar,
@@ -2001,7 +2025,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
+    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits)?;
     losses.extend(crate::history::start_face::bind(
         &extrusions,
         &sketches.planar,
@@ -2027,6 +2051,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &sketches.planar,
         &mut crate::history::extrude_faces::Inputs {
             resolution: crate::design::face_resolve::ExtrudeFaceResolution {
+                places: &OperandPlaces::of(&design.design_face_operands),
                 faces: geometry.faces,
                 surfaces: geometry.surfaces,
                 groups: &design.design_construction_operand_groups,
@@ -2368,6 +2393,7 @@ struct RelatedDesignOutcome {
 fn charge_unread_dimension_frames(
     scan: &ContainerScan,
     design: &DesignNative,
+    stated_owners: &HashSet<(&str, u32)>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let read = design
@@ -2395,12 +2421,12 @@ fn charge_unread_dimension_frames(
         )
         .filter_map(|(id, offset)| Some((cadmpeg_f3d_native::ids::native_stream(id)?, offset)))
         .collect();
-    for (stream, offsets) in frames::unread_dimension_frames(scan, &read)? {
+    for (stream, offsets) in frames::unread_dimension_frames(scan, &read, stated_owners)? {
         let Some(first) = offsets.first() else {
             continue;
         };
         losses.push(F3dLossCode::DimensionFrameUnread.note(format!(
-            "{} sketch dimension frame(s) in {stream}, the first at byte offset {first}, have no dimension record; what they measure is not stated.",
+            "{} sketch dimension frame(s) in {stream}, the first at byte offset {first}, have no dimension record, and no constraint states their parameter; what they measure is not stated.",
             offsets.len()
         )));
     }
@@ -3203,6 +3229,7 @@ fn extend_related_design_records(
             operands: &design.design_edge_operands,
             recipes: &prereqs.construction_recipes,
             tags: geometry.persistent_subentity_tags,
+            primary_brep: geometry.primary_brep,
         },
         &design.asm_histories,
         timelines,
@@ -3218,6 +3245,7 @@ fn extend_related_design_records(
             recipes: &design.design_body_recipe_operands,
             owners: &owner_sources,
             histories: &design.asm_histories,
+            primary_brep: geometry.primary_brep,
         },
         &mut scope_histories,
     );

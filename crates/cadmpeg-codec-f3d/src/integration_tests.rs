@@ -8,6 +8,7 @@ mod archive_states;
 mod body_appearances;
 mod body_display;
 mod body_map_selectors;
+mod body_presentation_owners;
 mod body_reference_tails;
 mod cam;
 mod cc0_controller;
@@ -389,7 +390,7 @@ fn preserved_source_pipeline_applies_semantic_geometry_edits_without_losing_arch
     let mut edited = decoded.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
             .expect("a finite position is a point"),
     );
     edited.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
@@ -737,7 +738,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

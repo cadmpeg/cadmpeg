@@ -17,7 +17,7 @@ use crate::geometry::nurbs::{
 };
 use crate::math::{Point3, Vector3};
 use crate::scalar::PositiveLength;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 // resource-cap: MAX_SEGMENT_ANGLE = N
 const MAX_SEGMENT_ANGLE: f64 = std::f64::consts::FRAC_PI_2;

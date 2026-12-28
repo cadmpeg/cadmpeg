@@ -57,7 +57,8 @@ pub mod fuzz;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 /// Codec for eDrawings `.eprt`, `.easm`, and `.edrw` packages and bare HSF streams.

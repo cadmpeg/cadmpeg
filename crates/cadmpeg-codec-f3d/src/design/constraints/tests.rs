@@ -929,25 +929,27 @@ fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
     let mut relation = relation;
     let mut overflow = glyph;
     overflow[0][3] = f64::MAX;
-    let mut non_affine = glyph;
-    non_affine[3][3] = 2.0;
-    for rows in [overflow, non_affine] {
-        relation.definition = cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+    relation.definition =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x200_0000_0000,
             Some(SketchPatternDefinition::TextPath {
                 text_reference: 2,
                 glyph_transforms: vec![
-                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(glyph)
-                        .unwrap(),
-                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(rows).unwrap(),
+                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(
+                        glyph,
+                    )
+                    .unwrap(),
+                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(
+                        overflow,
+                    )
+                    .unwrap(),
                 ],
             }),
         )
         .unwrap();
-        assert!(exact_text_relation(&relation, "scope", &projected)
-            .unwrap()
-            .is_none());
-    }
+    assert!(exact_text_relation(&relation, "scope", &projected)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -1204,7 +1206,7 @@ fn spatial_point(point: &SketchPoint) -> crate::design::sketches::SpatialSketchE
     spatial_entity(
         point.record_index,
         crate::design::sketches::SpatialSketchGeometry::Point {
-            position: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            position: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 1.0, 2.0, 1.5,
             ))
             .unwrap(),
@@ -1304,12 +1306,14 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
     let line = spatial_entity(
         99,
         crate::design::sketches::SpatialSketchGeometry::Line {
-            start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            start: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 0.0, 0.0, 0.0,
             ))
             .unwrap(),
-            end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 4.0, 3.0))
-                .unwrap(),
+            end: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                2.0, 4.0, 3.0,
+            ))
+            .unwrap(),
         },
     );
     let coincident = spatial_constraint(Definition::Coincident {

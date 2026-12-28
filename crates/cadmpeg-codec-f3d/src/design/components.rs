@@ -2394,6 +2394,7 @@ pub(crate) struct ComponentInserts {
     unplaced: NamedRecords,
     moved: NamedRecords,
     unordered: NamedRecords,
+    ambiguous: Vec<(String, Vec<String>)>,
     assumed_containers: NamedRecords,
     frame_assumptions: Vec<LossNote>,
 }
@@ -2435,7 +2436,20 @@ impl ComponentInserts {
             };
             let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
                 .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
-            let reference = crate::xref::component_insert_scope_reference(references, scope);
+            let reference = match crate::xref::component_insert_scope_reference(references, scope) {
+                crate::xref::InsertReferenceMatch::One(reference) => Some(reference),
+                crate::xref::InsertReferenceMatch::None => None,
+                crate::xref::InsertReferenceMatch::Ambiguous(candidates) => {
+                    inserts.ambiguous.push((
+                        scope.id.clone(),
+                        candidates
+                            .into_iter()
+                            .map(|candidate| candidate.id.clone())
+                            .collect(),
+                    ));
+                    continue;
+                }
+            };
             let Some(authored) = &authored else {
                 if reference.is_none() {
                     inserts.unordered.push(&scope.id);
@@ -2580,6 +2594,12 @@ impl ComponentInserts {
                 &self.unordered,
                 "unresolved Component Insert occurrence(s) were not projected: no authored timeline order tells top-level inserts from internal operands.",
             ));
+        }
+        for (scope, candidates) in &self.ambiguous {
+            losses.push(F3dLossCode::FeatureComponentInsertAmbiguous.note(format!(
+                "component insert {scope} matches multiple xref references ({}): no unresolved occurrence was added",
+                candidates.join(", ")
+            )));
         }
         losses
     }
@@ -4052,9 +4072,9 @@ mod tests {
                 source_occurrence_guid: SOURCE.to_owned().try_into().expect("GUID"),
                 copied_occurrence_guid: COPY.to_owned().try_into().expect("GUID"),
                 source_transform: identity_matrix().try_into().unwrap(),
-                source_transform_offset: 0,
+                source_transform_offset: Some(0),
                 copied_transform: identity_matrix().try_into().unwrap(),
-                copied_transform_offset: 0,
+                copied_transform_offset: Some(0),
             });
         }
 

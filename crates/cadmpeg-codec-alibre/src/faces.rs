@@ -20,6 +20,7 @@ use cadmpeg_ir::topology::Sense;
 use crate::assembly::{Datum, DatumKind, Datums};
 use crate::autograph::Autograph;
 use crate::operands::{Elements, NoConnector, NoConnectors};
+use crate::stored_body::plane_value;
 
 fn word(geometry: Option<&SolvedSurfaceGeometry>) -> &'static str {
     match geometry {
@@ -58,35 +59,32 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         };
         let geometry = records
             .surfaces(face.surface.as_str())
-            .map(|surface| &surface.geometry)
-            .and_then(|surface| surface.solved());
+            .and_then(|surface| surface.geometry.solved());
+        let datum = |kind, origin, direction| Datum {
+            kind,
+            origin,
+            direction,
+            reference: None,
+            name: entry.name.clone(),
+        };
         let element = match geometry {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
-                let origin = plane.origin().get();
-                let normal = plane.frame().axis().as_raw();
+                let (origin, normal) = plane_value(plane);
                 let sign = match face.sense {
                     Sense::Forward => 1.0,
                     Sense::Reversed => -1.0,
                 };
-                Ok(Datum {
-                    kind: DatumKind::Plane,
-                    origin: [origin.x, origin.y, origin.z],
-                    direction: [sign * normal.x, sign * normal.y, sign * normal.z],
-                    reference: None,
-                    name: entry.name.clone(),
-                })
+                Ok(datum(
+                    DatumKind::Plane,
+                    origin,
+                    normal.map(|value| sign * value),
+                ))
             }
-            Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-                let origin = cylinder.origin().get();
-                let axis = cylinder.frame().axis().as_raw();
-                Ok(Datum {
-                    kind: DatumKind::Axis,
-                    origin: [origin.x, origin.y, origin.z],
-                    direction: [axis.x, axis.y, axis.z],
-                    reference: None,
-                    name: entry.name.clone(),
-                })
-            }
+            Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => Ok(datum(
+                DatumKind::Axis,
+                cylinder.origin().get().into(),
+                (*cylinder.frame().axis().as_raw()).into(),
+            )),
             other => Err(NoConnector::Surface(word(other))),
         };
         cadmpeg_core::decode::insert_unique(&mut stated, record.signature(), element);

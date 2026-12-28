@@ -212,7 +212,7 @@ fn geometry_entry_returns_the_original_refusal_in_its_single_result() {
         assert_eq!(limit.operation, "geometry evaluation nesting");
         assert_eq!(ctx.resource_refusal(), Some(limit));
         assert_eq!(
-            super::outer_refusal::<crate::units::FinitePoint3, Point3>(Err(failure)),
+            super::outer_refusal::<crate::scalar::FinitePoint3, Point3>(Err(failure)),
             Err(limit)
         );
         assert_eq!(super::curve_point(ctx, &geometry, 0.5), Err(failure));
@@ -305,7 +305,7 @@ fn a_prior_session_refusal_precedes_no_value_at_scratch_and_entries() {
         Err(original)
     );
     assert_eq!(
-        super::outer_refusal(super::curve_point_solved(&ctx, &solved_curve, f64::NAN)),
+        super::outer_refusal(super::curve_point(&ctx, &solved_curve, f64::NAN)),
         Err(original)
     );
     assert_eq!(
@@ -326,7 +326,7 @@ fn a_prior_session_refusal_precedes_no_value_at_scratch_and_entries() {
         Err(original)
     );
     assert_eq!(
-        super::outer_refusal(super::surface_point_solved(
+        super::outer_refusal(super::surface_point(
             &ctx,
             &solved_surface,
             f64::NAN,

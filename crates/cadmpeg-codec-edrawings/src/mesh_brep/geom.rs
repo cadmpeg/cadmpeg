@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Small vector helpers, a grid of cells, and checked slot access.
-
-use std::collections::HashMap;
-
-use cadmpeg_core::convert::truncate_f64_to_i64;
-use cadmpeg_ir::identity_hash::FastBuildHasher;
+//! Small vector helpers and checked slot access.
 
 use super::MeshBrepError;
 
 pub(super) type V3 = [f64; 3];
 
 pub(super) const NONE: u32 = u32::MAX;
-
-pub(super) type Cell = [i64; 3];
 
 pub(super) fn to_usize(value: u32) -> Result<usize, MeshBrepError> {
     usize::try_from(value).map_err(|_| MeshBrepError::Internal("index conversion"))
@@ -24,63 +17,6 @@ pub(super) fn to_u32(value: usize) -> Result<u32, MeshBrepError> {
         return Err(MeshBrepError::Internal("index overflow"));
     }
     Ok(out)
-}
-
-pub(super) struct SpatialGrid {
-    heads: HashMap<Cell, u32, FastBuildHasher>,
-    items: Vec<u32>,
-    next: Vec<u32>,
-}
-
-impl SpatialGrid {
-    pub(super) fn with_capacity(capacity: usize) -> Self {
-        Self {
-            heads: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
-            items: Vec::with_capacity(capacity),
-            next: Vec::with_capacity(capacity),
-        }
-    }
-
-    pub(super) fn insert(&mut self, cell: Cell, item: u32) -> Result<(), MeshBrepError> {
-        let slot = to_u32(self.items.len())?;
-        self.items.push(item);
-        let prev = self.heads.insert(cell, slot).unwrap_or(NONE);
-        self.next.push(prev);
-        Ok(())
-    }
-
-    pub(super) fn iter_cell(&self, cell: Cell) -> CellIter<'_> {
-        let cursor = self.heads.get(&cell).copied().unwrap_or(NONE);
-        CellIter { grid: self, cursor }
-    }
-}
-
-pub(super) struct CellIter<'a> {
-    grid: &'a SpatialGrid,
-    cursor: u32,
-}
-
-impl Iterator for CellIter<'_> {
-    type Item = u32;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.cursor == NONE {
-            return None;
-        }
-        let slot = usize::try_from(self.cursor).ok()?;
-        let item = self.grid.items.get(slot).copied()?;
-        self.cursor = self.grid.next.get(slot).copied().unwrap_or(NONE);
-        Some(item)
-    }
-}
-
-pub(super) fn cell_of(p: V3, inverse: f64) -> Result<Cell, MeshBrepError> {
-    let mut cell = [0_i64; 3];
-    for (slot, coordinate) in cell.iter_mut().zip(p) {
-        *slot = truncate_f64_to_i64((coordinate * inverse).floor())
-            .ok_or(MeshBrepError::CoordinateTooLarge)?;
-    }
-    Ok(cell)
 }
 
 pub(super) trait Slot<T> {

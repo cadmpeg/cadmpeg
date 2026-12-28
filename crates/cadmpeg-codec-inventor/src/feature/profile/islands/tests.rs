@@ -9,8 +9,8 @@ use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_test_support::ids::mint;
 
 use super::*;
@@ -220,6 +220,67 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
         index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
         None
     );
+    let limit_loss = index.split_limit_loss().expect("split-loop limit loss");
+    assert_eq!(
+        limit_loss.code.local_code(),
+        "feature.profile-split-loop-limit-reached"
+    );
+}
+
+#[test]
+fn ellipse_and_spline_curves_are_handled_by_material_faces() {
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::scalar::UnitVector2;
+    let ellipse = |ordinal, center, radii: [f64; 2]| {
+        entity(
+            ordinal,
+            ReadCurve::geometric(PlanarCurve::Ellipse {
+                center: point(center),
+                major: UnitVector2::new([1.0, 0.0]).expect("major"),
+                radii: radii.map(|r| PositiveLength::new(r).expect("radius")),
+                range: None,
+            }),
+        )
+    };
+    let (mut sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
+    let inner_ellipse = ellipse(50, (25.0, 25.0), [4.0, 2.0]);
+    sketch.profiles.push(vec![use_of(&inner_ellipse)]);
+    entities.push(inner_ellipse);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        Some(vec![region(0, &[1, 2]), region(1, &[]), region(2, &[])])
+    );
+
+    let spline = |poles: [(f64, f64); 3]| {
+        entity(
+            60,
+            ReadCurve::geometric(PlanarCurve::Nurbs(
+                PcurveNurbs::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    poles.map(|(u, v)| Point2::new(u, v)).to_vec(),
+                    None,
+                    false,
+                )
+                .expect("spline"),
+            )),
+        )
+    };
+    assert!(faces(
+        &[((10.0, 10.0), 2.0)],
+        vec![spline([(50.0, 5.0), (55.0, 15.0), (60.0, 5.0)])],
+        &[0],
+        &[(0, Vec::new())],
+    )
+    .is_some());
+    assert!(faces(
+        &[((10.0, 10.0), 2.0)],
+        vec![spline([(-5.0, 20.0), (20.0, 30.0), (45.0, 20.0)])],
+        &[0],
+        &[(0, Vec::new())],
+    )
+    .is_none());
 }
 
 fn segment(start: (f64, f64), end: (f64, f64)) -> LoopCurve {

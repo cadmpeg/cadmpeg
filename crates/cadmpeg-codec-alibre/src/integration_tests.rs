@@ -413,7 +413,7 @@ fn a_loft_keeps_its_spline_faces_as_cached_ruled_surfaces() {
 #[test]
 fn a_loft_ruled_surface_reproduces_its_solved_surface() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::eval::decode::{curve_point, surface_point_solved};
+    use cadmpeg_ir::eval::decode::{curve_point, surface_point};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -456,7 +456,7 @@ fn a_loft_ruled_surface_reproduces_its_solved_surface() {
                 .get();
             for j in 0..=SAMPLES {
                 let v = f64::from(j) / f64::from(SAMPLES);
-                let solved = surface_point_solved(EvaluationAdmission::Standard, cache, u, v)
+                let solved = surface_point(EvaluationAdmission::Standard, cache, u, v)
                     .unwrap()
                     .get();
                 let off = (start.x + (end.x - start.x) * v - solved.x)
@@ -490,7 +490,7 @@ fn distance_to_segment(
 #[test]
 fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point_solved};
+    use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
     const ON_EDGE_MM: f64 = 0.01;
@@ -581,7 +581,7 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
                 .unwrap()
                 .get();
             let across = uv.u.clamp(0.0, 1.0);
-            let at = surface_point_solved(EvaluationAdmission::Standard, blend, across, uv.v)
+            let at = surface_point(EvaluationAdmission::Standard, blend, across, uv.v)
                 .unwrap()
                 .get();
             let off = on_edge
@@ -626,8 +626,9 @@ fn corner_points(ir: &cadmpeg_ir::CadIr) -> Vec<[f64; 3]> {
 fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
     use cadmpeg_ir::eval::{
         model_curve_parameter_near_point_in_index_with_tolerance, model_curve_point_by_id,
-        nurbs_pcurve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_partials,
+        nurbs_pcurve_uv, nurbs_surface_partials,
     };
+    use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -690,7 +691,7 @@ fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
             let points = nurbs
                 .control_points()
                 .into_iter()
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
                 .collect::<Vec<_>>();
             let weights = nurbs.weights().map(|weights| {
                 weights
@@ -723,7 +724,7 @@ fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
                 )
                 .unwrap()
                 .get();
-                let point = nurbs_surface_partials(&ctx, surface, uv.u, uv.v)
+                let point = nurbs_surface_partials(&ctx, surface, uv.u, uv.v, None)
                     .unwrap()
                     .point
                     .get();
@@ -1017,6 +1018,18 @@ fn an_unterminated_stream_chain_is_charged_as_noncanonical() {
     assert!(result.report().geometry_transferred());
     assert!(loss_kinds(&result).contains(&AlibreLossCode::ContainerNoncanonical.kind()));
     assert!(!loss_kinds(&decode(BOX)).contains(&AlibreLossCode::ContainerNoncanonical.kind()));
+
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    match AlibreCodec.decode(&mut Cursor::new(&patched), &options) {
+        Err(cadmpeg_ir::DecodeFailure::StrictRejected { rejection }) => {
+            assert_eq!(
+                rejection.loss().code,
+                AlibreLossCode::ContainerNoncanonical.kind()
+            );
+        }
+        other => panic!("a pinned decode refuses the deviation: {:?}", other.err()),
+    }
 }
 
 #[test]

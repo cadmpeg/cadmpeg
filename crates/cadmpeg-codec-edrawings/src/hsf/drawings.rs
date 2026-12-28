@@ -33,12 +33,12 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 
 use super::structure::{first_segment_matrix, Structure};
 use super::tree::{
-    apply_text_font, decode_colour_map, decode_text, for_each_option, image_media_type, latin1,
-    slot_segment, ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
+    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, slot_segment,
+    ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
 };
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
@@ -896,7 +896,9 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         if image.compression != 2 {
             return Ok(None);
         }
-        let Some(media) = image_media_type(image.data) else {
+        let Some(media) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
+            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
+        else {
             return Ok(None);
         };
         if image.data.is_empty() {

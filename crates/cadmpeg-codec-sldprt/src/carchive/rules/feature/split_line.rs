@@ -12,8 +12,8 @@ use crate::carchive::reader::{
 pub(crate) fn split_line(r: &mut Reader<'_>) -> Res<V> {
     let start = r.p;
     let n = surfacefeature(r)?;
-    let objects = r.trace.iter().rev().take_while(|object| object.at > start);
-    let forms = objects.filter_map(|object| match &*object.class {
+    let objects = &r.trace[r.trace.partition_point(|object| object.at <= start)..];
+    let forms = objects.iter().filter_map(|object| match &*object.class {
         SPLIT_PROJECTION_CLASS => Some((object.at, true)),
         "moPLineIntersect_c" => Some((object.at, false)),
         _ => None,
@@ -32,7 +32,7 @@ pub(crate) fn split_line(r: &mut Reader<'_>) -> Res<V> {
     let (tools, faces) = if projects {
         (Vec::new(), r.entities_from(at))
     } else {
-        let lists = r.trace.iter().filter(|object| object.at > at);
+        let lists = objects.iter().filter(|object| object.at > at);
         let lists = lists.filter(|object| &*object.class == "suObList");
         let lists = lists.map(|object| object.at).collect::<Vec<_>>();
         let [tools, faces, again] = lists[..] else {

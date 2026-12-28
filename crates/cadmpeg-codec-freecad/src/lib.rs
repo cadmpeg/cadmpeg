@@ -22,6 +22,7 @@ mod design;
 mod dialect;
 mod drawing;
 mod drawing_content;
+mod drawing_formats;
 mod drawing_roles;
 mod element_map;
 mod enumeration;
@@ -49,14 +50,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
 use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
@@ -65,8 +68,8 @@ use cadmpeg_ir::report::{
 };
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use native::EntryFacts as _;
 
@@ -84,6 +87,8 @@ pub struct FcstdCodec;
 pub use builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 #[doc(hidden)]
 pub use mutation::FcstdPropertyOwner;
+#[doc(hidden)]
+pub use writer::plan_brep_file;
 
 impl FcstdCodec {
     /// The carrier census of each exact-shape payload that the retained
@@ -1063,7 +1068,7 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
-            shapes_read.install_tables(&mut ir)?;
+            shapes_read.install_tables(&mut ir);
             geometry_transferred =
                 !ir.geometry.curves.is_empty() || !ir.geometry.surfaces.is_empty();
             geometry_transferred |= application_geometry::transfer(
@@ -1332,6 +1337,7 @@ impl CodecBackend for FcstdCodec {
                 source_fidelity.annotations = builder.build();
                 let read = process::project(
                     &mut ir,
+                    graph.schema,
                     &graph.objects,
                     &graph.properties,
                     &entry_records,
@@ -1369,6 +1375,7 @@ impl CodecBackend for FcstdCodec {
                     &mut ir,
                     &intermediate,
                     &design::v11::states::NameSources {
+                        schema: graph.schema,
                         objects: &graph.objects,
                         properties: &graph.properties,
                         element_maps: &element_maps,

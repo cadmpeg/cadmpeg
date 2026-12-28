@@ -4,7 +4,6 @@ use super::limit_vertices;
 use super::{read, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
 use crate::container::ContainerScan;
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
-use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::test_support::indexed_header;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
@@ -19,6 +18,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisReferenceRun, DesignWorkAxisCandidate, DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::identity::{Located, RecordedValue, ReferenceRun};
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;

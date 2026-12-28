@@ -10,7 +10,8 @@ use super::{
 use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 use cadmpeg_ir::transform::Transform;
 
 #[test]

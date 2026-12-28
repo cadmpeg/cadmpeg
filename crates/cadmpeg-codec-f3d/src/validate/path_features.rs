@@ -123,22 +123,11 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                         2 + expected_body_count,
                         free_unclosed,
                     );
-                scope
-                    .reference_members()
-                    .values()
-                    .any(|value| value == angle_record_index)
-                    && opposite_angle.is_none_or(|located| {
-                        scope
-                            .reference_members()
-                            .values()
-                            .any(|value| value == &located.value)
-                    })
+                scope.names_record(*angle_record_index)
+                    && opposite_angle.is_none_or(|located| scope.names_record(located.value))
                     && second_side.is_none_or(|side| {
                         side.angle_record_index != *angle_record_index
-                            && scope
-                                .reference_members()
-                                .values()
-                                .any(|value| value == &side.angle_record_index)
+                            && scope.names_record(side.angle_record_index)
                     })
                     && (closed_groups_hold || unclosed_groups_complete)
             }
@@ -223,8 +212,9 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
                 );
                 let guide_surface_groups = guide_profile_frame
-                    && (path_count, profile_count, guide_surface_count) == (1, 2, 1)
-                    && (groups.len(), expected_body_count) == (4, 0);
+                    && (path_count, profile_count, guide_surface_count, body_count)
+                        == (1, 2, 1, expected_body_count)
+                    && groups.len() == 4 + expected_body_count;
                 let guideless_groups = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
                     roles_fit_with_unclosed(
                         &[
@@ -342,12 +332,7 @@ fn loft_conditions_hold(
                 && [condition.angle_owner, condition.weight_owner]
                     .into_iter()
                     .flatten()
-                    .all(|owner| {
-                        scope
-                            .reference_members()
-                            .values()
-                            .any(|member| *member == owner)
-                    })
+                    .all(|owner| scope.names_record(owner))
         })
 }
 

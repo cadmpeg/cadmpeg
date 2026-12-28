@@ -3,9 +3,9 @@
 
 use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{admit, entry_transform, points_coincide, WireProjectionOutcome};
+use super::geometry::{admit, points_coincide, WireProjectionOutcome};
 use super::ownership::ArcOwners;
-use super::{push_geometry_loss, push_geometry_loss_needing};
+use super::push_geometry_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
@@ -17,7 +17,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::cell::LazyCell;
 use std::collections::BTreeSet;
@@ -47,13 +47,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 104 && (0..=3).contains(&entry.form))
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let values =
@@ -97,21 +91,11 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some((basis_x, scale_x)) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
             .and_then(|v| {
@@ -354,7 +338,7 @@ pub(super) fn project(
             } else {
                 basis_y
             };
-            let Some(focal) = cadmpeg_ir::math::product_quotient(
+            let Some(focal) = cadmpeg_ir::scalar::product_quotient(
                 [coeff_e, factor, scale_x, scale_x],
                 [4.0, coeff_a, scale_y],
             )
@@ -369,7 +353,7 @@ pub(super) fn project(
             };
             let focal_distance = focal.get();
             let parameter = |point: Point3, axis: Vector3| {
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     cadmpeg_ir::scalar::FiniteReal::new(
                         point
                             .vector_from(plane_origin.get())
@@ -424,7 +408,7 @@ pub(super) fn project(
             } else {
                 basis_x
             };
-            let Some(focal) = cadmpeg_ir::math::product_quotient(
+            let Some(focal) = cadmpeg_ir::scalar::product_quotient(
                 [coeff_d, factor, scale_y, scale_y],
                 [4.0, coeff_c, scale_x],
             )
@@ -439,7 +423,7 @@ pub(super) fn project(
             };
             let focal_distance = focal.get();
             let parameter = |point: Point3, axis: Vector3| {
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     cadmpeg_ir::scalar::FiniteReal::new(
                         point
                             .vector_from(plane_origin.get())
@@ -549,6 +533,13 @@ pub(super) fn project(
         } else {
             None
         };
+        let closed = matches!(
+            &geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_))
+        ) && super::curve_conversion::angularly_equal(
+            parameter_range[1] - parameter_range[0],
+            std::f64::consts::TAU,
+        );
         let staged = match FreeEdge::stage(
             ctx,
             "iges_geometry_conics",
@@ -556,7 +547,7 @@ pub(super) fn project(
             geometry,
             FreeSpan {
                 start: start_position,
-                end: Some(end_position),
+                end: (!closed).then_some(end_position),
                 parameter_range: Some(parameter_range),
                 tolerance,
             },

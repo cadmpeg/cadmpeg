@@ -5,13 +5,13 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::queries::state_view::StateBodies;

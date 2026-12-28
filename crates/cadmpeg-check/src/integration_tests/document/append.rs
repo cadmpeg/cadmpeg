@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::document::{Model, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::native::Native;
 
 #[test]

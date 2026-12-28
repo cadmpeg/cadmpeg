@@ -96,9 +96,9 @@ struct AnnotationRecord {
     kind: AnnotationKind,
     rich_text: String,
     plane_origin: crate::settings::CoordinateLane<3>,
-    plane_x_axis: cadmpeg_ir::units::FiniteVector<3>,
-    plane_y_axis: cadmpeg_ir::units::FiniteVector<3>,
-    plane_z_axis: cadmpeg_ir::units::FiniteVector<3>,
+    plane_x_axis: cadmpeg_ir::scalar::FiniteVector<3>,
+    plane_y_axis: cadmpeg_ir::scalar::FiniteVector<3>,
+    plane_z_axis: cadmpeg_ir::scalar::FiniteVector<3>,
     plane_equation: crate::settings::CoordinateLane<4>,
     dimstyle_uuid: Option<String>,
     annotation_type: i32,
@@ -330,11 +330,13 @@ fn decode_annotation(
     data: &[u8],
     range: std::ops::Range<usize>,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
     scale: MillimeterScale,
     leader: bool,
 ) -> Result<(crate::dimensions::Annotation, Vec<[FiniteReal; 2]>), FramingError> {
     let mut outer = anonymous(data, range.clone(), archive, i32::from(leader))?;
-    let mut annotation = crate::dimensions::annotation(ctx, data, &mut outer, archive)?;
+    let mut annotation =
+        crate::dimensions::annotation(ctx, data, &mut outer, archive, writer_version, scale)?;
     annotation.plane = annotation.plane.scaled(
         scale,
         range.start,
@@ -361,7 +363,7 @@ fn decode_annotation(
         points = Vec::new();
         for _ in 0..bytes / 16 {
             let point = [outer.f64()?, outer.f64()?];
-            let point = cadmpeg_ir::units::FiniteVector::new(point).ok_or_else(|| {
+            let point = cadmpeg_ir::scalar::FiniteVector::new(point).ok_or_else(|| {
                 FramingError::structural(outer.position() - 16, "leader point is not finite")
             })?;
             points.push([
@@ -391,6 +393,10 @@ fn decode_legacy_annotation(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<crate::dimensions::LegacyAnnotation, FramingError> {
+    // The openNURBS archive-50 framing gate (`opennurbs_internal_V2_annotation.cpp:1062`:
+    // `Archive3dmVersion() >= 5 && ArchiveOpenNURBSVersion() >= 200710180`) does not
+    // apply here because `container.rs` refuses raw archive 5 and direct packed legacy
+    // reading runs only for `ArchiveVersion::V2..=V4`.
     if matches!(
         archive,
         ArchiveVersion::V2 | ArchiveVersion::V3 | ArchiveVersion::V4
@@ -454,7 +460,7 @@ fn v2_record(
         leader_points.extend(
             base.points
                 .into_iter()
-                .map(cadmpeg_ir::units::FiniteVector::finite_components),
+                .map(cadmpeg_ir::scalar::FiniteVector::finite_components),
         );
     }
     AnnotationRecord {
@@ -801,6 +807,7 @@ pub(crate) fn install(
                         scan.data,
                         object.class_data_range.clone(),
                         scan.archive,
+                        scan.metadata.properties.writer_version,
                         scale,
                         leader,
                     ),
@@ -870,7 +877,7 @@ pub(crate) fn install(
                     value
                         .points
                         .into_iter()
-                        .map(cadmpeg_ir::units::FiniteVector::finite_components),
+                        .map(cadmpeg_ir::scalar::FiniteVector::finite_components),
                 );
 
                 let (links, key, source_uuid) = record_identity(identity);
@@ -1010,8 +1017,8 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::pmi::{Placement, PmiDefinition, PresentationForm};
+    use cadmpeg_ir::scalar::FiniteVector;
     use cadmpeg_ir::transform::Transform;
-    use cadmpeg_ir::units::FiniteVector;
     use cadmpeg_test_support::{wire, EditableDecodeResult};
 
     fn with_decode_context<R>(

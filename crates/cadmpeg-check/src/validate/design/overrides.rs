@@ -22,7 +22,7 @@ use serde_json::Value;
 use cadmpeg_ir::design::configuration::Overrides;
 use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::hash::finite_json::admission::CanonicalAdmission;
-use cadmpeg_ir::hash::finite_json::{write_serde_json, Structs};
+use cadmpeg_ir::hash::finite_json::{write_json, JsonFloats, Structs};
 use cadmpeg_ir::report::check::Finding;
 
 use cadmpeg_ir::queries::design::DesignRecords;
@@ -125,8 +125,9 @@ type Places = BTreeMap<Vec<String>, Found>;
 fn dimensions(definition: &FeatureDefinition) -> Option<Places> {
     let reader = RefCell::new(Reader::default());
     let structs: &dyn Structs = &Sink(&reader);
-    write_serde_json(
+    write_json(
         CanonicalAdmission::unlimited(),
+        JsonFloats::SerdeJson,
         Some(structs),
         &mut Sink(&reader),
         definition,
@@ -288,7 +289,7 @@ impl Reader {
 fn json(text: &[u8]) -> Option<Value> {
     std::str::from_utf8(text)
         .ok()
-        .and_then(|text| cadmpeg_ir::native::replay::value(text).ok())
+        .and_then(|text| cadmpeg_ir::json_text::replay::value(text).ok())
 }
 
 fn string(text: &[u8]) -> Option<String> {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prefix-anchored FSET compact-index lanes, without a target namespace.
 
-use super::compact::{CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex};
+use super::compact::{CountedIndexMembers, LocatedCompactIndex};
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use crate::layout::fset_parameter_prefix as prefix;
 use cadmpeg_core::CodecError;
@@ -110,28 +111,24 @@ impl FsetIndexLane {
         else {
             return Ok(None);
         };
-        let mut at = INDEX_START;
+        let mut r = Reader {
+            bytes,
+            at: INDEX_START,
+        };
+        let mut members = Vec::with_capacity(usize::from(count - 1));
         for _ in 1..count {
-            let Some(atom) = bytes.get(at..).and_then(CompactIndexAtom::read) else {
+            let at = r.at;
+            let Some(atom) = r.compact() else {
                 return Ok(None);
-            };
-            at += usize::from(atom.byte_len());
-        }
-        if bytes.get(at..at + 3) != Some(&SUFFIX) {
-            return Ok(None);
-        }
-        let mut members = Vec::new();
-        at = INDEX_START;
-        for _ in 1..count {
-            let Some(atom) = bytes.get(at..).and_then(CompactIndexAtom::read) else {
-                return Err(CodecError::malformed("NX validated FSET lane changed"));
             };
             let Some(offset) = source_offset.checked_add(cadmpeg_core::decode::u64_from_index(at))
             else {
                 return Ok(None);
             };
             members.push(LocatedCompactIndex { atom, offset });
-            at += usize::from(atom.byte_len());
+        }
+        if r.fixed(&SUFFIX).is_none() {
+            return Ok(None);
         }
         let members = CountedIndexMembers::new(members)
             .map_err(|_| CodecError::malformed("NX validated FSET count changed"))?;

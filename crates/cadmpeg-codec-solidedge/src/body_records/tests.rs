@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::{design_bodies, DesignBody, OwnedBody, Record};
+use crate::test_support::body_records::part_copy_body_record;
 use crate::test_support::{body_record, live_section_record, part_owner_bodies};
 
 fn design(creator: u32, features: &[u32]) -> DesignBody {
@@ -31,6 +32,7 @@ fn a_synchronous_owner_states_its_design_body_beside_a_live_section() {
         Some(vec![
             Record {
                 kind: 1,
+                copied: false,
                 body_id: 1,
                 style: 0,
                 creator: Some(10),
@@ -40,6 +42,7 @@ fn a_synchronous_owner_states_its_design_body_beside_a_live_section() {
             },
             Record {
                 kind: 2,
+                copied: false,
                 body_id: 105,
                 style: 0x8000_0003,
                 creator: None,
@@ -194,4 +197,96 @@ fn a_record_states_its_own_name_or_the_default_name_with_its_ordinal() {
         assert!(!owned(1, None).states_name(name));
     }
     assert!(!owned(1, Some("Bracket")).states_name("Design Body_12"));
+}
+
+#[test]
+fn a_part_copy_text_creator_must_name_a_listed_decimal_identifier() {
+    for (text, features, creator) in [
+        ("10+1", vec![10, 11], Some(10)),
+        ("10+2", vec![10], Some(10)),
+        ("10+1", vec![11], None),
+        ("12+1", vec![10], None),
+        ("10", vec![10], None),
+        ("+10+1", vec![10], None),
+        ("10++1", vec![10], None),
+        ("10+", vec![10], None),
+        ("10+-1", vec![10], None),
+        (" 10+1", vec![10], None),
+        ("4294967296+1", vec![10], None),
+        ("10+4294967296", vec![10], None),
+    ] {
+        let read = super::records(&part_owner_bodies(
+            1,
+            &[
+                part_copy_body_record(30, text, &features),
+                body_record(1, 0x0c, 20, &[20], ""),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(read[0].creator, creator, "{text}");
+        assert_eq!(read[0].body_id, 30);
+        assert_eq!(read[0].features, features.into_iter().collect());
+        assert!(read[0].copied);
+        assert_eq!(read[0].ordinal, 1);
+        assert_eq!(read[1].creator, Some(20));
+    }
+}
+
+#[test]
+fn a_part_copy_text_creator_keeps_names_and_long_forms() {
+    let mut record = part_copy_body_record(30, "10+1", &[10]);
+    record[4..8].copy_from_slice(&0x8000_000d_u32.to_le_bytes());
+    record.splice(8..8, [0_u8; 8]);
+    record.truncate(record.len() - 4);
+    words(&mut record, &[4]);
+    for unit in "Copy".encode_utf16() {
+        record.extend(unit.to_le_bytes());
+    }
+    words(&mut record, &[3]);
+    let read = super::records(&part_owner_bodies(
+        1,
+        &[record, body_record(1, 0x0c, 20, &[20], "")],
+    ))
+    .unwrap();
+    assert_eq!(read[0].creator, Some(10));
+    assert_eq!(read[0].name.as_deref(), Some("Copy"));
+    assert_eq!(read[0].ordinal, 3);
+    assert_eq!(read[1].creator, Some(20));
+}
+
+#[test]
+fn a_numeric_part_copy_creator_uses_the_existing_record_fields() {
+    let mut record = body_record(1, 0x0c, 10, &[10, 11], "");
+    record[3] = 0x9c;
+    let at = record.len() - 4;
+    record.splice(at..at, [6_u32.to_le_bytes().as_slice(), b"Source"].concat());
+    let read = super::records(&part_owner_bodies(1, &[record])).unwrap();
+    assert_eq!(read[0].creator, Some(10));
+    assert_eq!(read[0].features, [10, 11].into());
+    assert_eq!(read[0].body_id, 1);
+    assert_eq!(read[0].ordinal, 1);
+}
+
+#[test]
+fn a_part_copy_record_with_truncated_text_or_lists_does_not_read() {
+    let record = part_copy_body_record(30, "10+1", &[10]);
+    for end in 0..record.len() {
+        assert_eq!(
+            super::records(&part_owner_bodies(1, &[record[..end].to_vec()])),
+            None
+        );
+    }
+    let mut record = record;
+    let creator_count = 8 + crate::layout::part_owner_body_tail::FEATURE;
+    record[creator_count..creator_count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(super::records(&part_owner_bodies(1, &[record])), None);
+}
+
+#[test]
+fn a_text_creator_in_a_construction_record_stays_unstated() {
+    let mut record = part_copy_body_record(30, "10+1", &[10]);
+    record[2] = 2;
+    let read = super::records(&part_owner_bodies(1, &[record])).unwrap();
+    assert_eq!(read[0].creator, None);
+    assert_eq!(read[0].features, [10].into());
 }

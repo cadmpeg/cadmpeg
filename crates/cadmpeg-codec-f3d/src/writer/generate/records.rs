@@ -7,7 +7,7 @@ use cadmpeg_f3d_native::bytes::push_lp_text;
 use cadmpeg_f3d_native::records::{
     recipes::ConstructionRecipeKind,
     references::{PersistentReference, PersistentReferenceKind},
-    sketch_geometry::{SketchCurveGeometry, SketchPointRecordForm, SketchText},
+    sketch_geometry::{curves_by_record, SketchCurveGeometry, SketchPointRecordForm, SketchText},
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -116,7 +116,7 @@ pub(super) fn native_tolerant_coedge_extension(
                 curve,
                 use_curve.parameter_range,
             ) {
-                (*parameter_range).map(cadmpeg_ir::units::FiniteVector::get)
+                (*parameter_range).map(cadmpeg_ir::scalar::FiniteVector::get)
             } else {
                 Some(use_curve.parameter_range.endpoints())
             };
@@ -148,7 +148,7 @@ pub(super) fn native_tolerant_coedge_extension(
 }
 
 pub(super) fn member_run_loss(native: &F3dNative) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    cadmpeg_ir::codec::write::value_unwritable(
+    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these sketch headers without their member run: the written header form stores the reference list and the base-record slot",
         native
@@ -326,9 +326,10 @@ pub(super) fn encode_design_bulkstream(
             )?;
         }
     }
+    let curves = curves_by_record(&native.sketch_curve_identities);
     for point in &native.sketch_points {
         point
-            .validate_for_write(&native.sketch_curve_identities)
+            .validate_for_write(&curves)
             .map_err(CodecError::Malformed)?;
         let expected = crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE;
         let mut companion_types = registry

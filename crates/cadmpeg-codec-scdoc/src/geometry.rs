@@ -6,7 +6,7 @@ const ACIS_BINARY_MAGIC: &[u8] = b"ACIS BinaryFile";
 const PARASOLID_TRANSMIT_MARKER: &[u8] = b": TRANSMIT FILE created by modeller version ";
 const PARASOLID_B3_PREFIX: &[u8] = b"B3\x00\x00\x00";
 const FACETS_MAGIC: &[u8] = b"facets  ";
-const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC;
 
 // resource-cap: MAX_STREAM_PROBE_BYTES = 1
 pub(crate) const MAX_STREAM_PROBE_BYTES: usize = 256;
@@ -66,7 +66,7 @@ pub(crate) fn has_facets_magic(head: &[u8]) -> bool {
 
 /// Checks whether a preview image starts with the PNG signature.
 pub(crate) fn has_png_magic(head: &[u8]) -> bool {
-    head.starts_with(PNG_MAGIC)
+    head.starts_with(&PNG_MAGIC)
 }
 
 fn find_schema_token(bytes: &[u8]) -> Option<String> {

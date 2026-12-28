@@ -29,7 +29,7 @@ fn exact_curve() -> CadIr {
         )),
     ));
     ir.geometry
-        .add_procedural_curves(vec![(
+        .add_procedural_batch(vec![(
             curve,
             ProceduralCurve::new(
                 ProceduralCurveId::mint("test:brep:construction#0").unwrap(),
@@ -116,8 +116,8 @@ fn line_state(end: Point3) -> CadIr {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::ids::{EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
     let mut ir = CadIr::empty();
     let curve = CurveId::mint("test:brep:curve#line").unwrap();
     ir.geometry.curves.push(Curve::new(
