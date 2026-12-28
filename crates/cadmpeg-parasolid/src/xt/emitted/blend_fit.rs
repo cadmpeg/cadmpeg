@@ -2214,8 +2214,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         while let Some((end, depth)) = stack.pop() {
             let start = *run.last()?;
             let middle = start.0.midpoint(end.0);
-            let exact = self.solve_center_with_feet(middle, members, hoisted_feet)?;
-            let err = hermite_spine_point(&[start, end], middle)?.distance(exact);
+            let mut err = 0.0_f64;
+            for fraction in CHECK_FRACTIONS {
+                let parameter = start.0 + (end.0 - start.0) * fraction;
+                let exact = self.solve_center_with_feet(parameter, members, hoisted_feet)?;
+                err = err.max(hermite_spine_point(&[start, end], parameter)?.distance(exact));
+            }
             if err <= SPINE_CACHE_TOLERANCE_MM
                 || (depth >= MAX_SPINE_CACHE_DEPTH && err <= SPINE_CACHE_LIMIT_MM)
             {
@@ -2399,9 +2403,16 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let exact = self.section(s)?;
         let patch = hermite_patch(&start, &end);
         let mut departure: f64 = 0.0;
-        for t in CHECK_FRACTIONS {
-            let fitted = Point3::from(patch.point(0.5, t)?);
-            departure = departure.max(fitted.distance(arc_point(&exact, t)));
+        for along in CHECK_FRACTIONS {
+            let section = if along == 0.5 {
+                exact
+            } else {
+                self.section(start.0 + (end.0 - start.0) * along)?
+            };
+            for across in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let fitted = Point3::from(patch.point(along, across)?);
+                departure = departure.max(fitted.distance(arc_point(&section, across)));
+            }
         }
         if departure <= BLEND_FIT_TOLERANCE_MM
             || (depth >= MAX_SPLIT_DEPTH && departure <= BLEND_FIT_LIMIT_MM)
@@ -4488,5 +4499,62 @@ mod tests {
             "exact_track accepted piece with error {max_err} mm > SPINE_CACHE_LIMIT_MM ({})",
             super::SPINE_CACHE_LIMIT_MM
         );
+    }
+
+    #[test]
+    fn a_blend_fit_checks_sections_between_the_midpoint_and_the_ends() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+        let floor = floor_plane();
+        let wall = wall_plane();
+        let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                5,
+                [vec![0.0; 6], vec![1.0; 6]].concat(),
+                NurbsPoles3::Polynomial {
+                    points: [0.0, 0.2, 0.35, 0.65, 0.8, 1.0]
+                        .map(|along| Point3::new(1.0, along, 1.0))
+                        .to_vec(),
+                },
+                false,
+            )
+            .unwrap(),
+        ));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::new(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        )
+        .unwrap();
+        let node = |parameter| {
+            (
+                parameter,
+                geometry.section(parameter).unwrap(),
+                geometry.derivative(parameter, [0.0, 1.0]).unwrap(),
+            )
+        };
+        let (start, end) = (node(0.0), node(1.0));
+        let mut nodes = vec![start];
+        let mut error = 0.0;
+        geometry
+            .split(start, end, [0.0, 1.0], 0, &mut nodes, &mut error)
+            .unwrap();
+        assert!(nodes.len() > 2);
+        for fraction in [0.25_f64, 0.5, 0.75] {
+            let pair = nodes
+                .windows(2)
+                .find(|pair| pair[0].0 <= fraction && fraction <= pair[1].0)
+                .unwrap();
+            let patch = super::hermite_patch(&pair[0], &pair[1]);
+            let along = (fraction - pair[0].0) / (pair[1].0 - pair[0].0);
+            let point = Point3::from(patch.point(along, 0.0).unwrap());
+            let exact = fraction + fraction.powi(2) * (1.0 - fraction).powi(2) * (fraction - 0.5);
+            assert!((point.y - exact).abs() <= super::BLEND_FIT_TOLERANCE_MM);
+        }
     }
 }
