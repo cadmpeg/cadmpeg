@@ -677,32 +677,17 @@ impl<'a> Container<'a> {
     }
 
     /// Whether the external references name a part other than the part that
-    /// holds them, or `None` where they do not state it. The first string of
-    /// each table is the name of the part itself.
+    /// holds them, or `None` where they do not state it.
     pub(crate) fn names_another_part(&self) -> Option<bool> {
-        if self
-            .external_reference_records()
-            .iter()
-            .any(|(_, record)| record.id_slots[0] != 0)
-        {
+        let stated: Vec<_> = self
+            .external_reference_payloads()
+            .into_iter()
+            .map(|(_, payload)| extref_names_another_part(payload))
+            .collect();
+        if stated.contains(&Some(true)) {
             return Some(true);
         }
-        let payloads = self.external_reference_payloads();
-        let mut stated = !payloads.is_empty();
-        for (_, payload) in payloads {
-            let table = parse_extref_string_table(payload);
-            let Some(((_, own), others)) =
-                table.as_ref().and_then(|(_, names)| names.split_first())
-            else {
-                stated = false;
-                continue;
-            };
-            if others.iter().any(|(_, name)| is_part_name(name)) {
-                return Some(true);
-            }
-            stated &= is_part_name(own);
-        }
-        stated.then_some(false)
+        (!stated.is_empty() && !stated.contains(&None)).then_some(false)
     }
 
     pub(crate) fn part_external_reference_entries(&self) -> Option<(Vec<String>, Vec<[u32; 4]>)> {
@@ -918,6 +903,33 @@ fn parse_extref_string_table(payload: &[u8]) -> Option<ExtrefStringTable> {
         pos = end;
     }
     Some((marker, out))
+}
+
+/// Whether a stream names a part other than its own, the first string of its
+/// table. `None` where a record or a name leaves that open.
+fn extref_names_another_part(payload: &[u8]) -> Option<bool> {
+    let (_, names) = parse_extref_string_table(payload)?;
+    let ((_, own), others) = names.split_first()?;
+    if others.iter().any(|(_, name)| is_part_name(name)) {
+        return Some(true);
+    }
+    let mut stated = is_part_name(own);
+    for record in parse_extref_record_index(payload)? {
+        let end = record.offset.checked_add(record.byte_len)?;
+        let bytes = payload.get(record.offset..end)?;
+        if parse_extref_empty_record(bytes).is_some() {
+            continue;
+        }
+        let Some(parsed) = extref_entries::parse_record(bytes) else {
+            stated = false;
+            continue;
+        };
+        if parsed.entries.iter().any(|entry| entry.id_slots[0] != 0) {
+            return Some(true);
+        }
+        stated &= parsed.complete;
+    }
+    stated.then_some(false)
 }
 
 fn parse_extref_records(payload: &[u8]) -> Vec<ExtrefRecord> {
