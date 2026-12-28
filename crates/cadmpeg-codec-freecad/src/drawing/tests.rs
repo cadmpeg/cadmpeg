@@ -1188,3 +1188,82 @@ fn a_title_block_keeps_the_first_text_of_a_repeated_name_and_names_the_repeat() 
     ));
     assert_valid_document(result.ir());
 }
+
+fn template_page(property_type: &str) -> String {
+    format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawSVGTemplate" name="Template"/></Objects><ObjectData Count="1"><Object name="Template"><Properties Count="1"><Property name="PageResult" type="{property_type}"><FileIncluded file="sheet.svg"/></Property></Properties></Object></ObjectData></Document>"#
+    )
+}
+
+fn template_of(result: &cadmpeg_ir::codec::DecodeResult) -> &cadmpeg_ir::drawings::Template {
+    match &drawing(result, "Template").definition {
+        cadmpeg_ir::drawings::DrawingDefinition::Template(template) => template,
+        other => panic!("template, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_inch_template_svg_transfers_its_sheet_and_its_geometry() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="11in" height="8.5in" viewBox="0 0 279.4 215.9"><rect x="10" y="20" width="30" height="40"/></svg>"#;
+    let result = decode_entries(&[
+        (
+            "Document.xml",
+            template_page("App::PropertyFileIncluded").as_bytes(),
+        ),
+        ("sheet.svg", svg),
+    ])
+    .expect("letter template");
+    let template = template_of(&result);
+    let size = template.size.as_ref().expect("sheet size");
+    assert_eq!(
+        (size.width.get(), size.height.get()),
+        (11.0 * 25.4, 8.5 * 25.4)
+    );
+    let geometry = template.geometry.as_ref().expect("template geometry");
+    let height = size.height.get();
+    assert_eq!(geometry.curves.len(), 4);
+    assert!(matches!(
+        &geometry.curves[0],
+        cadmpeg_ir::drawings::DrawingCurveGeometry::Line { start, end }
+            if start.get() == [10.0, height - 20.0] && end.get() == [40.0, height - 20.0]
+    ));
+}
+
+#[test]
+fn a_page_result_of_another_type_does_not_open_the_template() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="11in" height="8.5in" viewBox="0 0 279.4 215.9"><rect x="10" y="20" width="30" height="40"/></svg>"#;
+    let result = decode_entries(&[
+        (
+            "Document.xml",
+            template_page("App::PropertyString").as_bytes(),
+        ),
+        ("sheet.svg", svg),
+    ])
+    .expect("wrong carrier type");
+    let template = template_of(&result);
+    assert!(template.size.is_none());
+    assert!(template.geometry.is_none());
+}
+
+#[test]
+fn an_svg_without_the_svg_namespace_has_no_sheet_size() {
+    let result = decode_entries(&[
+        (
+            "Document.xml",
+            template_page("App::PropertyFileIncluded").as_bytes(),
+        ),
+        (
+            "sheet.svg",
+            br#"<svg width="20mm" height="30mm" viewBox="0 0 20 30"><rect width="20" height="30"/></svg>"#,
+        ),
+    ])
+    .expect("svg without a namespace");
+    let template = template_of(&result);
+    assert!(template.size.is_none());
+    assert!(template.geometry.is_none());
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingSheetNotTransferred,
+        ""
+    ));
+}
