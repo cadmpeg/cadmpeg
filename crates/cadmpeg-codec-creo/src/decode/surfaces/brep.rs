@@ -5455,4 +5455,3 @@ pub(in super::super) fn transfer_native_brep(
         diagnostics,
     })
 }
-
