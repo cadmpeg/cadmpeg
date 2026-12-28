@@ -933,7 +933,7 @@ Parsed by:
 Spec §3.1 · layout: byte offsets · size: 93 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -956,7 +956,7 @@ Parsed by:
 Spec §3.1 · layout: byte offsets · size: 80 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
+- `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -968,9 +968,9 @@ Parsed by:
 | 26 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+26: edge-group reference` |
 | 37 | 20 | `zero_run_at_37` | `bytes[20]` | little | spec | Every byte that the form does not name is zero |
 | 57 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | `+57: Radius owner reference` |
-| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390. |
-| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390. |
-| 76 | 4 | `end_padding` | `bytes[4]` | little | derived | Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390. |
+| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for set type version 4: row 4 of the table in DR-390. |
+| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type version 4: row 4 of the table in DR-390. |
+| 76 | 4 | `end_padding` | `bytes[4]` | little | derived | Assumed for set type version 4: row 4 of the table in DR-390. |
 
 ## `fillet_set_constant_version_3`
 
