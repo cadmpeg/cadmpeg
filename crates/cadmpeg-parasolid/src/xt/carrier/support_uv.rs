@@ -516,7 +516,9 @@ fn lane_lies_on_chart(
 /// chart `points` by more than `tolerance`. Both distances hold the error of a
 /// coarse blend spine, which the choice of a lane does not change. So a solved
 /// lane within `tolerance` takes the place only when it gains more than remains.
-/// The stored lane stays where the work ends before both are measured.
+/// A lane that is solved in one part and stored in another can leave the chart
+/// between two points that it meets. So the solved lane must also be the nearer
+/// one there. The stored lane stays where the work ends before both are measured.
 fn solved_lane_is_nearer(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     (surface, geometry): (&SurfaceId, &SurfaceGeometry),
@@ -525,9 +527,9 @@ fn solved_lane_is_nearer(
     tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let farthest = |lane: &[Point2]| {
+    let farthest = |rows: &mut dyn Iterator<Item = (Point2, Point3)>| {
         let mut farthest = 0.0_f64;
-        for (uv, point) in lane.iter().zip(points) {
+        for (uv, point) in rows {
             let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
                 index,
                 surface,
@@ -540,15 +542,43 @@ fn solved_lane_is_nearer(
             else {
                 return Ok(None);
             };
-            farthest = farthest.max(Point3::distance(candidate, *point));
+            farthest = farthest.max(Point3::distance(candidate, point));
         }
         Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(farthest))
     };
-    let Some(solved) = farthest(solved)?.filter(|solved| *solved <= tolerance) else {
+    let at_rows = |lane: &[Point2]| farthest(&mut lane.iter().copied().zip(points.iter().copied()));
+    let between_rows = |lane: &[Point2]| {
+        farthest(
+            &mut lane
+                .windows(2)
+                .zip(points.windows(2))
+                .flat_map(|(rows, chart)| {
+                    [0.25, 0.5, 0.75].map(|share| {
+                        (
+                            Point2::new(
+                                rows[0].u + share * (rows[1].u - rows[0].u),
+                                rows[0].v + share * (rows[1].v - rows[0].v),
+                            ),
+                            chart[0] + (chart[1] - chart[0]) * share,
+                        )
+                    })
+                }),
+        )
+    };
+    let Some(solved_miss) = at_rows(solved)?.filter(|miss| *miss <= tolerance) else {
         return Ok(false);
     };
-    let stored = farthest(stored)?;
-    Ok(!geometry_budget.exhausted() && stored.is_none_or(|stored| stored - solved > solved))
+    let nearer = match at_rows(stored)? {
+        Some(stored_miss) => {
+            stored_miss - solved_miss > solved_miss
+                && match (between_rows(solved)?, between_rows(stored)?) {
+                    (Some(solved), Some(stored)) => solved <= stored.max(stored_miss),
+                    (solved, _) => solved.is_some(),
+                }
+        }
+        None => true,
+    };
+    Ok(nearer && !geometry_budget.exhausted())
 }
 
 /// Whether a serialized support lane that states `lane`, in model

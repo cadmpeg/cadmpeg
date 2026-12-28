@@ -877,6 +877,50 @@ fn a_stored_lane_stays_when_the_solved_lane_is_only_a_little_nearer() {
     });
 }
 
+/// Both solved rows are on the chart, and the lane goes once round the cylinder
+/// between them.
+#[test]
+fn a_solved_lane_that_leaves_the_chart_between_its_rows_is_not_nearer() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::math::Vector3;
+    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("a cylinder"),
+    ));
+    let mut ir = CadIr::empty();
+    let id = SurfaceId::mint("test:model:surf#cylinder").expect("identity grammar");
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            id.clone(),
+            cylinder.clone(),
+        ));
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let chart = [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 1.0)];
+    let stored = [Point2::new(0.01, 0.0), Point2::new(0.01, 1.0)];
+    crate::test_support::with_decode_context(|ctx| {
+        let budget = GeometryWorkBudget::from_context(ctx, 1 << 20);
+        for (turn, nearer) in [(0.0, true), (std::f64::consts::TAU, false)] {
+            let solved = [Point2::new(0.0, 0.0), Point2::new(turn, 1.0)];
+            let answer = super::solved_lane_is_nearer(
+                &index,
+                (&id, &cylinder),
+                &chart,
+                (&solved, &stored),
+                1.0e-3,
+                &budget,
+            )
+            .expect("the lanes stay within session limits");
+            assert_eq!(answer, nearer, "{turn}");
+        }
+    });
+}
+
 #[test]
 fn a_stored_lane_that_misses_the_chart_stays_when_no_lane_solves() {
     crate::test_support::with_decode_context(|ctx| {
