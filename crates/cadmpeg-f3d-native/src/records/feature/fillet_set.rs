@@ -3,6 +3,8 @@
 
 use super::fixed_parameters::DesignFixedFilletParameters;
 use super::full_round::DesignFullRoundList;
+use crate::layout::fillet_set_compact_constant as compact;
+use crate::layout::fillet_set_short_constant as short;
 use crate::records::topology::fillet::{DesignFilletMidpoint, DesignFilletRadiusLaw};
 use serde::{Deserialize, Serialize};
 
@@ -185,14 +187,29 @@ pub struct EarlierConstantLayout {
 }
 
 impl EarlierConstantLayout {
-    pub const FORM_MARKER: usize = 22;
+    pub const FORM_MARKER: usize = compact::FORM_MARKER;
 
     const ALL: [Self; 5] = [
-        Self::new(3, 23, 25, 53),
-        Self::new(4, 23, 26, 57),
-        Self::new(6, 23, 26, 57),
-        Self::new(7, 23, 26, 58),
-        Self::new(9, 24, 27, 59),
+        Self::new(3, short::FLAG, 25, 53),
+        Self::new(
+            4,
+            short::FLAG,
+            short::EDGE_GROUP_REFERENCE,
+            short::RADIUS_OWNER_REFERENCE,
+        ),
+        Self::new(
+            6,
+            short::FLAG,
+            short::EDGE_GROUP_REFERENCE,
+            short::RADIUS_OWNER_REFERENCE,
+        ),
+        Self::new(7, short::FLAG, short::EDGE_GROUP_REFERENCE, 58),
+        Self::new(
+            9,
+            compact::FLAG,
+            compact::EDGE_GROUP_REFERENCE,
+            compact::RADIUS_OWNER_REFERENCE,
+        ),
     ];
 
     const fn new(

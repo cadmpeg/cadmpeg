@@ -7,7 +7,7 @@ use crate::design::test_support::{indexed_record_offsets_for_test, parameter_own
 use crate::test_support::extrusion::parameter;
 use crate::test_support::indexed_header;
 use cadmpeg_f3d_native::records::feature::fillet_set::{
-    DesignFilletSetLaw, DesignFilletSetList, DesignFilletSetListForm, EarlierConstantLayout,
+    DesignFilletSetLaw, DesignFilletSetList, DesignFilletSetListForm,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::ReferenceRun;
@@ -293,42 +293,4 @@ fn both_bytes_of_a_compact_flag_run_are_read_and_reported() {
     let mut run = RUN;
     run[0] = 2;
     assert!(read(9, &run, [version.set(0, 0), version.set(1, 0)]).is_none());
-}
-
-#[test]
-fn the_versions_with_a_layout_table_have_its_offsets() {
-    use crate::layout::{
-        fillet_set_compact_constant as compact, fillet_set_short_constant as short,
-    };
-    for (version, stated) in [
-        (
-            4,
-            [
-                short::FORM_MARKER,
-                short::FLAG,
-                short::EDGE_GROUP_REFERENCE,
-                short::RADIUS_OWNER_REFERENCE,
-            ],
-        ),
-        (
-            9,
-            [
-                compact::FORM_MARKER,
-                compact::FLAG,
-                compact::EDGE_GROUP_REFERENCE,
-                compact::RADIUS_OWNER_REFERENCE,
-            ],
-        ),
-    ] {
-        let layout = EarlierConstantLayout::of_version(version).unwrap();
-        assert_eq!(
-            [
-                EarlierConstantLayout::FORM_MARKER,
-                layout.tangent_chain,
-                layout.edge_group,
-                layout.radius_owner,
-            ],
-            stated
-        );
-    }
 }
