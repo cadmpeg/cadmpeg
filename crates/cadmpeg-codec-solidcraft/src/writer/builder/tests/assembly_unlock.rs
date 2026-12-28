@@ -309,10 +309,7 @@ fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
     let hides = |steps: Vec<StepRef>| cadmpeg_ir::products::NestedOverride {
         visible: Some(false),
         ..cadmpeg_ir::products::NestedOverride::new(OccurrencePath(
-            steps
-                .into_iter()
-                .map(|occurrence| PathStep::new(occurrence))
-                .collect(),
+            steps.into_iter().map(PathStep::new).collect(),
         ))
     };
     let (base, _) = assembly_cube(true);
