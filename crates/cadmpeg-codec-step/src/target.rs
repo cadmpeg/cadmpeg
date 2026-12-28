@@ -237,6 +237,11 @@ fn check_replaced_agreements_on(
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashSet;
 
+    enum EvalErr {
+        Limit(cadmpeg_core::decode::ResourceLimit),
+        NonFinite,
+    }
+
     const FRACTIONS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
     const SEARCH_SAMPLES: u32 = 32;
 
@@ -312,19 +317,34 @@ fn check_replaced_agreements_on(
                 new_range[0] * (1.0 - fraction) + new_range[1] * fraction,
             ))
         };
-        let mut old_pts = [cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0); 5];
-        let mut new_pts = [cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0); 5];
-        for (i, &fraction) in FRACTIONS.iter().enumerate() {
+        let limit = 2.0 * tolerance;
+        let Some(old0) = eval_old(0.0)? else {
+            return Ok(false);
+        };
+        let Some(new0) = eval_new(0.0)? else {
+            return Ok(false);
+        };
+        let Some(new1) = eval_new(1.0)? else {
+            return Ok(false);
+        };
+        if old0.get().distance(new0.get()) > limit && old0.get().distance(new1.get()) > limit {
+            return Ok(true);
+        }
+        let mut old_pts = [old0.get(); 5];
+        let mut new_pts = [new0.get(); 5];
+        new_pts[4] = new1.get();
+        for (i, &fraction) in FRACTIONS.iter().enumerate().skip(1) {
             let Some(old) = eval_old(fraction)? else {
                 return Ok(false);
             };
-            let Some(new_pt) = eval_new(fraction)? else {
-                return Ok(false);
-            };
             old_pts[i] = old.get();
-            new_pts[i] = new_pt.get();
+            if i < 4 {
+                let Some(new_pt) = eval_new(fraction)? else {
+                    return Ok(false);
+                };
+                new_pts[i] = new_pt.get();
+            }
         }
-        let limit = 2.0 * tolerance;
         let close_forward = old_pts
             .iter()
             .zip(&new_pts)
@@ -338,10 +358,6 @@ fn check_replaced_agreements_on(
             .all(|(a, b)| a.distance(*b) <= limit);
         if close_reverse {
             return Ok(false);
-        }
-        enum EvalErr {
-            Limit(cadmpeg_core::decode::ResourceLimit),
-            NonFinite,
         }
         let min_distance = |target: cadmpeg_ir::math::Point3,
                             eval: &dyn Fn(

@@ -439,14 +439,17 @@ fn validation_unit_conversion_refuses_nonfinite_quantities() {
     let source = tessellation_fixture()
         .replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)")
         .replace("AREA_MEASURE(50.)", "AREA_MEASURE(1.E308)");
-    let error = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect_err("area overflows its unit conversion");
+    let result = decode_source(&source);
+    assert!(!result.ir().geometry.bodies.is_empty());
+    assert!(of_property(result.ir(), 41).is_empty());
+    assert!(retains_record_number(result.ir(), 43));
     assert!(
-        error
-            .to_string()
-            .contains("not finite after unit conversion"),
-        "{error}"
+        result.report().losses.iter().any(|loss| {
+            loss.code == record_undecoded_kind()
+                && loss.message.contains("not finite after unit conversion")
+        }),
+        "{:#?}",
+        result.report().losses
     );
 }
 
