@@ -2423,6 +2423,15 @@ bound has a pcurve, and none of the circles has the sphere's axis. A bound then
 goes round the sphere, and its direction states which side of the circle the
 face covers.
 
+CADIR decision: a circle revolved about its diameter is written as a
+`SPHERICAL_SURFACE`. Its axis is the axis of the first bound that is one full
+circle. Where no bound is one, the axis passes through an opening of the face:
+one bound at least goes round it once, and no bound meets it. A bound at one
+vertex states no opening. A face for which neither gives an axis keeps the
+revolution, with a loss. A pcurve of such a face uses the revolution's chart:
+the writer omits it with `pcurve.on-revolved-sphere`, and the face boundary
+stays exact through the 3D edge curves.
+
 An `ADVANCED_FACE` in an advanced BREP retains the nonempty `FACE.bounds`
 cardinality. A whole spherical face can have a `VERTEX_LOOP` at a pole. A
 whole ring-torus face can have one seam loop: two closed edges meet at one
