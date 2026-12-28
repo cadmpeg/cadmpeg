@@ -19,7 +19,7 @@
 use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
+use cadmpeg_ir::eval::edge_range::{arc_runs_forward, canonical_conic_range, seam_allowance};
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
@@ -336,14 +336,25 @@ impl Turn {
         };
         let middle_turn = relative(middle);
         let mut end_turn = relative(end);
-        if closed || end_turn == 0.0 {
+        let full = closed || end_turn == 0.0;
+        if full {
             end_turn = TAU;
         }
-        if middle_turn > 0.0 && middle_turn < end_turn {
-            return Some((axis, end_turn));
+        // A full turn makes `arc_runs_forward` see a sweep of zero.
+        const SLACK: f64 = 1.0e-12;
+        let forward = if full {
+            (middle_turn > SLACK && middle_turn < TAU - SLACK).then_some(true)
+        } else {
+            arc_runs_forward(0.0, end_turn, middle_turn, SLACK)
+        };
+        match forward {
+            Some(true) => Some((axis, end_turn)),
+            Some(false) => {
+                let sweep = TAU - end_turn;
+                (sweep > 0.0).then_some((scale(axis, -1.0), sweep))
+            }
+            None => None,
         }
-        let sweep = if closed { TAU } else { TAU - end_turn };
-        (sweep > 0.0).then_some((scale(axis, -1.0), sweep))
     }
 }
 
