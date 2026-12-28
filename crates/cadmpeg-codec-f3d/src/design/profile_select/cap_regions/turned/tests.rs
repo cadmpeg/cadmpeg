@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{axis_of_new_bodies, selected, turned_regions, Form, Piece};
+use super::{axis_of_new_bodies, selected, turned_regions, CurveTrace, Form, Piece, Trace};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
@@ -701,6 +701,35 @@ fn a_spent_work_limit_leaves_the_sets_undecided() {
     let work = ProfileGeometryWork::with_arrangement_work(0);
     assert!(selected(&[piece], 1, &[], TOLERANCE, &work).is_err());
     assert!(work.skipped());
+}
+
+#[test]
+fn two_regions_that_can_each_sweep_a_face_leave_the_profile_open() {
+    let curves = ["first", "second"]
+        .map(|name| SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap());
+    let [start, middle, end] = [(0.0, 1.0), (1.0, 2.0), (2.0, 1.0)].map(|(u, v)| Point2::new(u, v));
+    let pieces = curves
+        .iter()
+        .enumerate()
+        .map(|(region, curve)| Piece {
+            curve,
+            regions: vec![(region, true)],
+            points: vec![start, middle, end],
+            form: Form::Other,
+        })
+        .collect::<Vec<_>>();
+    let face = [Trace::Curve(CurveTrace {
+        start,
+        end: Some(end),
+        tube: None,
+        middle: Some(middle),
+    })];
+    let read = |pieces: &[Piece<'_>]| {
+        let work = ProfileGeometryWork::new();
+        selected(pieces, pieces.len(), &face, TOLERANCE, &work).ok()
+    };
+    assert_eq!(read(&pieces[..1]), Some(Some(vec![0])));
+    assert_eq!(read(&pieces), None);
 }
 
 #[test]
