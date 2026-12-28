@@ -928,7 +928,7 @@ pub(super) fn emit(
             match append_shell_with_attrs(
                 tree,
                 slot,
-                world.as_ref(),
+                world,
                 unit_scale,
                 (MAX_POSITIONS, MAX_TRIANGLES),
                 &mut mesh,

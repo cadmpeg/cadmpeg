@@ -56,7 +56,6 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{
     FinitePoint3, FiniteVector3, NonzeroVector, ProperRigidTransform, UnitVector3,
 };
