@@ -1000,6 +1000,7 @@ pub(super) fn tracked_results(out: &mut DesignRecords, classes: &Classes, record
 }
 
 fn curve_payload(geometry: &CurveGeometry, points: &[[f64; 2]]) -> Result<[f64; 12], CodecError> {
+    use crate::writer::primitives::{sketch_arc_scalars, sketch_line_scalars};
     let at = |index: usize| {
         points
             .get(index)
@@ -1016,7 +1017,7 @@ fn curve_payload(geometry: &CurveGeometry, points: &[[f64; 2]]) -> Result<[f64; 
             } else {
                 (1.0, 0.0)
             };
-            [x0, y0, 0.0, dx, dy, 0.0, ux, uy, 0.0, 0.0, 0.0, 1.0]
+            sketch_line_scalars([x0, y0, 0.0], [dx, dy, 0.0], [ux, uy, 0.0], [0.0, 0.0, 1.0])
         }
         CurveGeometry::Arc {
             center,
@@ -1025,26 +1026,25 @@ fn curve_payload(geometry: &CurveGeometry, points: &[[f64; 2]]) -> Result<[f64; 
             ..
         } => {
             let [cx, cy] = at(center)?;
-            [
-                cx, cy, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, radius, angles[0], angles[1],
-            ]
+            sketch_arc_scalars(
+                [cx, cy, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                radius,
+                angles[0],
+                angles[1],
+            )
         }
         CurveGeometry::Circle { center, radius } => {
             let [cx, cy] = at(center)?;
-            [
-                cx,
-                cy,
-                0.0,
-                0.0,
-                0.0,
-                1.0,
-                1.0,
-                0.0,
-                0.0,
+            sketch_arc_scalars(
+                [cx, cy, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
                 radius,
                 0.0,
                 std::f64::consts::TAU,
-            ]
+            )
         }
     })
 }
