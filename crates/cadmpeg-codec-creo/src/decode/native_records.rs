@@ -274,7 +274,7 @@ fn serialize_reference_planes<S: serde::Serializer>(
 
 pub(super) struct ProjectSeq<'a, T, U: Serialize>(pub(super) &'a [T], pub(super) fn(&'a T) -> U);
 
-impl<'a, T, U: Serialize> Serialize for ProjectSeq<'a, T, U> {
+impl<T, U: Serialize> Serialize for ProjectSeq<'_, T, U> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(self.0.iter().map(self.1))
     }

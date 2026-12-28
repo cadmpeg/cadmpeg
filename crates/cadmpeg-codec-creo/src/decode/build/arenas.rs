@@ -140,8 +140,8 @@ pub(super) fn emit_geometry_arenas(
     annotations: &mut AnnotationBuilder,
     brep_diagnostics: &BrepTransferDiagnostics,
     source_carriers: &mut super::super::source_carriers::SourceUnitCarriers,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let mut surface_rows = surface_row_records(scan, &scan.surfaces.rows, "visibgeom");
     for plane in &scan.planes.datum_boundary_planes {
         surface_rows.extend(surface_row_records(
@@ -150,10 +150,10 @@ pub(super) fn emit_geometry_arenas(
             "actdatums",
         ));
     }
-    let surface_rows = first_surface_rows(surface_rows, losses);
+    let surface_rows = first_surface_rows(surface_rows, &mut losses);
     let nonvisible_surface_rows = first_surface_rows(
         surface_row_records(scan, &scan.surfaces.nonvisible_rows, "novisgeom"),
-        losses,
+        &mut losses,
     );
     let cross_section_surface_rows = first_surface_rows(
         surface_row_records(
@@ -161,10 +161,10 @@ pub(super) fn emit_geometry_arenas(
             &scan.surfaces.cross_section_rows,
             "cross_section_geometry",
         ),
-        losses,
+        &mut losses,
     );
     if ctx.depth() < DecodeDepth::Design {
-        return Ok(());
+        return Ok(losses);
     }
     emit_uniform(
         ctx,
@@ -572,7 +572,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.rows,
         &scan.surfaces.parameters,
         "visibgeom",
-        losses,
+        &mut losses,
     );
     for plane in &scan.planes.datum_boundary_planes {
         surface_parameters.extend(surface_parameter_records(
@@ -580,7 +580,7 @@ pub(super) fn emit_geometry_arenas(
             std::slice::from_ref(&plane.row),
             std::slice::from_ref(&plane.parameter),
             "actdatums",
-            losses,
+            &mut losses,
         ));
     }
     emit_uniform(
@@ -603,7 +603,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.nonvisible_rows,
         &scan.surfaces.nonvisible_parameters,
         "novisgeom",
-        losses,
+        &mut losses,
     );
     emit_uniform(
         ctx,
@@ -625,7 +625,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.cross_section_rows,
         &scan.surfaces.cross_section_parameters,
         "cross_section_geometry",
-        losses,
+        &mut losses,
     );
     emit_uniform(
         ctx,
@@ -1116,5 +1116,5 @@ pub(super) fn emit_geometry_arenas(
         )?;
         store_arena(ctx, token, ir, CreoArena::Configuration, &[family_table])?;
     }
-    Ok(())
+    Ok(losses)
 }

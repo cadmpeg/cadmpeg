@@ -347,76 +347,6 @@ pub(in super::super) fn ordered_analytic_surface_id_for_feature(
     analytic_surface_id_for_feature(surface_rows, tables, feature_id, external_id, geometry)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::section_entity_is_generated_profile;
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
-    use crate::surface::SurfaceKind;
-    use crate::test_support::surface_row;
-    use std::collections::BTreeSet;
-
-    fn entry(id: u32, class_id: u32, source: Option<u32>) -> FeatureEntityTableEntry {
-        FeatureEntityTableEntry {
-            entity_id: id,
-            payload: entry_payload(class_id, source, None, None),
-            prefixed: false,
-            offset: 0,
-            end_offset: 1,
-        }
-    }
-
-    #[test]
-    fn blind_cylinder_profile_requires_class_29_and_owned_plane_cap() {
-        let entries = vec![
-            entry(1, 204, None),
-            entry(2, 203, None),
-            entry(3, 200, Some(77)),
-            entry(4, 200, None),
-        ];
-        let surface_ids = BTreeSet::from([2, 4]);
-        let wrong_class = [FeatureEntityTable::new(
-            10,
-            99,
-            entries.clone(),
-            &surface_ids,
-            0,
-        )];
-        let rows = [
-            surface_row(2, SurfaceKind::Plane, 10, 1),
-            surface_row(4, SurfaceKind::Cylinder, 10, 2),
-        ];
-        assert!(!section_entity_is_generated_profile(
-            true,
-            Some(10),
-            77,
-            &[SurfaceKind::Cylinder],
-            &wrong_class,
-            &rows,
-        ));
-        let valid_class = [FeatureEntityTable::new(10, 29, entries, &surface_ids, 0)];
-        let non_plane_cap = [
-            surface_row(2, SurfaceKind::Cylinder, 10, 1),
-            surface_row(4, SurfaceKind::Cylinder, 10, 2),
-        ];
-        assert!(!section_entity_is_generated_profile(
-            true,
-            Some(10),
-            77,
-            &[SurfaceKind::Cylinder],
-            &valid_class,
-            &non_plane_cap,
-        ));
-        assert!(section_entity_is_generated_profile(
-            true,
-            Some(10),
-            77,
-            &[SurfaceKind::Cylinder],
-            &valid_class,
-            &rows,
-        ));
-    }
-}
-
 pub(in super::super) fn analytic_surface_id_for_feature(
     surface_rows: &[crate::surface::SurfaceRow],
     tables: &[crate::feature::entity::FeatureEntityTable],
@@ -487,4 +417,74 @@ pub(in super::super) fn profile_segment_ids(
         }
     }
     ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::section_entity_is_generated_profile;
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::surface::SurfaceKind;
+    use crate::test_support::surface_row;
+    use std::collections::BTreeSet;
+
+    fn entry(id: u32, class_id: u32, source: Option<u32>) -> FeatureEntityTableEntry {
+        FeatureEntityTableEntry {
+            entity_id: id,
+            payload: entry_payload(class_id, source, None, None),
+            prefixed: false,
+            offset: 0,
+            end_offset: 1,
+        }
+    }
+
+    #[test]
+    fn blind_cylinder_profile_requires_class_29_and_owned_plane_cap() {
+        let entries = vec![
+            entry(1, 204, None),
+            entry(2, 203, None),
+            entry(3, 200, Some(77)),
+            entry(4, 200, None),
+        ];
+        let surface_ids = BTreeSet::from([2, 4]);
+        let wrong_class = [FeatureEntityTable::new(
+            10,
+            99,
+            entries.clone(),
+            &surface_ids,
+            0,
+        )];
+        let rows = [
+            surface_row(2, SurfaceKind::Plane, 10, 1),
+            surface_row(4, SurfaceKind::Cylinder, 10, 2),
+        ];
+        assert!(!section_entity_is_generated_profile(
+            true,
+            Some(10),
+            77,
+            &[SurfaceKind::Cylinder],
+            &wrong_class,
+            &rows,
+        ));
+        let valid_class = [FeatureEntityTable::new(10, 29, entries, &surface_ids, 0)];
+        let non_plane_cap = [
+            surface_row(2, SurfaceKind::Cylinder, 10, 1),
+            surface_row(4, SurfaceKind::Cylinder, 10, 2),
+        ];
+        assert!(!section_entity_is_generated_profile(
+            true,
+            Some(10),
+            77,
+            &[SurfaceKind::Cylinder],
+            &valid_class,
+            &non_plane_cap,
+        ));
+        assert!(section_entity_is_generated_profile(
+            true,
+            Some(10),
+            77,
+            &[SurfaceKind::Cylinder],
+            &valid_class,
+            &rows,
+        ));
+    }
 }

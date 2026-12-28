@@ -727,7 +727,7 @@ pub(in super::super) fn build_ir(
     if native_arenas {
         attach_expanded_sections(ctx, token, scan, &mut ir, &mut annotations)?;
     }
-    emit_geometry_arenas(
+    transfer_losses.extend(emit_geometry_arenas(
         ctx,
         token,
         scan,
@@ -735,8 +735,7 @@ pub(in super::super) fn build_ir(
         &mut annotations,
         &brep_diagnostics,
         &mut source_carriers,
-        &mut transfer_losses,
-    )?;
+    )?);
     let length_unit_conflict = scan.framing.unit_heap_conflict.as_ref();
     if (length_scale_mm.is_none() || length_unit_conflict.is_some())
         && (!ir.geometry.vertices.is_empty()

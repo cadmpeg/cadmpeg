@@ -243,7 +243,6 @@ pub(super) fn transfer(
         if tolerance.duplicate {
             conflicting.push(pmi_record(&first_key));
         }
-        let mut segment_emitted = false;
         let has_unhandled_modifiers =
             owners_with_unhandled_gtol_attrs.contains(&(owner, owner_type));
         if let Some(value) = tolerance
@@ -273,7 +272,6 @@ pub(super) fn transfer(
             )?;
             semantics.push(id);
             emitted += 1;
-            segment_emitted = true;
         } else {
             unformed.push(pmi_record(&first_key));
         }
@@ -297,7 +295,8 @@ pub(super) fn transfer(
                 if target_faces.is_empty() || second_references.1.is_some() {
                     missing_associations += 1;
                 }
-                if has_unhandled_modifiers && !segment_emitted {
+                if has_unhandled_modifiers || tolerance.secondary.is_some_and(states_diameter_zone)
+                {
                     unresolved_modifiers += 1;
                 }
                 let id = push_tolerance(
@@ -697,13 +696,18 @@ fn datum_part(text: &str) -> Option<(&str, Option<DatumModifier>)> {
     .then_some((label, modifier))
 }
 
-fn text_magnitude(mut text: &[u8]) -> Option<f64> {
-    if let Some(rest) = text.strip_prefix(b"\xe8") {
-        text = rest;
-    }
-    if let Some(rest) = text.strip_prefix("⌀".as_bytes()) {
-        text = rest;
-    }
+fn diameter_zone(text: &[u8]) -> (bool, &[u8]) {
+    let text = text.strip_prefix(b"\xe8").unwrap_or(text);
+    text.strip_prefix("⌀".as_bytes())
+        .map_or((false, text), |rest| (true, rest))
+}
+
+fn states_diameter_zone(text: &[u8]) -> bool {
+    diameter_zone(text).0
+}
+
+fn text_magnitude(text: &[u8]) -> Option<f64> {
+    let (_, text) = diameter_zone(text);
     let count = text
         .iter()
         .take_while(|byte| byte.is_ascii_digit() || **byte == b'.')
