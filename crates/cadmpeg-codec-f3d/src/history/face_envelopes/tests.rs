@@ -204,7 +204,8 @@ fn the_box_of_a_torus_reaches_its_tube_radius_along_its_axis() {
 /// The top face of a cube of 10 mm at the origin, as the only face of its body.
 fn top_face() -> cadmpeg_asm::brep::AsmBrep {
     let cube = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
-    let mut face = cube.faces[1].clone();
+    let is_top = |face: &&cadmpeg_ir::topology::Face| face.id.as_str().ends_with("#top");
+    let mut face = cube.faces.iter().find(is_top).unwrap().clone();
     face.id = cadmpeg_ir::ids::FaceId::mint("test:brep:face#30").unwrap();
     cadmpeg_asm::brep::AsmBrep {
         faces: vec![face],
@@ -272,7 +273,7 @@ fn a_face_holds_the_own_curve_of_a_tolerant_coedge() {
     let mut brep = top_face();
     let curve = cadmpeg_ir::ids::CurveId::mint("test:brep:curve#40").unwrap();
     let line = LineCurve::try_new(Point3::new(1.0, -2.0, 10.0), Vector3::new(1.0, 0.0, 0.0));
-    let owner = brep.loops[1].id.clone();
+    let owner = brep.faces[0].loops.stated().next().unwrap().clone();
     let coedge = brep.coedges.iter_mut().find(|row| row.owner_loop == owner);
     coedge.unwrap().use_curve = Some(CoedgeUseCurve {
         curve: curve.clone(),
