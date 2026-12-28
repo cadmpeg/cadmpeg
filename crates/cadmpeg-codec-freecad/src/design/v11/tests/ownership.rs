@@ -67,6 +67,7 @@ fn a_definition_outside_the_root_span_assigns_no_component() {
         &properties,
         &[],
         &ir.model.product_definitions,
+        &span,
         &mut losses,
     );
     assert!(
