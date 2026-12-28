@@ -112,14 +112,19 @@ fn a_record_that_needs_two_unreadable_records_drops_with_the_earlier_one() {
         .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
         .map(|loss| loss.message.clone())
         .collect::<Vec<_>>();
-    let earlier = charges
-        .iter()
-        .find(|charge| charge.contains("#1=ITEM(#9);"))
-        .expect("the earlier record is given up");
-    let later = charges
-        .iter()
-        .find(|charge| charge.contains("#2=ITEM(#8);"))
-        .expect("the later record is given up");
+    let charge_at = |text: &str| {
+        let offset = source.find(text).expect(text);
+        let head = format!(
+            "part data_record stream=\"\" offset={offset} length={} record=",
+            text.len()
+        );
+        charges
+            .iter()
+            .find(|charge| charge.starts_with(&head))
+            .unwrap_or_else(|| panic!("no charge for {text}: {charges:?}"))
+    };
+    let earlier = charge_at("#1=ITEM(#9);");
+    let later = charge_at("#2=ITEM(#8);");
     let dependent = source.find("#3=ITEM(#1,#2);").expect("the dependent");
     let dropped = format!("step:file:omitted#{dependent}");
     assert!(earlier.contains(&dropped), "{earlier}");
