@@ -152,7 +152,7 @@ pub(crate) fn project_parameters(
         }
     }
     populate_parameter_dependencies(&mut parameters, &feature_names, &global_owners);
-    evaluate_parameter_expressions(ctx, &mut parameters, &feature_names, &global_owners)?;
+    evaluate_parameter_expressions(ctx, &mut parameters, &feature_names, &global_owners, None)?;
     for parameter in parameters
         .iter_mut()
         .filter(|parameter| parameter.value.is_none())
@@ -503,9 +503,10 @@ pub(crate) fn evaluate_parameters(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
     parameters: &mut [Parameter],
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<(), CodecError> {
     let (names, globals) = owners(histories)?;
-    evaluate_parameter_expressions(ctx, parameters, &names, &globals)
+    evaluate_parameter_expressions(ctx, parameters, &names, &globals, length_unit)
 }
 
 fn evaluate_parameter_expressions(
@@ -513,6 +514,7 @@ fn evaluate_parameter_expressions(
     parameters: &mut [Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<(), CodecError> {
     let names = parameter_names(parameters, feature_names, global_owners);
     let mut values = HashMap::new();
@@ -530,7 +532,7 @@ fn evaluate_parameter_expressions(
         for (index, equation) in waiting {
             let parameter = &parameters[index];
             let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
-            match equation.value(ctx, read)? {
+            match equation.value(ctx, length_unit, read)? {
                 Some(value) => {
                     insert_parameter_value(&mut values, &parameter.id, &value);
                     evaluated.push((index, value));

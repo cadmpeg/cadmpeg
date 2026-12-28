@@ -319,3 +319,89 @@ fn a_saved_part_synthesizes_as_its_decode_does() {
     };
     assert_eq!(synthesized(&saved(decoded.ir())), synthesized(decoded.ir()));
 }
+
+fn unit_table_payload(unit_code: u16) -> Vec<u8> {
+    use crate::layout::units_length_unit_block as block;
+    let new_class = b"\xff\xff\x01\x00";
+    let mut payload = b"\xff\xff\x01\x00\x0e\x00moUnitsTable_c".to_vec();
+    payload.extend_from_slice(&16u16.to_le_bytes());
+    let mut base = vec![0xaa; 32];
+    for word in [8u32, 0, 1, 1] {
+        base.extend_from_slice(&word.to_le_bytes());
+    }
+    base.extend(vec![0xbb; block::UNIT_CODE - 48]);
+    let push_obj = |out: &mut Vec<u8>, class: &[u8], added: &[u8]| {
+        out.extend_from_slice(new_class);
+        out.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(class);
+        out.extend_from_slice(&base);
+        out.extend_from_slice(added);
+    };
+    let mut code = unit_code.to_le_bytes().to_vec();
+    code.extend_from_slice(&[0, 0]);
+    push_obj(&mut payload, b"moLengthUserUnits_c", &code);
+    push_obj(&mut payload, b"moAngleUserUnits_c", &[0, 0]);
+    push_obj(&mut payload, b"moNumberUserUnits_c", &[]);
+    payload.extend_from_slice(new_class);
+    payload.extend_from_slice(&16u16.to_le_bytes());
+    payload.extend_from_slice(b"moDensityUnits_c");
+    payload
+}
+
+fn parameter_mm(ir: &CadIr, name: &str) -> Option<f64> {
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name.as_ref().is_some_and(|n| n == name))?;
+    match parameter.value.as_ref()? {
+        cadmpeg_ir::changes::Literal::Number { value, unit } => {
+            let (scale, quantity) = unit.canonical()?;
+            (quantity == cadmpeg_ir::design::units::Quantity::LENGTH).then_some(value.get() * scale)
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn mixed_length_equation_uses_document_unit_in_reader_and_patch_writer() {
+    for (unit_code, expected_before, expected_after) in [(0u16, 12.0, 22.0), (3u16, 60.8, 70.8)] {
+        let mut bytes = sldprt_with_body(&triangle_body());
+        bytes.extend(make_block(
+            0x20,
+            "Contents/Config-0",
+            &unit_table_payload(unit_code),
+        ));
+        bytes.extend(make_block(
+            0x42,
+            "swXmlContents/KeyWords",
+            br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">10mm</Dimension><Dimension Name="Span">="Depth@Boss" + 2</Dimension></Extrusion></Keywords>"#,
+        ));
+        bytes.extend(make_block(
+            0x43,
+            "Contents/SolidWorks",
+            br#"<?xml version="1.0"?><swSolidWorks swVersion="13100"><swModel swName="part" swConfigurationName="Default"/></swSolidWorks>"#,
+        ));
+        let source = native_envelope_fixture(&bytes);
+
+        let decoded = decode(source);
+        let read_span = parameter_mm(decoded.ir(), "Span")
+            .unwrap_or_else(|| panic!("unit_code={unit_code}: Span should have a length value"));
+        assert!(
+            (read_span - expected_before).abs() < 1e-9,
+            "unit_code={unit_code}: read {read_span}, expected {expected_before}"
+        );
+
+        let mut edited = decoded.ir().clone();
+        set_depth(&mut edited, &depth(decoded.ir()));
+        let rewritten = written(&edited, &decoded).expect("patch write");
+        let redecoded = decode(rewritten);
+        let after_span = parameter_mm(redecoded.ir(), "Span").unwrap_or_else(|| {
+            panic!("unit_code={unit_code}: rewritten Span should have a length value")
+        });
+        assert!(
+            (after_span - expected_after).abs() < 1e-9,
+            "unit_code={unit_code}: after patch {after_span}, expected {expected_after}"
+        );
+    }
+}

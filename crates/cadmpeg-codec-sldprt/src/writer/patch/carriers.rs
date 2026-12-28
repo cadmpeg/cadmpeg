@@ -293,6 +293,7 @@ impl Patcher<'_> {
             self.ctx,
             &self.native.feature_histories,
             &mut self.source.parameters,
+            crate::design_v11::length_unit(&self.image.scan),
         )?;
         for (before, parameter) in driven {
             let value = self

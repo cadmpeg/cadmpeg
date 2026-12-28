@@ -420,9 +420,13 @@ at the root signature and the 22-byte root ends at EOF; no named or ordinary
 footer stride is inferred.
 
 A valid grid has independently anchored cell starts, complete cell bounds,
-consistent scaling equations, and exact EOF closure. Opaque prefix, residual, and signature bytes are retained exactly;
-zero or `ff` bytes are valid opaque values. Their values do not select
-directory membership.
+consistent scaling equations, and exact EOF closure. Exact closure of the
+directory, EOCD tail, and cache-cell grid is what a sound file has and what
+the writer needs; when those checks fail on decode, every local block whose
+DEFLATE, size, and CRC checks pass is kept and only the directory or grid is
+given up as a `native-directory` part (§1.5). Opaque prefix, residual, and
+signature bytes are retained exactly; zero or `ff` bytes are valid opaque
+values. Their values do not select directory membership.
 
 ### 1.5 Parts
 
@@ -436,6 +440,7 @@ reading for them. A part that a resource limit stops is `record.undecoded`.
 | --- | --- | --- |
 | `compound-stream` | One compound-document stream | Its directory entry: stream size and the sector chain from its first sector (§1) |
 | `native-block` | One native block | The block frame: header, preamble of `pre_sz` bytes, DEFLATE member of `comp_sz` bytes (§1.1) |
+| `native-directory` | The native ZIP directory/EOCD tail or anchored cache-cell grid | The central directory, EOCD record, optional named/footer padding, or anchored cache-cell grid (§1.4) |
 | `parasolid-streams` | The Parasolid streams of one block or compound stream | Direct `PS 00 00` streams, wrapped streams, and chained sections in the section payload (§1, §3.1.1) |
 | `parasolid-site` | The partition and deltas streams of one site | The streams of one block or one compound stream (§3.2) |
 | `feature-input-parasolid-stream` | One Parasolid stream in a `ResolvedFeatures` section | Its stream header and its extent in the section (§3.1, §3.3) |

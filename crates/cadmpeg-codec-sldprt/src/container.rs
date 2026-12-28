@@ -443,6 +443,7 @@ struct NativeMarkers {
 
 pub(crate) const COMPOUND_STREAM_PART: &str = "compound-stream";
 pub(crate) const NATIVE_BLOCK_PART: &str = "native-block";
+pub(crate) const NATIVE_DIRECTORY_PART: &str = "native-directory";
 pub(crate) const PARASOLID_STREAMS_PART: &str = "parasolid-streams";
 /// The part one ZLB-wrapped zlib member of an owner is: inflated to its
 /// declared size.
@@ -631,13 +632,17 @@ fn walk_native_markers_with_workers(
         cursor = off + 1;
     }
     let tail_start = native_layout::validate(
+        ctx,
         bytes,
-        &mut blocks,
-        &mut unreadable_frames,
-        &oversized_frames,
         per_expand,
-        &mut cache_cells,
-        &mut directory,
+        &mut native_layout::LayoutState {
+            blocks: &mut blocks,
+            unreadable: &mut unreadable_frames,
+            oversized: &oversized_frames,
+            cells: &mut cache_cells,
+            directory: &mut directory,
+            given_up: &mut given_up,
+        },
     )?;
     let mut given_up_end = 0;
     for (offset, end) in unreadable_frames {

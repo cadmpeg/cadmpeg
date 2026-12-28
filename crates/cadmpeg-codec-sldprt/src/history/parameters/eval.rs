@@ -7,6 +7,7 @@ use crate::history::literals::{parse_dimension_display_length, parse_parameter_l
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64, truncate_f64_to_u32};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::design::expr::{AddOp, MulOp};
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use std::borrow::Cow;
 
@@ -30,11 +31,12 @@ impl<'a> Equation<'a> {
     pub(super) fn value<'v>(
         &self,
         ctx: &DecodeContext<'_>,
+        length_unit: Option<UnitSymbol>,
         read: impl Fn(&str) -> Option<&'v ParameterValue>,
     ) -> Result<Option<ParameterValue>, CodecError> {
         match self {
             Self::Literal(value) => Ok(Some(value.clone())),
-            Self::Tree(tree) => match evaluate(ctx, tree, &read) {
+            Self::Tree(tree) => match evaluate(ctx, tree, length_unit, &read) {
                 Ok(value) => Ok(Some(value)),
                 Err(Failure::NoValue) => Ok(None),
                 Err(Failure::Resource(error)) => Err(error),
@@ -58,10 +60,11 @@ impl From<CodecError> for Failure {
 fn evaluate<'v>(
     ctx: &DecodeContext<'_>,
     tree: &Tree<'_, Cow<'_, str>>,
+    length_unit: Option<UnitSymbol>,
     read: &impl Fn(&str) -> Option<&'v ParameterValue>,
 ) -> Result<ParameterValue, Failure> {
     let _depth = ctx.enter_nested("evaluate SLDPRT parameter expression")?;
-    let evaluate = |tree| evaluate(ctx, tree, read);
+    let evaluate = |tree| evaluate(ctx, tree, length_unit, read);
     match tree {
         Tree::Name(name) => read(name).cloned(),
         Tree::Word(word) if word.eq_ignore_ascii_case("pi") => {
@@ -74,7 +77,7 @@ fn evaluate<'v>(
             let mut sum = evaluate(first)?;
             for (operator, operand) in rest {
                 let subtract = *operator == AddOp::Subtract;
-                sum = add_parameter_values(sum, evaluate(operand)?, subtract)
+                sum = add_parameter_values(sum, evaluate(operand)?, subtract, length_unit)
                     .ok_or(Failure::NoValue)?;
             }
             Some(sum)
@@ -117,14 +120,45 @@ fn negate_parameter_value(value: &ParameterValue) -> Option<ParameterValue> {
     })
 }
 
+/// The unit that a bare number adopts beside `quantity` in a SolidWorks
+/// unit-blind equation (`docs/formats/sldprt.md` §5.13): the document's
+/// `length_unit` for lengths, degrees for angles, and `None` otherwise.
+pub(crate) fn blind_unit(
+    quantity: Quantity,
+    length_unit: Option<UnitSymbol>,
+) -> Option<UnitSymbol> {
+    match quantity {
+        Quantity::LENGTH => length_unit,
+        Quantity::ANGLE => Some(UnitSymbol::Deg),
+        _ => None,
+    }
+}
+
+fn blind_length(value: &ParameterValue, length_unit: Option<UnitSymbol>) -> Option<Length> {
+    let bare = real_parameter_value(value)?;
+    let (scale, quantity) = blind_unit(Quantity::LENGTH, length_unit)?.canonical();
+    (quantity == Quantity::LENGTH)
+        .then(|| Length::new(bare * scale))
+        .flatten()
+}
+
 fn add_parameter_values(
     left: ParameterValue,
     right: ParameterValue,
     subtract: bool,
+    length_unit: Option<UnitSymbol>,
 ) -> Option<ParameterValue> {
     let sign = if subtract { -1.0 } else { 1.0 };
     Some(match (left, right) {
         (ParameterValue::Length(left), ParameterValue::Length(right)) => {
+            ParameterValue::Length(Length::new(left.get() + sign * right.get())?)
+        }
+        (ParameterValue::Length(left), right) => {
+            let right = blind_length(&right, length_unit)?;
+            ParameterValue::Length(Length::new(left.get() + sign * right.get())?)
+        }
+        (left, ParameterValue::Length(right)) => {
+            let left = blind_length(&left, length_unit)?;
             ParameterValue::Length(Length::new(left.get() + sign * right.get())?)
         }
         (ParameterValue::Angle(left), ParameterValue::Angle(right)) => {
@@ -454,18 +488,38 @@ mod tests {
     use super::{add_parameter_values, exponentiate_parameter_value, multiply_parameter_values};
     use crate::design_read::parameters::ParameterValue;
     use crate::equation::Function;
-    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::design::units::UnitSymbol;
+    use cadmpeg_ir::scalar::{FiniteReal, Length};
 
     #[test]
     fn real_arithmetic_rejects_non_finite_results_at_construction() {
         let largest = ParameterValue::Real(FiniteReal::new(f64::MAX).unwrap());
         let two = ParameterValue::Integer(2);
-        assert!(add_parameter_values(largest.clone(), largest.clone(), false).is_none());
+        assert!(add_parameter_values(largest.clone(), largest.clone(), false, None).is_none());
         assert!(multiply_parameter_values(largest.clone(), two.clone(), false).is_none());
         assert!(exponentiate_parameter_value(&largest, &two).is_none());
         assert!(Function::Exp.apply(vec![largest]).is_none());
         let negative = ParameterValue::Real(FiniteReal::new(-1.0).unwrap());
         assert!(Function::Log.apply(vec![negative.clone()]).is_none());
         assert!(Function::Sqr.apply(vec![negative]).is_none());
+    }
+
+    #[test]
+    fn length_plus_bare_number_uses_document_length_unit() {
+        let ten = ParameterValue::Length(Length::new(10.0).unwrap());
+        let two = ParameterValue::Integer(2);
+        assert_eq!(
+            add_parameter_values(ten.clone(), two.clone(), false, Some(UnitSymbol::Mm)),
+            Some(ParameterValue::Length(Length::new(12.0).unwrap()))
+        );
+        assert_eq!(
+            add_parameter_values(ten.clone(), two.clone(), false, Some(UnitSymbol::In)),
+            Some(ParameterValue::Length(Length::new(60.8).unwrap()))
+        );
+        assert_eq!(
+            add_parameter_values(two.clone(), ten.clone(), false, Some(UnitSymbol::In)),
+            Some(ParameterValue::Length(Length::new(60.8).unwrap()))
+        );
+        assert_eq!(add_parameter_values(ten, two, false, None), None);
     }
 }
