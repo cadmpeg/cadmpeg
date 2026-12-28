@@ -323,6 +323,36 @@ pub(crate) enum RelationSpec {
 }
 
 impl RelationSpec {
+    pub(crate) fn angular_three_picks(
+        id: u32,
+        operands: [u32; 2],
+        picks: [u32; 3],
+        angle: f64,
+        flags: u32,
+        dimension: Option<u32>,
+    ) -> Self {
+        let mut bytes = Vec::new();
+        bytes.extend(operands[0].to_le_bytes());
+        bytes.extend(picks[0].to_le_bytes());
+        bytes.push(2);
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(operands[1].to_le_bytes());
+        bytes.extend(picks[1].to_le_bytes());
+        bytes.push(0x12);
+        bytes.extend(picks[2].to_le_bytes());
+        bytes.extend(angle.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(flags.to_le_bytes());
+        if let Some(dimension) = dimension {
+            bytes.extend(dimension.to_le_bytes());
+        }
+        Self::Raw {
+            id,
+            form: ANGULAR_FORM,
+            bytes,
+        }
+    }
+
     pub(crate) fn id(&self) -> u32 {
         match self {
             Self::Raw { id, .. }

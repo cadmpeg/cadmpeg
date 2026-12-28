@@ -182,9 +182,17 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 **Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
 
-**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. In the 56-byte axial form, the `u32` at offset 52 takes the values `0`, `1` and `3`. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `3` or `23` at offset 22 gives it.
+**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. In the repeated-reference angular form, operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. In the 56-byte axial form, the `u32` at offset 52 takes the values `0`, `1` and `3`. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `3` or `23` at offset 22 gives it.
 
 **Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
+
+### DR-5861. Angular third pick and control bytes
+
+**Question.** What role does the third pick of the three-pick angular relation have, and what do its two control bytes select?
+
+**Known.** The `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` three-pick form is 50 or 54 bytes long. The first occurrence reference and pick are `u32` fields at offsets 8 and 12. A byte at offset 16 has value `2`, followed by a zero `u32` at offset 17. The second occurrence reference and pick are `u32` fields at offsets 21 and 25. A byte at offset 29 has value `0x12`. A third `u32` pick identifier is at offset 30. The `f64` angle at offset 34 is in radians. The `u32` state at offset 42 uses the placement-relation state codes. Flags are at offset 46. The 54-byte form appends a dimension identifier at offset 50. Assumption: the third pick supplies the reference about or against which the angle is measured. The decoder retains bytes 16 through 33 as native controls and adds `assembly.angular-third-pick-assumed`. The repeated-reference form instead stores each operand reference again at offsets 17 and 30 and uses direction bytes `2` and `3`; that form has priority when both structures fit.
+
+**Need.** Save an angular relation with an explicit measurement reference. Change only that reference, then change only each operand direction and each measurement-side control in separate saves. Compare the three pick identifiers, the two control bytes, the flags and the angle. Repeat with a reversed reference direction and a suppressed relation.
 
 ### DR-1065. Further relation layouts and controls
 

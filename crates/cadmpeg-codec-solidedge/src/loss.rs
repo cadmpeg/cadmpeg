@@ -192,6 +192,7 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyOldListAssumed,
     AssemblyRefPlanePickAssumed,
     AssemblyRatioUnread,
+    AssemblyAngularThirdPickAssumed,
     AssemblyRelationNotTyped,
     AssemblyGroundDisagrees,
     PartitionIncomplete,
@@ -854,6 +855,10 @@ impl SolidEdgeLossCode {
             Self::AssemblyRatioUnread => (
                 "assembly.ratio-unread",
                 LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyAngularThirdPickAssumed => (
+                "assembly.angular-third-pick-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyRelationNotTyped => {
                 ("assembly.relation-not-typed", LossTaxonomy::RecordNotTyped)

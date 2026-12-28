@@ -3133,7 +3133,9 @@ The bytes of these objects that no table states are zero.
 
 ### 9.8 Angular relation
 
-An object of class `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` is 54 bytes long. It starts with two
+An object of class `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint`
+stores an angular relation. The repeated-reference form is 54 bytes long.
+It starts with two
 operand groups of 13 bytes, at offsets 8 and 21. A group is the `u32`
 identifier of an operand `CLSID_JAsmReference` object, the `u32` identifier of
 its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier
@@ -3146,6 +3148,45 @@ the reversed direction. The groups are followed by:
 | 42 | `u32` relation state |
 | 46 | `u32` flags |
 | 50 | `u32` identifier of the `CLSID_JDim` object of the angle |
+
+The three-pick form is 50 or 54 bytes long. It stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first operand `CLSID_JAsmReference` object |
+| 12 | `u32` identifier of the first operand pick |
+| 16 | `u8` first control byte; value `2`, meaning unsettled |
+| 17 | `u32` word with value `0` |
+| 21 | `u32` identifier of the second operand `CLSID_JAsmReference` object |
+| 25 | `u32` identifier of the second operand pick |
+| 29 | `u8` second control byte; value `0x12`, meaning unsettled |
+| 30 | `u32` third pick identifier; role unsettled |
+| 34 | `f64` angle between the two picked entities, in radians |
+| 42 | `u32` relation state |
+| 46 | `u32` flags |
+| 50 | `u32` identifier of the `CLSID_JDim` object of the angle; 54-byte form only |
+
+Select the repeated-reference form when both operand groups repeat their
+occurrence identifiers and each direction byte is `2` or `3`. This reading
+has priority when both forms fit. Otherwise, read the three-pick form.
+Each form must have one of its stated lengths.
+
+Assumption: the third pick supplies the reference about or against which
+the angle is measured. Its exact role and the meanings of the two control
+bytes are unsettled. The native `assembly_relations` record keeps bytes
+16 through 33 in `unread_controls`, including the third pick and both
+control bytes. It keeps each operand reference and pick identifier, the
+angle, the state, the flags and the dimension identifier where stored.
+It leaves operand direction unstated in this form and adds
+`assembly.angular-third-pick-assumed`. See DR-5861 in the open items.
+
+An operand pick that does not read adds `assembly.relation-unread` and
+keeps the relation and the pick identifier in either form. An unknown
+state value also adds `assembly.relation-unread` and leaves suppression
+unstated. In the three-pick form, a nonzero word at offset 17 or a control
+byte with another value adds `assembly.relation-unread` and keeps the
+relation. Angular relations stay native and add the aggregate note
+`assembly.relation-not-typed`; their constraints have no typed projection.
 
 The relation state has the same values as in §9.7. Angular flag bits
 `0x100` and `0x200` select the positive measure-to and measure-from sides,

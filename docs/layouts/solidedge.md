@@ -1368,6 +1368,33 @@ Unstated regions:
 
 - `0..8` (8 B): §9.8 states no field before the first operand group.
 
+## `assembly_angular_three_picks`
+
+Spec §9.8 · layout: byte offsets · size: 50 B
+
+The 54-byte form appends the dimension identifier at offset 50.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| `u32` identifier of the first operand `CLSID_JAsmReference` object \| |
+| 12 | 4 | `pick_first` | `u32` | little | spec | \| 12 \| `u32` identifier of the first operand pick \| |
+| 16 | 1 | `direction_first` | `u8` | little | spec | \| 16 \| `u8` first control byte; value `2`, meaning unsettled \| · value `2` |
+| 17 | 4 | `zero` | `u32` | little | spec | \| 17 \| `u32` word with value `0` \| · value `0` |
+| 21 | 4 | `operand_second` | `u32` | little | spec | \| 21 \| `u32` identifier of the second operand `CLSID_JAsmReference` object \| |
+| 25 | 4 | `pick_second` | `u32` | little | spec | \| 25 \| `u32` identifier of the second operand pick \| |
+| 29 | 1 | `direction_second` | `u8` | little | spec | \| 29 \| `u8` second control byte; value `0x12`, meaning unsettled \| · value `18` |
+| 30 | 4 | `pick_third` | `u32` | little | spec | \| 30 \| `u32` third pick identifier; role unsettled \| |
+| 34 | 8 | `angle` | `f64` | little | spec | \| 34 \| `f64` angle between the two picked entities, in radians \| |
+| 42 | 4 | `state` | `u32` | little | spec | \| 42 \| `u32` relation state \| |
+| 46 | 4 | `flags` | `u32` | little | spec | \| 46 \| `u32` flags \| |
+
+Unstated regions:
+
+- `0..8` (8 B): §9.8 states no field before the first operand.
+
 ## `file_moniker_extension`
 
 Spec §9.3 · layout: byte offsets · size: 30 B

@@ -58,11 +58,11 @@ use serde::Serialize;
 
 use crate::collection;
 use crate::layout::{
-    assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
-    assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
-    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_point_compact,
-    assembly_rigid_set, assembly_tangent, old_constraint_entry, old_constraints_collection,
-    references_collection,
+    assembly_angular, assembly_angular_operand, assembly_angular_three_picks, assembly_axial,
+    assembly_axial_compact, assembly_axis_pick, assembly_center_plane, assembly_coordinate_system,
+    assembly_gear, assembly_ground, assembly_planar, assembly_plane_pick, assembly_point,
+    assembly_point_compact, assembly_rigid_set, assembly_tangent, old_constraint_entry,
+    old_constraints_collection, references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -1236,12 +1236,47 @@ fn relation_suppressed(
     Ok(Some(state == 0x8000_0200))
 }
 
+fn angular_operand(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    placements: &Placements,
+    reference: u32,
+    picked: u32,
+    notes: &mut Vec<String>,
+) -> Result<OperandRecord, String> {
+    let mut operand = operand_record(placements, reference, Some(picked))?;
+    match pick(cluster, types, picked) {
+        Ok(id) => {
+            operand.plane = cluster
+                .object(id)
+                .and_then(|object| plane_pick(object.bytes));
+        }
+        Err(reason) => notes.push(reason),
+    }
+    Ok(operand)
+}
+
+fn angular_repeated_references(bytes: &[u8]) -> bool {
+    [
+        assembly_angular::FIRST_GROUP,
+        assembly_angular::SECOND_GROUP,
+    ]
+    .into_iter()
+    .all(|at| {
+        let reference = View::u32_le_at(bytes, at + assembly_angular_operand::REFERENCE);
+        reference.is_some()
+            && reference == View::u32_le_at(bytes, at + assembly_angular_operand::REFERENCE_AGAIN)
+            && matches!(bytes.get(at + assembly_angular_operand::TAG), Some(2 | 3))
+    })
+}
+
 fn angular_group(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     placements: &Placements,
     bytes: &[u8],
     at: usize,
+    notes: &mut Vec<String>,
 ) -> Result<OperandRecord, String> {
     let reference = word(bytes, at + assembly_angular_operand::REFERENCE)?;
     let again = word(bytes, at + assembly_angular_operand::REFERENCE_AGAIN)?;
@@ -1252,15 +1287,14 @@ fn angular_group(
     if !matches!(tag, Some(2 | 3)) {
         return Err("an operand group lacks its tag byte".into());
     }
-    let picked = pick(
+    let mut operand = angular_operand(
         cluster,
         types,
+        placements,
+        reference,
         word(bytes, at + assembly_angular_operand::PICK)?,
+        notes,
     )?;
-    let mut operand = operand_record(placements, reference, Some(picked))?;
-    operand.plane = cluster
-        .object(picked)
-        .and_then(|object| plane_pick(object.bytes));
     operand.reversed = Some(tag == Some(3));
     Ok(operand)
 }
@@ -1273,35 +1307,86 @@ fn angular(
 ) -> Result<Relation, String> {
     let bytes = object.bytes;
     let mut notes = Vec::new();
-    check_len(bytes, assembly_angular::LEN, "angular relation")?;
-    let first = angular_group(
-        cluster,
-        types,
-        placements,
-        bytes,
-        assembly_angular::FIRST_GROUP,
-    )?;
-    let second = angular_group(
-        cluster,
-        types,
-        placements,
-        bytes,
-        assembly_angular::SECOND_GROUP,
-    )?;
+    let mut record = RelationRecord {
+        id: relation_id(object.id),
+        kind: "angular",
+        object: object.id,
+        ..RelationRecord::default()
+    };
+    if angular_repeated_references(bytes) {
+        check_len(bytes, assembly_angular::LEN, "angular relation")?;
+        for at in [
+            assembly_angular::FIRST_GROUP,
+            assembly_angular::SECOND_GROUP,
+        ] {
+            record.operands.push(angular_group(
+                cluster, types, placements, bytes, at, &mut notes,
+            )?);
+        }
+    } else {
+        if bytes.len() != assembly_angular_three_picks::LEN {
+            check_len(bytes, assembly_angular::LEN, "three-pick angular relation")?;
+        }
+        for (reference, picked) in [
+            (
+                assembly_angular_three_picks::OPERAND_FIRST,
+                assembly_angular_three_picks::PICK_FIRST,
+            ),
+            (
+                assembly_angular_three_picks::OPERAND_SECOND,
+                assembly_angular_three_picks::PICK_SECOND,
+            ),
+        ] {
+            record.operands.push(angular_operand(
+                cluster,
+                types,
+                placements,
+                word(bytes, reference)?,
+                word(bytes, picked)?,
+                &mut notes,
+            )?);
+        }
+        record.unread_controls = Some(NativeBytes::new(
+            bytes[assembly_angular_three_picks::DIRECTION_FIRST
+                ..assembly_angular_three_picks::ANGLE]
+                .to_vec(),
+        ));
+        expect_word(
+            bytes,
+            assembly_angular_three_picks::ZERO,
+            assembly_angular_three_picks::ZERO_VALUE,
+            &mut notes,
+        )?;
+        for (at, want) in [
+            (
+                assembly_angular_three_picks::DIRECTION_FIRST,
+                assembly_angular_three_picks::DIRECTION_FIRST_VALUE,
+            ),
+            (
+                assembly_angular_three_picks::DIRECTION_SECOND,
+                assembly_angular_three_picks::DIRECTION_SECOND_VALUE,
+            ),
+        ] {
+            if bytes[at] != want {
+                notes.push(format!(
+                    "the control byte at offset {at} is {:#x}, not {want:#x}",
+                    bytes[at]
+                ));
+            }
+        }
+    }
     let suppressed = relation_suppressed(bytes, assembly_angular::ONE, &mut notes)?;
     Ok(Relation {
         record: RelationRecord {
-            id: relation_id(object.id),
-            kind: "angular",
-            object: object.id,
-            operands: vec![first, second],
-            offset: None,
             angle: Some(real(bytes, assembly_angular::ANGLE)?),
-            opposed: None,
             flags: Some(word(bytes, assembly_angular::FLAGS)?),
-            dimension: Some(word(bytes, assembly_angular::DIMENSION)?),
+            dimension: if bytes.len() == assembly_angular::LEN {
+                Some(word(bytes, assembly_angular::DIMENSION)?)
+            } else {
+                None
+            },
             suppressed,
-            ..RelationRecord::default()
+            ..record
         },
         grounded: None,
         frame: None,
@@ -1376,9 +1461,15 @@ pub(super) fn project(
                     }
                 }
                 if relation.record.unread_controls.is_some() {
-                    losses.push(SolidEdgeLossCode::AssemblyOldRelationPrefixAssumed.note(format!(
-                        "relation object {id:#x}: the four operand and pick slots use the current prefix; control bytes are kept without interpretation"
-                    )));
+                    if relation.record.kind == "angular" {
+                        losses.push(SolidEdgeLossCode::AssemblyAngularThirdPickAssumed.note(format!(
+                            "angular relation object {id:#x}: the third pick is assumed to supply the measurement reference; the third pick and both control bytes are kept without interpretation"
+                        )));
+                    } else {
+                        losses.push(SolidEdgeLossCode::AssemblyOldRelationPrefixAssumed.note(format!(
+                            "relation object {id:#x}: the four operand and pick slots use the current prefix; control bytes are kept without interpretation"
+                        )));
+                    }
                 }
                 if relation
                     .record

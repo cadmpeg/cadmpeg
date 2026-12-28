@@ -1085,6 +1085,40 @@ pub(crate) mod assembly_angular {
     pub(crate) const DIMENSION: usize = 50;
 }
 
+/// Byte offsets for the `assembly_angular_three_picks` record.
+///
+/// Spec §9.8. Record length 50 B.
+///
+/// ```text
+/// The 54-byte form appends the dimension identifier at offset 50.
+/// ```
+pub(crate) mod assembly_angular_three_picks {
+    /// Record length in bytes. Spec §9.8.
+    pub(crate) const LEN: usize = 50;
+    /// Offset of `operand_first` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const OPERAND_FIRST: usize = 8;
+    /// Offset of `pick_first` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const PICK_FIRST: usize = 12;
+    /// Offset of `direction_first` (`u8`). Spec §9.8.
+    pub(crate) const DIRECTION_FIRST: usize = 16;
+    /// Stated value of `direction_first` (`u8`). Spec §9.8.
+    pub(crate) const DIRECTION_FIRST_VALUE: u8 = 2;
+    /// Offset of `zero` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const ZERO: usize = 17;
+    /// Stated value of `zero` (`u32`). Spec §9.8.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+    /// Offset of `operand_second` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const OPERAND_SECOND: usize = 21;
+    /// Offset of `pick_second` (`u32`, little-endian). Spec §9.8.
+    pub(crate) const PICK_SECOND: usize = 25;
+    /// Offset of `direction_second` (`u8`). Spec §9.8.
+    pub(crate) const DIRECTION_SECOND: usize = 29;
+    /// Stated value of `direction_second` (`u8`). Spec §9.8.
+    pub(crate) const DIRECTION_SECOND_VALUE: u8 = 18;
+    /// Offset of `angle` (`f64`, little-endian). Spec §9.8.
+    pub(crate) const ANGLE: usize = 34;
+}
+
 /// Byte offsets for the `file_moniker_extension` record.
 ///
 /// Spec §9.3. Record length 30 B.
