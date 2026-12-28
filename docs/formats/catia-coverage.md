@@ -78,7 +78,8 @@ current levels require those matrices and representative fixtures.
   `h`. Triangle groups keep trim-record order.
   Edge-table handle sequences are feature edges. The run keys its faces to one
   transferred body when exactly one standard face-ordinal group has the run's
-  face count. A point-run solid emits the same tessellation from its
+  face count. A point-run spine whose solid did not transfer stays unbound.
+  A point-run solid emits the same tessellation from its
   width-1 trim chain. That run keys trim record `i` to face `i` when every
   nonempty record lies on the carrier of its face. Otherwise it keys a trim
   face to the unique transferred plane that holds every triangle vertex

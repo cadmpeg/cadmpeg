@@ -138,16 +138,11 @@ pub(crate) fn attach(
             unselected = paired.iter().any(|(_, table)| table.is_none());
         }
     }
-    if let Some(spine) = point_run::display_spine(main) {
-        if !has_point_run(ir, families) {
-            for (run, table) in &mut paired {
-                if run.packets.len() == spine.face_count {
-                    *table = None;
-                }
-            }
-        }
-    }
-    if emit_runs(ir, report, families, &paired) {
+    let unbound = (!has_point_run(ir, families))
+        .then(|| point_run::display_spine(main))
+        .flatten()
+        .map(|spine| spine.face_start);
+    if emit_runs(ir, report, families, &paired, unbound) {
         charge_delimiter(report);
     }
     unselected
@@ -195,7 +190,7 @@ pub(crate) fn attach_declared(
         runs.push((run, table.rows.as_slice()));
     }
     let paired: Vec<PairedRun<'_>> = runs.iter().map(|(run, rows)| (run, Some(*rows))).collect();
-    emit_runs(ir, report, families, &paired);
+    emit_runs(ir, report, families, &paired, None);
     complete
 }
 
@@ -237,6 +232,7 @@ fn emit_runs(
     report: &mut DecodeBody,
     families: &FaceFamilies,
     runs: &[PairedRun<'_>],
+    unbound: Option<usize>,
 ) -> bool {
     if runs.is_empty() {
         return false;
@@ -261,9 +257,12 @@ fn emit_runs(
         let mesh_bound = owners
             .get(&FaceGroup::MeshBound(run.face_start))
             .filter(|group| group.len() == face_count);
-        if let Some(group) =
+        let group = if unbound == Some(run.face_start) {
+            None
+        } else {
             mesh_bound.or_else(|| matching_group(&owners, face_count, runs_of_count))
-        {
+        };
+        if let Some(group) = group {
             if group.values().any(|owner| owner.surface.is_some()) {
                 assign_point_run_owners(&mut faces, group, &coordinates);
             } else {
