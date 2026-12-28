@@ -61,9 +61,9 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
 }
 
 /// The faces inside `rings`, where only lines, arcs, and circles bound them.
-/// In a sketch with a curve of another form, they are searched among the curves
-/// near the rings. Such a sketch gives none where a ring names a curve of
-/// another form, or where the sketch holds text.
+/// In a sketch with a curve that is none of these, no point, and no
+/// construction, they are searched among the curves near the rings. Such a
+/// sketch gives none where a ring names such a curve, or where it holds text.
 pub(in crate::design) fn resolve_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
