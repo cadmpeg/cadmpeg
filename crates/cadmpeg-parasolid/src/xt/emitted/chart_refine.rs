@@ -134,6 +134,164 @@ pub(crate) fn refine_with_feet(
     finish(refiner, refined)
 }
 
+/// The stretch of a stored chart between the stored points around `used`, the
+/// parameters that edges run over. A stored point within
+/// [`REFINED_CHORD_LIMIT_MM`] of an end of `used` is that end. `None` where the
+/// stretch is the whole chart, or is no stretch.
+pub(crate) fn used_stretch(chart: &NurbsCurve, used: [f64; 2]) -> Option<[usize; 2]> {
+    let NurbsPoles3::Polynomial { points } = chart.pole_rows() else {
+        return None;
+    };
+    let knots = chart.knots().as_slice();
+    if chart.degree() != 1 || chart.periodic() || knots.len() != points.len() + 2 {
+        return None;
+    }
+    let parameters = &knots[1..=points.len()];
+    let last = points.len().checked_sub(1)?;
+    let beside = |parameter: f64, after: bool| -> Option<usize> {
+        let next = parameters.partition_point(|&stored| stored < parameter);
+        if next == 0 {
+            return Some(0);
+        }
+        if next > last {
+            return Some(last);
+        }
+        let from = next - 1;
+        let fraction = (parameter - parameters[from]) / (parameters[next] - parameters[from]);
+        let length = points[from].get().distance(points[next].get());
+        Some(if fraction * length <= REFINED_CHORD_LIMIT_MM {
+            from
+        } else if after || (1.0 - fraction) * length <= REFINED_CHORD_LIMIT_MM {
+            next
+        } else {
+            from
+        })
+    };
+    let first = beside(used[0].min(used[1]), false)?;
+    let end = beside(used[0].max(used[1]), true)?;
+    (first < end && (first, end) != (0, last)).then_some([first, end])
+}
+
+/// Refines the stored points `stretch` of a chart alone. The chart keeps its
+/// stored straight pieces before and after them, so its parameters and its ends
+/// stay. `chord_error_mm` and `left_points` are those of the stretch.
+pub(crate) fn refine_stretch(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    chart: &NurbsCurve,
+    [first, last]: [usize; 2],
+    supports: [Support<'_, '_, '_>; 2],
+    limit_mm: f64,
+) -> Result<Option<RefinedChart>, CodecError> {
+    let NurbsPoles3::Polynomial { points } = chart.pole_rows() else {
+        return Ok(None);
+    };
+    let knots = chart.knots().as_slice();
+    if knots.len() != points.len() + 2 {
+        return Ok(None);
+    }
+    let parameters = &knots[1..=points.len()];
+    let (Some(kept_points), Some(kept_parameters)) =
+        (points.get(first..=last), parameters.get(first..=last))
+    else {
+        return Ok(None);
+    };
+    let (Some(&low), Some(&high)) = (kept_parameters.first(), kept_parameters.last()) else {
+        return Ok(None);
+    };
+    let mut part_knots = vec![low];
+    part_knots.extend_from_slice(kept_parameters);
+    part_knots.push(high);
+    let part_points = kept_points.iter().map(|point| point.get()).collect();
+    let Ok(part) = NurbsCurve::new(
+        1,
+        part_knots,
+        NurbsPoles3::Polynomial {
+            points: part_points,
+        },
+        false,
+    ) else {
+        return Ok(None);
+    };
+    let part = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(part));
+    let Some(refined) = refine_with_feet(ctx, &part, supports, InitialSupportFeet::default())?
+    else {
+        return Ok(None);
+    };
+    let NurbsPoles3::Polynomial { points: poles } = refined.curve.pole_rows() else {
+        return Ok(None);
+    };
+    let (Some(start), Some(end)) = (poles.first(), poles.last()) else {
+        return Ok(None);
+    };
+    if start.get().distance(points[first].get()) > limit_mm
+        || end.get().distance(points[last].get()) > limit_mm
+        || refined.chord_error_mm > limit_mm
+    {
+        return Ok(None);
+    }
+    let mut spliced = Splice::new(parameters[0], points[0].get());
+    for index in 1..=first {
+        let to = if index == first {
+            start
+        } else {
+            &points[index]
+        };
+        spliced.straight(parameters[index], to.get());
+    }
+    // The first knot four times, each inner knot three times, the last four times.
+    for (piece, controls) in poles[1..].chunks_exact(3).enumerate() {
+        spliced.push(
+            refined.curve.knots().as_slice()[4 + 3 * piece],
+            [controls[0].get(), controls[1].get(), controls[2].get()],
+        );
+    }
+    for index in last + 1..points.len() {
+        spliced.straight(parameters[index], points[index].get());
+    }
+    Ok(spliced
+        .finish()
+        .map(|curve| RefinedChart { curve, ..refined }))
+}
+
+/// A cubic that is put together piece by piece.
+struct Splice {
+    knots: Vec<f64>,
+    poles: Vec<Point3>,
+}
+
+impl Splice {
+    fn new(parameter: f64, point: Point3) -> Self {
+        Self {
+            knots: vec![parameter; 4],
+            poles: vec![point],
+        }
+    }
+
+    fn push(&mut self, parameter: f64, controls: [Point3; 3]) {
+        self.knots.extend([parameter; 3]);
+        self.poles.extend(controls);
+    }
+
+    fn straight(&mut self, parameter: f64, to: Point3) {
+        let from = self.poles[self.poles.len() - 1];
+        let step = to.vector_from(from);
+        let at = |share: f64| {
+            Point3::new(
+                from.x + step.x * share,
+                from.y + step.y * share,
+                from.z + step.z * share,
+            )
+        };
+        self.push(parameter, [at(1.0 / 3.0), at(2.0 / 3.0), to]);
+    }
+
+    fn finish(mut self) -> Option<NurbsCurve> {
+        self.knots.push(*self.knots.last()?);
+        let points = self.poles;
+        NurbsCurve::new(3, self.knots, NurbsPoles3::Polynomial { points }, false).ok()
+    }
+}
+
 pub(crate) fn stored_on_supports_with_feet(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     nurbs: &NurbsCurve,

@@ -574,6 +574,65 @@ fn a_chart_past_the_end_of_a_wound_support_keeps_its_stored_curve() {
 }
 
 #[test]
+fn a_chart_that_runs_on_past_the_end_of_a_support_refines_up_to_it() {
+    let (surface, cylinder) = (flank::surface(), flank::cylinder());
+    let supports = [Support::Analytic(&surface), Support::Analytic(&cylinder)];
+    let mut points = (0..=4)
+        .map(|k| flank::point(0.5, 29.3 + f64::from(k) / 4.0))
+        .collect::<Vec<_>>();
+    // No edge runs over these two, and no intersection is there.
+    points.insert(0, Point3::new(points[0].x, points[0].y, points[0].z + 40.0));
+    points.push(Point3::new(points[5].x + 30.0, points[5].y, points[5].z));
+    let stored = polyline(points.clone());
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let stretch = super::used_stretch(&stored, [1.0, 5.0]).unwrap();
+    assert_eq!(stretch, [1, 5]);
+    let refined = super::refine_stretch(&ctx, &stored, stretch, supports, 0.5)
+        .unwrap()
+        .unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    assert!(refined.left_points.is_empty());
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    let at = |parameter: f64| {
+        evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+            &ctx, &solved, parameter,
+        ))
+        .unwrap()
+        .unwrap()
+        .get()
+    };
+    for sample in 0..=32 {
+        let p = at(1.0 + f64::from(sample) / 8.0);
+        assert!((p.x.hypot(p.y) - 9.0).abs() < 2.0e-5, "{sample}: {p:?}");
+    }
+    // The stored straight pieces, each at its own parameters.
+    assert!(at(0.0).distance(points[0]) < 1.0e-9);
+    assert!(at(6.0).distance(points[6]) < 1.0e-9);
+    let middle = Point3::new(points[5].x + 15.0, points[5].y, points[5].z);
+    assert!(at(5.5).distance(middle) < 1.0e-4);
+}
+
+#[test]
+fn the_used_stretch_of_a_chart_ends_at_the_stored_points_around_it() {
+    let chart = polyline(
+        (0..5)
+            .map(|index| Point3::new(10.0 * f64::from(index), 0.0, 0.0))
+            .collect(),
+    );
+    let stretch = |used| super::used_stretch(&chart, used);
+    assert_eq!(stretch([1.4, 2.4]), Some([1, 3]));
+    assert_eq!(stretch([2.4, 1.4]), Some([1, 3]));
+    // Within the limit of a stored point, that point is the end.
+    assert_eq!(stretch([0.99999, 3.00001]), Some([1, 3]));
+    assert_eq!(stretch([0.9, 3.1]), None);
+    assert_eq!(stretch([0.0, 4.0]), None);
+    assert_eq!(stretch([-1.0, 1.0]), Some([0, 1]));
+    assert_eq!(stretch([2.0, 2.0]), None);
+}
+
+#[test]
 fn a_chart_that_ends_at_the_apex_of_a_dome_refines_onto_both() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     // A quarter of a pointed dome about the z axis, r = 4v and z = 6v - 2v².

@@ -282,7 +282,10 @@ const MAX_FIT_WORKERS: usize = 16;
 /// in [`ProjectedBrep::bounded_charts`], onto the exact intersection of its two
 /// supports. A refinement replaces the chart when its ends and chord error lie
 /// within the chart's stored fit tolerance and no stored point that an edge
-/// runs over is farther than [`REFINED_CHORD_LIMIT_MM`] from it. The chart's
+/// runs over is farther than [`REFINED_CHORD_LIMIT_MM`] from it. Where the whole
+/// chart doesn't refine, or misses a stored point, the stretch that edges run
+/// over refines alone and the rest stays as stored: a chart can run on past the
+/// end of a support, where no intersection is. The chart's
 /// parameterization is unchanged. Its construction states the larger of the
 /// refined chord error and the distance of such a point, at least the linear
 /// resolution, as the cache's fit tolerance. Returns each refined curve and
@@ -390,6 +393,23 @@ pub fn refine_intersection_charts(
                     }
                 })
         };
+    let mut uses: HashMap<_, Option<[f64; 2]>> = HashMap::default();
+    for edge in &brep.edges {
+        let Some(curve) = edge.curve() else {
+            continue;
+        };
+        let range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
+            .map(|[start, end]| [start.min(end), start.max(end)]);
+        uses.entry(curve)
+            .and_modify(|used| {
+                *used = used
+                    .zip(range)
+                    .map(|(used, range)| [used[0].min(range[0]), used[1].max(range[1])]);
+            })
+            .or_insert(range);
+    }
     let mut charts = Vec::new();
     for (index, curve) in brep.curves.iter().enumerate() {
         let (stored, sides, tolerance) = match &curve.geometry {
@@ -420,18 +440,31 @@ pub fn refine_intersection_charts(
         if stored.degree() != 1 {
             continue;
         }
-        charts.push((index, stored, sides, tolerance));
+        let stretch = uses
+            .get(&curve.id)
+            .copied()
+            .flatten()
+            .and_then(|used| super::super::chart_refine::used_stretch(stored, used));
+        charts.push((index, stored, sides, tolerance, stretch));
     }
     let local_spines = super::super::blend_fit::SolvedSpines::default();
     let solved_spines = solves.map_or(&local_spines, ReplaySolves::spines);
     let chart_key = |key: &mut CompactInputKey,
                      stored: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
                      sides: [Side<'_>; 2],
-                     tolerance: f64|
+                     tolerance: f64,
+                     stretch: Option<[usize; 2]>|
      -> Option<()> {
         key.clear();
         key.nurbs_curve(stored)?;
         key.numbers(&[tolerance])?;
+        match stretch {
+            Some(ends) => {
+                key.add([1].into_iter())?;
+                key.add(ends.map(cadmpeg_core::decode::u64_from_index).into_iter())?;
+            }
+            None => key.add([0].into_iter())?,
+        }
         for (slot, side) in sides.into_iter().enumerate() {
             match side {
                 Side::Surface(surface) => {
@@ -464,7 +497,7 @@ pub fn refine_intersection_charts(
             .map(|chart| {
                 let key = solves.and_then(|_| {
                     let mut key = CompactInputKey::default();
-                    chart_key(&mut key, chart.1, chart.2, chart.3).map(|()| key)
+                    chart_key(&mut key, chart.1, chart.2, chart.3, chart.4).map(|()| key)
                 });
                 (chart, key)
             })
@@ -530,23 +563,43 @@ pub fn refine_intersection_charts(
                         blend.reset_seed();
                     }
                     let ch = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.1.clone()));
-                    let Some(solved) = super::super::chart_refine::refine_with_feet(
+                    let whole = super::super::chart_refine::refine_with_feet(
                         ctx,
                         &ch,
                         [first, second],
                         first_feet,
                     )?
-                    .map(std::sync::Arc::new) else {
-                        return Ok(None);
-                    };
-                    let reaches = match (ends(chart.1), ends(&solved.curve)) {
-                        (Some(stored), Some(solved)) => {
-                            stored[0].distance(solved[0]) <= chart.3
-                                && stored[1].distance(solved[1]) <= chart.3
+                    .filter(|solved| {
+                        let reaches = match (ends(chart.1), ends(&solved.curve)) {
+                            (Some(stored), Some(solved)) => {
+                                stored[0].distance(solved[0]) <= chart.3
+                                    && stored[1].distance(solved[1]) <= chart.3
+                            }
+                            _ => false,
+                        };
+                        reaches && solved.chord_error_mm <= chart.3
+                    });
+                    let stretch = chart.4.filter(|_| {
+                        whole
+                            .as_ref()
+                            .is_none_or(|solved| !solved.left_points.is_empty())
+                    });
+                    let alone = match stretch {
+                        Some(stretch) => {
+                            for blend in memo.borrow().values().flatten() {
+                                blend.reset_seed();
+                            }
+                            super::super::chart_refine::refine_stretch(
+                                ctx,
+                                chart.1,
+                                stretch,
+                                [first, second],
+                                chart.3,
+                            )?
                         }
-                        _ => false,
+                        None => None,
                     };
-                    Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
+                    Ok(alone.or(whole).map(std::sync::Arc::new))
                 };
                 let solved = match solves {
                     Some(solves) => solves.chart_arc_shared(ctx, key, eval)?,
