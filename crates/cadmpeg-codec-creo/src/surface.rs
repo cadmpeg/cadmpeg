@@ -4066,9 +4066,7 @@ fn prefixed_round_scalars(
         cursor = end;
     }
     let mut row_end = cursor;
-    if body.get(row_end) == Some(&psb::token::ENTITY_REF) {
-        row_end = psb::reference_id(body, row_end + 1).ok()?.1;
-    }
+    row_end = psb::skip_entity_ref(body, row_end)?;
     (matches!(body.get(row_end), None | Some(&psb::token::COMPOUND_CLOSE))
         || named_record_length(body, row_end).is_some())
     .then_some((scalars, row_end))
@@ -5053,7 +5051,7 @@ fn decode_inline_surface_envelope(
         *value = decoded;
         cursor = next;
     }
-    let close = inline_surface_envelope_close(body, cursor)?;
+    let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     Some(InlineSurfaceEnvelope {
         axial: [values[1], values[2]],
         corners: [
@@ -5063,15 +5061,6 @@ fn decode_inline_surface_envelope(
         .map(|corner| corner.map(Some)),
         close,
     })
-}
-
-fn inline_surface_envelope_close(body: &[u8], cursor: usize) -> Option<usize> {
-    if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
-        return Some(cursor);
-    }
-    (body.get(cursor) == Some(&0xf7)).then_some(())?;
-    let (_, close) = psb::reference_id(body, cursor + 1).ok()?;
-    (body.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(close)
 }
 
 fn decode_inline_four_bound_cylinder_envelope(
@@ -5119,7 +5108,7 @@ fn decode_inline_four_bound_cylinder_envelope(
         *value = decoded;
         cursor = next;
     }
-    let close = inline_surface_envelope_close(body, cursor)?;
+    let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     Some(InlineSurfaceEnvelope {
         axial: [v_low, v_high],
         corners: corners.map(|corner| corner.map(Some)),
@@ -5165,7 +5154,7 @@ fn decode_inline_selector_cylinder_envelope(
         *coordinate = Some(decoded);
         cursor = next;
     }
-    let close = inline_surface_envelope_close(body, cursor)?;
+    let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     let axial_span = (second_axial - first_axial).abs();
     let spans = std::array::from_fn::<_, 3, _>(|axis| Some(corners[1][axis]? - corners[0][axis]?));
     let mut axial_axes =
@@ -5213,7 +5202,7 @@ fn decode_inline_referenced_cylinder_envelope(
         *value = decoded;
         cursor = next;
     }
-    let close = inline_surface_envelope_close(body, cursor)?;
+    let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     Some(InlineSurfaceEnvelope {
         axial: [bounds[0], bounds[2]],
         corners: corners.map(|corner| corner.map(Some)),
@@ -6610,14 +6599,11 @@ fn scalar_surface_body_compound_close(
         }
     }
     if matches!(kind, SurfaceKind::Extrusion(_)) {
-        if let Some((_, mut cursor)) = decode_tabulated_cylinder_frame(body, cache) {
-            if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-                if let Ok((_, next)) = psb::reference_id(body, cursor + 1) {
-                    cursor = next;
-                }
-            }
-            if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
-                return Some(cursor);
+        if let Some((_, cursor)) = decode_tabulated_cylinder_frame(body, cache) {
+            if let Some(close) =
+                psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)
+            {
+                return Some(close);
             }
         }
     }

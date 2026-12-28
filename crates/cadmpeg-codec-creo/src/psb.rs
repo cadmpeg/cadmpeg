@@ -8,7 +8,7 @@
 #![deny(clippy::disallowed_methods)]
 
 use cadmpeg_core::bytes::assemble_f64_be;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{BoundedCount, View};
 
 /// Structural token bytes ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#22-structural-tokens)).
 pub(crate) mod token {
@@ -22,15 +22,17 @@ pub(crate) mod token {
     pub(crate) const COMPOUND_CLOSE: u8 = 0xe3;
 }
 
-pub(crate) fn optional(view: &mut View<'_>, byte: u8) -> Option<()> {
-    if view.unread().first() == Some(&byte) {
+/// Pass over `byte` when it is next. Return whether it was.
+pub(crate) fn consume_if(view: &mut View<'_>, byte: u8) -> Option<bool> {
+    let present = view.unread().first() == Some(&byte);
+    if present {
         view.skip(1)?;
     }
-    Some(())
+    Some(present)
 }
 
 pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
-    optional(view, 0xf1)
+    consume_if(view, 0xf1).map(|_| ())
 }
 
 pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
@@ -46,6 +48,24 @@ pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
     Some(value)
 }
 
+/// Read the identity of an entity reference, after its `f7`.
+pub(crate) fn reference(view: &mut View<'_>) -> Option<u32> {
+    let (value, end) = reference_id(view.window(), view.read_len()).ok()?;
+    view.seek(view.start().checked_add(end)?)?;
+    Some(value)
+}
+
+/// Pass over an optional class reference `f7 <class>`.
+pub(crate) fn skip_class_ref(
+    view: &mut View<'_>,
+    integer: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<()> {
+    if consume_if(view, token::ENTITY_REF)? {
+        integer(view)?;
+    }
+    Some(())
+}
+
 pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
 }
@@ -57,7 +77,7 @@ pub(crate) fn array_count_and_entity_ref(payload: &[u8], cursor: usize) -> Optio
     let (count, mut cursor) = complete_compact_int(payload, cursor + 1)?;
     let entity_ref = if payload.get(cursor) == Some(&token::ENTITY_REF) {
         let start = cursor;
-        let (value, next) = reference_id(payload, cursor + 1).ok()?;
+        let (value, next) = entity_ref(payload, cursor)?;
         cursor = next;
         Some((value, payload.get(start..next)?))
     } else {
@@ -77,21 +97,58 @@ pub(crate) fn expand_compact_slot_code(byte: u8) -> Option<&'static [Option<u32>
 }
 
 pub(crate) struct ArrayHeader {
-    pub(crate) count: usize,
+    pub(crate) count: BoundedCount,
     pub(crate) class: u32,
+}
+
+/// The header `f8 <count> f7 <class> fb` as stored. The caller compares the
+/// count with the bytes that hold the elements.
+pub(crate) struct RawArrayHeader<'a> {
+    pub(crate) count: u32,
+    pub(crate) class: u32,
+    /// The stored bytes `f7 <class>`.
+    pub(crate) class_bytes: &'a [u8],
+}
+
+pub(crate) fn raw_array_header<'a>(
+    view: &mut View<'a>,
+    count: fn(&mut View<'_>) -> Option<u32>,
+    class: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<RawArrayHeader<'a>> {
+    expect(view, &[token::ARRAY_OPEN])?;
+    let count = count(view)?;
+    let stored = view.unread();
+    expect(view, &[token::ENTITY_REF])?;
+    let class = class(view)?;
+    let class_bytes = stored.get(..stored.len().checked_sub(view.unread().len())?)?;
+    expect(view, &[token::ARRAY_CLOSE])?;
+    Some(RawArrayHeader {
+        count,
+        class,
+        class_bytes,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrayHeaderError {
+    /// The bytes are not an object-array header.
+    Framing,
+    /// The header declares more elements than bytes follow it.
+    CountExceedsBytes,
 }
 
 pub(crate) fn array_header(
     view: &mut View<'_>,
     integer: fn(&mut View<'_>) -> Option<u32>,
-) -> Option<ArrayHeader> {
-    expect(view, &[token::ARRAY_OPEN])?;
-    let count = integer(view)?;
-    let count = view.counted(u64::from(count), 1)?.get();
-    expect(view, &[token::ENTITY_REF])?;
-    let class = integer(view)?;
-    expect(view, &[token::ARRAY_CLOSE])?;
-    Some(ArrayHeader { count, class })
+) -> Result<ArrayHeader, ArrayHeaderError> {
+    let header = raw_array_header(view, integer, integer).ok_or(ArrayHeaderError::Framing)?;
+    let count = view
+        .counted(u64::from(header.count), 1)
+        .ok_or(ArrayHeaderError::CountExceedsBytes)?;
+    Ok(ArrayHeader {
+        count,
+        class: header.class,
+    })
 }
 
 /// Read the header of an annotation array after an optional `f1`, `f2`, `f3`, or
@@ -103,12 +160,12 @@ pub(crate) fn annotation_array(view: &mut View<'_>) -> Option<(ArrayHeader, usiz
         [0xf4, 0x04, ..] => view.skip(2)?,
         _ => {}
     }
-    let header = array_header(view, compact)?;
+    let header = array_header(view, compact).ok()?;
     let mut nulls = 0_usize;
     while view.unread().first() == Some(&0xe1) {
         view.skip(1)?;
         nulls = nulls.checked_add(1)?;
-        (nulls <= header.count).then_some(())?;
+        (nulls <= header.count.get()).then_some(())?;
     }
     Some((header, nulls))
 }
@@ -283,9 +340,45 @@ pub(crate) fn compact_int(data: &[u8], offset: usize) -> (u32, usize) {
 
 /// Whether the bytes are exactly one complete entity reference.
 pub(crate) fn is_entity_reference(bytes: &[u8]) -> bool {
-    bytes.first() == Some(&token::ENTITY_REF)
-        && reference_id(bytes, 1).is_ok_and(|(_, end)| end == bytes.len())
+    entity_ref(bytes, 0).is_some_and(|(_, end)| end == bytes.len())
 }
+
+/// The entity reference `f7 <id>` at `offset`, and the offset after it.
+pub(crate) fn entity_ref(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+    (data.get(offset) == Some(&token::ENTITY_REF)).then_some(())?;
+    reference_id(data, offset.checked_add(1)?).ok()
+}
+
+/// The offset after the entity reference at `offset`, or `offset` when another
+/// token is there.
+pub(crate) fn skip_entity_ref(data: &[u8], offset: usize) -> Option<usize> {
+    if data.get(offset) != Some(&token::ENTITY_REF) {
+        return Some(offset);
+    }
+    entity_ref(data, offset).map(|(_, end)| end)
+}
+
+/// The offset of `byte` when it is at `offset` or after the one entity
+/// reference there.
+pub(crate) fn skip_entity_ref_before(data: &[u8], offset: usize, byte: u8) -> Option<usize> {
+    skip_entity_ref(data, offset).filter(|&end| data.get(end) == Some(&byte))
+}
+
+/// The first offset in `start..end` at which one of `labels` begins, or `end`.
+pub(crate) fn first_label_in(data: &[u8], labels: &[&[u8]], start: usize, end: usize) -> usize {
+    labels
+        .iter()
+        .filter_map(|label| cadmpeg_core::bytes::find_from(data, label, start))
+        .fold(end, usize::min)
+}
+
+/// The labels that open the geometry arrays of a section.
+pub(crate) const GEOMETRY_ARRAY_LABELS: [&[u8]; 4] = [
+    b"crv_array\0",
+    b"lo_array\0",
+    b"qlt_array\0",
+    b"srf_array\0",
+];
 
 pub(crate) fn reference_id(data: &[u8], offset: usize) -> Result<(u32, usize), &'static str> {
     let Some(&head) = data.get(offset) else {

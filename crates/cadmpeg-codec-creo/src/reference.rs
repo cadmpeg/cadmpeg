@@ -1107,9 +1107,8 @@ fn matching_row_id(payload: &[u8], close: usize, id: u32) -> bool {
                 return false;
             }
             after == close
-                || (payload.get(after) == Some(&crate::psb::token::ENTITY_REF)
-                    && crate::psb::reference_id(payload, after + 1)
-                        .is_ok_and(|(_, reference_end)| reference_end == close))
+                || crate::psb::entity_ref(payload, after)
+                    .is_some_and(|(_, reference_end)| reference_end == close)
         })
 }
 

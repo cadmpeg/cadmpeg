@@ -213,13 +213,6 @@ fn read_named_tangents(body: &[u8], offset: usize) -> Option<(Vec<[f64; 3]>, usi
     read_points(body, start, count)
 }
 
-pub(super) fn skip_optional_ref(body: &[u8], offset: usize) -> Option<usize> {
-    if body.get(offset) != Some(&psb::token::ENTITY_REF) {
-        return Some(offset);
-    }
-    psb::complete_compact_int(body, offset.checked_add(1)?).map(|(_, end)| end)
-}
-
 fn read_signed_or_compact(body: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
     if body.get(offset) == Some(&0xf6) {
         return Some((None, offset + 1));
@@ -273,7 +266,7 @@ fn read_positional_spline_block(
         return None;
     }
     let (points, next) = read_points(body, cursor, count)?;
-    cursor = skip_optional_ref(body, next)?;
+    cursor = psb::skip_entity_ref(body, next)?;
 
     let tangents = if allow_named_tangents && body.get(cursor) == Some(&psb::token::NAMED_RECORD) {
         let (vecs, next) = read_named_tangents(body, cursor)?;
@@ -302,7 +295,7 @@ fn read_positional_spline_block(
         vecs
     };
 
-    cursor = skip_optional_ref(body, cursor)?;
+    cursor = psb::skip_entity_ref(body, cursor)?;
     if body.get(cursor) == Some(&0xf8) {
         let (param_count, next) = psb::complete_compact_int(body, cursor + 1)?;
         (usize::try_from(param_count).ok() == Some(count)).then_some(())?;
@@ -390,7 +383,7 @@ pub(crate) fn decode_positional_fillet_body(
     inherited_point_count: Option<usize>,
 ) -> Option<(FilletSurfaceCarrier, usize)> {
     let (envelope, env_end) = read_scalars(body, 0, 10)?;
-    let env_end = skip_optional_ref(body, env_end)?;
+    let env_end = psb::skip_entity_ref(body, env_end)?;
     (body.get(env_end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let mut cursor = env_end + 1;
     if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
@@ -399,15 +392,15 @@ pub(crate) fn decode_positional_fillet_body(
 
     let (pnt, next) = read_positional_spline_block(body, cursor, inherited_point_count, true)?;
     let n = pnt.params.len();
-    cursor = skip_optional_ref(body, next)?;
+    cursor = psb::skip_entity_ref(body, next)?;
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let (ctr, next) = read_positional_spline_block(body, cursor + 1, Some(n), false)?;
     (ctr.params.len() == n).then_some(())?;
-    cursor = skip_optional_ref(body, next)?;
+    cursor = psb::skip_entity_ref(body, next)?;
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let (tan, next) = read_positional_spline_block(body, cursor + 1, Some(n), false)?;
     (tan.params.len() == n).then_some(())?;
-    cursor = skip_optional_ref(body, next)?;
+    cursor = psb::skip_entity_ref(body, next)?;
 
     let (par_v, next) = read_scalars(body, cursor, 2)?;
     let (offset_type, after_offset) = psb::complete_compact_int(body, next)?;
@@ -421,7 +414,7 @@ pub(crate) fn decode_positional_fillet_body(
 
 pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSurfaceCarrier> {
     let (envelope, env_end) = read_scalars(body, 0, 10)?;
-    let env_end = skip_optional_ref(body, env_end)?;
+    let env_end = psb::skip_entity_ref(body, env_end)?;
     let (_, mut cursor) = read_named_field_prefix(body, env_end, "srf_prim_ptr(fillet_srf)")?;
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     cursor += 1;
@@ -471,7 +464,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
         ctr_cursor += 1;
     }
     (body.get(ctr_cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    ctr_cursor = skip_optional_ref(body, ctr_cursor + 1)?;
+    ctr_cursor = psb::skip_entity_ref(body, ctr_cursor + 1)?;
     let (ctr, after_ctr) = read_positional_spline_block(body, ctr_cursor, Some(count), false)?;
 
     let (_, mut tan_cursor) = read_named_field_prefix(body, after_ctr, "tan_spline")?;
@@ -479,7 +472,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
         tan_cursor += 1;
     }
     (body.get(tan_cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    tan_cursor = skip_optional_ref(body, tan_cursor + 1)?;
+    tan_cursor = psb::skip_entity_ref(body, tan_cursor + 1)?;
     let (tan, after_tan) = read_positional_spline_block(body, tan_cursor, Some(count), false)?;
 
     let (_, after_p0_name) = read_named_field_prefix(body, after_tan, "par_v_0")?;

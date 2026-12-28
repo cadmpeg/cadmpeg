@@ -270,9 +270,7 @@ fn decode_arc_z_rail(
 fn consume_entity_id(body: &[u8], start: usize) -> Option<usize> {
     match *body.get(start)? {
         0xf6 => Some(start + 1),
-        psb::token::ENTITY_REF => psb::reference_id(body, start + 1)
-            .ok()
-            .map(|(_, next)| next),
+        psb::token::ENTITY_REF => psb::skip_entity_ref(body, start),
         _ => psb::complete_compact_int(body, start).map(|(_, next)| next),
     }
 }
@@ -384,19 +382,12 @@ fn decode_compact_vec3(body: &[u8], start: usize) -> Option<([f64; 3], usize)> {
 }
 
 fn consume_optional_trailing_ref(body: &[u8], cursor: usize) -> usize {
-    if body.get(cursor..cursor + 2) == Some(&[0xf1, psb::token::ENTITY_REF]) {
-        if let Ok((_, next)) = psb::reference_id(body, cursor + 2) {
+    if body.get(cursor) == Some(&0xf1) {
+        if let Some((_, next)) = psb::entity_ref(body, cursor + 1) {
             return next;
         }
     }
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        if let Ok((_, next)) = psb::reference_id(body, cursor + 1) {
-            if body.get(next) == Some(&psb::token::COMPOUND_CLOSE) {
-                return next;
-            }
-        }
-    }
-    cursor
+    psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE).unwrap_or(cursor)
 }
 
 fn transform_point(m: &[f64; 12], p: [f64; 3]) -> Point3 {

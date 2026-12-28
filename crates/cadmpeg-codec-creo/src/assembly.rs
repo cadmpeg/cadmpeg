@@ -59,7 +59,7 @@ pub(crate) enum RowFault {
     Unread,
 }
 
-use crate::psb::{complete_compact, expect};
+use crate::psb::{complete_compact, expect, raw_array_header, RawArrayHeader};
 use crate::scalar;
 use RowFault::{Broken, Unread};
 
@@ -154,11 +154,13 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     let start = crate::psb::exactly_one_match(payload, MEMBERS_FIELD)?;
     let mut view = View::over_retained(payload);
     view.seek(start.checked_add(MEMBERS_FIELD.len())?)?;
-    expect(&mut view, &[0xf1, 0xf8])?;
-    let declared = complete_compact(&mut view)?;
-    expect(&mut view, &[0xf7])?;
-    let element = complete_compact(&mut view)?;
-    expect(&mut view, &[0xfb, 0xe3])?;
+    expect(&mut view, &[0xf1])?;
+    let RawArrayHeader {
+        count: declared,
+        class: element,
+        ..
+    } = raw_array_header(&mut view, complete_compact, complete_compact)?;
+    expect(&mut view, &[0xe3])?;
     let configs = config_names(payload);
     let mut table = MemberTable {
         offset: start,

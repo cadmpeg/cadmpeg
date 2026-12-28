@@ -6358,21 +6358,6 @@ fn next_row_close(
         .min_by_key(|(offset, _)| *offset)
 }
 
-const CURVE_NAMESPACE_BOUNDARIES: [&[u8]; 4] = [
-    b"crv_array\0",
-    b"lo_array\0",
-    b"qlt_array\0",
-    b"srf_array\0",
-];
-
-fn curve_namespace_end(payload: &[u8], start: usize) -> usize {
-    CURVE_NAMESPACE_BOUNDARIES
-        .iter()
-        .filter_map(|label| find(payload, label, start))
-        .min()
-        .unwrap_or(payload.len())
-}
-
 fn framed_rows_with_losses(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
@@ -6390,7 +6375,14 @@ fn framed_rows_with_losses(
     }
     for (index, &namespace_start) in arrays.iter().enumerate() {
         let namespace_end = arrays.get(index + 1).map_or_else(
-            || curve_namespace_end(payload, namespace_start),
+            || {
+                psb::first_label_in(
+                    payload,
+                    &psb::GEOMETRY_ARRAY_LABELS,
+                    namespace_start,
+                    payload.len(),
+                )
+            },
             |next| next - b"crv_array\0".len(),
         );
         let Some(label) = find_in(payload, b"topol_ref_data\0", namespace_start, namespace_end)

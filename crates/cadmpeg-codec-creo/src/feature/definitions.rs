@@ -2503,16 +2503,14 @@ fn positional_trim_bucket_count(
     match payload.get(cursor)? {
         &psb::token::ARRAY_OPEN => trim_bucket_array_count(payload, cursor, classes.bucket),
         0xf0 => {
-            (payload.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (class, next) = psb::reference_id(payload, cursor + 2).ok()?;
+            let (class, next) = psb::entity_ref(payload, cursor + 1)?;
             (class == classes.bucket).then_some(())?;
             cursor = next;
             (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
             trim_bucket_array_count(payload, cursor, classes.bucket)
         }
         0xf1 => {
-            (payload.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (class, next) = psb::reference_id(payload, cursor + 2).ok()?;
+            let (class, next) = psb::entity_ref(payload, cursor + 1)?;
             (class == classes.table && payload.get(next) == Some(&0xe2)).then_some((0, next + 1))
         }
         0xe2 | 0xe0 if cursor < end => Some((0, cursor + 1)),
@@ -2769,8 +2767,7 @@ fn trim_table_header(
         return None;
     };
     let entry_class = (after_count..end).find_map(|offset| {
-        (payload.get(offset) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (class, after_reference) = psb::reference_id(payload, offset + 1).ok()?;
+        let (class, after_reference) = psb::entity_ref(payload, offset)?;
         if label == b"vert_tab\0" {
             let (first, next) = segment_int(payload, after_reference);
             let (second, next) = segment_int(payload, next);
@@ -3438,8 +3435,7 @@ fn positional_order_table(
     let header = TableHeader::sole(payload, start, end, table_class)?;
     let cursor = header.rows_start;
     let prototype = (|| {
-        (payload.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (_, mut prototype) = psb::reference_id(payload, cursor + 1).ok()?;
+        let (_, mut prototype) = psb::entity_ref(payload, cursor)?;
         for _ in 0..3 {
             let (_, next) = segment_int(payload, prototype);
             (next > prototype).then_some(())?;
@@ -4495,8 +4491,7 @@ fn positional_skamp_item_array_candidate<'a>(
         .is_none_or(|expected| expected == table_class)
         .then_some(())?;
     let row_class_start = header.rows_start;
-    (payload.get(row_class_start) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (_, after_row_class) = psb::reference_id(payload, row_class_start + 1).ok()?;
+    let (_, after_row_class) = psb::entity_ref(payload, row_class_start)?;
     (after_row_class <= end).then_some(())?;
     let row_class = payload.get(row_class_start..after_row_class)?;
     expected_row_class
@@ -4904,8 +4899,7 @@ fn positional_relation_table(
     let header = TableHeader::sole(payload, start, end, table_class)?;
     let cursor = header.rows_start;
     let rows_start = (|| {
-        (payload.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (_, prototype) = psb::reference_id(payload, cursor + 1).ok()?;
+        let (_, prototype) = psb::entity_ref(payload, cursor)?;
         let prototype_end = find_class_close(payload, prototype, end, 0xf1, header.class_bytes)?;
         Some(prototype_end + header.class_bytes.len() + 2)
     })();

@@ -724,8 +724,7 @@ fn positional_datum_geometry_table_at(
     let mut entry_ids = Vec::new();
     for index in 0..count {
         if index == 0 {
-            (body.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (stored_entry_class, after_class) = psb::reference_id(body, cursor + 1).ok()?;
+            let (stored_entry_class, after_class) = psb::entity_ref(body, cursor)?;
             (stored_entry_class == entry_class).then_some(())?;
             cursor = after_class;
         } else {
@@ -733,8 +732,7 @@ fn positional_datum_geometry_table_at(
                 .get(cursor)
                 .is_some_and(|byte| matches!(byte, 0xf1 | 0xf2)))
             .then_some(())?;
-            (body.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (continuation_class, after_class) = psb::reference_id(body, cursor + 2).ok()?;
+            let (continuation_class, after_class) = psb::entity_ref(body, cursor + 1)?;
             (continuation_class == entity_class && body.get(after_class) == Some(&0xe2))
                 .then_some(())?;
             cursor = after_class + 1;
@@ -989,14 +987,6 @@ fn replay_extent(
     }
 }
 
-fn skip_replay_position_reference(run: &[u8], cursor: usize) -> Option<usize> {
-    if run.get(cursor) != Some(&psb::token::ENTITY_REF) {
-        return Some(cursor);
-    }
-    let (_, after) = psb::reference_id(run, cursor + 1).ok()?;
-    (run.get(after) == Some(&psb::token::ARRAY_OPEN)).then_some(after)
-}
-
 fn replay_ids(
     run: &[u8],
     count: u32,
@@ -1033,7 +1023,7 @@ fn replay_affected_pair(
         Ok(decoded) => decoded,
         Err(error) => return Some(Err(error)),
     };
-    let cursor = skip_replay_position_reference(run, cursor)?;
+    let cursor = psb::skip_entity_ref(run, cursor)?;
     let (edge_count, edge_extent, cursor) =
         replay_extent(run, cursor, b"edgs_affected", extents[1])?;
     let (edge_ids, cursor) = match replay_ids(run, edge_count, cursor)? {
@@ -1059,27 +1049,20 @@ fn explicit_replay_array(
     replay_ids(run, count, cursor)
 }
 
-fn replay_entity_reference_end(bytes: &[u8], cursor: usize) -> Option<usize> {
-    (bytes.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    psb::reference_id(bytes, cursor + 1)
-        .ok()
-        .map(|(_, after)| after)
-}
-
 fn replay_array_separator(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return true;
     }
-    if replay_entity_reference_end(bytes, 0) == Some(bytes.len()) {
+    if psb::is_entity_reference(bytes) {
         return true;
     }
     if bytes.first() == Some(&0xf0) {
-        return replay_entity_reference_end(bytes, 1) == Some(bytes.len());
+        return psb::is_entity_reference(&bytes[1..]);
     }
     if bytes.first() != Some(&0xf1) {
         return false;
     }
-    let Some(after_reference) = replay_entity_reference_end(bytes, 1) else {
+    let Some((_, after_reference)) = psb::entity_ref(bytes, 1) else {
         return false;
     };
     let Some(after_close) = bytes
@@ -1089,8 +1072,7 @@ fn replay_array_separator(bytes: &[u8]) -> bool {
     else {
         return false;
     };
-    after_close == bytes.len()
-        || replay_entity_reference_end(bytes, after_close) == Some(bytes.len())
+    after_close == bytes.len() || psb::is_entity_reference(&bytes[after_close..])
 }
 
 fn replay_array_trailer(bytes: &[u8]) -> bool {
@@ -1100,7 +1082,7 @@ fn replay_array_trailer(bytes: &[u8]) -> bool {
     if bytes.first() != Some(&0xf1) {
         return false;
     }
-    replay_entity_reference_end(bytes, 1) == Some(bytes.len())
+    psb::is_entity_reference(&bytes[1..])
 }
 
 fn explicit_replay_pair_before_suffix(
@@ -1158,19 +1140,12 @@ fn unique_unanchored_replay_pair(
         if after_id == suffix + 2 || row.body.get(after_id) != Some(&psb::token::COMPOUND_CLOSE) {
             continue;
         }
-        let selector_start = if row.body.get(after_id + 1) == Some(&psb::token::COMPOUND_CLOSE) {
-            after_id + 2
-        } else if row.body.get(after_id + 1) == Some(&psb::token::ENTITY_REF) {
-            let Ok((_, after_reference)) = psb::reference_id(&row.body, after_id + 2) else {
-                continue;
-            };
-            if row.body.get(after_reference) != Some(&psb::token::COMPOUND_CLOSE) {
-                continue;
-            }
-            after_reference + 1
-        } else {
+        let Some(selector_close) =
+            psb::skip_entity_ref_before(&row.body, after_id + 1, psb::token::COMPOUND_CLOSE)
+        else {
             continue;
         };
+        let selector_start = selector_close + 1;
         let (_, after_selector) = psb::compact_int(&row.body, selector_start);
         let (repeated_row_id, after_repeated_id) = psb::compact_int(&row.body, after_selector);
         if after_selector == selector_start
@@ -1596,8 +1571,7 @@ fn loop_history_roster(
             .is_some_and(|byte| matches!(byte, 0xf1 | 0xf2))
         {
             let marker = body[cursor];
-            (body.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (reference, after_reference) = psb::reference_id(body, cursor + 2).ok()?;
+            let (reference, after_reference) = psb::entity_ref(body, cursor + 1)?;
             if body.get(after_reference) == Some(&0xe3) {
                 cursor = after_reference + 1;
                 if marker == 0xf1 {

@@ -349,10 +349,7 @@ struct FeatureRecipeBinding {
 fn recipe_bindings(payload: &[u8]) -> Vec<(u32, FeatureRecipeBinding)> {
     let mut bindings = Vec::new();
     for marker in 0..payload.len() {
-        if payload.get(marker) != Some(&psb::token::ENTITY_REF) {
-            continue;
-        }
-        let Ok((_, after_marker)) = psb::reference_id(payload, marker + 1) else {
+        let Some((_, after_marker)) = psb::entity_ref(payload, marker) else {
             continue;
         };
         let (feature_id, after_feature) = psb::compact_int(payload, after_marker);

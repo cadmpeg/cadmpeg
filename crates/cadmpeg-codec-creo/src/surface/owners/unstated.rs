@@ -72,16 +72,8 @@ fn quilt_records(payloads: &[&[u8]], head: u32) -> Option<Vec<Quilt>> {
         for label in cadmpeg_core::bytes::find_iter(payload, b"qlt_array\0") {
             let start = label.checked_add(b"qlt_array\0".len())?;
             let tail = payload.get(start..)?;
-            let end = [
-                b"qlt_array\0".as_slice(),
-                b"srf_array\0",
-                b"crv_array\0",
-                b"lo_array\0",
-            ]
-            .iter()
-            .filter_map(|label| cadmpeg_core::bytes::find(tail, label))
-            .min()
-            .unwrap_or(tail.len());
+            let end =
+                crate::psb::first_label_in(tail, &crate::psb::GEOMETRY_ARRAY_LABELS, 0, tail.len());
             regions.push(tail.get(..end)?);
         }
     }
