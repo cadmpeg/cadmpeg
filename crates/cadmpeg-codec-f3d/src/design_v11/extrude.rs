@@ -691,12 +691,11 @@ pub(super) fn body_form(solid: Option<bool>) -> Option<BodyForm> {
 /// The plane that `group` selects as a limit or a start of the travel. A work
 /// plane is an assumption where the entity that the selection names does not
 /// reference its scope (DR-400).
-pub(super) fn travel_plane(
+pub(super) fn charge_unconfirmed_work_plane(
     group: &Group,
     operand: &'static str,
     source: &mut Source<'_>,
-) -> Option<Construction<kinds::Plane>> {
-    let plane = plane(group, operand, source)?;
+) {
     let named = group
         .members()
         .first()
@@ -714,6 +713,15 @@ pub(super) fn travel_plane(
             ),
         );
     }
+}
+
+pub(super) fn travel_plane(
+    group: &Group,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Option<Construction<kinds::Plane>> {
+    let plane = plane(group, operand, source)?;
+    charge_unconfirmed_work_plane(group, operand, source);
     Some(plane)
 }
 

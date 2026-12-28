@@ -15,7 +15,9 @@ use cadmpeg_ir::scalar::{Angle, NonZeroAngle};
 use cadmpeg_ir::Exactness;
 
 use super::body::{output, Source};
-use super::extrude::{body_form, profile, profile_place, targets, travel_plane};
+use super::extrude::{
+    body_form, charge_unconfirmed_work_plane, profile, profile_place, targets, travel_plane,
+};
 use super::read::Read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::path_features::{
@@ -176,7 +178,9 @@ fn span(
                     ),
                 ] {
                     let group = source.read.group_at(source.scope, record);
-                    let _ = group.and_then(|group| travel_plane(group, TARGET, source));
+                    if let Some(group) = group {
+                        charge_unconfirmed_work_plane(group, TARGET, source);
+                    }
                     let selection = source.members(group, TARGET);
                     native_options.insert(key, NativeOption::Selection(selection));
                 }
