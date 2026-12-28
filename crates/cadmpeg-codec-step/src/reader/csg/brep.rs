@@ -20,6 +20,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PointId, RegionId, ShellId,
     SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
@@ -28,11 +29,10 @@ use cadmpeg_ir::topology::{
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 
+use super::angles::near_turn;
 use super::frame::{rotate_about, turn, unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
 use crate::ids::{self, kind};
-
-const FULL_TURN_TOLERANCE: f64 = 1.0e-12;
 
 const ARC_AXIS_PARALLEL_TOLERANCE: f64 = 1.0e-9;
 
@@ -43,7 +43,7 @@ pub(super) struct SolidBuilder {
     serial: u64,
     tolerance: f64,
     component: usize,
-    positions: Vec<Point3>,
+    positions: PointGrid<Point3, 3>,
     points: Vec<Point>,
     vertices: Vec<Vertex>,
     curves: Vec<Curve>,
@@ -69,7 +69,7 @@ impl SolidBuilder {
             serial: 0,
             tolerance,
             component: 0,
-            positions: Vec::new(),
+            positions: PointGrid::new(tolerance),
             points: Vec::new(),
             vertices: Vec::new(),
             curves: Vec::new(),
@@ -96,11 +96,7 @@ impl SolidBuilder {
     }
 
     pub(super) fn vertex(&mut self, position: Point3) -> Result<usize, String> {
-        if let Some(index) = self
-            .positions
-            .iter()
-            .position(|known| known.distance(position) <= self.tolerance)
-        {
+        if let Some(index) = self.positions.first_near(position) {
             return Ok(index);
         }
         let finite = FinitePoint3::new(position)
@@ -110,12 +106,11 @@ impl SolidBuilder {
         let vertex = VertexId::from(ids::csg(kind!("vertex"), key));
         self.points.push(Point::new(point.clone(), finite, None));
         self.vertices.push(Vertex::new(vertex, point));
-        self.positions.push(position);
-        Ok(self.positions.len() - 1)
+        Ok(self.positions.push(position))
     }
 
     fn position(&self, vertex: usize) -> Point3 {
-        self.positions[vertex]
+        self.positions.points()[vertex]
     }
 
     fn curve(&mut self, geometry: SolvedCurveGeometry) -> CurveId {
@@ -170,7 +165,7 @@ impl SolidBuilder {
         let circle =
             CircleCurve::try_new(center, normal, reference, radius).map_err(str::to_owned)?;
         let curve = self.curve(SolvedCurveGeometry::Circle(circle));
-        let carrier = if full_turn(sweep) {
+        let carrier = if near_turn(sweep, TAU) {
             EdgeCarrier::unbounded(Some(curve))
         } else {
             EdgeCarrier::new(Some(curve), Some([0.0, sweep])).map_err(str::to_owned)?
@@ -367,10 +362,6 @@ fn in_plane(vector: Vector3, normal: Vector3) -> Vector3 {
     vector - normal.scale(normal.dot(vector))
 }
 
-pub(super) fn full_turn(sweep: f64) -> bool {
-    sweep >= TAU - FULL_TURN_TOLERANCE
-}
-
 fn sense_of(forward: bool) -> Sense {
     if forward {
         Sense::Forward
@@ -414,21 +405,15 @@ fn loop_vertices(
         .collect()
 }
 
-fn forward_rings(edges: &[Vec<usize>]) -> Vec<Vec<(usize, Sense)>> {
-    edges
-        .iter()
-        .map(|ring| ring.iter().map(|&edge| (edge, Sense::Forward)).collect())
-        .collect()
-}
-
-fn backward_rings(edges: &[Vec<usize>]) -> Vec<Vec<(usize, Sense)>> {
+fn oriented_rings(edges: &[Vec<usize>], sense: Sense) -> Vec<Vec<(usize, Sense)>> {
     edges
         .iter()
         .map(|ring| {
-            ring.iter()
-                .rev()
-                .map(|&edge| (edge, Sense::Reversed))
-                .collect()
+            let mut oriented: Vec<_> = ring.iter().map(|&edge| (edge, sense)).collect();
+            if sense == Sense::Reversed {
+                oriented.reverse();
+            }
+            oriented
         })
         .collect()
 }
@@ -480,12 +465,12 @@ pub(super) fn extrude(
         builder.face(
             plane(profile.origin, bottom_normal)?,
             Sense::Forward,
-            forward_rings(&bottom_group),
+            oriented_rings(&bottom_group, Sense::Forward),
         )?;
         builder.face(
             plane(place(profile.origin), bottom_normal.scale(-1.0))?,
             Sense::Forward,
-            backward_rings(&top_group),
+            oriented_rings(&top_group, Sense::Reversed),
         )?;
     }
     for (loop_index, profile_loop) in profile.loops.iter().enumerate() {
@@ -617,7 +602,7 @@ pub(super) fn revolve(
         return Err("the profile crosses the revolution axis".to_owned());
     }
     let profile = meridian(profile, axis, away, tolerance).oriented(sweep_direction.scale(-1.0));
-    let full = full_turn(angle);
+    let full = near_turn(angle, TAU);
     let place = |point: Point3| rotate_about(point, axis.point, axis.direction, angle);
     let spin = |vector: Vector3| turn(vector, axis.direction, angle);
     let on_axis = |point: Point3| axis.radial(point).norm() <= tolerance;
@@ -667,12 +652,12 @@ pub(super) fn revolve(
             builder.face(
                 plane(profile.origin, cap_normal)?,
                 Sense::Forward,
-                forward_rings(&start_group),
+                oriented_rings(&start_group, Sense::Forward),
             )?;
             builder.face(
                 plane(place(profile.origin), spin(cap_normal).scale(-1.0))?,
                 Sense::Forward,
-                backward_rings(&end_group),
+                oriented_rings(&end_group, Sense::Reversed),
             )?;
         }
     }
@@ -872,20 +857,34 @@ fn revolved_surface(
     }
 }
 
-pub(super) fn polygon_profile(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
-    let points: Vec<Point3> = corners
-        .iter()
-        .map(|&[x, z]| frame.point(x, 0.0, z))
-        .collect();
-    closed_polyline(frame.origin, frame.y, &points)
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ProfilePlane {
+    Xy,
+    Xz,
 }
 
-pub(super) fn base_polygon(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
+impl ProfilePlane {
+    fn point(self, frame: &Frame, u: f64, v: f64) -> Point3 {
+        match self {
+            Self::Xy => frame.point(u, v, 0.0),
+            Self::Xz => frame.point(u, 0.0, v),
+        }
+    }
+
+    fn normal(self, frame: &Frame) -> Vector3 {
+        match self {
+            Self::Xy => frame.z,
+            Self::Xz => frame.y,
+        }
+    }
+}
+
+pub(super) fn polygon_profile(frame: &Frame, plane: ProfilePlane, corners: &[[f64; 2]]) -> Profile {
     let points: Vec<Point3> = corners
         .iter()
-        .map(|&[x, y]| frame.point(x, y, 0.0))
+        .map(|&[u, v]| plane.point(frame, u, v))
         .collect();
-    closed_polyline(frame.origin, frame.z, &points)
+    closed_polyline(frame.origin, plane.normal(frame), &points)
 }
 
 fn closed_polyline(origin: Point3, normal: Vector3, points: &[Point3]) -> Profile {
@@ -903,15 +902,22 @@ fn closed_polyline(origin: Point3, normal: Vector3, points: &[Point3]) -> Profil
     }
 }
 
-pub(super) fn disc_profile(frame: &Frame, radius: f64) -> Profile {
+pub(super) fn circle_profile(
+    frame: &Frame,
+    plane: ProfilePlane,
+    center_x: f64,
+    radius: f64,
+) -> Profile {
+    let center = frame.point(center_x, 0.0, 0.0);
+    let normal = plane.normal(frame);
     Profile {
         origin: frame.origin,
-        normal: frame.z,
+        normal,
         loops: vec![vec![Segment::Arc {
-            center: frame.origin,
-            normal: frame.z,
+            center,
+            normal,
             radius,
-            start: frame.point(radius, 0.0, 0.0),
+            start: frame.point(center_x + radius, 0.0, 0.0),
             sweep: TAU,
         }]],
     }
@@ -936,21 +942,6 @@ pub(super) fn half_disc_profile(frame: &Frame, radius: f64) -> Profile {
                 end: south,
             },
         ]],
-    }
-}
-
-pub(super) fn tube_profile(frame: &Frame, center_x: f64, radius: f64) -> Profile {
-    let center = frame.point(center_x, 0.0, 0.0);
-    Profile {
-        origin: frame.origin,
-        normal: frame.y,
-        loops: vec![vec![Segment::Arc {
-            center,
-            normal: frame.y,
-            radius,
-            start: frame.point(center_x + radius, 0.0, 0.0),
-            sweep: TAU,
-        }]],
     }
 }
 

@@ -305,13 +305,12 @@ fn chord_polygon(profile_loop: &[Segment]) -> Vec<Point3> {
 }
 
 fn centroid(polygon: &[[f64; 2]]) -> [f64; 2] {
-    if polygon.is_empty() {
+    let Some(count) = f64_from_index(polygon.len()).filter(|&count| count > 0.0) else {
         return [0.0, 0.0];
-    }
+    };
     let (sum_x, sum_y) = polygon
         .iter()
         .fold((0.0, 0.0), |(sx, sy), &[x, y]| (sx + x, sy + y));
-    let count = f64_from_index(polygon.len());
     [sum_x / count, sum_y / count]
 }
 

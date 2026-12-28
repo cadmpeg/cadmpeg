@@ -19,7 +19,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 
 use self::angles::AngleUnits;
-use self::brep::{Axis, SolidBuilder};
+use self::brep::{Axis, ProfilePlane, SolidBuilder};
 use self::frame::Frame;
 use self::profile::Profile;
 use super::geometry::GeometryData;
@@ -28,7 +28,7 @@ use super::{RecordExt, StageOutcome, ValueExt};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
-mod angles;
+pub(in crate::reader) mod angles;
 mod brep;
 mod design;
 mod frame;
@@ -841,7 +841,11 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
     match shape {
         Shape::Block { frame, size } => {
             let [x, y, z] = *size;
-            let base = brep::base_polygon(frame, &[[0.0, 0.0], [x, 0.0], [x, y], [0.0, y]]);
+            let base = brep::polygon_profile(
+                frame,
+                ProfilePlane::Xy,
+                &[[0.0, 0.0], [x, 0.0], [x, y], [0.0, y]],
+            );
             brep::extrude(builder, &base, frame.z, z)
         }
         Shape::Wedge { frame, size, ltx } => {
@@ -851,7 +855,7 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
             } else {
                 vec![[0.0, 0.0], [x, 0.0], [0.0, y]]
             };
-            let base = brep::base_polygon(frame, &corners);
+            let base = brep::polygon_profile(frame, ProfilePlane::Xy, &corners);
             brep::extrude(builder, &base, frame.z, z)
         }
         Shape::Cylinder {
@@ -860,7 +864,7 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
             height,
         } => brep::extrude(
             builder,
-            &brep::disc_profile(frame, *radius),
+            &brep::circle_profile(frame, ProfilePlane::Xy, 0.0, *radius),
             frame.z,
             *height,
         ),
@@ -875,7 +879,7 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
             } else {
                 vec![[0.0, 0.0], [*base, 0.0], [0.0, *height]]
             };
-            let profile = brep::polygon_profile(frame, &corners);
+            let profile = brep::polygon_profile(frame, ProfilePlane::Xz, &corners);
             brep::revolve(
                 builder,
                 &profile,
@@ -895,7 +899,7 @@ fn build(builder: &mut SolidBuilder, shape: &Shape) -> Result<(), String> {
             minor,
         } => brep::revolve(
             builder,
-            &brep::tube_profile(frame, *major, *minor),
+            &brep::circle_profile(frame, ProfilePlane::Xz, *major, *minor),
             brep::frame_axis(frame),
             std::f64::consts::TAU,
         ),
