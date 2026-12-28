@@ -461,6 +461,7 @@ pub(crate) fn bind(
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     carriers: &HashMap<&str, (&str, u32)>,
     appearances: &OccurrenceAppearances,
+    placeholders: &BTreeSet<AppearanceId>,
     limit: usize,
 ) -> Unstated {
     if appearances.set.is_empty() {
@@ -470,20 +471,41 @@ pub(crate) fn bind(
             ..Unstated::default()
         };
     }
-    let index = AppearanceIndex::new(&ir.model.appearances);
-    let selected = appearances
-        .set
-        .iter()
-        .map(|set| {
-            set.visual.as_ref().map_or(Selection::Absent, |visual| {
-                index.token(&ir.model.appearances, visual)
+    let select = |index: AppearanceIndex| {
+        appearances
+            .set
+            .iter()
+            .map(|set| {
+                set.visual.as_ref().map_or(Selection::Absent, |visual| {
+                    index.token(&ir.model.appearances, visual)
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    let assets = selected
+            .collect::<Vec<_>>()
+    };
+    let ids = |selected: &[Selection<'_>]| {
+        selected
+            .iter()
+            .map(|selection| selection.appearance().map(|shown| shown.id.clone()))
+            .collect::<Vec<Option<AppearanceId>>>()
+    };
+    let selected = select(AppearanceIndex::decoded(
+        &ir.model.appearances,
+        placeholders,
+    ));
+    let assets = ids(&selected);
+    let identifiers = ids(&select(AppearanceIndex::identifiers(
+        &ir.model.appearances,
+        placeholders,
+    )));
+    let own_bindings = ir
+        .model
+        .appearance_bindings
         .iter()
-        .map(|selection| selection.appearance().map(|shown| shown.id.clone()))
-        .collect::<Vec<Option<AppearanceId>>>();
+        .filter_map(|binding| match &binding.target.entity {
+            AppearanceTarget::Body(body) => Some(body),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
     let records_with = |wanted: fn(&Selection<'_>) -> bool| {
         (0..selected.len())
             .filter(|record| wanted(&selected[*record]))
@@ -604,7 +626,7 @@ pub(crate) fn bind(
             }
             continue;
         }
-        let Some(appearance) = &assets[nearest] else {
+        let Some(appearance) = assets[nearest].as_ref().or(identifiers[nearest].as_ref()) else {
             continue;
         };
         for body in *bodies {
@@ -616,12 +638,16 @@ pub(crate) fn bind(
                 }
                 Some(OwnAppearance::Unclear | OwnAppearance::Undecoded) | None => {}
             }
+            if assets[nearest].is_none() && own_bindings.contains(body) {
+                continue;
+            }
             if bound == limit {
                 partial.insert(nearest);
                 continue;
             }
             bound += 1;
             match appearances.own.get(body) {
+                _ if assets[nearest].is_none() => {}
                 Some(OwnAppearance::Undecoded) => {
                     undecoded.insert(body);
                 }

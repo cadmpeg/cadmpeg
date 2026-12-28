@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::design::selection::StepRef;
@@ -9,7 +9,7 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::Color;
 
 use super::{
-    bind, NamedOccurrences, OccurrenceAppearance, OccurrenceAppearances, Unstated,
+    bind, NamedOccurrences, OccurrenceAppearance, OccurrenceAppearances, OwnAppearance, Unstated,
     MAX_BOUND_INSTANCES,
 };
 
@@ -76,6 +76,7 @@ fn a_record_names_no_occurrence_of_another_stream() {
             &parents,
             &HashMap::from([(CARRIER, (STREAM, 1)), (NESTED, (stream, 2))]),
             &appearances,
+            &BTreeSet::new(),
             MAX_BOUND_INSTANCES,
         );
         assert_eq!(ir.model.appearance_bindings.len(), bindings, "{stream}");
@@ -128,6 +129,7 @@ fn a_root_appearance_beside_occurrences_of_another_stream_is_counted() {
                 &parents,
                 &HashMap::from([(CARRIER, (second, 1))]),
                 &root_appearance(),
+                &BTreeSet::new(),
                 MAX_BOUND_INSTANCES,
             );
             let expected = Unstated {
@@ -187,6 +189,7 @@ fn a_root_appearance_that_only_an_occurrence_takes_is_counted() {
             (OTHER, ("f3d:Other/BulkStream.dat", 2)),
         ]),
         &root_appearance(),
+        &BTreeSet::new(),
         MAX_BOUND_INSTANCES,
     );
     let expected = Unstated {
@@ -215,5 +218,59 @@ fn root_appearance() -> OccurrenceAppearances {
             visual: Some(RED.to_owned().try_into().expect("visual token")),
         }],
         ..OccurrenceAppearances::default()
+    }
+}
+
+/// The token of the occurrence has no asset. Its identifiers stay bound where
+/// no record gives the body an appearance, and never replace one.
+#[test]
+fn an_undecoded_occurrence_appearance_is_native_and_replaces_no_appearance() {
+    let own = appearance("11111111-2222-3333-4444-555555555555", 0.5);
+    let undecoded = Appearance {
+        base_color: None,
+        ..appearance(RED, 1.0)
+    };
+    for (origin, shown) in [
+        (None, false),
+        (Some(OwnAppearance::Unclear), true),
+        (Some(OwnAppearance::Undecoded), true),
+        (Some(OwnAppearance::Undecoded), false),
+    ] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+        let body = ir.geometry.bodies[0].id.clone();
+        ir.model.appearances = vec![own.clone(), undecoded.clone()];
+        ir.model.appearance_bindings = Vec::new();
+        let mut appearances = root_appearance();
+        if let Some(origin) = origin {
+            appearances.insert_own(body.clone(), origin);
+        }
+        if shown {
+            ir.model
+                .appearance_bindings
+                .push(cadmpeg_test_support::appearance::bare_binding(
+                    "test:model:appearance-binding#own",
+                    cadmpeg_ir::appearance::AppearanceTarget::Body(body.clone()),
+                    own.id.clone(),
+                ));
+        }
+        let unstated = bind(
+            &mut ir,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            &appearances,
+            &BTreeSet::from([undecoded.id.clone()]),
+            MAX_BOUND_INSTANCES,
+        );
+        let expected = Unstated {
+            native: [RECORD].into_iter().collect(),
+            root_bodies: (!shown).then_some(body.as_str()).into_iter().collect(),
+            ..Unstated::default()
+        };
+        assert_eq!(unstated, expected, "{origin:?}");
+        let [binding] = ir.model.appearance_bindings.as_slice() else {
+            panic!("one binding")
+        };
+        let bound = if shown { &own } else { &undecoded };
+        assert_eq!(binding.appearance, bound.id, "{origin:?}");
     }
 }

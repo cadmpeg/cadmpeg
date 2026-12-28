@@ -75,6 +75,32 @@ impl AppearanceIndex {
         index
     }
 
+    /// The appearances that an asset gives. `placeholders` hold the identifiers
+    /// of a visual token without one, and no look.
+    pub(crate) fn decoded(
+        appearances: &[Appearance],
+        placeholders: &BTreeSet<AppearanceId>,
+    ) -> Self {
+        Self::of(appearances, |id| !placeholders.contains(id))
+    }
+
+    pub(crate) fn identifiers(
+        appearances: &[Appearance],
+        placeholders: &BTreeSet<AppearanceId>,
+    ) -> Self {
+        Self::of(appearances, |id| placeholders.contains(id))
+    }
+
+    fn of(appearances: &[Appearance], admits: impl Fn(&AppearanceId) -> bool) -> Self {
+        let mut index = Self::default();
+        for (position, appearance) in appearances.iter().enumerate() {
+            if admits(&appearance.id) {
+                index.insert(position, appearance);
+            }
+        }
+        index
+    }
+
     pub(super) fn insert(&mut self, position: usize, appearance: &Appearance) {
         if let Some(token) = appearance
             .visual_guid

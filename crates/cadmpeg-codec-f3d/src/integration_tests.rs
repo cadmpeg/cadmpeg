@@ -157,6 +157,7 @@ mod superseded_poses;
 mod sweep_guide_rails;
 mod tracking_path_headers;
 mod treatment_losses;
+mod undecoded_appearances;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
