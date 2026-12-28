@@ -608,7 +608,27 @@ impl<'a> RseInventory<'a> {
                 streams.inventory(snapshot, entry, stream_part(entry, kind), unread.as_ref())?;
             }
         }
-        let schema = registry_schema(&database_descriptors);
+        let (schema, schemas_disagree) = registry_schema(
+            database_descriptors
+                .iter()
+                .filter_map(DatabaseDescriptor::declared_schema),
+        );
+        if schemas_disagree {
+            let target = snapshot.stream("RSeStorage/RSeSegInfo").or_else(|| {
+                database_descriptors
+                    .iter()
+                    .find(|descriptor| descriptor.declared_schema().is_some())
+                    .and_then(|descriptor| snapshot.stream_by_id(descriptor.stream))
+            });
+            if let Some(target) = target {
+                streams.add([PartOutcome::damaged(
+                    stream_part(target, "rse-table"),
+                    &CodecError::malformed(
+                        "RSe databases declare disagreeing schemas; assuming schema 31",
+                    ),
+                )]);
+            }
+        }
         let registry = match snapshot.stream("RSeStorage/RSeSegInfo") {
             None => database_descriptors
                 .iter()
@@ -1143,18 +1163,17 @@ pub(crate) fn fuzz_bulk_stream(ctx: &DecodeContext<'_>, source: View<'_>) {
 }
 
 /// The schema whose registry grammar applies: the grammar of the one schema
-/// every `RSeDb` stream declared ([`RseSchema::grammar`]), otherwise schema 31.
-fn registry_schema(databases: &[DatabaseDescriptor]) -> RseSchema {
-    let mut declared = databases
-        .iter()
-        .filter_map(DatabaseDescriptor::declared_schema);
+/// every `RSeDb` stream declared ([`RseSchema::grammar`]), otherwise schema 31
+/// with a disagreement flag.
+fn registry_schema(declared: impl IntoIterator<Item = RseSchema>) -> (RseSchema, bool) {
+    let mut declared = declared.into_iter();
     let Some(first) = declared.next() else {
-        return RseSchema::SCHEMA_31;
+        return (RseSchema::SCHEMA_31, false);
     };
     if declared.all(|schema| schema == first) {
-        first.grammar()
+        (first.grammar(), false)
     } else {
-        RseSchema::SCHEMA_31
+        (RseSchema::SCHEMA_31, true)
     }
 }
 
@@ -1717,6 +1736,19 @@ mod tests {
             "a body failure keeps the declaration the stream did read"
         );
         assert!(!detail.is_empty());
+    }
+
+    #[test]
+    fn registry_schema_flags_disagreeing_database_schemas() {
+        use crate::database::RseSchema;
+        assert_eq!(
+            super::registry_schema([RseSchema::SCHEMA_29, RseSchema::SCHEMA_29]),
+            (RseSchema::SCHEMA_29.grammar(), false)
+        );
+        assert_eq!(
+            super::registry_schema([RseSchema::SCHEMA_29, RseSchema::SCHEMA_30]),
+            (RseSchema::SCHEMA_31, true)
+        );
     }
 
     #[test]
