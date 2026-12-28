@@ -236,26 +236,25 @@ pub(super) fn sketch_identity_scope(sketch: &SketchId) -> &str {
         .unwrap_or(sketch.as_str())
 }
 
+fn sketch_member_text(sketch: &SketchId, kind: &str, suffix: impl std::fmt::Display) -> String {
+    format!(
+        "creo:featdefs:{kind}#{}:{suffix}",
+        sketch_identity_scope(sketch),
+    )
+}
+
 pub(super) fn sketch_entity_id(
     sketch: &SketchId,
     suffix: impl std::fmt::Display,
 ) -> Option<SketchEntityId> {
-    let text = format!(
-        "creo:featdefs:sketch_entity#{}:{suffix}",
-        sketch_identity_scope(sketch),
-    );
-    SketchEntityId::try_from(text).ok()
+    SketchEntityId::try_from(sketch_member_text(sketch, "sketch_entity", suffix)).ok()
 }
 
 pub(super) fn sketch_constraint_id(
     sketch: &SketchId,
     suffix: impl std::fmt::Display,
 ) -> Option<SketchConstraintId> {
-    let text = format!(
-        "creo:featdefs:sketch_constraint#{}:{suffix}",
-        sketch_identity_scope(sketch),
-    );
-    SketchConstraintId::try_from(text).ok()
+    SketchConstraintId::try_from(sketch_member_text(sketch, "sketch_constraint", suffix)).ok()
 }
 
 pub(super) fn sketch_native_ref(sketch: &SketchId) -> String {
