@@ -9,12 +9,9 @@ use crate::assembly::features::parse_feature_item;
 use crate::assembly::AssemblyDesignRecords;
 use crate::design::scope::{self, BrepSegmentName, BrepSegmentRole};
 use crate::design::{
-    base_unit, binary_operation, has_unscaled_base_unit_layout, parse_base_unit,
-    parse_binary_expression, parse_function_expression, parse_parameter,
-    parse_reference_expression, parse_unary_expression, parse_unit_definition,
-    parse_value_expression, unary_operation, DesignInventory, ASSEMBLY_END_MARKER_TYPE,
-    ASSEMBLY_FEATURE_ITEM_TYPE, ASSEMBLY_ROOT_TYPE, EXPRESSION_FUNCTION_TYPE,
-    EXPRESSION_REFERENCE_TYPE, EXPRESSION_VALUE_TYPE, PARAMETER_FULL_TYPE, UNIT_TYPE,
+    base_unit, has_unscaled_base_unit_layout, parse_base_unit, parse_expression_record,
+    parse_parameter, parse_unit_definition, DesignInventory, ASSEMBLY_END_MARKER_TYPE,
+    ASSEMBLY_FEATURE_ITEM_TYPE, ASSEMBLY_ROOT_TYPE, PARAMETER_FULL_TYPE, UNIT_TYPE,
 };
 use crate::record_identity::{push_identity, push_record};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
@@ -55,30 +52,10 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc parameter record",
                     )
                 })
-            } else if let Some(operation) = binary_operation(record.type_id) {
-                parse_binary_expression(record.payload, version, operation).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        segment.pair.token.key(),
-                        record,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_FUNCTION_TYPE {
-                parse_function_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        segment.pair.token.key(),
-                        record,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if let Some(operation) = unary_operation(record.type_id) {
-                parse_unary_expression(record.payload, version, operation).and_then(|value| {
+            } else if let Some(parsed) =
+                parse_expression_record(record.type_id, record.payload, version)
+            {
+                parsed.and_then(|value| {
                     push_record(
                         ctx,
                         &mut inventory.expressions,
@@ -221,28 +198,6 @@ pub(crate) fn inventory(
                         segment.pair.token.key(),
                         record,
                         "admit Inventor AmDc face placement record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_VALUE_TYPE {
-                parse_value_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        segment.pair.token.key(),
-                        record,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_REFERENCE_TYPE {
-                parse_reference_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        segment.pair.token.key(),
-                        record,
-                        "admit Inventor PmDc expression record",
                     )
                 })
             } else if record.type_id == UNIT_TYPE {

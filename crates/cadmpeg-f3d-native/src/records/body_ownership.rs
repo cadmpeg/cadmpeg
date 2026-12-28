@@ -467,30 +467,6 @@ pub fn membership(bytes: &[u8]) -> Option<Membership<'_>> {
         .or_else(|| membership_form(bytes, Form::LocalSingleZero))
 }
 
-fn terminal_inline_membership(bytes: &[u8]) -> Option<usize> {
-    let owner_at = bytes.len().checked_sub(TYPED_REFERENCE_BYTES)?;
-    let mut at = owner_at;
-    local_reference(bytes, &mut at, COMPONENT_GUID, Form::InlineTyped)?;
-    let mut first = owner_at;
-    while let Some(previous) = first.checked_sub(TYPED_REFERENCE_BYTES) {
-        let mut cursor = previous;
-        if local_reference(
-            bytes,
-            &mut cursor,
-            BODY_PRESENTATION_TYPE_GUID,
-            Form::InlineTyped,
-        )
-        .is_none()
-            || cursor != first
-        {
-            break;
-        }
-        first = previous;
-    }
-    let start = first.checked_sub(COUNT_BYTES)?;
-    membership_form(bytes.get(start..)?, Form::InlineTyped).map(|_| start)
-}
-
 fn terminal_local_membership(bytes: &[u8]) -> Option<usize> {
     let owner_at = bytes.len().checked_sub(LOCAL_REFERENCE_BYTES)?;
     let mut at = owner_at;
@@ -534,9 +510,10 @@ fn terminal_local_membership(bytes: &[u8]) -> Option<usize> {
 }
 
 fn terminal_single_membership(bytes: &[u8], form: Form) -> Option<usize> {
-    let owner_at = bytes.len().checked_sub(LOCAL_REFERENCE_BYTES)?;
+    let ref_bytes = form.reference_bytes();
+    let owner_at = bytes.len().checked_sub(ref_bytes)?;
     let mut at = owner_at;
-    local_reference(bytes, &mut at, COMPONENT_GUID, Form::LocalSingle)?;
+    local_reference(bytes, &mut at, COMPONENT_GUID, form)?;
     let mut first = owner_at;
     if matches!(form, Form::LocalSingleZero) {
         first = first.checked_sub(COUNT_BYTES)?;
@@ -544,16 +521,9 @@ fn terminal_single_membership(bytes: &[u8], form: Form) -> Option<usize> {
             return None;
         }
     }
-    while let Some(previous) = first.checked_sub(LOCAL_REFERENCE_BYTES) {
+    while let Some(previous) = first.checked_sub(ref_bytes) {
         let mut cursor = previous;
-        if local_reference(
-            bytes,
-            &mut cursor,
-            BODY_PRESENTATION_TYPE_GUID,
-            Form::LocalSingle,
-        )
-        .is_none()
-        {
+        if local_reference(bytes, &mut cursor, BODY_PRESENTATION_TYPE_GUID, form).is_none() {
             break;
         }
         first = previous;
@@ -563,7 +533,7 @@ fn terminal_single_membership(bytes: &[u8], form: Form) -> Option<usize> {
 }
 
 pub fn terminal_membership(bytes: &[u8]) -> Option<usize> {
-    if let Some(start) = terminal_inline_membership(bytes) {
+    if let Some(start) = terminal_single_membership(bytes, Form::InlineTyped) {
         return Some(start);
     }
     let zero = terminal_single_membership(bytes, Form::LocalSingleZero);
@@ -582,7 +552,7 @@ pub fn terminal_membership_for_bodies(
     valid_body: impl Fn(u64) -> bool,
 ) -> Option<usize> {
     for start in [
-        terminal_inline_membership(bytes),
+        terminal_single_membership(bytes, Form::InlineTyped),
         terminal_single_membership(bytes, Form::LocalSingleZero),
         terminal_single_membership(bytes, Form::LocalSingle),
         terminal_local_membership(bytes),

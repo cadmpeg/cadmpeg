@@ -26,7 +26,7 @@ use crate::NativeRecord;
 /// document that places the component. `None` keeps the text.
 pub type Moved<'m> = &'m dyn Fn(&str) -> Option<String>;
 
-const SOURCE_TEXT: [&str; 5] = ["name", "label", "source_name", "description", "expression"];
+const NATIVE_SOURCE_TEXT: &[&str] = &["name", "label", "source_name", "description", "expression"];
 
 struct Scope<'m, 'a> {
     ctx: &'m DecodeContext<'a>,
@@ -66,7 +66,8 @@ fn rescope_value(value: &mut Value, identity: Moved<'_>) {
 
 fn rescope_members(members: &mut Map<String, Value>, identity: Moved<'_>) {
     for (field, member) in members.iter_mut() {
-        if !(member.is_string() && SOURCE_TEXT.contains(&field.as_str())) {
+        let is_text = member.is_string() && NATIVE_SOURCE_TEXT.contains(&field.as_str());
+        if !is_text {
             rescope_value(member, identity);
         }
     }
@@ -78,9 +79,52 @@ fn rescope_members(members: &mut Map<String, Value>, identity: Moved<'_>) {
     }
 }
 
-/// `record` with each identity it holds moved, for a type that has no typed
-/// identity rewrite. A text of the form of an identity is one, except in a
-/// field that holds text of the source.
+/// `record` with each identity it holds moved, using `CADIR_JSON_SCHEMA` for
+/// the arena `home.field` so that a string is renamed if and only if its
+/// schema type ends at `Identity`.
+///
+/// # Errors
+///
+/// The depth refusal of `ctx`, or [`CodecError::Malformed`] where the schema
+/// is unavailable or the record does not read back with the moved identities.
+pub(crate) fn rescoped_record<T: Serialize + DeserializeOwned>(
+    ctx: &DecodeContext<'_>,
+    record: &T,
+    home: &str,
+    field: &str,
+    identity: Moved<'_>,
+) -> Result<T, CodecError> {
+    let mut value = crate::schema::structural::project(ctx, record, "component record projection")?;
+    let schema = crate::give_up::restate::Schema::cadir()
+        .ok_or_else(|| CodecError::malformed("CADIR schema unavailable"))?;
+    schema.rescope_record(ctx, home, field, &mut value, identity)?;
+    json::from_value(value).map_err(CodecError::malformed)
+}
+
+/// `record` with each identity it holds moved, using `CADIR_JSON_SCHEMA` for
+/// `$defs/{def_name}` so that a string is renamed if and only if its schema
+/// type ends at `Identity`.
+///
+/// # Errors
+///
+/// The depth refusal of `ctx`, or [`CodecError::Malformed`] where the schema
+/// is unavailable or the record does not read back with the moved identities.
+pub fn rescoped_def<T: Serialize + DeserializeOwned>(
+    ctx: &DecodeContext<'_>,
+    record: &T,
+    def_name: &str,
+    identity: Moved<'_>,
+) -> Result<T, CodecError> {
+    let mut value = crate::schema::structural::project(ctx, record, "component record projection")?;
+    let schema = crate::give_up::restate::Schema::cadir()
+        .ok_or_else(|| CodecError::malformed("CADIR schema unavailable"))?;
+    schema.rescope_def(ctx, def_name, &mut value, identity)?;
+    json::from_value(value).map_err(CodecError::malformed)
+}
+
+/// `record` with each identity it holds moved, for untyped JSON records that
+/// have no CADIR schema entry. A text of the form of an identity is one,
+/// except in a field of [`NATIVE_SOURCE_TEXT`].
 ///
 /// # Errors
 ///
@@ -130,8 +174,13 @@ impl Decoded {
         ir.design.names = std::mem::take(&mut ir.design.names)
             .into_entries()
             .into_iter()
-            .map(|entry| rescoped(ctx, &entry, identity))
-            .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?
+            .map(|(entity, entry)| {
+                Ok((
+                    rescoped_def(ctx, &entity, "EntityRef", identity)?,
+                    rescoped_def(ctx, &entry, "NameEntry", identity)?,
+                ))
+            })
+            .collect::<Result<std::collections::BTreeMap<_, _>, CodecError>>()?
             .into();
         ir.process.rescope_arenas(ctx, identity)?;
         for namespace in ir.native.0.values_mut() {
@@ -152,7 +201,16 @@ impl Decoded {
             crate::unknown::part::rescope_stream(loss, stream)?;
         }
         for entry in &mut self.body.transfer_ledger.entries {
-            *entry = rescoped(ctx, entry, identity)?;
+            match &mut entry.outcome {
+                crate::report::decode::TransferOutcome::Emitted { target }
+                | crate::report::decode::TransferOutcome::Retained { target, .. }
+                | crate::report::decode::TransferOutcome::Approximated { target, .. } => {
+                    if let Some(next) = moved(target, identity) {
+                        *target = next;
+                    }
+                }
+                crate::report::decode::TransferOutcome::Omitted { .. } => {}
+            }
         }
         Ok(self)
     }
