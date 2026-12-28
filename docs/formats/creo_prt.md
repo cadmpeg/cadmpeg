@@ -5920,9 +5920,15 @@ does not use this unoriented-axis reconstruction.
 When a class-911 hole owns exactly two complete outline-backed plane rows, their
 stored order is the entry and termination order. The planes are parallel.
 Projecting the second origin minus the first origin onto the first unit normal
-gives the signed blind depth; its magnitude is the hole depth and its sign
+gives the signed geometric span; its magnitude is the measured hole depth and its sign
 orients the hole axis from the entry plane toward the termination plane. The
 first plane row is the hole's native placement-face selection.
+Reading that geometric span as a blind design depth is an assumption and
+charges `feature.hole-depth-computed` only when no stored depth supplies the
+value and no through-all choice replaces the extent. A depth reconstructed
+from cylinder/cone boundaries uses the same assumption. A stored drilled-hole
+depth does not charge this note. A numeric depth adjusted to the stored start
+charges the computed-depth note when the adjustment changes its value.
 When that surface is a transferred B-rep face, the surface identifier selects
 the face with the same native identifier.
 
@@ -5937,7 +5943,7 @@ midpoints. Both cylinder uses share this carrier. Layouts with additional
 entries do not use this simple-hole rule. The midpoint of the entry square is
 the neutral hole position, twice the square half-span is its diameter, and the
 four-entry form is a simple cylindrical hole.
-The termination plane is the flat blind bottom of that simple hole. The vector from the entry
+For a blind simple hole, the termination plane is its flat bottom. The vector from the entry
 plane to the termination plane states the drilling sense. Design projection
 states one resolved direction when every placement has a drilling direction
 and all normalized directions agree. The direction of a compact simple hole is
@@ -5947,6 +5953,13 @@ retains each placement. Position and direction constructions retain unread
 inputs until the defining references are read. A hole with unread construction
 inputs or an unread target remains partial. The target is selected at input
 and unread until a record names its body.
+
+In a straight class-911 row (`feat_type_ptr.form = 1`), the parameter-choice
+body starts with `83 df f6 e3`. The sequence `00 d0 10 00 00` that follows
+selects inactive blend and through-all depth. The parameter-choice prefix is unique in the bounded row head. All owned
+class-911 rows must agree. This choice states a through-all extent and leaves the bottom absent;
+the measured cylinder span remains geometric context only. Other choice
+productions remain unread.
 
 In the paired-replay form of a class-911 table-class-29 generated table, an
 adjacent class-204 and class-203 pair opens a replay run of the contiguous
@@ -6209,6 +6222,39 @@ dimension type `1`. Bore and counterbore diameters are twice their stored
 radii. A replay supplies neutral hole dimensions only when its ID-3 radius
 equals a generated larger-cylinder radius for that hole and all matching
 replays agree.
+
+Counterbore dimension selection first uses the unique class-911 section whose
+owner is the hole, including an owner supplied by a positive join. Schema
+identity and owner identity are separate. A section owned by another hole
+cannot supply the tuple. Multiple owned sections leave the selection unread. An unbound geometric
+selection in `FeatDefs` is restricted to the current keyed definition entry.
+An unread entry bound leaves that selection unread. When the entry holds no
+class-911 dimension table, or the file has no `FeatDefs` section, every section without
+an owner can supply the tuple, and only when the generated geometry proves it.
+An unowned positional section can name its model dimension slots in the
+`dim_id_tab` array after the complete order table. The last order row stores
+external ID, internal ID and bitmask, followed by optional `f6`, `f2` or `f3`,
+class reference `f7 <id>`, optional zero, and `f8 <count> <slot IDs>`.
+The next attribute starts with `eb`. All slot IDs are distinct. Each slot
+selects one `dim_array` element from `FullMData` or `BasFullData`. A complete
+section table has distinct increasing external IDs. The list pairs with the
+stored dimension-row order, including gaps in external IDs. Its listed
+elements belong to one feature, and their magnitudes equal the row values
+or, for a radius row of type 2, twice the row values. A type-10 angular row
+matches an angular model element after conversion from radians to degrees. This join supplies that
+feature's section only when one section matches. A conflicting owner or value
+leaves the join unread and excludes the section from unbound selection. Sections with no positive owner retain the existing
+geometric tuple-selection rules below.
+
+For a unique owned counterbore section, a complete four-row table with types
+`[1, 2, 2, 2]` and external IDs `[0, 1, 2, 3]` can supply an assumed hole
+length. The radii must satisfy the counterbore tuple rules. Exactly one
+relation per dimension, of type 0 and sign 1, binds dimension 0 and dimension 3 to distinct point pairs with exactly one common point. The
+magnitude of row 3 must exceed the counterbore depth and cover the measured
+wall span from the reconciled stored start within the length tolerance. Reading row 3 as the hole length is an
+assumption and charges `feature.hole-length-inferred`. A failed condition
+retains measured depth with `feature.hole-depth-computed`; a stored through-all
+choice takes precedence over both numeric paths.
 
 A complete five-row envelope-bound counterbore table assigns external ID `0`
 to the counterbore depth, ID `1` to the bore radius, ID `2` to the included

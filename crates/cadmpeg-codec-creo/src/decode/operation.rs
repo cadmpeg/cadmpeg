@@ -185,6 +185,31 @@ pub(super) struct Hole {
     pub(super) diameter: Option<PositiveLength>,
     pub(super) depth: Option<NonZeroLength>,
     pub(super) flat_bottom: bool,
+    pub(super) extent: HoleExtent,
+}
+
+/// What a hole states about its depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HoleExtent {
+    /// A stored dimension gives the depth, or no depth is known.
+    Stored,
+    /// The depth is measured on the generated geometry.
+    Measured,
+    /// The depth is the assumed length row of the section of the hole.
+    SectionLength,
+    /// The hole goes through all; a measured depth is context only.
+    ThroughAll,
+}
+
+impl Hole {
+    pub(super) fn depth_loss(&self) -> Option<crate::loss::CreoLossCode> {
+        self.depth?;
+        match self.extent {
+            HoleExtent::Stored | HoleExtent::ThroughAll => None,
+            HoleExtent::Measured => Some(crate::loss::CreoLossCode::FeatureHoleDepthComputed),
+            HoleExtent::SectionLength => Some(crate::loss::CreoLossCode::FeatureHoleLengthInferred),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

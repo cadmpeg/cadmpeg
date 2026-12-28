@@ -45,6 +45,28 @@ impl FeatureRow {
         psb::compact_int(&self.body, self.schema_prefix_end()?).map(|(form, _)| form)
     }
 
+    pub(crate) fn hole_through_all(&self) -> bool {
+        if self.root_schema_class != Some(SchemaClass::Hole) || self.feature_form() != Some(1) {
+            return false;
+        }
+        let Some(start) = self.schema_prefix_end().and_then(|end| end.checked_add(1)) else {
+            return false;
+        };
+        let prefix = [0x83, 0xdf, 0xf6, 0xe3];
+        let end = self.body.len().min(64);
+        let Some(at) = find_in(&self.body, &prefix, start, end) else {
+            return false;
+        };
+        let Some(after) = at.checked_add(prefix.len()) else {
+            return false;
+        };
+        find_in(&self.body, &prefix, after, end).is_none()
+            && self
+                .body
+                .get(after..)
+                .is_some_and(|choices| choices.starts_with(&[0x00, 0xd0, 0x10, 0x00, 0x00]))
+    }
+
     pub(crate) fn section_sweep_form_recipe(&self) -> Option<FeatureRecipe> {
         let rotational = match self.feature_form()? {
             1 => false,

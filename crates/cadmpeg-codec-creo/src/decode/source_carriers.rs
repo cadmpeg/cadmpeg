@@ -1152,6 +1152,7 @@ mod tests {
                 diameter: Some(length(unit)),
                 depth: Some(depth(unit)),
                 flat_bottom: true,
+                extent: crate::decode::operation::HoleExtent::Stored,
             })
         };
         let helix = |axis| {

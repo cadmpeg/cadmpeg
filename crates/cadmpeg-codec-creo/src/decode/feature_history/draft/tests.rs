@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::operation::Operation;
+use crate::decode::operation::{HoleExtent, Operation};
 use crate::decode::tests::service_schema_operation;
 use crate::feature::schema::SchemaClass;
 use crate::test_support::{model_surface, plane_geometry};
@@ -289,4 +289,86 @@ fn thicken_operation_names_present_source_surface_as_generated() {
         "expected Generated faces, got {:?}",
         thicken.faces
     );
+}
+
+#[test]
+fn hole_plane_span_is_reported_only_when_it_supplies_the_depth() {
+    use crate::loss::CreoLossCode;
+    use crate::surface::SurfaceKind;
+    let mut scan = crate::test_support::empty_container_scan();
+    for (id, height) in [(20, 4.0), (21, -8.0)] {
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            id,
+            SurfaceKind::Plane,
+            7,
+            0,
+        ));
+        scan.planes
+            .outlines
+            .push(crate::test_support::z_outline_plane(id, height, 0));
+    }
+    let read = |scan: &crate::container::ContainerScan<'_>| {
+        let Operation::Hole(hole) =
+            service_schema_operation(scan, &CadIr::empty(), 7, Some(SchemaClass::Hole), "Hole")
+        else {
+            panic!("hole");
+        };
+        hole
+    };
+    let mut hole = read(&scan);
+    assert_eq!(
+        hole.depth.map(cadmpeg_ir::scalar::NonZeroLength::get),
+        Some(12.0)
+    );
+    assert_eq!(
+        hole.depth_loss(),
+        Some(CreoLossCode::FeatureHoleDepthComputed)
+    );
+    hole.extent = HoleExtent::SectionLength;
+    assert_eq!(
+        hole.depth_loss(),
+        Some(CreoLossCode::FeatureHoleLengthInferred)
+    );
+    for extent in [HoleExtent::ThroughAll, HoleExtent::Stored] {
+        hole.extent = extent;
+        assert_eq!(hole.depth_loss(), None);
+    }
+    scan.planes
+        .outlines
+        .push(crate::test_support::z_outline_plane(20, 4.0, 1));
+    let refused = read(&scan);
+    assert_eq!(refused.depth, None);
+    assert_eq!(refused.depth_loss(), None);
+}
+
+#[test]
+fn hole_extent_choices_stay_with_their_owner_and_require_agreement() {
+    let row = |id, choice| {
+        let mut row = crate::test_support::feature_row(id, Some(SchemaClass::Hole));
+        row.body = vec![
+            0x90, 0x01, 0xe3, 0xf6, 0x83, 0x8f, 0xe1, 0x01, 0x00, 0xc1, 0x00, 0x00, 0x00, 0xe4,
+            0x04, 0x00, 0xe5, 0x10, 0x00, 0x00, 0x83, 0xdf, 0xf6, 0xe3, 0x00, choice, 0x10, 0x00,
+            0x00,
+        ]
+        .try_into()
+        .expect("hole row");
+        row
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.ids = vec![7, 8];
+    scan.features.rows = vec![row(7, 0xd0), row(8, 0xc4)];
+    let extent = |scan: &crate::container::ContainerScan<'_>, id| {
+        let Operation::Hole(hole) =
+            service_schema_operation(scan, &CadIr::empty(), id, Some(SchemaClass::Hole), "Hole")
+        else {
+            panic!("hole");
+        };
+        hole.extent
+    };
+    assert_eq!(extent(&scan, 7), HoleExtent::ThroughAll);
+    assert_eq!(extent(&scan, 8), HoleExtent::Stored);
+    scan.features.rows.push(row(7, 0xd0));
+    assert_eq!(extent(&scan, 7), HoleExtent::ThroughAll);
+    scan.features.rows.push(row(7, 0xc4));
+    assert_eq!(extent(&scan, 7), HoleExtent::Stored);
 }

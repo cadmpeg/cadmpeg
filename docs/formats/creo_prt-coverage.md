@@ -1536,6 +1536,27 @@ direction, the signed forms in a two-row body, and separate loop regions. The
 refused region cases are a path outside the accuracy, an absent accuracy, loops
 that are too near, and a loop that goes round the cylinder.
 
+### Hole extents
+
+Straight class-911 rows with a complete agreeing through-all choice project
+`Limit::ThroughAll` with no bottom. Synthetic tests cover the choice, a different
+choice, a non-straight form, a truncated choice, a repeated prefix, and the v11 projection.
+
+A numeric hole depth from generated planes or cylinder/cone boundaries charges
+`feature.hole-depth-computed`. Stored dimension depths and through-all extents
+exclude this note. Synthetic tests cover the measured path and conflicting
+plane records. Stored-start adjustments charge the computed-depth note only
+when the numeric depth changes.
+
+Counterbore sizes prefer one positively owned class-911 section, including a
+section joined through its positional model-dimension slot list. Sections
+assigned to other holes are excluded. Synthetic tests cover slot ownership,
+conflicting values, duplicate sections, unread current-entry bounds, and
+selection of another hole's sizes.
+A qualified four-row common-point length is an assumption with
+`feature.hole-length-inferred`; incomplete relations, invalid radii, and lengths below the
+measured span or a second relation for the same dimension refuse that inference. Missing counterbore sizes charge `feature.hole-section-unresolved`.
+
 ### Section scalar positions
 
 Variable, dimension, and saved-entity fields use the bounded section scalar
