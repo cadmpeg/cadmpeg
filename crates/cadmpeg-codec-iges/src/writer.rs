@@ -5153,9 +5153,11 @@ impl UseDirection {
     }
 }
 
+/// The part of an edge at which a closed chain that leaves its start is compared with it.
+const EPS_CLOSED_CHAIN_STEP: f64 = 1.0e-6;
 /// The parts of an edge at which a closed chain is compared with it. The larger parts serve an edge
 /// or a chain that stands still at its start.
-const CLOSED_CHAIN_STEPS: [f64; 3] = [1.0e-6, 1.0 / 64.0, 0.25];
+const CLOSED_CHAIN_STEPS: [f64; 3] = [EPS_CLOSED_CHAIN_STEP, 1.0 / 64.0, 0.25];
 
 fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>, CodecError> {
     match result {
