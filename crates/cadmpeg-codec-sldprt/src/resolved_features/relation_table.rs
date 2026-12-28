@@ -46,6 +46,7 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 use super::markers::sketch_marker_prefix_at;
 use super::measure;
+use super::parameter_classes::only_assignments;
 use super::sketch_lists::{external_pointer, point_array_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
@@ -532,8 +533,13 @@ fn tag_kinds_with_declarations<'a>(
         let first = low_position.map_or(0, |position| position + 1);
         let last = high_position.unwrap_or(order.len());
         let classes = order.get(first..last).unwrap_or_default();
-        if !tags.is_empty() && tags.len() == classes.len() {
-            for (tag, class) in tags.into_iter().zip(classes) {
+        if !tags.is_empty() {
+            // A tag in this gap fits every class. Order is the only constraint.
+            let assigned = only_assignments(tags.len(), classes.len(), |_, _| true);
+            for (tag, index) in tags.into_iter().zip(assigned) {
+                let Some(class) = index.and_then(|at| classes.get(at)) else {
+                    continue;
+                };
                 if let Some(kind) = class_kind(class) {
                     kinds.insert(HandleTag::Class(tag), kind);
                 }

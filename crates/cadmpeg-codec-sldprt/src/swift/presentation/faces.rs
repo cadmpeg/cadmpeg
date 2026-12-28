@@ -7,6 +7,7 @@ use cadmpeg_core::decode::View;
 use super::framed_text;
 use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::layout::identity_reference_header as header;
+use crate::resolved_features::parameter_classes::only_assignments;
 use crate::sole::sole;
 use crate::word::{is_class_token, CLASS_TAG_BIT};
 
@@ -234,11 +235,20 @@ impl<'a> Reader<'a> {
         let tags = (0..self.archive.len())
             .filter_map(|offset| self.hop_tag_at(offset))
             .collect::<BTreeSet<_>>();
-        (tags.len() == self.identity_classes().count()).then(|| {
-            tags.into_iter()
-                .zip(self.identity_classes().map(|declared| declared.name))
-                .collect()
-        })
+        let classes = self
+            .identity_classes()
+            .map(|declared| declared.name)
+            .collect::<Vec<_>>();
+        let tags = tags.into_iter().collect::<Vec<_>>();
+        if tags.len() != classes.len() {
+            return None;
+        }
+        let assigned = only_assignments(tags.len(), classes.len(), |_, _| true);
+        let mut classes_of = BTreeMap::new();
+        for (tag, index) in tags.into_iter().zip(assigned) {
+            classes_of.insert(tag, classes[index?]);
+        }
+        Some(classes_of)
     }
 
     fn identity_classes(&self) -> impl Iterator<Item = &Declaration<'a>> {
@@ -260,11 +270,13 @@ impl<'a> Reader<'a> {
             .filter(|tag| Self::is_tag(*tag))
             .collect::<BTreeSet<_>>();
         if tags.len() == declared.len() {
+            let assigned = only_assignments(tags.len(), declared.len(), |_, _| true);
             return tags
                 .into_iter()
-                .zip(&declared)
-                .filter(|(_, declared)| declared.name == FACE_REFERENCE_CLASS)
-                .map(|(tag, _)| tag)
+                .zip(assigned)
+                .filter_map(|(tag, index)| {
+                    (declared[index?].name == FACE_REFERENCE_CLASS).then_some(tag)
+                })
                 .collect();
         }
         let anchors = self.anchors();
