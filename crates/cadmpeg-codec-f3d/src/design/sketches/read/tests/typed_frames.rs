@@ -520,7 +520,7 @@ fn a_searched_offset_of_a_frame_outside_the_payloads_keeps_the_repeated_length()
 
 #[test]
 fn a_driven_frame_outside_the_payloads_reports_a_value_that_the_kept_relation_does_not_measure() {
-    let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
+    let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 5.0, 2.0)];
     curves[1].secondary_id = 7;
     let (unread, _) = dimensions(&curves, &[], &[]);
     for (measured, reported) in [(0.3_f64, true), (0.2, false)] {
@@ -530,18 +530,12 @@ fn a_driven_frame_outside_the_payloads_reports_a_value_that_the_kept_relation_do
         annotation[146] = 1;
         let mut frame = annotation_frame_of(&ONE_LINE, annotation);
         frame.companion_record_index = None;
-        // No line lies 3 mm from the line of the frame.
+        // No line lies 2 mm from the line of the frame, so it states no relation.
         let (constraints, losses) = dimensions(&curves, std::slice::from_ref(&frame), &[]);
         assert_eq!(constraints.len(), 1);
         assert_eq!(constraints[0].definition, unread[0].definition);
-        if reported {
-            let [loss] = losses.as_slice() else {
-                panic!("one loss: {losses:?}");
-            };
-            assert_eq!(
-                loss.code,
-                F3dLossCode::DimensionCompanionRelationAssumed.kind()
-            );
-        }
+        let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
+        let expected = reported.then(|| F3dLossCode::DimensionCompanionRelationAssumed.kind());
+        assert_eq!(codes, expected.into_iter().collect::<Vec<_>>());
     }
 }

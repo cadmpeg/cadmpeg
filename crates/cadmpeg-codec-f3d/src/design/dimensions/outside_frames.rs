@@ -7,14 +7,19 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::math::Point2;
 
 use super::{
     constraint_parameters, is_outside_each_payload, measured_value, owned_parameters,
     repeated_measure_members, repeats_size, same_statement, text_style, DimensionConstraintInputs,
     RepeatedMeasure, ReplacedMeasures, TypedFrameConflicts, DRIVEN_TEXT_STYLE, MM_PER_CM,
 };
-use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
+use crate::design::sketches::{
+    SketchConstraint, SketchConstraintDefinition as Definition, SketchEntity,
+};
+use crate::design::solved_relation::points_close;
 
 const EPS_DRIVEN_ANGLE_VALUE: f64 = 1.0e-9;
 
@@ -49,13 +54,63 @@ fn measured_entities(definition: &Definition) -> Option<Vec<&SketchEntityId>> {
 /// Which relations the frames outside the payloads may state.
 struct Admission<'a> {
     spatial: &'a HashSet<SketchId>,
-    sketches: HashMap<&'a SketchEntityId, &'a SketchId>,
+    entities: HashMap<&'a SketchEntityId, &'a SketchEntity>,
     groups: HashSet<&'a str>,
     /// The frames that name fewer than two members.
     searched: HashSet<&'a str>,
 }
 
 impl Admission<'_> {
+    fn is_in(&self, entity: &SketchEntityId, sketch: &SketchId) -> bool {
+        self.entities
+            .get(entity)
+            .is_some_and(|entity| entity.sketch == *sketch)
+    }
+
+    /// The position of a point or of an end of a line.
+    fn position(&self, locus: &SketchLocus) -> Option<Point2> {
+        let curve = self.entities.get(locus.entity())?.geometry.curve()?;
+        match (locus, curve) {
+            (SketchLocus::Entity(_), PlanarCurve::Point(at))
+            | (SketchLocus::Start(_), PlanarCurve::Line { start: at, .. })
+            | (SketchLocus::End(_), PlanarCurve::Line { end: at, .. }) => Some(at.get()),
+            _ => None,
+        }
+    }
+
+    /// Whether two constraints state one relation. A line end and a point at its
+    /// position are the same member of a distance.
+    fn state_one_relation(
+        &self,
+        a: &SketchConstraint,
+        b: &SketchConstraint,
+        linear_tolerance: f64,
+    ) -> bool {
+        if same_statement(&a.definition, &b.definition) {
+            return true;
+        }
+        let positions = |constraint: &SketchConstraint| {
+            let (Definition::DistanceLoci { first, second, .. }
+            | Definition::HorizontalDistance { first, second, .. }
+            | Definition::VerticalDistance { first, second, .. }) = &constraint.definition
+            else {
+                return None;
+            };
+            Some([self.position(first)?, self.position(second)?])
+        };
+        let (Some([first, second]), Some(others)) = (positions(a), positions(b)) else {
+            return false;
+        };
+        let are_at = |[third, fourth]: [Point2; 2]| {
+            points_close(first, third, linear_tolerance)
+                && points_close(second, fourth, linear_tolerance)
+        };
+        a.sketch == b.sketch
+            && std::mem::discriminant(&a.definition) == std::mem::discriminant(&b.definition)
+            && constraint_parameters(&a.definition).eq(constraint_parameters(&b.definition))
+            && (are_at(others) || are_at([others[1], others[0]]))
+    }
+
     fn is_of_group(&self, constraint: &SketchConstraint) -> bool {
         constraint
             .native_ref
@@ -85,7 +140,7 @@ impl Admission<'_> {
             && measured_entities(&stated.definition).is_some_and(|entities| {
                 entities
                     .iter()
-                    .all(|entity| self.sketches.get(entity) == Some(&&stated.sketch))
+                    .all(|entity| self.is_in(entity, &stated.sketch))
             })
             && settled.iter().all(|constraint| {
                 let is_native = matches!(constraint.definition, Definition::Native { .. });
@@ -113,10 +168,10 @@ pub(super) fn add_relations(
         .filter(|frame| is_outside_each_payload(frame));
     let admission = Admission {
         spatial,
-        sketches: inputs
+        entities: inputs
             .entities
             .iter()
-            .map(|entity| (entity.id(), &entity.sketch))
+            .map(|entity| (entity.id(), entity))
             .collect(),
         groups: inputs.groups.iter().map(|group| &*group.id).collect(),
         searched: outside
@@ -178,7 +233,7 @@ pub(super) fn add_relations(
             if !settled.is_empty()
                 && !settled
                     .iter()
-                    .any(|other| same_statement(&other.definition, &constraint.definition))
+                    .any(|other| admission.state_one_relation(other, &constraint, linear_tolerance))
             {
                 conflicts.kept.push(frame);
             }

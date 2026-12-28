@@ -713,6 +713,34 @@ mod merge {
         assert_eq!(conflicts, TypedFrameConflicts::default());
     }
 
+    fn distance(first: &str, second: &str) -> SketchConstraintDefinition {
+        SketchConstraintDefinition::Distance {
+            entities: vec![entity(first), entity(second)],
+            parameter: parameter("d2"),
+        }
+    }
+
+    #[test]
+    fn a_typed_frame_that_exchanges_the_members_of_the_kept_distance_is_not_reported() {
+        let companion = constraint("companion", COMPANION, distance("first", "second"));
+        for (second, conflicts) in [
+            ("first", TypedFrameConflicts::default()),
+            ("third", kept(&[TYPED])),
+        ] {
+            let typed = constraint("typed", TYPED, distance("second", second));
+            let merged = merge(vec![companion.clone()], vec![typed]);
+            assert_eq!(merged, (vec![companion.clone()], conflicts));
+        }
+    }
+
+    #[test]
+    fn typed_frames_that_exchange_the_members_of_one_distance_add_one_distance() {
+        let typed = constraint("typed", TYPED, distance("first", "second"));
+        let exchanged = constraint("typed", OTHER_TYPED, distance("second", "first"));
+        let merged = merge(Vec::new(), vec![typed.clone(), exchanged]);
+        assert_eq!(merged, (vec![typed], TypedFrameConflicts::default()));
+    }
+
     #[test]
     fn typed_frames_with_different_sectors_add_one_angle_without_a_sector() {
         let opposed = [
