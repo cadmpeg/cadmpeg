@@ -962,17 +962,19 @@ See [`formats/vwx.md`](formats/vwx.md) and [`formats/vwx-open-items.md`](formats
 
 **Ladder: L0.**
 
-| Dialect         | Read     | Write |
-| --------------- | -------- | ----- |
-| `3dxml:archive` | detected | none  |
-| `3dxml:xml`     | detected | none  |
-| `3dxml:unknown` | refused  | none  |
+| Dialect          | Read     | Write |
+| ---------------- | -------- | ----- |
+| `3dxml:archive`  | detected | none  |
+| `3dxml:authored` | detected | none  |
+| `3dxml:3dxc`     | detected | none  |
+| `3dxml:xml`      | detected | none  |
+| `3dxml:unknown`  | refused  | none  |
 
 <!-- /generated: dialects 3dxml -->
 
-- **Container:** Detects and inspects ZIP archives containing `Manifest.xml` (`3dxml:archive`) and standalone UTF-8 `<Model_3dxml>` XML documents (`3dxml:xml`), classifying manifest, root document, `.3DRep`/`.cgr` model data, auxiliary `.3dxml`, preview image, image, signature, and metadata entries.
-- **Metadata and inventory:** Parses `Manifest.xml` (`<Root>`, `<Date>`, `<WithAuthoringData>`) and `<Model_3dxml>` (`<Header>` fields, `<ProductStructure>` reference and instance counts, representation format counts, `<CATMaterialRef>`, `<CATRepImage>`, and `<DefaultView>` sections) into `SourceMeta` attributes and dialect declarations.
-- **Geometry, assembly, and materials:** Emits explicit pending loss codes (`3dxml:body.decode-pending`, `3dxml:assembly.decode-pending`, `3dxml:material.decode-pending`) when representations, product structure, or material/image definitions are present.
+- **Container:** Detects and inspects visualization 3DXML ZIP archives (`3dxml:archive`), authored v4.x/v5.x 3DXML packages and documents (`3dxml:authored`), CATIA V6 / 3DEXPERIENCE `.3dxc` ZIP exchange packages (`3dxml:3dxc`), and standalone UTF-8 `<Model_3dxml>` visualization XML documents (`3dxml:xml`), classifying manifest, root document, `.3DRep`/`.cgr`/`.CATPart`/`.CATShape`/binary authoring model data, auxiliary `.3dxml`/`.3dxc`, preview image, image, signature, and metadata entries while disambiguating against `DWF`/`DWFx`, `PVZ`, `SCDOC`, `F3D`, `FCStd`, and generic ZIPs.
+- **Metadata and product structure:** Parses `Manifest.xml` / `3dxc.xml` / `3DXCManifest.xml` metadata and root `<Model_3dxml>` / `.3dxc` headers, extracts V6/3DEXPERIENCE (`VPMReference`, `VPMInstance`, `VPMRepReference`, `VPMRepInstance`, `CAT3DRepReference`, `Product3D`) and visualization (`Reference3D`, `Instance3D`, `ReferenceRep`, `InstanceRep`) product structure with `<RelativeMatrix>` placements into `CADIR` `ProductDefinition` and `Occurrence` records, and classifies embedded representation payloads into `SourceMeta` attributes.
+- **Geometry, assembly, and materials:** Emits explicit typed loss codes (`3dxml:authored.brep-opaque`, `3dxml:authored.tessellation-opaque`, `3dxml:body.decode-pending`, `3dxml:assembly.decode-pending`, `3dxml:assembly.structure-incomplete`, `3dxml:material.decode-pending`) for opaque authored B-rep/feature/tessellation streams, incomplete product graphs, and undecoded representations or materials.
 - **Write:** None.
 
 See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](formats/3dxml-open-items.md).

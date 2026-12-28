@@ -5,7 +5,7 @@
 reader!(
     THREE_DXML,
     cadmpeg_ir::format_id!("3dxml"),
-    &["3dxml"],
+    &["3dxml", "3dxc"],
     || Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec)
 );
 #[cfg(feature = "alibre")]

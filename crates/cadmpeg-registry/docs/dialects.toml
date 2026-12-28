@@ -2002,34 +2002,54 @@ discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-vwx/src/container.rs"
 
 # --------------------------------------------------------------------------
-# Dassault Systemes 3DXML (.3dxml)
+# Dassault Systemes 3DXML / 3DEXPERIENCE (.3dxml, .3dxc)
 # --------------------------------------------------------------------------
-# A 3DXML file is either a ZIP package carrying `Manifest.xml` (whose
-# `<Manifest>/<Root>` element names the root `Model_3dxml` member) paired with
-# `.3DRep` representation members, or a standalone UTF-8 XML document whose
-# root element is `<Model_3dxml>`.
+# A 3DXML or 3DEXPERIENCE exchange file is one of:
+# - a standard visualization 3DXML ZIP archive (`3dxml:archive`) carrying
+#   `Manifest.xml` and `<Model_3dxml>` visualization data;
+# - an authored v4.x/v5.x 3DXML package or document (`3dxml:authored`) carrying
+#   `WithAuthoringData=true`, `<Authoring>` sections, V6/3DEXPERIENCE PLM
+#   authored structure (`VPMReference`, `CAT3DRepReference`, `CATPart`,
+#   `CATShape`), or embedded CATIA authoring streams;
+# - a CATIA V6 / 3DEXPERIENCE `.3dxc` ZIP exchange package (`3dxml:3dxc`)
+#   carrying `.3dxc` manifest/descriptor metadata, VPM/CAT3DRep product
+#   structure, and embedded representation payloads;
+# - or a standalone UTF-8 `<Model_3dxml>` visualization XML document
+#   (`3dxml:xml`).
 [format.3dxml]
 complete = false
 
 [[dialect]]
 id = "3dxml:archive"
-title = "Dassault Systemes 3DXML ZIP archive"
+title = "Dassault Systemes 3DXML visualization ZIP archive"
 discriminants = { container = "ZIP", member = "Manifest.xml (<Manifest>/<Root>)" }
 witness = "spec:docs/formats/3dxml.md"
 
 [[dialect]]
+id = "3dxml:authored"
+title = "Dassault Systemes 3DXML v4.x/v5.x authored package or document"
+discriminants = { container = "ZIP or flat-xml", markers = "WithAuthoringData=true, <Authoring>, VPMReference/CAT3DRepReference, or .CATPart/.CATShape streams" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+id = "3dxml:3dxc"
+title = "Dassault Systemes CATIA V6 / 3DEXPERIENCE .3dxc exchange ZIP package"
+discriminants = { container = "ZIP", markers = "3DXC Manifest.xml / 3dxc.xml / 3DXCManifest.xml package metadata and VPM/CAT3DRep members" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
 id = "3dxml:xml"
-title = "Dassault Systemes 3DXML standalone XML document"
+title = "Dassault Systemes 3DXML standalone visualization XML document"
 discriminants = { container = "flat-xml", root_element = "Model_3dxml" }
 witness = "spec:docs/formats/3dxml.md"
 
 [[dialect]]
 # Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
 # decode or inspect returns `CodecError::WrongFormat` for every input outside
-# `3dxml:archive` and `3dxml:xml`.
+# `3dxml:archive`, `3dxml:authored`, `3dxml:3dxc`, and `3dxml:xml`.
 id = "3dxml:unknown"
 unknown_kind = "detect-unreachable"
-title = "Input outside the 3DXML archive and standalone XML identities"
+title = "Input outside the 3DXML and 3DEXPERIENCE .3dxc identities"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-3dxml/src/container.rs"
 
