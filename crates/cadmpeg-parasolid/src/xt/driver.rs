@@ -3496,7 +3496,7 @@ fn complete_stream_lanes(
         ctx,
         &mut state.ir,
         first_surface,
-        budgets.completion_geometry_budget,
+        &budgets.completion_geometry_budget,
     )?;
     let DecodeState {
         ir,
