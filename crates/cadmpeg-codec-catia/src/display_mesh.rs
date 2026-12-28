@@ -101,13 +101,18 @@ pub(crate) fn attach(
             } else {
                 let stored = row_bits(rows);
                 let all_tables = tables.is_from_main().then(|| tables.tables());
+                let all_sets = all_tables.map(table_sets);
                 paired.extend(runs.iter().map(|run| {
                     let chosen = if holds_most_vertices(&stored, run) {
                         Some(rows)
                     } else {
                         all_tables
                             .filter(|all| all.len() > 1)
-                            .and_then(|all| select_table(run, all).map(|i| all[i].rows.as_slice()))
+                            .zip(all_sets.as_deref())
+                            .and_then(|(all, sets)| {
+                                select_prepared(run, all, sets)
+                                    .map(|index| all[index].rows.as_slice())
+                            })
                     };
                     (&run.run, chosen)
                 }));
@@ -131,8 +136,10 @@ pub(crate) fn attach(
             if runs.is_empty() || !tables.is_from_main() {
                 return true;
             }
+            let sets = table_sets(several);
             paired.extend(runs.iter().map(|run| {
-                let table = select_table(run, several).map(|index| several[index].rows.as_slice());
+                let table = select_prepared(run, several, &sets)
+                    .map(|index| several[index].rows.as_slice());
                 (&run.run, table)
             }));
             unselected = paired.iter().any(|(_, table)| table.is_none());
@@ -1018,15 +1025,27 @@ fn holds_most_vertices(rows: &BTreeSet<[u64; 3]>, run: &ParsedRun) -> bool {
     2 * held > run.vertices.len()
 }
 
+fn table_sets(tables: &[VisualizationTable]) -> Vec<BTreeSet<[u64; 3]>> {
+    tables.iter().map(|table| row_bits(&table.rows)).collect()
+}
+
 fn select_table(run: &ParsedRun, tables: &[VisualizationTable]) -> Option<usize> {
+    select_prepared(run, tables, &table_sets(tables))
+}
+
+fn select_prepared(
+    run: &ParsedRun,
+    tables: &[VisualizationTable],
+    sets: &[BTreeSet<[u64; 3]>],
+) -> Option<usize> {
     let want: BTreeSet<[u64; 3]> = run.vertices.iter().copied().map(coordinate_key).collect();
     if want.is_empty() {
         return None;
     }
-    let containing: Vec<usize> = tables
+    let containing: Vec<usize> = sets
         .iter()
         .enumerate()
-        .filter(|(_, table)| want.is_subset(&row_bits(&table.rows)))
+        .filter(|(_, rows)| want.is_subset(rows))
         .map(|(index, _)| index)
         .collect();
     if containing.len() == 1 {
