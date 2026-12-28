@@ -309,7 +309,7 @@ fn parse_modifier<T>(
 }
 
 fn parse_xml_userdata(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     payload_range: std::ops::Range<usize>,
 ) -> Result<(i32, String), FramingError> {
@@ -318,13 +318,7 @@ fn parse_xml_userdata(
     let xml = match xml_version {
         1 => {
             let bytes = settings::utf16_payload(&mut reader)?;
-            ctx.utf16le_text(
-                bytes,
-                bytes.len() / 2,
-                false,
-                "Rhino mesh modifier XML text",
-            )
-            .map_err(|error| {
+            cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false).map_err(|error| {
                 if matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)) {
                     error.into()
                 } else {

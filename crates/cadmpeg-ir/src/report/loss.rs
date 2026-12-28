@@ -669,6 +669,11 @@ pub struct LossNote {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     subject: Option<Box<str>>,
+    /// The field names this note reports, when a later step narrows them
+    /// without parsing [`Self::message`]. The wire form leaves them out.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    fields: Option<Box<[Box<str>]>>,
 }
 
 impl LossNote {
@@ -684,6 +689,7 @@ impl LossNote {
             entity: None,
             give_up: None,
             subject: None,
+            fields: None,
         }
     }
 
@@ -720,6 +726,32 @@ impl LossNote {
     pub fn about(mut self, subject: impl fmt::Display) -> Self {
         self.subject = Some(subject.to_string().into());
         self
+    }
+
+    /// Returns whether this note is [about](Self::about) `subject`.
+    #[must_use]
+    pub fn is_about(&self, subject: impl fmt::Display) -> bool {
+        let subject = subject.to_string();
+        self.subject.as_deref() == Some(subject.as_str())
+    }
+
+    /// Attaches the field names this note reports so a later step can narrow
+    /// them without parsing [`Self::message`].
+    #[must_use]
+    pub fn with_fields(mut self, fields: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        self.fields = Some(
+            fields
+                .into_iter()
+                .map(|field| Box::from(field.as_ref()))
+                .collect(),
+        );
+        self
+    }
+
+    /// Returns the field names attached with [`Self::with_fields`].
+    #[must_use]
+    pub fn fields(&self) -> Option<&[Box<str>]> {
+        self.fields.as_deref()
     }
 }
 

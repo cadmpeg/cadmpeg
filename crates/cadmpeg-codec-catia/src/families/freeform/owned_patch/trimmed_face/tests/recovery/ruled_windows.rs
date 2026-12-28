@@ -104,7 +104,7 @@ fn ruled_shell_recovery_reports_only_emitted_window_extensions() {
         let edges = shell_edges(v);
         let by_edge = edges.iter().map(|edge| (edge.edge, edge)).collect();
         let patch = face
-            .recover_from_shell_edges(&by_edge)
+            .recover_from_shell_edges(&by_edge, &mut crate::nurbs::LaneRefusals::new())
             .expect("bounded ruled recovery");
         if let Some(window) = expected_window {
             let extension = patch.recovery.ruled_extension.expect("window extension");
@@ -151,7 +151,9 @@ fn ruled_shell_recovery_rejects_window_overruns_above_the_numeric_bound() {
         let face = ruled_face(v);
         let edges = shell_edges(v);
         let by_edge = edges.iter().map(|edge| (edge.edge, edge)).collect();
-        assert!(face.recover_from_shell_edges(&by_edge).is_none());
+        assert!(face
+            .recover_from_shell_edges(&by_edge, &mut crate::nurbs::LaneRefusals::new())
+            .is_none());
     }
 }
 
@@ -166,7 +168,7 @@ fn ruled_shell_recovery_uses_the_stated_face_window_and_model_bounds() {
     let edges = shell_edges(v);
     let by_edge = edges.iter().map(|edge| (edge.edge, edge)).collect();
     let patch = face
-        .recover_from_shell_edges(&by_edge)
+        .recover_from_shell_edges(&by_edge, &mut crate::nurbs::LaneRefusals::new())
         .expect("stated face window");
     let extension = patch.recovery.ruled_extension.expect("window selection");
     assert_eq!(extension.original_v, [0.0, 1.0]);
@@ -217,6 +219,8 @@ fn ruled_shell_recovery_rejects_face_windows_that_contradict_the_shared_edges() 
     ] {
         let mut face = ruled_face(v);
         face.outer.bounds = Some(stated);
-        assert!(face.recover_from_shell_edges(&by_edge).is_none());
+        assert!(face
+            .recover_from_shell_edges(&by_edge, &mut crate::nurbs::LaneRefusals::new())
+            .is_none());
     }
 }

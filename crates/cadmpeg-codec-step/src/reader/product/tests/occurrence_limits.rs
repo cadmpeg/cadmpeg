@@ -248,3 +248,34 @@ fn occurrence_paths_stop_at_the_session_depth_with_a_loss() {
         assert_eq!(ctx.resource_refusal(), None);
     });
 }
+
+#[test]
+fn multi_root_occurrence_limit_reports_dropped_count() {
+    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('t'),'2;1');FILE_NAME('t','2026-07-14T00:00:00',('c'),('c'),'c','','');FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));ENDSEC;DATA;\
+#1=APPLICATION_CONTEXT('mechanical design');\
+#2=PRODUCT_CONTEXT('',#1,'mechanical');\
+#3=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\
+#10=PRODUCT('P1','P1','',(#2));#11=PRODUCT_DEFINITION_FORMATION('','',#10);#12=PRODUCT_DEFINITION('d1','',#11,#3);\
+#20=PRODUCT('P2','P2','',(#2));#21=PRODUCT_DEFINITION_FORMATION('','',#20);#22=PRODUCT_DEFINITION('d2','',#21,#3);\
+#30=PRODUCT('P3','P3','',(#2));#31=PRODUCT_DEFINITION_FORMATION('','',#30);#32=PRODUCT_DEFINITION('d3','',#31,#3);\
+ENDSEC;END-ISO-10303-21;";
+    with_decoded_carriers(
+        source,
+        &DecodePolicy::service(),
+        |_exchange, mut ir, ctx, expand| {
+            let outcome = expand(&mut ir, 1).expect("truncates instead of refusing");
+            assert_eq!(ir.model.occurrences.len(), 1);
+            assert_eq!(ctx.resource_refusal(), None);
+            let loss = outcome
+                .losses
+                .iter()
+                .find(|loss| loss.code == StepLossCode::OccurrenceExpansionOutputTruncated.kind())
+                .expect("truncation loss");
+            assert!(
+                loss.message.contains("2 occurrence(s) starting at"),
+                "expected dropped count phrase in truncation loss: {}",
+                loss.message
+            );
+        },
+    );
+}

@@ -152,7 +152,7 @@ impl LawCurveVersionForm {
         post_enum: i64,
         parameter_range: [Option<f64>; 2],
     ) -> Result<Self, &'static str> {
-        let parameter_range = FiniteReal::optional(parameter_range)
+        let parameter_range = FiniteReal::admit(parameter_range)
             .ok_or("law curve parameter_range bounds must be finite")?;
         Ok(Self {
             stamp,
@@ -231,7 +231,7 @@ impl IntcurveSupportContext {
         let discontinuities = match discontinuities {
             None => None,
             Some(lanes) => Some(
-                FiniteReal::lanes(lanes).ok_or("support context discontinuities must be finite")?,
+                FiniteReal::admit(lanes).ok_or("support context discontinuities must be finite")?,
             ),
         };
         Ok(Self {
