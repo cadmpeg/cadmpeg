@@ -174,6 +174,14 @@ impl FaceFamilies {
         rewrite: impl Fn(&str) -> String,
     ) -> Result<(), CodecError> {
         let face = |id: &FaceId| FaceId::mint(rewrite(id.as_str())).map_err(CodecError::malformed);
+        self.copied = self
+            .copied
+            .iter()
+            .map(|id| match self.families.get(id) {
+                Some(FaceFamily::Standard { .. }) => face(id),
+                _ => Ok(id.clone()),
+            })
+            .collect::<Result<_, CodecError>>()?;
         let mut rewritten = HashMap::with_capacity(self.families.len());
         for (id, family) in self.families.drain() {
             let FaceFamily::Standard { ordinal, .. } = family else {
@@ -189,11 +197,6 @@ impl FaceFamilies {
             );
         }
         self.families = rewritten;
-        self.copied = self
-            .copied
-            .iter()
-            .map(face)
-            .collect::<Result<_, CodecError>>()?;
         self.bodies = self
             .bodies
             .keys()
