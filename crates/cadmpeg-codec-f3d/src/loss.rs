@@ -78,6 +78,8 @@ pub(crate) enum F3dLossCode {
     UnfoldAllBendsFlagAssumed,
     FilletCachedParameterAssumed,
     FilletParameterUnitAssumed,
+    FeatureCachedParameterAssumed,
+    FeatureParameterUnitAssumed,
     EdgeCachedParameterAssumed,
     EdgeParameterUnitAssumed,
     EdgeStoredRadiusInsideAssumed,
@@ -1097,6 +1099,8 @@ impl F3dLossCode {
             Self::ConvertRuleAssumed => "feature.convert-rule-assumed",
             Self::FilletCachedParameterAssumed => "feature.fillet-cached-parameter-assumed",
             Self::FilletParameterUnitAssumed => "feature.fillet-parameter-unit-assumed",
+            Self::FeatureCachedParameterAssumed => "feature.cached-parameter-assumed",
+            Self::FeatureParameterUnitAssumed => "feature.parameter-unit-assumed",
             Self::EdgeCachedParameterAssumed => "feature.edge-flange-cached-parameter-assumed",
             Self::EdgeParameterUnitAssumed => "feature.edge-flange-parameter-unit-assumed",
             Self::EdgeStoredRadiusInsideAssumed => {
@@ -2292,6 +2296,8 @@ impl F3dLossCode {
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
+            | Self::FeatureCachedParameterAssumed
+            | Self::FeatureParameterUnitAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -3182,6 +3188,8 @@ impl F3dLossCode {
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
+            | Self::FeatureCachedParameterAssumed
+            | Self::FeatureParameterUnitAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -4166,6 +4174,8 @@ mod tests {
                 "feature.unfold-all-bends-flag-assumed",
                 "feature.fillet-cached-parameter-assumed",
                 "feature.fillet-parameter-unit-assumed",
+                "feature.cached-parameter-assumed",
+                "feature.parameter-unit-assumed",
                 "feature.edge-flange-cached-parameter-assumed",
                 "feature.edge-flange-parameter-unit-assumed",
                 "feature.edge-flange-stored-radius-inside-assumed",

@@ -390,3 +390,34 @@ fn the_limit_normal_is_read_in_the_knot_span_at_the_collapsed_end() {
     // A pinch between the two spans has a normal on each side.
     assert_eq!(sheet(true, 1.0), None);
 }
+
+#[test]
+fn elliptic_cone_foot_at_apex_height_matches_ir_nearest_point() {
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        0.5,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .unwrap();
+    let solved = SolvedSurfaceGeometry::Cone(cone);
+    let query = Point3::new(2.0, 0.0, -1.0);
+    let expected_foot = solved.nearest_point(query).unwrap().get();
+    let expected_normal = *solved.normal_at(expected_foot).unwrap().as_raw();
+    let (foot, normal) = super::analytic_surface_foot(&SurfaceGeometry::Solved(solved), query)
+        .expect("elliptic cone apex-height foot");
+    assert!(
+        foot.distance(expected_foot) < 1.0e-9,
+        "{foot:?} vs {expected_foot:?}"
+    );
+    assert!(
+        (normal - expected_normal).norm() < 1.0e-9,
+        "{normal:?} vs {expected_normal:?}"
+    );
+}

@@ -7,6 +7,7 @@
 //! sub-stages grow the chain here; the host keeps its policy, context, and
 //! accounting.
 
+use cadmpeg_ir::eval::decode;
 use std::borrow::Cow;
 use std::collections::HashMap;
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -35,7 +36,7 @@ use cadmpeg_ir::Exactness;
 
 use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::carrier::{chart_between, LINEAR_RESOLUTION_MM};
-use crate::xt::emitted::evaluate;
+use crate::xt::emitted::evaluate::{self, finite};
 use crate::xt::emitted::lane_refusal::LaneRefusals;
 use crate::xt::emitted::polar_fit::{fitted_polar_pcurve, polar_fit_departure};
 use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
@@ -353,7 +354,7 @@ pub(crate) fn nurbs_parameter_at_point(
         key.nurbs_curve(nurbs)?;
         Some(key)
     };
-    super::inverse_cache::curve(key, || {
+    super::inverse_cache::reuse_slot(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)
     })
 }
@@ -424,7 +425,7 @@ fn nurbs_minima_near(
         INVERSE_ABSOLUTE_TOLERANCE_MM,
         |parameter| {
             Ok(
-                evaluate::nurbs_curve_point(ctx, nurbs, parameter)?.map(|point| {
+                finite(decode::nurbs_curve_point_at(ctx, nurbs, parameter))?.map(|point| {
                     (point.x - target.x).powi(2)
                         + (point.y - target.y).powi(2)
                         + (point.z - target.z).powi(2)
@@ -691,15 +692,6 @@ const PARALLEL_CYLINDRICAL_MIN_CANDIDATES: usize = 32;
 const PARALLEL_SPHERICAL_MIN_CANDIDATES: usize = 16;
 
 const PARALLEL_NURBS_MIN_CANDIDATES: usize = 4;
-
-fn ordered_derive<I: Sync, T: Send>(
-    ctx: &DecodeContext<'_>,
-    solves: Option<&ReplaySolves>,
-    inputs: &[I],
-    evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
-) -> Result<Vec<T>, CodecError> {
-    ordered_on_workers(ctx, solves, MAX_DERIVED_PCURVE_WORKERS, inputs, evaluate)
-}
 
 fn ordered_on_workers<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
@@ -1052,7 +1044,13 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
     }
     let outcomes =
         if candidates.len() >= PARALLEL_CYLINDRICAL_MIN_CANDIDATES || nurbs_without_range >= 4 {
-            ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
+            ordered_on_workers(
+                ctx,
+                solves,
+                MAX_DERIVED_PCURVE_WORKERS,
+                &candidates,
+                evaluate_candidate,
+            )?
         } else {
             candidates
                 .iter()
@@ -1434,7 +1432,13 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         }
     }
     let evaluated = if candidates.len() >= PARALLEL_SPHERICAL_MIN_CANDIDATES {
-        ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
+        ordered_on_workers(
+            ctx,
+            solves,
+            MAX_DERIVED_PCURVE_WORKERS,
+            &candidates,
+            evaluate_candidate,
+        )?
     } else {
         candidates
             .iter()
@@ -1741,7 +1745,13 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
         });
     }
     let outcomes = if candidates.len() >= PARALLEL_NURBS_MIN_CANDIDATES {
-        ordered_derive(ctx, solves, &candidates, evaluate_candidate)?
+        ordered_on_workers(
+            ctx,
+            solves,
+            MAX_DERIVED_PCURVE_WORKERS,
+            &candidates,
+            evaluate_candidate,
+        )?
     } else {
         candidates
             .iter()

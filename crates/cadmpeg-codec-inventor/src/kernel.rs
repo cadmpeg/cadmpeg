@@ -301,15 +301,25 @@ fn parse_carrier_layout<'a>(
     // the same words in the carrier head: the head is the plain head with one
     // word inserted before `header_value` and one before `schema`, so the
     // kernel bytes start at offset 22 and the footer states the kernel end.
+    let u32_at = |offset, field| {
+        crate::reader::u32(
+            &mut crate::reader::at(payload, payload.start() + offset, field)?,
+            field,
+        )
+    };
+    let u16_at = |offset, field| {
+        crate::reader::u16(
+            &mut crate::reader::at(payload, payload.start() + offset, field)?,
+            field,
+        )
+    };
     let class_offsets = crate::pmdc::class_offsets::stores_class_offsets(segment_version_major);
     let (state_offset, kind_offset, value_offset, schema_offset, layout) = if class_offsets {
-        if read_u32(
-            bytes,
+        if u32_at(
             class_offset_header::FIRST_CLASS_OFFSET,
             "carrier first class offset",
         )? != 6
-            || read_u32(
-                bytes,
+            || u32_at(
                 class_offset_header::SECOND_CLASS_OFFSET,
                 "carrier second class offset",
             )? != 14
@@ -338,10 +348,10 @@ fn parse_carrier_layout<'a>(
             CarrierLayout::of(segment_version_major),
         )
     };
-    let header_state = read_u32(bytes, state_offset, "carrier header state")?;
-    let header_kind = read_u16(bytes, kind_offset, "carrier header kind")?;
-    let header_value = read_u32(bytes, value_offset, "carrier header value")?;
-    let schema = read_u32(bytes, schema_offset, "carrier schema")?;
+    let header_state = u32_at(state_offset, "carrier header state")?;
+    let header_kind = u16_at(kind_offset, "carrier header kind")?;
+    let header_value = u32_at(value_offset, "carrier header value")?;
+    let schema = u32_at(schema_offset, "carrier schema")?;
     if class_offsets
         && !matches!(
             (segment_version_major, schema),
@@ -383,9 +393,9 @@ fn parse_carrier_layout<'a>(
     };
     let header = parse_kernel_header(family, carrier.window()).map(Box::new);
     let footer = if layout.footer_states_kernel_end {
-        parse_class_offset_footer(bytes, carrier_end)?
+        parse_class_offset_footer(payload, carrier_end)?
     } else {
-        parse_flagged_footer(bytes, carrier_end, segment_version_major)?
+        parse_flagged_footer(payload, carrier_end, segment_version_major)?
     };
 
     Ok(ActiveCarrier {
@@ -444,14 +454,13 @@ struct CarrierFooter {
 
 /// The footer with a Boolean byte and a `0xffffffff` terminator.
 fn parse_flagged_footer(
-    bytes: &[u8],
+    payload: View<'_>,
     carrier_end: usize,
     segment_version_major: u8,
 ) -> Result<CarrierFooter, CodecError> {
-    let mut offset = carrier_end;
-    let selected_key = read_u32(bytes, offset, "carrier selected key")?;
-    offset += 4;
-    let enabled = match bytes[offset] {
+    let mut view = crate::reader::at(payload, payload.start() + carrier_end, "carrier footer")?;
+    let selected_key = crate::reader::u32(&mut view, "carrier selected key")?;
+    let enabled = match crate::reader::u8(&mut view, "carrier enabled flag")? {
         0 => false,
         1 => true,
         value => {
@@ -460,22 +469,17 @@ fn parse_flagged_footer(
             )));
         }
     };
-    offset += 1;
-    let delta_state = read_i32(bytes, offset, "carrier delta state")?;
-    offset += 4;
-    if segment_version_major >= 23 {
-        if bytes[offset] != 0 {
-            return Err(CodecError::Malformed(
-                "Inventor kernel-carrier versioned padding is nonzero".into(),
-            ));
-        }
-        offset += 1;
+    let delta_state = crate::reader::i32(&mut view, "carrier delta state")?;
+    if segment_version_major >= 23
+        && crate::reader::u8(&mut view, "carrier versioned padding")? != 0
+    {
+        return Err(CodecError::Malformed(
+            "Inventor kernel-carrier versioned padding is nonzero".into(),
+        ));
     }
-    let history_reference = read_u32(bytes, offset, "carrier history reference")?;
-    offset += 4;
-    let terminator = read_u32(bytes, offset, "carrier terminator")?;
-    offset += 4;
-    if terminator != u32::MAX || offset != bytes.len() {
+    let history_reference = crate::reader::u32(&mut view, "carrier history reference")?;
+    let terminator = crate::reader::u32(&mut view, "carrier terminator")?;
+    if terminator != u32::MAX || view.remaining() != 0 {
         return Err(CodecError::Malformed(
             "Inventor kernel-carrier footer is not exactly exhausted".into(),
         ));
@@ -489,12 +493,15 @@ fn parse_flagged_footer(
 }
 
 fn parse_class_offset_footer(
-    bytes: &[u8],
+    payload: View<'_>,
     carrier_end: usize,
 ) -> Result<CarrierFooter, CodecError> {
-    let kernel_end = read_u32(
-        bytes,
-        carrier_end + carrier_footer_class_offsets::KERNEL_END,
+    let at_rel = |offset, field| crate::reader::at(payload, payload.start() + offset, field);
+    let kernel_end = crate::reader::u32(
+        &mut at_rel(
+            carrier_end + carrier_footer_class_offsets::KERNEL_END,
+            "carrier kernel end",
+        )?,
         "carrier kernel end",
     )?;
     if usize::try_from(kernel_end).ok() != Some(carrier_end) {
@@ -503,38 +510,29 @@ fn parse_class_offset_footer(
         )));
     }
     Ok(CarrierFooter {
-        selected_key: read_u32(
-            bytes,
-            carrier_end + carrier_footer_class_offsets::SELECTED_KEY,
+        selected_key: crate::reader::u32(
+            &mut at_rel(
+                carrier_end + carrier_footer_class_offsets::SELECTED_KEY,
+                "carrier selected key",
+            )?,
             "carrier selected key",
         )?,
         enabled: None,
-        delta_state: read_i32(
-            bytes,
-            carrier_end + carrier_footer_class_offsets::DELTA_STATE,
+        delta_state: crate::reader::i32(
+            &mut at_rel(
+                carrier_end + carrier_footer_class_offsets::DELTA_STATE,
+                "carrier delta state",
+            )?,
             "carrier delta state",
         )?,
-        history_reference: read_u32(
-            bytes,
-            carrier_end + carrier_footer_class_offsets::HISTORY_REFERENCE,
+        history_reference: crate::reader::u32(
+            &mut at_rel(
+                carrier_end + carrier_footer_class_offsets::HISTORY_REFERENCE,
+                "carrier history reference",
+            )?,
             "carrier history reference",
         )?,
     })
-}
-
-fn read_u16(bytes: &[u8], offset: usize, name: &str) -> Result<u16, CodecError> {
-    View::u16_le_at(bytes, offset)
-        .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {name}")))
-}
-
-fn read_u32(bytes: &[u8], offset: usize, name: &str) -> Result<u32, CodecError> {
-    View::u32_le_at(bytes, offset)
-        .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {name}")))
-}
-
-fn read_i32(bytes: &[u8], offset: usize, name: &str) -> Result<i32, CodecError> {
-    View::i32_le_at(bytes, offset)
-        .ok_or_else(|| CodecError::malformed(format_args!("truncated Inventor {name}")))
 }
 
 #[cfg(test)]
