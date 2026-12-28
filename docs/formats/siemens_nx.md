@@ -10,7 +10,7 @@ Record offsets, field widths, and endianness are also maintained as machine-chec
 
 `.prt` is the native part format of Siemens NX. NX uses either the **SPLMSSTR** (Siemens PLM Software Master Storage) hierarchical name-to-stream container or a Compound File Binary envelope. Geometry uses Parasolid neutral-binary streams. SPLMSSTR geometry members are zlib-compressed; the legacy CFB `UG_PART/UG_PART` stream stores clear Parasolid sections.
 
-**Part and assembly storage.** A part stores geometry as Parasolid partition and deltas stream pairs. An assembly stores child part names and paths in `EXTREFSTREAM`.
+**Part and assembly storage.** A part stores geometry as Parasolid partition and deltas stream pairs. An assembly stores child part names and paths in `EXTREFSTREAM`. A part that is not an assembly also has an `EXTREFSTREAM`, which names no part but itself (§9.1).
 
 **Byte order and units (global):**
 
@@ -432,7 +432,7 @@ an unresolved input slot remains absent without reordering the other slots.
 | `/Root/images/preview`                    | JPEG preview image                                                             |
 | `/Root/images/model_views/<view>`         | JPEG image of the saved model view `<view>`                                    |
 | `/Root/materialsTif/<name>`               | named TIFF material texture                                                    |
-| `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; child-part names, filesystem paths, occurrence handles         |
+| `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; own name, child-part names, filesystem paths, occurrence handles |
 | `/Root/part/attrs`                        | `<UgAttributes>` UTF-8 XML key/value part metadata                             |
 | `/Root/qafmetadata`                       | UTF-8 XML catalog for stored and logical asset paths                           |
 | `/Root/part/arrangements`                 | (assemblies) UTF-8 XML arrangement config                                      |
@@ -2563,7 +2563,7 @@ An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by littl
 
 Each of the four ID slots indexes the trailing string table in the same `EXTREFSTREAM`. A complete record-to-string relation retains the record, slot, serialized index and byte offset, and target string identity. If any slot is out of range or its `(stream, ordinal)` target is not unique, none of the record's four relations transfer.
 
-Slot zero names the child `.prt`, slot one is the reference code, slot two is the child directory, and slot three is the load-mode token. String ordinal zero is the name of the part that owns the stream. A record with exactly one complete ordered four-slot relation and a `.prt` child name binds its handle-set record to the slot-zero child name and slot-two directory. The code-token values remain uninterpreted.
+Slot zero names the child `.prt`, slot one is the reference code, slot two is the child directory, and slot three is the load-mode token. String ordinal zero is the name of the part that owns the stream. The stream names another part when slot zero of a record is not zero, or when a later string is the file name of a `.prt`. A file without inline body streams is an assembly only when its stream names another part. It is a part without a body when its stream names no other part, its segment index has no body segment (§2), and its model section has no body record (§7.2). A record with exactly one complete ordered four-slot relation and a `.prt` child name binds its handle-set record to the slot-zero child name and slot-two directory. The code-token values remain uninterpreted.
 
 ### 9.2 Stream and deltas framing
 

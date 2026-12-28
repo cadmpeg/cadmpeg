@@ -6,6 +6,7 @@ use crate::test_support::test_prt::append_rmfastload_table;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::without_footer;
+use crate::test_support::test_streams::external_reference_stream_with_strings;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -463,6 +464,35 @@ fn container_ignores_non_canonical_external_references_entries() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::NxLossCode::AssemblyComponentsExternal.kind()));
+}
+
+#[test]
+fn external_references_name_another_part_by_a_child_slot_or_a_later_part_name() {
+    let own = external_reference_stream_with_strings(&["own.prt", "code", "dir", "load"]);
+    let mut child_slot = own.clone();
+    // Slot zero of the record at offset 51 follows its count and marker.
+    child_slot[58] = 1;
+    let later_name =
+        external_reference_stream_with_strings(&["own.prt", "code", "dir", "Child.PRT"]);
+    let other_own_name = external_reference_stream_with_strings(&["item-7", "code", "dir", "load"]);
+    for (payloads, names_another) in [
+        (vec![own.clone()], Some(false)),
+        (vec![child_slot], Some(true)),
+        (vec![own.clone(), later_name], Some(true)),
+        (vec![own.clone(), other_own_name], None),
+        (vec![own, b"no string table".to_vec()], None),
+        (vec![], None),
+    ] {
+        let entries: Vec<_> = [
+            "/Root/UG_PART/ExternalReferences",
+            "/Root/FastLoad/ExternalReferences",
+        ]
+        .into_iter()
+        .zip(payloads)
+        .collect();
+        let container = container::scan_bytes(prt_with_named_payloads(&entries)).unwrap();
+        assert_eq!(container.names_another_part(), names_another);
+    }
 }
 
 #[test]

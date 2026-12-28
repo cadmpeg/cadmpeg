@@ -5,10 +5,11 @@ use cadmpeg_core::CodecError;
 
 use crate::container::Container;
 use crate::parasolid::StreamKind;
-use crate::scan::Scan;
+use crate::scan::{BodylessContent, Scan};
 
 pub(super) fn summarize(
     scan: &Scan,
+    bodyless: Option<BodylessContent>,
 ) -> Result<(crate::dialect::LayerClassification, Vec<String>), CodecError> {
     let c = &scan.container;
     let header_entry_count = c.entry_count(crate::container::Region::Header);
@@ -103,11 +104,15 @@ pub(super) fn summarize(
             );
         }
     }
-    if !scan.has_parasolid() && c.has_external_references() {
-        notes.push(
+    match bodyless {
+        Some(BodylessContent::Assembly) => notes.push(
             "no inline Parasolid geometry (assembly .prt: geometry in external child parts)"
                 .to_string(),
-        );
+        ),
+        Some(BodylessContent::Part) => {
+            notes.push("no inline Parasolid geometry (the part has no body)".to_string());
+        }
+        Some(BodylessContent::Unstated) | None => {}
     }
     Ok((crate::dialect::classify_layers(scan), notes))
 }
