@@ -39,7 +39,6 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
@@ -1436,45 +1435,7 @@ fn attach_e5_free_vertices(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let body_id = BodyId::mint("catia:e5:body#unbound-points".to_owned())
-        .map_err(cadmpeg_core::CodecError::malformed)?;
-    let region_id = RegionId::mint("catia:e5:region#unbound-points".to_owned())
-        .map_err(cadmpeg_core::CodecError::malformed)?;
-    let shell_id = ShellId::mint("catia:e5:shell#unbound-points".to_owned())
-        .map_err(cadmpeg_core::CodecError::malformed)?;
-    for key in [
-        cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
-        cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
-        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
-    ] {
-        annotate(
-            annotations,
-            &key,
-            "e5_0d_03",
-            None,
-            "unbound_point_owner",
-            Exactness::Inferred,
-        )?;
-    }
-    let free_vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| vertex.id.clone())
-        .collect::<Vec<_>>();
-    for _ in 0..3 {
-        admission.charge()?;
-    }
-    ir.geometry.push_wire_body(
-        WireBodyIds {
-            body: body_id,
-            region: region_id,
-            shell: shell_id,
-        },
-        Vec::new(),
-        free_vertices,
-    );
-    Ok(())
+    crate::families::attach_unbound_point_owner(ir, annotations, admission, "e5", "e5_0d_03")
 }
 
 struct E5IntersectionSidePlan {

@@ -894,3 +894,20 @@ fn presentation_only_context_does_not_conflict_with_geometry_units_or_uncertaint
             && loss.code != StepLossCode::UncertaintyLengthAmbiguous.kind()
     }));
 }
+
+#[test]
+fn simple_draughting_model_and_presentation_view_use_own_unit_contexts() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('draughting units'),'2;1');\nFILE_NAME('drg-units','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#2=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#1);\n#3=(CONVERSION_BASED_UNIT('INCH',#2) LENGTH_UNIT() NAMED_UNIT(*));\n#4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#4)) REPRESENTATION_CONTEXT('mm','3D'));\n#6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#3,#4)) REPRESENTATION_CONTEXT('inch','3D'));\n#7=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#3,#4)) REPRESENTATION_CONTEXT('view','3D'));\n#10=CARTESIAN_POINT('mm pt',(1.,0.,0.));\n#11=SHAPE_REPRESENTATION('geom',(#10),#5);\n#12=CARTESIAN_POINT('inch pt',(1.,0.,0.));\n#13=DRAUGHTING_MODEL('draft',(#12),#6);\n#14=PRESENTATION_VIEW('view',(),#7);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let (scales, _losses) = unit_scales_of(source);
+    assert_eq!(scales.length.get(&10), None);
+    assert_eq!(
+        scales.length.get(&12).copied().map(PositiveReal::get),
+        Some(25.4)
+    );
+    let (exchange, _) =
+        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
+            .expect("parse");
+    let pres_only = crate::reader::geometry::presentation_only_contexts(&exchange);
+    assert!(pres_only.contains(&7), "pres_only={pres_only:?}");
+    assert!(!pres_only.contains(&6), "pres_only={pres_only:?}");
+}
