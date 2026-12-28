@@ -62,9 +62,9 @@ pub(super) fn document_identities(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<BTreeMap<String, cadmpeg_ir::products::ExternalDocument>, CodecError> {
+) -> Result<BTreeMap<String, cadmpeg_ir::ExternalDocument>, CodecError> {
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::products::ExternalDocument;
+    use cadmpeg_ir::ExternalDocument;
 
     let bytes = scan.entry_bytes(DESIGN_DESCRIPTION_ENTRY)?;
     let text = std::str::from_utf8(bytes).map_err(|error| {
@@ -335,7 +335,7 @@ type ClassifiedOutput = (
 pub(super) fn classify_members<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
-    identities: &BTreeMap<String, cadmpeg_ir::products::ExternalDocument>,
+    identities: &BTreeMap<String, cadmpeg_ir::ExternalDocument>,
     with_metadata: bool,
 ) -> Result<ArchiveSession, CodecError> {
     let lineage = std::sync::Arc::new(LineageMembers::new(

@@ -39,6 +39,16 @@ pub(super) enum Checked {
     Unread,
 }
 
+/// What shows the regions that are compared with the stored rings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShownBy {
+    /// The faces of one state, or the regions that they certify.
+    Faces,
+    /// The material that the step changes, read over every region of the
+    /// Sketch.
+    Material,
+}
+
 #[derive(Default)]
 struct Stored {
     outline: FastSet<SketchEntityId>,
@@ -194,7 +204,7 @@ pub(super) fn of_extrude(
     operand: Option<&DesignSketchProfileOperand>,
     scope: &DesignParameterScope,
     sketch: &Sketch,
-    selection: &SketchCurveSelectionResolution<'_>,
+    (selection, shown_by): (&SketchCurveSelectionResolution<'_>, ShownBy),
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Checked, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
@@ -202,10 +212,15 @@ pub(super) fn of_extrude(
         profile_work: &work,
         ..resolution
     };
-    let stored = match operand {
+    let mut stored = match operand {
         Some(operand) => of_operand(scope, operand, sketch, selection, rings)?,
         None => of_group(scope, sketch, selection, rings)?,
     };
+    // An edit can draw a curve again in the other direction. The material shows
+    // the side by itself.
+    if let (Some(stored), ShownBy::Material) = (&mut stored, shown_by) {
+        stored.sides.clear();
+    }
     resolution.profile_work.note_skips_of(&work);
     match stored {
         Some(stored) if stored.complete => compare(shown, stored, sketch, resolution),

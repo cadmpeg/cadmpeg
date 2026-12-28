@@ -391,6 +391,20 @@ a face by the persistent name of the face. It omits the look of a body or face
 that no written feature names, and reports
 `solidcraft/writer.look-omitted`.
 
+A feature with the operation `new_body` can make several bodies, and a feature
+that changes a body, for example a cut, can leave it in several pieces. The
+writer counts one body for each `new_body` and each body that an import states,
+without the tools that a `combine` consumes and the bodies that a `remove`
+deletes. Suppressed and rolled-back features do not count. Where the design has
+more bodies to write than the writer counts, and a look or a record of a
+feature refers to a body by its name, the writer reports
+`solidcraft/writer.body-name-assumed`. The bodies to write are those of the
+written components that a feature makes. The names that an import states are
+certain and cause no report where no other feature changes a body and no
+`new_body` comes before the import; suppressed features do not count there. The
+writer counts no copy that a pattern or a move makes, and gives no such report
+where it writes one before the rollback position.
+
 ### 3.9 Presentation and application data
 
 `materials` maps a body name to a material name, and `user_materials` lists

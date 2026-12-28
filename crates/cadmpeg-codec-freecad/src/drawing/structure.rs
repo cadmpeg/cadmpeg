@@ -17,9 +17,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
-    Clip, Drawing, DrawingDefinition, DrawingId, EdgeClass, HiddenLineMethod, Placed,
-    ProjectionAngle, ProjectionGroup, ScaleFrom, Sheet, SheetSize, Template, View, ViewDerivation,
+    Clip, Drawing, DrawingDefinition, EdgeClass, HiddenLineMethod, Placed, ProjectionAngle,
+    ProjectionGroup, ScaleFrom, Sheet, SheetSize, Template, View, ViewDerivation,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{Identity, OccurrenceId};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::products::Occurrence;
