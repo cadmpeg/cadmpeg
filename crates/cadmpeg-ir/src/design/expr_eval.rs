@@ -984,7 +984,7 @@ pub fn boolean_parameter_value<'a>(
             .iter()
             .find_map(|level| level.overrides.parameters.get(target))
     };
-    let caches = ParameterCaches::new(Stated::of(chain), &over, record, program);
+    let mut caches = ParameterCaches::new(Stated::of(chain), &over, record, program);
     let target = record(parameter)?;
     if let Some(value) = caches.of(target) {
         return match value {
