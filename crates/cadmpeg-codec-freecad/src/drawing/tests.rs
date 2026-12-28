@@ -1231,12 +1231,11 @@ fn an_inch_template_svg_transfers_its_sheet_and_its_geometry() {
 
 #[test]
 fn a_page_result_of_another_type_does_not_open_the_template() {
+    // PropertyString is given up before its file attribute becomes a side entry.
+    // PropertyMap stays persisted, so the old reader opened that entry and set a size.
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="11in" height="8.5in" viewBox="0 0 279.4 215.9"><rect x="10" y="20" width="30" height="40"/></svg>"#;
     let result = decode_entries(&[
-        (
-            "Document.xml",
-            template_page("App::PropertyString").as_bytes(),
-        ),
+        ("Document.xml", template_page("App::PropertyMap").as_bytes()),
         ("sheet.svg", svg),
     ])
     .expect("wrong carrier type");
