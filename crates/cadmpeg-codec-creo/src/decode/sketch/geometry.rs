@@ -34,6 +34,17 @@ const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-9;
 const EPS_PARAMETER_FULL_TURN: f64 = 1.0e-9;
 const EPS_ANGLE_FULL_TURN: f64 = 1.0e-12;
 
+fn distinct_section_endpoints(start: [f64; 2], end: [f64; 2]) -> Option<([f64; 2], [f64; 2])> {
+    let scale = start[0]
+        .abs()
+        .max(start[1].abs())
+        .max(end[0].abs())
+        .max(end[1].abs())
+        .max(1.0);
+    (((end[0] - start[0]) / scale).hypot((end[1] - start[1]) / scale) > EPS_POINT_NONZERO)
+        .then_some((start, end))
+}
+
 pub(in crate::decode) fn section_line_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
@@ -41,13 +52,8 @@ pub(in crate::decode) fn section_line_geometry(
     let crate::feature::definitions::FeatureSegmentKind::Line([start, end]) = segment.kind else {
         return None;
     };
-    let start = points.get(&start)?;
-    let end = points.get(&end)?;
-    SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(start[0], start[1]),
-        cadmpeg_ir::math::Point2::new(end[0], end[1]),
-    )
-    .ok()
+    let (start, end) = distinct_section_endpoints(*points.get(&start)?, *points.get(&end)?)?;
+    SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1])).ok()
 }
 
 pub(in crate::decode) fn section_point_id_geometry(
@@ -112,18 +118,10 @@ pub(in crate::decode) fn section_reference_line_geometry(
     let [Some(start_id), Some(end_id)] = segment.point_ids else {
         return None;
     };
-    let start = points.get(&start_id)?;
-    let end = points.get(&end_id)?;
-    let scale = start
-        .iter()
-        .chain(end)
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    let direction = [end[0] - start[0], end[1] - start[1]];
-    (direction[0].hypot(direction[1]) > EPS_POINT_NONZERO * scale).then_some(())?;
+    let (start, end) = distinct_section_endpoints(*points.get(&start_id)?, *points.get(&end_id)?)?;
     SectionGeometry::reference_line(
         Point2::new(start[0], start[1]),
-        Point2::new(direction[0], direction[1]),
+        Point2::new(end[0] - start[0], end[1] - start[1]),
     )
     .ok()
 }
