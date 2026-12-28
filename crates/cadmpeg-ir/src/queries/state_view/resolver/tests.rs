@@ -248,7 +248,7 @@ fn forward_reverse_repeated_and_sibling_branches_match_independent_resolution() 
             1,
             StateBase::Evaluation(id("evaluation", 10)),
             StateDelta {
-                records: crate::document::Topology {
+                records: crate::brep::Topology {
                     bodies: vec![body(20_001, Some("branch-a"))],
                     ..Default::default()
                 },
@@ -262,7 +262,7 @@ fn forward_reverse_repeated_and_sibling_branches_match_independent_resolution() 
             1,
             StateBase::Evaluation(id("evaluation", 10)),
             StateDelta {
-                records: crate::document::Topology {
+                records: crate::brep::Topology {
                     bodies: vec![body(20_002, Some("branch-b"))],
                     ..Default::default()
                 },
@@ -487,7 +487,7 @@ fn duplicate_ids_preserve_first_match_semantics() {
         1,
         StateBase::Empty,
         StateDelta {
-            records: crate::document::Topology {
+            records: crate::brep::Topology {
                 bodies: vec![body(1, Some("first"))],
                 ..Default::default()
             },
@@ -499,7 +499,7 @@ fn duplicate_ids_preserve_first_match_semantics() {
         2,
         StateBase::Empty,
         StateDelta {
-            records: crate::document::Topology {
+            records: crate::brep::Topology {
                 bodies: vec![body(99, Some("second"))],
                 ..Default::default()
             },
@@ -709,7 +709,7 @@ fn resolve_with_parent_advances_incrementally_and_preserves_scope_and_limits() {
         9,
         StateBase::Evaluation(id("evaluation", 30)),
         StateDelta {
-            records: crate::document::Topology {
+            records: crate::brep::Topology {
                 bodies: vec![body(50_001, Some("unowned-body"))],
                 ..Default::default()
             },

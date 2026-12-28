@@ -49,7 +49,7 @@ fn tessellation_body_is_checked_in_its_named_state() {
     });
     mesh.state = Some(StateRef::new(of));
     ir.model.tessellations.push(mesh);
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     let mut findings = Vec::new();
     super::check_tessellations(&ModelIndex::new_model_only(&ir), &mut findings);
     assert!(findings.is_empty(), "{findings:?}");
@@ -76,7 +76,7 @@ fn tessellation_body_is_checked_in_its_named_state() {
         .as_mut()
         .unwrap()
         .delta
-        .records = cadmpeg_ir::document::Topology::default();
+        .records = cadmpeg_ir::brep::Topology::default();
     findings.clear();
     super::check_tessellations(&ModelIndex::new_model_only(&ir), &mut findings);
     assert!(findings

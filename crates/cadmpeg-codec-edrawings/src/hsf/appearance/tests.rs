@@ -1763,6 +1763,21 @@ fn appearances_that_differ_in_one_field_stay_apart() {
     assert_eq!(ids[0], ids[3]);
 }
 
+#[test]
+fn sheared_texture_matrix_projects_area_preserving_scale_and_notes_loss() {
+    let mut notes = BTreeMap::default();
+    let sheared = [
+        2.0_f32, 0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0, 0.25, -0.5, 0.0,
+    ];
+    let mapping = super::build_texture_mapping(Some(&sheared), None, &mut notes);
+    assert_eq!(mapping.u_scale.unwrap().get(), 2.0);
+    assert_eq!(mapping.v_scale.unwrap().get(), 3.0);
+    assert_eq!(mapping.u_offset.unwrap().get(), 0.25);
+    assert_eq!(mapping.v_offset.unwrap().get(), -0.5);
+    assert!(mapping.rotation.is_none());
+    assert_eq!(notes.len(), 1);
+}
+
 fn decode_with_losses(bytes: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let outcome = EdrawingsCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

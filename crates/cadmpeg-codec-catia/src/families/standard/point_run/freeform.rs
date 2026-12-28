@@ -103,7 +103,7 @@ fn orientation(
         let normal = match (geometry.solved(), parameters) {
             (Some(SolvedSurfaceGeometry::Nurbs(nurbs)), Some(at)) => {
                 cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_surface_partials(
-                    ctx, nurbs, at.u, at.v,
+                    ctx, nurbs, at.u, at.v, None,
                 ))?
                 .map(|partials| {
                     let raw = partials.into_raw();

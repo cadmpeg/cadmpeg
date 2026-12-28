@@ -15,6 +15,8 @@ use crate::{psb, scalar};
 
 const FRAME_END: u8 = 0xe1;
 
+// Each angular bound may carry 1e-9 from low-byte constant replacement, so a
+// padded half or full turn exceeds the exact angle by more than EPS_INLINE_WITNESS.
 const EPS_ANGULAR_LIMITS: f64 = 4.0e-9;
 
 enum Token {
@@ -52,11 +54,6 @@ fn token(view: &mut View<'_>) -> Option<Token> {
                 .copy_from_slice(view.take(low)?);
             scalar::be_f64(raw)
         }
-        0xa4 => {
-            let mut raw = [0xbf, 0xc0, 0, 0, 0, 0, 0, 0];
-            raw.get_mut(2..)?.copy_from_slice(view.take(6)?);
-            scalar::be_f64(raw)
-        }
         0xe4..=0xe6 => return Some(Token::Repeat(usize::from(head.checked_sub(0xe3)?))),
         0xe7 => {
             let count = view.u8().filter(|count| (0x01..=0x7f).contains(count))?;
@@ -67,7 +64,7 @@ fn token(view: &mut View<'_>) -> Option<Token> {
             scalar::be_f64([a, b, c, d, 0, 0, 0, 0])
         }
         0xee => return None,
-        0x19..=0x4a if head.checked_sub(if head < 0x32 { 0x19 } else { 0x32 })? % 5 == 3 => {
+        0x19..=0x4a if scalar::grouped_ieee_variant(head)?.1 == 3 => {
             return None;
         }
         _ => match constant(head) {
@@ -81,15 +78,15 @@ fn token(view: &mut View<'_>) -> Option<Token> {
 fn run<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
     let mut values = [0.0; N];
     let mut filled = 0usize;
-    while filled < N {
+    let mut cursor = view.read_len();
+    scalar::fill_scalar_runs(&mut values, &mut filled, &mut cursor, N, |at, previous| {
+        view.seek(at)?;
         let (value, count) = match token(view)? {
             Token::Value(value) => (value, 1),
-            Token::Repeat(count) => (*values.get(filled.checked_sub(1)?)?, count),
+            Token::Repeat(count) => (previous?, count),
         };
-        let next = filled.checked_add(count)?;
-        values.get_mut(filled..next)?.fill(value);
-        filled = next;
-    }
+        Some((value, count, view.read_len()))
+    })?;
     Some(values)
 }
 

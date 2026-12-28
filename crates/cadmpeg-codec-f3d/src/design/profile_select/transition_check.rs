@@ -5,8 +5,8 @@
 use super::own_rings::{self, Coincident};
 use super::stored_rings::{member_selections, Ring};
 use super::{
-    native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
-    ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
+    native_stream, profile_curve_selection_candidates, selection_in_group, DesignOperandRole,
+    DesignParameterScope, ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::geometry::{
     boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
@@ -23,10 +23,10 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOp
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
-use cadmpeg_ir::math::planar::{encloses, polygon_area_twice};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::{encloses, polygon_area_twice};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::hash::Hash;
 
 const CHORDS_PER_USE: u32 = 32;
@@ -232,12 +232,11 @@ fn names_curves(
     selection: &SketchCurveSelectionResolution<'_>,
 ) -> bool {
     profile_groups(scope, selection).any(|group| {
-        selection.paths.profile_curves.iter().any(|curves| {
-            native_stream(&curves.id) == native_stream(&group.id)
-                && curves.scope_record_index == group.scope_record_index
-                && curves.group_record_index == group.record_index
-                && !curves.groups.is_empty()
-        })
+        selection
+            .paths
+            .profile_curves
+            .iter()
+            .any(|curves| selection_in_group(curves, group) && !curves.groups.is_empty())
     })
 }
 
@@ -1175,29 +1174,11 @@ fn in_rings(point: Point2, rings: &[Vec<Point2>]) -> bool {
 }
 
 fn inner_point(rings: &[Vec<Point2>]) -> Option<Point2> {
-    let mut heights = rings
-        .iter()
-        .flatten()
-        .map(|point| point.v)
-        .collect::<Vec<_>>();
-    heights.sort_by(f64::total_cmp);
-    let v = heights
-        .windows(2)
-        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
-        .map(|gap| f64::midpoint(gap[0], gap[1]))?;
-    let mut crossings = Vec::new();
+    let mut bounded = Vec::with_capacity(rings.len());
     for ring in rings {
-        for (start, end) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            if (start.v > v) != (end.v > v) {
-                crossings.push(start.u + (v - start.v) * (end.u - start.u) / (end.v - start.v));
-            }
-        }
+        bounded.push((ring.as_slice(), super::cap_regions::ring_bounds(ring)?));
     }
-    crossings.sort_by(f64::total_cmp);
-    crossings
-        .chunks_exact(2)
-        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
-        .map(|stretch| Point2::new(f64::midpoint(stretch[0], stretch[1]), v))
+    super::cap_regions::deepest_point(bounded.into_iter(), 0.0).map(|(point, _)| point)
 }
 
 #[cfg(test)]

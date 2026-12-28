@@ -8,8 +8,8 @@ use std::ops::{Deref, DerefMut};
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignSpatialProfilePiece;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::regions::TrimmedUse;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 
 use crate::design::sketches::{Sketch, SketchEntityUse};
 

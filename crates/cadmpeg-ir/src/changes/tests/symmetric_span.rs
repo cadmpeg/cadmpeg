@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::ResourceLimits as DecodeLimits;
 
 use super::*;
+use crate::brep::Topology;
 use crate::design::construction::{Construction, FrameValue};
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{
@@ -19,15 +20,14 @@ use crate::design::options::{
     BodyForm, Boolean, BooleanOp, ProfileRef, SolidOutput, SymmetricMeasure,
 };
 use crate::design::selection::{PickTarget, Picked, Picks, Selection};
-use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::{FaceId, RegionId, ShellId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::Length;
+use crate::scalar::UnitVector3;
 use crate::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
 use crate::transform::Transform;
-use crate::units::UnitVector3;
 
 fn container_id(key: u32) -> crate::design::ids::ContainerId {
     id("container", key)

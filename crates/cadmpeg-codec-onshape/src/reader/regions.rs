@@ -11,10 +11,10 @@ use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::math::planar::segment::angle_in_sweep;
-use cadmpeg_ir::math::planar::{circle_intersections, circle_touch, ray_crosses};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
+use cadmpeg_ir::numeric::planar::{circle_intersections, circle_touch, ray_crosses};
 
 use super::intersection::{coordinate_roundoff, extent, ROUNDOFF};
 use super::selection::{Profile, RingUse, TrimmedRegion};

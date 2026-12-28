@@ -8,17 +8,13 @@
 //! The `ResolvedFeatures` stream continues the map its `Config-N` stream ended
 //! with ([`Archive::continuing`]).
 
+use crate::framed_string::MARKER as STRING_MARKER;
+use crate::word::{back_ref_bytes, class_tag_bytes};
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 
 pub(super) const FIRST_INDEX: u32 = 2;
-
-/// The class tag `0x8000 | index` reaches index `0x7ffe`; a larger index
-/// writes `0x7fff` and a u32.
-const LONG_TAG: u16 = 0x7fff;
-
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 
 /// A `CString` length byte of `ff` is followed by a u16 length.
 const LONG_STRING: u8 = 0xff;
@@ -110,21 +106,11 @@ impl Archive {
     }
 
     fn tag(&mut self, index: u32) {
-        self.index(index, 0x8000, 0x8000_0000);
+        self.bytes.extend(class_tag_bytes(index));
     }
 
     pub(super) fn reference(&mut self, index: u32) {
-        self.index(index, 0, 0);
-    }
-
-    fn index(&mut self, index: u32, short_tag: u16, long_tag: u32) {
-        match u16::try_from(index) {
-            Ok(short) if short < LONG_TAG => self.u16(short_tag | short),
-            _ => {
-                self.u16(LONG_TAG);
-                self.u32(long_tag | index);
-            }
-        }
+        self.bytes.extend(back_ref_bytes(index));
     }
 
     pub(super) fn null(&mut self) {

@@ -2,8 +2,9 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::math::{Point3, Vector3};
+use crate::scalar::UnitVector3;
+use crate::transform::ProperRigidTransform;
 use crate::transform::{Transform, Turn};
-use crate::units::{ProperRigidTransform, UnitVector3};
 
 const EPS_ROUNDING: f64 = 1.0e-15;
 

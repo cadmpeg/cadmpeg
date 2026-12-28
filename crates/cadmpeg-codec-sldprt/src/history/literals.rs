@@ -7,8 +7,8 @@ use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::Node;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
 
 const EPS_LITERALS_VALID_PLANE_FRAME_E9: f64 = 1.0e-9;
 const EPS_LITERALS_PARSE_LENGTH_MM_E6: f64 = 1.0e-6;
@@ -273,6 +273,12 @@ pub(crate) struct DisplayNumber {
     pub(crate) rounding: f64,
 }
 
+/// Half a unit in the last place of a number shown with `places` decimal places.
+pub(crate) fn half_unit(places: u32) -> Option<f64> {
+    let places = i32::try_from(places).ok()?;
+    Some(0.5 * 10f64.powi(-places))
+}
+
 impl DisplayNumber {
     pub(crate) fn of(text: &str) -> Option<Self> {
         let body = DimensionText::of(text).number;
@@ -284,7 +290,7 @@ impl DisplayNumber {
             0.0
         } else {
             let places = body.split_once('.').map_or(0, |(_, places)| places.len());
-            0.5 * 10f64.powi(-i32::try_from(places).ok()?)
+            half_unit(u32::try_from(places).ok()?)?
         };
         Some(Self { number, rounding })
     }
@@ -298,7 +304,7 @@ impl DisplayNumber {
         let Some(places) = places else {
             return self;
         };
-        let rounding = i32::try_from(places).map_or(0.0, |places| 0.5 * 10f64.powi(-places));
+        let rounding = half_unit(places).unwrap_or(0.0);
         Self {
             rounding: self.rounding.min(rounding),
             ..self
@@ -331,18 +337,84 @@ fn strip_dimension_fit(text: &str) -> Option<&str> {
         .then(|| nominal.trim_end())
 }
 
+/// A `SolidWorks` modifier mark that precedes a decimal number in rendered text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Diameter,
+    Radius,
+    SphericalDiameter,
+    Depth,
+}
+
+impl Mark {
+    const fn tokens(self) -> [&'static str; 2] {
+        match self {
+            Self::Diameter => ["<MOD-DIAM>", "&lt;MOD-DIAM&gt;"],
+            Self::Radius => ["<MOD-RHO>", "&lt;MOD-RHO&gt;"],
+            Self::SphericalDiameter => ["<MOD-SPHDIA>", "&lt;MOD-SPHDIA&gt;"],
+            Self::Depth => ["<HOLE-DEPTH>", "&lt;HOLE-DEPTH&gt;"],
+        }
+    }
+
+    pub(crate) fn strip(self, text: &str) -> Option<&str> {
+        let [raw, escaped] = self.tokens();
+        text.strip_prefix(raw)
+            .or_else(|| text.strip_prefix(escaped))
+    }
+
+    /// Yield `(mark, token_start, parsed_decimal_and_places)` for every
+    /// occurrence of each requested mark in `text`.
+    pub(crate) fn marked_decimals<'a>(
+        text: &'a str,
+        marks: &'a [Self],
+        allow_sign: bool,
+    ) -> impl Iterator<Item = (Self, usize, Option<(cadmpeg_ir::scalar::PositiveReal, u32)>)> + 'a
+    {
+        marks.iter().copied().flat_map(move |mark| {
+            mark.tokens().into_iter().flat_map(move |token| {
+                let mut start = 0;
+                std::iter::from_fn(move || {
+                    let relative = text.get(start..)?.find(token)?;
+                    let token_start = start.checked_add(relative)?;
+                    let token_end = token_start.checked_add(token.len())?;
+                    start = token_end;
+                    let literal = text.get(token_end..)?.trim_start();
+                    let end = literal
+                        .bytes()
+                        .position(|byte| {
+                            !byte.is_ascii_digit()
+                                && byte != b'.'
+                                && (!allow_sign || !matches!(byte, b'+' | b'-'))
+                        })
+                        .unwrap_or(literal.len());
+                    let value_text = literal.get(..end).unwrap_or_default();
+                    let parsed = value_text.split_once('.').and_then(|(whole, fractional)| {
+                        if fractional.is_empty()
+                            || !fractional.bytes().all(|byte| byte.is_ascii_digit())
+                            || (!allow_sign
+                                && (whole.is_empty()
+                                    || !whole.bytes().all(|byte| byte.is_ascii_digit())))
+                        {
+                            return None;
+                        }
+                        let value =
+                            cadmpeg_ir::scalar::PositiveReal::new(value_text.parse::<f64>().ok()?)?;
+                        let places = u32::try_from(fractional.len()).ok()?;
+                        Some((value, places))
+                    });
+                    Some((mark, token_start, parsed))
+                })
+            })
+        })
+    }
+}
+
 pub(crate) fn strip_diameter_modifier(expression: &str) -> Option<&str> {
-    let expression = expression.trim();
-    expression
-        .strip_prefix("<MOD-DIAM>")
-        .or_else(|| expression.strip_prefix("&lt;MOD-DIAM&gt;"))
+    Mark::Diameter.strip(expression.trim())
 }
 
 pub(crate) fn strip_radius_modifier(expression: &str) -> Option<&str> {
-    let expression = expression.trim();
-    expression
-        .strip_prefix("<MOD-RHO>")
-        .or_else(|| expression.strip_prefix("&lt;MOD-RHO&gt;"))
+    Mark::Radius.strip(expression.trim())
 }
 
 pub(crate) fn conic_rho_number(expression: &str) -> Option<f64> {
@@ -469,17 +541,17 @@ pub(crate) fn literal(
 #[cfg(test)]
 mod direction_tests {
     use super::{parse_vector3, valid_direction};
-    fn parse_valid_direction(value: &str) -> Option<cadmpeg_ir::units::NonzeroVector3> {
+    fn parse_valid_direction(value: &str) -> Option<cadmpeg_ir::scalar::NonzeroVector3> {
         parse_vector3(value)
             .filter(|value| valid_direction(*value))
-            .and_then(cadmpeg_ir::units::NonzeroVector3::new)
+            .and_then(cadmpeg_ir::scalar::NonzeroVector3::new)
     }
     use cadmpeg_ir::math::Vector3;
 
     #[test]
     fn parsed_direction_retains_codec_threshold_and_components() {
         assert_eq!(
-            parse_valid_direction("2,0,-3").map(cadmpeg_ir::units::NonzeroVector3::get),
+            parse_valid_direction("2,0,-3").map(cadmpeg_ir::scalar::NonzeroVector3::get),
             Some(Vector3::new(2.0, 0.0, -3.0))
         );
         assert!(parse_valid_direction("0,0,0").is_none());

@@ -168,7 +168,7 @@ fn with_pcurve(
         ),
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new(range).expect("a finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new(range).expect("a finite range")),
             None,
         ),
     });

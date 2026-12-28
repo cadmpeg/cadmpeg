@@ -43,7 +43,11 @@ fn run(ctx: &DecodeContext<'_>, item: &[Op]) -> Vec<Outcome> {
         .map(|op| match *op {
             Op::Entities(count) => charged(ctx.charge_entities(count, "item entities")),
             Op::Retain(bytes) => charged(ctx.retain_bytes(bytes, "item bytes")),
-            Op::Expanded(bytes) => charged(ctx.budget.charge_expanded(bytes, "item expansion")),
+            Op::Expanded(bytes) => charged(ctx.budget.charge_for(
+                super::super::budget::Charge::Expanded,
+                bytes,
+                "item expansion",
+            )),
             Op::Nest(levels) => {
                 let mut guards = Vec::new();
                 let mut result = Ok(());

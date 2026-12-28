@@ -37,6 +37,7 @@ pub(crate) enum IronCadLossCode {
     HelixAxisAssumed,
     IntersectionWayAssumed,
     GeometrySupportChartUnresolved,
+    GeometrySharedPcurveUnitConflict,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -152,6 +153,10 @@ impl IronCadLossCode {
             ),
             Self::GeometrySupportChartUnresolved => (
                 "geometry.support-chart-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::GeometrySharedPcurveUnitConflict => (
+                "geometry.shared-pcurve-unit-conflict",
                 LossTaxonomy::GeometryNotTransferred,
             ),
             Self::PlacementBoundByOrder => {

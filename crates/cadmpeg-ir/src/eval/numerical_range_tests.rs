@@ -142,20 +142,22 @@ fn numerical_0922_wide_surface_chart_keeps_inverse_and_bound() {
             &s,
             endpoints,
             [Point3::new(0., 0., 0.), Point3::new(1., 1., 0.)],
+            None,
         )
         .expect("bound the NURBS surface segment's chord deviation");
-        let inverse = crate::eval::nurbs_surface_parameter_near_point(
+        let inverse = crate::eval::nurbs_surface_parameter_and_point_near_point(
             crate::eval::admission::EvaluationAdmission::Standard,
             &s,
             Point3::new(0.5, 0.5, 0.),
             None,
         )
+        .map(|found| found.map(|(uv, _)| uv))
         .expect("compute the NURBS surface parameter near point");
         println!("IR plane domain {d:?}: chord bound={bound:?}, inverse={inverse:?}");
         assert!(bound.unwrap() < CHORD_BOUND_TOLERANCE);
         let expected_u = d[0].midpoint(d[1]);
         assert_eq!(
-            inverse.map(crate::units::FinitePoint2::get),
+            inverse.map(crate::scalar::FinitePoint2::get),
             Some(Point2::new(expected_u, 0.5))
         );
     }
@@ -178,7 +180,7 @@ fn numerical_0922_far_surface_query_keeps_inverse() {
             budget.consumed()
         );
         assert_eq!(
-            result.map(crate::units::FinitePoint2::get),
+            result.map(crate::scalar::FinitePoint2::get),
             Some(Point2::new(0.5, 0.5))
         );
     }
@@ -242,6 +244,7 @@ fn numerical_0922b_finite_chord_bound() {
             &surf,
             [Point2::new(0., 0.), Point2::new(1., 1.)],
             [Point3::new(0., 0., 0.), Point3::new(s, s, s)],
+            None,
         )
         .expect("bound the NURBS surface segment's chord deviation");
         println!("IR curved diagonal scale{s:e}:bound{r:?}");

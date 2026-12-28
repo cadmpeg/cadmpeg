@@ -4,14 +4,17 @@
 use crate::document::CadIr;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
-    derive_reference_direction, Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
 };
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PointId, ProceduralSurfaceId,
     RegionId, ShellId, SubdId, SurfaceId, VertexId,
 };
 use crate::math::{Point3, Vector3};
+use crate::scalar::reference::derive_reference_direction;
+use crate::scalar::FinitePoint3;
+use crate::scalar::{OrthonormalFrame3, UnitVector3};
 use crate::subd::{
     SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdScheme, SubdSurface, SubdVertex,
     SubdVertexTag,
@@ -19,8 +22,6 @@ use crate::subd::{
 use crate::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
-use crate::units::FinitePoint3;
-use crate::units::{OrthonormalFrame3, UnitVector3};
 
 const EPS_EXAMPLES_DIRECTED_SUBD_SUM_E9: f64 = 1.0e-9;
 

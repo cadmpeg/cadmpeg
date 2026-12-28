@@ -576,20 +576,26 @@ impl<'a> Reader<'a> {
         branched(predicate, then, otherwise)
     }
 
-    fn disjunction(&mut self, depth: usize) -> Option<Term> {
-        let mut value = self.conjunction(depth)?;
-        while self.take_keyword("or") {
-            value = joined(value, self.conjunction(depth)?, Node::or)?;
+    fn left_keyword_chain(
+        &mut self,
+        depth: usize,
+        keyword: &str,
+        operand: fn(&mut Self, usize) -> Option<Term>,
+        combine: fn(Tree, Tree) -> Tree,
+    ) -> Option<Term> {
+        let mut value = operand(self, depth)?;
+        while self.take_keyword(keyword) {
+            value = joined(value, operand(self, depth)?, combine)?;
         }
         Some(value)
     }
 
+    fn disjunction(&mut self, depth: usize) -> Option<Term> {
+        self.left_keyword_chain(depth, "or", Self::conjunction, Node::or)
+    }
+
     fn conjunction(&mut self, depth: usize) -> Option<Term> {
-        let mut value = self.comparison(depth)?;
-        while self.take_keyword("and") {
-            value = joined(value, self.comparison(depth)?, Node::and)?;
-        }
-        Some(value)
+        self.left_keyword_chain(depth, "and", Self::comparison, Node::and)
     }
 
     fn comparison(&mut self, depth: usize) -> Option<Term> {

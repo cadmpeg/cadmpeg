@@ -149,8 +149,9 @@ use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDispositions, Consumption, EditSupport, EncodeInput, EncoderBackend,
     ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::source_fidelity::CodecDigests;
@@ -496,6 +497,12 @@ impl CodecBackend for SldprtCodec {
             scan.noncanonical.iter().map(|deviation| {
                 loss::SldprtLossCode::ContainerNoncanonical.note(deviation.clone())
             }),
+        );
+        summary.losses.extend(
+            scan.solidworks
+                .utf16_damaged
+                .iter()
+                .map(|section| container::utf16_damage_note(section)),
         );
         Ok(summary)
     }

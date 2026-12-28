@@ -21,7 +21,7 @@ fn surface_curve_fixture() -> (
 ) {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::{FinitePoint2, NonzeroPoint2};
+    use cadmpeg_ir::scalar::{FinitePoint2, NonzeroPoint2};
 
     let pcurve_id = cadmpeg_ir::ids::PcurveId::mint("xt:s0:pcurve#544").expect("a pcurve id");
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -147,6 +147,91 @@ fn a_surface_curve_whose_support_never_resolves_drops_its_pcurve() {
     maps.bind(&mut ir, &view, super::SupportPass::Final);
     assert!(!maps.pcurves.contains_key(&544));
     assert_eq!(maps.invalid.len(), 1);
+}
+
+#[test]
+fn a_trim_before_its_surface_curve_binds_while_other_curves_lose_their_pcurves() {
+    use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
+
+    let (mut ir, mut view, mut pcurves) = surface_curve_fixture();
+    let pcurve = ir.geometry.pcurves[0].clone();
+    for (curve, named) in [(539, 545), (540, 546)] {
+        let id =
+            cadmpeg_ir::ids::PcurveId::mint(format!("xt:s0:pcurve#{named}")).expect("a pcurve id");
+        ir.geometry
+            .pcurves
+            .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+                id: id.clone(),
+                ..pcurve.clone()
+            });
+        pcurves.insert(named, id);
+        let state = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "surface_xmt": 900, "pcurve_xmt": named, "tolerance_to_original": 0.0,
+            "original_curve_xmt": 1,
+        }))
+        .expect("a surface-curve state");
+        view.surface_curves.push(crate::xt::topology::SurfaceCurve {
+            xmt: curve,
+            state,
+            pos: 0,
+        });
+    }
+    view.trimmed_curves.push(crate::xt::topology::TrimmedCurve {
+        xmt: 537,
+        state: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "basis_xmt": 538, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "parameters": [0.0, 1.0],
+        }))
+        .expect("a trim state"),
+        pos: 0,
+    });
+    let surface = cadmpeg_ir::ids::SurfaceId::mint("xt:s0:surface#226").expect("a surface id");
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane()),
+    ));
+    let mut maps = BindingMaps {
+        pcurves,
+        surfaces: BTreeMap::from([(226, surface.clone())]),
+        ..BindingMaps::default()
+    };
+    maps.bind(&mut ir, &view, super::SupportPass::Final);
+    assert_eq!(maps.invalid.len(), 2);
+    assert_eq!(maps.pcurves.get(&537), maps.pcurves.get(&538));
+    assert_eq!(maps.supports.get(&537), Some(&surface));
+    assert!(maps.trim_ranges.contains_key(&537));
+}
+
+#[test]
+fn a_trim_that_an_earlier_pass_bound_releases_a_pcurve_that_becomes_invalid() {
+    let (mut ir, mut view, pcurves) = surface_curve_fixture();
+    view.trimmed_curves.push(crate::xt::topology::TrimmedCurve {
+        xmt: 537,
+        state: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "basis_xmt": 544, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "parameters": [0.0, 1.0],
+        }))
+        .expect("a trim state"),
+        pos: 0,
+    });
+    let mut maps = BindingMaps {
+        pcurves,
+        ..BindingMaps::default()
+    };
+    maps.bind(&mut ir, &view, super::SupportPass::Defer);
+    assert_eq!(maps.pcurves.get(&537), maps.pcurves.get(&544));
+    assert!(maps.trim_ranges.contains_key(&537));
+    maps.bind(&mut ir, &view, super::SupportPass::Final);
+    assert_eq!(maps.invalid.len(), 1);
+    assert!(maps.pcurves.is_empty());
+    assert!(maps.trim_ranges.is_empty());
+}
+
+#[test]
+fn a_record_comes_after_the_records_that_it_names_and_a_cycle_comes_last() {
+    let records = [(10_u32, 11), (11, 12), (20, 21), (21, 20), (12, 1)];
+    let order = super::referenced_first(records.iter().map(|&(xmt, _)| xmt), |index| {
+        [Some(records[index].1)]
+    });
+    assert_eq!(order, [4, 1, 0, 2, 3]);
 }
 
 #[test]
@@ -569,7 +654,7 @@ fn the_charts_that_something_reads_are_searched_first() {
         chart: super::PointChart::new(
             (0..points)
                 .map(|x| Point3::new(f64::from(x), 0.0, 0.0))
-                .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("a point"))
+                .map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).expect("a point"))
                 .collect(),
             0.0,
             1.0,
@@ -668,8 +753,8 @@ fn torus_parameter_frame_reversed_separates_support_uv_validation_memo_key() {
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, OrthonormalFrame3};
     use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector, OrthonormalFrame3};
 
     use super::super::carrier::geometry_work::GeometryWorkBudget;
     use super::super::carrier::intersection::{IntersectionCurve, SupportUvLane};
