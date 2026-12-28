@@ -668,7 +668,7 @@ fn an_intersection_that_leaves_a_surface_is_fitted_where_its_edges_run() {
         let (mut ir, curve) = cylinder_on_spline_from(linear, -0.2);
         for (ordinal, &range) in ranges.iter().enumerate() {
             ir.geometry.edges.push(Edge::new(
-                EdgeId::mint(&format!("test:approximation:edge#{ordinal}")).unwrap(),
+                EdgeId::mint(format!("test:approximation:edge#{ordinal}")).unwrap(),
                 EdgeCarrier::new(Some(curve.clone()), Some(range)).unwrap(),
             ));
         }
