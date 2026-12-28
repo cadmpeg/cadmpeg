@@ -833,7 +833,7 @@ fn an_imported_feature_states_its_bodies_in_the_active_configuration_alone() {
     };
     let stated = |name: &str| {
         let mut records = design.configurations.iter();
-        let record = records.find(|own| own.name.as_ref().is_some_and(|own| *own == name));
+        let record = records.find(|own| own.name.as_ref().is_some_and(|own| own.as_str() == name));
         let state = record.unwrap().overrides.features.get(&feature.id)?;
         Some(state.definition.as_ref()?.operation.clone())
     };

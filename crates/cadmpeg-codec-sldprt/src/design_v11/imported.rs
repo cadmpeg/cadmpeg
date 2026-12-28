@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::report::loss::LossNote;
@@ -117,7 +118,7 @@ pub(super) fn unbind_inactive(features: &[Feature], configurations: &mut Configu
             };
             let state = record.overrides.features.entry(feature.id.clone());
             state
-                .or_default()
+                .or_insert_with(FeatureStateOverride::new)
                 .definition
                 .get_or_insert_with(|| definition.clone());
         }

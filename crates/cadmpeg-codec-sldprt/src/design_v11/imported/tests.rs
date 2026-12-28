@@ -2,8 +2,9 @@
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::feature::FeatureDefinition;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::ids::{ConfigurationId, FeatureId, ProductDefinitionId};
+use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::*;
 
