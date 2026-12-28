@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::carrier;
 use crate::carrier::Nodes;
@@ -59,7 +59,9 @@ fn project(
     let SolvedSurfaceGeometry::Nurbs(nurbs) = surface else {
         return Ok(surface.nearest_point(point).map(FinitePoint3::get));
     };
-    let Some(uv) = cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, *seed)?
+    let Some(uv) =
+        cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, *seed)
+            .map(|found| found.map(|(uv, _)| uv))?
     else {
         return Ok(None);
     };
@@ -155,7 +157,7 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
     let points: Vec<Point3> = curve
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect();
     let knots = curve.knots().as_slice();
     let parameters = knots.get(1..=points.len())?.to_vec();

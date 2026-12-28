@@ -66,10 +66,14 @@ fn deviation(
     (0..=count)
         .map(|step| {
             let t = start + (end - start) * f64::from(step) / f64::from(count);
-            let point = curve_point_solved(standard, source, t).unwrap().get();
-            let across = normal.cross(curve_tangent_solved(standard, source, t).unwrap().get());
+            let point = curve_point(standard, source, t).unwrap().get();
+            let across = normal.cross(
+                curve_derivative(standard, source, t, crate::eval::CurveDerivative::First)
+                    .unwrap()
+                    .get(),
+            );
             let exact = point.translated(across, distance / across.norm());
-            let fitted = curve_point_solved(standard, &curve, t).unwrap().get();
+            let fitted = curve_point(standard, &curve, t).unwrap().get();
             fitted.distance(exact)
         })
         .fold(0.0, f64::max)

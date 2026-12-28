@@ -320,3 +320,31 @@ fn absent_surface_boolean_refuses_without_default_assumption() {
             .any(|loss| loss.code.to_string() == "onshape/history.design-operation-unresolved"));
     }
 }
+
+#[test]
+fn unreadable_suppression_on_skipped_replay_features_still_charges_loss() {
+    for (kind, expected_code) in [
+        ("loft", "onshape/loft.not-supported"),
+        ("ruledSurface", "onshape/history.not-supported"),
+    ] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("/features.json") {
+                let feature = &mut value["features"][2];
+                feature["featureType"] = json!(kind);
+                feature["suppressed"] = json!("yes");
+                feature["parameters"] = json!([]);
+            }
+        });
+        let result = review::decode(&bytes);
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == expected_code
+                    && loss.message.contains("suppressed")),
+            "{kind}: expected {expected_code} with suppression loss, got {:?}",
+            result.report().losses
+        );
+    }
+}

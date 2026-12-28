@@ -34,6 +34,7 @@ use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::pmi::LimitsAndFits;
 use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::queries::ParameterDrivers;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::test_support::changes::{
     after, arrangement, body, cache, configuration, configured, definition, evaluation, feature,
@@ -41,7 +42,6 @@ use cadmpeg_ir::test_support::changes::{
     parameter, parameter_id, product_definition, real, reference, rolled_back, status, timeline,
     unresolved, with_base, with_bodies,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 

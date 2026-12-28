@@ -106,7 +106,7 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
         .or_else(|| decode(body, cache, false).map(|(envelope, _)| envelope))
 }
 
-fn angular_interval_valid(bounds: [f64; 2]) -> bool {
+pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
     let span = bounds[1] - bounds[0];
     span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
 }
@@ -119,7 +119,7 @@ pub(super) fn has_invalid_inline_angular_domain(body: &[u8], cache: &scalar::Sca
 
 fn bounded_frame(
     envelope: Envelope,
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
     angular_interval_valid(envelope.bounds[0]).then_some(())?;
@@ -377,14 +377,14 @@ mod tests {
         ];
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_some());
         values[1] = 0.5 + 1.0e-10;
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_none());
@@ -392,7 +392,7 @@ mod tests {
         values[8] = 1.0e-17;
         assert!(bounded_frame(
             envelope,
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite rotation"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite rotation"),
             1.0
         )
         .is_none());

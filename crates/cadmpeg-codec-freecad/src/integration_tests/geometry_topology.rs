@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Shell};
@@ -677,7 +677,7 @@ fn assert_surface_interpolation_points(surface: &cadmpeg_ir::geometry::nurbs::Nu
     }
 }
 
-fn points_match(points: &[cadmpeg_ir::units::FinitePoint3], expected: &[[f64; 3]]) -> bool {
+fn points_match(points: &[cadmpeg_ir::scalar::FinitePoint3], expected: &[[f64; 3]]) -> bool {
     points.len() == expected.len()
         && points.iter().zip(expected).all(|(actual, expected)| {
             let actual = actual.get();

@@ -11,8 +11,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::ParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::CadIr;
 
 pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {

@@ -3,8 +3,8 @@
 
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, Magnification, NonNegativeReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
 
 /// At least two finite, spatially distinct chart points with native parameters.
 #[derive(Debug, Clone, PartialEq)]
@@ -249,8 +249,11 @@ impl ChartPreamble {
     ) -> Result<Self, &'static str> {
         let base_parameter =
             FiniteReal::new(base_parameter).ok_or("base_parameter: must be finite")?;
-        let base_scale =
-            NonZeroReal::new(base_scale).ok_or("base_scale: must be finite and nonzero")?;
+        let base_scale = if base_scale == MISSING_PARAMETER {
+            return Err("base_scale: must not be the null real sentinel");
+        } else {
+            NonZeroReal::new(base_scale).ok_or("base_scale: must be finite and nonzero")?
+        };
         let chordal_error = if chordal_error == MISSING_PARAMETER {
             None
         } else {
@@ -523,6 +526,22 @@ mod tests {
     }
 
     #[test]
+    fn chart_preamble_rejects_null_and_zero_or_non_finite_base_scale() {
+        for scale in [
+            MISSING_PARAMETER,
+            0.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            let err = ChartPreamble::new(0.0, scale, 0.01, 0.0).unwrap_err();
+            assert!(err.contains("base_scale"), "{scale}: {err}");
+        }
+        assert!(ChartPreamble::new(0.0, 1.0, 0.01, 0.0).is_ok());
+        assert!(ChartPreamble::new(0.0, -2.0, 0.01, 0.0).is_ok());
+    }
+
+    #[test]
     fn chart_samples_require_paired_values_and_two_endpoints() {
         let points = vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
         let make_samples = |points, parameters| {
@@ -595,7 +614,7 @@ mod tests {
 mod admission_tests {
     use super::{ChartPreamble, ChartSamples};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     fn points() -> Vec<FinitePoint3> {
         [0.0, 1000.0, 2000.0]

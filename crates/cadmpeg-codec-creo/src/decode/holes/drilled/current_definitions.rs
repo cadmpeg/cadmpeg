@@ -96,6 +96,22 @@ fn dimension_core_is_bounded(
         && view.u8().map(u32::from) == Some(row.external_id)
 }
 
+pub(in crate::decode::holes) fn current_entry_range(
+    scan: &ContainerScan<'_>,
+    feature_id: u32,
+) -> Option<Range<usize>> {
+    let definitions = exactly_one(
+        scan.framing
+            .sections
+            .iter()
+            .filter(|section| section.name() == "FeatDefs"),
+    )?;
+    let source = scan.framing.data.as_ref();
+    let section = source.get(definitions.offset()..definitions.end())?;
+    let local = entry_range(section, feature_id, scan.features.rows.len())?;
+    Some(definitions.offset() + local.start..definitions.offset() + local.end)
+}
+
 pub(super) fn current_dimension_table<'a>(
     scan: &'a ContainerScan<'_>,
     recipe: &FeatureEntityTable,
@@ -107,12 +123,6 @@ pub(super) fn current_dimension_table<'a>(
             .iter()
             .filter(|section| section.name() == "AllFeatur"),
     )?;
-    let definitions = exactly_one(
-        scan.framing
-            .sections
-            .iter()
-            .filter(|section| section.name() == "FeatDefs"),
-    )?;
     let row = exactly_one(scan.features.rows.iter().filter(|row| {
         row.feature_id == recipe.feature_id
             && row.root_schema_class == Some(SchemaClass::Hole)
@@ -123,9 +133,7 @@ pub(super) fn current_dimension_table<'a>(
         && recipe.offset < row.body_offset.checked_add(row.body.len())?)
     .then_some(())?;
     let source = scan.framing.data.as_ref();
-    let section = source.get(definitions.offset()..definitions.end())?;
-    let local = entry_range(section, recipe.feature_id, scan.features.rows.len())?;
-    let range = definitions.offset() + local.start..definitions.offset() + local.end;
+    let range = current_entry_range(scan, recipe.feature_id)?;
     let depth = family.depth_external_id();
     let mut tables = BTreeMap::new();
     for definition in &scan.features.definitions {

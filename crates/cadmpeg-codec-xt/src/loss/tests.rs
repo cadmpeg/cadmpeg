@@ -65,6 +65,7 @@ fn code_strings_are_pinned() {
             "writer.face-omitted",
             "writer.edge-curve-omitted",
             "writer.pcurve-fitted",
+            "writer.curve-fitted",
             "writer.edge-interval-from-vertices",
         ]
     );

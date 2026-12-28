@@ -209,8 +209,8 @@ fn torus_face(sense: cadmpeg_ir::topology::Sense) -> cadmpeg_asm::brep::AsmBrep 
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
-    use cadmpeg_ir::topology::{ParameterInterval, Sense};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::{FinitePoint3, ParameterInterval};
+    use cadmpeg_ir::topology::Sense;
 
     let [x, z] = [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)];
     let y = Vector3::new(0.0, 1.0, 0.0);

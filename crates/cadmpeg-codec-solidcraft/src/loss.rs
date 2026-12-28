@@ -22,6 +22,9 @@ pub(crate) enum SolidcraftLossCode {
     BlobMissing,
     BlobDigestMismatch,
     BlobUnreferenced,
+    /// A patched container dropped `provenance/` members because the document
+    /// no longer matches the signed save log.
+    ProvenanceStale,
     PayloadUndecoded,
     HistoryUndecoded,
     ParametersUndecoded,
@@ -49,6 +52,7 @@ pub(crate) enum SolidcraftLossCode {
     NativeValueOmitted,
     AssemblyJointUnresolved,
     AssemblyJointCopyAssumed,
+    AssemblyJointLimitsReordered,
     AssemblyJointLimitsUnread,
     AssemblyOccurrenceUnplaced,
     AssemblyPlacementUnread,
@@ -63,6 +67,9 @@ pub(crate) enum SolidcraftLossCode {
     WriterTextParameterOmitted,
     WriterSpreadsheetLayoutOmitted,
     WriterDatumOmitted,
+    /// A live datum plane keeps its emitted frame; its resolved `x_axis` or
+    /// in-plane origin differed from the emitted frame.
+    WriterDatumFrameAdjusted,
     WriterSketchRelationOmitted,
     WriterSketchTextOmitted,
     WriterSketchJointAssumed,
@@ -81,6 +88,12 @@ pub(crate) enum SolidcraftLossCode {
     WriterLookOmitted,
     /// The writer counts fewer bodies than a part has, and assumes that the written features make all of them.
     WriterFeatureBodiesAssumed,
+    /// A pattern count expression was not whole and was rounded to the nearest integer.
+    HistoryPatternCountRounded,
+    /// A parameter name that matches a unit name was resolved as the parameter in all positions.
+    HistoryUnitParamAssumed,
+    /// An unparenthesized unary minus before a power operator was grouped as `(-a)^b`.
+    HistoryPowerSignAssumed,
 }
 
 impl SolidcraftLossCode {
@@ -93,6 +106,7 @@ impl SolidcraftLossCode {
         Self::BlobMissing,
         Self::BlobDigestMismatch,
         Self::BlobUnreferenced,
+        Self::ProvenanceStale,
         Self::PayloadUndecoded,
         Self::HistoryUndecoded,
         Self::ParametersUndecoded,
@@ -120,6 +134,7 @@ impl SolidcraftLossCode {
         Self::NativeValueOmitted,
         Self::AssemblyJointUnresolved,
         Self::AssemblyJointCopyAssumed,
+        Self::AssemblyJointLimitsReordered,
         Self::AssemblyJointLimitsUnread,
         Self::AssemblyOccurrenceUnplaced,
         Self::AssemblyPlacementUnread,
@@ -134,6 +149,7 @@ impl SolidcraftLossCode {
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
         Self::WriterDatumOmitted,
+        Self::WriterDatumFrameAdjusted,
         Self::WriterSketchRelationOmitted,
         Self::WriterSketchTextOmitted,
         Self::WriterSketchJointAssumed,
@@ -150,6 +166,9 @@ impl SolidcraftLossCode {
         Self::WriterJointOptionOmitted,
         Self::WriterLookOmitted,
         Self::WriterFeatureBodiesAssumed,
+        Self::HistoryPatternCountRounded,
+        Self::HistoryUnitParamAssumed,
+        Self::HistoryPowerSignAssumed,
     ];
 
     #[must_use]
@@ -162,6 +181,7 @@ impl SolidcraftLossCode {
             Self::BlobMissing => "container.blob-missing",
             Self::BlobDigestMismatch => "container.blob-digest-mismatch",
             Self::BlobUnreferenced => "container.blob-unreferenced",
+            Self::ProvenanceStale => "container.provenance-stale",
             Self::PayloadUndecoded => "blob.payload-undecoded",
             Self::HistoryUndecoded => "history.features-undecoded",
             Self::ParametersUndecoded => "history.parameters-undecoded",
@@ -189,6 +209,7 @@ impl SolidcraftLossCode {
             Self::NativeValueOmitted => "history.native-value-omitted",
             Self::AssemblyJointUnresolved => "assembly.joint-unresolved",
             Self::AssemblyJointCopyAssumed => "assembly.joint-copy-assumed",
+            Self::AssemblyJointLimitsReordered => "assembly.joint-limits-reordered",
             Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
             Self::AssemblyPlacementUnread => "assembly.placement-unread",
@@ -203,6 +224,7 @@ impl SolidcraftLossCode {
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
             Self::WriterDatumOmitted => "writer.datum-omitted",
+            Self::WriterDatumFrameAdjusted => "writer.datum-frame-adjusted",
             Self::WriterSketchRelationOmitted => "writer.sketch-relation-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
             Self::WriterSketchJointAssumed => "writer.sketch-joint-assumed",
@@ -221,6 +243,9 @@ impl SolidcraftLossCode {
             Self::WriterJointOptionOmitted => "writer.joint-option-omitted",
             Self::WriterLookOmitted => "writer.look-omitted",
             Self::WriterFeatureBodiesAssumed => "writer.feature-bodies-assumed",
+            Self::HistoryPatternCountRounded => "history.pattern-count-rounded",
+            Self::HistoryUnitParamAssumed => "history.unit-param-assumed",
+            Self::HistoryPowerSignAssumed => "history.power-sign-assumed",
         }
     }
 
@@ -246,6 +271,7 @@ impl SolidcraftLossCode {
             | Self::BlobReferenceMalformed
             | Self::BlobMissing
             | Self::BlobDigestMismatch
+            | Self::ProvenanceStale
             | Self::PayloadUndecoded
             | Self::HistoryUndecoded
             | Self::ParametersUndecoded
@@ -265,6 +291,7 @@ impl SolidcraftLossCode {
             | Self::NativeValueOmitted
             | Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
+            | Self::AssemblyJointLimitsReordered
             | Self::AssemblyJointLimitsUnread
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyPlacementUnread
@@ -273,6 +300,7 @@ impl SolidcraftLossCode {
             | Self::LookOpacityUnread
             | Self::WriterHistoryStepFallback
             | Self::WriterDatumOmitted
+            | Self::WriterDatumFrameAdjusted
             | Self::WriterSketchRelationOmitted
             | Self::WriterSketchTextOmitted
             | Self::WriterSketchJointAssumed
@@ -289,7 +317,10 @@ impl SolidcraftLossCode {
             | Self::WriterJointOptionOmitted
             | Self::WriterLookOmitted
             | Self::WriterFeatureBodiesAssumed
-            | Self::WriterTextParameterOmitted => Severity::Warning,
+            | Self::WriterTextParameterOmitted
+            | Self::HistoryPatternCountRounded
+            | Self::HistoryUnitParamAssumed
+            | Self::HistoryPowerSignAssumed => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -298,7 +329,7 @@ impl SolidcraftLossCode {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
-            Self::BlobReferenceMalformed | Self::BlobDigestMismatch => {
+            Self::BlobReferenceMalformed | Self::BlobDigestMismatch | Self::ProvenanceStale => {
                 LossTaxonomy::IntegrityFailure
             }
             Self::BlobMissing | Self::BlobUnreferenced | Self::PayloadUndecoded => {
@@ -319,11 +350,16 @@ impl SolidcraftLossCode {
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSketchPlaneBaked
             | Self::WriterDatumOmitted
+            | Self::WriterDatumFrameAdjusted
             | Self::WriterSketchRelationOmitted
             | Self::SelectionUnread
+            | Self::HistoryPatternCountRounded
+            | Self::HistoryUnitParamAssumed
+            | Self::HistoryPowerSignAssumed
             | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
+            | Self::AssemblyJointLimitsReordered
             | Self::AssemblyJointLimitsUnread
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyPlacementUnread
@@ -396,6 +432,7 @@ mod tests {
                 "container.blob-missing",
                 "container.blob-digest-mismatch",
                 "container.blob-unreferenced",
+                "container.provenance-stale",
                 "blob.payload-undecoded",
                 "history.features-undecoded",
                 "history.parameters-undecoded",
@@ -423,6 +460,7 @@ mod tests {
                 "history.native-value-omitted",
                 "assembly.joint-unresolved",
                 "assembly.joint-copy-assumed",
+                "assembly.joint-limits-reordered",
                 "assembly.joint-limits-unread",
                 "assembly.occurrence-unplaced",
                 "assembly.placement-unread",
@@ -437,6 +475,7 @@ mod tests {
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
                 "writer.datum-omitted",
+                "writer.datum-frame-adjusted",
                 "writer.sketch-relation-omitted",
                 "writer.sketch-text-omitted",
                 "writer.sketch-joint-assumed",
@@ -453,6 +492,9 @@ mod tests {
                 "writer.joint-option-omitted",
                 "writer.look-omitted",
                 "writer.feature-bodies-assumed",
+                "history.pattern-count-rounded",
+                "history.unit-param-assumed",
+                "history.power-sign-assumed",
             ]
         );
     }

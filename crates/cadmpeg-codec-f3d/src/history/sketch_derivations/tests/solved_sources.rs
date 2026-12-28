@@ -40,7 +40,13 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
             resolve_edge_source(&ctx, references, &[], &topology, &mut caches).unwrap(),
             None
         );
-        edge_from_results(&ground_results(&[line]), references, &topology, &mut caches)
+        pick_from_results(
+            ResultPickKind::Edge,
+            &ground_results(&[line]),
+            references,
+            &topology,
+            &mut caches,
+        )
     };
 
     let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
@@ -58,7 +64,13 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
     topology.faces.retain(|face| *face != 20);
     let mut caches = SketchDerivationCaches::default();
     assert_eq!(
-        edge_from_results(&ground_results(&[ALONG_X]), &faces, &topology, &mut caches),
+        pick_from_results(
+            ResultPickKind::Edge,
+            &ground_results(&[ALONG_X]),
+            &faces,
+            &topology,
+            &mut caches,
+        ),
         ResultPick::NoMatch
     );
 }
@@ -78,7 +90,13 @@ fn solved_results_select_a_face_that_the_references_leave_open() {
     }
     let results = ground_results(&[ALONG_X, ALONG_Y]);
     assert_eq!(
-        face_from_results(&results, &references, &topology, &mut caches),
+        pick_from_results(
+            ResultPickKind::Face,
+            &results,
+            &references,
+            &topology,
+            &mut caches,
+        ),
         ResultPick::One(10)
     );
 }
@@ -189,8 +207,14 @@ fn solved(
         foot_origins: foot_origin,
         linear_tolerance: 1.0e-6,
     });
-    records.points.insert((STREAM, 40), Some(42));
-    records.points.insert((STREAM, 41), Some(43));
+    records.points.insert(
+        (STREAM, 40),
+        Some((Some(42), cadmpeg_ir::math::Point2::new(0.0, 0.0))),
+    );
+    records.points.insert(
+        (STREAM, 41),
+        Some((Some(43), cadmpeg_ir::math::Point2::new(0.0, 0.0))),
+    );
     records.of(STREAM, derivation).unwrap()
 }
 
@@ -218,7 +242,13 @@ fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
         let mut caches = SketchDerivationCaches::default();
         let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
         resolve_edge_source(&ctx, &mut faces, &[], &topology, &mut caches).unwrap();
-        edge_from_results(&results, &faces, &topology, &mut caches)
+        pick_from_results(
+            ResultPickKind::Edge,
+            &results,
+            &faces,
+            &topology,
+            &mut caches,
+        )
     };
     assert_eq!(pick(&foot), ResultPick::One(100));
     assert_eq!(pick(&BTreeSet::new()), ResultPick::NoMatch);

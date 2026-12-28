@@ -43,7 +43,7 @@ fn section(axis: Vector3, offset: f64) -> CircleCurve {
     CircleCurve::try_new(
         CENTER.translated(axis, offset),
         axis,
-        cadmpeg_ir::geometry::derive_reference_direction(axis),
+        cadmpeg_ir::scalar::reference::derive_reference_direction(axis),
         (RADIUS * RADIUS - offset * offset).sqrt(),
     )
     .expect("valid section")

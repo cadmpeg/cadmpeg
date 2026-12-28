@@ -15,19 +15,22 @@
 //! The CADIR writer leaves a record past a bound out the same way, without
 //! the part (§3.4).
 
+use crate::arenas::{records, records_mut, Arena, Holder, Seed};
+use crate::document::stored_deltas;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
-use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use crate::annotations::Removed;
+use crate::brep::Topology;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
-use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
+use crate::document::{ArenaName, CadIr};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::native_refs;
@@ -39,99 +42,12 @@ use crate::source_fidelity::SourceFidelity;
 use crate::topology::Coedge;
 use crate::unknown::part::GivenUpPart;
 
-mod restate;
+pub(crate) mod outside;
+mod references;
+pub(crate) mod restate;
 pub(crate) mod stand_in;
 
 use restate::{names, Restate, Schema};
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Arena {
-    Home {
-        home: &'static str,
-        field: &'static str,
-    },
-    Native {
-        codec: String,
-        arena: String,
-    },
-}
-
-impl Arena {
-    pub fn home(home: &str, field: &str) -> Option<Self> {
-        let home = ArenaHome::parse(home)?;
-        ArenaName::ALL
-            .iter()
-            .find(|arena| arena.home() == home && arena.key() == field)
-            .map(|arena| Self::Home {
-                home: home.as_str(),
-                field: arena.key(),
-            })
-    }
-
-    pub(crate) fn identifies(&self) -> bool {
-        !matches!(
-            self,
-            Self::Home {
-                home: "design",
-                field: "scopes",
-            }
-        )
-    }
-
-    fn holds_states(&self) -> bool {
-        self.is_evaluations()
-            || matches!(
-                self,
-                Self::Home {
-                    home: "process",
-                    field: "states",
-                }
-            )
-    }
-
-    pub(crate) fn is_evaluations(&self) -> bool {
-        matches!(
-            self,
-            Self::Home {
-                home: "design",
-                field: "evaluations",
-            }
-        )
-    }
-
-    pub(crate) fn kind(&self) -> &'static str {
-        match self {
-            Self::Home { field, .. } => field,
-            Self::Native { .. } => "native",
-        }
-    }
-
-    pub fn classes(&self) -> Vec<ArenaClass> {
-        match self {
-            Self::Home { home, field } => ArenaName::ALL
-                .iter()
-                .filter(|arena| arena.home().as_str() == *home && arena.key() == *field)
-                .map(|arena| arena.class())
-                .collect(),
-            Self::Native { .. } => ArenaClass::ALL.to_vec(),
-        }
-    }
-}
-
-impl std::fmt::Display for Arena {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Home { home, field } => write!(f, "{home}.{field}"),
-            Self::Native { codec, arena } => write!(f, "native.{codec}.{arena}"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Seed {
-    pub arena: Arena,
-    pub id: String,
-}
 
 #[derive(Debug, Default)]
 pub struct Released {
@@ -210,40 +126,7 @@ fn list<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
     ids.into_iter().collect::<Vec<_>>().join(", ")
 }
 
-#[derive(Debug)]
-pub(crate) struct Holder {
-    pub(crate) arena: Arena,
-    pub(crate) id: String,
-    pub(crate) names: Vec<(String, String)>,
-}
-
 impl Holder {
-    pub(crate) fn of<'k, T: Serialize>(
-        arena: &Arena,
-        id: &str,
-        entity: &T,
-        lookup: impl Fn(&str) -> Option<&'k str>,
-    ) -> Option<Self> {
-        let value = crate::hash::finite_json::to_json_value(entity).ok()?;
-        let mut names = Vec::new();
-        crate::reference_walk::visit_edges(
-            &value,
-            "",
-            true,
-            &|text| lookup(text).into_iter().collect(),
-            &mut |path, target: &str| {
-                names.push((path.to_owned(), target.to_owned()));
-                true
-            },
-        );
-        keys(&value, "", &lookup, &mut names);
-        (!names.is_empty()).then(|| Self {
-            arena: arena.clone(),
-            id: id.to_owned(),
-            names,
-        })
-    }
-
     /// The holder `entity`, a record of `arena`, is: for a neutral record,
     /// where a field the CADIR schema types as an id, a key of a map keyed
     /// by ids, or a `native_ref` names an id that `lookup` finds (§3.3), so
@@ -285,37 +168,6 @@ impl Holder {
 fn under(path: &str, prefix: &str) -> bool {
     path.strip_prefix(prefix)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-}
-
-fn keys<'k>(
-    value: &serde_json::Value,
-    path: &str,
-    lookup: &impl Fn(&str) -> Option<&'k str>,
-    names: &mut Vec<(String, String)>,
-) {
-    match value {
-        serde_json::Value::Object(map) => {
-            for (key, child) in map {
-                if !path.is_empty() {
-                    if let Some(target) = lookup(key) {
-                        names.push((path.to_owned(), target.to_owned()));
-                    }
-                }
-                let child_path = if path.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{path}.{key}")
-                };
-                keys(child, &child_path, lookup, names);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                keys(item, path, lookup, names);
-            }
-        }
-        _ => {}
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -589,43 +441,6 @@ fn typed_targets<T: EntitySchema>(
     Some(targets)
 }
 
-/// Adds to the references `$references` the names the records `$records`
-/// of the arena `$arena` of the home `$home` hold: by
-/// [`References::add_records`] for a home whose records have typed
-/// references, and by [`References::add`] otherwise.
-macro_rules! add_references {
-    (geometry, $references:ident, $arena:expr, $records:expr) => {
-        $references.add_records($arena, $records)
-    };
-    (model, $references:ident, $arena:expr, $records:expr) => {
-        $references.add_records($arena, $records)
-    };
-    ($home:ident, $references:ident, $arena:expr, $records:expr) => {
-        for entity in $records {
-            $references.add(
-                $arena,
-                $crate::schema::ArenaRecord::record_identity(entity),
-                entity,
-            );
-        }
-    };
-}
-pub(crate) use add_references;
-
-pub(crate) fn record_text<T: Serialize>(copies: &[T]) -> String {
-    fn text<U: Serialize + ?Sized>(value: &U) -> String {
-        crate::hash::finite_json::to_compact_canonical_json_string(value).unwrap_or_else(|_| {
-            crate::hash::finite_json::to_json_value(value)
-                .map(|value| value.to_string())
-                .unwrap_or_default()
-        })
-    }
-    match copies {
-        [one] => text(one),
-        copies => text(copies),
-    }
-}
-
 /// Gives up each seed, in order, as a part (§3.3): states it in its stand-in
 /// or removes it, and adds its `unknowns` stub to `codec`'s namespace and its
 /// canonical JSON to `fidelity` as an `untyped` retained record. The
@@ -688,8 +503,14 @@ pub(crate) fn give_up(
     Ok(losses)
 }
 
-/// Removes each seed, in order: every copy of it, each record that needs
-/// it, transitively, and each mark a record that holds it by a parent
+#[derive(Clone, Copy)]
+pub(crate) enum ReleaseMode {
+    Drop,
+    Unstate,
+}
+
+/// Removes or unstates each seed, in order: every copy of it, each record that
+/// needs it, transitively, and each mark a record that holds it by a parent
 /// pointer or as a member takes (§3.3). A seed an earlier seed's removal
 /// dropped is skipped.
 ///
@@ -697,31 +518,16 @@ pub(crate) fn give_up(
 ///
 /// A resource refusal for a rewritten `unknowns` arena or for the walk of
 /// the carriers.
-pub(crate) fn drop_records(
+pub(crate) fn release_records(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     seeds: Vec<Seed>,
+    mode: ReleaseMode,
 ) -> Result<Vec<(Seed, Released)>, CodecError> {
-    release_records(ctx, ir, seeds, remove)
-}
-
-pub(crate) fn unstate_records(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    seeds: Vec<Seed>,
-) -> Result<Vec<(Seed, Released)>, CodecError> {
-    release_records(ctx, ir, seeds, unstate)
-}
-
-type Release =
-    fn(&DecodeContext<'_>, &mut CadIr, &mut Cascade, &Seed) -> Result<Option<Released>, CodecError>;
-
-fn release_records(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    seeds: Vec<Seed>,
-    release: Release,
-) -> Result<Vec<(Seed, Released)>, CodecError> {
+    let release = match mode {
+        ReleaseMode::Drop => remove,
+        ReleaseMode::Unstate => unstate,
+    };
     let mut cascade = Cascade::new(ctx, ir, NativeLinks::Read, &BTreeSet::new())?;
     let mut released_seeds = Vec::new();
     for seed in seeds {
@@ -771,6 +577,39 @@ pub(crate) fn drop_records_needing(
     )?;
     release_listed(ir, &mut cascade.listed, &BTreeSet::new(), &mut released);
     Ok(released)
+}
+
+pub(crate) fn restate_expression_records(
+    ir: &mut CadIr,
+    records: &BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
+) -> Vec<crate::arenas::Seed> {
+    if !records
+        .values()
+        .any(|bound| *bound == crate::bounds::Bound::Expression)
+    {
+        return Vec::new();
+    }
+    ir.finalize();
+    let seeds: Vec<crate::arenas::Seed> = records
+        .iter()
+        .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
+        .filter_map(|(place, _)| ir.record_at(place))
+        .collect();
+    restate_past_the_bound(ir, &seeds)
+}
+
+pub(crate) fn seeds_past_bounds(
+    ir: &mut CadIr,
+    records: &BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
+) -> BTreeMap<crate::arenas::Seed, crate::bounds::Bound> {
+    if records.is_empty() {
+        return BTreeMap::new();
+    }
+    ir.finalize();
+    records
+        .iter()
+        .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
+        .collect()
 }
 
 /// States `Source` each expression of the records of each seed whose tree
@@ -829,7 +668,7 @@ impl Lazy {
         let mut stated = self.stated_now.borrow_mut();
         let stated = stated.get_or_insert_with(|| {
             let mut named_ids = BTreeSet::new();
-            for (_, delta) in stored(ir) {
+            for (_, _, delta) in stored_deltas(ir) {
                 if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
                     named(&delta, &mut named_ids);
                 }
@@ -978,7 +817,7 @@ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String
     });
     let left_out = copies.checked_sub(1).filter(|_| replaced)?;
     if left_out > 0 {
-        ir.repeated_ids(crate::document::DifferingCopies::Keep);
+        ir.repeated_ids(crate::arenas::DifferingCopies::Keep);
     }
     Some((left_out, before.difference(&after).cloned().collect()))
 }
@@ -1369,24 +1208,6 @@ pub(crate) fn take(ir: &mut CadIr, arena: &Arena, id: &str) -> usize {
     }
 }
 
-pub(crate) fn records<'a, T: ArenaRecord>(records: &'a [T], id: &str) -> &'a [T] {
-    let start = records.partition_point(|record| record.record_identity() < id);
-    let length = records[start..]
-        .iter()
-        .take_while(|record| record.record_identity() == id)
-        .count();
-    &records[start..start + length]
-}
-
-pub(crate) fn records_mut<'a, T: ArenaRecord>(records: &'a mut [T], id: &str) -> &'a mut [T] {
-    let start = records.partition_point(|record| record.record_identity() < id);
-    let length = records[start..]
-        .iter()
-        .take_while(|record| record.record_identity() == id)
-        .count();
-    &mut records[start..start + length]
-}
-
 fn parents(ir: &CadIr, arena: &Arena, id: &str) -> Vec<String> {
     let Arena::Home {
         home: "geometry",
@@ -1586,48 +1407,36 @@ fn unstatable_members(ir: &CadIr, holder: &Holder, gone: &BTreeSet<String>) -> B
 
 const STATE_DELTA: &str = "content.delta";
 
+macro_rules! arena_deltas {
+    ($ir:expr, $arena:expr, $id:expr, $records:ident, $iter:ident, $as:ident $(, $m:ident)?) => {
+        match $arena {
+            Arena::Home {
+                home: "design",
+                field: "evaluations",
+            } => $records(&$($m)? $ir.design.evaluations, $id)
+                .$iter()
+                .filter_map(|evaluation| evaluation.content.$as())
+                .map(|content| &$($m)? content.delta)
+                .collect(),
+            Arena::Home {
+                home: "process",
+                field: "states",
+            } => $records(&$($m)? $ir.process.states, $id)
+                .$iter()
+                .filter_map(|state| state.content.$as())
+                .map(|content| &$($m)? content.delta)
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+}
+
 fn deltas<'a>(ir: &'a CadIr, arena: &Arena, id: &str) -> Vec<&'a StateDelta> {
-    match arena {
-        Arena::Home {
-            home: "design",
-            field: "evaluations",
-        } => records(&ir.design.evaluations, id)
-            .iter()
-            .filter_map(|evaluation| evaluation.content.as_ref())
-            .map(|content| &content.delta)
-            .collect(),
-        Arena::Home {
-            home: "process",
-            field: "states",
-        } => records(&ir.process.states, id)
-            .iter()
-            .filter_map(|state| state.content.as_ref())
-            .map(|content| &content.delta)
-            .collect(),
-        _ => Vec::new(),
-    }
+    arena_deltas!(ir, arena, id, records, iter, as_ref)
 }
 
 fn deltas_mut<'a>(ir: &'a mut CadIr, arena: &Arena, id: &str) -> Vec<&'a mut StateDelta> {
-    match arena {
-        Arena::Home {
-            home: "design",
-            field: "evaluations",
-        } => records_mut(&mut ir.design.evaluations, id)
-            .iter_mut()
-            .filter_map(|evaluation| evaluation.content.as_mut())
-            .map(|content| &mut content.delta)
-            .collect(),
-        Arena::Home {
-            home: "process",
-            field: "states",
-        } => records_mut(&mut ir.process.states, id)
-            .iter_mut()
-            .filter_map(|state| state.content.as_mut())
-            .map(|content| &mut content.delta)
-            .collect(),
-        _ => Vec::new(),
-    }
+    arena_deltas!(ir, arena, id, records_mut, iter_mut, as_mut, mut)
 }
 
 /// The ids of the records the deltas of the copies of `id` in `arena`
@@ -1791,9 +1600,9 @@ fn withdrawn(
     if bodies.is_empty() {
         return Ok(plan);
     }
-    let others: Vec<&StateDelta> = stored(ir)
-        .filter(|(state, _)| *state != holder)
-        .map(|(_, delta)| delta)
+    let others: Vec<&StateDelta> = stored_deltas(ir)
+        .filter(|(_, state, _)| *state != holder)
+        .map(|(_, _, delta)| delta)
         .collect();
     let mut outside = ids(&ir.geometry);
     for other in &others {
@@ -1877,7 +1686,7 @@ fn mentions<T: Serialize + ?Sized>(value: &T, gone: &BTreeSet<String>) -> bool {
 
 fn states_naming(ir: &CadIr) -> HashMap<String, BTreeSet<String>> {
     let mut naming: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for (state, delta) in stored(ir) {
+    for (_, state, delta) in stored_deltas(ir) {
         let Ok(delta) = crate::hash::finite_json::to_json_value(delta) else {
             continue;
         };
@@ -1941,18 +1750,6 @@ fn names_naming(ir: &CadIr) -> HashMap<String, BTreeSet<EntityRef>> {
         }
     }
     naming
-}
-
-pub(crate) fn stored(ir: &CadIr) -> impl Iterator<Item = (&str, &StateDelta)> {
-    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
-        let content = evaluation.content.as_ref()?;
-        Some((evaluation.id.as_str(), &content.delta))
-    });
-    let states = ir.process.states.iter().filter_map(|state| {
-        let content = state.content.as_ref()?;
-        Some((state.id.as_str(), &content.delta))
-    });
-    evaluations.chain(states)
 }
 
 pub(crate) fn named(value: &serde_json::Value, ids: &mut BTreeSet<String>) {

@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::design_read::sketches::{self, Helper, SketchGeometryDefinition as Geometry};
@@ -734,8 +734,8 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::document::Design;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::{Angle, Length};
-    use cadmpeg_ir::units::FinitePoint2;
     use cadmpeg_test_support::design::bare_feature;
     use cadmpeg_test_support::ids::mint;
     use std::collections::{BTreeSet, HashMap, HashSet};

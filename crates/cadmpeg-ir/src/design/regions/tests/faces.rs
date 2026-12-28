@@ -23,7 +23,7 @@ use crate::design::selection::{
 };
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::scalar::FiniteReal;
-use crate::units::UnitVector2;
+use crate::scalar::UnitVector2;
 
 fn key(entity: &crate::design::ids::SketchEntityId) -> &str {
     entity.as_str().rsplit('#').next().expect("key")

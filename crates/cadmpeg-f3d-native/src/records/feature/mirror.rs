@@ -5,7 +5,7 @@ use super::patterns::DesignPlane;
 use crate::records::identity::Located;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_count, u32, "count");
@@ -313,19 +313,20 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
             return Err("count and count_record_index must occur together".into());
         }
         let stitch_tolerance = match (
-            wire.stitch_tolerance,
+            crate::records::identity::Located::from_wire(
+                wire.stitch_tolerance,
+                wire.stitch_tolerance_offset,
+                "stitch_tolerance",
+            )?,
             wire.stitch_tolerance_record_index,
-            wire.stitch_tolerance_offset,
         ) {
-            (None, None, None) => None,
-            (Some(value), Some(owner_record_index), Some(offset)) => {
-                Some(DesignMirrorStitchTolerance {
-                    value: PositiveReal::new(value)
-                        .ok_or("stitch_tolerance must be positive and finite")?,
-                    offset,
-                    owner_record_index,
-                })
-            }
+            (None, None) => None,
+            (Some(located), Some(owner_record_index)) => Some(DesignMirrorStitchTolerance {
+                value: PositiveReal::new(located.value)
+                    .ok_or("stitch_tolerance must be positive and finite")?,
+                offset: located.offset,
+                owner_record_index,
+            }),
             _ => return Err("stitch_tolerance, stitch_tolerance_record_index and stitch_tolerance_offset must occur together".into()),
         };
         Ok(Self {

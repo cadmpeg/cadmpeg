@@ -106,10 +106,10 @@ fn bottom(value: &operation::Hole) -> Option<HoleBottom> {
     }
 }
 
-fn hole_direction(placements: &[HolePlacement]) -> Option<cadmpeg_ir::units::UnitVector3> {
+fn hole_direction(placements: &[HolePlacement]) -> Option<cadmpeg_ir::scalar::UnitVector3> {
     let directions = placements.iter().map(|placement| match placement {
         HolePlacement::Directed { direction, .. } => {
-            cadmpeg_ir::units::UnitVector3::normalized_nonzero((*direction).into())
+            cadmpeg_ir::scalar::UnitVector3::normalized_nonzero((*direction).into())
         }
         HolePlacement::Axis { .. } => None,
     });

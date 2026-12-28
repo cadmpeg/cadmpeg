@@ -18,7 +18,7 @@ fn streams_of_kinds(sheets: &[bool]) -> Vec<(String, Vec<u8>)> {
         .map(|(index, &sheet)| Body::numbered("Bracket", &numbering, index, sheet))
         .collect::<Result<Vec<_>, _>>()
         .expect("bodies number");
-    skeleton(&Facts {
+    let (streams, dropped) = skeleton(&Facts {
         numbering,
         name: "Bracket",
         active: "Default",
@@ -26,7 +26,9 @@ fn streams_of_kinds(sheets: &[bool]) -> Vec<(String, Vec<u8>)> {
         bodies: &bodies,
         linear_resolution: cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
     })
-    .expect("the skeleton writes")
+    .expect("the skeleton writes");
+    assert!(dropped.is_empty());
+    streams
 }
 
 fn stream<'a>(streams: &'a [(String, Vec<u8>)], name: &str) -> &'a [u8] {
@@ -188,7 +190,7 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     let features = [super::Feature::Sketch(top_sketch())];
     let numbering = Numbering::new(1, &features).expect("the part numbers");
     let bodies = [Body::numbered("Bracket", &numbering, 0, false).expect("body numbers")];
-    let streams = skeleton(&Facts {
+    let (streams, dropped) = skeleton(&Facts {
         numbering,
         name: "Bracket",
         active: "Default",
@@ -197,6 +199,7 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
         linear_resolution: cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
     })
     .expect("the skeleton writes");
+    assert!(dropped.is_empty());
     let config = stream(&streams, "Contents/Config-0");
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
     let arena = DecodeArena::new();
@@ -238,7 +241,7 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
             reversed: false,
         }),
     ];
-    let streams = skeleton(&Facts {
+    let (streams, dropped) = skeleton(&Facts {
         numbering: Numbering::new(0, &features).expect("the part numbers"),
         name: "Bracket",
         active: "Default",
@@ -247,6 +250,7 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
         linear_resolution: cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
     })
     .expect("the skeleton writes");
+    assert!(dropped.is_empty());
     let config = stream(&streams, "Contents/Config-0");
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
     let arena = DecodeArena::new();
