@@ -230,6 +230,32 @@ fn decode_explicit_empty_partition_and_deltas_as_an_empty_model() {
     }));
 }
 
+/// A partition of its WORLD record alone states that the part has no body.
+#[test]
+fn a_partition_that_reads_to_its_end_without_a_body_is_an_empty_model() {
+    use crate::test_support::parasolid::sequence::direct_sequence_of;
+    use cadmpeg_parasolid::test_support::sequence::F::{I, L, P};
+
+    let mut world = vec![P(1); 7];
+    world.extend([L(true), P(1), I(1), I(1)]);
+    let (stream, _) = direct_sequence_of("SCH_999_13006", &[(101, 2, world)]);
+    let losses = |payload: &[u8]| {
+        let mut source = outer_header();
+        source.extend(make_block(0x41, "Contents/Config-0-Partition", payload));
+        let decoded = SldprtCodec
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap();
+        assert!(decoded.ir().geometry.bodies.is_empty());
+        let code = SldprtLossCode::GeometryParasolidNotTransferred.kind();
+        decoded.report().losses.iter().any(|loss| loss.code == code)
+    };
+    assert!(!losses(&stream));
+    assert!(
+        losses(&stream[..stream.len() - 6]),
+        "a stream that ends early"
+    );
+}
+
 #[test]
 fn metadata_fallback_binds_resolved_feature_scalars() {
     let mut source = synthetic_sldprt();

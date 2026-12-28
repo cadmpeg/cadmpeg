@@ -2264,6 +2264,7 @@ impl CompactInputKey {
         cache_fit_tolerance: Option<f64>,
     ) -> Option<Self> {
         let mut key = Self::default();
+        let mut aliases = HashMap::with_hasher(FastBuildHasher::default());
         key.solved_curve(owner.geometry.solved()?)?;
         key.numbers(&[index.ir().tolerances.linear.get()])?;
         key.optional(cache_fit_tolerance)?;
@@ -2281,16 +2282,15 @@ impl CompactInputKey {
                 continue;
             };
             key.add([2].into_iter())?;
-            let solved = surface.geometry.solved()?;
-            key.surface(solved)?;
+            support_endpoint_surface(&mut key, index, surface_id, &mut aliases, 0)?;
             let surface_fit = index
                 .procedural_surface_for_surface(
                     surface_id.as_str(),
                     cadmpeg_ir::index::StandardIndex,
                 )
                 .and_then(cadmpeg_ir::geometry::ProceduralSurface::cache_fit_tolerance)
-                .or_else(|| match solved {
-                    SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs.cache_fit_tolerance(),
+                .or_else(|| match surface.geometry.solved() {
+                    Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => nurbs.cache_fit_tolerance(),
                     _ => None,
                 })
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
@@ -2302,6 +2302,96 @@ impl CompactInputKey {
             key.pcurve(&pcurve.geometry)?;
         }
         Some(key)
+    }
+}
+
+/// The deepest support chain an endpoint-check key encodes; a deeper chain
+/// has no key and is checked without the memo.
+const SUPPORT_ENDPOINT_CHAIN_DEPTH: usize = 16;
+
+/// Every input the model evaluation of support `id` reads, as the model
+/// surface walk takes it: the solved geometry where the walk evaluates the
+/// solved cache, and the construction and its supports where the walk
+/// evaluates the construction. A surface reached twice is keyed by the order
+/// it was first reached, so two keys agree only on the same support graph. A
+/// construction the key does not encode leaves the check without a key.
+fn support_endpoint_surface(
+    key: &mut CompactInputKey,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    id: &cadmpeg_ir::ids::SurfaceId,
+    aliases: &mut HashMap<usize, usize, FastBuildHasher>,
+    depth: usize,
+) -> Option<()> {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition as Definition;
+    if depth > SUPPORT_ENDPOINT_CHAIN_DEPTH {
+        return None;
+    }
+    let Some(carrier) = index.surfaces(id.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return key.add([0].into_iter());
+    };
+    let next = aliases.len();
+    match aliases.entry(std::ptr::from_ref(carrier).addr()) {
+        std::collections::hash_map::Entry::Occupied(entry) => {
+            return key.add([1, u64_from_index(*entry.get())].into_iter());
+        }
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert(next);
+        }
+    }
+    let solved = carrier.geometry.solved();
+    let has_cache = !matches!(solved, None | Some(SolvedSurfaceGeometry::Unknown { .. }));
+    let cached = |key: &mut CompactInputKey| {
+        key.add([2].into_iter())?;
+        key.surface(solved?)
+    };
+    let Some(owner) =
+        index.procedural_surface_for_surface(id.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return cached(key);
+    };
+    let definition = owner.definition();
+    match definition {
+        Definition::Sweep(payload) if payload.native().as_deref().is_none() => cached(key),
+        Definition::Blend(payload) if payload.native().is_none() && has_cache => cached(key),
+        Definition::Helix { .. } if has_cache => cached(key),
+        Definition::CurveBounded { support, .. } => {
+            key.add([3].into_iter())?;
+            support_endpoint_surface(key, index, support, aliases, depth + 1)
+        }
+        Definition::Subset(payload) => {
+            key.add([4].into_iter())?;
+            for range in payload.parameter_ranges() {
+                key.numbers(
+                    &range
+                        .finite_endpoints()
+                        .map(cadmpeg_ir::scalar::FiniteReal::get),
+                )?;
+            }
+            for sense in [*payload.u_sense(), *payload.v_sense()] {
+                key.add([sense.map_or(0, |sense| 1 + u64::from(sense))].into_iter())?;
+            }
+            support_endpoint_surface(key, index, payload.support(), aliases, depth + 1)
+        }
+        Definition::AxisRevolution(_)
+        | Definition::Extrusion(_)
+        | Definition::LinearSweep(_)
+        | Definition::Revolution(_)
+        | Definition::Helix { .. }
+        | Definition::Ruled { .. }
+        | Definition::Sum(_)
+        | Definition::Sweep(_)
+        | Definition::VariableBlend(_)
+        | Definition::Blend(_)
+        | Definition::RollingBallJet(_)
+        | Definition::Replica { .. } => None,
+        _ => match definition.uniform_offset() {
+            Some((support, distance)) => {
+                key.add([5].into_iter())?;
+                key.numbers(&[distance.get()])?;
+                support_endpoint_surface(key, index, support, aliases, depth + 1)
+            }
+            None => cached(key),
+        },
     }
 }
 
