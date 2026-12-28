@@ -242,85 +242,34 @@ fn bounded_cylinder_envelope_selects_the_circle_interval() {
     }
 }
 
-fn synthetic_bounded_cylinder_scan(
-    face_id: u8,
-    angular_bounds: [f64; 2],
-    axial_bounds: [f64; 2],
-    origin: [f64; 3],
-    radius: f64,
-) -> crate::container::ContainerScan<'static> {
-    let encode_f64 = |out: &mut Vec<u8>, value: f64| {
-        if value == 0.0 {
-            out.push(0x18);
-        } else if value == 1.0 {
-            out.push(0xe4);
-        } else {
-            out.push(if value.to_be_bytes()[0] == 0x3f {
-                0x28
-            } else {
-                0x2d
-            });
-            out.extend_from_slice(&value.to_be_bytes()[1..]);
-        }
-    };
-    let mut payload = vec![face_id, 0x24, 4, 1, 0, 0];
-    encode_f64(&mut payload, angular_bounds[0]);
-    encode_f64(&mut payload, angular_bounds[1]);
-    encode_f64(&mut payload, axial_bounds[0]);
-    encode_f64(&mut payload, axial_bounds[1]);
-    let box_min = [
-        origin[0] - radius,
-        origin[1] - radius,
-        origin[2] + axial_bounds[0],
-    ];
-    let box_max = [
-        origin[0] + radius,
-        origin[1] + radius,
-        origin[2] + axial_bounds[1],
-    ];
-    for value in box_min.into_iter().chain(box_max) {
-        encode_f64(&mut payload, value);
-    }
-    payload.push(0xe3);
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.parameters =
-        crate::decode::with_service_context(|ctx| crate::surface::parameter_records(ctx, &payload))
-            .expect("synthetic bounded cylinder envelope");
-    scan
-}
-
 #[test]
 fn bounded_cylinder_projects_out_axial_residual_when_orienting_circle() {
     let origin = [1000.0, 0.0, 0.0];
     let radius = 0.5;
-    let scan = synthetic_bounded_cylinder_scan(
-        10,
-        [0.0, std::f64::consts::FRAC_PI_2],
-        [0.0, 4.0],
+    let frame = crate::surface::PositionalCylinderFrame::new(
         origin,
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
         radius,
-    );
-    let surfaces = [model_surface(
-        10,
-        cylinder_geometry(origin, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius),
-    )];
+        None,
+    )
+    .expect("cylinder frame");
     let mut geometry = CurveGeometry::Solved(circle_geometry(
         origin,
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
         radius,
     ));
-    let points = [[1000.5, 0.0, 1.0e-6], [1000.0, 0.5, 0.0]];
-    let selected = super::super::bounded_cylinder_circle_parameter_range(
-        &scan,
+    // z = 1e-8 passes curve_contains_points (<= 1e-7), while |dot(normalize(p0 - c), axis)| = 2e-8 > 1e-9.
+    let points = [[1000.5, 0.0, 1.0e-8], [1000.0, 0.5, 0.0]];
+    let selected = crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
         &mut geometry,
-        [10, 0],
-        (
-            &surfaces,
-            &super::super::ModelSurfacePositions::new(&surfaces),
-        ),
         points,
-        &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        [(frame, [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 4.0]])],
+        crate::decode::analytic::edges::CylinderIntervalTolerances {
+            position_scale: 1.0e-9,
+            angle_eps: 1.0e-9,
+        },
     )
     .expect("axial residual must be projected out before CircleCurve::try_new");
     assert!(selected[0].abs() < 1.0e-12);
@@ -329,11 +278,14 @@ fn bounded_cylinder_projects_out_axial_residual_when_orienting_circle() {
 
 #[test]
 fn bounded_cylinder_lifts_angles_across_seam_and_skips_full_turn() {
-    let scan = synthetic_bounded_cylinder_scan(10, [2.5, 4.0], [0.0, 4.0], [0.0, 0.0, 0.0], 2.0);
-    let surfaces = [model_surface(
-        10,
-        cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 2.0),
-    )];
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        2.0,
+        None,
+    )
+    .expect("cylinder frame");
     let mut geometry = CurveGeometry::Solved(circle_geometry(
         [0.0, 0.0, 0.0],
         [0.0, 0.0, 1.0],
@@ -342,16 +294,34 @@ fn bounded_cylinder_lifts_angles_across_seam_and_skips_full_turn() {
     ));
     let p0 = [2.0 * 2.5_f64.cos(), 2.0 * 2.5_f64.sin(), 0.0];
     let p1 = [2.0 * 4.0_f64.cos(), 2.0 * 4.0_f64.sin(), 0.0];
-    let selected = super::super::bounded_cylinder_circle_parameter_range(
-        &scan,
+    let tolerances = crate::decode::analytic::edges::CylinderIntervalTolerances {
+        position_scale: 1.0e-9,
+        angle_eps: 1.0e-9,
+    };
+    assert!(
+        crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+            &mut geometry,
+            [p0, p1],
+            [(
+                frame,
+                [[-std::f64::consts::PI, std::f64::consts::PI], [0.0, 4.0]]
+            )],
+            tolerances,
+        )
+        .is_none(),
+        "full-turn frame alone must be skipped"
+    );
+    let selected = crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
         &mut geometry,
-        [10, 0],
-        (
-            &surfaces,
-            &super::super::ModelSurfacePositions::new(&surfaces),
-        ),
         [p0, p1],
-        &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        [
+            (
+                frame,
+                [[-std::f64::consts::PI, std::f64::consts::PI], [0.0, 4.0]],
+            ),
+            (frame, [[2.5, 4.0], [0.0, 4.0]]),
+        ],
+        tolerances,
     )
     .expect("seam-crossing arc should be lifted into [2.5, 4.0]");
     assert!(selected[0].abs() < 1.0e-12);

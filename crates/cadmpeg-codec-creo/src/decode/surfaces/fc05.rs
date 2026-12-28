@@ -83,6 +83,7 @@ struct Fc05CapSpec {
     cap_offset: f64,
 }
 
+#[derive(Clone, Copy)]
 struct Fc05TransferSpec<'a> {
     cylinder_id: u32,
     axis_index: Axis,

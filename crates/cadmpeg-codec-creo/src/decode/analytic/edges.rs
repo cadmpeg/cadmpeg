@@ -767,6 +767,7 @@ pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
     forward_arc([angle; 2])
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::decode) struct CylinderIntervalTolerances {
     pub(in crate::decode) position_scale: f64,
     pub(in crate::decode) angle_eps: f64,
