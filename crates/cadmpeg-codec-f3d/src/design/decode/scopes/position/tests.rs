@@ -140,7 +140,7 @@ fn a_wrapper_that_ends_the_stream_yields_to_one_with_a_record_after_it() {
     assert!(assumptions(&bytes, &scope, &types, &positions, set_aside)
         .unwrap()
         .message
-        .contains("has priority over one whose wrapper ends the stream"));
+        .contains("has priority over another complete path"));
     bytes.extend(closing);
     let repeated = read(&bytes, &scope, &types).unwrap();
     assert!(repeated.rows[0].path_index.is_none());
@@ -158,11 +158,13 @@ fn a_budget_that_refuses_joined_path_records_leaves_the_decode_running() {
     );
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    for (limit, reads) in [(8 * 1024 * 1024, true), (64 * 1024, false)] {
+    for (limit, path) in [(8 * 1024 * 1024, Some(0)), (64 * 1024, None)] {
         policy.limits.max_retained_bytes = limit;
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let read = decode(ctx, &bytes, &records, &scope, &types, None).unwrap();
-            assert_eq!(read.is_some(), reads);
+            let (positions, _) = read.unwrap();
+            assert_eq!(positions.rows[0].path_index, path);
+            assert!(positions.rows[0].matrix.is_some());
             assert!(ctx.resource_refusal().is_none());
         });
     }
@@ -387,4 +389,50 @@ fn a_version_four_position_keeps_its_fixed_row_when_a_budget_refuses_its_joint_l
     }
     readings.dedup();
     assert_eq!(readings, [None, Some(false), Some(true)]);
+}
+
+#[test]
+fn a_path_of_one_record_has_priority_over_a_path_of_several_records() {
+    const OTHER: &str = "22222222-2222-4333-8444-555555555555";
+    let (mut bytes, scope, mut types) = fixture(&[Some(MOVED)]);
+    let start = bytes.len();
+    let append = |bytes: &mut Vec<u8>, types: &mut StreamTypes<'static>, paths: &[&[&str]]| {
+        crate::test_support::position::append_identity_locator_paths(bytes, types, 6, paths);
+    };
+    append(&mut bytes, &mut types, &[&[OCCURRENCE_KEY]]);
+    let wrapper = (start..bytes.len())
+        .rev()
+        .find(|at| {
+            crate::metastream::next_indexed_record_offset(&bytes, *at)
+                .is_some_and(|next| next == *at && next + 11 < bytes.len())
+        })
+        .unwrap();
+    bytes[wrapper + crate::layout::assembly_operand_path_wrapper::CONSTANT_ONE_BYTE] = 1;
+    let (single, set_aside) = read_marked(&bytes, &scope, &types).unwrap();
+    assert_eq!(single.paths[0].occurrence_guids().len(), 1);
+    assert!(!set_aside);
+    append(&mut bytes, &mut types, &[&[OTHER], &[OTHER]]);
+    let (positions, set_aside) = read_marked(&bytes, &scope, &types).unwrap();
+    assert_eq!(positions, single);
+    assert!(set_aside);
+}
+
+#[test]
+fn an_untyped_path_record_before_the_end_of_the_stream_keeps_the_row() {
+    let (mut bytes, scope, mut types) = fixture(&[Some(MOVED)]);
+    crate::test_support::position::append_identity_locator_path(
+        &mut bytes,
+        &mut types,
+        6,
+        &[OCCURRENCE_KEY],
+    );
+    bytes.truncate(bytes.len() - 11);
+    assert_eq!(
+        read(&bytes, &scope, &types).unwrap().rows[0].path_index,
+        Some(0)
+    );
+    types.remove(&701);
+    let positions = read(&bytes, &scope, &types).unwrap();
+    assert!(positions.rows[0].path_index.is_none());
+    assert!(positions.rows[0].matrix.is_some());
 }

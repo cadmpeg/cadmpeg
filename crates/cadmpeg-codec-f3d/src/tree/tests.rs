@@ -407,7 +407,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         scoped
             .native
             .namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
-        &[scope],
+        std::slice::from_ref(&scope),
     )
     .unwrap();
     for row in scoped
@@ -418,6 +418,21 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
     {
         row.native_ref = cadmpeg_ir::native::native_record_id(SCOPE.to_owned());
     }
+    let mut yielding = scoped.clone();
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::ComponentInsert(
+        slot,
+    ) = scope.payload_mut()
+    {
+        slot.construction.as_mut().unwrap().key_yields = true;
+    }
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        yielding
+            .native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[scope],
+    )
+    .unwrap();
     let mut canonical_key_only = ir.clone();
     canonical_key_only
         .model
@@ -444,6 +459,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
     for (mut ir, unique) in [
         (ir, true),
         (scoped, true),
+        (yielding, true),
         (canonical_key_only, true),
         (ambiguous, false),
     ] {

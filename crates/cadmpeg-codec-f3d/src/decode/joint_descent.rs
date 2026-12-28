@@ -136,6 +136,7 @@ pub(crate) fn rebind_joint_descent(
         })
         .map(|occurrence| &occurrence.id)
         .collect();
+    let mut yielded = std::collections::BTreeSet::new();
     for joint in joints.iter_mut() {
         let binding_prefix = format!("joint {}: linked assembly member", joint.id);
         losses.retain(|note| {
@@ -143,20 +144,23 @@ pub(crate) fn rebind_joint_descent(
                 || !note.message.contains(&binding_prefix)
         });
         for connector in &mut joint.connectors {
-            bind_linked_operand(
+            if bind_linked_operand(
                 &mut connector.operand,
                 joint.id.as_str(),
                 linked_assets,
                 &root_keys,
                 &complete_children,
                 losses,
-            );
+            ) {
+                yielded.insert(joint.id.clone());
+            }
         }
     }
     rebind_joints(
         &mut JointRows {
             occurrences: &ir.model.occurrences,
             inserted: &inserted,
+            yielded: &yielded,
             joints,
         },
         &children,
@@ -176,6 +180,8 @@ pub(crate) struct RootKeys {
     pub(crate) all: BTreeMap<OccurrenceId, String>,
 }
 
+/// Binds an external operand to the linked member that it names, and returns
+/// whether only a key that yields selects the member.
 pub(crate) fn bind_linked_operand(
     operand: &mut cadmpeg_f3d_native::records::feature::scope_joint::Operand,
     joint: &str,
@@ -183,12 +189,12 @@ pub(crate) fn bind_linked_operand(
     root_keys: &RootKeys,
     children: &KeyedOccurrences<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> bool {
     let OperandContainer::External {
         document: Some(document),
     } = &operand.container
     else {
-        return;
+        return false;
     };
     let select = |root_keys: &BTreeMap<OccurrenceId, String>| {
         let keyed = assets.iter().any(|(root, asset)| {
@@ -214,7 +220,8 @@ pub(crate) fn bind_linked_operand(
         candidates
     };
     let mut candidates = select(&root_keys.settled);
-    if candidates.len() != 1 {
+    let yields = candidates.len() != 1;
+    if yields {
         candidates = select(&root_keys.all);
     }
     if candidates.len() == 1 {
@@ -225,10 +232,12 @@ pub(crate) fn bind_linked_operand(
             };
             operand.subelements.clear();
         }
+        yields
     } else {
         losses.push(F3dLossCode::AssemblyLinkedMemberUnjoined.note(
             format!("joint {joint}: linked assembly member has no unique source occurrence under a decoded insertion; its asset and occurrence keys stay unjoined"),
         ));
+        false
     }
 }
 
@@ -300,6 +309,8 @@ pub(crate) struct JointRows<'a> {
     pub(crate) occurrences: &'a [cadmpeg_ir::products::Occurrence],
     /// The occurrences whose key an insert gives.
     pub(crate) inserted: &'a std::collections::BTreeSet<&'a OccurrenceId>,
+    /// The joints with a linked member that only a key that yields selects.
+    pub(crate) yielded: &'a std::collections::BTreeSet<cadmpeg_ir::products::JointId>,
     pub(crate) joints: &'a mut Vec<ScopeJoint>,
 }
 
@@ -324,7 +335,7 @@ pub(crate) fn rebind_joints(
                 joint,
                 complete_children,
                 &instances,
-                model.inserted,
+                (model.inserted, model.yielded.contains(&joint_id)),
                 mode,
                 losses,
             ) {
@@ -395,7 +406,7 @@ pub(crate) fn retain_complete_joint(
     joint: &mut ScopeJoint,
     children: &KeyedOccurrences<'_>,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
-    inserted: &std::collections::BTreeSet<&OccurrenceId>,
+    (inserted, member_yields): (&std::collections::BTreeSet<&OccurrenceId>, bool),
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> bool {
@@ -417,7 +428,7 @@ pub(crate) fn retain_complete_joint(
         }
     }
     if mode == JointRebind::CompleteScopes
-        || (names_insert(joint, inserted) || has_external_operand(joint))
+        || (member_yields || names_insert(joint, inserted) || has_external_operand(joint))
             && has_qualified_operands(joint, instances)
     {
         losses.push(F3dLossCode::AssemblyJointSourceBindingAssumed.note(format!(

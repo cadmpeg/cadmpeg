@@ -842,3 +842,35 @@ pub(crate) fn read_emboss_construction(
         })
         .unwrap();
 }
+
+pub(crate) const KEYED_INSERT_ROLE: &str = "cccccccc-dddd-eeee-ffff-000000000000";
+
+/// A `Component Insert` scope of `stream` at the identity whose carrier stores `key`.
+pub(crate) fn keyed_insert(
+    stream: &str,
+    (record, carrier): (u32, u32),
+    key: &str,
+    yields: bool,
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+    };
+    let mut scope = DesignParameterScope::try_empty(
+        &format!("{stream}:design-parameter-scope#{record}"),
+        DesignFeatureKind::ComponentInsert,
+        record,
+    )
+    .unwrap();
+    if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
+        slot.construction = Some(
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "relation_record_index": 8, "carrier_record_index": carrier,
+                "neutron_role": KEYED_INSERT_ROLE, "neutron_role_offset": 259,
+                "occurrence_key": key, "occurrence_key_offset": 40, "key_yields": yields,
+                "transform": cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+            }))
+            .unwrap(),
+        );
+    }
+    scope
+}

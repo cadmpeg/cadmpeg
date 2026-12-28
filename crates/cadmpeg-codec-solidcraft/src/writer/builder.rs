@@ -1662,6 +1662,10 @@ fn assembly_imports(
     Ok(WrittenTimeline {
         frozen_imports: imports.records.len(),
         cut: lowered.features.len(),
+        reported: failure
+            .map(|(at, _)| lowered.features[at].feature.id.clone())
+            .into_iter()
+            .collect(),
         freezes: failure
             .and_then(|failure| freeze_all(ir, lowered, write, failure, &imports.records))
             .into_iter()
@@ -1806,6 +1810,10 @@ fn component_cut(
         stored_imports: done.stored_imports,
         cut: 0,
         freezes,
+        reported: refusals
+            .values()
+            .map(|(at, _)| lowered.features[*at].feature.id.clone())
+            .collect(),
     };
     Ok(Some((trial, timeline)))
 }
@@ -1868,6 +1876,24 @@ struct WrittenTimeline {
     cut: usize,
     emitted: BTreeMap<FeatureId, Vec<NonBlankString>>,
     freezes: Vec<FreezeCut>,
+    /// The refused features that a loss names.
+    reported: BTreeSet<FeatureId>,
+}
+
+/// Reports each refused feature that no freeze of `timeline` names.
+fn report_refused(lowered: &LoweredDesign, write: &FeatureWrite<'_>, timeline: &WrittenTimeline) {
+    for item in &lowered.features {
+        let id = &item.feature.id;
+        if let Some(reason) = write
+            .refused
+            .get(id)
+            .filter(|_| !timeline.reported.contains(id))
+        {
+            let effect = "The document has no record of the feature.";
+            let loss = refused_feature(&item.feature, &refuse(reason.as_str()), effect);
+            lowered.lineage.losses.borrow_mut().push(loss);
+        }
+    }
 }
 
 /// Reports that the STEP imports `targets` hold the results that `boundary`
@@ -2350,7 +2376,7 @@ fn build_document(
                     )?,
                     None => None,
                 };
-                if let Some((trial, timeline)) = cut {
+                let timeline = if let Some((trial, timeline)) = cut {
                     lowered = trial;
                     timeline
                 } else {
@@ -2362,7 +2388,9 @@ fn build_document(
                         &mut body_components,
                         failure,
                     )?
-                }
+                };
+                report_refused(&lowered, &write, &timeline);
+                timeline
             }
             Ok(done)
                 if !has_assembly && done.records.is_empty() && !ir.geometry.bodies.is_empty() =>
@@ -2675,6 +2703,7 @@ fn live_timeline(
         cut: 0,
         emitted,
         freezes,
+        reported: BTreeSet::new(),
     })
 }
 
@@ -2757,6 +2786,7 @@ fn prefix_cut(
                 stored_imports: downstream.stored_imports,
                 cut: end,
                 freezes,
+                reported: BTreeSet::new(),
             };
             return Ok((trial, timeline));
         }

@@ -74,28 +74,10 @@ fn identity_and_native_key_matches_on_distinct_children_leave_the_path_unconsume
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
 const OWN: &str = "11111111-2222-3333-4444-555555555555";
-const ROLE: &str = "cccccccc-dddd-eeee-ffff-000000000000";
+const ROLE: &str = crate::test_support::KEYED_INSERT_ROLE;
 
 fn insert(record: u32, carrier: u32, yields: bool) -> DesignParameterScope {
-    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-    let mut scope = DesignParameterScope::try_empty(
-        &format!("{STREAM}:design-parameter-scope#{record}"),
-        DesignFeatureKind::ComponentInsert,
-        record,
-    )
-    .unwrap();
-    if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
-        slot.construction = Some(
-            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "relation_record_index": 8, "carrier_record_index": carrier,
-                "neutron_role": ROLE, "neutron_role_offset": 259,
-                "occurrence_key": KEY, "occurrence_key_offset": 40, "key_yields": yields,
-                "transform": cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
-            }))
-            .unwrap(),
-        );
-    }
-    scope
+    crate::test_support::keyed_insert(STREAM, (record, carrier), KEY, yields)
 }
 
 fn reference(own: Option<&str>) -> XrefReference {
@@ -212,5 +194,18 @@ fn a_reference_takes_the_key_of_its_insert_only_without_a_key_of_its_own() {
         assert_eq!(keys.key(&references[0].id), Some(key));
         assert_eq!(keys.settled_member_key(&references[0].id), settled);
         assert_eq!(keys.key(&scopes[0].id), (!yields).then_some(KEY));
+    }
+}
+
+#[test]
+fn inserts_with_different_keys_give_their_one_reference_no_key() {
+    let references = [reference(None)];
+    let other = |key| crate::test_support::keyed_insert(STREAM, (200, 7), key, true);
+    for (scopes, expected) in [
+        ([insert(100, 7, true), other(KEY)], Some(KEY)),
+        ([insert(100, 7, true), other(OWN)], None),
+    ] {
+        let keys = OperandKeys::new(&[], &references, &scopes);
+        assert_eq!(keys.key(&references[0].id), expected);
     }
 }

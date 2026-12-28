@@ -1316,3 +1316,42 @@ fn an_origin_of_a_component_placed_twice_stands_in_the_placement_that_holds_the_
     );
     assert!(losses.is_empty(), "{losses:?}");
 }
+
+#[test]
+fn a_group_reaches_a_member_by_the_key_of_its_insert() {
+    const KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+    for (yields, twin, reached) in [
+        (true, false, true),
+        (true, true, false),
+        (false, true, true),
+    ] {
+        let (mut ir, scope_id) = linked_group(def_id("holder"), translate(4.0, 0.0, 0.0));
+        ir.model.occurrences[3].transform = Some(Transform::identity());
+        let inserts = [200, 300]
+            .map(|at| crate::test_support::keyed_insert(STREAM, (at, at + 1), KEY, yields));
+        ir.model.occurrences[3].native_ref =
+            cadmpeg_ir::native::native_record_id(inserts[0].id.clone());
+        if twin {
+            ir.model.occurrences[1].native_ref =
+                cadmpeg_ir::native::native_record_id(inserts[1].id.clone());
+        }
+        let [first, second] = inserts;
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            &service_decode_context(),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[rigid_scope(&scope_id, None), first, second],
+        )
+        .unwrap();
+        let named = connector(
+            Operand::occurrence(occ_id("holder"), "holder".into(), vec![KEY.to_owned()]),
+            Transform::identity(),
+        );
+        let joints = group(&scope_id, &member("a", Transform::identity()), &[named]);
+        state(&mut ir, &joints, &mut Vec::new());
+        let expected = if reached { 6.0 } else { 0.0 };
+        assert_transform_close(
+            ir.model.occurrences[3].transform.unwrap(),
+            translate(expected, 0.0, 0.0),
+        );
+    }
+}

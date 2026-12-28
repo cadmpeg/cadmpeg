@@ -758,7 +758,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
     }
 }
 
-fn standalone_joint_model(
+pub(super) fn standalone_joint_model(
     keys: Vec<String>,
 ) -> (Model, Vec<ScopeJoint>, cadmpeg_ir::ids::OccurrenceId) {
     use cadmpeg_ir::ids::OccurrenceId;
@@ -804,6 +804,7 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
         &mut crate::decode::joint_descent::JointRows {
             occurrences: &model.occurrences,
             inserted: &std::collections::BTreeSet::new(),
+            yielded: &std::collections::BTreeSet::new(),
             joints: &mut joints,
         },
         &children,
@@ -859,6 +860,7 @@ fn an_archive_joint_whose_path_stops_inside_an_insert_is_kept() {
             &mut crate::decode::joint_descent::JointRows {
                 occurrences: &model.occurrences,
                 inserted: &inserted,
+                yielded: &std::collections::BTreeSet::new(),
                 joints: &mut joints,
             },
             &children,
@@ -907,6 +909,7 @@ fn an_archive_joint_that_names_an_insert_stays_beside_an_unread_path() {
             &mut JointRows {
                 occurrences: &model.occurrences,
                 inserted: &inserted,
+                yielded: &std::collections::BTreeSet::new(),
                 joints: &mut joints,
             },
             &children,
@@ -965,7 +968,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut joint,
             &children,
             &instances,
-            &std::collections::BTreeSet::new(),
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -990,7 +993,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut external,
             &children,
             &instances,
-            &std::collections::BTreeSet::new(),
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -1015,7 +1018,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             &mut absent,
             &children,
             &instances,
-            &std::collections::BTreeSet::new(),
+            (&std::collections::BTreeSet::new(), false),
             crate::decode::joint_descent::JointRebind::All,
             &mut losses
         ));
@@ -1037,7 +1040,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
                 &mut invalid,
                 &missing,
                 &instances,
-                &std::collections::BTreeSet::new(),
+                (&std::collections::BTreeSet::new(), false),
                 crate::decode::joint_descent::JointRebind::All,
                 &mut losses
             ));
@@ -1076,6 +1079,7 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
             &mut crate::decode::joint_descent::JointRows {
                 occurrences: &model.occurrences,
                 inserted: &std::collections::BTreeSet::new(),
+                yielded: &std::collections::BTreeSet::new(),
                 joints: &mut joints,
             },
             &children,

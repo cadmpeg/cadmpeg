@@ -28,20 +28,7 @@ pub(super) fn state(
     let rows = positions.rows.len();
     let path_of = |row: &DesignCapturedPosition| path_of(positions.paths.get(row.path_index?)?);
     let (options, stated) = match options(ctx, positions, path_of) {
-        Ok((options, counts)) => {
-            let mut stated = String::new();
-            for (count, form) in [
-                (counts.unresolved, "only as record numbers"),
-                (counts.linked, "in part only as stored keys of a linked design"),
-            ] {
-                if count != 0 {
-                    stated.push_str(&format!(
-                        "states the occurrences of {count} captured rows {form}, and "
-                    ));
-                }
-            }
-            (Some(options), stated)
-        }
+        Ok((options, counts)) => (Some(options), stated_counts(&counts)),
         Err(limit) => (
             None,
             format!(
@@ -69,6 +56,20 @@ pub(super) fn state(
 struct Counts {
     unresolved: usize,
     linked: usize,
+}
+
+fn stated_counts(counts: &Counts) -> String {
+    [
+        (counts.unresolved, "only as record numbers"),
+        (
+            counts.linked,
+            "in part only as stored keys of a linked design",
+        ),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count != 0)
+    .map(|(count, form)| format!("states the occurrences of {count} captured rows {form}, and "))
+    .collect()
 }
 
 fn options(
@@ -206,6 +207,51 @@ mod tests {
             assert!(stated.options.is_none());
             assert!(ctx.resource_refusal().is_none());
         });
+    }
+
+    #[test]
+    fn the_omitted_text_counts_unresolved_rows_and_rows_with_native_steps() {
+        let (_, scope, _) = crate::test_support::position::fixture(&[]);
+        let row = |target| DesignCapturedPosition {
+            flag: false,
+            target: Located {
+                value: target,
+                offset: 0,
+            },
+            matrix: None,
+            path_index: None,
+            occurrence: None,
+        };
+        let positions = DesignCapturedPositions {
+            class_version: DesignPositionVersion::V6,
+            operation_base_version: None,
+            prefix: Some(DesignCapturedPrefix::default()),
+            rows: vec![row(1), row(2), row(3)],
+            paths: Vec::new(),
+        };
+        let name = cadmpeg_ir::design::names::NativeName::text(
+            cadmpeg_ir::codec_id!("f3d"),
+            cadmpeg_core::nonblank_literal!("inner"),
+        );
+        let native = PathStep::new(StepRef::Native(name));
+        let linked = OccurrencePath(vec![native]);
+        let (_, counts) = crate::test_support::with_decode_context(|ctx| {
+            options(ctx, &positions, |row| {
+                (row.target.value == 3).then(|| linked.clone())
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            counts,
+            Counts {
+                unresolved: 2,
+                linked: 1
+            }
+        );
+        let stated = stated_counts(&counts);
+        assert!(stated.contains("2 captured rows only as record numbers"));
+        assert!(stated.contains("1 captured rows in part only as stored keys"));
+        assert_eq!(stated_counts(&Counts::default()), "");
     }
 
     #[test]

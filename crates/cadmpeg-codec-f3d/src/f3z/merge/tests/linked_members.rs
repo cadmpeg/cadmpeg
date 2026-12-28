@@ -137,3 +137,79 @@ fn a_yielding_key_selects_a_member_only_where_the_settled_keys_select_none() {
         assert_eq!(losses.len(), usize::from(expected.is_none()));
     }
 }
+
+#[test]
+fn a_joint_stays_where_only_a_yielding_key_selects_its_linked_member() {
+    use super::occurrence::standalone_joint_model;
+    use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
+    const KEYS: [&str; 2] = ["insertion-key", "another-key"];
+    let id = |name: &str| OccurrenceId::mint(format!("f3d:model:occurrence#{name}")).unwrap();
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for settles in [false, true] {
+        let (mut model, mut joints, _) = standalone_joint_model(Vec::new());
+        let roots = [id("first"), id("second")];
+        let (member, local) = (id("first:child"), id("local"));
+        for name in roots.iter().chain([&member, &local]) {
+            let mut placed = model.occurrences[0].clone();
+            placed.id = name.clone();
+            model.occurrences.push(placed);
+        }
+        let mut children = KeyedChildren::new();
+        let twin = id("second:child");
+        children.insert(roots[0].clone(), CHILD, &member);
+        children.insert(roots[1].clone(), CHILD, &twin);
+        joints[0].connectors[0].operand = external(vec![CHILD.to_owned()]);
+        joints[0].connectors[1].operand =
+            Operand::occurrence(local, "local".to_owned(), vec!["unread-key".to_owned()]);
+        let all = roots
+            .iter()
+            .cloned()
+            .zip(KEYS.map(str::to_owned))
+            .collect::<BTreeMap<_, _>>();
+        let keys = RootKeys {
+            settled: if settles {
+                all.clone()
+            } else {
+                BTreeMap::new()
+            },
+            all,
+        };
+        let assets = roots.map(|root| (root, ASSET.to_owned())).into();
+        let mut losses = Vec::new();
+        let yields = bind_linked_operand(
+            &mut joints[0].connectors[0].operand,
+            "synthetic-joint",
+            &assets,
+            &keys,
+            &children,
+            &mut losses,
+        );
+        assert_eq!(yields, !settles);
+        assert!(losses.is_empty());
+        let yielded = yields.then(|| joints[0].id.clone()).into_iter().collect();
+        rebind_joints(
+            &mut JointRows {
+                occurrences: &model.occurrences,
+                inserted: &std::collections::BTreeSet::new(),
+                yielded: &yielded,
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
+            JointRebind::All,
+            &mut losses,
+        );
+        let code = if yields {
+            let container = &joints[0].connectors[0].operand.container;
+            assert!(
+                matches!(container, OperandContainer::Occurrence { occurrence, .. } if *occurrence == member)
+            );
+            crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed
+        } else {
+            assert!(joints.is_empty());
+            crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved
+        };
+        assert_eq!(crate::test_support::loss_codes(&losses), [code.kind()]);
+    }
+}

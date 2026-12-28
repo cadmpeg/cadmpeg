@@ -209,15 +209,18 @@ impl<'a> OperandKeys<'a> {
         mode: KeyMode,
         children: impl IntoIterator<Item = (P, C, &'c Occurrence)>,
     ) -> KeyedChildren<P, C> {
-        let mut index = KeyedChildren::new();
-        for (parent, value, child) in children {
-            let segment =
-                (mode == KeyMode::NativeAndSegment).then(|| super::identity_segment(&child.id));
-            for key in segment.into_iter().chain(self.native(child)) {
-                index.insert(parent.clone(), key, value);
-            }
-        }
-        index
+        index_keys(mode, children, |child| self.native(child))
+    }
+
+    /// The index without the keys that yield.
+    pub(crate) fn settled_index<'c, P: Clone + Eq + Hash, C: Copy + Eq>(
+        &self,
+        children: impl IntoIterator<Item = (P, C, &'c Occurrence)>,
+    ) -> KeyedChildren<P, C> {
+        index_keys(KeyMode::NativeAndSegment, children, |child| {
+            let record = child.native_ref.as_ref()?.as_str();
+            self.key(record).filter(|_| !self.yielding.contains(record))
+        })
     }
 
     pub(crate) fn index<'c, P: Clone + Eq + Hash, C: Copy + Eq>(
@@ -238,6 +241,23 @@ impl<'a> OperandKeys<'a> {
                 .filter_map(|child| Some((parents.get(&child.id)?.clone(), &child.id, child))),
         )
     }
+}
+
+fn index_keys<'k, 'c, P: Clone + Eq + Hash, C: Copy + Eq>(
+    mode: KeyMode,
+    children: impl IntoIterator<Item = (P, C, &'c Occurrence)>,
+    native: impl Fn(&'c Occurrence) -> Option<&'k str>,
+) -> KeyedChildren<P, C> {
+    let mut index = KeyedChildren::new();
+    for (parent, value, child) in children {
+        if mode == KeyMode::NativeAndSegment {
+            index.insert(parent.clone(), super::identity_segment(&child.id), value);
+        }
+        if let Some(key) = native(child) {
+            index.insert(parent, key, value);
+        }
+    }
+    index
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

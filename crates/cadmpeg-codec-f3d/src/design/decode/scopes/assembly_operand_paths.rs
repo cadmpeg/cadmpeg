@@ -104,32 +104,34 @@ pub(super) fn unique_envelope(
     found
 }
 
-/// The one locator path of a Position row, and whether it has priority over a
-/// path whose wrapper ends the stream.
+/// The one locator path of a Position row, and whether it has priority over
+/// another complete path. A path of one record comes first, then a path of
+/// several records, then a path whose wrapper ends the stream.
 fn position_envelope(
     bytes: &[u8],
     offsets: impl Iterator<Item = usize>,
     parse: impl FnMut(usize) -> Option<DesignAssemblyOperandPath>,
 ) -> Option<(DesignAssemblyOperandPath, bool)> {
-    let (mut followed, mut last) = ((None, 0_usize), (None, 0_usize));
+    let mut forms: [Vec<DesignAssemblyOperandPath>; 3] = Default::default();
     for path in offsets.filter_map(parse) {
         let ends_stream = usize::try_from(path.link().wrapper_byte_offset)
             .ok()
             .and_then(|at| next_indexed_record_offset(bytes, at.checked_add(1)?))
             .is_none();
-        let (held, count) = if ends_stream {
-            &mut last
+        let [one, several, last] = &mut forms;
+        let form = if ends_stream {
+            last
+        } else if super::position::joins_path_records(bytes, &path) {
+            several
         } else {
-            &mut followed
+            one
         };
-        *held = Some(path);
-        *count += 1;
+        form.push(path);
     }
-    match (followed, last) {
-        ((Some(path), 1), (_, set_aside)) => Some((path, set_aside != 0)),
-        ((None, _), (Some(path), 1)) => Some((path, false)),
-        _ => None,
-    }
+    let mut stated = forms.into_iter().filter(|form| !form.is_empty());
+    let mut first = stated.next()?;
+    let path = first.pop().filter(|_| first.is_empty())?;
+    Some((path, stated.next().is_some()))
 }
 
 pub(super) fn separate_envelopes<'p>(
@@ -179,7 +181,7 @@ fn referenced_operand_path(
             locator_record_index,
             locator_reference_offset,
             locator_at,
-            |_| Some(()),
+            |_, _| Some(()),
         )
     })
 }
@@ -246,7 +248,12 @@ pub(super) fn exact_position_operand_path(
             target.value,
             target.offset,
             at,
-            |retained| {
+            |retained, form| {
+                if form == PathForm::Position {
+                    return ctx
+                        .admit_optional(retained, 0, "state F3D Position locator path")
+                        .ok();
+                }
                 ctx.retain_bytes(retained, "retain F3D Position locator path")
                     .map_err(|error| refused = Some(error))
                     .ok()
@@ -303,6 +310,14 @@ pub(super) fn path_locator_body(bytes: &[u8], locator_at: usize) -> Option<()> {
     .then_some(())
 }
 
+/// Whether each scope can have a path, or only the identity locator of a
+/// Position row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathForm {
+    Common,
+    Position,
+}
+
 fn exact_assembly_operand_path_envelope(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -310,7 +325,7 @@ fn exact_assembly_operand_path_envelope(
     locator_record_index: u32,
     locator_reference_offset: u64,
     locator_at: usize,
-    retain_path: impl FnOnce(u64) -> Option<()>,
+    retain_path: impl FnOnce(u64, PathForm) -> Option<()>,
 ) -> Option<DesignAssemblyOperandPath> {
     let locator_class_tag = exact_indexed_header_at(bytes, locator_at, locator_record_index)?;
     let position = super::position::registered(scope, stream_types);
@@ -565,8 +580,8 @@ fn exact_assembly_operand_path_envelope(
         record_at = next;
     };
     let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
-    let wrapper_end = next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)
-        .or_else(|| position_identity.then_some(bytes.len()))?;
+    let next_record = next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?);
+    let wrapper_end = next_record.or_else(|| position_identity.then_some(bytes.len()))?;
     let (path_references, path_references_end) = located_references_at(
         bytes,
         wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_WORD)?,
@@ -612,7 +627,13 @@ fn exact_assembly_operand_path_envelope(
     let retained = u64::try_from(wrapper_at.checked_sub(path_at)?)
         .ok()?
         .checked_mul(RETAINED_BYTES_PER_SOURCE_BYTE)?;
-    retain_path(retained)?;
+    let joins_records = zero_marker_position_wrapper && path_spans.len() > 1;
+    let form = if next_record.is_none() || joins_records {
+        PathForm::Position
+    } else {
+        PathForm::Common
+    };
+    retain_path(retained, form)?;
     let mut paths = path_spans.into_iter().map(|(record_index, start, limit)| {
         if (compact_as_built || super::assembly_v3::registered(scope, stream_types))
             && !stream_types

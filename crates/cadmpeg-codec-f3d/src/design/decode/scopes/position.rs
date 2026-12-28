@@ -100,7 +100,7 @@ fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamT
 }
 
 /// Whether the zero-marker wrapper of `path` names several path records.
-fn joins_path_records(bytes: &[u8], path: &DesignAssemblyOperandPath) -> bool {
+pub(super) fn joins_path_records(bytes: &[u8], path: &DesignAssemblyOperandPath) -> bool {
     let link = path.link();
     path.record_index.checked_add(1) < Some(link.wrapper_record_index)
         && usize::try_from(link.wrapper_byte_offset)
@@ -162,7 +162,7 @@ pub(super) fn assumptions(
     }
     if path_set_aside {
         assumed.push(
-            "a locator path with a record after its wrapper has priority over one whose wrapper ends the stream (DR-550)"
+            "a locator path has priority over another complete path: first a path of one record, then a path of several records, then a path whose wrapper ends the stream (DR-550)"
                 .to_owned(),
         );
     }
@@ -203,7 +203,7 @@ fn attempt(
 }
 
 /// The captured positions of `scope`, and whether the reading sets aside a
-/// locator path whose wrapper ends the stream.
+/// complete locator path.
 pub(in crate::design) fn decode(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],

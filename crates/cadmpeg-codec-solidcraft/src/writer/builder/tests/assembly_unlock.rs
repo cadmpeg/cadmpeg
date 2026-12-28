@@ -591,6 +591,28 @@ fn an_assembly_joint_without_a_record_imports_the_bodies() {
 }
 
 #[test]
+fn each_refused_joint_of_an_assembly_has_one_loss() {
+    let (mut ir, _) = assembly_cube(false);
+    let names = ["First", "Second", "Third"];
+    for name in names {
+        let mut joint = joint_from_source();
+        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+        design::push_feature(&mut ir, name, FeatureOperation::Joint(Box::new(joint)));
+    }
+    let (_, _, imported, _, losses) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    for name in names {
+        let refused = format!("refused feature {} ", design::feature_id(name));
+        let named = losses.iter().filter(|loss| {
+            loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+                && loss.message.contains(&refused)
+        });
+        assert_eq!(named.count(), 1, "{name}");
+    }
+}
+
+#[test]
 fn omitted_markers_do_not_shift_rollback() {
     let (mut ir, part) = assembly_cube(false);
     add_place(&mut ir, "Place", Vec::new());

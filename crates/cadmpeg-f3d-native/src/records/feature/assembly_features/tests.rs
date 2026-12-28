@@ -104,3 +104,29 @@ fn a_moved_insert_carrier_requires_a_transform_that_only_the_scope_stores() {
     assert!(insert(5.0, &[scope, carrier], None).is_ok());
     assert!(insert(0.0, &[], Some(true)).is_err());
 }
+
+#[test]
+fn a_key_that_yields_requires_a_key() {
+    let insert = |key: Option<&str>, yields: bool| {
+        let mut wire = cadmpeg_core::json!({
+            "relation_record_index": 2,
+            "carrier_record_index": 1,
+            "neutron_role": "11111111-1111-1111-1111-111111111111",
+            "neutron_role_offset": 40,
+            "key_yields": yields
+        });
+        if let Some(key) = key {
+            wire["occurrence_key"] = cadmpeg_core::json!(key);
+            wire["occurrence_key_offset"] = cadmpeg_core::json!(80);
+        }
+        json::from_value::<super::DesignComponentInsertConstruction>(wire)
+    };
+    let key = Some("66666666-7777-8888-9999-aaaaaaaaaaaa");
+    assert!(insert(key, true).unwrap().key_yields);
+    assert!(insert(None, false).is_ok());
+    let error = insert(None, true).unwrap_err().to_string();
+    assert!(
+        error.contains("key_yields requires occurrence_key"),
+        "{error}"
+    );
+}
