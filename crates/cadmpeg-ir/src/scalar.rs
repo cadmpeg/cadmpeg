@@ -83,7 +83,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
-pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
+pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
 impl crate::one_zero::OneZero for FiniteBinary32 {
     fn one_zero(&mut self) {
@@ -144,7 +144,7 @@ impl From<FiniteBinary32> for FiniteReal {
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
-pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
+pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
 impl crate::one_zero::OneZero for UnitBinary32 {
     fn one_zero(&mut self) {
@@ -838,60 +838,8 @@ impl FiniteReal {
         (value.is_normal() || value == 0.0).then_some(Self(value))
     }
 
-    pub(crate) fn lanes<const N: usize>(lanes: [Vec<f64>; N]) -> Option<[Vec<Self>; N]> {
-        lanes
-            .iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| lanes.map(|lane| lane.into_iter().map(Self).collect()))
-    }
-
-    pub(crate) fn optional<const N: usize>(values: [Option<f64>; N]) -> Option<[Option<Self>; N]> {
-        values
-            .iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| values.map(|value| value.map(Self)))
-    }
-
-    pub(crate) fn array<const N: usize>(values: [f64; N]) -> Option<[Self; N]> {
-        values
-            .iter()
-            .all(|value| value.is_finite())
-            .then(|| values.map(Self))
-    }
-
-    pub(crate) fn lane(values: Vec<f64>) -> Option<Vec<Self>> {
-        values
-            .iter()
-            .all(|value| value.is_finite())
-            .then(|| values.into_iter().map(Self).collect())
-    }
-
-    pub(crate) fn rows<const N: usize>(rows: Vec<[f64; N]>) -> Option<Vec<[Self; N]>> {
-        rows.iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| rows.into_iter().map(|row| row.map(Self)).collect())
-    }
-
-    pub(crate) fn grid<const N: usize, const M: usize>(
-        grid: [[f64; M]; N],
-    ) -> Option<[[Self; M]; N]> {
-        grid.iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| grid.map(|row| row.map(Self)))
-    }
-
-    pub(crate) fn optional_grid<const N: usize, const M: usize>(
-        grid: [[Option<f64>; M]; N],
-    ) -> Option<[[Option<Self>; M]; N]> {
-        grid.iter()
-            .flatten()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then(|| grid.map(|row| row.map(|value| value.map(Self))))
+    pub(crate) fn admit<T: FiniteContainer>(values: T) -> Option<T::Admitted> {
+        values.all_finite().then(|| values.wrap_finite())
     }
 
     /// The raw values of the array, for a reader that writes or edits them.
@@ -937,6 +885,52 @@ impl FiniteReal {
     #[must_use]
     pub fn raw_lanes<const N: usize>(lanes: &[Vec<Self>; N]) -> [Vec<f64>; N] {
         std::array::from_fn(|index| lanes[index].iter().map(|value| value.0).collect())
+    }
+}
+
+pub(crate) trait FiniteContainer: Sized {
+    type Admitted;
+    fn all_finite(&self) -> bool;
+    fn wrap_finite(self) -> Self::Admitted;
+}
+
+impl FiniteContainer for f64 {
+    type Admitted = FiniteReal;
+    fn all_finite(&self) -> bool {
+        self.is_finite()
+    }
+    fn wrap_finite(self) -> Self::Admitted {
+        FiniteReal(self)
+    }
+}
+
+impl<T: FiniteContainer> FiniteContainer for Option<T> {
+    type Admitted = Option<T::Admitted>;
+    fn all_finite(&self) -> bool {
+        self.as_ref().is_none_or(FiniteContainer::all_finite)
+    }
+    fn wrap_finite(self) -> Self::Admitted {
+        self.map(FiniteContainer::wrap_finite)
+    }
+}
+
+impl<T: FiniteContainer> FiniteContainer for Vec<T> {
+    type Admitted = Vec<T::Admitted>;
+    fn all_finite(&self) -> bool {
+        self.iter().all(FiniteContainer::all_finite)
+    }
+    fn wrap_finite(self) -> Self::Admitted {
+        self.into_iter().map(FiniteContainer::wrap_finite).collect()
+    }
+}
+
+impl<T: FiniteContainer, const N: usize> FiniteContainer for [T; N] {
+    type Admitted = [T::Admitted; N];
+    fn all_finite(&self) -> bool {
+        self.iter().all(FiniteContainer::all_finite)
+    }
+    fn wrap_finite(self) -> Self::Admitted {
+        self.map(FiniteContainer::wrap_finite)
     }
 }
 

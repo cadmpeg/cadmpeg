@@ -1635,7 +1635,8 @@ stored point is the linked vertex position and charges
 `feature.external-vertex-assumed`. An edit of the source document does not
 move this limit. Texts that do not fit the object, have invalid UTF-16LE,
 are blank, or leave trailing bytes give no text option. The same loss note
-states that the texts are unread; the finite point stays.
+states that the texts are unread; the finite point stays. An object that
+holds more than one point record states no point.
 
 The finite depth of a key-point extent is the distance from the profile
 plane to the point. Its direction runs from that plane to the point. This

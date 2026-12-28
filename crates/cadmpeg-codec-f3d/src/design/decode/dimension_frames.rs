@@ -2005,7 +2005,7 @@ fn frame_owner(bytes: &[u8], start: usize, end: usize) -> Option<u32> {
     let record_index = View::u32_le_at(bytes, start.checked_add(7)?)?;
     let operands = start.checked_add(24)?;
     let scan_end = end.checked_add(11)?.min(bytes.len());
-    let (paired, _) = paired_record(bytes.get(..scan_end)?, operands, record_index)
+    let (paired, _) = paired_record(bytes.get(..scan_end)?, None, operands, record_index)
         .filter(|(paired, _)| *paired < end)?;
     let reaches_paired = |run_end: usize| {
         bytes

@@ -186,7 +186,7 @@ fn a_passthrough_record_over_the_scratch_limit_leaves_room_for_the_document() {
         };
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input fits");
-        let records = cadmpeg_asm::sab::frame(&ctx, &bytes, 0, bytes.len(), header.width, None)
+        let records = cadmpeg_asm::sab::frame(&ctx, &bytes, 0, bytes.len(), header.width)
             .expect("sphere and orphan face frame");
         let face = records.last().expect("orphan face record");
         assert_eq!(face.head(), "face");
@@ -290,7 +290,7 @@ fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
     push_bilinear_sum_spline(&mut bytes, header.width, 0.125);
     push_ref_spline(&mut bytes, header.width, 1);
     push_solid_on_surface(&mut bytes, header.width, 2);
-    let records = cadmpeg_asm::sab::frame(&ctx, &bytes, 0, bytes.len(), header.width, None)
+    let records = cadmpeg_asm::sab::frame(&ctx, &bytes, 0, bytes.len(), header.width)
         .expect("the stream frames");
     assert_eq!(records.len(), 7);
     assert_eq!(records[1].index, 1);

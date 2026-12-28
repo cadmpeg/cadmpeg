@@ -183,3 +183,217 @@ fn a_hole_with_a_field_that_no_neutral_field_states_stays_native() {
         assert!(codes.contains(&SolidcraftLossCode::HistoryUndecoded.kind().to_string()));
     }
 }
+
+#[test]
+fn fillet_edge_radii_are_decoded_per_edge() {
+    let (operations, _) = dressed(&[json!({
+        "id": 3,
+        "name": "Fillet",
+        "type": "fillet",
+        "edges": [[10.0, 0.0, 5.0], [20.0, 5.0, 5.0]],
+        "edge_names": ["F2:side:c1|F2:top", "F2:side:c2|F2:top"],
+        "radius": "2 mm",
+        "edge_radii": ["2 mm", "5 mm"]
+    })]);
+    let op = &operations[2];
+    assert_eq!(op["kind"], "fillet", "{op}");
+    let sets = op["value"]["sets"].as_array().unwrap();
+    assert_eq!(sets.len(), 2, "edge_radii collapsed into one set: {op}");
+}
+
+#[test]
+fn extrude_fillet_regenerates_after_stripping_source() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let document = json!({"format": "solidcraft/87", "name": "Regen", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [20.0, 0.0]},
+             {"id": "p3", "pos": [20.0, 10.0]}, {"id": "p4", "pos": [0.0, 10.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {"type": "all"},
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"},
+        {"id": 3, "name": "Fillet", "type": "fillet", "edges": [[10.0, 0.0, 5.0]],
+         "edge_names": ["F2:side:c1|F2:top"], "radius": "1 mm"}
+    ]});
+    let ir = crate::test_support::design_ir(&document);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("extrude + fillet should regenerate without source fidelity");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    assert_eq!(written["features"][2]["type"], "fillet");
+}
+
+#[test]
+fn sided_curves_profile_decodes_as_typed_or_reports_loss() {
+    let document = json!({"format": "solidcraft/87", "name": "Prof", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [20.0, 0.0]},
+             {"id": "p3", "pos": [20.0, 10.0]}, {"id": "p4", "pos": [0.0, 10.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {"type": "sided_curves", "loops": [[
+             {"curve": "c1", "side": "left"}, {"curve": "c2", "side": "left"},
+             {"curve": "c3", "side": "left"}, {"curve": "c4", "side": "left"}]]},
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    let kind = ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]["target"]
+        ["kind"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        kind, "sketch_region",
+        "sided_curves should decode as sketch_region: {ops:?}"
+    );
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
+
+#[test]
+fn cylinder_fillet_regenerates_after_stripping_source() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let document = json!({"format": "solidcraft/87", "name": "CylFillet", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Cyl1", "type": "cylinder", "base": [0.0, 0.0, 0.0],
+         "axis": [0.0, 0.0, 1.0], "radius": "5 mm", "height": "10 mm",
+         "operation": "new_body"},
+        {"id": 2, "name": "Fillet", "type": "fillet", "edges": [[5.0, 0.0, 10.0]],
+         "edge_names": ["F1:side|F1:top"], "radius": "1 mm"}
+    ]});
+    let ir = crate::test_support::design_ir(&document);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("cylinder + fillet should regenerate without source fidelity");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    assert_eq!(written["features"][1]["type"], "fillet");
+    assert_eq!(written["features"][1]["edge_names"][0], "F1:side|F1:top");
+}
+
+#[test]
+fn curves_profile_decodes_as_entity_and_unreadable_sweep_counts_unread() {
+    let document = json!({"format": "solidcraft/87", "name": "Curves", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]},
+             {"id": "p2", "pos": [4.0, 0.0]}],
+          "curves": [
+             {"id": "c1", "type": "ellipse", "c": 0, "m": 1, "r": 2.0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {"type": "curves", "loops": [["c1"]]},
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"},
+        {"id": 3, "name": "Path", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XZ"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]},
+             {"id": "p2", "pos": [0.0, 10.0]}],
+          "curves": [{"id": "c1", "type": "line", "a": 0, "b": 1}]}},
+        {"id": 4, "name": "Sweep1", "type": "sweep", "sketch": 1,
+         "profiles": {"type": "sided_curves", "loops": [[{"curve": "missing", "side": "left"}]]},
+         "path_sketch": 3, "path": ["c1"], "operation": "new_body"}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    let ext_kind = ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]
+        ["target"]["kind"]
+        .as_str()
+        .unwrap();
+    assert_eq!(ext_kind, "sketch_entity", "{ops:?}");
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
+}
+
+#[test]
+fn ring_sided_curves_profile_preserves_holes_on_round_trip() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    let document = json!({"format": "solidcraft/87", "name": "Ring", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [{"id": "c", "pos": [0.0, 0.0]}],
+          "curves": [
+             {"id": "c_outer", "type": "circle", "c": 0, "r": 10.0},
+             {"id": "c_inner", "type": "circle", "c": 0, "r": 4.0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {"type": "sided_curves", "loops": [[
+             {"curve": "c_outer", "side": "inside"}]]},
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"}
+    ]});
+    let ir = crate::test_support::design_ir(&document);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("ring profile should write back without source fidelity");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    assert_eq!(written["features"][1]["profiles"]["type"], "sided_curves");
+    let round_tripped = crate::test_support::design_ir(&written);
+    let FeatureOperation::Extrude(extrude) = &round_tripped.design.features[1].definition.operation
+    else {
+        panic!("expected extrude");
+    };
+    let Picks::Named(picks) = &extrude.profile.picks else {
+        panic!("expected named picks");
+    };
+    let PickTarget::SketchRegion { region, .. } = &picks.as_slice()[0].target else {
+        panic!("expected sketch_region: {:?}", picks.as_slice()[0].target);
+    };
+    let circle_radius = |entity_id: &cadmpeg_ir::design::ids::SketchEntityId| {
+        let entity = round_tripped
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| &entity.id == entity_id)
+            .expect("region curve missing from decoded sketch");
+        let geometry = match &entity.definition {
+            EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined { solved, .. } => solved.as_ref().expect("solved curve"),
+        };
+        match geometry {
+            PlanarCurve::Circle { radius, .. } => radius.get(),
+            other => panic!("expected circle, got {other:?}"),
+        }
+    };
+    assert_eq!(region.outer.len(), 1, "{region:?}");
+    assert_eq!(region.holes.len(), 1, "ring hole was dropped: {region:?}");
+    assert_eq!(region.holes[0].len(), 1, "{region:?}");
+    let outer_r = circle_radius(&region.outer[0].entity);
+    let hole_r = circle_radius(&region.holes[0][0].entity);
+    assert!((outer_r - 10.0).abs() < 1e-9, "outer radius {outer_r}");
+    assert!((hole_r - 4.0).abs() < 1e-9, "hole radius {hole_r}");
+    let codes = loss_codes(&out);
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}

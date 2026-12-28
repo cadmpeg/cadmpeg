@@ -91,7 +91,7 @@ fn geometry_records(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         .map(|(at, _)| at + GEOMETRY_TAIL.len())
 }
 
-pub(crate) fn geometry_at(bytes: &[u8]) -> Option<usize> {
+fn geometry_at(bytes: &[u8]) -> Option<usize> {
     geometry_records(bytes).next()
 }
 
@@ -132,9 +132,26 @@ pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
     View::u32_le_at(bytes, topology_proxy::BODY_KEY)
 }
 
+/// The offset of the geometry record of an object that holds only one.
+pub(crate) fn lone_geometry_at(bytes: &[u8]) -> Option<usize> {
+    let mut records = geometry_records(bytes);
+    let first = records.next()?;
+    records.next().is_none().then_some(first)
+}
+
+/// The offset of the sole geometry record of a proxy that states one record
+/// and holds no other.
+fn sole_geometry_at(bytes: &[u8]) -> Option<usize> {
+    let first = lone_geometry_at(bytes)?;
+    let count_at = first
+        .checked_sub(GEOMETRY_CLASS_BYTES)?
+        .checked_sub(RECORD_COUNT_BEFORE_CLASS)?;
+    (View::u32_le_at(bytes, count_at) == Some(1)).then_some(first)
+}
+
 /// Whether a proxy states one geometry record and holds no other.
 pub(crate) fn holds_one_record(bytes: &[u8]) -> bool {
-    stated_records(bytes) == Some(1) && geometry_records(bytes).nth(1).is_none()
+    sole_geometry_at(bytes).is_some()
 }
 
 /// Whether a proxy selects one edge and holds each record that it states.
@@ -176,11 +193,11 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
 }
 
 pub(crate) fn vertex_point(bytes: &[u8]) -> Option<Vector3> {
-    Some(vector(bytes, geometry_at(bytes)?)?.scale(MM_PER_M))
+    Some(vector(bytes, sole_geometry_at(bytes)?)?.scale(MM_PER_M))
 }
 
 pub(crate) fn key_point(bytes: &[u8]) -> Option<Vector3> {
-    let at = geometry_at(bytes)?;
+    let at = sole_geometry_at(bytes)?;
     if bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? != [0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]
     {
         return None;

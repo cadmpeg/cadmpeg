@@ -390,6 +390,17 @@ pub(crate) enum PmDcFeaturePropertyKind {
         source_value: u32,
         option: crate::pmdc::PmDcReference,
     },
+    LoftFaceLoopParticipant {
+        face_item: crate::pmdc::PmDcReference,
+        edge_items: crate::pmdc::PmDcReferenceList,
+        group: crate::pmdc::PmDcReference,
+        value: u32,
+    },
+    LoftFaceLoopGroup {
+        state: i32,
+        items: crate::pmdc::PmDcReferenceList,
+        owner: crate::pmdc::PmDcReference,
+    },
     /// One mapped point of a loft point map: the sketch curve reference and
     /// the endpoint selector, 0 for the curve start and 1 for the curve end.
     MappedPoint {
@@ -1149,6 +1160,8 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
     match type_id {
         loft_sweep::SECTION_LIST_TYPE => Some(loft_sweep::parse_sections),
         loft_sweep::SECTION_TYPE => Some(loft_sweep::parse_section),
+        loft_sweep::FACE_LOOP_PARTICIPANT_TYPE => Some(loft_sweep::parse_face_loop_participant),
+        loft_sweep::FACE_LOOP_GROUP_TYPE => Some(loft_sweep::parse_face_loop_group),
         loft_sweep::POINT_MAP_TYPE => Some(loft_sweep::parse_point_map),
         loft_sweep::MAPPED_POINT_TYPE => Some(loft_sweep::parse_mapped_point),
         loft_sweep::LOFT_MODE_TYPE

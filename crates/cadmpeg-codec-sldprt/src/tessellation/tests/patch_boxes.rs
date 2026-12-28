@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pole-patch rejection before NURBS point inversion in the owner pass.
 
-use crate::tessellation::{surface_measure, NurbsPatchBoxes};
+use crate::tessellation::{surface_measure_with, NurbsPatchBoxes, SurfaceMeasureMode};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
@@ -21,8 +21,14 @@ fn a_patch_box_refusal_agrees_with_the_unpruned_measure() {
         for y in -2..=16 {
             for z in -3..=3 {
                 let point = Point3::new(f64::from(x) * 0.97, f64::from(y) * 0.93, f64::from(z));
-                let measure = surface_measure(&ctx, &surface, point, Some(FIT_TOLERANCE))
-                    .expect("measure within the test budget");
+                let measure = surface_measure_with(
+                    &ctx,
+                    &surface,
+                    point,
+                    Some(FIT_TOLERANCE),
+                    SurfaceMeasureMode::WithNormal,
+                )
+                .expect("measure within the test budget");
                 if boxes.excludes(point, FIT_TOLERANCE) {
                     refused += 1;
                     assert!(measure.is_none(), "{point:?}");
@@ -40,9 +46,13 @@ fn a_patch_box_refusal_agrees_with_the_unpruned_measure() {
     .expect("surface point")
     .get();
     assert!(!boxes.excludes(on_surface, FIT_TOLERANCE));
-    assert!(
-        surface_measure(&ctx, &surface, on_surface, Some(FIT_TOLERANCE))
-            .expect("measure within the test budget")
-            .is_some()
-    );
+    assert!(surface_measure_with(
+        &ctx,
+        &surface,
+        on_surface,
+        Some(FIT_TOLERANCE),
+        SurfaceMeasureMode::WithNormal,
+    )
+    .expect("measure within the test budget")
+    .is_some());
 }

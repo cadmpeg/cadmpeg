@@ -28,7 +28,7 @@ const KEYS: [&str; 3] = [
 pub(super) struct Link(Option<[NonBlankString; 3]>);
 
 pub(super) fn point(bytes: &[u8]) -> Option<Vector3> {
-    let at = crate::proxy::geometry_at(bytes)?;
+    let at = crate::proxy::lone_geometry_at(bytes)?;
     let record = bytes.get(at..at.checked_add(external_vertex_record::LEN)?)?;
     vec3_at(record, external_vertex_record::POINT).map(|point| point.scale(MM_PER_M))
 }
@@ -46,7 +46,7 @@ fn text(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
 }
 
 fn names(bytes: &[u8]) -> Option<[NonBlankString; 3]> {
-    let at = crate::proxy::geometry_at(bytes)?.checked_add(external_vertex_record::LEN)?;
+    let at = crate::proxy::lone_geometry_at(bytes)?.checked_add(external_vertex_record::LEN)?;
     let (document, at) = text(bytes, at)?;
     let (source, at) = text(bytes, at)?;
     let (own, at) = text(bytes, at)?;

@@ -337,8 +337,16 @@ fn external_link_text_counts_are_utf16_code_units() {
 
 #[test]
 fn external_vertex_geometry_point_keeps_reading_without_link_texts() {
-    let mut body = external_record(POINT, true);
-    body.truncate(56);
-    let result = decode(external_extent(body, EXTERNAL, 2.0));
+    let result = decode(external_extent(external_record(POINT, true), EXTERNAL, 2.0));
     assert_point(&result, false);
+}
+
+#[test]
+fn external_object_with_two_point_records_is_refused() {
+    for vertex_class in [false, true] {
+        let mut body = external_record(POINT, vertex_class);
+        body.extend(external_record([0.5, 0.25, 0.125], vertex_class));
+        body.extend(text_entries(&TEXTS));
+        assert_refused(&decode(external_extent(body, EXTERNAL, 2.0)));
+    }
 }
