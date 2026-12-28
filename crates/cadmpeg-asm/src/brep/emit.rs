@@ -4713,7 +4713,14 @@ pub(super) fn emit_containers_dense(
         let i = state.view.indices[pos];
         let Some(owner) = r.ref_at(7) else {
             if let Some(bytes) = shell_bytes {
-                retain_record_dense(ctx, out, r, canon, state.reach, bytes, format)?;
+                retain_record_dense(
+                    ctx,
+                    out,
+                    (r, canon, Some(super::loss::RetainedKind::Shell)),
+                    state.reach,
+                    bytes,
+                    format,
+                )?;
             }
             continue;
         };
@@ -4732,7 +4739,14 @@ pub(super) fn emit_containers_dense(
             .collect::<Vec<_>>();
         if faces.is_empty() && wire_edges.is_empty() && free_vertices.is_empty() {
             if let Some(bytes) = shell_bytes {
-                retain_record_dense(ctx, out, r, canon, state.reach, bytes, format)?;
+                retain_record_dense(
+                    ctx,
+                    out,
+                    (r, canon, Some(super::loss::RetainedKind::Shell)),
+                    state.reach,
+                    bytes,
+                    format,
+                )?;
             }
             continue;
         }
@@ -5031,12 +5045,10 @@ pub(super) fn emit_attributes_dense(
 fn retain_record_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    r: &Record,
-    canon_pos: usize,
+    (r, canon_pos, retained_kind): (&Record, usize, Option<super::loss::RetainedKind>),
     reach: &mut ReachableBits,
     bytes: &[u8],
     format: IdFormat,
-    retained_kind: Option<super::loss::RetainedKind>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let retained = ctx.retained_copy(r.bytes_in(bytes)?, "retain ASM unknown record")?;
     let id = unknown_record_id(r, format)?;
@@ -5080,7 +5092,7 @@ pub(super) fn emit_passthrough_unknowns_dense(
             || reach.has(canon, R_UNDECODED_CARRIER)
             || reach.cached_unknown_procedural_surfaces.contains_key(&i);
         if keep {
-            retain_record_dense(ctx, out, r, canon, reach, bytes, format, retained_kind)?;
+            retain_record_dense(ctx, out, (r, canon, retained_kind), reach, bytes, format)?;
         }
     }
     Ok(())

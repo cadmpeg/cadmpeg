@@ -239,13 +239,17 @@ struct FaceWalkState<'a> {
     pending_intcurve_edges: &'a mut std::collections::BTreeMap<i64, Vec<i64>>,
 }
 
+pub(super) enum FaceLink<'r> {
+    Loop(i64, &'r Record),
+    Coedge(i64, &'r Record),
+}
+
 pub(super) fn walk_face_coedges<'r, E>(
     face_index: i64,
     face: &Record,
     record_of: impl Fn(i64) -> Option<&'r Record>,
     kind_of: impl Fn(i64) -> Option<RecordKind>,
-    mut on_loop: impl FnMut(i64, &'r Record) -> Result<bool, E>,
-    mut on_coedge: impl FnMut(i64, &'r Record) -> Result<bool, E>,
+    mut visit: impl FnMut(FaceLink<'r>) -> Result<bool, E>,
 ) -> Result<(), E> {
     let mut loop_ref = face.ref_at(4);
     while let Some(li) = loop_ref {
@@ -255,7 +259,7 @@ pub(super) fn walk_face_coedges<'r, E>(
         let Some(lp) = record_of(li).filter(|lp| lp.ref_at(5) == Some(face_index)) else {
             break;
         };
-        if !on_loop(li, lp)? {
+        if !visit(FaceLink::Loop(li, lp))? {
             break;
         }
         if let Some(first_ce) = lp.ref_at(4) {
@@ -267,7 +271,7 @@ pub(super) fn walk_face_coedges<'r, E>(
                 let Some(ce) = record_of(ci).filter(|ce| ce.ref_at(8) == Some(li)) else {
                     break;
                 };
-                if !on_coedge(ci, ce)? {
+                if !visit(FaceLink::Coedge(ci, ce))? {
                     break;
                 }
                 ce_ref = ce.ref_at(3);
@@ -309,127 +313,130 @@ fn walk_single_face(
         face,
         |idx| view.pos_of(idx).map(|p| records[p].as_ref()),
         |idx| view.pos_of(idx).map(|p| view.kinds[p]),
-        |li, _| {
-            Ok(view
+        |entry| match entry {
+            FaceLink::Loop(li, _) => Ok(view
                 .pos_of(li)
-                .is_some_and(|lp_pos| reach.mark_loop(lp_pos)))
-        },
-        |ci, ce| {
-            let Some(ce_pos) = view.pos_of(ci) else {
-                return Ok(false);
-            };
-            if !reach.mark_coedge(ce_pos) {
-                return Ok(false);
-            }
-            if let Some(pc) = coedge_pcurve_ref(ce) {
-                if let Some(pc_pos) = view.pos_of(pc) {
-                    if purpose == DecodePurpose::History {
-                        carriers
-                            .pcurve_geo
-                            .entry(super::PcurveRecordIndex(pc))
-                            .or_insert(PcurveGeometry::Line(
-                                cadmpeg_ir::geometry::pcurve::LinePcurve::U_AXIS,
-                            ));
-                        reach.mark_pcurve(pc_pos);
-                    } else {
-                        let prec = records[pc_pos].as_ref();
-                        let graph = entity::TableGraph {
-                            records,
-                            view,
-                            reach,
-                        };
-                        let edge = ce.ref_at(6).and_then(|ei| graph.record(ei));
-                        let decoded = reader.pcurve_use(
-                            &graph,
-                            prec,
-                            (edge, sense_at(ce, 7)),
-                            || {
-                                *face_chart.get_or_insert_with(|| {
-                                    surface_chart(face.ref_at(7).and_then(|s| graph.record(s)))
-                                })
-                            },
-                            |reference, selector| {
-                                let position = view.pos_of(reference)?;
-                                predecoded?.pcurves.get(&(position, selector))
-                            },
-                        )?;
-                        if let Some((decoded, parameter_range, interval_fallback)) = decoded {
-                            if interval_fallback {
-                                out.stats.pcurve_interval_fallbacks += 1;
-                            }
-                            carriers.pcurve_geo.insert(
-                                super::PcurveRecordIndex(pc),
-                                PcurveGeometry::Nurbs { nurbs: decoded },
-                            );
+                .is_some_and(|lp_pos| reach.mark_loop(lp_pos))),
+            FaceLink::Coedge(ci, ce) => {
+                let Some(ce_pos) = view.pos_of(ci) else {
+                    return Ok(false);
+                };
+                if !reach.mark_coedge(ce_pos) {
+                    return Ok(false);
+                }
+                if let Some(pc) = coedge_pcurve_ref(ce) {
+                    if let Some(pc_pos) = view.pos_of(pc) {
+                        if purpose == DecodePurpose::History {
                             carriers
-                                .pcurve_parameter_ranges
-                                .insert(super::CoedgeRecordIndex(ci), parameter_range);
+                                .pcurve_geo
+                                .entry(super::PcurveRecordIndex(pc))
+                                .or_insert(PcurveGeometry::Line(
+                                    cadmpeg_ir::geometry::pcurve::LinePcurve::U_AXIS,
+                                ));
                             reach.mark_pcurve(pc_pos);
                         } else {
-                            count_kind(&mut out.stats.undecoded_pcurve_kinds, prec.head());
+                            let prec = records[pc_pos].as_ref();
+                            let graph = entity::TableGraph {
+                                records,
+                                view,
+                                reach,
+                            };
+                            let edge = ce.ref_at(6).and_then(|ei| graph.record(ei));
+                            let decoded = reader.pcurve_use(
+                                &graph,
+                                prec,
+                                (edge, sense_at(ce, 7)),
+                                || {
+                                    *face_chart.get_or_insert_with(|| {
+                                        surface_chart(face.ref_at(7).and_then(|s| graph.record(s)))
+                                    })
+                                },
+                                |reference, selector| {
+                                    let position = view.pos_of(reference)?;
+                                    predecoded?.pcurves.get(&(position, selector))
+                                },
+                            )?;
+                            if let Some((decoded, parameter_range, interval_fallback)) = decoded {
+                                if interval_fallback {
+                                    out.stats.pcurve_interval_fallbacks += 1;
+                                }
+                                carriers.pcurve_geo.insert(
+                                    super::PcurveRecordIndex(pc),
+                                    PcurveGeometry::Nurbs { nurbs: decoded },
+                                );
+                                carriers
+                                    .pcurve_parameter_ranges
+                                    .insert(super::CoedgeRecordIndex(ci), parameter_range);
+                                reach.mark_pcurve(pc_pos);
+                            } else {
+                                count_kind(&mut out.stats.undecoded_pcurve_kinds, prec.head());
+                            }
                         }
+                    } else {
+                        count_kind(&mut out.stats.undecoded_pcurve_kinds, "dangling-reference");
                     }
-                } else {
-                    count_kind(&mut out.stats.undecoded_pcurve_kinds, "dangling-reference");
                 }
-            }
-            if let Some(ei) = ce.ref_at(6) {
-                if let Some(e_pos) = view.pos_of(ei) {
-                    if view.kinds[e_pos].is_edge() {
-                        let edge = records[e_pos].as_ref();
-                        let curve_ref = edge.ref_at(8);
-                        let curve_pos = curve_ref.and_then(|cv| view.pos_of(cv));
-                        let curve_known =
-                            curve_ref.is_some_and(|cv| carriers.curve_geo.contains_key(&cv));
-                        if purpose != DecodePurpose::History
-                            && !curve_known
-                            && curve_pos.is_some_and(|cp| !view.kinds[cp].is_analytic_curve())
-                        {
-                            edge_coedge_uses.entry(ei).or_default().push(CoedgeUseRef {
-                                surface: face.ref_at(7),
-                                pcurve: coedge_pcurve_ref(ce),
-                            });
-                        }
-                        if reach.mark_edge(e_pos) {
-                            mark_edge_ends(records, view, e_pos, reach);
-                            match curve_ref {
-                                Some(_) if curve_known => {
-                                    if let Some(c_pos) = curve_pos {
-                                        reach.mark_curve(c_pos);
-                                    }
-                                }
-                                Some(cv) if pending_intcurve_edges.contains_key(&cv) => {
-                                    pending_intcurve_edges.entry(cv).or_default().push(ei);
-                                }
-                                Some(cv) => {
-                                    if let Some(c_pos) = curve_pos {
-                                        let crec = records[c_pos].as_ref();
-                                        if keep_edge_curve(
-                                            inputs,
-                                            view,
-                                            (crec, c_pos),
-                                            cv,
-                                            carriers,
-                                            &mut out.stats,
-                                        )? {
+                if let Some(ei) = ce.ref_at(6) {
+                    if let Some(e_pos) = view.pos_of(ei) {
+                        if view.kinds[e_pos].is_edge() {
+                            let edge = records[e_pos].as_ref();
+                            let curve_ref = edge.ref_at(8);
+                            let curve_pos = curve_ref.and_then(|cv| view.pos_of(cv));
+                            let curve_known =
+                                curve_ref.is_some_and(|cv| carriers.curve_geo.contains_key(&cv));
+                            if purpose != DecodePurpose::History
+                                && !curve_known
+                                && curve_pos.is_some_and(|cp| !view.kinds[cp].is_analytic_curve())
+                            {
+                                edge_coedge_uses.entry(ei).or_default().push(CoedgeUseRef {
+                                    surface: face.ref_at(7),
+                                    pcurve: coedge_pcurve_ref(ce),
+                                });
+                            }
+                            if reach.mark_edge(e_pos) {
+                                mark_edge_ends(records, view, e_pos, reach);
+                                match curve_ref {
+                                    Some(_) if curve_known => {
+                                        if let Some(c_pos) = curve_pos {
                                             reach.mark_curve(c_pos);
-                                        } else {
-                                            pending_intcurve_edges.entry(cv).or_default().push(ei);
                                         }
-                                    } else {
-                                        count_kind(
-                                            &mut out.stats.procedural_curve_kinds,
-                                            "dangling-reference",
-                                        );
                                     }
+                                    Some(cv) if pending_intcurve_edges.contains_key(&cv) => {
+                                        pending_intcurve_edges.entry(cv).or_default().push(ei);
+                                    }
+                                    Some(cv) => {
+                                        if let Some(c_pos) = curve_pos {
+                                            let crec = records[c_pos].as_ref();
+                                            if keep_edge_curve(
+                                                inputs,
+                                                view,
+                                                (crec, c_pos),
+                                                cv,
+                                                carriers,
+                                                &mut out.stats,
+                                            )? {
+                                                reach.mark_curve(c_pos);
+                                            } else {
+                                                pending_intcurve_edges
+                                                    .entry(cv)
+                                                    .or_default()
+                                                    .push(ei);
+                                            }
+                                        } else {
+                                            count_kind(
+                                                &mut out.stats.procedural_curve_kinds,
+                                                "dangling-reference",
+                                            );
+                                        }
+                                    }
+                                    _ => {}
                                 }
-                                _ => {}
                             }
                         }
                     }
                 }
+                Ok(true)
             }
-            Ok(true)
         },
     )
 }

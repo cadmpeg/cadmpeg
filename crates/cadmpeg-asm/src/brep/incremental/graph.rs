@@ -1393,62 +1393,64 @@ impl LiveSlotGraph {
             face,
             |idx| self.record(idx),
             |idx| self.kind(idx),
-            |li, _| {
-                if !seen_loops.insert(li) {
-                    return Ok(false);
-                }
-                loops.push(li);
-                Ok(true)
-            },
-            |ci, ce_rec| {
-                if !seen_coedges.insert(ci) {
-                    return Ok(false);
-                }
-                coedges.push(ci);
-                let edge_ref = ce_rec.ref_at(6);
-                let pc_ref = coedge_pcurve_ref(ce_rec);
-                if let Some(pc) = pc_ref {
-                    if self.record(pc).is_some() {
-                        pcurve_uses.push((
-                            pc,
-                            PcurveUseSite {
-                                face_slot,
-                                walk_ordinal,
-                                coedge_slot: ci,
-                                edge_slot: edge_ref,
-                                surface_slot: Some(surf_ref),
-                            },
-                        ));
-                    } else {
-                        dangling_pcurve_count += 1;
+            |entry| match entry {
+                crate::brep::topology::FaceLink::Loop(li, _) => {
+                    if !seen_loops.insert(li) {
+                        return Ok(false);
                     }
+                    loops.push(li);
+                    Ok(true)
                 }
-                if let Some(ei) = edge_ref {
-                    if self.kind(ei).is_some_and(RecordKind::is_edge) {
-                        edge_uses.push((
-                            ei,
-                            EdgeFaceUse {
-                                face_slot,
-                                walk_ordinal,
-                                coedge_slot: ci,
-                                surface_slot: Some(surf_ref),
-                                pcurve_slot: pc_ref,
-                            },
-                        ));
-                        if seen_edges.insert(ei) {
-                            edges.push(ei);
-                            self.collect_edge_endpoints(
-                                ei,
-                                &mut seen_vertices,
-                                &mut vertices,
-                                &mut seen_points,
-                                &mut points,
-                            );
+                crate::brep::topology::FaceLink::Coedge(ci, ce_rec) => {
+                    if !seen_coedges.insert(ci) {
+                        return Ok(false);
+                    }
+                    coedges.push(ci);
+                    let edge_ref = ce_rec.ref_at(6);
+                    let pc_ref = coedge_pcurve_ref(ce_rec);
+                    if let Some(pc) = pc_ref {
+                        if self.record(pc).is_some() {
+                            pcurve_uses.push((
+                                pc,
+                                PcurveUseSite {
+                                    face_slot,
+                                    walk_ordinal,
+                                    coedge_slot: ci,
+                                    edge_slot: edge_ref,
+                                    surface_slot: Some(surf_ref),
+                                },
+                            ));
+                        } else {
+                            dangling_pcurve_count += 1;
                         }
                     }
+                    if let Some(ei) = edge_ref {
+                        if self.kind(ei).is_some_and(RecordKind::is_edge) {
+                            edge_uses.push((
+                                ei,
+                                EdgeFaceUse {
+                                    face_slot,
+                                    walk_ordinal,
+                                    coedge_slot: ci,
+                                    surface_slot: Some(surf_ref),
+                                    pcurve_slot: pc_ref,
+                                },
+                            ));
+                            if seen_edges.insert(ei) {
+                                edges.push(ei);
+                                self.collect_edge_endpoints(
+                                    ei,
+                                    &mut seen_vertices,
+                                    &mut vertices,
+                                    &mut seen_points,
+                                    &mut points,
+                                );
+                            }
+                        }
+                    }
+                    walk_ordinal += 1;
+                    Ok(true)
                 }
-                walk_ordinal += 1;
-                Ok(true)
             },
         );
 

@@ -324,23 +324,29 @@ pub(super) fn face_children<'g>(
         face,
         |idx| graph.record(idx),
         |idx| graph.kind(idx),
-        |loop_index, lp| Ok(children.first_reach(loop_index, lp)),
-        |coedge_index, coedge| {
-            if !children.first_reach(coedge_index, coedge) {
-                return Ok(false);
+        |entry| match entry {
+            super::topology::FaceLink::Loop(loop_index, lp) => {
+                Ok(children.first_reach(loop_index, lp))
             }
-            children.reach(coedge_pcurve_ref(coedge), |k| k == RecordKind::Pcurve);
-            if let Some(edge) = children.reach(coedge.ref_at(6), RecordKind::is_edge) {
-                children.reach(edge.ref_at(8), |k| {
-                    k.is_analytic_curve() || k == RecordKind::Intcurve
-                });
-                for slot in [3, 5] {
-                    if let Some(vertex) = children.reach(edge.ref_at(slot), RecordKind::is_vertex) {
-                        children.reach(vertex_point_ref(vertex), |k| k == RecordKind::Point);
+            super::topology::FaceLink::Coedge(coedge_index, coedge) => {
+                if !children.first_reach(coedge_index, coedge) {
+                    return Ok(false);
+                }
+                children.reach(coedge_pcurve_ref(coedge), |k| k == RecordKind::Pcurve);
+                if let Some(edge) = children.reach(coedge.ref_at(6), RecordKind::is_edge) {
+                    children.reach(edge.ref_at(8), |k| {
+                        k.is_analytic_curve() || k == RecordKind::Intcurve
+                    });
+                    for slot in [3, 5] {
+                        if let Some(vertex) =
+                            children.reach(edge.ref_at(slot), RecordKind::is_vertex)
+                        {
+                            children.reach(vertex_point_ref(vertex), |k| k == RecordKind::Point);
+                        }
                     }
                 }
+                Ok(true)
             }
-            Ok(true)
         },
     );
     children.reached
