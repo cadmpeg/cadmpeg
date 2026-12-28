@@ -107,6 +107,18 @@ impl CodecBackend for SolidEdgeCodec {
 
 mod scale;
 
+/// The rows from `start` for `count` items of `stride` bytes, and the offset
+/// after them.
+pub(crate) fn rows_at(
+    bytes: &[u8],
+    start: usize,
+    count: usize,
+    stride: usize,
+) -> Option<(&[u8], usize)> {
+    let end = start.checked_add(count.checked_mul(stride)?)?;
+    Some((bytes.get(start..end)?, end))
+}
+
 /// The rows from `start` that the `u32` at `count_at` counts, each `stride`
 /// bytes long, and the offset after them.
 pub(crate) fn counted_rows(
@@ -116,8 +128,7 @@ pub(crate) fn counted_rows(
     stride: usize,
 ) -> Option<(&[u8], usize)> {
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let end = start.checked_add(count.checked_mul(stride)?)?;
-    Some((bytes.get(start..end)?, end))
+    rows_at(bytes, start, count, stride)
 }
 
 /// The [`counted_rows`] that follow their count at `at`.

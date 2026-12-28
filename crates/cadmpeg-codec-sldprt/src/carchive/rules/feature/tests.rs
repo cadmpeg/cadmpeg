@@ -1,13 +1,18 @@
 //! Byte-level tests of the feature rules.
 
 mod bend_table;
+mod fillet_entries;
+mod long_strings;
+mod passed_bytes;
 mod plane_geometry;
 mod point_references;
 mod shell;
+mod stated_counts;
 mod surface_extension;
 
 mod bounding_box_bodies;
 mod cut_list;
+mod display_objects;
 mod table_pattern;
 
 #[test]

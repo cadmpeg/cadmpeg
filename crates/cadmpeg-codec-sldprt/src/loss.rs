@@ -196,6 +196,9 @@ pub(crate) enum SldprtLossCode {
     /// lane does not run.
     FeatureInputArchiveVersionUnstated,
     FeatureBoundingBoxBodyListNative,
+    /// A bend table that gives a flange its bend radius stays in the native stream: its axes, its
+    /// values and the path of its file.
+    FeatureBendTableNative,
     /// A detail cabinet's tail holds a count of display identifiers and two
     /// reals of unread meaning (EV-105).
     FeatureDetailCabinetTailUnresolved,
@@ -751,6 +754,7 @@ impl SldprtLossCode {
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputSupportFaceRetained => "feature.input-support-face-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
+            Self::FeatureBendTableNative => "feature.bend-table-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureScaleBodiesUnread => "feature.scale-bodies-unread",
             Self::FeatureScaleBodiesAssumed => "feature.scale-bodies-assumed",
@@ -1271,6 +1275,7 @@ impl SldprtLossCode {
             | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureBendTableNative
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureScaleBodiesUnread
             | Self::FeatureScaleBodiesAssumed
@@ -1952,6 +1957,7 @@ impl SldprtLossCode {
             | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureBendTableNative
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureScaleBodiesUnread
             | Self::FeatureScaleBodiesAssumed
@@ -2189,6 +2195,7 @@ mod tests {
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
                 "feature.bounding-box-body-list-native",
+                "feature.bend-table-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.scale-bodies-unread",
                 "feature.scale-bodies-assumed",
