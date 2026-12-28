@@ -14,11 +14,12 @@ use cadmpeg_ir::codec::write::{
     NativeDispositions,
 };
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::products::{Absence, Occurrence, Presence};
+use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Face;
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::ProperRigidTransform;
 use cadmpeg_lower::edge_recovery::recover_edge_curves;
 use cadmpeg_lower::lowering::lowering_report;
 use cadmpeg_lower::placed_bodies::placed_bodies;

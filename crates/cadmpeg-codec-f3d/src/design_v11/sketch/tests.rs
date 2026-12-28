@@ -29,9 +29,9 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector2;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector2;
 
 use super::super::states::{Tail, Tails};
 use crate::design::features::Feature as Stored;

@@ -51,7 +51,7 @@ pub(crate) fn inspect<'a>(
     if let Ok(wrapper) = &wrapper {
         notes.push(describe(wrapper));
     }
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(classification.matched),
         package.container_kind(),
         entries,

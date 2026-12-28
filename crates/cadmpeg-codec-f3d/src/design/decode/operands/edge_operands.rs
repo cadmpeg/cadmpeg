@@ -8,6 +8,7 @@ use crate::design::decode::dimension_frames::bind_recipe_reference_candidates;
 use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::text::design_record_id;
+use crate::design::scope_members::ScopeGroups;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
@@ -121,6 +122,7 @@ pub(crate) fn decode_edge_operands(
         }
     }
     let limits = record_limits(record_headers, scopes);
+    let groups_of_scope = ScopeGroups::of(groups);
     let mut past_a_position = BTreeMap::<&str, usize>::new();
     let mut out = Vec::new();
     for scope in scopes
@@ -136,10 +138,7 @@ pub(crate) fn decode_edge_operands(
         if datum_scope {
             member_indices.extend(scope.reference_members().values().copied());
         }
-        for group in groups.iter().filter(|group| {
-            native_stream(&group.id) == native_stream(&scope.id)
-                && group.scope_record_index == scope.record_index
-        }) {
+        for group in groups_of_scope.of_scope(scope) {
             for member in group.members() {
                 member_indices.insert(member.value);
             }
@@ -293,6 +292,7 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
         let key = (stream, header.record_index);
         header_index.insert(key, header);
     }
+    let groups = ScopeGroups::of(groups);
     let mut out = Vec::new();
     for scope in scopes
         .iter()
@@ -310,22 +310,16 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
         for (scope_reference_ordinal, record_index) in
             scope.reference_members().values().copied().enumerate()
         {
-            let mut matches = groups
-                .iter()
-                .filter(|group| {
-                    native_stream(&group.id) == Some(stream)
-                        && group.scope_record_index == scope.record_index
-                })
-                .filter_map(|group| {
-                    let mut ordinals = group
-                        .members()
-                        .iter()
-                        .map(|member| &member.value)
-                        .enumerate()
-                        .filter(|(_, member)| **member == record_index);
-                    let (ordinal, _) = ordinals.next()?;
-                    ordinals.next().is_none().then_some((group, ordinal))
-                });
+            let mut matches = groups.of_scope(scope).iter().filter_map(|group| {
+                let mut ordinals = group
+                    .members()
+                    .iter()
+                    .map(|member| &member.value)
+                    .enumerate()
+                    .filter(|(_, member)| **member == record_index);
+                let (ordinal, _) = ordinals.next()?;
+                ordinals.next().is_none().then_some((group, ordinal))
+            });
             let Some((group, group_member_ordinal)) = matches.next() else {
                 continue;
             };

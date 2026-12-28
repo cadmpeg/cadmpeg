@@ -67,12 +67,6 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
             // endian-exception: reconstructed-scalar
             f64::from_be_bytes(raw)
         }
-        0xa4 => {
-            let mut raw = [0xbf, 0xc0, 0, 0, 0, 0, 0, 0];
-            raw[2..].copy_from_slice(view.take(6)?);
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(raw)
-        }
         _ => match constant(head) {
             Some(value) => value,
             None => crate::scalar::frame_scalar(head, view)?,
@@ -84,14 +78,12 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
 fn slots<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
     let mut values = [0.0; N];
     let mut slot = 0_usize;
-    let mut previous = None;
-    while slot < N {
+    let mut cursor = view.read_len();
+    scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, N, |at, previous| {
+        view.seek(at)?;
         let (value, count) = token(view, previous)?;
-        let next = slot.checked_add(count)?;
-        values.get_mut(slot..next)?.fill(value);
-        previous = Some(value);
-        slot = next;
-    }
+        Some((value, count, view.read_len()))
+    })?;
     Some(values)
 }
 
@@ -159,24 +151,6 @@ fn torus_suffix(major: f64, minor: f64) -> Option<Suffix> {
     (major >= 0.0 && minor > 0.0).then_some(Suffix::Torus { major, minor })
 }
 
-fn angles_inside(interval: [f64; 2], candidate: f64) -> [Option<f64>; 4] {
-    let [lower, upper] = interval;
-    let lift = |angle: f64| {
-        let lifted = lower + (angle - lower).rem_euclid(std::f64::consts::TAU);
-        (lifted <= upper + EPS_INLINE_WITNESS).then_some(lifted)
-    };
-    [
-        Some(lower),
-        Some(upper),
-        lift(candidate),
-        lift(candidate + std::f64::consts::PI),
-    ]
-}
-
-fn angular_span_valid(lower: f64, upper: f64) -> bool {
-    upper > lower && upper - lower <= std::f64::consts::TAU + EPS_INLINE_WITNESS
-}
-
 fn coordinate_extent(
     envelope: &Envelope,
     frame: &Frame,
@@ -197,10 +171,7 @@ fn coordinate_extent(
         low = low.min(value);
         high = high.max(value);
     };
-    for u in angles_inside([u0, u1], transverse.atan2(reference))
-        .into_iter()
-        .flatten()
-    {
+    for u in super::super::arc_extreme_angles(reference, transverse, [u0, u1]) {
         let radial = reference * u.cos() + transverse * u.sin();
         match suffix {
             Suffix::Cone { half_angle } => {
@@ -209,10 +180,7 @@ fn coordinate_extent(
                 }
             }
             Suffix::Torus { major, minor } => {
-                for v in angles_inside([v0, v1], axis.atan2(radial))
-                    .into_iter()
-                    .flatten()
-                {
+                for v in super::super::arc_extreme_angles(radial, axis, [v0, v1]) {
                     include(origin + (major + minor * v.cos()) * radial + minor * v.sin() * axis);
                 }
             }
@@ -234,9 +202,9 @@ fn extent_scale(envelope: &Envelope, frame: &Frame) -> f64 {
 fn reproduces_extent(envelope: &Envelope, frame: &Frame, suffix: Suffix) -> Option<bool> {
     let [u0, v0] = envelope.lower;
     let [u1, v1] = envelope.upper;
-    (angular_span_valid(u0, u1) && v1 > v0).then_some(())?;
+    (super::angular_interval_valid([u0, u1]) && v1 > v0).then_some(())?;
     if matches!(suffix, Suffix::Torus { .. }) {
-        angular_span_valid(v0, v1).then_some(())?;
+        super::angular_interval_valid([v0, v1]).then_some(())?;
     }
     let [first, second] = envelope.corners;
     let tolerance = EPS_INLINE_WITNESS * extent_scale(envelope, frame);

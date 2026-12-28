@@ -279,3 +279,98 @@ fn an_unknown_field_with_a_long_list_is_reported_as_omitted() {
     );
     assert_eq!(omitted.len(), 1, "{omitted:?}");
 }
+
+#[test]
+fn untyped_constraint_value_is_not_typed_as_length() {
+    let mut document = design(&[]);
+    document["features"][0]["sketch"]["constraints"] =
+        json!([{"id": "c1", "type": "custom_count", "value": 6}]);
+    let ir = design_ir(&document);
+    valid(&ir);
+    let minted: Vec<_> = ir
+        .design
+        .parameters
+        .iter()
+        .filter(|param| {
+            param
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("c1")
+        })
+        .collect();
+    assert!(minted.is_empty(), "{minted:?}");
+    let constraint = &ir.design.sketch_constraints[0];
+    let serialized = tree(&constraint.relation);
+    assert_eq!(serialized["value"]["values"], json!([]), "{serialized}");
+    assert_eq!(
+        constraint
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("solidcraft:value")),
+        Some(&cadmpeg_ir::design::options::NativeOption::Integer(
+            cadmpeg_ir::design::dimension::Dimension::Literal(6)
+        ))
+    );
+}
+
+#[test]
+fn dimension_naming_unitless_param_charges_a_loss() {
+    let mut document = design(&[]);
+    document["params"] = json!([{"name": "w", "expr": "20", "unit": "", "model": false}]);
+    document["features"][0]["sketch"]["constraints"] =
+        json!([{"id": "k1", "type": "distance", "p": 0, "q": 1, "value": 20.0, "param": "w"}]);
+    let result = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let losses = charged_kind(
+        &result.report().losses,
+        &SolidcraftLossCode::ParametersUndecoded.kind(),
+    );
+    assert!(!losses.is_empty(), "{:?}", result.report().losses);
+
+    document["features"][0]["sketch"]["constraints"] =
+        json!([{"id": "k2", "type": "distance", "p": 0, "q": 1, "value": "bad", "param": "w"}]);
+    let non_numeric = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let non_numeric_losses = charged_kind(
+        &non_numeric.report().losses,
+        &SolidcraftLossCode::ParametersUndecoded.kind(),
+    );
+    assert!(
+        !non_numeric_losses.is_empty(),
+        "{:?}",
+        non_numeric.report().losses
+    );
+}
+
+#[test]
+fn sketch_offsets_and_patterns_are_not_silently_dropped() {
+    let mut document = design(&[]);
+    let sketch = &mut document["features"][0]["sketch"];
+    sketch["offsets"] = json!([
+        {"sources": [["c1", true]], "outputs": ["c2"], "distance": 2.0, "closed": false},
+        42
+    ]);
+    sketch["patterns"] = json!([
+        {"entities": ["c1"], "kind": {"type": "rectangular", "count": 2}, "instances": []}
+    ]);
+    let result = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(result.ir().design.sketch_constraints.len(), 2);
+    let native = charged_kind(
+        &result.report().losses,
+        &SolidcraftLossCode::SketchConstraintNative.kind(),
+    );
+    assert!(!native.is_empty(), "{:?}", result.report().losses);
+}

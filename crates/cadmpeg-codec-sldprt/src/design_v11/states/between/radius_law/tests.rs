@@ -5,18 +5,19 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::shared::Interpolation;
 use cadmpeg_ir::design::parameter::DesignParameter;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::EdgeCarrier;
 use serde_json::Value;
 
 fn fillet(stations: &[f64], curve: &Value) -> Feature {

@@ -828,12 +828,18 @@ pub struct DesignNamedScopeReferences {
 }
 
 impl DesignNamedScopeReferences {
+    fn reference_bytes(&self, include_closing: bool) -> Option<usize> {
+        use super::scope_layout::NAMED_TAIL_REFERENCE_WIDTH as WIDTH;
+        let optional = usize::from(self.middle.is_some())
+            + usize::from(include_closing && self.closing.is_some());
+        self.associated
+            .len()
+            .checked_mul(WIDTH)?
+            .checked_add((WIDTH - 1) * optional)
+    }
+
     pub fn extra_bytes(&self) -> Option<usize> {
-        let width = named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::FIRST_REFERENCE;
-        self.associated.len().checked_mul(width)?.checked_add(
-            (width - 1)
-                * (usize::from(self.middle.is_some()) + usize::from(self.closing.is_some())),
-        )
+        self.reference_bytes(true)
     }
 
     fn only_middle(&self) -> bool {
@@ -841,11 +847,7 @@ impl DesignNamedScopeReferences {
     }
 
     fn bytes_before_previous_history_state_id(&self) -> Option<usize> {
-        let width = named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::FIRST_REFERENCE;
-        self.associated
-            .len()
-            .checked_mul(width)?
-            .checked_add((width - 1) * usize::from(self.middle.is_some()))
+        self.reference_bytes(false)
     }
 
     fn offsets_valid(&self, label_end: u64, paired_at: u64) -> bool {
@@ -934,6 +936,24 @@ cadmpeg_core::named_optional_field!(
     DesignSurfacePatchSelection,
     "surface_patch_selection"
 );
+
+macro_rules! scope_payload_accessors {
+    ($get:ident, $get_mut:ident, $ty:ty, $($variant:ident)|+) => {
+        pub fn $get(&self) -> Option<&$ty> {
+            match &self.payload {
+                $(DesignScopePayload::$variant(value))|+ => value.as_ref(),
+                _ => None,
+            }
+        }
+
+        pub fn $get_mut(&mut self) -> Option<&mut $ty> {
+            match &mut self.payload {
+                $(DesignScopePayload::$variant(value))|+ => value.as_mut(),
+                _ => None,
+            }
+        }
+    };
+}
 
 macro_rules! design_feature_kinds {
     (data { $($variant:ident => $lit:literal : $payload:ty),+ $(,)? }
@@ -2098,6 +2118,28 @@ struct WorkPlaneFrameWire {
     entity: Option<u32>,
 }
 
+fn frame_from_wire<R, T, E: serde::de::Error>(
+    prefix: &str,
+    (transform, transform_offset): (Option<SketchPlacementMatrix>, Option<u64>),
+    (reference, reference_offset): (Option<u32>, Option<u64>),
+    extras_absent: bool,
+    make_ref: impl FnOnce(Located<u32>) -> R,
+    build: impl FnOnce(SketchPlacementMatrix, u64, Option<R>) -> T,
+) -> Result<Option<T>, E> {
+    let reference = Located::from_wire(reference, reference_offset, &format!("{prefix}_reference"))
+        .map_err(E::custom)?
+        .map(make_ref);
+    match (transform, transform_offset) {
+        (None, None) if reference.is_none() && extras_absent => Ok(None),
+        (Some(transform), Some(transform_offset)) => {
+            Ok(Some(build(transform, transform_offset, reference)))
+        }
+        _ => Err(E::custom(format!(
+            "{prefix}_transform and {prefix}_transform_offset are required for {prefix} frame data"
+        ))),
+    }
+}
+
 fn deserialize_work_plane_frame<'de, D>(
     deserializer: D,
 ) -> Result<Option<DesignWorkPlaneTransform>, D::Error>
@@ -2105,39 +2147,26 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = WorkPlaneFrameWire::deserialize(deserializer)?;
-    let reference = Located::from_wire(
-        wire.reference,
-        wire.reference_offset,
-        "work_plane_reference",
+    let extras_absent =
+        wire.construction.is_none() && wire.input_selections.is_none() && wire.entity.is_none();
+    frame_from_wire(
+        "work_plane",
+        (wire.transform, wire.transform_offset),
+        (wire.reference, wire.reference_offset),
+        extras_absent,
+        |located| DesignWorkPlaneReference {
+            work_plane_reference: located.value,
+            work_plane_reference_offset: located.offset,
+        },
+        |work_plane_transform, work_plane_transform_offset, reference| DesignWorkPlaneTransform {
+            work_plane_transform,
+            work_plane_transform_offset,
+            reference,
+            work_plane_construction: wire.construction,
+            input_selections: wire.input_selections,
+            work_plane_entity: wire.entity,
+        },
     )
-    .map_err(serde::de::Error::custom)?
-    .map(|located| DesignWorkPlaneReference {
-        work_plane_reference: located.value,
-        work_plane_reference_offset: located.offset,
-    });
-    match (wire.transform, wire.transform_offset) {
-        (None, None)
-            if reference.is_none()
-                && wire.construction.is_none()
-                && wire.input_selections.is_none()
-                && wire.entity.is_none() =>
-        {
-            Ok(None)
-        }
-        (Some(work_plane_transform), Some(work_plane_transform_offset)) => {
-            Ok(Some(DesignWorkPlaneTransform {
-                work_plane_transform,
-                work_plane_transform_offset,
-                reference,
-                work_plane_construction: wire.construction,
-                input_selections: wire.input_selections,
-                work_plane_entity: wire.entity,
-            }))
-        }
-        _ => Err(serde::de::Error::custom(
-            "work_plane_transform and work_plane_transform_offset are required for work_plane frame data",
-        )),
-    }
 }
 
 impl<'de> Deserialize<'de> for DesignWorkPlaneTransform {
@@ -2179,30 +2208,25 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = JointOriginFrameWire::deserialize(deserializer)?;
-    let reference = Located::from_wire(
-        wire.reference,
-        wire.reference_offset,
-        "joint_origin_reference",
-    )
-    .map_err(serde::de::Error::custom)?
-    .map(|located| DesignJointOriginReference {
-        joint_origin_reference: located.value,
-        joint_origin_reference_offset: located.offset,
-    });
-    match (wire.transform, wire.transform_offset) {
-        (None, None) if reference.is_none() && wire.carrier.is_none() => Ok(None),
-        (Some(joint_origin_transform), Some(joint_origin_transform_offset)) => {
-            Ok(Some(DesignJointOriginTransform {
+    let extras_absent = wire.carrier.is_none();
+    frame_from_wire(
+        "joint_origin",
+        (wire.transform, wire.transform_offset),
+        (wire.reference, wire.reference_offset),
+        extras_absent,
+        |located| DesignJointOriginReference {
+            joint_origin_reference: located.value,
+            joint_origin_reference_offset: located.offset,
+        },
+        |joint_origin_transform, joint_origin_transform_offset, reference| {
+            DesignJointOriginTransform {
                 joint_origin_transform,
                 joint_origin_transform_offset,
                 reference,
                 carrier: wire.carrier,
-            }))
-        }
-        _ => Err(serde::de::Error::custom(
-            "joint_origin_transform and joint_origin_transform_offset are required for joint_origin frame data",
-        )),
-    }
+            }
+        },
+    )
 }
 
 impl<'de> Deserialize<'de> for DesignJointOriginTransform {
@@ -3336,11 +3360,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         if let Some(name) = wire.display_name.as_deref() {
-            let units = name.encode_utf16().count();
             if wire.kind != DesignFeatureKind::WorkPlane
-                || name.trim().is_empty()
-                || !(1..=256).contains(&units)
-                || name.chars().any(char::is_control)
+                || !crate::records::identity::validate_display_name(name)
                 || admitted
                     .label
                     .as_ref()
@@ -4857,65 +4878,26 @@ impl DesignParameterScope {
         }
     }
 
-    pub fn circular_pattern_construction(&self) -> Option<&DesignCircularPatternConstruction> {
-        match &self.payload {
-            DesignScopePayload::CPattern(value) | DesignScopePayload::CircularPattern(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        circular_pattern_construction,
+        circular_pattern_construction_mut,
+        DesignCircularPatternConstruction,
+        CPattern | CircularPattern
+    );
 
-    pub fn circular_pattern_construction_mut(
-        &mut self,
-    ) -> Option<&mut DesignCircularPatternConstruction> {
-        match &mut self.payload {
-            DesignScopePayload::CPattern(value) | DesignScopePayload::CircularPattern(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        rectangular_pattern_construction,
+        rectangular_pattern_construction_mut,
+        DesignRectangularPatternConstruction,
+        RPattern | RectangularPattern
+    );
 
-    pub fn rectangular_pattern_construction(
-        &self,
-    ) -> Option<&DesignRectangularPatternConstruction> {
-        match &self.payload {
-            DesignScopePayload::RPattern(value) | DesignScopePayload::RectangularPattern(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn rectangular_pattern_construction_mut(
-        &mut self,
-    ) -> Option<&mut DesignRectangularPatternConstruction> {
-        match &mut self.payload {
-            DesignScopePayload::RPattern(value) | DesignScopePayload::RectangularPattern(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn assembly_alignment(&self) -> Option<&DesignAssemblyAlignment> {
-        match &self.payload {
-            DesignScopePayload::Assemble(value) | DesignScopePayload::AsBuilt(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn assembly_alignment_mut(&mut self) -> Option<&mut DesignAssemblyAlignment> {
-        match &mut self.payload {
-            DesignScopePayload::Assemble(value) | DesignScopePayload::AsBuilt(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        assembly_alignment,
+        assembly_alignment_mut,
+        DesignAssemblyAlignment,
+        Assemble | AsBuilt
+    );
 
     pub fn component_insert_construction(&self) -> Option<&DesignComponentInsertConstruction> {
         match &self.payload {

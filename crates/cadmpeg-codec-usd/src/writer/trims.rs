@@ -53,7 +53,7 @@ pub(super) fn trim_loops(
             let edge_range = edge
                 .carrier
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             let [use_] = coedge.pcurves.as_slice() else {
                 return None;
             };

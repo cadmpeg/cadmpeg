@@ -13,7 +13,7 @@ use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 
 use crate::loss::CatiaLossCode;
 use crate::test_support::test_rolling_ball::rolling_ball;
@@ -248,4 +248,62 @@ fn rolling_ball_caches_before_general_completion_without_charging() {
     let early = cache(&ir, 0).clone();
     assert!(complete(&mut ir).is_empty());
     assert_eq!(cache(&ir, 0), &early);
+}
+
+#[test]
+fn extrusion_over_circle_directrix_is_not_cached_with_reparameterized_nurbs() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+    let mut ir = CadIr::empty();
+    add_sheet(&mut ir, "circle-extrusion", 0.0);
+    let directrix = CurveId::mint("catia:test:curve#circle").expect("id");
+    let frame = OrthonormalFrame3::completing(
+        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("x"),
+        UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("y"),
+    )
+    .expect("frame");
+    let circle = CircleCurve::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
+        frame,
+        PositiveLength::new(5.0).expect("radius"),
+    );
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
+    let direction = FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("direction");
+    let definition = ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+        directrix, None, direction, None, None,
+    ));
+    ir.geometry.surfaces[0].geometry = stated(&mut ir, definition);
+    let losses = complete(&mut ir);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        CatiaLossCode::GeometrySurfaceCacheNotTransferred.kind()
+    );
+    assert!(matches!(
+        &ir.geometry.surfaces[0].geometry,
+        SurfaceGeometry::Procedural { cache: None, .. }
+    ));
+    let rational = SolvedCurveGeometry::Circle(circle)
+        .to_nurbs([0.0, std::f64::consts::TAU], 4)
+        .expect("rational circle");
+    let u = 0.127 * std::f64::consts::FRAC_PI_2;
+    let exact = cadmpeg_ir::eval::decode::curve_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        u,
+    )
+    .expect("circle point")
+    .get();
+    let nurbs = cadmpeg_ir::eval::decode::curve_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(rational)),
+        u,
+    )
+    .expect("nurbs point")
+    .get();
+    assert!(exact.distance(nurbs) > 1.0e-2);
 }

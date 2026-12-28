@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{cluster_and_map, type_table, Object};

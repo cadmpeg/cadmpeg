@@ -19,6 +19,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{body_recipe_faces, group_faces};
 use crate::design::profile_select::resolved_sketch_profile_regions;
 use crate::design::revolutions::Revolution;
+use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::design::trimmed_regions::TrimmedRegions;
 use crate::history::extrude_target::Targets;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -71,6 +72,7 @@ pub(crate) fn read<'a>(
     sources: &'a Sources<'a>,
 ) -> Selected {
     let mut selected = Selected::default();
+    let faces = Operands::of(sources.faces);
     let mut sketches = FastMap::default();
     for sketch in sources.sketches {
         sketches.entry(&sketch.id).or_insert(sketch);
@@ -131,19 +133,14 @@ pub(crate) fn read<'a>(
         };
         selected.scope(scope, selection);
         if let Some((group, state_id, slots)) = face_pick {
-            selected.faces(sources, group, state_id, slots, inferred);
+            selected.faces(sources.groups, &faces, group, state_id, slots, inferred);
         }
     }
-    let mut groups = HashMap::<_, Vec<_>>::new();
-    for group in sources.groups {
-        let key = (native_stream(&group.id), group.scope_record_index);
-        groups.entry(key).or_default().push(group);
-    }
+    let groups = ScopeGroups::of(sources.groups);
+    let operands = (&Operands::of(sources.bodies), &faces);
     for scope in sources.scopes {
-        let key = (native_stream(&scope.id), scope.record_index);
-        let groups = groups.get(&key).map_or(&[][..], Vec::as_slice);
-        for (group, state_id, slots) in limits(scope, groups, targets, sources) {
-            selected.faces(sources, &group, state_id, &slots, false);
+        for (group, state_id, slots) in limits(scope, groups.of_scope(scope), targets, operands) {
+            selected.faces(sources.groups, &faces, &group, state_id, &slots, false);
         }
     }
     selected
@@ -173,17 +170,18 @@ impl Selected {
 
     fn faces(
         &mut self,
-        sources: &Sources<'_>,
+        groups: &[DesignConstructionOperandGroup],
+        faces: &Operands<'_, DesignFaceOperand>,
         native: &str,
         state_id: i64,
         slots: &[i64],
         inferred: bool,
     ) {
-        if let Some(group) = sources.groups.iter().find(|group| group.id == native) {
+        if let Some(group) = groups.iter().find(|group| group.id == native) {
             let selection = DesignGroupSelection {
                 entity: DesignGroupEntity::Face,
                 state_id,
-                member_slots: member_slots(group, sources.faces),
+                member_slots: member_slots(group, faces),
                 slots: slots.to_vec(),
                 inferred,
                 member_evidence: Vec::new(),
@@ -216,7 +214,10 @@ fn limits(
     scope: &DesignParameterScope,
     groups: &[&DesignConstructionOperandGroup],
     targets: &Targets,
-    sources: &Sources<'_>,
+    (bodies, faces): (
+        &Operands<'_, DesignBodyRecipeOperand>,
+        &Operands<'_, DesignFaceOperand>,
+    ),
 ) -> Vec<(String, i64, Vec<i64>)> {
     let groups = groups.iter().copied();
     let ends = match scope.payload() {
@@ -240,13 +241,11 @@ fn limits(
     let target = targets.get(scope.id.as_str());
     let limit = |group: &DesignConstructionOperandGroup| {
         let (state_id, slots) = match target {
-            _ if group.extrude_face_role().is_none() => {
-                body_recipe_faces(scope, group, sources.bodies)
-            }
+            _ if group.extrude_face_role().is_none() => body_recipe_faces(scope, group, bodies),
             Some(target) if target.group == group.id => {
                 target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
-            _ => group_faces(scope, group, sources.faces),
+            _ => group_faces(scope, group, faces),
         }?;
         Some((group.id.clone(), state_id, slots))
     };
@@ -471,17 +470,13 @@ pub(crate) fn bind_operand_regions(
 
 fn member_slots(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignFaceOperand],
+    operands: &Operands<'_, DesignFaceOperand>,
 ) -> Vec<Option<i64>> {
     group
         .members()
         .iter()
         .map(|member| {
-            let operand = operands.iter().find(|operand| {
-                operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == member.value
-                    && native_stream(&operand.id) == native_stream(&group.id)
-            })?;
+            let operand = operands.at(group, member.value).next()?;
             match operand.resolved_face_slots[..] {
                 [slot] => Some(slot),
                 _ => None,

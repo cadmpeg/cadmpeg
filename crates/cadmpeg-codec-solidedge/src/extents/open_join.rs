@@ -4,7 +4,7 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::{Angle, Dimension, Length, Limit, Object, Point3, ProfileRun, Span, EPS_FULL_TURN};
 use crate::layout::{older_body_box_long as long, older_body_box_short as short};

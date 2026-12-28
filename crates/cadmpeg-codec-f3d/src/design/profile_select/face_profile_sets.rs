@@ -27,12 +27,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segment::point_chord_distance;
-use cadmpeg_ir::math::planar::{encloses, points_bounds};
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::numeric::planar::segment::point_chord_distance;
+use cadmpeg_ir::numeric::planar::{encloses, points_bounds};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
@@ -53,8 +54,7 @@ use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue,
 };
 use cadmpeg_f3d_native::records::topology::{
-    construction::DesignConstructionOperandGroup, extrude_selection::DesignExtrudeOperandRole,
-    face::DesignFaceOperand,
+    extrude_selection::DesignExtrudeOperandRole, face::DesignFaceOperand,
 };
 
 const FACE_SAMPLE_GRID: u32 = 24;
@@ -82,8 +82,8 @@ const SEARCH_LIMITS: SearchLimits = SearchLimits {
 };
 
 pub(crate) struct FaceProfileSetResolution<'a> {
-    pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    pub(crate) operands: &'a [DesignFaceOperand],
+    pub(crate) groups: &'a ScopeGroups<'a>,
+    pub(crate) operands: &'a Operands<'a, DesignFaceOperand>,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
     pub(crate) linear_tolerance: f64,
@@ -830,7 +830,7 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .any(|cap| cap.contains(point) && cap.boundary_distance(point) > tolerance)
     };
     let ring_area = |ring: &[Point2]| {
-        cadmpeg_ir::math::planar::polygon_area_twice(ring).map_or(0.0, |area| area.get().abs())
+        cadmpeg_ir::numeric::planar::polygon_area_twice(ring).map_or(0.0, |area| area.get().abs())
     };
     let Some(largest) = rings
         .iter()

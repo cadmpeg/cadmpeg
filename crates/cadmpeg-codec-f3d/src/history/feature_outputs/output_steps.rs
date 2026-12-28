@@ -4,9 +4,7 @@
 use crate::history::body_closures::{
     bodies_touching, changed_topology_family_refs, WalkedClosures,
 };
-use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
-use cadmpeg_f3d_native::history_records::chain::checkpoint_spacing;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
@@ -204,21 +202,16 @@ fn chunked_outputs(
     workers: usize,
 ) -> Vec<StateOutput> {
     let len = states.order.len();
-    let chunk_count = workers.min(12).min(len / 16).max(1);
-    let chunk_len = len.div_ceil(chunk_count);
-    let spacing = checkpoint_spacing(history.states().len());
-    history.with_checkpoints(len - 1, |checkpoints| {
-        let chunks = Schedule::at_once(cadmpeg_core::parallelism()).map(chunk_count, |chunk| {
-            let start = chunk * chunk_len;
-            let end = ((chunk + 1) * chunk_len).min(len);
-            if start >= end {
-                return Vec::new();
-            }
-            checkpoints.wait(start / spacing.max(1));
-            chunk_outputs(history, states, start..end)
-        });
-        chunks.into_iter().flatten().collect()
-    })
+    crate::history::binding_histories::map_behind_checkpoints(
+        history,
+        (len, len - 1),
+        (workers, 16),
+        |range| (!range.is_empty()).then_some(range.start),
+        |range| chunk_outputs(history, states, range),
+    )
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn chunk_outputs(

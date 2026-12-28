@@ -38,12 +38,30 @@ fn block_appended_after_completed_native_directory_remains_malformed() {
     use cadmpeg_ir::codec::Codec;
     let mut bytes = sldprt_with_body_and_envelope(&triangle_body());
     bytes.extend(make_block(0x43, MEMBER, XML));
-    assert!(crate::SldprtCodec
+    let scan = crate::test_support::container::scan(&bytes);
+    assert_eq!(scan.given_up.len(), 1);
+    assert_eq!(
+        scan.given_up[0].kind(),
+        crate::container::NATIVE_DIRECTORY_PART
+    );
+    assert!(scan.directory.is_empty());
+    assert!(crate::container::native_layout::source_envelope(&bytes, &scan.blocks, &[]).is_err());
+    let decoded = crate::SldprtCodec
         .decode(
             &mut std::io::Cursor::new(bytes),
-            &cadmpeg_ir::codec::DecodeOptions::default()
+            &cadmpeg_ir::codec::DecodeOptions::default(),
         )
-        .is_err());
+        .expect("verified local blocks are kept");
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "record.unreadable"
+                && loss.message.contains("native-directory")),
+        "{:?}",
+        decoded.report().losses
+    );
 }
 fn is_property(row: &&mut SourceAttribute) -> bool {
     crate::metadata::default_properties::is_attribute(row)
