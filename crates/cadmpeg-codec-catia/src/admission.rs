@@ -96,9 +96,21 @@ mod tests {
             assert_eq!(admission.admitted(), 4);
         });
         crate::test_support::with_entity_limit(5, |ctx| {
-            let refused = FamilyEntityAdmission::new(ctx)
-                .attempt(|trial| trial.charge_count(6, "test").map(|()| None::<()>));
-            assert!(matches!(refused, Err(CodecError::ResourceLimit(_))));
+            let mut admission = FamilyEntityAdmission::new(ctx);
+            admission
+                .charge_count(4, "fallback")
+                .expect("the fallback fits");
+            let refused = admission.attempt(|trial| {
+                trial.charge_count(2, "trial")?;
+                trial.charge_count(2, "trial")?;
+                Ok(Some(()))
+            });
+            assert_eq!(
+                refused.expect("a trial that does not fit is given up"),
+                None
+            );
+            assert_eq!(admission.admitted(), 4);
+            assert!(admission.charge().is_ok(), "the fallback budget stays open");
         });
     }
 }
