@@ -140,6 +140,7 @@ pub(super) fn write_new(
         && design::plan(
             reduction.ir(),
             MissingStateForm::HistoryTrue,
+            &ctx.policy().limits,
             &design::Fallback::default(),
         )
         .ok()
@@ -229,6 +230,7 @@ fn attempt(
         design::plan_with_expressions(
             target,
             missing_states,
+            &ctx.policy().limits,
             fallback,
             &configuration_source.expressions,
         )

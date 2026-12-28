@@ -403,24 +403,26 @@ impl Fallback {
         &mut self,
         target: &CadIr,
         missing_states: MissingStateForm,
+        limits: &ResourceLimits,
         reason: &str,
     ) -> bool {
         Part::ORDER
             .into_iter()
-            .any(|part| self.drop_part(target, missing_states, part, reason))
+            .any(|part| self.drop_part(target, missing_states, limits, part, reason))
     }
 
     fn drop_part(
         &mut self,
         target: &CadIr,
         missing_states: MissingStateForm,
+        limits: &ResourceLimits,
         part: Part,
         reason: &str,
     ) -> bool {
         if self.reason(part).is_some() {
             return false;
         }
-        let writes = plan(target, missing_states, self)
+        let writes = plan(target, missing_states, limits, self)
             .ok()
             .flatten()
             .is_some_and(|design| match part {
@@ -458,14 +460,16 @@ pub(super) struct NeutralDesign<'a> {
 pub(super) fn plan<'a>(
     target: &'a CadIr,
     missing_states: MissingStateForm,
+    limits: &ResourceLimits,
     fallback: &Fallback,
 ) -> Result<Option<NeutralDesign<'a>>, CodecError> {
-    plan_with_expressions(target, missing_states, fallback, &BTreeMap::new())
+    plan_with_expressions(target, missing_states, limits, fallback, &BTreeMap::new())
 }
 
 pub(super) fn plan_with_expressions<'a>(
     target: &'a CadIr,
     missing_states: MissingStateForm,
+    limits: &ResourceLimits,
     fallback: &Fallback,
     expressions: &BTreeMap<String, String>,
 ) -> Result<Option<NeutralDesign<'a>>, CodecError> {
@@ -755,7 +759,7 @@ pub(super) fn plan_with_expressions<'a>(
         base_feature = base_feature.without_bodies();
     }
     let restated = if base_feature.has_item() {
-        restated(target, scope, item.items(), &sketches, &mut losses)
+        restated(target, scope, item.items(), &sketches, limits, &mut losses)?
     } else {
         BTreeSet::new()
     };
@@ -1090,6 +1094,7 @@ pub(super) fn held_state(
     target: &CadIr,
     scope: &DesignScope,
     missing_states: MissingStateForm,
+    limits: &ResourceLimits,
     earlier: &Fallback,
     fallback: &Fallback,
 ) -> Option<HeldState> {
@@ -1102,7 +1107,9 @@ pub(super) fn held_state(
     };
     let features = scope_features(target, scope);
     let run = &features[..features.iter().position(|feature| *feature == before)?];
-    let design = plan(target, missing_states, earlier).ok().flatten()?;
+    let design = plan(target, missing_states, limits, earlier)
+        .ok()
+        .flatten()?;
     let kept = design
         .item
         .items()
@@ -1469,8 +1476,9 @@ fn restated<'a>(
     scope: &DesignScope,
     items: &[Item<'_>],
     sketches: &SketchPlan<'_>,
+    limits: &ResourceLimits,
     losses: &mut Vec<LossNote>,
-) -> BTreeSet<&'a EvaluationId> {
+) -> Result<BTreeSet<&'a EvaluationId>, CodecError> {
     let mut bodies = BTreeSet::new();
     let mut written = BTreeMap::new();
     for item in items {
@@ -1487,11 +1495,20 @@ fn restated<'a>(
         written.get(evaluation.of.state()?.feature()?)
     };
     let mut restated = BTreeMap::new();
-    let limits = ResourceLimits::default();
+    let mut limit_error = None;
     let mut read = |index: usize, state: Result<ResolvedState, StateResolutionError>| {
         let evaluation = &target.design.evaluations[index];
-        let (Some((_, bodies)), Ok(state)) = (written_state(evaluation), state) else {
+        let Some((_, bodies)) = written_state(evaluation) else {
             return;
+        };
+        let state = match state {
+            Ok(state) => state,
+            Err(error) => {
+                if let Some(limit) = error.resource_limit() {
+                    limit_error.get_or_insert(limit);
+                }
+                return;
+            }
         };
         let mut losses = Vec::new();
         if !state.poses().is_empty()
@@ -1569,17 +1586,20 @@ fn restated<'a>(
         restated.insert(index, (id, losses));
     };
     target.evaluation_resolver().resolve_each(
-        &limits,
+        limits,
         |evaluation| written_state(evaluation).is_some(),
         &mut read,
     );
-    restated
+    if let Some(limit) = limit_error {
+        return Err(CodecError::ResourceLimit(limit));
+    }
+    Ok(restated
         .into_values()
         .map(|(id, charged)| {
             losses.extend(charged);
             id
         })
-        .collect()
+        .collect())
 }
 
 pub(in crate::writer) fn position(at: &Position) -> String {

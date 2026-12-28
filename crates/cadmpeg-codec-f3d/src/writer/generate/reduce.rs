@@ -1854,10 +1854,15 @@ impl<'a> Reduction<'a> {
         }
         let rebased = rebased_features(&self.ir);
         let ir = rebased.as_ref().unwrap_or(&self.ir);
-        let timeline = super::design::plan(ir, self.missing_states, &self.fallback)
-            .ok()
-            .flatten()
-            .is_some_and(|plan| plan.writes_timeline() || plan.writes_features());
+        let timeline = super::design::plan(
+            ir,
+            self.missing_states,
+            &self.ctx.policy().limits,
+            &self.fallback,
+        )
+        .ok()
+        .flatten()
+        .is_some_and(|plan| plan.writes_timeline() || plan.writes_features());
         if timeline {
             self.drop_design_stream(
                 "of the Design stream, which the generator writes from the design's neutral records because it writes the design's timeline only from them",
@@ -1867,9 +1872,12 @@ impl<'a> Reduction<'a> {
 
     fn drop_design_part(&mut self, reason: &str) -> bool {
         let dropped = self.writes_neutral_design()
-            && self
-                .fallback
-                .drop_next(&self.ir, self.missing_states, reason);
+            && self.fallback.drop_next(
+                &self.ir,
+                self.missing_states,
+                &self.ctx.policy().limits,
+                reason,
+            );
         if dropped && self.fallback.drops_items() {
             self.unhold();
         }
@@ -1904,6 +1912,7 @@ impl<'a> Reduction<'a> {
             &self.ir,
             scope,
             self.missing_states,
+            &self.ctx.policy().limits,
             earlier,
             &self.fallback,
         ) else {
