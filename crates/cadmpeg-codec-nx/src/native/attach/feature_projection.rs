@@ -520,20 +520,6 @@ pub(super) fn block_placement(
         maximum: f64,
     }
 
-    fn canonical_normal(
-        normal: cadmpeg_ir::units::UnitVector3,
-        angular_tolerance: f64,
-    ) -> Option<Vector3> {
-        let mut normal = *normal.to_unit_length_charted().as_raw();
-        let leading = [normal.x, normal.y, normal.z]
-            .into_iter()
-            .find(|component| component.abs() > angular_tolerance)?;
-        if leading < 0.0 {
-            normal = Vector3::new(-normal.x, -normal.y, -normal.z);
-        }
-        Some(normal)
-    }
-
     fn plane_extent(band: &mut PlaneBand, linear_tolerance: f64) -> Option<PlaneExtent> {
         band.offsets.sort_by(f64::total_cmp);
         let mut first: Option<[f64; 2]> = None;
@@ -608,7 +594,7 @@ pub(super) fn block_placement(
         };
         let origin = plane_surface.origin().get();
         let origin_vec = Vector3::new(origin.x, origin.y, origin.z);
-        let normal = canonical_normal(*plane_surface.frame().axis(), angular_tolerance)?;
+        let normal = canonical_axis(*plane_surface.frame().axis(), angular_tolerance)?;
         let normal_unit = UnitVector3::normalized(normal)?;
 
         let existing = bands.iter_mut().find(|band| {
@@ -773,8 +759,7 @@ pub(super) fn makes_new_body(evidence: &NewBodyEvidence<'_>) -> bool {
         return false;
     }
     evidence.has_complete_projection
-        && matches!(evidence.outputs, [_])
-        && !evidence.history.has_preceding_writer(
+        && evidence.history.makes_new(
             evidence.native_primary_body,
             evidence.offset_store_primary_body,
             evidence.outputs,

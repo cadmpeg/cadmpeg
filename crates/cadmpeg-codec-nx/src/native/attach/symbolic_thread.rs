@@ -29,6 +29,7 @@ struct PhysicalCylinder {
     radius: f64,
     interval: [f64; 2],
     faces: Vec<FaceId>,
+    ambiguous: bool,
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -66,22 +67,29 @@ fn nominal(designation: &str) -> Option<Nominal> {
             pitch: PositiveLength::new(pitch)?,
         });
     }
-    let (fraction, thread) = designation.split_once('-')?;
+    let (size, thread) = designation.split_once('-')?;
     let (threads, family) = thread.split_once('_')?;
     if !matches!(family, "UNC" | "UNF") || !threads.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let threads = threads.parse::<u32>().ok()?;
-    let (numerator, denominator) = fraction.split_once('/')?;
-    if !numerator.bytes().all(|b| b.is_ascii_digit())
-        || !denominator.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
+    let inches = if let Some(number) = size.strip_prefix('#') {
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        0.060 + 0.013 * f64::from(number.parse::<u32>().ok()?)
+    } else if let Some((numerator, denominator)) = size.split_once('/') {
+        if !numerator.bytes().all(|b| b.is_ascii_digit())
+            || !denominator.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        positive_decimal(numerator)? / positive_decimal(denominator)?
+    } else {
+        positive_decimal(size)?
+    };
     Some(Nominal {
-        diameter: PositiveLength::new(
-            positive_decimal(numerator)? / positive_decimal(denominator)? * 25.4,
-        )?,
+        diameter: PositiveLength::new(inches * 25.4)?,
         pitch: PositiveLength::new(25.4 / f64::from(threads))?,
     })
 }
@@ -195,43 +203,50 @@ fn cylinder_groups(
             continue;
         };
         let radius = cylinder.radius().get();
-        let mut matches = groups.iter_mut().filter(|group| {
-            let Some((sense, axis_distance)) = parallel::lines(
-                (group.origin, group.axis),
-                (origin, unit_axis),
-                EPS_AXIS_DIRECTION,
-            ) else {
-                return false;
-            };
-            let aligned_interval = match sense {
-                Sense::Forward => interval,
-                Sense::Reversed => [-interval[1], -interval[0]],
-            };
-            group.shell == face.shell
-                && axis_distance <= EPS_AXIS_DISTANCE_MM
-                && (group.radius - radius).abs() <= EPS_NOMINAL_RADIUS_MM
-                && group
-                    .interval
-                    .iter()
-                    .zip(aligned_interval)
-                    .all(|(a, b)| (a - b).abs() <= EPS_AXIS_DISTANCE_MM)
-        });
-        let matched = matches.next();
-        if matches.next().is_some() {
-            return Ok(Vec::new());
-        }
-        if let Some(group) = matched {
-            group.faces.push(face.id.clone());
-        } else {
-            let faces = vec![face.id.clone()];
-            groups.push(PhysicalCylinder {
+        let matched = groups
+            .iter_mut()
+            .filter(|group| {
+                let Some((sense, axis_distance)) = parallel::lines(
+                    (group.origin, group.axis),
+                    (origin, unit_axis),
+                    EPS_AXIS_DIRECTION,
+                ) else {
+                    return false;
+                };
+                let aligned_interval = match sense {
+                    Sense::Forward => interval,
+                    Sense::Reversed => [-interval[1], -interval[0]],
+                };
+                group.shell == face.shell
+                    && axis_distance <= EPS_AXIS_DISTANCE_MM
+                    && (group.radius - radius).abs() <= EPS_NOMINAL_RADIUS_MM
+                    && group
+                        .interval
+                        .iter()
+                        .zip(aligned_interval)
+                        .all(|(a, b)| (a - b).abs() <= EPS_AXIS_DISTANCE_MM)
+            })
+            .collect::<Vec<_>>();
+        match matched.len() {
+            0 => groups.push(PhysicalCylinder {
                 shell: face.shell.clone(),
                 origin,
                 axis: unit_axis,
                 radius,
                 interval,
-                faces,
-            });
+                faces: vec![face.id.clone()],
+                ambiguous: false,
+            }),
+            1 => {
+                for group in matched {
+                    group.faces.push(face.id.clone());
+                }
+            }
+            _ => {
+                for group in matched {
+                    group.ambiguous = true;
+                }
+            }
         }
     }
     Ok(groups)
@@ -262,15 +277,21 @@ pub(super) fn threads<'a>(
         {
             continue;
         }
-        let Some(Nominal { diameter, pitch }) = nominal(designation) else {
-            continue;
+        let parsed = nominal(designation);
+        let (diameter, pitch, face) = match parsed {
+            Some(Nominal { diameter, pitch }) => (
+                Some(diameter),
+                Some(pitch),
+                cylinder_face(&groups, construction.point_mm(), diameter, &thread.id),
+            ),
+            None => (None, None, FaceOperand::Unread),
         };
         result.insert(
             thread.operation_label.as_str(),
             SymbolicThread {
-                face: cylinder_face(&groups, construction.point_mm(), diameter, &thread.id),
-                diameter: Some(diameter),
-                pitch: Some(pitch),
+                face,
+                diameter,
+                pitch,
                 standard: standard(thread.profile(), designation),
                 mode: thread.mode().and_then(NonBlankString::new),
             },
@@ -303,7 +324,7 @@ fn cylinder_face(
             && group.radius <= diameter.get() / 2.0 + EPS_NOMINAL_RADIUS_MM
     });
     match (candidates.next(), candidates.next()) {
-        (Some(group), None) => FaceOperand::Resolved {
+        (Some(group), None) if !group.ambiguous => FaceOperand::Resolved {
             faces: group.faces.clone(),
             native: native.to_owned(),
         },

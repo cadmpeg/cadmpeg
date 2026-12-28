@@ -4162,7 +4162,10 @@ impl<'b> JtSceneGraph<'b> {
                 if !by_object.contains_key(&child) {
                     return None;
                 }
-                parents.entry(child).or_default().push(*object_id);
+                let entry = parents.entry(child).or_default();
+                if !entry.contains(object_id) {
+                    entry.push(*object_id);
+                }
             }
         }
         Some(Self {
@@ -4649,7 +4652,7 @@ pub(super) fn display_jt_tessellations(
                 cadmpeg_core::decode::u64_from_index(lane_bytes),
                 "retain NX JT tessellation",
             )?;
-            let mesh = match cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
+            let mesh = match cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vertices,
                 triangles,
                 normal_vectors,

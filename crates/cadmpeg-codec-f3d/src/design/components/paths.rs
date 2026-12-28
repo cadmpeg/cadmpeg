@@ -254,7 +254,7 @@ pub(crate) fn mark_superseded(
 
 #[derive(Default)]
 pub(crate) struct LocalOccurrencePaths {
-    paths: BTreeMap<(String, Vec<String>), Option<OccurrenceId>>,
+    paths: std::collections::HashMap<(String, Vec<String>), Option<OccurrenceId>>,
     unplaced_external: Vec<String>,
     projected_occurrence_is_external: BTreeMap<OccurrenceId, bool>,
 }
@@ -379,14 +379,11 @@ impl LocalOccurrencePaths {
     }
 
     fn insert(&mut self, stream: &str, keys: Vec<String>, id: &OccurrenceId) {
-        self.paths
-            .entry((stream.to_owned(), keys))
-            .and_modify(|value| {
-                if value.as_ref() != Some(id) {
-                    *value = None;
-                }
-            })
-            .or_insert_with(|| Some(id.clone()));
+        cadmpeg_core::collections::insert_consistent(
+            &mut self.paths,
+            (stream.to_owned(), keys),
+            id.clone(),
+        );
     }
 
     pub(crate) fn requires_external_binding(&self, stream: &str) -> bool {
@@ -515,7 +512,7 @@ mod tests {
         let paths = LocalOccurrencePaths {
             unplaced_external: vec!["f3d:xref:reference#1".to_owned()],
             projected_occurrence_is_external: BTreeMap::from([(external.clone(), true)]),
-            paths: BTreeMap::new(),
+            paths: std::collections::HashMap::new(),
         };
         for require_complete_local_path in [false, true] {
             assert!(paths.refuses_residual_keys(stream, &local, require_complete_local_path));
