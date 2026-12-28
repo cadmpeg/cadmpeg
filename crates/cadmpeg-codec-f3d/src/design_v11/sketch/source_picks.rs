@@ -13,6 +13,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::Sketches;
 use crate::design_v11::read::Read;
+use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchDerivation;
@@ -44,6 +45,14 @@ impl<'a> SourcePicks<'a> {
                         source.member_record_index
                     });
                 let reach = read.place_reach((&places.own, &places.source), component)?;
+                let picked = places.source.placement_in(&places.own);
+                let stands = reach
+                    .placement
+                    .zip(picked)
+                    .is_some_and(|(present, picked)| agree(present, picked));
+                if derivation.assumed_source.is_some() && !stands {
+                    return None;
+                }
                 let pick = SourcePick {
                     datum: None,
                     context: Some(reach.context?),

@@ -2062,13 +2062,7 @@ fn pick_from_results<'a>(
         .get(topology, VertexBoundaryIndex::new);
     let budget = WorkBudget::new(MAX_RESULT_COMPARISONS);
     match kind {
-        ResultPickKind::Face => results.face(
-            &faces,
-            &topology.faces.to_vec(),
-            &boundaries.boundaries,
-            traces,
-            &budget,
-        ),
+        ResultPickKind::Face => results.face(&faces, &boundaries.boundaries, traces, &budget),
         ResultPickKind::Edge => {
             let edges = named_slots(
                 references,

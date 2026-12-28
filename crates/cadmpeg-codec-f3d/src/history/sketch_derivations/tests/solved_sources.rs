@@ -281,3 +281,124 @@ fn several_stated_sources_stay_candidates_beside_an_assumed_source() {
         SourceChoice::Stated(entering)
     );
 }
+
+const SOURCE: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+const SKETCH_COMPONENT: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+
+fn limit_place(context: &str, x: f64) -> limit_places::LimitPlace {
+    let mut rows =
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
+    rows[0][3] = x;
+    limit_places::LimitPlace {
+        context: context.to_owned().try_into().unwrap(),
+        place: cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace {
+            keys: vec![context.to_owned().try_into().unwrap()],
+            placement: rows.try_into().unwrap(),
+        },
+    }
+}
+
+fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent> {
+    let naming_space = DesignComponentNamingSpace {
+        id: format!("{STREAM}:component-naming-space#20"),
+        byte_offset: 0,
+        component_record_index: 21,
+        context_uuid: SOURCE.to_owned().try_into().unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: Some(
+            cadmpeg_f3d_native::records::recipes::DesignComponentBodyContext {
+                definition_record_index: 20,
+                uuid: SOURCE.to_owned().try_into().unwrap(),
+                uuid_offset: 0,
+                blob_names: vec!["BREP.b.smbh".to_owned()],
+            },
+        ),
+    };
+    let histories = ["a", "b"].map(|blob| {
+        super::body_state_with_inserted(&format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0"), 5, vec![1])
+    });
+    let scope_histories = HashMap::new();
+    SourceComponent::of(
+        LimitPlaces {
+            own: limit_place(SKETCH_COMPONENT, 1.0),
+            target: limit_place(context, 3.0),
+        },
+        STREAM,
+        &SourceResolutionInputs {
+            scopes: &[],
+            timelines: &[],
+            headers: &[],
+            recipes: &[],
+            histories: &histories,
+            scope_histories: &scope_histories,
+            sketch_points: &[],
+            sketch_curves: &[],
+            sketch_placements: &[],
+            foot_origins: &BTreeSet::new(),
+            linear_tolerance: 1.0e-6,
+            naming_spaces: &[naming_space],
+        },
+        states,
+    )
+}
+
+/// f3d.md: the placements `A` of the Sketch and `B` of the source take the
+/// solved curves into the component of the source by `inverse(B) * A`.
+#[test]
+fn the_solved_curves_move_into_the_component_that_the_second_locator_names() {
+    let held = component(SOURCE, &[(0, 0), (1, 0)]).expect("the component of the source");
+    assert_eq!(held.history_index, 1);
+    let origin = held
+        .from_sketch
+        .apply_point(Point3::new(0.0, 0.0, 0.0))
+        .unwrap()
+        .get();
+    assert_eq!((origin.x, origin.y, origin.z), (-20.0, 0.0, 0.0));
+
+    let frame = placement_frame(&sketch_placement(), false).unwrap();
+    let moved = moved_frame(&frame, held.from_sketch).unwrap();
+    assert!((moved.origin.get().x - frame.origin.get().x + 20.0).abs() < 1.0e-9);
+    assert_eq!(moved.normal, frame.normal);
+}
+
+#[test]
+fn a_component_without_a_state_before_the_sketch_or_without_a_history_is_not_compared() {
+    assert!(component(SOURCE, &[(0, 0)]).is_none());
+    assert!(component(SKETCH_COMPONENT, &[(0, 0), (1, 0)]).is_none());
+}
+
+#[test]
+fn the_solved_curves_are_compared_only_in_the_history_of_the_named_component() {
+    let job = |component| PreparedDerivationJob {
+        derivation_index: 0,
+        member_index: 0,
+        primary: Some((0, 0)),
+        entering: Some(0),
+        body_state: None,
+        flag: false,
+        stored: None,
+        siblings: vec![(1, 0)],
+        states_known: true,
+        compact_occurrence_records: None,
+        kind: DerivationJobKind::Body {
+            creator_bound: None,
+            creator_state: 0,
+        },
+        results: Some(ground_results(&[ALONG_X])),
+        component,
+    };
+    let compared =
+        |job: &PreparedDerivationJob<'_>| [0, 1].map(|index| job.results_in(index).is_some());
+    let named = job(component(SOURCE, &[(0, 0), (1, 0)]));
+    assert_eq!(compared(&named), [false, true]);
+    assert_eq!(compared(&job(None)), [true, true]);
+
+    let at = |history_index| SourceHit {
+        history_index,
+        ..hit(10)
+    };
+    assert!(named.places_of(at(1)).is_some());
+    assert_eq!(named.places_of(at(0)), None);
+}

@@ -217,19 +217,17 @@ impl SolvedResults {
     pub(super) fn face(
         &self,
         references: &[Vec<i64>],
-        live_faces: &[i64],
         boundaries: &BoundaryEdges,
         traces: &EdgeTraces,
         budget: &WorkBudget,
     ) -> ResultPick {
-        self.search_face(references, live_faces, boundaries, traces, budget)
+        self.search_face(references, boundaries, traces, budget)
             .unwrap_or(ResultPick::Open)
     }
 
     fn search_face(
         &self,
         references: &[Vec<i64>],
-        live_faces: &[i64],
         boundaries: &BoundaryEdges,
         traces: &EdgeTraces,
         budget: &WorkBudget,
@@ -252,15 +250,6 @@ impl SolvedResults {
                 return Ok(ResultPick::Open);
             }
             found = Some((*face, fit));
-        }
-        if found.is_none() {
-            return Ok(ResultPick::NoMatch);
-        }
-        for face in live_faces {
-            spend(budget)?;
-            if !named.contains(face) && self.bounds(*face, boundaries, traces, budget)? != Fit::No {
-                return Ok(ResultPick::Open);
-            }
         }
         Ok(settled(found))
     }
@@ -609,19 +598,17 @@ mod tests {
         topology: &AsmHistoricalTopology,
         curves: &[SketchGeometry],
         named: &[Vec<i64>],
-        live: &[i64],
     ) -> ResultPick {
         SolvedResults::new(&ground(), curves).unwrap().face(
             named,
-            live,
             &boundaries(),
             &EdgeTraces::new(topology),
             &budget(),
         )
     }
 
-    fn face(curves: &[SketchGeometry], named: &[Vec<i64>], live: &[i64]) -> ResultPick {
-        face_of(&prism(), curves, named, live)
+    fn face(curves: &[SketchGeometry], named: &[Vec<i64>]) -> ResultPick {
+        face_of(&prism(), curves, named)
     }
 
     fn edge_of(
@@ -710,32 +697,29 @@ mod tests {
     #[test]
     fn the_named_face_whose_boundary_gives_the_results_is_the_source() {
         let named = [vec![BOTTOM], vec![FRONT, RIGHT]];
-        assert_eq!(
-            face(&square(), &named, &[BOTTOM, FRONT, RIGHT]),
-            One(BOTTOM)
-        );
+        assert_eq!(face(&square(), &named), One(BOTTOM));
     }
 
     #[test]
-    fn a_second_live_face_with_the_same_projection_gives_no_source() {
-        let live = [BOTTOM, TOP, FRONT, RIGHT];
-        assert_eq!(face(&square(), &[vec![BOTTOM]], &live), Open);
-        assert_eq!(face(&square(), &[vec![BOTTOM, TOP]], &live), Open);
+    fn only_a_second_named_face_with_the_same_projection_leaves_the_source_open() {
+        assert_eq!(face(&square(), &[vec![BOTTOM]]), One(BOTTOM));
+        assert_eq!(face(&square(), &[vec![TOP]]), One(TOP));
+        assert_eq!(face(&square(), &[vec![BOTTOM, TOP]]), Open);
+        assert_eq!(face(&square(), &[vec![BOTTOM], vec![TOP]]), Open);
     }
 
     #[test]
     fn a_face_that_no_reference_names_is_not_a_source() {
-        assert_eq!(face(&square(), &[vec![FRONT]], &[BOTTOM, FRONT]), NoMatch);
+        assert_eq!(face(&square(), &[vec![FRONT]]), NoMatch);
     }
 
     #[test]
     fn each_boundary_edge_and_each_result_must_match() {
-        let live = [BOTTOM, FRONT];
         let named = [vec![BOTTOM]];
-        assert_eq!(face(&square()[..3], &named, &live), NoMatch);
+        assert_eq!(face(&square()[..3], &named), NoMatch);
         let mut extra = square();
         extra.push(line([20.0, 0.0], [30.0, 0.0]));
-        assert_eq!(face(&extra, &named, &live), NoMatch);
+        assert_eq!(face(&extra, &named), NoMatch);
     }
 
     #[test]
@@ -798,7 +782,6 @@ mod tests {
         ];
         let found = SolvedResults::new(&plane, &results).unwrap().face(
             &[vec![FRONT]],
-            &[BOTTOM, FRONT, RIGHT],
             &boundaries(),
             &EdgeTraces::new(&prism()),
             &budget(),
@@ -817,9 +800,9 @@ mod tests {
             .collect::<Vec<_>>()
             .into();
         let named = [vec![BOTTOM]];
-        assert_eq!(face_of(&topology, &square(), &named, &[BOTTOM]), Open);
+        assert_eq!(face_of(&topology, &square(), &named), Open);
         topology.edge_samples = Vec::new().into();
-        assert_eq!(face_of(&topology, &square(), &named, &[BOTTOM]), Open);
+        assert_eq!(face_of(&topology, &square(), &named), Open);
         assert_eq!(
             edge_of(&topology, &square()[..1], &[vec![BOTTOM], vec![FRONT]]),
             Open
@@ -836,10 +819,9 @@ mod tests {
             .cloned()
             .collect::<Vec<_>>()
             .into();
-        let named = [vec![BOTTOM]];
+        let named = [vec![BOTTOM], vec![FRONT, RIGHT]];
         // The unread edges of the upright faces give one result at most.
-        let live = [BOTTOM, FRONT, RIGHT];
-        assert_eq!(face_of(&topology, &square(), &named, &live), One(BOTTOM));
+        assert_eq!(face_of(&topology, &square(), &named), One(BOTTOM));
         topology.edge_vertices = topology
             .edge_vertices
             .iter()
@@ -850,8 +832,8 @@ mod tests {
             .collect::<Vec<_>>()
             .into();
         // Edge 105 is now a diagonal, whose ends no result joins.
-        let live = [BOTTOM, TOP];
-        assert_eq!(face_of(&topology, &square(), &named, &live), One(BOTTOM));
+        let named = [vec![BOTTOM], vec![TOP]];
+        assert_eq!(face_of(&topology, &square(), &named), One(BOTTOM));
         assert_eq!(
             edge_of(
                 &topology,
@@ -896,7 +878,6 @@ mod tests {
         let faces = boundaries_with([(BOTTOM, vec![100, 101, 102, 103, 120])]);
         let found = SolvedResults::new(&ground(), &square()).unwrap().face(
             &[vec![BOTTOM]],
-            &[BOTTOM],
             &faces,
             &EdgeTraces::new(&topology),
             &budget(),
@@ -913,7 +894,6 @@ mod tests {
         let pick = |topology: &AsmHistoricalTopology| {
             SolvedResults::new(&ground(), &results).unwrap().face(
                 &[vec![FRONT]],
-                &[FRONT],
                 &faces,
                 &EdgeTraces::new(topology),
                 &budget(),
@@ -934,7 +914,7 @@ mod tests {
         for limit in [0, 3] {
             let budget = WorkBudget::new(limit);
             assert_eq!(
-                results.face(&[vec![BOTTOM]], &[BOTTOM], &boundaries(), &traces, &budget),
+                results.face(&[vec![BOTTOM]], &boundaries(), &traces, &budget),
                 Open
             );
             assert_eq!(
