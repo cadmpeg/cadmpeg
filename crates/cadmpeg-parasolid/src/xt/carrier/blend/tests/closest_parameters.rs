@@ -184,6 +184,26 @@ fn polynomial_root_isolation_retains_repeated_real_roots() {
     for (actual, expected) in roots.iter().zip([-2.0, 0.5, 1.0]) {
         assert!((actual - expected).abs() < 1.0e-10, "{actual}");
     }
+
+    let linear = real_polynomial_roots(&[-0.5, 1.0]).expect("linear");
+    assert_eq!(linear.len(), 1);
+    assert!((linear[0] - 0.5).abs() < 1.0e-12, "{linear:?}");
+    assert!(real_polynomial_roots(&[3.0]).expect("constant").is_empty());
+
+    // 35 coefficients: (x + 1/2)(x - 1/4) * x^32. The unit-interval solver keeps 34
+    // values on the stack and spills the rest, so this list takes the heap path.
+    // Real roots are the unit-interval roots and their reciprocals, except 0.
+    let mut wide = vec![0.0; 32];
+    wide.extend([-0.125, 0.25, 1.0]);
+    let wide_roots = real_polynomial_roots(&wide).expect("wide");
+    for expected in [-2.0, -0.5, 0.0, 0.25, 4.0] {
+        assert!(
+            wide_roots
+                .iter()
+                .any(|root| (root - expected).abs() < 1.0e-8),
+            "{wide_roots:?} missing {expected}"
+        );
+    }
 }
 
 #[test]

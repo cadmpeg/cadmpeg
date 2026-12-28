@@ -105,6 +105,15 @@ pub enum PrimaryRead<'a> {
     NotPrimary,
 }
 
+impl<'a> PrimaryRead<'a> {
+    fn into_framed(self) -> Option<PrimaryRecords<'a>> {
+        match self {
+            Self::Framed(records) => Some(records),
+            Self::UnestablishedBase { .. } | Self::NotPrimary => None,
+        }
+    }
+}
+
 /// A neutral-binary primary stream rewritten without its per-node user-field
 /// trailer words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -459,10 +468,7 @@ impl<'a> PrimaryRecords<'a> {
     ///
     /// Returns an error when an embedded field name is outside printable ASCII.
     pub fn read(stream: &'a [u8]) -> Result<Option<Self>, CodecError> {
-        match Self::read_source(stream)? {
-            PrimaryRead::Framed(records) => Ok(Some(records)),
-            PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => Ok(None),
-        }
+        Ok(Self::read_source(stream)?.into_framed())
     }
 
     pub(crate) fn read_source(stream: &'a [u8]) -> Result<PrimaryRead<'a>, CodecError> {
@@ -480,10 +486,7 @@ impl<'a> PrimaryRecords<'a> {
     ///
     /// Returns an error when an embedded field name is outside printable ASCII.
     pub fn read_mesh_file(stream: &'a [u8]) -> Result<Option<Self>, CodecError> {
-        match Self::read_sequence(stream, Sequence::Mesh)? {
-            PrimaryRead::Framed(records) => Ok(Some(records)),
-            PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => Ok(None),
-        }
+        Ok(Self::read_sequence(stream, Sequence::Mesh)?.into_framed())
     }
 
     /// Report whether `stream` frames at least one node record without

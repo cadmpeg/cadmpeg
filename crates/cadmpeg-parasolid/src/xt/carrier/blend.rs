@@ -4905,205 +4905,149 @@ pub(crate) fn real_polynomial_roots(coefficients: &[f64]) -> Option<Vec<f64>> {
     Some(roots)
 }
 
-fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
-    fn solve_small(coeffs: &[f64], out: &mut [f64], out_len: &mut usize) -> Option<()> {
-        let mut push_root = |r: f64| {
-            let slot = out.get_mut(*out_len)?;
-            *slot = r;
-            *out_len += 1;
-            Some(())
-        };
-        let mut len = coeffs.len();
-        while len > 0 && coeffs[len - 1] == 0.0 {
-            len -= 1;
+/// Coefficients or roots. The first 34 values stay on the stack, which covers
+/// a degree-15 polynomial and its critical points. A longer list spills once.
+struct UnitPoly {
+    stack: [f64; 34],
+    len: usize,
+    heap: Vec<f64>,
+}
+
+impl UnitPoly {
+    fn new() -> Self {
+        Self {
+            stack: [0.0; 34],
+            len: 0,
+            heap: Vec::new(),
         }
-        if len <= 1 {
-            return Some(());
-        }
-        let degree = len - 1;
-        let scale = coeffs[..len]
-            .iter()
-            .fold(0.0_f64, |scale, c| scale.max(c.abs()));
-        if !scale.is_finite() || scale == 0.0 {
-            return Some(());
-        }
-        let mut norm = [0.0_f64; 16];
-        for (dst, &src) in norm[..len].iter_mut().zip(&coeffs[..len]) {
-            *dst = src / scale;
-        }
-        if degree == 1 {
-            let root = -norm[0] / norm[1];
-            if !root.is_finite() {
-                return None;
+    }
+
+    fn push(&mut self, value: f64) -> Option<()> {
+        if self.heap.is_empty() {
+            if self.len < self.stack.len() {
+                self.stack[self.len] = value;
+                self.len += 1;
+                return Some(());
             }
-            if (-1.0..=1.0).contains(&root) {
-                push_root(root)?;
-            }
-            return Some(());
+            self.heap.try_reserve(self.len.saturating_add(1)).ok()?;
+            self.heap.extend_from_slice(&self.stack[..self.len]);
+        } else {
+            self.heap.try_reserve(1).ok()?;
         }
-        let mut deriv = [0.0_f64; 15];
-        for (i, (dst, &c)) in deriv[..degree].iter_mut().zip(&norm[1..len]).enumerate() {
-            *dst = c * cadmpeg_core::convert::f64_from_index(i + 1)?;
-        }
-        let mut crit_buf = [0.0_f64; 32];
-        let mut crit_len = 0usize;
-        solve_small(&deriv[..degree], &mut crit_buf, &mut crit_len)?;
-        let critical = &mut crit_buf[..crit_len];
-        critical.sort_by(f64::total_cmp);
-        let mut dedup_len = 0usize;
-        for i in 0..crit_len {
-            if dedup_len == 0
-                || (critical[dedup_len - 1] - critical[i]).abs()
-                    > 64.0
-                        * f64::EPSILON
-                        * critical[dedup_len - 1]
-                            .abs()
-                            .max(critical[i].abs())
-                            .max(1.0)
-            {
-                critical[dedup_len] = critical[i];
-                dedup_len += 1;
-            }
-        }
-        let critical = &critical[..dedup_len];
-        let norm_slice = &norm[..len];
-        let value = |parameter| polynomial_value(norm_slice, parameter);
-        let tolerance = |parameter: f64| {
-            256.0
-                * f64::EPSILON
-                * norm_slice.iter().rev().fold(0.0, |bound, coefficient| {
-                    bound * parameter.abs() + coefficient.abs()
-                })
-        };
-        for &root in critical {
-            if value(root).abs() <= tolerance(root) {
-                push_root(root)?;
-            }
-        }
-        let mut part = [0.0_f64; 34];
-        part[0] = -1.0;
-        part[1..=dedup_len].copy_from_slice(critical);
-        part[dedup_len + 1] = 1.0;
-        for pair in part[..dedup_len + 2].windows(2) {
-            let mut lower = pair[0];
-            let mut upper = pair[1];
-            let mut lower_value = value(lower);
-            let upper_value = value(upper);
-            if lower_value.abs() <= tolerance(lower) {
-                push_root(lower)?;
-                continue;
-            }
-            if upper_value.abs() <= tolerance(upper) {
-                push_root(upper)?;
-                continue;
-            }
-            if lower_value.is_sign_positive() == upper_value.is_sign_positive() {
-                continue;
-            }
-            for _ in 0..128 {
-                let middle = lower + (upper - lower) * 0.5;
-                if middle == lower || middle == upper {
-                    break;
-                }
-                let middle_value = value(middle);
-                if middle_value.abs() <= tolerance(middle) {
-                    lower = middle;
-                    upper = middle;
-                    break;
-                }
-                if middle_value.is_sign_positive() == lower_value.is_sign_positive() {
-                    lower = middle;
-                    lower_value = middle_value;
-                } else {
-                    upper = middle;
-                }
-            }
-            push_root(lower + (upper - lower) * 0.5)?;
-        }
+        self.heap.push(value);
         Some(())
     }
 
-    if coefficients.len() <= 16 {
-        let mut buf = [0.0_f64; 32];
-        let mut len = 0usize;
-        if solve_small(coefficients, &mut buf, &mut len).is_some() {
-            return Some(buf[..len].to_vec());
+    fn as_slice(&self) -> &[f64] {
+        if self.heap.is_empty() {
+            &self.stack[..self.len]
+        } else {
+            self.heap.as_slice()
         }
     }
-    let mut coefficients = coefficients.to_vec();
-    while coefficients
-        .last()
-        .is_some_and(|coefficient| *coefficient == 0.0)
-    {
-        coefficients.pop();
+
+    fn as_mut_slice(&mut self) -> &mut [f64] {
+        if self.heap.is_empty() {
+            &mut self.stack[..self.len]
+        } else {
+            self.heap.as_mut_slice()
+        }
     }
-    if coefficients.is_empty() {
+}
+
+fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
+    let mut end = coefficients.len();
+    while end > 0 && coefficients[end - 1] == 0.0 {
+        end -= 1;
+    }
+    if end <= 1 {
         return Some(Vec::new());
     }
-    let degree = coefficients.len().checked_sub(1)?;
-    if degree == 0 {
-        return Some(Vec::new());
-    }
-    let scale = coefficients
+    let degree = end - 1;
+    let scale = coefficients[..end]
         .iter()
         .fold(0.0_f64, |scale, coefficient| scale.max(coefficient.abs()));
     if !scale.is_finite() || scale == 0.0 {
         return Some(Vec::new());
     }
-    for coefficient in &mut coefficients {
-        *coefficient /= scale;
+    let mut norm = UnitPoly::new();
+    for coefficient in &coefficients[..end] {
+        norm.push(*coefficient / scale)?;
     }
     if degree == 1 {
-        let root = -coefficients[0] / coefficients[1];
-        return root.is_finite().then(|| {
-            if (-1.0..=1.0).contains(&root) {
-                vec![root]
-            } else {
-                Vec::new()
-            }
+        let root = -norm.as_slice()[0] / norm.as_slice()[1];
+        if !root.is_finite() {
+            return None;
+        }
+        return Some(if (-1.0..=1.0).contains(&root) {
+            vec![root]
+        } else {
+            Vec::new()
         });
     }
-    let derivative = coefficients
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(degree, coefficient)| {
-            Some(*coefficient * cadmpeg_core::convert::f64_from_index(degree)?)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let mut critical = polynomial_roots_in_unit_interval(&derivative)?;
-    critical.sort_by(f64::total_cmp);
-    critical.dedup_by(|first, second| {
-        (*first - *second).abs() <= 64.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
-    });
-    let value = |parameter| polynomial_value(&coefficients, parameter);
+    let mut derivative = UnitPoly::new();
+    for (index, coefficient) in norm.as_slice().iter().enumerate().skip(1) {
+        derivative.push(*coefficient * cadmpeg_core::convert::f64_from_index(index)?)?;
+    }
+    let mut critical = UnitPoly::new();
+    for root in polynomial_roots_in_unit_interval(derivative.as_slice())? {
+        critical.push(root)?;
+    }
+    {
+        let values = critical.as_mut_slice();
+        values.sort_by(f64::total_cmp);
+        let mut kept = 0usize;
+        for index in 0..values.len() {
+            if kept == 0
+                || (values[kept - 1] - values[index]).abs()
+                    > 64.0 * f64::EPSILON * values[kept - 1].abs().max(values[index].abs()).max(1.0)
+            {
+                values[kept] = values[index];
+                kept += 1;
+            }
+        }
+        if critical.heap.is_empty() {
+            critical.len = kept;
+        } else {
+            critical.heap.truncate(kept);
+        }
+    }
+    let value = |parameter| polynomial_value(norm.as_slice(), parameter);
     let tolerance = |parameter: f64| {
         256.0
             * f64::EPSILON
-            * coefficients.iter().rev().fold(0.0, |bound, coefficient| {
-                bound * parameter.abs() + coefficient.abs()
-            })
+            * norm
+                .as_slice()
+                .iter()
+                .rev()
+                .fold(0.0, |bound, coefficient| {
+                    bound * parameter.abs() + coefficient.abs()
+                })
     };
-    let mut roots = critical
-        .iter()
-        .copied()
-        .filter(|root| value(*root).abs() <= tolerance(*root))
-        .collect::<Vec<_>>();
-    let partitions = std::iter::once(-1.0)
-        .chain(critical)
-        .chain(std::iter::once(1.0))
-        .collect::<Vec<_>>();
-    for pair in partitions.windows(2) {
-        let mut lower = pair[0];
-        let mut upper = pair[1];
+    let mut roots = UnitPoly::new();
+    for &root in critical.as_slice() {
+        if value(root).abs() <= tolerance(root) {
+            roots.push(root)?;
+        }
+    }
+    let mut partitions = UnitPoly::new();
+    partitions.push(-1.0)?;
+    for &root in critical.as_slice() {
+        partitions.push(root)?;
+    }
+    partitions.push(1.0)?;
+    let partition_count = partitions.as_slice().len();
+    for index in 0..partition_count.saturating_sub(1) {
+        let mut lower = partitions.as_slice()[index];
+        let mut upper = partitions.as_slice()[index + 1];
         let mut lower_value = value(lower);
         let upper_value = value(upper);
         if lower_value.abs() <= tolerance(lower) {
-            roots.push(lower);
+            roots.push(lower)?;
             continue;
         }
         if upper_value.abs() <= tolerance(upper) {
-            roots.push(upper);
+            roots.push(upper)?;
             continue;
         }
         if lower_value.is_sign_positive() == upper_value.is_sign_positive() {
@@ -5127,13 +5071,9 @@ fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
                 upper = middle;
             }
         }
-        roots.push(lower + (upper - lower) * 0.5);
+        roots.push(lower + (upper - lower) * 0.5)?;
     }
-    roots.sort_by(f64::total_cmp);
-    roots.dedup_by(|first, second| {
-        (*first - *second).abs() <= 256.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
-    });
-    Some(roots)
+    Some(roots.as_slice().to_vec())
 }
 
 fn polynomial_value(coefficients: &[f64], parameter: f64) -> f64 {
