@@ -246,7 +246,7 @@ impl<'a> Reader<'a> {
         let assigned = only_assignments(tags.len(), classes.len(), |_, _| true);
         let mut classes_of = BTreeMap::new();
         for (tag, index) in tags.into_iter().zip(assigned) {
-            classes_of.insert(tag, classes[index?]);
+            classes_of.insert(tag, *classes.get(index?)?);
         }
         Some(classes_of)
     }
@@ -275,7 +275,7 @@ impl<'a> Reader<'a> {
                 .into_iter()
                 .zip(assigned)
                 .filter_map(|(tag, index)| {
-                    (declared[index?].name == FACE_REFERENCE_CLASS).then_some(tag)
+                    (declared.get(index?)?.name == FACE_REFERENCE_CLASS).then_some(tag)
                 })
                 .collect();
         }

@@ -1300,6 +1300,31 @@ pub(super) fn sketch_marker_prefix_at(payload: &[u8], offset: usize) -> bool {
         || marker == Some(LEGACY_EXTENDED_SKETCH_MARKER)
 }
 
+/// Every offset in `range` where one of the three sketch marker prefixes starts.
+pub(super) fn sketch_marker_offsets(
+    payload: &[u8],
+    range: std::ops::Range<usize>,
+) -> impl Iterator<Item = usize> + '_ {
+    let finder = memchr::memmem::Finder::new(&[0xff, 0xff]);
+    let mut from = range.start;
+    let end = range.end.min(payload.len());
+    let search_end = end.saturating_add(1).min(payload.len());
+    std::iter::from_fn(move || loop {
+        if from >= end {
+            return None;
+        }
+        let rest = payload.get(from..search_end)?;
+        let at = from + finder.find(rest)?;
+        if at >= end {
+            return None;
+        }
+        from = at + 1;
+        if sketch_marker_prefix_at(payload, at) {
+            return Some(at);
+        }
+    })
+}
+
 pub(super) fn sketch_marker_follows(payload: &[u8], offset: usize, stride: usize) -> bool {
     offset
         .checked_add(stride)
@@ -1510,8 +1535,7 @@ pub(crate) fn marker_local_id_offset(payload: &[u8], offset: usize) -> Option<us
     {
         let search_start = offset.checked_add(SKETCH_MARKER.len())?;
         let search_end = payload.len().checked_sub(SKETCH_MARKER.len() - 1)?;
-        let next =
-            (search_start..search_end).find(|next| sketch_marker_prefix_at(payload, *next))?;
+        let next = sketch_marker_offsets(payload, search_start..search_end).next()?;
         match next.checked_sub(offset)? {
             142 | 146 => 138,
             152 | 156 => 148,
@@ -1542,7 +1566,7 @@ pub(crate) fn marker_line_sides(
         return None;
     }
     let first = offset.checked_add(SKETCH_MARKER.len())?;
-    if (first..end).any(|at| sketch_marker_prefix_at(payload, at)) {
+    if sketch_marker_offsets(payload, first..end).next().is_some() {
         return None;
     }
     let word = View::u32_le_at(payload, offset.checked_add(sides::NEXT_SIDE)?)?;

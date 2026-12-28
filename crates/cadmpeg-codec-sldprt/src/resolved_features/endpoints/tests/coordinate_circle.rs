@@ -1,0 +1,59 @@
+//! The radius of a circle stated by a six-point grid.
+
+use crate::records::SketchInputKind;
+use crate::test_support::sketch_records::{coded_record_head, lane_marker};
+
+use super::super::coordinate_circle_radius;
+
+/// One coordinate of a 3 by 2 grid sits a last bit off its line. The radius is
+/// still the radius of the exact grid.
+#[test]
+fn a_grid_circle_keeps_its_radius_when_one_coordinate_moves_by_a_last_bit() {
+    let mut payload = Vec::new();
+    coded_record_head(&mut payload, 2, 4);
+    payload.extend_from_slice(&0x1eu16.to_le_bytes());
+    payload.extend_from_slice(&[0; 16]);
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 6]);
+    payload.extend_from_slice(&(-2i32).to_le_bytes());
+    payload.extend_from_slice(&[0; 42]);
+    payload.extend_from_slice(&[0; 4]);
+    payload.extend_from_slice(crate::resolved_features::SKETCH_MARKER);
+
+    let circle = lane_marker(
+        "circle",
+        "sketch",
+        0,
+        0,
+        SketchInputKind::LineOrCircle,
+        Some([1.0, 1.0]),
+    );
+    let mut grid = [
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [2.0, 0.0],
+        [0.0, 2.0],
+        [1.0, 2.0],
+        [2.0, 2.0],
+    ];
+    grid[1][0] += 1.0e-12;
+    let points = grid
+        .into_iter()
+        .enumerate()
+        .map(|(index, point)| {
+            lane_marker(
+                &format!("p{index}"),
+                "sketch",
+                u32::try_from(index).unwrap() + 1,
+                200 + u64::try_from(index).unwrap(),
+                SketchInputKind::Point,
+                Some(point),
+            )
+        })
+        .collect::<Vec<_>>();
+    let markers = points.iter().collect::<Vec<_>>();
+    assert_eq!(
+        coordinate_circle_radius(&payload, &circle, &markers),
+        Some(1.0)
+    );
+}

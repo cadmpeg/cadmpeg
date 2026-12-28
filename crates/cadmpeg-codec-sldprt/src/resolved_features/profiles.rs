@@ -4025,12 +4025,14 @@ struct SketchBlockProfileInput<'a> {
     instances: &'a [SketchBlockInstancePlacement],
     sketches: &'a [Sketch],
     sketch_entities: &'a [SketchEntity],
+    outside_profile: &'a HashSet<SketchEntityId>,
 }
 
 pub(crate) fn project_sketch_block_profiles(
     nodes: &mut [Node],
     sketches: &mut Vec<Sketch>,
     sketch_entities: &mut Vec<SketchEntity>,
+    outside_profile: &HashSet<SketchEntityId>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) {
@@ -4098,7 +4100,6 @@ pub(crate) fn project_sketch_block_profiles(
 
                 let mut block_sketches = HashMap::<u32, SketchId>::new();
                 let mut block_feature_ids = HashMap::<u32, String>::new();
-                let mut definitions_complete = true;
                 for (_, native_definition) in intervening.iter().filter(|(_, feature)| {
                     native_object_class(feature.input_class.as_deref().unwrap_or_default())
                         == NativeClassKind::SketchBlockDefinition
@@ -4107,33 +4108,30 @@ pub(crate) fn project_sketch_block_profiles(
                         .source_value()
                         .filter(|source| children.contains(source))
                     else {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     };
                     let Some(definition_index) =
                         node_positions.first(native_definition.id.as_str())
                     else {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     };
                     let Role::Block(Some(sketch_id)) = &nodes[definition_index].role else {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     };
                     let Some(sketch) = sketches.iter().find(|sketch| sketch.id == *sketch_id)
                     else {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     };
                     if sketch.native_ref.as_deref() != Some(lane.id.as_str()) {
-                        definitions_complete = false;
-                        break;
+                        continue;
                     }
                     block_sketches.insert(source, sketch_id.clone());
                     block_feature_ids
                         .insert(source, nodes[definition_index].id.as_str().to_owned());
                 }
-                if !definitions_complete || block_sketches.len() != children.len() {
+                if block_sketches.is_empty()
+                    || (own_host.is_none() && block_sketches.len() != children.len())
+                {
                     continue;
                 }
 
@@ -4184,6 +4182,7 @@ pub(crate) fn project_sketch_block_profiles(
                             instances: &instances,
                             sketches,
                             sketch_entities,
+                            outside_profile,
                         },
                         BlockPlane::HOST,
                     );
@@ -4213,6 +4212,7 @@ pub(crate) fn project_sketch_block_profiles(
                         instances: &instances,
                         sketches,
                         sketch_entities,
+                        outside_profile,
                     },
                     plane,
                 ) else {
@@ -4368,9 +4368,12 @@ fn assemble_sketch_block_copies(
             assembled_entities.push(entity);
         }
         let recovered_profiles = if source_sketch.profiles.is_empty() {
-            Some(closed_marker_profiles_allowing_shared_endpoints(
-                &source_entities,
-            ))
+            let eligible = source_entities
+                .iter()
+                .copied()
+                .filter(|entity| !input.outside_profile.contains(entity.id()))
+                .collect::<Vec<_>>();
+            Some(closed_marker_profiles_allowing_shared_endpoints(&eligible))
         } else {
             None
         };
@@ -4899,12 +4902,13 @@ fn legacy_config_collinear_sketch(
         .enumerate()
         .map(|(ordinal, (marker, point))| (marker, point, ordinal))
         .collect::<Vec<_>>();
-    let origin = markers
-        .iter()
-        .copied()
-        .filter(|marker| marker.object_index().is_none())
-        .filter_map(|marker| Some((marker, marker.coordinates_m?.get())))
-        .min_by_key(|(marker, _)| marker.offset())?;
+    let origin = sole(
+        markers
+            .iter()
+            .copied()
+            .filter(|marker| marker.object_index().is_none())
+            .filter_map(|marker| Some((marker, marker.coordinates_m?.get()))),
+    )?;
     let ordinal = chain.len();
     chain.push((origin.0, origin.1, ordinal));
     chain.sort_unstable_by(|left, right| {
@@ -5534,6 +5538,7 @@ mod detached_legacy_sketch_tests {
                 instances: &instances,
                 sketches: &[source],
                 sketch_entities: &[first, second, third],
+                outside_profile: &HashSet::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -5627,6 +5632,7 @@ mod detached_legacy_sketch_tests {
                 instances: &instances,
                 sketches: &sketches,
                 sketch_entities: &entities,
+                outside_profile: &HashSet::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -5738,6 +5744,7 @@ mod detached_legacy_sketch_tests {
                         }],
                         sketches: &[source],
                         sketch_entities: &[entity],
+                        outside_profile: &HashSet::new(),
                     },
                     BlockPlane::HOST,
                 )
@@ -5764,6 +5771,58 @@ mod detached_legacy_sketch_tests {
                 assert_eq!(copies.profiles[0][0].reversed, mirrored);
             }
         }
+    }
+
+    #[test]
+    fn a_block_copy_keeps_curves_outside_the_profile_out_of_recovered_profiles() {
+        let block = mint::<SketchId>("synthetic:test:id#outside-block");
+        let source = Sketch {
+            id: block.clone(),
+            profiles: SketchProfiles::default(),
+            ..sketch()
+        };
+        let corners = [
+            Point2::new(0.0, 0.0),
+            Point2::new(10.0, 0.0),
+            Point2::new(10.0, 5.0),
+            Point2::new(0.0, 5.0),
+        ];
+        let entities = (0..4)
+            .map(|index| {
+                let id = mint::<SketchEntityId>(&format!("synthetic:test:id#side-{index}"));
+                let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                    start: corners[index],
+                    end: corners[(index + 1) % 4],
+                })
+                .unwrap();
+                SketchEntity::new(id, block.clone(), geometry)
+            })
+            .collect::<Vec<_>>();
+        let outside = entities
+            .iter()
+            .map(|entity| entity.id().clone())
+            .collect::<HashSet<_>>();
+        let copies = assemble_sketch_block_copies(
+            &SketchBlockProfileInput {
+                sketch_id: &sketch().id,
+                native_profile: &feature(),
+                native_ref: "lane",
+                configuration: None,
+                block_sketches: &HashMap::from([(23, block)]),
+                instances: &[SketchBlockInstancePlacement {
+                    feature_id: "synthetic:test:id#instance".into(),
+                    block_source: 23,
+                    transform: Transform::identity(),
+                }],
+                sketches: &[source],
+                sketch_entities: &entities,
+                outside_profile: &outside,
+            },
+            BlockPlane::HOST,
+        )
+        .unwrap();
+        assert_eq!(copies.entities.len(), 4);
+        assert!(copies.profiles.is_empty(), "{:?}", copies.profiles);
     }
 }
 

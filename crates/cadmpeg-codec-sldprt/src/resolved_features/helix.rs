@@ -1058,6 +1058,26 @@ mod tests {
         }
     }
 
+    /// A second lane that stores the same helix is the same fit, not a second one.
+    #[test]
+    fn two_lanes_that_store_one_helix_keep_its_fit() {
+        let (payload, history) = helix_with(&[("D4", "5"), ("D5", "2"), ("D7", "0°")]);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &payload,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let lanes = [lane_of(payload.clone()), lane_of(payload)];
+        let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+        let radius = read.get("coil").map(|fit| fit.radius.get());
+        assert!(
+            radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
+            "{radius:?}"
+        );
+    }
+
     #[test]
     fn a_fit_of_points_on_the_curve_succeeds_where_one_of_its_control_vertices_fails() {
         let bytes = interpolating_helix_stream(65);

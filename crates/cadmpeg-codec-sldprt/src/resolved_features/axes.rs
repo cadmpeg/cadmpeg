@@ -509,24 +509,9 @@ pub(super) fn temporary_axis_reference(
             == Some(axis_compact_end::ZERO_VALUE.as_slice())
             && tail.get(axis_compact_end::PROLOGUE..axis_compact_end::LEN)
                 == Some(axis_compact_end::PROLOGUE_VALUE.as_slice());
-        let declared = (|| {
-            if tail.get(axis_declared_end::ZERO..axis_declared_end::CLASS_MARKER)
-                != Some(axis_declared_end::ZERO_VALUE.as_slice())
-                || tail.get(axis_declared_end::CLASS_MARKER..axis_declared_end::NAME_LENGTH)
-                    != Some(axis_declared_end::CLASS_MARKER_VALUE.as_slice())
-            {
-                return None;
-            }
-            let length = usize::from(View::u16_le_at(tail, axis_declared_end::NAME_LENGTH)?);
-            let name =
-                tail.get(axis_declared_end::LEN..axis_declared_end::LEN.checked_add(length)?)?;
-            (!name.is_empty()
-                && name
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'))
-            .then_some(())
-        })()
-        .is_some();
+        let declared = tail.get(axis_declared_end::ZERO..axis_declared_end::CLASS_MARKER)
+            == Some(axis_declared_end::ZERO_VALUE.as_slice())
+            && crate::declaration::declaration_at(tail, axis_declared_end::CLASS_MARKER).is_some();
         (compact != declared).then_some(AxisValue { origin, direction })
     }))
 }

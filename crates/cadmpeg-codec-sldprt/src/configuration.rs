@@ -557,6 +557,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &mut nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
+            &held_handles.outside_profile,
             histories,
             scoped_lanes,
         );

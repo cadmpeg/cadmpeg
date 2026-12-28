@@ -3220,6 +3220,7 @@ fn build_ir(
             &mut read.nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
+            &held_handles.outside_profile,
             &histories,
             sketch_lanes,
         );
