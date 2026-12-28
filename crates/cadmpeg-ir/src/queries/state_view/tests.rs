@@ -378,7 +378,10 @@ fn a_usable_state_is_current_through_its_whole_chain() {
         ..limits
     };
     let refused = ir.usable_state_at(&id("definition", 1), None, [&two], &one_link);
-    assert!(refused.is_err());
+    assert_eq!(
+        refused.as_ref().err().map(|limit| limit.dimension),
+        Some(cadmpeg_core::decode::ResourceDimension::RecursionDepth)
+    );
     let mut session = ir.evaluation_resolver();
     assert_eq!(
         session.usable_state_at(&id("definition", 1), None, [&two], &one_link),
