@@ -72,6 +72,11 @@ pub trait Companions: Debug {
             "the companion file source does not locate files".to_owned(),
         ))
     }
+
+    /// The identity of the decoded input itself, when the source knows it.
+    fn root_id(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The result of a companion request.
@@ -156,6 +161,12 @@ impl<'a> DecodeContext<'a> {
                 Err(no_source())
             }
         }
+    }
+
+    /// The identity of the decoded input itself, when the companion source knows it.
+    #[must_use]
+    pub fn root_companion_id(&self) -> Option<String> {
+        self.companions.and_then(Companions::root_id)
     }
 }
 

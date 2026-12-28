@@ -61,6 +61,30 @@ pub(crate) fn stored_frame(bytes: &[u8], at: usize) -> Option<StoredFrame> {
     })
 }
 
+/// Whether two compact transforms (u16 `0`, three f64, scale f64 `1`) stand at `at`.
+pub(crate) fn transform_pair_at(r: &Reader<'_>, at: usize) -> bool {
+    const TRANSFORM: usize = 2 + 8 * 3;
+    r.zeros(at, 2)
+        && r.pf64(at + TRANSFORM).is_ok_and(|v| v == 1.0)
+        && r.zeros(at + TRANSFORM + 8, 2)
+        && r.pf64(at + 2 * TRANSFORM + 8).is_ok_and(|v| v == 1.0)
+}
+
+/// Reads two compact transforms (u16 `0`, three f64, scale f64 `1`) and returns
+/// each transform's three values (plus its scale when `include_scale`).
+pub(crate) fn read_transform_pair(r: &mut Reader<'_>, include_scale: bool) -> Res<[Vec<V>; 2]> {
+    let mut read_one = || -> Res<Vec<V>> {
+        r.expect_zeros(2, "transform u16 0")?;
+        let mut values = f64s(r, 3)?;
+        let scale = r.f64()?;
+        if include_scale {
+            values.push(V::from(scale));
+        }
+        Ok(values)
+    };
+    Ok([read_one()?, read_one()?])
+}
+
 /// The bytes between a plane's frame and the second frame that can follow it.
 pub(crate) const SECOND_FRAME_LEAD: [u8; 3] = [0, 1, 0];
 

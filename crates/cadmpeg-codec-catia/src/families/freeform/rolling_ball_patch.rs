@@ -92,17 +92,11 @@ impl ClosedPatch {
                 )
                 .ok()?
                 .get();
-                points.push([uv.u, uv.v]);
+                points.push(uv);
             }
         }
-        let area_twice = points
-            .iter()
-            .zip(points.iter().cycle().skip(1))
-            .take(points.len())
-            .map(|(first, second)| first[0] * second[1] - second[0] * first[1])
-            .sum::<f64>();
-        (area_twice.is_finite() && area_twice.abs() > 2.0 * MIN_LOOP_UV_AREA)
-            .then_some(area_twice > 0.0)
+        let area_twice = cadmpeg_ir::math::planar::polygon_area_twice(&points)?.get();
+        (area_twice.abs() > 2.0 * MIN_LOOP_UV_AREA).then_some(area_twice > 0.0)
     }
 }
 

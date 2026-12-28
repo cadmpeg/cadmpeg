@@ -359,6 +359,23 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
     }
 
+    /// `uv` moved into the parameter ranges of the carrier, and the largest move
+    /// as a share of its range. A periodic range has no end.
+    pub(crate) fn held(&self, uv: Point2) -> (Point2, f64) {
+        let bounds = self.bounds();
+        let periods = self.periods();
+        let mut moved = 0.0_f64;
+        let mut hold = |axis: usize, value: f64| match bounds[axis] {
+            Some([low, high]) if periods[axis].is_none() && low < high => {
+                let held = value.clamp(low, high);
+                moved = moved.max((value - held).abs() / (high - low));
+                held
+            }
+            _ => value,
+        };
+        (Point2::new(hold(0, uv.u), hold(1, uv.v)), moved)
+    }
+
     fn axes(&self) -> [FootAxis; 2] {
         match &self.carrier {
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {

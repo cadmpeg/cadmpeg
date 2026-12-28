@@ -1574,7 +1574,7 @@ fn source_replay_does_not_report_cadir_read_stubs_as_carried() {
         &policy,
         cadmpeg_core::decode::DecodeDepth::Design,
     );
-    let digest = cadmpeg_ir::hash::content_digest(&ctx, &ir).unwrap();
+    let digest = cadmpeg_ir::document_digest::content_digest(&ctx, &ir).unwrap();
     let sidecar = cadmpeg_ir::decode_sidecar_path(&document).unwrap();
     let mut metadata: serde_json::Value = read_json(&sidecar);
     metadata["ir_sha256"] = json::to_value(cadmpeg_ir::hash::digest::Sha256Digest::digest(

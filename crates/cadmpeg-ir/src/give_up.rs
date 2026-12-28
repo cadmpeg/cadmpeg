@@ -15,11 +15,12 @@
 //! The CADIR writer leaves a record past a bound out the same way, without
 //! the part (§3.4).
 
+use crate::arenas::{Arena, Seed};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
-use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
@@ -27,7 +28,7 @@ use crate::annotations::Removed;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
-use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
+use crate::document::{ArenaName, CadIr, Topology};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::native_refs;
@@ -39,99 +40,11 @@ use crate::source_fidelity::SourceFidelity;
 use crate::topology::Coedge;
 use crate::unknown::part::GivenUpPart;
 
+pub(crate) mod outside;
 pub(crate) mod restate;
 pub(crate) mod stand_in;
 
 use restate::{names, Restate, Schema};
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Arena {
-    Home {
-        home: &'static str,
-        field: &'static str,
-    },
-    Native {
-        codec: String,
-        arena: String,
-    },
-}
-
-impl Arena {
-    pub fn home(home: &str, field: &str) -> Option<Self> {
-        let home = ArenaHome::parse(home)?;
-        ArenaName::ALL
-            .iter()
-            .find(|arena| arena.home() == home && arena.key() == field)
-            .map(|arena| Self::Home {
-                home: home.as_str(),
-                field: arena.key(),
-            })
-    }
-
-    pub(crate) fn identifies(&self) -> bool {
-        !matches!(
-            self,
-            Self::Home {
-                home: "design",
-                field: "scopes",
-            }
-        )
-    }
-
-    fn holds_states(&self) -> bool {
-        self.is_evaluations()
-            || matches!(
-                self,
-                Self::Home {
-                    home: "process",
-                    field: "states",
-                }
-            )
-    }
-
-    pub(crate) fn is_evaluations(&self) -> bool {
-        matches!(
-            self,
-            Self::Home {
-                home: "design",
-                field: "evaluations",
-            }
-        )
-    }
-
-    pub(crate) fn kind(&self) -> &'static str {
-        match self {
-            Self::Home { field, .. } => field,
-            Self::Native { .. } => "native",
-        }
-    }
-
-    pub fn classes(&self) -> Vec<ArenaClass> {
-        match self {
-            Self::Home { home, field } => ArenaName::ALL
-                .iter()
-                .filter(|arena| arena.home().as_str() == *home && arena.key() == *field)
-                .map(|arena| arena.class())
-                .collect(),
-            Self::Native { .. } => ArenaClass::ALL.to_vec(),
-        }
-    }
-}
-
-impl std::fmt::Display for Arena {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Home { home, field } => write!(f, "{home}.{field}"),
-            Self::Native { codec, arena } => write!(f, "native.{codec}.{arena}"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Seed {
-    pub arena: Arena,
-    pub id: String,
-}
 
 #[derive(Debug, Default)]
 pub struct Released {
@@ -764,6 +677,39 @@ pub(crate) fn drop_records_needing(
     Ok(released)
 }
 
+pub(crate) fn restate_expression_records(
+    ir: &mut CadIr,
+    records: &BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
+) -> Vec<crate::arenas::Seed> {
+    if !records
+        .values()
+        .any(|bound| *bound == crate::bounds::Bound::Expression)
+    {
+        return Vec::new();
+    }
+    ir.finalize();
+    let seeds: Vec<crate::arenas::Seed> = records
+        .iter()
+        .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
+        .filter_map(|(place, _)| ir.record_at(place))
+        .collect();
+    restate_past_the_bound(ir, &seeds)
+}
+
+pub(crate) fn seeds_past_bounds(
+    ir: &mut CadIr,
+    records: &BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
+) -> BTreeMap<crate::arenas::Seed, crate::bounds::Bound> {
+    if records.is_empty() {
+        return BTreeMap::new();
+    }
+    ir.finalize();
+    records
+        .iter()
+        .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
+        .collect()
+}
+
 /// States `Source` each expression of the records of each seed whose tree
 /// passes the bound of an expression (§2.5), the form §3.3 gives an
 /// expression of which nothing is read, and returns the seeds whose records
@@ -969,7 +915,7 @@ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String
     });
     let left_out = copies.checked_sub(1).filter(|_| replaced)?;
     if left_out > 0 {
-        ir.repeated_ids(crate::document::DifferingCopies::Keep);
+        ir.repeated_ids(crate::arenas::DifferingCopies::Keep);
     }
     Some((left_out, before.difference(&after).cloned().collect()))
 }
