@@ -12,16 +12,32 @@ pub(in crate::native) struct BrokenGroupChain {
 
 pub(super) struct GroupState {
     records: BTreeMap<u32, Option<MembershipKind>>,
+    ambiguous_group_nodes: BTreeSet<u32>,
 }
 
 impl GroupState {
     pub(super) fn from_records(records: &[MembershipRecord]) -> Self {
+        let index = cadmpeg_core::decode::unique_btree_index(
+            records
+                .iter()
+                .map(|record| (u32::from(record.xmt), record.kind)),
+        );
+        let mut ambiguous_group_nodes = BTreeSet::new();
+        for record in records {
+            if let MembershipKind::Group { node_id, .. } = record.kind {
+                if index
+                    .get(&u32::from(record.xmt))
+                    .copied()
+                    .flatten()
+                    .is_none()
+                {
+                    ambiguous_group_nodes.insert(node_id);
+                }
+            }
+        }
         Self {
-            records: cadmpeg_core::decode::unique_btree_index(
-                records
-                    .iter()
-                    .map(|record| (u32::from(record.xmt), record.kind)),
-            ),
+            records: index,
+            ambiguous_group_nodes,
         }
     }
 
@@ -45,6 +61,14 @@ impl GroupState {
                 Some((*node_id, (xmt, *first_member, *selector)))
             }),
         );
+        for &group_node_id in &self.ambiguous_group_nodes {
+            if !groups_by_node.contains_key(&group_node_id) {
+                broken.push(BrokenGroupChain {
+                    stream_ordinal,
+                    group_node_id,
+                });
+            }
+        }
         for (&group_node_id, unique) in &groups_by_node {
             let Some((group_xmt, head, selector)) = *unique else {
                 broken.push(BrokenGroupChain {

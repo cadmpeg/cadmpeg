@@ -67,18 +67,11 @@ impl TryFrom<EncodingWire> for RmDisplayColorAssignmentEncoding {
                         object_index,
                         &raw_object_index,
                         "object_index/raw_object_index",
+                        object_index_source_offset,
                     ),
-                    fields.discriminator,
-                    (fields.target_index, &fields.raw_target_index),
-                    &fields.indices,
-                    &fields.raw_indices,
+                    &fields,
                     ((), [(), (), ()]),
-                    fields.flag,
-                    fields.mode,
                     offset,
-                    object_index_source_offset,
-                    fields.target_index_source_offset,
-                    fields.index_source_offsets,
                     "object_index_source_offset",
                 )?;
                 Ok(Self::Linked(row))
@@ -89,14 +82,9 @@ impl TryFrom<EncodingWire> for RmDisplayColorAssignmentEncoding {
                     .checked_sub(5)
                     .ok_or("target_index_source_offset precedes row prefix")?;
                 let row = build_target_row(
-                    (fields.target_index, &fields.raw_target_index),
-                    &fields.indices,
-                    &fields.raw_indices,
+                    &fields,
                     ((), [(), (), ()]),
-                    fields.mode,
                     offset,
-                    fields.target_index_source_offset,
-                    fields.index_source_offsets,
                     "target_index_source_offset",
                 )?;
                 Ok(Self::Target(row))

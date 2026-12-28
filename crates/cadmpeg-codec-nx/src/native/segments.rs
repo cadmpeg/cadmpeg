@@ -221,10 +221,10 @@ pub(crate) fn written_bindings(
         .collect())
 }
 
-fn sole_binding<'a>(
-    bindings: &'a [SegmentBodyBinding],
+fn sole_binding(
+    bindings: &[SegmentBodyBinding],
     pred: impl Fn(&SegmentBodyBinding) -> bool,
-) -> Option<&'a SegmentBodyBinding> {
+) -> Option<&SegmentBodyBinding> {
     let mut matches = bindings.iter().filter(|binding| pred(binding));
     let binding = matches.next()?;
     matches.next().is_none().then_some(binding)

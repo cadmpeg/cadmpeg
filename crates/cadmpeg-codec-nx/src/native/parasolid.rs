@@ -131,19 +131,18 @@ pub(super) fn check_non_overlapping_ranges<T>(
     Ok(())
 }
 
+pub(super) type ParasolidGroupOutput = (
+    Vec<ParasolidGroupRecord>,
+    Vec<ParasolidGroupMember>,
+    Vec<group_state::BrokenGroupChain>,
+);
+
 #[cfg(test)]
 pub(super) fn parasolid_groups(
     streams: &[Stream],
     delta_pairs: &BTreeMap<usize, Vec<usize>>,
     deltas: &ParasolidDeltasEvents,
-) -> Result<
-    (
-        Vec<ParasolidGroupRecord>,
-        Vec<ParasolidGroupMember>,
-        Vec<group_state::BrokenGroupChain>,
-    ),
-    CodecError,
-> {
+) -> Result<ParasolidGroupOutput, CodecError> {
     parasolid_groups_with_parsed(streams, None, delta_pairs, deltas)
 }
 
@@ -152,14 +151,7 @@ pub(super) fn parasolid_groups_with_parsed(
     parsed: Option<&ParsedStreams<'_>>,
     delta_pairs: &BTreeMap<usize, Vec<usize>>,
     deltas: &ParasolidDeltasEvents,
-) -> Result<
-    (
-        Vec<ParasolidGroupRecord>,
-        Vec<ParasolidGroupMember>,
-        Vec<group_state::BrokenGroupChain>,
-    ),
-    CodecError,
-> {
+) -> Result<ParasolidGroupOutput, CodecError> {
     let mut paired_partition = BTreeMap::new();
 
     for (&partition, deltas) in delta_pairs {

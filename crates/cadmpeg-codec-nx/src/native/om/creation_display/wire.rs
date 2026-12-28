@@ -151,14 +151,11 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                 None,
             ) => {
                 let row = build_index_row(
-                    (first_index, &raw_first_index),
+                    (first_index, &raw_first_index, first_index_source_offset),
                     flag,
-                    &indices,
-                    &raw_indices,
+                    (&indices, &raw_indices, index_source_offsets),
                     [(), (), (), ()],
                     wire.source_offset,
-                    first_index_source_offset,
-                    index_source_offsets,
                 )?;
                 RmCreationDisplayDataEncoding::Index(row)
             }
@@ -170,18 +167,15 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                 target_object_id,
             ) => {
                 let row = build_linked_row(
-                    (first_index, &raw_first_index, "first_index/raw_first_index"),
-                    fields.discriminator,
-                    (fields.target_index, &fields.raw_target_index),
-                    &fields.indices,
-                    &fields.raw_indices,
+                    (
+                        first_index,
+                        &raw_first_index,
+                        "first_index/raw_first_index",
+                        first_index_source_offset,
+                    ),
+                    &fields,
                     ((), [(), (), ()]),
-                    fields.flag,
-                    fields.mode,
                     wire.source_offset,
-                    first_index_source_offset,
-                    fields.target_index_source_offset,
-                    fields.index_source_offsets,
                     "source_offset",
                 )?;
                 RmCreationDisplayDataEncoding::Linked {
@@ -197,14 +191,9 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                 target_object_id,
             ) => {
                 let row = build_target_row(
-                    (fields.target_index, &fields.raw_target_index),
-                    &fields.indices,
-                    &fields.raw_indices,
+                    &fields,
                     ((), [(), (), ()]),
-                    fields.mode,
                     wire.source_offset,
-                    fields.target_index_source_offset,
-                    fields.index_source_offsets,
                     "source_offset",
                 )?;
                 RmCreationDisplayDataEncoding::Target {

@@ -5,26 +5,30 @@ use super::{ClassDefinition, FieldDefinition};
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
-fn serialize_registry_definition<S: serde::Serializer>(
-    serializer: S,
-    id: &str,
-    name: &str,
+struct RegistryDefinitionHead<'a> {
+    id: &'a str,
+    name: &'a str,
     ordinal: u32,
     trailing_code: u8,
     section_offset: u64,
-    source_entry: &str,
+    source_entry: &'a str,
     source_offset: u64,
+}
+
+fn serialize_registry_definition<S: serde::Serializer>(
+    serializer: S,
+    head: RegistryDefinitionHead<'_>,
     extra: impl FnOnce(&mut S::SerializeMap) -> Result<(), S::Error>,
 ) -> Result<S::Ok, S::Error> {
     let mut wire = serializer.serialize_map(None)?;
-    wire.serialize_entry("id", id)?;
-    wire.serialize_entry("name", name)?;
-    wire.serialize_entry("ordinal", &ordinal)?;
-    wire.serialize_entry("trailing_code", &trailing_code)?;
+    wire.serialize_entry("id", head.id)?;
+    wire.serialize_entry("name", head.name)?;
+    wire.serialize_entry("ordinal", &head.ordinal)?;
+    wire.serialize_entry("trailing_code", &head.trailing_code)?;
     extra(&mut wire)?;
-    wire.serialize_entry("section_offset", &section_offset)?;
-    wire.serialize_entry("source_entry", source_entry)?;
-    wire.serialize_entry("source_offset", &source_offset)?;
+    wire.serialize_entry("section_offset", &head.section_offset)?;
+    wire.serialize_entry("source_entry", head.source_entry)?;
+    wire.serialize_entry("source_offset", &head.source_offset)?;
     wire.end()
 }
 
@@ -33,13 +37,15 @@ impl Serialize for ClassDefinition {
         let registry = self.registry_layout();
         serialize_registry_definition(
             serializer,
-            &self.id,
-            &self.name,
-            self.ordinal,
-            self.trailing_code,
-            self.section_offset,
-            &self.source_entry,
-            self.source_offset,
+            RegistryDefinitionHead {
+                id: &self.id,
+                name: &self.name,
+                ordinal: self.ordinal,
+                trailing_code: self.trailing_code,
+                section_offset: self.section_offset,
+                source_entry: &self.source_entry,
+                source_offset: self.source_offset,
+            },
             |wire| {
                 if let Some(registry) = registry {
                     wire.serialize_entry("registry_storage_code", &registry.storage_code.value())?;
@@ -72,13 +78,15 @@ impl Serialize for FieldDefinition {
         let registry = self.registry_layout();
         serialize_registry_definition(
             serializer,
-            &self.id,
-            &self.name,
-            self.ordinal,
-            self.trailing_code,
-            self.section_offset,
-            &self.source_entry,
-            self.source_offset,
+            RegistryDefinitionHead {
+                id: &self.id,
+                name: &self.name,
+                ordinal: self.ordinal,
+                trailing_code: self.trailing_code,
+                section_offset: self.section_offset,
+                source_entry: &self.source_entry,
+                source_offset: self.source_offset,
+            },
             |wire| {
                 if let Some(registry) = registry {
                     wire.serialize_entry("registry_storage_code", &registry.storage_code.value())?;
