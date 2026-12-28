@@ -10,6 +10,7 @@ use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
 use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 
@@ -592,4 +593,75 @@ fn keeps_each_dimension(document: &Diameters, held: &[DesignDimensionAnnotationF
         }
     }
     read
+}
+
+#[test]
+fn a_distance_with_its_members_in_either_order_is_one_relation() {
+    let document = Diameters::new(&[(20, 5.0)], &[(101, 5.0)]);
+    let frame = frame(20, 101, false, annotation(0, 0.25));
+    let parameter = neutral_parameter_id(&document.parameters[0]);
+    let constraint = |native_ref: &str, definition| SketchConstraint {
+        id: SketchConstraintId::mint(format!("synthetic:test:constraint#{native_ref}")).unwrap(),
+        sketch: neutral_sketch_id(&placement()),
+        definition,
+        driving: None,
+        native_ref: Some(native_ref.to_owned()),
+    };
+    let is_reported = |settled: SketchConstraintDefinition, stated| {
+        let settled = constraint("companion", settled);
+        let (constraints, conflicts) =
+            document.with_inputs(std::slice::from_ref(&frame), |inputs| {
+                add_relations(
+                    inputs,
+                    (vec![settled.clone()], TypedFrameConflicts::default()),
+                    vec![constraint(&frame.id, stated)],
+                    &HashSet::new(),
+                    EPS_DIMENSION_PROJECTION_LINEAR,
+                )
+            });
+        assert_eq!(constraints, [settled]);
+        !conflicts.kept.is_empty()
+    };
+    let distances: [fn([u32; 2], ParameterId) -> SketchConstraintDefinition; 4] = [
+        |members, parameter| SketchConstraintDefinition::Distance {
+            entities: members.map(circle).to_vec(),
+            parameter,
+        },
+        |[first, second], parameter| SketchConstraintDefinition::DistanceLoci {
+            first: SketchLocus::Center(circle(first)),
+            second: SketchLocus::Center(circle(second)),
+            parameter,
+        },
+        |[first, second], parameter| SketchConstraintDefinition::HorizontalDistance {
+            first: SketchLocus::Center(circle(first)),
+            second: SketchLocus::Center(circle(second)),
+            parameter,
+        },
+        |[first, second], parameter| SketchConstraintDefinition::VerticalDistance {
+            first: SketchLocus::Center(circle(first)),
+            second: SketchLocus::Center(circle(second)),
+            parameter,
+        },
+    ];
+    for (kind, distance) in distances.iter().enumerate() {
+        for (members, reported) in [
+            ([101, 102], false),
+            ([102, 101], false),
+            ([101, 103], true),
+            ([103, 101], true),
+        ] {
+            assert_eq!(
+                is_reported(
+                    distance([101, 102], parameter.clone()),
+                    distance(members, parameter.clone())
+                ),
+                reported,
+                "{kind} {members:?}"
+            );
+        }
+    }
+    assert!(is_reported(
+        distances[2]([101, 102], parameter.clone()),
+        distances[3]([102, 101], parameter)
+    ));
 }

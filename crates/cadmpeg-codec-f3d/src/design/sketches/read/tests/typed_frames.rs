@@ -8,7 +8,9 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::{line, placement, read, Sources};
 use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
-use crate::design::test_support::{annotation_frame, typed_annotation_of, AnnotationFrameSpec};
+use crate::design::test_support::{
+    annotation_frame, annotation_frame_of, typed_annotation_of, AnnotationFrameSpec,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionRecipeRecord,
@@ -343,16 +345,18 @@ fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation(
     );
 }
 
+const ONE_LINE: AnnotationFrameSpec<'_> = AnnotationFrameSpec {
+    stream: STREAM,
+    typed: true,
+    container: 31,
+    governed_companion: COMPANION,
+    governing_owner: 21,
+    sketch: SKETCH_ENTITY,
+    member: 40,
+};
+
 fn one_line_frame() -> DesignDimensionAnnotationFrame {
-    annotation_frame(&AnnotationFrameSpec {
-        stream: STREAM,
-        typed: true,
-        container: 31,
-        governed_companion: COMPANION,
-        governing_owner: 21,
-        sketch: SKETCH_ENTITY,
-        member: 40,
-    })
+    annotation_frame(&ONE_LINE)
 }
 
 #[test]
@@ -472,6 +476,10 @@ fn a_frame_outside_the_payloads_keeps_each_linear_relation_of_the_document() {
             let (settled, _) = dimensions(curves, &[], &recipes);
             for frame in &outside {
                 let (found, _) = dimensions(curves, std::slice::from_ref(frame), &recipes);
+                let added = found
+                    .iter()
+                    .filter(|constraint| constraint.native_ref.as_ref() == Some(&frame.id))
+                    .count();
                 for constraint in &settled {
                     let yields = matches!(
                         constraint.definition,
@@ -481,14 +489,11 @@ fn a_frame_outside_the_payloads_keeps_each_linear_relation_of_the_document() {
                             | Definition::ParallelLineSetDistance { .. }
                     );
                     assert!(
-                        yields || found.contains(constraint),
+                        yields && added > 0 || found.contains(constraint),
                         "{constraint:#?} {found:#?}"
                     );
                 }
-                read += found
-                    .iter()
-                    .filter(|constraint| constraint.native_ref.as_ref() == Some(&frame.id))
-                    .count();
+                read += added;
             }
         }
     }
@@ -511,4 +516,32 @@ fn a_searched_offset_of_a_frame_outside_the_payloads_keeps_the_repeated_length()
         loss.code,
         F3dLossCode::DimensionCompanionRelationAssumed.kind()
     );
+}
+
+#[test]
+fn a_driven_frame_outside_the_payloads_reports_a_value_that_the_kept_relation_does_not_measure() {
+    let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
+    curves[1].secondary_id = 7;
+    let (unread, _) = dimensions(&curves, &[], &[]);
+    for (measured, reported) in [(0.3_f64, true), (0.2, false)] {
+        let mut annotation = vec![0; 148];
+        annotation[97..105].copy_from_slice(&measured.to_le_bytes());
+        annotation[129] = 1;
+        annotation[146] = 1;
+        let mut frame = annotation_frame_of(&ONE_LINE, annotation);
+        frame.companion_record_index = None;
+        // No line lies 3 mm from the line of the frame.
+        let (constraints, losses) = dimensions(&curves, std::slice::from_ref(&frame), &[]);
+        assert_eq!(constraints.len(), 1);
+        assert_eq!(constraints[0].definition, unread[0].definition);
+        if reported {
+            let [loss] = losses.as_slice() else {
+                panic!("one loss: {losses:?}");
+            };
+            assert_eq!(
+                loss.code,
+                F3dLossCode::DimensionCompanionRelationAssumed.kind()
+            );
+        }
+    }
 }

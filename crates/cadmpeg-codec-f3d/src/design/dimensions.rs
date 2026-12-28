@@ -414,10 +414,32 @@ fn angle_statement(
     Some((parameter, [second, first], exchanged))
 }
 
-/// Whether two definitions are equal, or are one angle with its lines in either
-/// order.
+/// `definition` with the two members of its distance exchanged. `None` for
+/// another definition.
+fn exchanged_distance(
+    definition: &SketchConstraintDefinition,
+) -> Option<SketchConstraintDefinition> {
+    let mut exchanged = definition.clone();
+    match &mut exchanged {
+        SketchConstraintDefinition::Distance { entities, .. } if entities.len() == 2 => {
+            entities.reverse();
+        }
+        SketchConstraintDefinition::DistanceLoci { first, second, .. }
+        | SketchConstraintDefinition::HorizontalDistance { first, second, .. }
+        | SketchConstraintDefinition::VerticalDistance { first, second, .. } => {
+            std::mem::swap(first, second);
+        }
+        _ => return None,
+    }
+    Some(exchanged)
+}
+
+/// Whether two definitions are equal, or are one angle or one distance with its
+/// members in either order.
 fn same_statement(a: &SketchConstraintDefinition, b: &SketchConstraintDefinition) -> bool {
-    a == b || angle_statement(a).is_some_and(|angle| angle_statement(b) == Some(angle))
+    a == b
+        || angle_statement(a).is_some_and(|angle| angle_statement(b) == Some(angle))
+        || exchanged_distance(a).is_some_and(|exchanged| exchanged == *b)
 }
 
 /// The definitions of the angles of `constraints`.

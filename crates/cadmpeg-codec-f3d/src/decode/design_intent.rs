@@ -685,6 +685,57 @@ mod tests {
     };
 
     #[test]
+    fn a_typed_frame_outside_the_payloads_yields_to_each_other_record_of_its_dimension() {
+        use crate::design::test_support::{
+            annotation_frame, typed_dimension_frame as typed, AnnotationFrameSpec,
+        };
+
+        let frame = typed::Frame {
+            holding_companion: None,
+            ..typed::Frame::default()
+        };
+        let alone = frame.decode_with(|inputs, headers, _| {
+            let mut frames = Vec::new();
+            super::add_typed_dimension_frames(
+                inputs,
+                headers,
+                &mut frames,
+                &[],
+                [&[], &[]],
+                &mut Vec::new(),
+            )
+            .unwrap();
+            frames
+        });
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone[0].governing_companion_record_index, typed::COMPANION);
+        let beside_another = frame.decode_with(|inputs, headers, _| {
+            let stream = cadmpeg_f3d_native::ids::native_stream(inputs.owners[0].id()).unwrap();
+            let mut frames = vec![annotation_frame(&AnnotationFrameSpec {
+                stream,
+                typed: false,
+                container: 31,
+                governed_companion: typed::COMPANION,
+                governing_owner: typed::OWNER,
+                sketch: typed::SKETCH,
+                member: typed::FIRST,
+            })];
+            super::add_typed_dimension_frames(
+                inputs,
+                headers,
+                &mut frames,
+                &[],
+                [&[], &[]],
+                &mut Vec::new(),
+            )
+            .unwrap();
+            frames
+        });
+        assert_eq!(beside_another.len(), 1);
+        assert_ne!(beside_another[0].id, alone[0].id);
+    }
+
+    #[test]
     fn history_runs_preserve_order_and_retry_at_the_serial_limits() {
         let stream = DesignScale {
             states: 12,
