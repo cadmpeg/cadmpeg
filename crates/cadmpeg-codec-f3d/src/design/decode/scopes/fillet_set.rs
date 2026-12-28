@@ -35,8 +35,8 @@ const COMPACT_FLAG_RUN_LEN: usize = 11;
 
 /// Registered type of a `Fillet` scope.
 pub(crate) const SCOPE_TYPE_GUID: &str = "A07D5F17-68CB-464D-9935-BF68E98A865F";
-/// Registered type of the set records of a treatment scope.
-pub(crate) const SET_TYPE_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
+/// Registered type of the set records of a `Fillet` scope.
+pub(crate) const SET_TYPE_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1493";
 /// Scope type version that stores the compact flag run.
 const COMPACT_SCOPE_VERSION: u32 = 2;
 /// Set type version with a compact constant layout that the specification gives.
@@ -46,7 +46,7 @@ const COMPACT_SET_VERSION: u32 = 9;
 pub(super) struct FilletSetNotes {
     pub(super) padding_assumed: bool,
     pub(super) run_flag_clear: bool,
-    /// The list has a set version or a corner byte whose reading is assumed.
+    /// The list has a form, an order or a corner byte whose reading is assumed.
     pub(super) earlier_form_assumed: bool,
 }
 
@@ -72,16 +72,14 @@ pub(super) fn fillet_scope_prefix(
     let mut view = View::over_retained(frame);
     view.seek(cursor)?;
     let set_references = distinct_references(&mut view, types)?;
+    let set_list_len = view.position() - cursor;
     cursor = view.position();
     let compatibility = View::u32_le_at(frame, cursor)?;
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
-    let forms: &[DesignFilletSetListForm] = if type_version(
-        types,
-        scope.record_index,
-        SCOPE_TYPE_GUID,
-    ) == Some(COMPACT_SCOPE_VERSION)
-    {
+    let compact_version =
+        type_version(types, scope.record_index, SCOPE_TYPE_GUID) == Some(COMPACT_SCOPE_VERSION);
+    let forms: &[DesignFilletSetListForm] = if compact_version {
         &[
             DesignFilletSetListForm::Compact,
             DesignFilletSetListForm::Current,
@@ -98,6 +96,7 @@ pub(super) fn fillet_scope_prefix(
         flag,
         padding_assumed,
         group_references,
+        inline_types,
     } = run;
     if group_references.len() != set_references.len() {
         return None;
@@ -106,23 +105,35 @@ pub(super) fn fillet_scope_prefix(
         .iter()
         .all(|group| scope.names_record(*group))
         .then_some(FilletScopePrefix {
-            set_references,
             compatibility,
             rolling_ball,
             form,
             notes: FilletSetNotes {
                 padding_assumed,
                 run_flag_clear: !flag,
-                earlier_form_assumed: form == DesignFilletSetListForm::Compact && rolling_ball == 0,
+                earlier_form_assumed: inline_types
+                    || set_list_len != plain_list_len(set_references.len())
+                    || match form {
+                        DesignFilletSetListForm::Compact => rolling_ball == 0,
+                        DesignFilletSetListForm::Current => compact_version,
+                    },
             },
+            set_references,
             group_references,
         })
+}
+
+/// The length of a counted run of references without inline types.
+fn plain_list_len(count: usize) -> usize {
+    4 + count * MARKED_REFERENCE_LEN
 }
 
 struct FlagRun {
     flag: bool,
     padding_assumed: bool,
     group_references: Vec<u32>,
+    /// A reference of the group list has an inline type.
+    inline_types: bool,
 }
 
 /// The flag run at `at` in `form`, when the group list and the entity GUID
@@ -160,10 +171,12 @@ fn flag_run(
     let mut view = View::over_retained(frame);
     view.seek(at + len)?;
     let group_references = distinct_references(&mut view, types)?;
+    let inline_types = view.position() != at + len + plain_list_len(group_references.len());
     (view.u32_le()? == ENTITY_GUID_CODE_UNITS).then_some(FlagRun {
         flag,
         padding_assumed,
         group_references,
+        inline_types,
     })
 }
 
@@ -199,7 +212,7 @@ pub(super) fn fillet_set_list(
         group_references,
     } = fillet_scope_prefix(bytes, scope, types)?;
     let count = u32::try_from(set_references.len()).ok()?;
-    if compatibility > 1 || (compatibility == 1 && count != 1) {
+    if count == 0 || compatibility > 1 || (compatibility == 1 && count != 1) {
         return None;
     }
     let mut sets = Vec::new();
@@ -223,10 +236,16 @@ pub(super) fn fillet_set_list(
         sets.push(set);
         ordinals.push(ordinal);
     }
-    let in_list_order = sets.iter().all(DesignFilletSet::is_unweighted_constant)
-        && ordinals.iter().all(|ordinal| *ordinal == 0);
-    if !in_list_order && !ordinals_are_a_permutation(&ordinals) {
-        return None;
+    if !ordinals_are_a_permutation(&ordinals) {
+        for ((place, ordinal), set) in (0..).zip(&mut ordinals).zip(&sets) {
+            if *ordinal == 0 && set.is_unweighted_constant() {
+                *ordinal = place;
+            }
+        }
+        if !ordinals_are_a_permutation(&ordinals) {
+            return None;
+        }
+        notes.earlier_form_assumed = true;
     }
     Some((
         DesignFilletSetList {
@@ -364,28 +383,32 @@ fn type_version(types: &StreamTypes<'_>, record_index: u32, guid: &str) -> Optio
         .map(|(_, version)| version)
 }
 
-/// The set at `start`, and whether its layout is assumed. The type version
-/// selects the layout; a set without a version of the table has the current
-/// form or the one layout that fits.
+/// The set at `start`, and whether its layout is assumed. The layout that the
+/// type version names is tried first, then the current form, then the one
+/// earlier layout that fits.
 fn stored_set(
     bytes: &[u8],
     start: usize,
     version: Option<u32>,
     types: &StreamTypes<'_>,
 ) -> Option<(StoredSet, bool)> {
-    let current = || current_set(bytes, start).map(|set| (set, false));
-    if let Some(layout) = version.and_then(EarlierConstantLayout::of_version) {
-        return earlier_constant_set(&layout, bytes, start, types)
-            .map(|set| (set, layout.version < COMPACT_SET_VERSION))
-            .or_else(current);
-    }
-    current().or_else(|| {
-        let mut fits = EarlierConstantLayout::ALL
-            .iter()
-            .filter_map(|layout| earlier_constant_set(layout, bytes, start, types));
-        let set = fits.next()?;
-        fits.next().is_none().then_some((set, true))
-    })
+    let read = |layout: &EarlierConstantLayout, contradicted: bool| {
+        let set = earlier_constant_set(layout, bytes, start, types)?;
+        let inline_types = set.len != layout.frame_length(0);
+        let assumed = contradicted || inline_types || layout.version < COMPACT_SET_VERSION;
+        Some((set, assumed))
+    };
+    let named = version.and_then(EarlierConstantLayout::of_version);
+    named
+        .and_then(|layout| read(&layout, false))
+        .or_else(|| Some((current_set(bytes, start)?, named.is_some())))
+        .or_else(|| {
+            let mut fits = EarlierConstantLayout::ALL
+                .iter()
+                .filter_map(|layout| read(layout, version.is_some()));
+            let set = fits.next()?;
+            fits.next().is_none().then_some(set)
+        })
 }
 
 fn earlier_constant_set(

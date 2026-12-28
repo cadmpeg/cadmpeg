@@ -416,10 +416,9 @@ fn archive(
     stream.bytes.extend_from_slice(&scope);
     for (place, (guid, entities)) in TYPES.into_iter().zip(&stream.entities).enumerate() {
         let (guid, version) = match earlier {
-            Some(earlier) if place == Kind::Set.place() => (
-                crate::design::decode::scopes::fillet_set::SET_TYPE_GUID,
-                earlier.version,
-            ),
+            Some(earlier) if place == Kind::Set.place() => {
+                ("4A557CE2-375C-4F69-AA76-2403109F1493", earlier.version)
+            }
             _ => (guid, 1),
         };
         types.push((guid, BASE_TYPE, version, "Fusion", entities));

@@ -1,5 +1,4 @@
 use super::as_built_joint_code::flag;
-use super::fillet_set::SET_TYPE_GUID;
 use super::shared_frames::zeros;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::edge_flange_full_edge_wrapper as full_layout;
@@ -27,6 +26,7 @@ use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::PositiveReal;
 
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
+const EDGE_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     Located::read(view, View::u32_le)
@@ -217,7 +217,7 @@ fn edge_wrapper(
 ) -> Option<DesignReferenceFlangeEdge> {
     let index = edge.wrapper.as_ref()?.value;
     let (guid, version) = types.get(u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(SET_TYPE_GUID) || version != 1 {
+    if !guid.eq_ignore_ascii_case(EDGE_WRAPPER_GUID) || version != 1 {
         return None;
     }
     let mut found = None;

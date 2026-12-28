@@ -5,6 +5,7 @@ use super::fixed_parameters::DesignFixedFilletParameters;
 use super::full_round::DesignFullRoundList;
 use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_constant_version_3 as version_3;
+use crate::layout::fillet_set_constant_version_6 as version_6;
 use crate::layout::fillet_set_constant_version_7 as version_7;
 use crate::layout::fillet_set_short_constant as short;
 use crate::records::topology::fillet::{DesignFilletMidpoint, DesignFilletRadiusLaw};
@@ -197,30 +198,35 @@ impl EarlierConstantLayout {
             version_3::FLAG,
             version_3::EDGE_GROUP_REFERENCE,
             version_3::RADIUS_OWNER_REFERENCE,
+            [false, false],
         ),
         Self::new(
             4,
             short::FLAG,
             short::EDGE_GROUP_REFERENCE,
             short::RADIUS_OWNER_REFERENCE,
+            [true, false],
         ),
         Self::new(
             6,
-            short::FLAG,
-            short::EDGE_GROUP_REFERENCE,
-            short::RADIUS_OWNER_REFERENCE,
+            version_6::FLAG,
+            version_6::EDGE_GROUP_REFERENCE,
+            version_6::RADIUS_OWNER_REFERENCE,
+            [true, true],
         ),
         Self::new(
             7,
             version_7::FLAG,
             version_7::EDGE_GROUP_REFERENCE,
             version_7::RADIUS_OWNER_REFERENCE,
+            [true, true],
         ),
         Self::new(
             9,
             compact::FLAG,
             compact::EDGE_GROUP_REFERENCE,
             compact::RADIUS_OWNER_REFERENCE,
+            [true, true],
         ),
     ];
 
@@ -229,14 +235,15 @@ impl EarlierConstantLayout {
         tangent_chain: usize,
         edge_group: usize,
         radius_owner: usize,
+        [unset_fields, weight]: [bool; 2],
     ) -> Self {
         Self {
             version,
             tangent_chain,
             edge_group,
             radius_owner,
-            unset_fields: version > 3,
-            weight: version > 4,
+            unset_fields,
+            weight,
         }
     }
 
@@ -247,7 +254,7 @@ impl EarlierConstantLayout {
     }
 
     /// The frame length when `typed` references carry an inline type.
-    fn frame_length(&self, typed: usize) -> usize {
+    pub fn frame_length(&self, typed: usize) -> usize {
         const REFERENCE: usize = crate::bytes::PLAIN_LOCAL_REFERENCE_LEN;
         const INLINE_TYPE: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - REFERENCE;
         const WORD: usize = 4;
