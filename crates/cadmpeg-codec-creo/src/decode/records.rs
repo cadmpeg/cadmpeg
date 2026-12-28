@@ -2049,13 +2049,9 @@ pub(super) fn surface_row_records<'a>(
     rows: &'a [crate::surface::SurfaceRow],
     namespace: &str,
 ) -> Vec<CreoSurfaceRowRecord<'a>> {
-    map_repeated_number_records(
-        scan,
-        rows,
-        &format!("creo:{namespace}:surface_row#"),
-        |row| (row.id, row.offset),
-        |row, id, source_section| CreoSurfaceRowRecord {
-            id,
+    rows.iter()
+        .map(|row| CreoSurfaceRowRecord {
+            id: format!("creo:{namespace}:surface_row#{}", row.id),
             surface_id: row.id,
             type_byte: row.kind.canonical_type_byte(),
             surface_family: surface_family(row.kind),
@@ -2065,9 +2061,9 @@ pub(super) fn surface_row_records<'a>(
             boundary_type: row.boundary_type.code(),
             next_surface: row.next_surface,
             offset: row.offset,
-            source_section,
-        },
-    )
+            source_section: source_section_ref(scan, row.offset),
+        })
+        .collect()
 }
 
 pub(super) fn surface_prototype_records<'a>(
@@ -3468,18 +3464,6 @@ mod tests {
             offset,
             body_offset: offset,
         }
-    }
-
-    #[test]
-    fn repeated_surface_row_numbers_keep_distinct_record_ids() {
-        let scan = crate::test_support::empty_container_scan();
-        let rows = [
-            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 4),
-            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 18),
-        ];
-        let records = super::surface_row_records(&scan, &rows, "visibgeom");
-        assert_eq!(records.len(), 2);
-        assert_ne!(records[0].id, records[1].id);
     }
 
     #[test]

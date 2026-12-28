@@ -237,7 +237,7 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
                     equation,
                     variables,
                     ambiguous_point_ids,
-                    &scalar_equality_values,
+                    scalar_equality_values,
                     function_ten_points.as_ref()?,
                 )?;
                 return Some(SectionEquationCoordinateEquality {
@@ -272,7 +272,7 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
             if let Some(auxiliary) = auxiliary {
                 let auxiliary = variables.rows.get(usize::try_from(auxiliary).ok()?)?;
                 if auxiliary.variable_type != VariableType::Auxiliary
-                    || equation_scalar_value(&scalar_equality_values, auxiliary).ok()? != Some(0.0)
+                    || equation_scalar_value(scalar_equality_values, auxiliary).ok()? != Some(0.0)
                 {
                     return None;
                 }
@@ -1234,7 +1234,7 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                 return None;
             }
             let scalar_value = |row: &crate::feature::definitions::FeatureVariableRow| {
-                let resolved = equation_scalar_value(&scalar_equality_values, row).ok()?;
+                let resolved = equation_scalar_value(scalar_equality_values, row).ok()?;
                 let Some(scalar_values) = scalar_values else {
                     return Some(resolved);
                 };
@@ -1410,12 +1410,12 @@ pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
                 &equation.arguments,
                 &variables.rows,
             )?;
-            let selector_value = equation_scalar_value(&scalar_equality_values, selector).ok()?;
+            let selector_value = equation_scalar_value(scalar_equality_values, selector).ok()?;
             if selector_value != Some(0.0) {
                 return None;
             }
             for scalar in [first, second] {
-                equation_scalar_value(&scalar_equality_values, scalar).ok()?;
+                equation_scalar_value(scalar_equality_values, scalar).ok()?;
             }
             Some(SectionFunctionFiveScalarEquality {
                 first: (first.variable_type, first.key),
@@ -1479,11 +1479,11 @@ pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows
             ) else {
                 return None;
             };
-            let first_value = equation_scalar_value(&scalar_equality_values, first).ok()?;
-            let second_value = equation_scalar_value(&scalar_equality_values, second).ok()?;
+            let first_value = equation_scalar_value(scalar_equality_values, first).ok()?;
+            let second_value = equation_scalar_value(scalar_equality_values, second).ok()?;
             let difference_value =
-                equation_scalar_value(&scalar_equality_values, difference).ok()?;
-            let selector_value = equation_scalar_value(&scalar_equality_values, selector).ok()?;
+                equation_scalar_value(scalar_equality_values, difference).ok()?;
+            let selector_value = equation_scalar_value(scalar_equality_values, selector).ok()?;
             if first.variable_type != VariableType::Parameter
                 || second.variable_type != VariableType::Parameter
                 || difference.variable_type != VariableType::Dimension
@@ -1627,15 +1627,15 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
             let auxiliary_values = [
                 (
                     first_auxiliary,
-                    equation_scalar_value(&scalar_equality_values, first_auxiliary).ok()?,
+                    equation_scalar_value(scalar_equality_values, first_auxiliary).ok()?,
                 ),
                 (
                     second_auxiliary,
-                    equation_scalar_value(&scalar_equality_values, second_auxiliary).ok()?,
+                    equation_scalar_value(scalar_equality_values, second_auxiliary).ok()?,
                 ),
                 (
                     final_auxiliary,
-                    equation_scalar_value(&scalar_equality_values, final_auxiliary).ok()?,
+                    equation_scalar_value(scalar_equality_values, final_auxiliary).ok()?,
                 ),
             ];
             if auxiliary_values.into_iter().any(|(row, value)| {
@@ -1643,7 +1643,7 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
             }) {
                 return None;
             }
-            let distance_value = equation_scalar_value(&scalar_equality_values, distance).ok()?;
+            let distance_value = equation_scalar_value(scalar_equality_values, distance).ok()?;
             let first = coordinates
                 .get(&first_u.key)
                 .and_then(|point| Some([point[0]?, point[1]?]))?;

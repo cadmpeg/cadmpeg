@@ -113,7 +113,7 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
             {
                 return None;
             }
-            let radius_value = equation_scalar_value(&scalar_equality_values, radius).ok()?;
+            let radius_value = equation_scalar_value(scalar_equality_values, radius).ok()?;
             let stored_distance = radius_value.and_then(PositiveLength::new);
             if radius_value.is_some() && stored_distance.is_none() {
                 return None;
@@ -255,7 +255,7 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
             }
             let dimension_row = dimensions.rows.get(usize::try_from(dimension.key).ok()?)?;
             let value = section_equation_dimension_scalar_value(
-                &scalar_equality_values,
+                scalar_equality_values,
                 dimension,
                 crate::decode::feature_history::dimensions::linear_dimension_measurement_value(
                     dimension_row,
@@ -311,7 +311,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
             };
             let dimension = dimensions.rows.get(usize::try_from(scalar.key).ok()?)?;
             let dimension_value = dimension.value.resolved()?;
-            let radius_value = equation_scalar_value(&scalar_equality_values, radius).ok()?;
+            let radius_value = equation_scalar_value(scalar_equality_values, radius).ok()?;
             if dimension.dimension_type != 3
                 || radius_value.is_some_and(|value| {
                     !value.is_finite()
@@ -324,7 +324,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
                 return None;
             }
             let value = section_equation_dimension_scalar_value(
-                &scalar_equality_values,
+                scalar_equality_values,
                 scalar,
                 dimension_value,
                 true,
@@ -428,7 +428,7 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
                 return None;
             }
             let zero_value = |row: &crate::feature::definitions::FeatureVariableRow| {
-                equation_scalar_value(&scalar_equality_values, row)
+                equation_scalar_value(scalar_equality_values, row)
                     .ok()
                     .flatten()
             };
@@ -520,7 +520,7 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
                 return None;
             }
             let auxiliary_value =
-                equation_scalar_value(&scalar_equality_values, auxiliary).ok()?;
+                equation_scalar_value(scalar_equality_values, auxiliary).ok()?;
             if auxiliary_value != Some(0.0) {
                 return None;
             }

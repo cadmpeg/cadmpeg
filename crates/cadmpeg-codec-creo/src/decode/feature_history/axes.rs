@@ -25,6 +25,7 @@ const EPS_DIRECTION_COMPONENT: f64 = 1.0e-12;
 const AXIS_ALIGNMENT_SINE: f64 = 1.414_213_562_337_74e-5;
 const EPS_AXIS_OFFSET: f64 = 1.0e-9;
 
+#[cfg(test)]
 pub(in super::super) fn resolved_revolution_axis(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
