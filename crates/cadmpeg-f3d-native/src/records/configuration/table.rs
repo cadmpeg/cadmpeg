@@ -75,8 +75,10 @@ pub enum ColumnTarget {
     Feature(u32),
 }
 
-/// The stored type name of each record that a column can configure.
-const RECORD_TARGETS: [(&str, fn(u32) -> ColumnTarget); 3] = [
+/// A stored type name and the target that a column with this type configures.
+type RecordTarget = (&'static str, fn(u32) -> ColumnTarget);
+
+const RECORD_TARGETS: [RecordTarget; 3] = [
     ("UserParameterValue", ColumnTarget::Parameter),
     ("ParameterDoubleValue", ColumnTarget::OwnedParameter),
     ("DcFeature", ColumnTarget::Feature),

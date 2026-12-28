@@ -852,6 +852,8 @@ fn linear_merges_reconstruct_all_small_membership_and_row_changes() {
     }
 }
 
+type AxisPages = Vec<Arc<Vec<AsmHistoricalCurveAxis>>>;
+
 #[test]
 fn shared_pages_change_nothing_in_a_row_delta() {
     let axis = |curve, height| AsmHistoricalCurveAxis {
@@ -861,7 +863,7 @@ fn shared_pages_change_nothing_in_a_row_delta() {
     };
     let rows = (0..2000).map(|row| axis(row / 3, 0.0)).collect::<Vec<_>>();
     let older = SharedVec::from(rows);
-    let edited = |edit: &dyn Fn(&mut Vec<Arc<Vec<AsmHistoricalCurveAxis>>>)| {
+    let edited = |edit: &dyn Fn(&mut AxisPages)| {
         let mut newer = older.clone();
         let mut pages = newer.take_pages_for_edit();
         edit(&mut pages);

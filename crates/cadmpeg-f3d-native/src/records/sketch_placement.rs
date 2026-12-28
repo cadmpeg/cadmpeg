@@ -176,6 +176,7 @@ impl SketchPlacementMatrix {
         }
     }
     /// The placement with another translation.
+    #[must_use]
     pub fn with_translation(self, translation: [FiniteReal; 3]) -> Self {
         Self(self.0.with_translation(translation))
     }
