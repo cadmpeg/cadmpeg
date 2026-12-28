@@ -224,6 +224,22 @@ pub(crate) mod fillet_set_constant_version_3 {
     pub(crate) const RADIUS_OWNER_REFERENCE: usize = 53;
 }
 
+/// Byte offsets for the `fillet_set_constant_version_6` record.
+///
+/// Spec §3.1. Record length 91 B.
+///
+/// ```text
+/// Assumed for a set type version below 9 (DR-390).
+/// ```
+pub(crate) mod fillet_set_constant_version_6 {
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 23;
+    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const EDGE_GROUP_REFERENCE: usize = 26;
+    /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const RADIUS_OWNER_REFERENCE: usize = 57;
+}
+
 /// Byte offsets for the `fillet_set_constant_version_7` record.
 ///
 /// Spec §3.1. Record length 92 B.

@@ -993,6 +993,30 @@ Parsed by:
 | 53 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
 | 64 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for a set type version below 9 (DR-390). |
 
+## `fillet_set_constant_version_6`
+
+Spec §3.1 · layout: byte offsets · size: 91 B
+
+Assumed for a set type version below 9 (DR-390).
+
+Parsed by:
+- `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 26 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 37 | 20 | `zero_run_at_37` | `bytes[20]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 57 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 76 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 87 | 4 | `tangency_weight_owner_padding` | `bytes[4]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+
 ## `fillet_set_constant_version_7`
 
 Spec §3.1 · layout: byte offsets · size: 92 B
