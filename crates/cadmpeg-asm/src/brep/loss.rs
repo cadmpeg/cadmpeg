@@ -30,7 +30,7 @@ pub fn unmapped_support_chart_message(curve_id: &str, side: usize) -> String {
 type Kinds = BTreeMap<String, usize>;
 
 /// Why the decode kept a source record beside the document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, cadmpeg_derive::DeserializeName)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum RetainedKind {
     /// A tolerant vertex whose tolerance is not positive and finite.
