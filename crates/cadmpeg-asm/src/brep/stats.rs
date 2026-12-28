@@ -299,8 +299,7 @@ impl schemars::JsonSchema for Stats {
 
 impl Serialize for Stats {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let field_count = 15
-            + usize::from(!self.unread_record_kinds.is_empty())
+        let field_count = 16
             + usize::from(self.duplicate_record_indices > 0)
             + usize::from(self.pcurve_tail_flags_dropped > 0)
             + usize::from(self.pcurve_interval_fallbacks > 0);
@@ -326,9 +325,7 @@ impl Serialize for Stats {
         wire.serialize_field("helix_axes_assumed", &self.helix_axes_assumed)?;
         wire.serialize_field("other_records", &self.other_records())?;
         wire.serialize_field("other_record_kinds", &self.other_record_kinds)?;
-        if !self.unread_record_kinds.is_empty() {
-            wire.serialize_field("unread_record_kinds", &self.unread_record_kinds)?;
-        }
+        wire.serialize_field("unread_record_kinds", &self.unread_record_kinds)?;
         if self.duplicate_record_indices > 0 {
             wire.serialize_field("duplicate_record_indices", &self.duplicate_record_indices)?;
         }
