@@ -21,7 +21,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::eval::{
     curve_derivative, finite_or_refusal, pcurve_point_and_tangent, surface_partials,
-    CurveDerivative,
+    CurveDerivative, SurfacePartials,
 };
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
@@ -452,7 +452,7 @@ fn fitted_to_edge(
         let mut nodes = Vec::new();
         for node in 0..=spans {
             let at_edge = between(on_edge, share(node));
-            let Some((uv, slope)) =
+            let Some([uv, slope]) =
                 foot(pcurve, surface, curve, domain.range, share(node), at_edge)?
             else {
                 return Ok(None);
@@ -503,7 +503,7 @@ fn foot(
     range: [f64; 2],
     share: f64,
     at_edge: f64,
-) -> Result<Option<([f64; 2], [f64; 2])>, ResourceLimit> {
+) -> Result<Option<[[f64; 2]; 2]>, ResourceLimit> {
     let admission = EvaluationAdmission::Standard;
     let target = finite_or_refusal(curve_point(admission, curve, at_edge))?;
     let speed = curve_derivative(admission, curve, at_edge, CurveDerivative::First);
@@ -524,7 +524,7 @@ fn foot(
             return Ok(None);
         };
         let partials = finite_or_refusal(surface_partials(admission, surface, uv.u, uv.v))?;
-        let Some(partials) = partials.map(|partials| partials.into_raw()) else {
+        let Some(partials) = partials.map(SurfacePartials::into_raw) else {
             return Ok(None);
         };
         let (along_u, along_v) = (partials.du, partials.dv);
@@ -550,7 +550,7 @@ fn foot(
             (on_v * uu - on_u * mixed) / area,
         ];
         let finite = slope.iter().all(|part| part.is_finite());
-        return Ok(finite.then_some(([uv.u, uv.v], slope)));
+        return Ok(finite.then_some([[uv.u, uv.v], slope]));
     }
     Ok(None)
 }
