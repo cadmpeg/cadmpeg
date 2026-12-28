@@ -15,9 +15,11 @@ use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector2};
+use cadmpeg_ir::scalar::{
+    FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector2,
+};
 
 use crate::records::{kind, Record, RecordTree};
 

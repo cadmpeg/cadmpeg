@@ -20,8 +20,8 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::display_mesh::TopologyIndex;
 use crate::nurbs::nurbs_surface_parameter_domain;
@@ -323,7 +323,7 @@ impl Sample {
             let mut row = Vec::new();
             for &v in &v_stations {
                 let on = finite_or_refusal(nurbs_surface_point(ctx, surface, u, v))?;
-                row.push(on.map(cadmpeg_ir::units::FinitePoint3::get));
+                row.push(on.map(cadmpeg_ir::scalar::FinitePoint3::get));
             }
             rows.push(row);
         }
@@ -463,7 +463,7 @@ mod tests {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     fn square() -> NurbsSurface {
         let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);

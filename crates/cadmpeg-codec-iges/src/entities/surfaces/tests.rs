@@ -26,10 +26,10 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
@@ -1030,7 +1030,7 @@ fn decode_solves_a_surface_of_revolution_from_a_line_with_roundoff_endpoints() {
     let directrix = definition_payload_0.directrix();
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected an exact revolution definition");
     };
@@ -1125,7 +1125,7 @@ fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
         let directrix = definition_payload_0.directrix();
         let Some(parameter_interval) = &definition_payload_0
             .parameter_interval()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             panic!("expected an exact revolution definition");
         };
@@ -1205,7 +1205,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
     };
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected bounded trimmed revolution");
     };

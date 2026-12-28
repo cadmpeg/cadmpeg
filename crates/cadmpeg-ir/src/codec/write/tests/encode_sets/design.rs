@@ -118,7 +118,7 @@ fn add_features(ir: &mut CadIr, key: &str) {
         id("sketch-entity", key),
         id("sketch", key),
         EntityDefinition::Free(PlanarCurve::Point(
-            crate::units::FinitePoint2::new(crate::math::Point2::new(1.0, 2.0)).unwrap(),
+            crate::scalar::FinitePoint2::new(crate::math::Point2::new(1.0, 2.0)).unwrap(),
         )),
     ));
     design
@@ -126,7 +126,7 @@ fn add_features(ir: &mut CadIr, key: &str) {
         .push(SketchEntity::<Spatial>::new(
             id("spatial-sketch-entity", key),
             id("spatial-sketch", key),
-            EntityDefinition::Free(SpatialCurve::Point(crate::units::FinitePoint3::ZERO)),
+            EntityDefinition::Free(SpatialCurve::Point(crate::scalar::FinitePoint3::ZERO)),
         ));
     design
         .sketch_constraints

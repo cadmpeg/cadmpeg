@@ -626,8 +626,9 @@ fn corner_points(ir: &cadmpeg_ir::CadIr) -> Vec<[f64; 3]> {
 fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
     use cadmpeg_ir::eval::{
         model_curve_parameter_near_point_in_index_with_tolerance, model_curve_point_by_id,
-        nurbs_pcurve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_partials,
+        nurbs_pcurve_uv, nurbs_surface_partials,
     };
+    use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -690,7 +691,7 @@ fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
             let points = nurbs
                 .control_points()
                 .into_iter()
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
                 .collect::<Vec<_>>();
             let weights = nurbs.weights().map(|weights| {
                 weights

@@ -19,15 +19,16 @@ use cadmpeg_ir::geometry::nurbs::bezier::binomial;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::{band_above, ring_band, LoopWalk, RingBand};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedPatch, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::{Face, LoopBoundary, PcurveUse, Sense};
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -670,7 +671,7 @@ fn exact_image(
     let id = pcurve.id.as_str();
     let Some(range) = pcurve
         .parameter_range()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
     else {
         return Some(Err(format!("parameter curve {id} states no range")));
     };
@@ -692,7 +693,7 @@ fn exact_image(
         PcurveGeometry::Nurbs { nurbs } => nurbs
             .control_points()
             .into_iter()
-            .map(cadmpeg_ir::units::FinitePoint2::get)
+            .map(cadmpeg_ir::scalar::FinitePoint2::get)
             .collect(),
         _ => {
             return Some(Err(format!(

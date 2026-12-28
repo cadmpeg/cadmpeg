@@ -18,8 +18,8 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteVector, FiniteVector3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 

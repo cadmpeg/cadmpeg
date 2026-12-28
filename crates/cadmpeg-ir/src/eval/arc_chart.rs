@@ -20,10 +20,10 @@ use crate::geometry::{
 };
 use crate::ids::CurveId;
 use crate::math::{Point2, Point3};
+use crate::scalar::FinitePoint2;
+use crate::scalar::IncreasingParameterInterval;
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform2;
-use crate::units::FinitePoint2;
 use cadmpeg_core::decode::ResourceLimit;
 
 const LINEAR_SPREAD: f64 = 1.0e-3;

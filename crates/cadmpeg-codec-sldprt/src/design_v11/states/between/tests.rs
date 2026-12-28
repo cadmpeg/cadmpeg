@@ -261,7 +261,7 @@ fn try_replayed_under(
             if first + second > 0 {
                 records.points.push(cadmpeg_ir::topology::Point::new(
                     cadmpeg_ir::ids::PointId::mint(format!("sldprt:brep:point#{mark}")).unwrap(),
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         f64::from(mark),
                         0.0,
                         0.0,

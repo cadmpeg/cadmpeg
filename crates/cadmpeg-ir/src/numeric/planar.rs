@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Planar intersection arithmetic with scaled products.
 
-use super::{
-    sum::{fast_dot, two_sum, ExactSignedSum},
-    Point2,
-};
 use crate::math::portable::Portable;
+use crate::math::Point2;
+use crate::scalar::sum::{fast_dot, two_sum, ExactSignedSum};
+use crate::scalar::FinitePoint2;
 use crate::scalar::{Angle, FiniteReal};
-use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 
 pub mod circle;
@@ -436,12 +434,12 @@ pub fn line_circle_intersections(
     };
     let intersection = |sign| {
         let along = sign * half_chord * radial_scale;
-        let mut u = super::sum::finite_dot(
+        let mut u = crate::scalar::sum::finite_dot(
             [1.0, -perpendicular, along],
             [center.u, direction.v / length, direction.u / length],
         )
         .ok()?;
-        let mut v = super::sum::finite_dot(
+        let mut v = crate::scalar::sum::finite_dot(
             [1.0, perpendicular, along],
             [center.v, direction.u / length, direction.v / length],
         )
@@ -706,8 +704,9 @@ pub fn circle_intersections(
     let mut points = [None; 2];
     for (index, height) in [height, -height].into_iter().enumerate() {
         let point = FinitePoint2::from_coordinates(
-            super::sum::finite_dot([1.0, along, -height], [first.u, unit.u, unit.v]).ok()?,
-            super::sum::finite_dot([1.0, along, height], [first.v, unit.v, unit.u]).ok()?,
+            crate::scalar::sum::finite_dot([1.0, along, -height], [first.u, unit.u, unit.v])
+                .ok()?,
+            crate::scalar::sum::finite_dot([1.0, along, height], [first.v, unit.v, unit.u]).ok()?,
         );
         if !points.contains(&Some(point)) {
             points[index] = Some(point);
@@ -855,7 +854,7 @@ pub fn align_polygons_periodic(
     };
     let shift = |value: f64, target: f64, period: Option<f64>| {
         period.map_or(0.0, |period| {
-            super::period::nearest_turn(value, target, period) - value
+            crate::math::period::nearest_turn(value, target, period) - value
         })
     };
     let target = middle(&polygons[outer]);
@@ -898,8 +897,8 @@ mod tests {
     use super::{
         circle_intersections, encloses, line_circle_intersections, orientation, ray_crosses, Point2,
     };
+    use crate::scalar::FinitePoint2;
     use crate::scalar::FiniteReal;
-    use crate::units::FinitePoint2;
 
     #[test]
     fn a_ring_encloses_by_the_even_odd_rule() {

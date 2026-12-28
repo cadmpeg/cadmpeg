@@ -41,6 +41,7 @@ use std::collections::{HashMap, HashSet};
 
 use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
 
+mod beside_splines;
 mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
@@ -606,7 +607,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     else {
         panic!("unexpected branch")
     };
-    *center = cadmpeg_ir::units::FinitePoint3::new(Point3 {
+    *center = cadmpeg_ir::scalar::FinitePoint3::new(Point3 {
         x: 0.1,
         ..center.get()
     })

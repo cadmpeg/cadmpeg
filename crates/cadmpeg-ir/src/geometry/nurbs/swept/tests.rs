@@ -4,7 +4,7 @@ use crate::eval::decode::{nurbs_curve_point_at, nurbs_surface_point};
 use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use crate::math::{Point3, Vector3};
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 const AGREEMENT: f64 = 1.0e-12;

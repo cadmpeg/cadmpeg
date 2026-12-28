@@ -137,7 +137,7 @@ fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
         let mut entities = [crate::writer::encode_nurbs(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &circle,
-            cadmpeg_ir::units::FiniteVector::new(range).expect("a finite range"),
+            cadmpeg_ir::scalar::FiniteVector::new(range).expect("a finite range"),
             "circle",
         )
         .expect("the curve is written")];

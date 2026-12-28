@@ -543,7 +543,7 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
         nurbs,
         0.5,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
     .expect("evaluate the rational midpoint");
     assert!(
         point.distance(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0)) < 1.0e-12,
@@ -709,7 +709,7 @@ fn decode_projects_a_degree_zero_polynomial_bspline_curve() {
     assert_eq!(
         result.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 1.0])
     );
     assert_lossless(&result);
@@ -758,7 +758,7 @@ fn decode_clamps_bspline_parameter_range_within_declared_real_significance() {
         assert_eq!(
             result.ir().geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([expected_start, 1.0])
         );
         if extended {

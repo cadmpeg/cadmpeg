@@ -19,9 +19,9 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use super::{
     assert_no_design_findings, noted, objects, part_with_history, timeline_feature,

@@ -27,9 +27,9 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::numeric::solve::solve_dense;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 const FIT_DEGREE: usize = 7;
 

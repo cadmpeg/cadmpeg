@@ -27,8 +27,8 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::topology::{Point, Sense};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -465,7 +465,7 @@ pub(super) fn reverse_nurbs(
         });
     }
     let reflect = |parameter| {
-        cadmpeg_ir::math::reflect_parameter(parameter, lower, upper)
+        cadmpeg_ir::scalar::reflect_parameter(parameter, lower, upper)
             .map(FiniteReal::get)
             .ok_or_else(non_finite)
     };

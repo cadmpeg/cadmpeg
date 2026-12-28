@@ -5,8 +5,8 @@
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::{bounds, encloses, polygon_area_twice};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::numeric::planar::{bounds, encloses, polygon_area_twice};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::lift::lifted;

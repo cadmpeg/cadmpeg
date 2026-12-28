@@ -24,8 +24,8 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::{PcurveUse, Sense};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::budget::Reusable;
 use crate::canonical::column::{pcurve_fast_eval, PcurveSpanPower};

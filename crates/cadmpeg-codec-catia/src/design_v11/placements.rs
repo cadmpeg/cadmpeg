@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, CurveValue, FrameValue, PlaneValue};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::dimensions::scalar_kind;
 use crate::classes;

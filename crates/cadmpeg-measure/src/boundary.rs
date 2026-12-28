@@ -680,7 +680,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
                 edge_range: edge
                     .edge
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             };
             let resolved = frame
                 .resolve(

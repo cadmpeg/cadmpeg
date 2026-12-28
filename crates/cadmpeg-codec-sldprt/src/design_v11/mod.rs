@@ -66,8 +66,9 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -340,6 +341,7 @@ pub(crate) fn project(
             folders.join(", ")
         )));
     }
+    losses.extend(typed::further_origins(&timeline.further_origins));
     timeline.grouped =
         sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
@@ -914,10 +916,14 @@ pub(crate) fn project(
                     .filter_map(|(face, maker)| Some((face, *order.get(maker)?)))
                     .collect::<HashMap<_, _>>()
             };
+            let evaluations = states.evaluations.iter().chain(&between.evaluations);
+            let unstored = states::between::unstored_inputs(&id, &timeline.features, evaluations);
+            let mut startless = between.stored_elsewhere.clone();
+            startless.extend(unstored.cloned());
             losses.extend(states::between::apply_plane_starts(
                 &mut timeline.features,
                 &between.hole_start_carriers,
-                &between.stored_elsewhere,
+                &startless,
                 &states::between::current_faces(names.identities(), &makers, &ir.geometry),
                 &sketches.records,
                 &sketches.entities,

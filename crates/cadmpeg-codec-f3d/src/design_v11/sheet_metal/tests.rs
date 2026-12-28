@@ -1238,7 +1238,7 @@ fn with_sketch_and_curves(
         EntityDefinition, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
     };
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     let placement = DesignSketchPlacement {
         frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
@@ -1552,7 +1552,7 @@ fn move_to_spatial_sketch(sketches: &mut crate::design_v11::sketch::Sketches) ->
     let id = SpatialSketchEntityId::mint("synthetic:test:spatial-entity#line").unwrap();
     let entity = sketches.entities.remove(0);
     let point = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
-    let point = cadmpeg_ir::units::FinitePoint3::new(point).unwrap();
+    let point = cadmpeg_ir::scalar::FinitePoint3::new(point).unwrap();
     sketches.spatial_entities.push(SketchEntity {
         native_ref: entity.native_ref,
         ..SketchEntity::new(
@@ -1568,7 +1568,7 @@ fn move_to_spatial_sketch(sketches: &mut crate::design_v11::sketch::Sketches) ->
 fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
     use crate::design_v11::body::tests::{edge_at, entity, state};
     let interior =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
             .unwrap();
     for (curve, spatial) in [(100, false), (100, true), (999, false)] {
         let mut bend = scope(DesignFeatureKind::Bend);

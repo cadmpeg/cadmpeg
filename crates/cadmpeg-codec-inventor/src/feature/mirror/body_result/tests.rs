@@ -100,7 +100,7 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
     );
     assert_eq!(
         plane.normal,
-        cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
             .expect("normal")
     );
     assert_eq!(plane.record, fixture.planes[0].id());

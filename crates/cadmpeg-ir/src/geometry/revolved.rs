@@ -9,8 +9,8 @@ use super::nurbs::{
 use super::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 use crate::scalar::{NonZeroReal, PositiveLength};
-use crate::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 /// A cylinder, a cone, a sphere or a torus as the points
 /// `origin + ρ(v)·(cos u·x + ratio·sin u·y) + h(v)·z`.

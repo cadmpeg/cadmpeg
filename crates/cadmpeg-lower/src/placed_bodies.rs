@@ -20,7 +20,6 @@ use cadmpeg_ir::geometry::placement::image::{
     curve_image, surface_image, Linear, ParameterMap, UvMap,
 };
 use cadmpeg_ir::geometry::placement::placed_pcurve;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CompositeCurveSegments, CurveGeometry, ProceduralSurface, RecordBounds, SolvedCurveGeometry,
@@ -31,13 +30,15 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::queries::body_placement::{stretch_tolerances, BodyCopies};
 use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, reach_bodies, Carrier};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::reversal::reverse_uses;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval, PcurveUse, Sense};
-use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::{
+use cadmpeg_ir::scalar::{
     DirectionAboveEpsilon, FinitePoint3, FiniteVector, FiniteVector3, UnitVector3,
 };
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::topology::reversal::reverse_uses;
+use cadmpeg_ir::topology::{PcurveUse, Sense};
+use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::CadIr;
 
 use crate::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};

@@ -2,8 +2,8 @@
 //! Homogeneous Bezier extraction and rational boundary bounds.
 
 use super::{NurbsCurve, PoleValue};
-use crate::math::sum::ExactSignedSum;
-use crate::units::FinitePoint3;
+use crate::scalar::sum::ExactSignedSum;
+use crate::scalar::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::index_from_u32;
 
@@ -88,7 +88,7 @@ pub(super) fn insert_knot<const DIMENSION: usize>(
     working.controls.push([0.0; DIMENSION]);
     working.controls.copy_within(tail..=last, tail + 1);
     for index in (first + 1..=tail).rev() {
-        let alpha = crate::math::parameter_fraction(
+        let alpha = crate::scalar::parameter_fraction(
             value,
             working.knots[index],
             working.knots[index + degree],

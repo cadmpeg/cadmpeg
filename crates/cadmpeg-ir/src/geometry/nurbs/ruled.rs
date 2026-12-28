@@ -6,9 +6,9 @@ use super::bezier::{
     HomogeneousBezierSpan, MAX_BEZIER_BLENDS,
 };
 use super::{NurbsCurve, NurbsError, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole};
-use crate::math::{interpolate, parameter_fraction, Point3};
+use crate::math::Point3;
 use crate::scalar::NonZeroReal;
-use crate::units::FinitePoint3;
+use crate::scalar::{interpolate, parameter_fraction, FinitePoint3};
 use cadmpeg_core::decode::index_from_u32;
 
 /// The poles that one exact ruled surface may state.

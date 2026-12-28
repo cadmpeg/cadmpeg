@@ -267,7 +267,7 @@ fn a_composite_edge_of_a_wire_body_is_written_once_with_its_constituents() {
 /// constituent, where another edge of the body trims that constituent. Returns
 /// the start of the composite, that middle, and the end of the constituent.
 fn composite_with_a_trimmed_constituent(
-) -> (EditableDecodeResult, [cadmpeg_ir::units::FinitePoint3; 3]) {
+) -> (EditableDecodeResult, [cadmpeg_ir::scalar::FinitePoint3; 3]) {
     use cadmpeg_ir::topology::EdgeCarrier;
 
     let mut decoded = reversed_composite_with_shared_vertex();
@@ -341,7 +341,7 @@ fn composite_with_a_trimmed_constituent(
     (decoded, positions)
 }
 
-fn near(left: [f64; 3], right: cadmpeg_ir::units::FinitePoint3) -> bool {
+fn near(left: [f64; 3], right: cadmpeg_ir::scalar::FinitePoint3) -> bool {
     let right = right.get();
     left.iter()
         .zip([right.x, right.y, right.z])
@@ -675,7 +675,7 @@ fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
     let vertices = positions
         .into_iter()
         .chain([
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(7.0, 8.0, 9.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(7.0, 8.0, 9.0))
                 .expect("a finite point"),
         ])
         .enumerate()

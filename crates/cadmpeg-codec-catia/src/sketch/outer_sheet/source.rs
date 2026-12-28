@@ -3,8 +3,8 @@
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::{segments_intersect, strictly_inside_polygon};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::{segments_intersect, strictly_inside_polygon};
 
 use crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
@@ -609,7 +609,7 @@ fn valid_components(
     let coordinate_tolerance = CONTOUR_TOLERANCE * scale;
     let area_tolerance = coordinate_tolerance * scale;
     for (outer, component) in components.iter().enumerate() {
-        if cadmpeg_ir::math::planar::polygon_area_twice(&polygons[outer])
+        if cadmpeg_ir::numeric::planar::polygon_area_twice(&polygons[outer])
             .is_none_or(|area| area.get().abs() <= area_tolerance)
         {
             return Ok(false);

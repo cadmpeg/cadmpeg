@@ -113,8 +113,8 @@ fn datum(id: u32, axis: crate::axis::Axis, offset: f64) -> DatumPlaneRecord {
     .expect("valid datum fixture")
 }
 
-fn finite_frame(values: [f64; 12]) -> cadmpeg_ir::units::FiniteVector<12> {
-    cadmpeg_ir::units::FiniteVector::new(values).expect("finite frame fixture")
+fn finite_frame(values: [f64; 12]) -> cadmpeg_ir::scalar::FiniteVector<12> {
+    cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite frame fixture")
 }
 
 #[test]
@@ -136,8 +136,8 @@ fn plane_namespace_collision_withholds_equation() {
     let outline = OutlinePlane {
         surface_id: 7,
         origin: [0.0, 2.0, 0.0],
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
         offset: 12,
     };
     assert_eq!(
@@ -664,12 +664,12 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
     let outline = |surface_id, origin, normal: [f64; 3]| OutlinePlane {
         surface_id,
         origin,
-        normal: cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(normal))
+        normal: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::from(normal))
             .expect("unit normal"),
         u_axis: if normal[0] == 1.0 {
-            cadmpeg_ir::units::UnitVector3::Y_AXIS
+            cadmpeg_ir::scalar::UnitVector3::Y_AXIS
         } else {
-            cadmpeg_ir::units::UnitVector3::X_AXIS
+            cadmpeg_ir::scalar::UnitVector3::X_AXIS
         },
         offset: usize::try_from(surface_id).expect("fixture index fits usize"),
     };

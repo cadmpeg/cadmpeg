@@ -43,7 +43,7 @@ pub(super) fn retain_independent(
     for curve in &mut ir.geometry.curves {
         if let Some(range) = source_ranges.get(&curve.id) {
             curve.parameter_range =
-                cadmpeg_ir::topology::IncreasingParameterInterval::from_finite_endpoints(*range);
+                cadmpeg_ir::scalar::IncreasingParameterInterval::from_finite_endpoints(*range);
         }
     }
     drop(source_ranges);

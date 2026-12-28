@@ -11,8 +11,8 @@ use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
@@ -23,12 +23,13 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, FaceBoundary, IncreasingParameterInterval,
-    LoopBoundary, LoopRing, PcurveUse, Sense,
+    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, FaceBoundary, LoopBoundary, LoopRing,
+    PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 
 use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 
@@ -805,7 +806,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex));
         let range = edge
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::finite_components)
+            .map(cadmpeg_ir::scalar::FiniteVector::finite_components)
             .map(|range| [range[0].get(), range[1].get()]);
         let whole = carrier
             .filter(|_| edge.start() == edge.end())
