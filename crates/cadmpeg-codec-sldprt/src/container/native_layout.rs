@@ -530,7 +530,7 @@ fn valid_stride(
     true
 }
 
-pub(crate) fn validate(
+pub(super) fn validate(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     per_expand: u64,
