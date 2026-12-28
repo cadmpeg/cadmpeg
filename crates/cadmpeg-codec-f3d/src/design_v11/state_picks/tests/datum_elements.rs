@@ -662,8 +662,8 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
 #[test]
 fn a_decal_target_binds_its_face_with_its_own_assumption() {
     for (ranked, reading) in [
-        (false, "passes through the centre of the placement"),
-        (true, "the one face that the names alone select"),
+        (false, "is assumed to lie on a chord of the display mesh"),
+        (true, "the face that the names alone select"),
     ] {
         let base = feature(
             "f3d:model:feature#base",

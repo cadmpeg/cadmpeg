@@ -12,7 +12,7 @@ use super::face_operand_history::{
 use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
-use super::topology_rows::{outward, outward_plane, plane_of_surface, surface_of_face};
+use super::topology_rows::{outward, plane_of_surface, surface_of_face};
 use super::vertex_recipes::{common_recipe_vertex, input_state};
 use crate::design::decode::operands::datum_inputs::{
     DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
@@ -429,26 +429,19 @@ impl<'a> Surroundings<'a> {
     /// for a face on another surface.
     fn faces(&self, face: i64, point: Point3, normal: UnitVector3) -> Option<bool> {
         let sample = *self.samples.get(&face)?;
-        if let Some(plane) = outward_plane(sample) {
-            return Some(
-                parallel::planes(plane, (point, normal), DATUM_INPUT_LINE_SINE).is_some_and(
-                    |(sense, height)| {
-                        sense == Sense::Forward && height.abs() <= EPS_DECAL_CENTER_MM
-                    },
-                ),
-            );
-        }
-        let HistoricalFaceSurface::Cylinder(cylinder) = &sample.surface else {
-            return None;
+        let depth = match &sample.surface {
+            HistoricalFaceSurface::Plane(_) => EPS_DECAL_CENTER_MM,
+            HistoricalFaceSurface::Cylinder(cylinder) => {
+                cylinder.radius().get() * DECAL_CHORD_DEPTH
+            }
+            _ => return None,
         };
-        let axis = *cylinder.frame().axis().as_raw();
-        let from_origin = point.vector_from(cylinder.origin().get());
-        let radial = from_origin - axis.scale(from_origin.dot(axis));
-        let radius = cylinder.radius().get();
-        let depth = radius - radial.norm();
+        let surface = sample.surface.to_solved();
         Some(
-            (-EPS_DECAL_CENTER_MM..=radius * DECAL_CHORD_DEPTH).contains(&depth)
-                && UnitVector3::normalized(radial).is_some_and(|away| {
+            surface
+                .signed_distance(point)
+                .is_some_and(|distance| (-depth..=EPS_DECAL_CENTER_MM).contains(&distance))
+                && surface.normal_at(point).is_some_and(|away| {
                     parallel::directions(outward(sample, away), normal, DATUM_INPUT_LINE_SINE)
                         == Some(Sense::Forward)
                 }),

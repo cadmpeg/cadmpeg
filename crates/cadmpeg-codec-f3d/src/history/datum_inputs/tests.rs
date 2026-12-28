@@ -518,6 +518,21 @@ fn a_whole_body_target_selects_the_face_that_holds_the_centre_with_its_normal() 
 }
 
 #[test]
+fn a_target_on_the_wall_of_a_hole_faces_the_axis() {
+    let mut topology = faced_state();
+    let mut samples = topology.face_samples.to_vec();
+    samples[2].reversed = true;
+    topology.face_samples = samples.into();
+    let wall = Point3::new(45.0, 30.0 + RADIUS, 0.0);
+    let at = |normal| body_target(topology.clone(), 301, facing(wall, normal, true));
+    assert_eq!(
+        at(Y.scale(-1.0)),
+        entity(DesignDatumEntityKind::Face, 12, false)
+    );
+    assert!(at(Y).is_empty());
+}
+
+#[test]
 fn a_whole_body_target_with_two_faces_at_the_centre_stays_unresolved() {
     let mut topology = faced_state();
     let mut samples = topology.face_samples.to_vec();
@@ -547,12 +562,18 @@ fn of_several_named_faces_at_the_centre_a_recipe_target_takes_the_one_with_named
         reversed: false,
     };
     topology.face_samples = [10, 11, 12].map(sample).to_vec().into();
-    let select = |names| target(topology.clone(), names, facing(CORNER, Z, true));
+    let select =
+        |names, normal, sole| target(topology.clone(), names, facing(CORNER, normal, sole));
+    let ranked = entity(DesignDatumEntityKind::Face, 11, true);
+    assert_eq!(select(&["6", "5"], Z, true), ranked);
+    assert!(select(&["6"], Z, true).is_empty());
     assert_eq!(
-        select(&["6", "5"]),
-        entity(DesignDatumEntityKind::Face, 11, true)
+        select(&["6", "5"], Y, false),
+        ranked,
+        "the names alone select in the same way"
     );
-    assert!(select(&["6"]).is_empty());
+    assert!(select(&["6"], Y, false).is_empty());
+    assert!(select(&["6", "5"], Y, true).is_empty());
 }
 
 #[test]
