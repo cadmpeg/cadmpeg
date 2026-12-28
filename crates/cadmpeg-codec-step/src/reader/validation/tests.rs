@@ -441,8 +441,7 @@ fn validation_unit_conversion_refuses_nonfinite_quantities() {
     assert!(retains_record_number(result.ir(), 43));
     assert!(
         result.report().losses.iter().any(|loss| {
-            loss.code == record_undecoded_kind()
-                && loss.message.contains("not finite after unit conversion")
+            gives_up(&loss.code) && loss.message.contains("not finite after unit conversion")
         }),
         "{:#?}",
         result.report().losses
