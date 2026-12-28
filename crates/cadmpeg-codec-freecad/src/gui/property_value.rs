@@ -3,11 +3,8 @@
 
 use cadmpeg_core::CodecError;
 
-use super::techdraw::{
-    validate_gui_center_line_record, validate_gui_cosmetic_edge_record,
-    validate_gui_cosmetic_vertex_record, validate_gui_geom_format_record,
-    validate_gui_techdraw_list,
-};
+use super::techdraw::validate_gui_techdraw_list;
+use crate::drawing_formats::record_tag;
 use crate::native::parse_bool;
 use crate::property_type::property_type;
 
@@ -27,48 +24,15 @@ pub(super) fn validate_gui_property(
     if known.as_ref().is_some_and(|known| known.link.is_some()) {
         return crate::persistence::parse_link_targets(property, type_name).map(drop);
     }
+    if let Some(record_tag) = record_tag(type_name) {
+        return validate_gui_techdraw_list(property, property_name, record_tag);
+    }
     match type_name {
         "Mesh::PropertyMeshKernel" => {
             return validate_gui_geometry_value(property, property_name, "Mesh");
         }
         "Points::PropertyPointKernel" => {
             return validate_gui_geometry_value(property, property_name, "Points");
-        }
-        "TechDraw::PropertyGeomFormatList" => {
-            return validate_gui_techdraw_list(
-                property,
-                property_name,
-                "GeomFormatList",
-                "GeomFormat",
-                validate_gui_geom_format_record,
-            );
-        }
-        "TechDraw::PropertyCosmeticVertexList" => {
-            return validate_gui_techdraw_list(
-                property,
-                property_name,
-                "CosmeticVertexList",
-                "CosmeticVertex",
-                validate_gui_cosmetic_vertex_record,
-            );
-        }
-        "TechDraw::PropertyCosmeticEdgeList" => {
-            return validate_gui_techdraw_list(
-                property,
-                property_name,
-                "CosmeticEdgeList",
-                "CosmeticEdge",
-                validate_gui_cosmetic_edge_record,
-            );
-        }
-        "TechDraw::PropertyCenterLineList" => {
-            return validate_gui_techdraw_list(
-                property,
-                property_name,
-                "CenterLineList",
-                "CenterLine",
-                validate_gui_center_line_record,
-            );
         }
         "App::PropertyExpressionEngine" => {
             return validate_gui_expression_engine(property, property_name);
@@ -395,14 +359,14 @@ fn flat_gui_records<'a, 'input>(
     Ok(records)
 }
 
-fn validate_gui_records(
+pub(super) fn validate_gui_records(
     root: roxmltree::Node<'_, '_>,
     property_name: &str,
     tag: &str,
     noun: &str,
     invalid: impl Fn(roxmltree::Node<'_, '_>) -> bool,
 ) -> Result<(), CodecError> {
-    let count = gui_list_count(root, property_name, tag)?;
+    let count = gui_list_count(root, property_name, tag, "count")?;
     if root.children().filter(roxmltree::Node::is_element).count() != count
         || root
             .children()
@@ -428,7 +392,7 @@ fn sole_gui_value<'a, 'input>(
     })
 }
 
-fn sole_gui_list<'a, 'input>(
+pub(super) fn sole_gui_list<'a, 'input>(
     property: roxmltree::Node<'a, 'input>,
     property_name: &str,
     tag: &str,
@@ -442,12 +406,13 @@ fn sole_gui_list<'a, 'input>(
     Ok(root)
 }
 
-fn gui_list_count(
+pub(super) fn gui_list_count(
     root: roxmltree::Node<'_, '_>,
     property_name: &str,
     tag: &str,
+    attribute: &str,
 ) -> Result<usize, CodecError> {
-    root.attribute("count")
+    root.attribute(attribute)
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "GUI property {property_name} {tag} has no count"
@@ -747,7 +712,7 @@ fn validate_gui_expression_engine(
     property_name: &str,
 ) -> Result<(), CodecError> {
     let root = sole_gui_list(property, property_name, "ExpressionEngine")?;
-    let count = gui_list_count(root, property_name, "ExpressionEngine")?;
+    let count = gui_list_count(root, property_name, "ExpressionEngine", "count")?;
     if root
         .children()
         .filter(|child| child.is_element() && child.has_tag_name("Expression"))

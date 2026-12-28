@@ -29,6 +29,7 @@ fn component<'a>(
     path: &[&str],
     bound: bool,
     link_label: bool,
+    array: bool,
 ) -> Option<Component<'a>> {
     let source = property(owned, path.first()?)?;
     let matrix = || Some(crate::placement::placement_matrix_unreported(source)?.rows());
@@ -46,6 +47,14 @@ fn component<'a>(
             (StoredValue::Boolean(value), text.to_owned())
         }
         [_] if dynamic => dynamic_component(source)?,
+        [_] if array
+            && matches!(
+                source.type_name.as_str(),
+                "App::PropertyInteger" | "App::PropertyAngle"
+            ) =>
+        {
+            dynamic_component(source)?
+        }
         [_] if (bound || link_label) && source.type_name == "App::PropertyString" => {
             let text = crate::facts::attribute(source, "String")?;
             (StoredValue::String(text.to_owned()), text.to_owned())
@@ -253,14 +262,14 @@ pub(super) fn append<'a>(
         }
     }
     let mut wanted = Wanted::default();
-    for object in objects.iter().filter(|object| {
-        is_feature(object)
-            || body_members.contains_key(object.id().as_str())
-            || is_array_without_feature(object)
-    }) {
+    let is_target = |object: &ObjectRecord| is_feature(object) || is_array_without_feature(object);
+    for object in objects
+        .iter()
+        .filter(|object| is_target(object) || body_members.contains_key(object.id().as_str()))
+    {
         if super::is_spreadsheet(&object.type_name) {
             for text in cells.get(&feature_id(object)?).into_iter().flatten() {
-                wanted.add_references(object, text, names, is_feature);
+                wanted.add_references(object, text, names, is_target);
             }
         }
         let Some(engine) = property(owned(object), "ExpressionEngine") else {
@@ -276,7 +285,7 @@ pub(super) fn append<'a>(
                 Some((engine.id.as_str(), expression)),
                 false,
             );
-            wanted.add_references(object, expression, names, is_feature);
+            wanted.add_references(object, expression, names, is_target);
         }
     }
     for need in wanted.needs {
@@ -286,6 +295,7 @@ pub(super) fn append<'a>(
             &path,
             need.binding.is_some(),
             need.link_label,
+            is_array_without_feature(need.object),
         ) else {
             continue;
         };
