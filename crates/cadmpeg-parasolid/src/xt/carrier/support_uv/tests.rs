@@ -734,9 +734,12 @@ impl<'a> LooseStoredRail<'a> {
     /// Moves the chart so far that no lane reproduces it within its chordal
     /// error.
     fn move_chart_off_the_blend(&mut self) {
+        self.move_chart_by(0.02);
+    }
+
+    fn move_chart_by(&mut self, off: f64) {
         let mut points = self.pending.1.points();
         let parameters = self.pending.1.parameters();
-        let off = 0.02;
         for point in &mut points {
             point.x += off;
             point.y += off;
@@ -832,6 +835,45 @@ fn a_stored_lane_stays_when_the_solved_lane_misses_the_chart_too() {
         assert!(stated < crate::test_support::intersection::OFFSET_SPINE_FIT_TOLERANCE);
         let lane = rail.completed_lane(1 << 16);
         assert_eq!(lane, rail.stored);
+    });
+}
+
+/// The chart lies off the blend and states a chordal error that the solved
+/// lane meets and the stored lane just misses.
+#[test]
+fn a_stored_lane_stays_when_the_solved_lane_is_only_a_little_nearer() {
+    crate::test_support::with_decode_context(|ctx| {
+        for serialized in [true, false] {
+            let mut rail = LooseStoredRail::new(ctx);
+            rail.move_chart_by(0.1);
+            let stored = rail.departure(&rail.stored);
+            rail.pending.2 = 0.95 * stored;
+            if !serialized {
+                rail.pending.3 = super::SerializedSupportUv::from_values([None, None]);
+            }
+            let solved = {
+                let mut open = LooseStoredRail::new(ctx);
+                open.move_chart_by(0.1);
+                open.pending.2 = rail.pending.2;
+                open.pending.3 = super::SerializedSupportUv::from_values([None, None]);
+                open.ir
+                    .geometry
+                    .procedural_curves
+                    .iter_mut()
+                    .find(|procedural| procedural.id == open.construction)
+                    .and_then(|procedural| procedural.intersection_context_mut())
+                    .expect("the rail context")
+                    .set_unmapped_pcurve(1, None);
+                let lane = open.completed_lane(1 << 16);
+                open.departure(&lane)
+            };
+            assert!(
+                solved < rail.pending.2 && 2.0 * solved > stored,
+                "{solved} {stored}"
+            );
+            let lane = rail.completed_lane(1 << 16);
+            assert_eq!(lane, rail.stored, "{serialized}: {solved} {stored}");
+        }
     });
 }
 
