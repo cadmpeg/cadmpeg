@@ -331,3 +331,19 @@ fn a_native_ref_names_its_text_at_any_depth() {
         ])
     );
 }
+
+#[test]
+fn toolpath_content_native_is_included_in_targets() {
+    let model = Model::default();
+    let design = Design::default();
+    let mut process = processes().remove(1);
+    let tp_target = "test:native:tp#missing";
+    process.toolpaths[0].content = crate::process::toolpath::ToolpathContent::Native(
+        cadmpeg_core::nonblank_literal!("test:native:tp#missing"),
+    );
+    let found = targets(&model, &design, &process);
+    assert!(
+        found.contains(tp_target),
+        "targets omitted ToolpathContent::Native({tp_target}): {found:?}"
+    );
+}

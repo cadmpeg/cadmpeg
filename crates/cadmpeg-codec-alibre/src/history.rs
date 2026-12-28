@@ -1800,6 +1800,35 @@ mod tests {
         assert!(arc_of(["3.,0.", "4.,0.", "5.,0."], QUARTER, "CIRCULAR_ARC", "3,3").is_err());
     }
 
+    #[test]
+    fn a_nearly_straight_arc_does_not_become_a_full_turn() {
+        let result = arc_of(
+            ["-1.,0.", "0.,1.e-17", "1.,0."],
+            "1.,0.9999999999999999,1.",
+            "CIRCULAR_ARC",
+            "3,3",
+        );
+        if let Ok((
+            Curve::Arc {
+                center, start, end, ..
+            },
+            _,
+        )) = result
+        {
+            let [a0, a1] = cadmpeg_ir::numeric::planar::ccw_range(
+                cadmpeg_ir::math::Point2::new(center[0], center[1]),
+                cadmpeg_ir::math::Point2::new(start[0], start[1]),
+                cadmpeg_ir::math::Point2::new(end[0], end[1]),
+            )
+            .unwrap();
+            assert!(
+                a1.get() - a0.get() < std::f64::consts::PI,
+                "nearly straight arc became sweep {}",
+                a1.get() - a0.get()
+            );
+        }
+    }
+
     fn read_states(states: &[(&str, i64)], broken: Option<usize>) -> History {
         let ids: Vec<String> = (0..states.len()).map(|n| format!("#{}", 100 + n)).collect();
         let mut lines = vec![
