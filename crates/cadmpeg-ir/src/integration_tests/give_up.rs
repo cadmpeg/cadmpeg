@@ -42,6 +42,7 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
         decoded,
         crate::format_id!("test"),
         &Strictness::default(),
+        crate::codec::ContentDigest::Record,
     )
     .expect("an expression past the bound does not refuse the decode");
 

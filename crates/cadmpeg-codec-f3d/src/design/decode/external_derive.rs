@@ -11,8 +11,9 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::zeros_in;
-use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
+use cadmpeg_f3d_native::bytes::{
+    lp_ascii_filtered_view, lp_utf16_bounded_view, zeros_in, Utf16Controls,
+};
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 
 use super::meta::metadata_for_bulk_stream;
@@ -237,7 +238,7 @@ fn lp_ascii(frame: &[u8], at: usize) -> Option<(&str, usize)> {
 }
 
 fn name(frame: &[u8], at: usize) -> Option<(String, usize)> {
-    let (text, end) = lp_utf16_bounded_view_no_control(frame, at, 0..=frame.len())?;
+    let (text, end) = lp_utf16_bounded_view(frame, at, 0..=frame.len(), Utf16Controls::Reject)?;
     Some((text.to_owned_string(), end))
 }
 
