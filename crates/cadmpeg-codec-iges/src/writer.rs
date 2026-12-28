@@ -4020,7 +4020,7 @@ fn validate_trimmed_sheet_topology<'a>(
                 &face.surface,
                 format_args!("face {}", face.id),
             )?;
-            surface_entities_for_ir(ctx, ir, surface, 0, version)?;
+            surface_entities_for_ir(ctx, ir, lookup, surface, 0, version)?;
             let loops = face_loop_order(index, face)?;
             let trimmed = !is_unclassified(face);
             let mut bounded_representation = None;
@@ -4746,11 +4746,12 @@ fn procedural_pcurve_source_map(
         ))
     })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
+    let lookup = CurveLookup::new(ir);
     let carrier_interval = construction_carrier_interval(
         ctx,
         ir,
-        directrix,
-        &geometry,
+        &lookup,
+        (directrix, &geometry),
         procedural,
         stated.unwrap_or([0.0, 1.0]),
     )?;
