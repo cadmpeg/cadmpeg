@@ -213,10 +213,6 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
         groups
     }
 
-    fn reference_table(&self) -> Vec<u32> {
-        self.scope.reference_members().values().copied().collect()
-    }
-
     fn radius_groups(&self) -> Vec<&'a DesignFilletRadiusGroup> {
         let groups = self.index.radius_groups.get(&self.key());
         groups.cloned().unwrap_or_default()
