@@ -6,7 +6,7 @@
 //! tree, a solid body derived from it. A `boolean_result` becomes a combine
 //! feature; a Boolean tree has no derived body.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_check::draft::CommitSession;
 use cadmpeg_core::decode::DecodeContext;
@@ -452,6 +452,7 @@ fn plant_orientations(
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<u64, Frame> {
     let mut frames = BTreeMap::new();
+    let mut conflicted = BTreeSet::new();
     for (representation, record) in exchange.entities("PLANT_CSG_SHAPE_REPRESENTATION") {
         let Some(values) = super::representation::item_values(record) else {
             continue;
@@ -501,7 +502,23 @@ fn plant_orientations(
             collect_tree(root, items, &mut seen, &mut tree);
         }
         for item in tree {
-            frames.entry(item).or_insert(frame);
+            if conflicted.contains(&item) {
+                continue;
+            }
+            match frames.entry(item) {
+                Entry::Vacant(entry) => {
+                    entry.insert(frame);
+                }
+                Entry::Occupied(entry) if *entry.get() == frame => {}
+                Entry::Occupied(entry) => {
+                    entry.remove();
+                    conflicted.insert(item);
+                    losses.push(StepLossCode::CsgPlantOrientationAmbiguous.note(format!(
+                        "PLANT_CSG_SHAPE_REPRESENTATION #{representation} assigns item #{item} \
+                         a different '{PLANT_ITEM_ORIENTATION}'; it keeps its own placement"
+                    )));
+                }
+            }
         }
     }
     frames
