@@ -53,6 +53,7 @@ use crate::selection::input_selection;
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
 use crate::slots::{
     is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at, ScalarSlot, MARK_REF,
+    SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::units::MM_PER_M;
 
