@@ -349,7 +349,7 @@ fn positional_0x2a_ruled_srf_arc_z_decodes_and_evaluates_as_ruled_surface() {
         assert_eq!(
             curve
                 .parameter_range
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
             Some([0.0, std::f64::consts::FRAC_PI_2])
         );
         let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &curve.geometry else {

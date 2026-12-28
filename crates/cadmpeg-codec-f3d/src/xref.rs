@@ -24,8 +24,9 @@ use serde::Deserialize;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
+use cadmpeg_ir::ExternalDocument;
 
 use crate::container::ContainerScan;
 use crate::layout::component_insert_grouped_identity_carrier as grouped_identity_layout;

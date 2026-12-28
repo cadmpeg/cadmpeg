@@ -555,6 +555,7 @@ pub(crate) enum F3dLossCode {
     HistoryStateBodyConsumerUnresolved,
     HistoricalFaceSlotIdentityAssumed,
     HistoryStateTailAssumed,
+    HistoryHoleThreadStateAssumed,
     HistoryStateOwnerAssumed,
     HistoryStateBodyInherited,
     HistoryStateMemberBodyInherited,
@@ -1644,6 +1645,7 @@ impl F3dLossCode {
             Self::HistoryStateBodyConsumerUnresolved => "history.state-body-consumer-unresolved",
             Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
+            Self::HistoryHoleThreadStateAssumed => "history.hole-thread-state-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
             Self::HistoryStateBodyInherited => "history.state-body-inherited",
             Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
@@ -2777,6 +2779,7 @@ impl F3dLossCode {
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
+            | Self::HistoryHoleThreadStateAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
             | Self::HistoryStateMemberBodyInherited
@@ -3569,6 +3572,7 @@ impl F3dLossCode {
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
+            | Self::HistoryHoleThreadStateAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
             | Self::HistoryStateMemberBodyInherited
@@ -4604,6 +4608,7 @@ mod tests {
                 "history.state-body-consumer-unresolved",
                 "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",
+                "history.hole-thread-state-assumed",
                 "history.state-owner-assumed",
                 "history.state-body-inherited",
                 "history.state-member-body-inherited",

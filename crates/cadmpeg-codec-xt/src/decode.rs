@@ -7,12 +7,13 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity};
 use cadmpeg_parasolid::records::primary::bare;
 use cadmpeg_parasolid::records::text::{self, TextStream};
@@ -256,7 +257,7 @@ fn state_root(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError>
         .scope(XtScopeRole::Stream(0))?
         .id_from_display_kind(PROFILES.identity.kind(XtIdentityKind::Part), "root")?;
     if let Some(root) =
-        ir.state_root_definition(ctx, id, cadmpeg_ir::products::ExternalDocument::default())?
+        ir.state_root_definition(ctx, id, cadmpeg_ir::ExternalDocument::default())?
     {
         let root = root.id.clone();
         ir.display_unresolved_meshes(&root);

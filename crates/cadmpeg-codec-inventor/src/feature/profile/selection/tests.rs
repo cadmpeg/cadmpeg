@@ -8,7 +8,7 @@ use crate::sketch::read::ReadSketch;
 use crate::test_support::origin_plane_sketch;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_test_support::ids::mint;
 
 fn plane_sketch(id: &SketchId) -> ReadSketch {

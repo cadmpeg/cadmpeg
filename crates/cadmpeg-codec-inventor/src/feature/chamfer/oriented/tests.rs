@@ -11,7 +11,7 @@ use crate::feature::{
 };
 use crate::test_support::context;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 const SLOT_FIRST: f64 = 3.0;
 const SLOT_SECOND: f64 = 2.0;
@@ -21,8 +21,8 @@ const EDGE_SOURCE_TWO: u32 = 10;
 const FACE_SOURCE: u32 = 9;
 const EDGE_FACES: [i64; 2] = [21, 22];
 
-fn point(x: f64) -> cadmpeg_ir::units::FinitePoint3 {
-    cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point")
+fn point(x: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point")
 }
 
 fn token(inventory: &FeatureInventory) -> String {

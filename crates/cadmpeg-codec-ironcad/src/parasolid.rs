@@ -8,12 +8,14 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::attributes::SourceAttribute;
-use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
-use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, StreamName, UnknownRecord};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream::{description_kind, DescriptionKind, TransmitForm};
@@ -168,12 +170,7 @@ fn transmit(
             ctx,
             &mut decoded.ir,
         )?;
-    let orders = cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut decoded.ir,
-        &decoded.completed_rail_orders,
-    )?;
-    decoded.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
+    decoded.state_rail_orders(ctx, None)?;
     let mut sheets = Vec::new();
     state_spindle_sheets(
         ctx,

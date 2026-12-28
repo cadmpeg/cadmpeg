@@ -335,7 +335,7 @@ fn a_native_sketch_pick_keeps_the_washer_hole() {
         design::frame(UnitVector3::Z_AXIS),
         vec![PlanarCurve::Ellipse {
             center: design::point(0.0, 0.0),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [
                 cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
                 cadmpeg_ir::scalar::PositiveLength::new(3.0).unwrap(),

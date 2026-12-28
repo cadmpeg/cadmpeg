@@ -312,7 +312,8 @@ fn scene_fully_tagged_paths_bind_through_complete_occurrence_chains() {
 
 #[test]
 fn scene_rows_inside_an_unread_document_have_their_own_loss() {
-    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    use cadmpeg_ir::products::Storage;
+    use cadmpeg_ir::ExternalDocument;
 
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();

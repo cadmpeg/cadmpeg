@@ -436,7 +436,7 @@ fn extrude_record() -> crate::feature::operation::Operation {
     crate::feature::operation::Operation::Extrude {
         profile_normal: None,
         profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
-        direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        direction: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
         origin: ExtrudeOrigin::ProfilePlane,
         extent: Box::new(Extent::One(Side {
             termination: Termination::Blind(

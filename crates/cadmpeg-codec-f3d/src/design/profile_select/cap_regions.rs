@@ -43,10 +43,12 @@ use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::planar::circle;
-use cadmpeg_ir::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
-use cadmpeg_ir::math::planar::{encloses, joined_bounds, points_bounds, ray_crosses, same_circle};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle;
+use cadmpeg_ir::numeric::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{
+    encloses, joined_bounds, points_bounds, ray_crosses, same_circle,
+};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::region_outline::without_shared;
@@ -109,7 +111,7 @@ impl PlaneFrame {
     }
 
     pub(super) fn of_plane(origin: Point3, normal: Vector3) -> Option<Self> {
-        let normal = cadmpeg_ir::units::UnitVector3::normalized(normal)?;
+        let normal = cadmpeg_ir::scalar::UnitVector3::normalized(normal)?;
         let [u, v] = normal.derived_basis().map(Vector3::from);
         Some(Self {
             origin,

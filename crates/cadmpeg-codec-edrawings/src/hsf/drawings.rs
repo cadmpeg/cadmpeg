@@ -21,9 +21,10 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
     Clip, CurveSource, CurveVisibility, Drawing, DrawingCurve, DrawingCurveGeometry,
-    DrawingDefinition, DrawingId, DrawingSet, Placed, ScaleFrom, SetSheet, Sheet, SheetSize,
-    Template, TemplateGeometry, View, ViewDerivation,
+    DrawingDefinition, DrawingSet, Placed, ScaleFrom, SetSheet, Sheet, SheetSize, Template,
+    TemplateGeometry, View, ViewDerivation,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{AttributeId, LayerId, PmiId};
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm, TextAnchor,
@@ -33,7 +34,7 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 
 use super::structure::{first_segment_matrix, Structure};
 use super::tree::{

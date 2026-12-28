@@ -5,13 +5,14 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::eval::decode;
-use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_isocurve};
+use cadmpeg_ir::eval::{nurbs_pcurve_uv, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{RestrictionError, RANGE_ROUNDING};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::{resolve_axis_candidates, InverseResolution};
 use super::nurbs_strict_isocurve_pcurve;
@@ -212,7 +213,7 @@ fn nurbs_curve_sample_parameters(
         }
         for index in 0..=super::super::NURBS_CACHE_SAMPLES_PER_SPAN {
             let fraction = f64::from(index) / f64::from(super::super::NURBS_CACHE_SAMPLES_PER_SPAN);
-            let parameter = cadmpeg_ir::math::interpolate(start, end, fraction)?;
+            let parameter = cadmpeg_ir::scalar::interpolate(start, end, fraction)?;
             parameters.push(parameter.get());
         }
     }
@@ -368,7 +369,7 @@ fn nurbs_curve_surface_deviation(
     };
     for index in 1..parameters.len() {
         if let Some(mid) =
-            cadmpeg_ir::math::interpolate(parameters[index - 1], parameters[index], 0.5)
+            cadmpeg_ir::scalar::interpolate(parameters[index - 1], parameters[index], 0.5)
         {
             parameters.push(mid.get());
         }
@@ -418,7 +419,7 @@ fn nurbs_pole_parameters(
 ) -> Result<Option<cadmpeg_ir::math::Point2>, cadmpeg_core::CodecError> {
     let unseeded = |ctx| {
         evaluate::nurbs_surface_parameter_near_point(ctx, surface, point, None)
-            .map(|parameters| parameters.map(cadmpeg_ir::units::FinitePoint2::get))
+            .map(|parameters| parameters.map(cadmpeg_ir::scalar::FinitePoint2::get))
     };
     let Some(seed) = seed else {
         return unseeded(ctx);
@@ -442,7 +443,7 @@ fn nurbs_pole_parameters(
     let periods = surface.parameter_periods();
     let nearest = |parameters| lifted(parameters, seed, periods);
     let seeded = evaluate::nurbs_surface_parameter_near_point(ctx, surface, point, Some(seed))?
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
         .map(nearest);
     let seeded_miss = match seeded {
         Some(parameters) => miss(parameters)?,
