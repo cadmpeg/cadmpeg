@@ -271,11 +271,16 @@ fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
             "the tangency weights go to the short sets in the order of their owners and groups",
         );
     }
+    let mut records = BTreeSet::new();
     let stated = rounds
         .iter()
-        .filter_map(|round| treatment_sets::Records::scalar_record(source, round.weight?))
-        .collect::<BTreeSet<_>>();
-    if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated.len() {
+        .filter_map(|round| round.weight)
+        .filter(|weight| {
+            let record = treatment_sets::Records::scalar_record(source, *weight);
+            record.is_none_or(|record| records.insert(record))
+        })
+        .count();
+    if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
         source.unstated("a tangency weight");
     }
 }

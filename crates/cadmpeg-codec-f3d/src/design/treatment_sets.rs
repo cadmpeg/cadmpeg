@@ -100,14 +100,17 @@ pub(crate) fn rounds<'a>(
             .stored
             .is_some_and(DesignFilletSet::is_unweighted_constant)
     }) {
-        let table = table_sets(records);
-        let named = rounds
+        let table = table_sets(records)
+            .into_iter()
+            .filter_map(|(group, radius, weight)| Some(((group.record_index, radius), weight?)))
+            .collect::<HashMap<_, _>>();
+        let mut taken = rounds
             .iter()
             .filter_map(|round| round.stored?.tangency_weight_owner_record_index)
             .collect::<HashSet<_>>();
         for round in &mut rounds {
             if let Some(set) = round.stored.filter(|set| set.is_unweighted_constant()) {
-                round.weight = paired_weight(set, &table, &named);
+                round.weight = paired_weight(set, &table, &mut taken).map(Scalar::Owner);
             }
         }
     }
@@ -204,24 +207,20 @@ fn table_sets<'a>(records: &impl Records<'a>) -> Vec<TableSet<'a, u32>> {
 }
 
 /// The weight that `table` pairs with the edge group and the radius of a set
-/// that names none, unless another set names it.
-fn paired_weight<'a>(
+/// that names none, unless another set has it.
+fn paired_weight(
     set: &DesignFilletSet,
-    table: &[TableSet<'_, u32>],
-    named: &HashSet<u32>,
-) -> Option<Scalar<'a>> {
+    table: &HashMap<(u32, u32), u32>,
+    taken: &mut HashSet<u32>,
+) -> Option<u32> {
     let DesignFilletSetLaw::Constant {
         radius_owner_record_index,
     } = &set.law
     else {
         return None;
     };
-    let (_, _, weight) = table.iter().find(|(group, radius, _)| {
-        group.record_index == set.group_record_index && radius == radius_owner_record_index
-    })?;
-    weight
-        .filter(|weight| !named.contains(weight))
-        .map(Scalar::Owner)
+    let weight = *table.get(&(set.group_record_index, *radius_owner_record_index))?;
+    taken.insert(weight).then_some(weight)
 }
 
 fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {

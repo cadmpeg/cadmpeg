@@ -2795,7 +2795,7 @@ offset = 68
 type = "bytes[4]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390."
+note = "Assumed for set type version 4: row 4 of the table in DR-390."
 
 [[record.field]]
 name = "set_ordinal"
@@ -2803,7 +2803,7 @@ offset = 72
 type = "u32"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390."
+note = "Assumed for set type version 4: row 4 of the table in DR-390."
 
 [[record.field]]
 name = "end_padding"
@@ -2811,7 +2811,7 @@ offset = 76
 type = "bytes[4]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390."
+note = "Assumed for set type version 4: row 4 of the table in DR-390."
 
 [[record]]
 name = "fillet_set_constant_version_3"
