@@ -315,3 +315,30 @@ fn curve_streams_read_one_quarter_with_replaced_low_bytes() {
     );
     assert_eq!(two_chart_constant_literal(&two, 0), Some((expected, 4)));
 }
+
+#[test]
+fn a_high_cache_index_stays_a_section_scalar() {
+    // `0x46` only as each image's opener, so the scan index is the loop index.
+    let mut section = Vec::new();
+    let tag = |index: u8| if index < 0x46 { index } else { index + 1 };
+    for index in 0u8..=0xe5 {
+        section.extend([0x46, tag(index), 0x10, 0x20, 0x30, 0x40, 0x50, 0x60]);
+    }
+    let cache = ScalarCache::from_section(&section);
+    let at = |index: u8| f64::from_be_bytes([0x40, tag(index), 0x10, 0x20, 0x30, 0x40, 0x50, 0x60]);
+    assert_eq!(cache.value(u32::from(0xe5)), Some(at(0xe5)));
+    assert_eq!(cache.value(u32::from(0xc0)), Some(at(0xc0)));
+    let body = [0x18, 0xe5, 0x0f];
+    for decode in [
+        decode_in_lane,
+        decode_in_row_lane,
+        decode_in_surface_row_lane,
+    ] {
+        assert_eq!(decode(&body, 0, &cache), Some((at(0xe5), 2)));
+        assert_eq!(decode(&[0x18, 0xc0], 0, &cache), Some((at(0xc0), 2)));
+        assert_eq!(decode(&[0x18, 0xe4], 0, &cache), Some((0.0, 1)));
+        assert_eq!(decode(&[0x18, 0xe6], 0, &cache), Some((0.0, 1)));
+        assert_eq!(decode(&[0x18, 0x80], 0, &cache), None);
+    }
+    assert_eq!(crate::psb::compact_int(&[0xe5, 0x0f], 0), None);
+}
