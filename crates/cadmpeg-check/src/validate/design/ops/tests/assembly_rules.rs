@@ -344,7 +344,8 @@ fn a_place_constraint_follows_seeds_of_non_explicit_rules() {
             Anchor::Current,
             Picks::Rule {
                 terms: vec![RuleTerm::new(rule, Members::new(vec![seed]).unwrap())],
-                minus: Vec::new(),
+                excluded: Vec::new(),
+                resolved: None,
             },
         );
         let constraint = cadmpeg_ir::design::ops::shared::Joint::new(
