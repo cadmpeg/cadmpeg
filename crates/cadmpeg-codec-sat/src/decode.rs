@@ -94,11 +94,13 @@ fn decode_binary(
         ));
     };
     let mut extensions = None;
+    let mut unread_tail = None;
     let payload = if ctx.container_only() {
         None
     } else {
         let solved = frame_binary(ctx, bytes, stream, header)?;
         extensions = solved.removed.loss_text();
+        unread_tail = solved.unread_tail_loss();
         Some(decode_with_header(
             ctx,
             &solved.records,
@@ -124,11 +126,20 @@ fn decode_binary(
         None,
         layers(&evidence),
     )?;
-    let whole = extensions.is_some().then_some(RECORD_EXTENSIONS);
+    let whole = if extensions.is_some() {
+        Some(RECORD_EXTENSIONS)
+    } else {
+        unread_tail.is_some().then_some(UNREAD_PART)
+    };
     if let Some(text) = extensions {
         result.body.losses.push(
             SatLossCode::SourceRecordExtensionsUnprojected
                 .note(format!("{text}; complete stream retained")),
+        );
+    }
+    if let Some(text) = unread_tail {
+        result.body.losses.push(
+            SatLossCode::FramingRecordsUnread.note(format!("{text}; complete stream retained")),
         );
     }
     let header_span = header

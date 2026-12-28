@@ -52,6 +52,9 @@ pub enum StreamDiagnosticKind {
     /// Bytes after the last framed record were not read as records: an
     /// incomplete final record or data after the terminator line.
     Unread,
+    /// A pcurve or `exp_par_cur` block is shared between a planar and a
+    /// non-planar face when `scale != 10.0`; its planar use stays unscaled.
+    SharedPcurveUnit,
 }
 
 /// The length unit of a text stream ([`asm.md` §7.1]).
@@ -948,11 +951,11 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     for index in shared_plane_pcurves {
         push_diagnostic(
             &mut framing,
-            StreamDiagnosticKind::Units,
+            StreamDiagnosticKind::SharedPcurveUnit,
             records[index].offset,
             format_args!(
                 "pcurve or pole block is shared between a planar and a non-planar face; \
-                 left unscaled for the planar use"
+                 its unit is in conflict and the planar use stays unscaled"
             ),
         );
     }

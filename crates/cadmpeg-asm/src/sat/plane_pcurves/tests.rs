@@ -146,10 +146,30 @@ End-of-ACIS-data\n";
             parsed
                 .framing
                 .iter()
-                .any(|d| d.kind == crate::sat::StreamDiagnosticKind::Units),
+                .any(|d| d.kind == crate::sat::StreamDiagnosticKind::SharedPcurveUnit),
             "expected shared plane/non-plane pcurve diagnostic, got {:?}",
             parsed.framing
         );
     })
     .unwrap();
+}
+
+#[test]
+fn shared_pcurve_without_trailing_double_pair_is_not_flagged() {
+    let mut records = vec![
+        record(0, "face", refs(&[-1, -1, -1, -1, 2, -1, -1, 4])),
+        record(1, "face", refs(&[-1, -1, -1, -1, 3, -1, -1, 5])),
+        record(2, "loop", refs(&[-1, -1, -1, -1, 6, 0])),
+        record(3, "loop", refs(&[-1, -1, -1, -1, 7, 1])),
+        record(4, "plane", Vec::new()),
+        record(5, "cone", Vec::new()),
+    ];
+    records.extend(ring(6, 1, 2, 8));
+    records.extend(ring(7, 1, 3, 8));
+    records.push(record(8, "pcurve", vec![Token::Long(0), Token::Ref(4)]));
+    let conflicts = convert(&mut records, &[(0, 25.4)]).unwrap();
+    assert!(
+        conflicts.is_empty(),
+        "expected no conflict, got {conflicts:?}"
+    );
 }

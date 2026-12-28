@@ -44,7 +44,9 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
         if scale_at(scales, index) != 10.0
             && records
                 .get(index)
-                .is_some_and(|record| record.head() == "pcurve")
+                .filter(|record| record.head() == "pcurve")
+                .and_then(trailing_uv_pair)
+                .is_some()
         {
             shared.insert(index);
         }
@@ -56,19 +58,7 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
         else {
             continue;
         };
-        let mut values = record
-            .tokens
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, token)| !token.is_payload_ident());
-        let pair = match (values.next(), values.next()) {
-            (Some((v_index, Token::Double(dv))), Some((u_index, Token::Double(du)))) => {
-                Some([(u_index, *du), (v_index, *dv)])
-            }
-            _ => None,
-        };
-        if let Some(pair) = pair {
+        if let Some(pair) = trailing_uv_pair(record) {
             let scale = scale_at(scales, index);
             let mut tokens = record.tokens.to_vec();
             for (position, value) in pair {
@@ -78,6 +68,21 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
         }
     }
     Ok(shared.into_iter().collect())
+}
+
+fn trailing_uv_pair(record: &Record) -> Option<[(usize, f64); 2]> {
+    let mut values = record
+        .tokens
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, token)| !token.is_payload_ident());
+    match (values.next(), values.next()) {
+        (Some((v_index, Token::Double(dv))), Some((u_index, Token::Double(du)))) => {
+            Some([(u_index, *du), (v_index, *dv)])
+        }
+        _ => None,
+    }
 }
 
 fn scale_at(scales: &SegmentScales, owner: usize) -> f64 {
