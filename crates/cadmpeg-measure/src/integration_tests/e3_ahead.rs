@@ -286,10 +286,8 @@ fn run_flux_case(
     index: &ModelIndex<'_>,
     chart: &Chart<'_>,
     boundary: &ResolvedLoop<'_>,
-    scale: f64,
-    reach: f64,
-    mask: MaskKind,
-    exact_orientation: bool,
+    (scale, reach): (f64, f64),
+    (mask, exact_orientation): (MaskKind, bool),
     allowance: usize,
     schedule: Option<crate::ahead::Schedule>,
 ) -> RunOutcome {
@@ -532,7 +530,7 @@ fn run_saturation_fixture<'ir>(
     let allowance = (SATURATION_FACES + 1) * FRONTIER_FACE_LIMIT;
     let pass = PassAllowance::with_limits(allowance, FRONTIER_FACE_LIMIT, FRONTIER_FACE_LIMIT);
     let ctx = service_context();
-    let barrier_target = workers.min(SATURATION_FACES).max(1);
+    let barrier_target = workers.clamp(1, SATURATION_FACES);
     let start_barrier = Barrier::new(barrier_target);
     let end_barrier = Barrier::new(barrier_target);
     let started = Instant::now();
@@ -754,10 +752,8 @@ fn e3_ahead_parity() {
                     &owners.index,
                     chart,
                     &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                    scale,
-                    reach,
-                    mask,
-                    exact_orientation,
+                    (scale, reach),
+                    (mask, exact_orientation),
                     usize::MAX,
                     Some(IN_ORDER),
                 );
@@ -770,10 +766,8 @@ fn e3_ahead_parity() {
                     &owners.index,
                     chart,
                     &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                    scale,
-                    reach,
-                    mask,
-                    exact_orientation,
+                    (scale, reach),
+                    (mask, exact_orientation),
                     usize::MAX,
                     Some(AHEAD),
                 );
@@ -802,10 +796,8 @@ fn e3_ahead_parity() {
                         &owners.index,
                         chart,
                         &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                        scale,
-                        reach,
-                        mask,
-                        exact_orientation,
+                        (scale, reach),
+                        (mask, exact_orientation),
                         allowance,
                         Some(sched),
                     )
@@ -930,10 +922,8 @@ fn e3_ahead_global_participation() {
                     &owners.index,
                     chart,
                     &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                    scale,
-                    reach,
-                    mask,
-                    exact_orientation,
+                    (scale, reach),
+                    (mask, exact_orientation),
                     usize::MAX,
                     Some(IN_ORDER),
                 );
@@ -941,10 +931,8 @@ fn e3_ahead_global_participation() {
                     &owners.index,
                     chart,
                     &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                    scale,
-                    reach,
-                    mask,
-                    exact_orientation,
+                    (scale, reach),
+                    (mask, exact_orientation),
                     usize::MAX,
                     None,
                 );
@@ -1107,10 +1095,8 @@ fn e3_ahead_bench() {
                         &owners.index,
                         chart,
                         &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                        scale,
-                        reach,
-                        mask,
-                        exact_orientation,
+                        (scale, reach),
+                        (mask, exact_orientation),
                         usize::MAX,
                         None,
                     );
@@ -1125,10 +1111,8 @@ fn e3_ahead_bench() {
                         &owners.index,
                         chart,
                         &b,
-                        scale,
-                        reach,
-                        mask,
-                        exact_orientation,
+                        (scale, reach),
+                        (mask, exact_orientation),
                         usize::MAX,
                         None,
                     );
