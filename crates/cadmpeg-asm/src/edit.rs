@@ -2757,12 +2757,12 @@ mod tests {
             put_int(&mut block, width, 0x04, 1);
             put_int(&mut block, width, 0x15, 0);
             put_int(&mut block, width, 0x04, 2);
-            for knot in [0.0, 1.0] {
+            for knot in [0.0_f64, 1.0] {
                 block.push(0x06);
                 block.extend_from_slice(&knot.to_le_bytes());
                 put_int(&mut block, width, 0x04, 1);
             }
-            for component in [0.0, 0.0, 1.0, 1.0] {
+            for component in [0.0_f64, 0.0, 1.0, 1.0] {
                 block.push(0x06);
                 block.extend_from_slice(&component.to_le_bytes());
             }
