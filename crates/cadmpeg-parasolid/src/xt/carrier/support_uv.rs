@@ -8,9 +8,9 @@ use super::blend::{
     blend_surface_parameters_for_fit_with_source_continuation_and_budget,
     blend_surface_parameters_from_grid_for_fit_and_budget,
     blend_surface_parameters_from_point_with_index_and_budget,
-    decoded_surface_point_with_geometry_and_budget, spine_contact_pcurve_with_index,
-    BlendContactSeedCache, BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget,
-    CircularBlendDefinition, ContactCurveSample, SourcePcurveSample,
+    decoded_surface_point_with_geometry_and_budget, lane_leaves_blend_section,
+    spine_contact_pcurve_with_index, BlendContactSeedCache, BlendParameterGrid, BlendSectionDomain,
+    BoundaryInverseTarget, CircularBlendDefinition, ContactCurveSample, SourcePcurveSample,
 };
 use super::geometry_work::GeometryWorkBudget;
 use super::intersection::chart_samples::ChartSamples;
@@ -28,7 +28,7 @@ use super::pcurves::{
     blend_boundary_parameter_on_section_circle_with_index_and_budget,
     linear_nurbs_curve_endpoint_witness_with_index, pcurve_edge_endpoint_contract_with_index,
     pcurve_matches_edge_endpoint_contract, pcurve_surface_endpoints_with_index_and_budget,
-    surface_parameters_for_fit_with_index_and_budget, EndpointWitnesses,
+    surface_parameters_for_fit_with_index_and_budget, CacheCheck, EndpointWitnesses,
 };
 use crate::xmt::NonNullXmt;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -141,6 +141,7 @@ pub struct CompletionLedger {
     transferred: std::cell::RefCell<BTreeSet<(ProceduralCurveId, usize)>>,
     off_edge_boundaries: std::cell::RefCell<BTreeSet<(ProceduralCurveId, usize)>>,
     departures: std::cell::RefCell<Vec<(PcurveId, DepartureStatement)>>,
+    cache_checks: std::cell::RefCell<Vec<CacheCheck>>,
 }
 
 /// Where one lane completion attempt stopped.
@@ -237,6 +238,14 @@ impl CompletionLedger {
 
     pub(crate) fn take_departures(&self) -> Vec<(PcurveId, DepartureStatement)> {
         self.departures.take()
+    }
+
+    pub(super) fn hold_cache_checks(&self, checks: Vec<CacheCheck>) {
+        self.cache_checks.borrow_mut().extend(checks);
+    }
+
+    pub(crate) fn take_cache_checks(&self) -> Vec<CacheCheck> {
+        self.cache_checks.take()
     }
 
     pub(super) fn note_off_edge_boundary(&self, procedural: &ProceduralCurveId, side: usize) {
@@ -516,6 +525,8 @@ fn lane_lies_on_chart(
 /// chart `points` by more than `tolerance`. Both distances hold the error of a
 /// coarse blend spine, which the choice of a lane does not change. So a solved
 /// lane within `tolerance` takes the place only when it gains more than remains.
+/// A solved lane that leaves the section of a blend is not on the blend: it only
+/// makes up for that error.
 /// A lane that is solved in one part and stored in another can leave the chart
 /// between two points that it meets, so the distances count there too. The
 /// stored lane stays where the work ends before both are measured.
@@ -527,6 +538,9 @@ fn solved_lane_is_nearer(
     tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    if lane_leaves_blend_section(index, surface, solved) {
+        return Ok(false);
+    }
     let miss = |uv: Point2, point: Point3| {
         let at = decoded_surface_point_with_geometry_and_budget(
             index,

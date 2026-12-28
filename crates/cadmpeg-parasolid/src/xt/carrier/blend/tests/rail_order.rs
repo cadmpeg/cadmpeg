@@ -593,7 +593,7 @@ fn reorder_solved(
         ctx,
         super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
     );
-    super::super::state_solved_blend_supports_in_rail_order(ctx, ir, surface_start, &budget)
+    super::super::state_solved_blend_supports_in_rail_order(ctx, ir, surface_start, &[], &budget)
         .unwrap();
 }
 
@@ -815,6 +815,105 @@ fn a_lane_that_the_source_states_stays_on_its_rail() {
     let stated = std::collections::BTreeSet::from([(0, 1)]);
     let ir = reorder_with_a_lane_on_the_first_plane(0.0, &stated);
     assert_lanes_on_rail(&ir, 0.0);
+}
+
+/// The order that a blend whose spine runs along `direction` has where the source
+/// states its intersection with the first plane on the rail `s`.
+fn supports_beside_a_stored_row(direction: Vector3, s: f64) -> [SurfaceId; 2] {
+    use crate::xt::carrier::support_uv::{ChartSamples, SerializedSupportUv};
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_a_completed_lane(s);
+        ir.geometry.curves[0].geometry = blend_between_planes(direction).geometry.curves[0]
+            .geometry
+            .clone();
+        let points = [0.0, 1.0].map(|z| Point3::new(0.0, RADIUS, z)).to_vec();
+        let pending = [(
+            id!(ProceduralCurveId, "first-rail-construction"),
+            ChartSamples::from_test_values(points, vec![0.0, 1.0]).unwrap(),
+            1.0e-3,
+            SerializedSupportUv::from_values([None, Some(vec![[0.0, s], [1.0, s]])]),
+        )];
+        let budget = super::super::GeometryWorkBudget::from_context(
+            ctx,
+            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
+        );
+        let settled = super::super::state_solved_blend_supports_in_rail_order(
+            ctx, &mut ir, 0, &pending, &budget,
+        )
+        .unwrap();
+        let mut completed = super::super::CompletedRailOrders::default();
+        completed.settle(settled);
+        super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+        blend(&ir)
+            .supports()
+            .clone()
+            .map(|support| support.unwrap().surface)
+    })
+}
+
+#[test]
+fn the_stored_rows_on_a_blend_decide_its_rail_order_before_its_sections() {
+    let [first, second] = ["first-plane", "second-plane"].map(|name| id!(SurfaceId, name));
+    for z in [1.0, -1.0] {
+        let along = |s| supports_beside_a_stored_row(Vector3::new(0.0, 0.0, z), s);
+        assert_eq!(along(0.0), [first.clone(), second.clone()], "{z}");
+        assert_eq!(along(1.0), [second.clone(), first.clone()], "{z}");
+    }
+}
+
+/// The cache tolerance of the curve of [`blend_with_a_completed_lane`]`(s)`
+/// after completion and after the reorder of its blend. The source states 0.1,
+/// and completion admits its lanes within 1. Also the raised caches that the
+/// reorder counts.
+fn cache_tolerances(
+    s: f64,
+    stated: &std::collections::BTreeSet<(usize, usize)>,
+) -> ([Option<f64>; 2], usize) {
+    use crate::xt::carrier::pcurves::raise_cache_tolerances_for_completed_lanes_with_workers;
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_a_completed_lane(s);
+        let tolerance = |ir: &CadIr| {
+            ir.geometry.procedural_curves[0]
+                .cache_fit_tolerance()
+                .map(FitTolerance::get)
+        };
+        ir.geometry.procedural_curves[0]
+            .set_cache_fit_tolerance(Some(0.1))
+            .unwrap();
+        let ledger = crate::xt::carrier::support_uv::CompletionLedger::default();
+        ledger.require(
+            &id!(ProceduralCurveId, "first-rail-construction"),
+            FitTolerance::try_new(1.0).unwrap(),
+        );
+        let budget = super::super::GeometryWorkBudget::from_context(ctx, 1 << 24);
+        raise_cache_tolerances_for_completed_lanes_with_workers(&mut ir, &ledger, &budget, 1)
+            .unwrap();
+        let completed_with = tolerance(&ir);
+        let mut completed = super::super::CompletedRailOrders::default();
+        completed.record(
+            &ir,
+            (0, stated, 0),
+            &std::collections::BTreeSet::new(),
+            &std::collections::BTreeMap::new(),
+        );
+        completed.hold_cache_checks(ledger.take_cache_checks());
+        let orders =
+            super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+        assert_eq!(orders.reordered, 1);
+        assert_eq!(orders.cache_raises.unverified, 0);
+        let caches = [completed_with, tolerance(&ir)];
+        (caches, orders.cache_raises.missed)
+    })
+}
+
+#[test]
+fn a_cache_tolerance_follows_the_lanes_that_a_reordered_blend_moves() {
+    let derived = std::collections::BTreeSet::new();
+    let stated = std::collections::BTreeSet::from([(0, 1)]);
+    assert_eq!(cache_tolerances(1.0, &derived), ([Some(1.0), Some(0.1)], 0));
+    assert_eq!(cache_tolerances(0.0, &derived), ([Some(0.1), Some(0.1)], 0));
+    assert_eq!(cache_tolerances(0.0, &stated), ([Some(0.1), Some(1.0)], 1));
 }
 
 /// Reorders the blend of [`blend_with_a_completed_lane`]`(0.0)`, whose

@@ -44,6 +44,7 @@ use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::{
     intersection_curves::TolerantIntersectionParameterization,
+    legacy_cache::FitTolerance,
     nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis},
     pcurve::{PcurveGeometry, PcurveNurbs},
     procedural_curves::ProceduralCurveDefinition,
@@ -1613,13 +1614,115 @@ fn transfer_opposite_chart<'a>(
 }
 
 /// The curves whose cache tolerance completion raised.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct CacheRaises {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CacheRaises {
     /// The curves whose completed lanes miss their ends by more than the
     /// stated tolerance.
-    pub(crate) missed: usize,
+    pub missed: usize,
     /// The curves whose check stopped at its work slice.
-    pub(crate) unverified: usize,
+    pub unverified: usize,
+}
+
+impl CacheRaises {
+    pub(super) fn of(checks: &[CacheCheck]) -> Self {
+        let count = |found| checks.iter().filter(|check| check.found == found).count();
+        Self {
+            missed: count(LaneEnds::Miss),
+            unverified: count(LaneEnds::Unverified),
+        }
+    }
+}
+
+/// How the lanes of a curve meet its ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LaneEnds {
+    Reach,
+    Miss,
+    Unverified,
+}
+
+/// The check that decides between the two cache tolerances of a curve. A blend
+/// that changes its support order after it changes the ends of the lanes on it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CacheCheck {
+    curve: ProceduralCurveId,
+    /// The tolerance that the source states.
+    stated: Option<FitTolerance>,
+    /// The tolerance where the lanes reach the curve ends.
+    held: Option<FitTolerance>,
+    /// The tolerance where they do not.
+    bound: FitTolerance,
+    pub(super) found: LaneEnds,
+}
+
+/// Repeats those of `checks` whose curve lies on one of `blends`, and gives each
+/// cache the tolerance that its lanes now have.
+pub(super) fn repeat_cache_checks(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    checks: &mut [CacheCheck],
+    blends: &BTreeSet<&SurfaceId>,
+) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+    if checks.is_empty() || blends.is_empty() {
+        return Ok(());
+    }
+    let mut changed = BTreeMap::new();
+    {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let owners = ir.geometry.procedural_curve_owners();
+        for check in checks {
+            let Some(procedural) =
+                index.procedural_curves(check.curve.as_str(), cadmpeg_ir::index::StandardIndex)
+            else {
+                continue;
+            };
+            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+            else {
+                continue;
+            };
+            let tolerance = |found| match found {
+                LaneEnds::Reach => check.held,
+                LaneEnds::Miss | LaneEnds::Unverified => Some(check.bound),
+            };
+            let on_blend = context.sides().iter().any(|side| {
+                side.surface
+                    .as_ref()
+                    .is_some_and(|surface| blends.contains(surface))
+            });
+            let Some(owner) = owners
+                .get(check.curve.as_str())
+                .filter(|_| on_blend && procedural.cache_fit_tolerance() == tolerance(check.found))
+            else {
+                continue;
+            };
+            let budget =
+                GeometryWorkBudget::from_context(ctx, MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK);
+            let found = check_cache_raise_lane(
+                &index,
+                owner,
+                context,
+                check.held.map_or(0.0, FitTolerance::get),
+                &budget,
+            )?;
+            if tolerance(found) != tolerance(check.found) {
+                changed.insert(check.curve.clone(), (check.stated, tolerance(found)));
+            }
+            check.found = found;
+        }
+    }
+    for procedural in &mut ir.geometry.procedural_curves {
+        if let Some(&(stated, tolerance)) = changed.get(&procedural.id) {
+            // The checks hold only solved caches, which take each tolerance.
+            let restated = procedural
+                .set_cache_fit_tolerance(stated.map(FitTolerance::get))
+                .and_then(|()| match tolerance {
+                    Some(tolerance) => procedural.require_cache_fit_tolerance(tolerance),
+                    None => Ok(()),
+                });
+            debug_assert!(restated.is_ok());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn raise_cache_tolerances_for_completed_lanes_with_workers(
@@ -1646,7 +1749,7 @@ fn check_cache_raise_lane(
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
     serialized: f64,
     lane_budget: &GeometryWorkBudget<'_>,
-) -> Result<(bool, bool), cadmpeg_core::CodecError> {
+) -> Result<LaneEnds, cadmpeg_core::decode::ResourceLimit> {
     let range = context.parameter_range().endpoints();
     let mut curve_ends = [None, None];
     for (end, parameter) in curve_ends.iter_mut().zip(range) {
@@ -1680,7 +1783,11 @@ fn check_cache_raise_lane(
             _ => false,
         };
     }
-    Ok((reaches, !reaches && lane_budget.exhausted()))
+    Ok(match (reaches, lane_budget.exhausted()) {
+        (true, _) => LaneEnds::Reach,
+        (false, false) => LaneEnds::Miss,
+        (false, true) => LaneEnds::Unverified,
+    })
 }
 
 #[cfg(test)]
@@ -1704,8 +1811,9 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
     if raised.is_empty() {
         return Ok(CacheRaises::default());
     }
-    let mut required = Vec::new();
-    let mut unverified = 0_usize;
+    let mut checks = Vec::new();
+    let mut positions = Vec::new();
+    let mut found = Vec::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let owners = ir.geometry.procedural_curve_owners();
@@ -1714,9 +1822,8 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
             let Some(effective) = raised.get(&procedural.id) else {
                 continue;
             };
-            let serialized = procedural
-                .cache_fit_tolerance()
-                .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+            let held = procedural.cache_fit_tolerance();
+            let serialized = held.map_or(0.0, FitTolerance::get);
             if effective.get() <= serialized {
                 continue;
             }
@@ -1727,7 +1834,15 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
             let Some(owner) = owners.get(procedural.id.as_str()) else {
                 continue;
             };
-            tasks.push((position, *effective, serialized, context, owner));
+            tasks.push((serialized, context, owner));
+            positions.push(position);
+            checks.push(CacheCheck {
+                curve: procedural.id.clone(),
+                stated: procedural.stated_cache_fit_tolerance(),
+                held,
+                bound: *effective,
+                found: LaneEnds::Reach,
+            });
         }
 
         let mut cursor = 0_usize;
@@ -1750,25 +1865,19 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
                 let mut fork_iter = geometry_budget
                     .ctx
                     .fork_each(batch_workers, batch, |fork, task| {
-                        let (_, _, serialized, context, owner) = task;
+                        let (serialized, context, owner) = task;
                         let work = GeometryWorkBudget::forked(fork, lane_work, &frozen);
-                        let (reaches, unverified_lane) =
-                            Projections::scoped(projections.as_ref(), || {
-                                check_cache_raise_lane(&index, owner, context, *serialized, &work)
-                            })
-                            .ok()?;
-                        Some((
-                            reaches,
-                            unverified_lane,
-                            work.consumed(),
-                            work.into_blend_frame_fork()?,
-                        ))
+                        let ends = Projections::scoped(projections.as_ref(), || {
+                            check_cache_raise_lane(&index, owner, context, *serialized, &work)
+                        })
+                        .ok()?;
+                        Some((ends, work.consumed(), work.into_blend_frame_fork()?))
                     })
                     .into_iter();
                 for task in batch {
-                    let &(position, effective, serialized, context, owner) = task;
+                    let &(serialized, context, owner) = task;
                     let accepted = fork_iter.next().filter(|fork| {
-                        let (_, _, work, frames) = &fork.value;
+                        let (_, work, frames) = &fork.value;
                         !geometry_budget.exhausted()
                             && geometry_budget.remaining() >= lane_work
                             && geometry_budget.remaining() >= *work
@@ -1776,56 +1885,46 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
                             && geometry_budget.ctx.commit_fork(fork)
                     });
                     if let Some(fork) = accepted {
-                        let (reaches, unverified_lane, work, frames) = fork.value;
+                        let (ends, work, frames) = fork.value;
                         let charged = geometry_budget.consume_work(work).is_ok();
                         debug_assert!(charged);
                         geometry_budget.absorb_blend_frame_fork(frames);
-                        if !reaches {
-                            if unverified_lane {
-                                unverified += 1;
-                            }
-                            required.push((position, effective));
-                        }
+                        found.push(ends);
                     } else {
                         let lane_budget = geometry_budget.charging_slice(lane_work);
-                        let (reaches, unverified_lane) = check_cache_raise_lane(
+                        found.push(check_cache_raise_lane(
                             &index,
                             owner,
                             context,
                             serialized,
                             &lane_budget,
-                        )?;
-                        if !reaches {
-                            if unverified_lane {
-                                unverified += 1;
-                            }
-                            required.push((position, effective));
-                        }
+                        )?);
                     }
                 }
                 cursor = end;
             }
         }
         for task in &tasks[cursor..] {
-            let &(position, effective, serialized, context, owner) = task;
+            let &(serialized, context, owner) = task;
             let lane_budget = geometry_budget.charging_slice(lane_work);
-            let (reaches, unverified_lane) =
-                check_cache_raise_lane(&index, owner, context, serialized, &lane_budget)?;
-            if !reaches {
-                if unverified_lane {
-                    unverified += 1;
-                }
-                required.push((position, effective));
-            }
+            found.push(check_cache_raise_lane(
+                &index,
+                owner,
+                context,
+                serialized,
+                &lane_budget,
+            )?);
         }
     }
-    let missed = required.len() - unverified;
-    for (position, effective) in required {
-        if let Some(procedural) = ir.geometry.procedural_curves.get_mut(position) {
-            procedural.require_cache_fit_tolerance(effective)?;
+    for ((check, found), position) in checks.iter_mut().zip(found).zip(positions) {
+        check.found = found;
+        if found != LaneEnds::Reach {
+            ir.geometry.procedural_curves[position].require_cache_fit_tolerance(check.bound)?;
         }
     }
-    Ok(CacheRaises { missed, unverified })
+    let raises = CacheRaises::of(&checks);
+    ledger.hold_cache_checks(checks);
+    Ok(raises)
 }
 
 fn opposite_chart_transfer_priority<'a>(

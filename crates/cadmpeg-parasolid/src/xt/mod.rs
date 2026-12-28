@@ -166,8 +166,7 @@ pub struct XtDecode {
     pub bounded_charts:
         std::collections::BTreeMap<cadmpeg_ir::ids::CurveId, emitted::project::BoundedChart>,
     /// The rail orders in which pcurve completion stated its lanes on
-    /// blends, which the host passes to
-    /// [`carrier::blend::state_blend_supports_in_rail_order`].
+    /// blends, which [`Self::state_rail_orders`] reads.
     pub completed_rail_orders: carrier::blend::CompletedRailOrders,
     /// Boundaries whose curves become available after blend-cache completion.
     pub blend_boundaries: driver::BlendBoundaries,
