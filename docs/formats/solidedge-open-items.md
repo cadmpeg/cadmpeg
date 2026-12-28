@@ -896,7 +896,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save paired helical protrusion parts with identical axis, profile, start-end, height, pitch, and turns, setting hand to `2` in one copy and `1` in the other. Compare the hand slot and the rotation sense of the solid helical edges.
 
-### DR-4539. Roundable-edge selectors, `0x02 vv 46 06` edge monikers, and non-full-turn circular patterns
+### DR-4539. Roundable-edge selectors, `0x02 93 46 06` edge monikers, and non-full-turn circular patterns
 
 **Question.** What exact selection rule do `SEGetRoundableEdgeSeq` and `JMGetRoundableEdgesOfFace2` encode, how does `0x02 vv 46 06` frame its pair lists, what turning direction do partial clockwise circular patterns follow, and what occurrence order do two-run linear and partial clockwise circular `JMSmartPatternFunction` groups use for their result groups?
 
