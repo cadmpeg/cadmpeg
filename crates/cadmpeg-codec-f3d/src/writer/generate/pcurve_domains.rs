@@ -25,6 +25,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGe
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense};
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
@@ -326,6 +327,35 @@ fn between([first, last]: [f64; 2], share: f64) -> f64 {
     first + share * (last - first)
 }
 
+/// The shares of `on_edge` at which a pcurve is compared with its edge. An edge
+/// of chords is compared at the points that it states: source files give both
+/// curves of an intersection there, and between them only the pcurve follows the
+/// surface.
+fn compared_shares(curve: &SolvedCurveGeometry, on_edge: [f64; 2]) -> Vec<f64> {
+    let stated = match curve {
+        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => nurbs.knots().to_vec(),
+        SolvedCurveGeometry::Polyline(polyline) => polyline
+            .parameters()
+            .into_iter()
+            .flatten()
+            .map(FiniteReal::get)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let shares = stated
+        .into_iter()
+        .map(|at| (at - on_edge[0]) / (on_edge[1] - on_edge[0]))
+        .filter(|share| 0.0 < *share && *share < 1.0)
+        .collect::<Vec<_>>();
+    if shares.is_empty() {
+        (1..=INTERIOR_SAMPLES)
+            .map(|sample| f64::from(sample) / f64::from(INTERIOR_SAMPLES + 1))
+            .collect()
+    } else {
+        shares
+    }
+}
+
 /// The largest distance between the image of the pcurve on `range` and the
 /// curve on `on_edge`, compared at equal shares of the two intervals.
 fn largest_miss(
@@ -335,17 +365,18 @@ fn largest_miss(
     range: [f64; 2],
     on_edge: [f64; 2],
 ) -> Option<f64> {
-    (1..=INTERIOR_SAMPLES).try_fold(0.0_f64, |largest, sample| {
-        let share = f64::from(sample) / f64::from(INTERIOR_SAMPLES + 1);
-        miss_at(
-            pcurve,
-            surface,
-            curve,
-            between(range, share),
-            between(on_edge, share),
-        )
-        .map(|miss| largest.max(miss))
-    })
+    compared_shares(curve, on_edge)
+        .into_iter()
+        .try_fold(0.0_f64, |largest, share| {
+            miss_at(
+                pcurve,
+                surface,
+                curve,
+                between(range, share),
+                between(on_edge, share),
+            )
+            .map(|miss| largest.max(miss))
+        })
 }
 
 fn miss_at(

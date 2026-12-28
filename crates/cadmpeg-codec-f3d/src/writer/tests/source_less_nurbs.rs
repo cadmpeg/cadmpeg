@@ -1503,3 +1503,73 @@ fn a_pcurve_that_leaves_its_edge_is_omitted() {
         .expect("decode");
     assert_eq!(decoded.ir().geometry.pcurves.len(), written - 1);
 }
+
+#[test]
+fn a_pcurve_that_meets_the_points_of_a_chord_edge_is_kept() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::topology::Sense;
+
+    let mut model = planar_edge_with_pcurve(
+        Sense::Forward,
+        [0.0, 1.0],
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        &[0.0, 0.5, 1.0],
+    );
+    let geometry = &mut model.geometry;
+    let coedge = &mut geometry.coedges[0];
+    coedge.pcurves[0].parameter_range = None;
+    let (edge, used) = (coedge.edge.clone(), coedge.pcurves[0].pcurve.clone());
+    let edge = geometry
+        .edges
+        .iter_mut()
+        .find(|held| held.id == edge)
+        .expect("owning edge");
+    let curve = edge.curve().expect("edge curve").clone();
+    edge.carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve.clone()), Some([0.0, 1.0])).unwrap();
+    geometry
+        .curves
+        .iter_mut()
+        .find(|held| held.id == curve)
+        .expect("curve record")
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            NurbsPoles3::Polynomial {
+                points: vec![
+                    Point3::new(2.0, 0.0, 0.0),
+                    Point3::new(14.5, 0.5, 0.0),
+                    Point3::new(27.0, 0.0, 0.0),
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    geometry
+        .pcurves
+        .iter_mut()
+        .find(|held| held.id == used)
+        .expect("pcurve record")
+        .geometry = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    Point2::new(2.0, 0.0),
+                    Point2::new(14.5, 1.0),
+                    Point2::new(27.0, 0.0),
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    };
+    let expected = model.geometry.pcurves.len();
+    let written = round_trip::write_and_decode(&model, "encode", "round trip");
+    assert_eq!(written.ir().geometry.pcurves.len(), expected);
+}
