@@ -49,7 +49,8 @@ use super::{selections, sketch};
 use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_axis_entity,
-    is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
+    is_construction_plane_entity, registers_one_component, sole_origin, OriginClassification,
+    OriginEntity,
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
@@ -2440,6 +2441,13 @@ impl<'a> Read<'a> {
         native_stream(&scope.id)
             .and_then(|stream| self.index.origins.get(stream))
             .is_some_and(|origin| !origin.is_empty())
+    }
+
+    /// Whether the type table registers one component in the stream of `scope`, so
+    /// that its numbers have one frame.
+    pub(super) fn registers_one_component(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id)
+            .is_some_and(|stream| registers_one_component(self.index.design_types, stream))
     }
 
     fn directed_entity(
