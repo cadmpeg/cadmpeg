@@ -1050,7 +1050,7 @@ fn studio_in(
                     .is_ok_and(|recovery| recovery.exhausted());
                 let code = ref_loss
                     .unwrap_or_else(|| mapping_loss_code(feature, region_budget_exhausted, &cause));
-                if !skipped_replay {
+                if !(skipped_replay && suppressed.is_ok()) {
                     loss(report, name, &reason, model.final_step, code);
                     if design::Source::independently_projected(feature) && suppressed.is_ok() {
                         let note = report.notes.pop();
