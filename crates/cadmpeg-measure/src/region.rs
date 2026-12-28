@@ -19,7 +19,6 @@ pub(crate) use finite::FiniteContext;
 pub(crate) use membership::Indicator;
 
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::planar::ray_crosses;
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use crate::boundary::{LoopKind, LoopResolution, ResolvedFace, ResolvedLoop};
