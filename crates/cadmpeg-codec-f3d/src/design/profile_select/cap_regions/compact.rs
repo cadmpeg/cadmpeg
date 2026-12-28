@@ -549,7 +549,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     };
     let faces = &step.transition.topology.faces;
     let frame = PlaneFrame::of_sketch(sketch);
-    let Some((height, caps)) = super::far_caps(
+    let Some((_, caps)) = super::far_caps(
         &frame,
         &step.after,
         &faces.inserted,
@@ -558,7 +558,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     ) else {
         return Ok(None);
     };
-    if (height - far).abs() > resolution.linear_tolerance || caps.iter().any(Cap::assumed) {
+    if caps.iter().any(Cap::assumed) {
         return Ok(None);
     }
     let work = ProfileGeometryWork::new();
