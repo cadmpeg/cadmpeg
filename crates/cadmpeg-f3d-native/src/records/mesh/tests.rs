@@ -95,7 +95,7 @@ fn mesh_texture_table_checks_permutations_and_preserves_wire_row_order() {
 
 #[test]
 fn compact_mesh_matrix_accepts_negative_zero_identity() {
-    let mut cells = [
+    let mut cells: [f64; 16] = [
         1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -0.0, 0.0, 0.0, 1.0,
     ];
     let mut frame = [0u8; 232];
