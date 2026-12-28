@@ -263,6 +263,7 @@ pub(crate) fn inspect(
                     "inspect",
                     &Payload::Refused(&payload, refusal),
                     json,
+                    None,
                 );
             } else {
                 write_refusal(
@@ -271,6 +272,7 @@ pub(crate) fn inspect(
                     "inspect",
                     &Payload::Refused(cadmpeg_core::json!({ "summary": null }), refusal),
                     json,
+                    None,
                 );
             }
         }
@@ -393,10 +395,11 @@ pub(crate) fn dump(
                 outputs: Outputs::Written(&WrittenOutput::of(&emission.artifact)),
                 edit: None,
             },
+            None,
         )?;
         Ok(())
     })();
-    report_failure(result, path, report_path, "dump", false, false)
+    report_failure(result, path, report_path, "dump", false, false, None)
 }
 
 pub(crate) fn check_cmd(
@@ -407,6 +410,7 @@ pub(crate) fn check_cmd(
     json: bool,
     report_path: Option<&ReportDestination>,
 ) -> CommandResult<()> {
+    let replay = args.replay_options(forced);
     let result = (|| {
         admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
@@ -449,7 +453,7 @@ pub(crate) fn check_cmd(
             outputs: Outputs::None,
             edit: None,
         };
-        write_command_report(path, report_path, "check", body)?;
+        write_command_report(path, report_path, "check", body, Some(&replay))?;
         if json {
             writeln!(
                 stdout,
@@ -461,7 +465,15 @@ pub(crate) fn check_cmd(
         }
         Ok(())
     })();
-    report_failure(result, path, report_path, "check", json, false)
+    report_failure(
+        result,
+        path,
+        report_path,
+        "check",
+        json,
+        false,
+        Some(&replay),
+    )
 }
 
 pub(crate) fn convert(
@@ -616,6 +628,7 @@ pub(crate) fn convert(
                         outputs: Outputs::Planned(&planned_outputs),
                         edit: edit_report,
                     },
+                    None,
                 )?;
             }
             return Ok(());
@@ -638,6 +651,7 @@ pub(crate) fn convert(
                     outputs: Outputs::Written(&written),
                     edit: edit_report,
                 },
+                None,
             ) {
                 eprintln!(
                     "warning: CAD output was written, but the {command} report could not be written: {error:#}"
@@ -653,6 +667,7 @@ pub(crate) fn convert(
         command,
         false,
         conversion.dry_run,
+        None,
     )
 }
 
@@ -807,7 +822,7 @@ pub(crate) fn diff(
             Ok(ExitCode::SUCCESS)
         }
     })();
-    report_failure(result, a.path, report_path, "diff", json, false)
+    report_failure(result, a.path, report_path, "diff", json, false, None)
 }
 
 impl crate::reporting::ReportBody for InspectPayload<'_> {}

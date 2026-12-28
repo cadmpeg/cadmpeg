@@ -582,10 +582,7 @@ impl<'a> StreamRemovals<'a> {
     /// that two rows register, whose header selects another row, or whose
     /// paired header names no owner collection, is absent.
     fn records(&self, index: &RecordIndex<'a>) -> HashMap<(RecordKind, u64), RegisteredRecord<'a>> {
-        let row_of =
-            cadmpeg_core::decode::unique_index(self.meta.types.iter().enumerate().flat_map(
-                |(ordinal, row)| row.entities.values().map(move |entity| (*entity, ordinal)),
-            ));
+        let row_of = self.meta.registrations();
         let mut out = HashMap::new();
         for frame in index.frames() {
             let entity = frame.entity_id;

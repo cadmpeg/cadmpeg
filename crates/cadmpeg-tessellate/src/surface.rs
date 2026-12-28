@@ -15,7 +15,8 @@ use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, nurbs_domain_knots, nurbs_surface_isocurve,
-    nurbs_surface_parameter_near_point, EvaluationFailure, ModelSurfaceEvaluator, SurfacePartials,
+    nurbs_surface_parameter_and_point_near_point, EvaluationFailure, ModelSurfaceEvaluator,
+    SurfacePartials,
 };
 use cadmpeg_ir::geometry::nurbs::sides::side_gap;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
@@ -470,12 +471,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         seed: Option<Uv>,
     ) -> Result<Option<Uv>, Refusal> {
         let project = |seed: Option<Uv>| -> Result<Option<Uv>, Refusal> {
-            Ok(nurbs_surface_parameter_near_point(
+            Ok(nurbs_surface_parameter_and_point_near_point(
                 self.admission,
                 nurbs,
                 point,
                 seed.map(|[u, v]| Point2::new(u, v)),
             )
+            .map(|found| found.map(|(uv, _)| uv))
             .map_err(Refusal::resource)?
             .map(|uv| [uv.get().u, uv.get().v]))
         };

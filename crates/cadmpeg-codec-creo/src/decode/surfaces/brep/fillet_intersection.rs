@@ -626,7 +626,7 @@ mod tests {
                 (0.5, [0.0, 1.0, 0.0]),
                 (1.0, [-1.0, 0.0, 0.0]),
             ] {
-                let point = cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, parameter)
+                let point = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, parameter)
                     .expect("curve point")
                     .get();
                 for (actual, expected) in [point.x, point.y, point.z].into_iter().zip(expected) {

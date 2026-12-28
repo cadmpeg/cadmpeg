@@ -2,7 +2,7 @@
 use super::{elliptical_cone_net, is_elliptical_cone, ConeNetExtent};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::analytic_surface_parameters_solved;
-use cadmpeg_ir::eval::decode::{nurbs_surface_point, surface_point_solved};
+use cadmpeg_ir::eval::decode::{nurbs_surface_point, surface_point};
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -34,7 +34,7 @@ fn assert_on_cone(cone: &ConeSurface, net: &NurbsSurface, u: f64, v: f64) {
         "u {u} v {v}: net height {} against {v}",
         parameters.v
     );
-    let analytic = surface_point_solved(
+    let analytic = surface_point(
         EvaluationAdmission::Standard,
         &source,
         parameters.u,
@@ -198,7 +198,7 @@ fn a_net_trim_keeps_its_ends_in_the_order_of_its_direction() {
         assert_eq!(us[1] > us[0], forward, "{angles:?}: {us:?}");
         for (u, angle) in us.into_iter().zip(angles) {
             let written = nurbs_surface_point(EvaluationAdmission::Standard, &net, u, 2.0);
-            let stated = surface_point_solved(EvaluationAdmission::Standard, &source, angle, 2.0);
+            let stated = surface_point(EvaluationAdmission::Standard, &source, angle, 2.0);
             let (written, stated) = (written.expect("net point"), stated.expect("cone point"));
             assert!(
                 written.get().distance(stated.get()) < EPS_CONE_NET_POINT,

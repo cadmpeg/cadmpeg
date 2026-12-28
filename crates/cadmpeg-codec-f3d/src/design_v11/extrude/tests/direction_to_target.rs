@@ -600,13 +600,14 @@ fn of_face(mut document: Document, down: bool, operation: u64) -> Document {
     let at = scope.byte_offset() + operation;
     let stored = scope.extrude_mut().unwrap();
     stored.extrude_profile = None;
-    let Some(DesignExtrudePrologue::ReferenceAware {
-        operation_offset, ..
-    }) = &mut stored.extrude_prologue
+    let Some(common) = stored
+        .extrude_prologue
+        .as_mut()
+        .and_then(crate::test_support::extrusion::shifted_mut)
     else {
         panic!("reference-aware prologue")
     };
-    *operation_offset = at;
+    common.operation_offset = at;
     let across = Vector3::new(0.0, 1.0, 0.0);
     let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), UP, across).unwrap();
     scope.input_states[0].entities.push(DesignInputEntity {
