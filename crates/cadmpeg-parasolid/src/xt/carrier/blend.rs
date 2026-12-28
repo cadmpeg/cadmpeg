@@ -5206,6 +5206,9 @@ mod tests;
 
 const RAIL_ORDER_STATIONS: usize = 8;
 
+/// The support whose contact is the `s = 0` rail at the station of `stations`
+/// where the two contact directions are farthest from parallel. Where they are
+/// almost parallel, the fit of a coarse spine decides the sign of their turn.
 fn blend_rail_start_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -5213,33 +5216,29 @@ fn blend_rail_start_with_index_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
-    let mut rail_start = None;
+    let mut widest = [0.0_f64; 2];
     let mut contact_seeds = BlendContactSeedCache::default();
     for station in stations {
-        let mut found = None;
         for allow_offset_contact in [false, true] {
-            if let Some((_, start)) = blend_section_frame_with_index_and_budget_and_options(
-                index,
-                surface,
-                *station,
-                depth,
-                allow_offset_contact,
-                &mut contact_seeds,
-                geometry_budget,
-            )? {
-                found = Some(start);
+            if let Some(((_, tangent, first, second, _), start)) =
+                blend_section_frame_with_index_and_budget_and_options(
+                    index,
+                    surface,
+                    *station,
+                    depth,
+                    allow_offset_contact,
+                    &mut contact_seeds,
+                    geometry_budget,
+                )?
+            {
+                let turn = first.cross(second).dot(*tangent.as_raw()).abs();
+                widest[start] = widest[start].max(turn);
                 break;
             }
         }
-        let Some(found) = found else {
-            continue;
-        };
-        if rail_start.is_some_and(|start| start != found) {
-            return Ok(None);
-        }
-        rail_start = Some(found);
     }
-    Ok(rail_start)
+    let [first, second] = widest;
+    Ok((first != second).then(|| usize::from(first < second)))
 }
 
 fn blend_rail_start_at_points(
@@ -5445,11 +5444,6 @@ impl CompletedRailOrders {
                 }
             }
         }
-    }
-
-    /// Keeps the order of `blends`, whose rails stored rows name.
-    pub(crate) fn settle(&mut self, blends: BTreeSet<String>) {
-        self.serialized.extend(blends);
     }
 
     pub(crate) fn hold_departures(
@@ -5661,8 +5655,9 @@ pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<Pcu
 /// first, so that the construction's `v` runs from its first support and the
 /// FIN and intersection pcurves on the blend keep their stored parameters.
 /// The rail order is read at the spine parameters nearest the vertices of the
-/// blend's faces; a blend whose sections there do not evaluate, or disagree,
-/// keeps its serialized order. Each blend reads its rail order under a work
+/// blend's faces, from the section whose contact directions are farthest from
+/// parallel; a blend whose sections there do not evaluate keeps its serialized
+/// order. Each blend reads its rail order under a work
 /// slice of its own. A blend whose lanes `completed` states in the serialized
 /// order, read from its sections, keeps that order. A reordered blend whose
 /// lanes completion derived under an assumed order takes those lanes, and the
@@ -5711,79 +5706,20 @@ fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
     swapped
 }
 
-/// The support on the `s = 0` rail of each blend for which the stored rows of
-/// `pending` name it. A row of an intersection of the blend with one of its two
-/// supports lies on the rail of that support, so that a row at `s = 0` names
-/// this support and a row at `s = 1` the other. The more frequent answer counts.
-fn supports_on_stored_rails(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    pending: &[super::support_uv::PendingExt11SupportUv],
-) -> BTreeMap<SurfaceId, SurfaceId> {
-    let mut rows = BTreeMap::<&SurfaceId, ([&SurfaceId; 2], [usize; 2])>::new();
-    for (id, _, _, stored) in pending {
-        let Some(ProceduralCurveDefinition::Intersection { context, .. }) = index
-            .procedural_curves(id.as_str(), cadmpeg_ir::index::StandardIndex)
-            .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
-        else {
-            continue;
-        };
-        for (side, lane) in stored.values.iter().enumerate() {
-            let sides = context.sides();
-            let (Some(lane), Some(surface), Some(opposite)) =
-                (lane, &sides[side].surface, &sides[1 - side].surface)
-            else {
-                continue;
-            };
-            let Some((_, blend)) = index
-                .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                .and_then(|surface| blend_without_a_solved_form(index, surface))
-            else {
-                continue;
-            };
-            let support = match blend.supports.map(|support| support == opposite) {
-                [true, false] => 0,
-                [false, true] => 1,
-                _ => continue,
-            };
-            let (_, starts) = rows.entry(surface).or_insert((blend.supports, [0; 2]));
-            for row in lane.iter() {
-                if row[1] == 0.0 {
-                    starts[support] += 1;
-                } else if row[1] == 1.0 {
-                    starts[1 - support] += 1;
-                }
-            }
-        }
-    }
-    rows.into_iter()
-        .filter_map(|(surface, (supports, [first, second]))| {
-            let start = match first.cmp(&second) {
-                std::cmp::Ordering::Greater => 0,
-                std::cmp::Ordering::Less => 1,
-                std::cmp::Ordering::Equal => return None,
-            };
-            Some((surface.clone(), supports[start].clone()))
-        })
-        .collect()
-}
-
 /// States the supports of the blends from surface `surface_start` on in rail
-/// order where the stored rows of `pending` name their rails, or else where
-/// both supports are solved. The section order of such a blend can
+/// order where both supports are solved. The section order of such a blend can
 /// be read before any lane on it is derived. The model evaluator takes `v` from
 /// the first listed support, so that a lane which is measured before the
 /// reorder would be measured on the other rail. A spine row on the offset of a
 /// blend also places the contact on the blend itself, so that a blend and its
 /// offsets change their order together. Each comparison of two blends on one
-/// spine takes a unit of `geometry_budget`. Returns the blends whose rails the
-/// stored rows name: no section decides their order later.
+/// spine takes a unit of `geometry_budget`.
 pub(crate) fn state_solved_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
     surface_start: usize,
-    pending: &[super::support_uv::PendingExt11SupportUv],
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<BTreeSet<String>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
     if !ir
         .geometry
         .surfaces
@@ -5791,55 +5727,36 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
         .skip(surface_start)
         .any(|surface| matches!(surface.geometry, SurfaceGeometry::Procedural { .. }))
     {
-        return Ok(BTreeSet::new());
+        return Ok(());
     }
-    let mut on_other_rail = BTreeSet::new();
     let mut others = CompletedRailOrders::default();
     let mut first_supports = BTreeMap::new();
     let mut new_blends = Vec::new();
-    let stored: BTreeSet<String> = {
+    {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let stored = supports_on_stored_rails(&index, pending);
         let solved = |support: &SurfaceId| {
             index
                 .surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex)
                 .is_some_and(|surface| surface.geometry.solved().is_some())
         };
         for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
-            let Some((procedural, blend)) = blend_without_a_solved_form(&index, surface) else {
+            let Some((_, blend)) = blend_without_a_solved_form(&index, surface) else {
                 continue;
             };
-            let new = position >= surface_start;
-            let first = new.then(|| stored.get(&surface.id)).flatten();
-            if first.is_some_and(|first| first != blend.supports[0]) {
-                on_other_rail.insert(procedural.id.clone());
-            }
-            let read = new && first.is_none() && blend.supports.into_iter().all(solved);
-            if !read {
-                others.serialized.insert(surface.id.as_str().to_owned());
-            }
-            if new && first.is_none() {
+            if position >= surface_start {
                 new_blends.push(surface.id.clone());
             }
-            if read || first.is_some() {
+            if position >= surface_start && blend.supports.into_iter().all(solved) {
                 first_supports.insert(surface.id.clone(), blend.supports[0].clone());
+            } else {
+                others.serialized.insert(surface.id.as_str().to_owned());
             }
-        }
-        stored
-            .into_keys()
-            .map(|surface| surface.as_str().to_owned())
-            .collect()
-    };
-    for procedural in &mut ir.geometry.procedural_surfaces {
-        if on_other_rail.contains(&procedural.id) {
-            swap_blend_supports(procedural);
         }
     }
     if first_supports.is_empty()
         || state_blend_supports_in_rail_order(ctx, ir, &others)?.reordered == 0
-            && on_other_rail.is_empty()
     {
-        return Ok(stored);
+        return Ok(());
     }
     let offsets = {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
@@ -5887,7 +5804,7 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
             swap_blend_supports(procedural);
         }
     }
-    Ok(stored)
+    Ok(())
 }
 
 /// The blend that `surface` states, where nothing but its construction gives its

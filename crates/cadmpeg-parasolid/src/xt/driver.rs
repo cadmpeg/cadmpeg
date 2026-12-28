@@ -3485,14 +3485,12 @@ fn complete_stream_lanes(
         &BTreeSet<(usize, usize)>,
     ),
 ) -> Result<(), CodecError> {
-    let settled = crate::xt::carrier::blend::state_solved_blend_supports_in_rail_order(
+    crate::xt::carrier::blend::state_solved_blend_supports_in_rail_order(
         ctx,
         &mut state.ir,
         first_surface,
-        &carriers.pending_ext11_support_uv,
         &budgets.completion_geometry_budget,
     )?;
-    state.completed_rail_orders.settle(settled);
     let DecodeState {
         ir,
         annotations,

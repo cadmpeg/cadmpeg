@@ -1618,14 +1618,12 @@ cross-section remain in the construction. A construction that no solved cache
 carries lists its supports in rail order: the support whose contact is the
 `s = 0` rail of the canal law comes first, so that the construction's `v`
 runs from its first support as the FIN and intersection SP_CURVEs on the
-blend state `s`. The stored support-UV rows decide the rail order: a row at
-`s = 0` of an intersection of the blend with one of its two supports puts that
-support on the `s = 0` rail, a row at `s = 1` puts it on the other, and the more
-frequent answer counts. A coarse spine can invert `a(t)` at a station, most
-easily where the two contacts almost meet, but it does not change the rows.
-Without such rows, the rail order is read at the spine parameters nearest the
-vertices of the blend's FACEs; a construction whose sections there do not
-evaluate, or disagree, keeps the serialized order. A lane that the reader derives
+blend state `s`. The rail order is read at the spine parameters nearest the
+vertices of the blend's FACEs. Where these sections disagree, the one whose two
+contact directions are farthest from parallel decides: where the two contacts
+almost meet, `a(t)` is close to a tie, and the chord error of a coarse spine can
+invert it. A construction whose sections there do not
+evaluate keeps the serialized order. A lane that the reader derives
 for the intersection of the blend with one of its two supports lies on the rail of
 that support when its `v` is constant. The support gives that rail, not a measured
 distance: beside a coarse spine both rails can lie equally far from the curve. The

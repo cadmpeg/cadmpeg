@@ -186,6 +186,55 @@ fn a_blend_whose_first_rail_is_on_its_first_support_keeps_its_order() {
     });
 }
 
+/// The contacts of a ball between the planes are a right angle apart. Along the
+/// last chord of the spine they are nearly parallel as seen along the spine, and
+/// the chord turns them the other way.
+#[test]
+fn the_section_with_the_widest_turn_decides_the_rail_order() {
+    let [first, second] = ["first-plane", "second-plane"].map(|name| id!(SurfaceId, name));
+    for (z, supports) in [(1.0, [&second, &first]), (-1.0, [&first, &second])] {
+        crate::test_support::with_decode_context(|ctx| {
+            let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, z));
+            let end = Point3::new(5.0, 5.0, 9.8 * z);
+            let spine = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 10.0, 14.0, 14.0],
+                vec![
+                    Point3::new(RADIUS, RADIUS, 0.0),
+                    Point3::new(RADIUS, RADIUS, 10.0 * z),
+                    end,
+                ],
+                None,
+                false,
+            )
+            .unwrap();
+            ir.geometry.curves[0].geometry =
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine));
+            let beside = Point3::new(0.0, RADIUS, z);
+            for (name, position) in [("first-contact", beside), ("second-contact", end)] {
+                let point = ir
+                    .geometry
+                    .points
+                    .iter_mut()
+                    .find(|point| point.id == id!(PointId, name))
+                    .unwrap();
+                *point = Point::new(point.id.clone(), FinitePoint3::new(position).unwrap(), None);
+            }
+            super::super::state_blend_supports_in_rail_order(
+                ctx,
+                &mut ir,
+                &super::super::CompletedRailOrders::default(),
+            )
+            .unwrap();
+            let stated = blend(&ir)
+                .supports()
+                .each_ref()
+                .map(|support| &support.as_ref().unwrap().surface);
+            assert_eq!(stated, supports, "{z}");
+        });
+    }
+}
+
 #[test]
 fn every_lane_of_a_blend_takes_its_settled_rail_order() {
     crate::test_support::with_decode_context(|ctx| {
@@ -593,7 +642,7 @@ fn reorder_solved(
         ctx,
         super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
     );
-    super::super::state_solved_blend_supports_in_rail_order(ctx, ir, surface_start, &[], &budget)
+    super::super::state_solved_blend_supports_in_rail_order(ctx, ir, surface_start, &budget)
         .unwrap();
 }
 
@@ -815,51 +864,6 @@ fn a_lane_that_the_source_states_stays_on_its_rail() {
     let stated = std::collections::BTreeSet::from([(0, 1)]);
     let ir = reorder_with_a_lane_on_the_first_plane(0.0, &stated);
     assert_lanes_on_rail(&ir, 0.0);
-}
-
-/// The order that a blend whose spine runs along `direction` has where the source
-/// states its intersection with the first plane on the rail `s`.
-fn supports_beside_a_stored_row(direction: Vector3, s: f64) -> [SurfaceId; 2] {
-    use crate::xt::carrier::intersection::chart_samples::ChartSamples;
-    use crate::xt::carrier::support_uv::SerializedSupportUv;
-    crate::test_support::with_decode_context(|ctx| {
-        let mut ir = blend_with_a_completed_lane(s);
-        ir.geometry.curves[0].geometry = blend_between_planes(direction).geometry.curves[0]
-            .geometry
-            .clone();
-        let points = [0.0, 1.0].map(|z| Point3::new(0.0, RADIUS, z)).to_vec();
-        let pending = [(
-            id!(ProceduralCurveId, "first-rail-construction"),
-            ChartSamples::from_test_values(points, vec![0.0, 1.0]).unwrap(),
-            1.0e-3,
-            SerializedSupportUv::from_values([None, Some(vec![[0.0, s], [1.0, s]])]),
-        )];
-        let budget = super::super::GeometryWorkBudget::from_context(
-            ctx,
-            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
-        );
-        let settled = super::super::state_solved_blend_supports_in_rail_order(
-            ctx, &mut ir, 0, &pending, &budget,
-        )
-        .unwrap();
-        let mut completed = super::super::CompletedRailOrders::default();
-        completed.settle(settled);
-        super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
-        blend(&ir)
-            .supports()
-            .clone()
-            .map(|support| support.unwrap().surface)
-    })
-}
-
-#[test]
-fn the_stored_rows_on_a_blend_decide_its_rail_order_before_its_sections() {
-    let [first, second] = ["first-plane", "second-plane"].map(|name| id!(SurfaceId, name));
-    for z in [1.0, -1.0] {
-        let along = |s| supports_beside_a_stored_row(Vector3::new(0.0, 0.0, z), s);
-        assert_eq!(along(0.0), [first.clone(), second.clone()], "{z}");
-        assert_eq!(along(1.0), [second.clone(), first.clone()], "{z}");
-    }
 }
 
 /// The cache tolerance of the curve of [`blend_with_a_completed_lane`]`(s)`
