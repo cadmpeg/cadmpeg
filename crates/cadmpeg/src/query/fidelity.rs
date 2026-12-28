@@ -89,7 +89,7 @@ pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) ->
         "a .fidelity.json decode sidecar",
         "cadmpeg dump FILE -o doc.cadir.json && cadmpeg query fidelity doc.cadir.fidelity.json",
     )?;
-    let bytes = read_input(file)?;
+    let bytes = read_input(file, None)?;
     match sniff_kind(&bytes, file)? {
         ArtifactKind::Sidecar => {}
         ArtifactKind::Cadir => bail!(

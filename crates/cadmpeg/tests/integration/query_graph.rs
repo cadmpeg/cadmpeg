@@ -64,6 +64,17 @@ fn graph_input_over_256_mib_is_refused_before_json_parse() {
 }
 
 #[test]
+fn a_stated_input_limit_holds_for_a_json_artifact() {
+    let dir = tempdir().unwrap();
+    let doc = write(dir.path(), "doc.json", GRAPH_DOC);
+    let view = ["query", "graph", doc.to_str().unwrap(), "geometry.faces"];
+    assert_refused(
+        &[&view[..], &["--max-input-bytes", "64"]].concat(),
+        &["exceeds the query input limit of 64 bytes"],
+    );
+}
+
+#[test]
 fn graph_unknown_arena_teaches() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", GRAPH_DOC);
