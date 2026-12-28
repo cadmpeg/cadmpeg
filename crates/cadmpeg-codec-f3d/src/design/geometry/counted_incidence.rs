@@ -525,18 +525,14 @@ fn collect_touching_ends(
 
 /// Collect the points where `right` divides `left` when distances up to
 /// `tolerance` count as none: the one point where a circle touches a line or
-/// another circle, or where an arc touches a line, else the crossings and the
-/// ends of `right` on `left`.
+/// another circle, else the crossings and the ends of `right` on `left`.
 fn collect_near_cuts(
     left: &PlanarSegment,
     right: &PlanarSegment,
     tolerance: f64,
     cuts: &mut Vec<Point2>,
 ) {
-    let touch = whole_circle_touch(left, right, tolerance)
-        .or_else(|| line_arc_touch(left, right, tolerance))
-        .or_else(|| line_arc_touch(right, left, tolerance));
-    if let Some(point) = touch {
+    if let Some(point) = whole_circle_touch(left, right, tolerance) {
         cuts.push(point);
         return;
     }
@@ -568,28 +564,59 @@ fn whole_circle_touch(
     }
 }
 
-/// Where a line touches an open arc within `tolerance`. An end of the one on
-/// the other is the contact. By the rounding of the arc the line can cross it a
-/// little before this end.
-fn line_arc_touch(line: &PlanarSegment, arc: &PlanarSegment, tolerance: f64) -> Option<Point2> {
-    let (PlanarSegment::Line { start, end }, PlanarSegment::Arc { center, radius, .. }) =
-        (*line, *arc)
-    else {
+/// As [`collect_near_cuts`], where a line that touches an open arc within
+/// `tolerance` meets it at the contact alone. The ends of the one on the other
+/// mark the contact. When rounding makes the two cross beside it, the crossings
+/// count as none.
+fn collect_contact_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let Some(foot) = open_arc_touch(left, right, tolerance) else {
+        collect_near_cuts(left, right, tolerance, cuts);
+        return;
+    };
+    let ends_on = |of: &PlanarSegment, on: &PlanarSegment| {
+        let (start, end) = of.ends();
+        [start, end]
+            .into_iter()
+            .filter(|point| on.distance(*point) <= tolerance)
+            .collect::<Vec<_>>()
+    };
+    let ends = ends_on(right, left);
+    if !ends.is_empty() {
+        cuts.extend(ends);
+    } else if !ends_on(left, right).is_empty() {
+        // The contact is an end of `left` and divides it nowhere.
+    } else if [left, right]
+        .iter()
+        .all(|segment| segment.distance(foot) <= tolerance)
+    {
+        cuts.push(foot);
+    } else {
+        collect_near_cuts(left, right, tolerance, cuts);
+    }
+}
+
+/// The point where the infinite line through a segment touches the circle of
+/// an open arc within `tolerance`.
+fn open_arc_touch(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -> Option<Point2> {
+    let (line, arc) = match (left, right) {
+        (line @ PlanarSegment::Line { .. }, arc) | (arc, line @ PlanarSegment::Line { .. }) => {
+            (line, arc)
+        }
+        _ => return None,
+    };
+    let PlanarSegment::Arc { center, radius, .. } = arc else {
         return None;
     };
     if whole_circle(arc).is_some() {
         return None;
     }
-    let (_, foot) = line_circle_touch(start, end, center, radius.get(), tolerance)?;
-    let foot = foot.get();
-    let (first, last) = arc.ends();
-    let on = |curve: &PlanarSegment, point: Point2| curve.distance(point) <= tolerance;
-    let line_ends = [start, end].into_iter().filter(|point| on(arc, *point));
-    let arc_ends = [first, last].into_iter().filter(|point| on(line, *point));
-    line_ends
-        .chain(arc_ends)
-        .min_by(|left, right| point_distance(*left, foot).total_cmp(&point_distance(*right, foot)))
-        .or_else(|| (on(line, foot) && on(arc, foot)).then_some(foot))
+    let (start, end) = line.ends();
+    line_circle_touch(start, end, *center, radius.get(), tolerance).map(|(_, foot)| foot.get())
 }
 
 /// The center and the radius of an arc that is a whole circle.
