@@ -1101,19 +1101,17 @@ fn decode_referenced_planar_envelope_cylinder_frame(
     )
 }
 
+type ScalarDecoder = fn(&[u8], usize, &scalar::ScalarCache) -> Option<(f64, usize)>;
+
 struct ScalarCursor<'a> {
     body: &'a [u8],
     cache: &'a scalar::ScalarCache,
     offset: usize,
-    decode: fn(&[u8], usize, &scalar::ScalarCache) -> Option<(f64, usize)>,
+    decode: ScalarDecoder,
 }
 
 impl<'a> ScalarCursor<'a> {
-    fn new(
-        body: &'a [u8],
-        cache: &'a scalar::ScalarCache,
-        decode: fn(&[u8], usize, &scalar::ScalarCache) -> Option<(f64, usize)>,
-    ) -> Self {
+    fn new(body: &'a [u8], cache: &'a scalar::ScalarCache, decode: ScalarDecoder) -> Self {
         Self {
             body,
             cache,
@@ -1795,10 +1793,10 @@ pub(super) fn decode_compound_local_system_cylinder_frame(
         {
             continue;
         }
-        let min_start = radius_start
-            .checked_sub(LOCAL_SYSTEM_BYTE_SPAN)
-            .unwrap_or(0);
-        while window_start < close_starts.len() && close_starts[window_start] < min_start {
+        while window_start < close_starts.len()
+            && close_starts[window_start] < radius_start
+            && radius_start - close_starts[window_start] > LOCAL_SYSTEM_BYTE_SPAN
+        {
             window_start += 1;
         }
         for &start in &close_starts[window_start..] {
@@ -1907,7 +1905,7 @@ fn decode_positional_cylinder_origin(
 fn decode_seven_scalar_axis_aligned_cylinder(
     rest: &[u8],
     cache: &scalar::ScalarCache,
-    decode_scalar: fn(&[u8], usize, &scalar::ScalarCache) -> Option<(f64, usize)>,
+    decode_scalar: ScalarDecoder,
     allow_ref_tail: bool,
     keep_length: bool,
 ) -> Option<PositionalCylinderFrame> {

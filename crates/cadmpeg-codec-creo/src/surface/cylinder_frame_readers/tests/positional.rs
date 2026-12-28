@@ -174,11 +174,10 @@ fn bounded_rotation_envelope_rejects_multi_turn_angular_span() {
 #[test]
 fn ambiguous_positional_cylinder_readers_record_a_loss() {
     let mut body = vec![0x11, 0x18, 0x13];
-    // 2.0, 0.0, 0.0, 0.0, 1.0, 0.5, ±2.0 (0x46 decodes +2.0 in row lane, -2.0 in directrix lane)
-    body.extend_from_slice(&[0x92, 0, 0, 0, 0, 0, 2]);
+    // 2.0, 0.0, 0.0, 0.0, 1.0, -0.5, ±2.0 (0x46 decodes +2.0 in row lane, -2.0 in directrix lane)
+    body.extend_from_slice(&[0x2f, 0, 0]);
     body.extend_from_slice(&[0x0f, 0x0f, 0x0f]);
-    body.extend_from_slice(&[0x92, 0, 0, 0, 0, 0, 1]);
-    body.extend_from_slice(&[0x71, 0xe0, 0, 0, 0, 0, 0]);
+    body.extend_from_slice(&[0xe4, 0x0e]);
     body.extend_from_slice(&[0x46, 0, 0, 0, 0, 0, 0, 0]);
     let cache = crate::scalar::ScalarCache::default();
     assert!(super::super::decode_seven_scalar_axis_aligned_cylinder(

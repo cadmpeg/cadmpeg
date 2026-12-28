@@ -101,7 +101,7 @@ fn scoped_nonvisible_successors_complete_open_chain_from_parameter_endpoints() {
     assert_eq!(row_override(4), [1, 0]);
     let mut rows = vec![start];
     rows.extend(selected);
-    let (_, loops) = super::super::build(&rows).expect("closed derived loop");
+    let (_, loops) = super::super::build(&rows);
     assert_eq!(loops.len(), 1);
     assert_eq!(loops[0].half_edges().len(), 4);
     assert_eq!(loops[0].face_id().map(std::num::NonZero::get), Some(10));
@@ -118,18 +118,18 @@ fn scoped_nonvisible_successors_stop_when_returns_to_path_is_ambiguous() {
     current.next_edges = [0, 0];
     let mut return_a = row(3, 0);
     return_a.faces = [face, std::num::NonZeroU32::new(40)];
-    return_a.next_edges = [2, 0];
+    return_a.next_edges = [1, 0];
     let mut return_b = row(4, 0);
     return_b.faces = [face, std::num::NonZeroU32::new(50)];
-    return_b.next_edges = [2, 0];
+    return_b.next_edges = [1, 0];
     let mut open_closing = row(5, 0);
     open_closing.faces = [face, std::num::NonZeroU32::new(60)];
     open_closing.next_edges = [0, 0];
     let parameters = [
         parameter_record(1, [[0.0, 0.0], [1.0, 0.0]]),
         parameter_record(2, [[1.0, 0.0], [1.0, 1.0]]),
-        parameter_record(3, [[1.0, 1.0], [0.0, 1.0]]),
-        parameter_record(4, [[1.0, 1.0], [2.0, 1.0]]),
+        parameter_record(3, [[1.0, 1.0], [0.0, 0.0]]),
+        parameter_record(4, [[1.0, 1.0], [0.0, 0.0]]),
         parameter_record(5, [[1.0, 1.0], [0.0, 0.0]]),
     ];
     let selected = super::super::scoped_nonvisible_successors(
@@ -150,20 +150,24 @@ fn scoped_nonvisible_successors_scale_endpoint_tolerance_with_coordinate_magnitu
     let mut start = row(1, 0);
     start.faces = [face, std::num::NonZeroU32::new(20)];
     start.next_edges = [2, 0];
-    let mut closing = row(2, 0);
-    closing.faces = [face, std::num::NonZeroU32::new(30)];
+    let mut middle = row(2, 0);
+    middle.faces = [face, std::num::NonZeroU32::new(30)];
+    middle.next_edges = [0, 0];
+    let mut closing = row(3, 0);
+    closing.faces = [face, std::num::NonZeroU32::new(40)];
     closing.next_edges = [0, 0];
     let base = 10_000.0;
     let delta = 2.0e-5;
     let parameters = [
         parameter_record(1, [[0.0, base], [1.0, base]]),
-        parameter_record(2, [[1.0, base + delta], [0.0, base + delta]]),
+        parameter_record(2, [[1.0, base + delta], [0.5, base + 1.0]]),
+        parameter_record(3, [[0.5, base + 1.0], [0.0, base]]),
     ];
     let selected =
-        super::super::scoped_nonvisible_successors(&[start], &[closing], &parameters, &[]);
+        super::super::scoped_nonvisible_successors(&[start], &[middle, closing], &parameters, &[]);
     assert_eq!(
         selected.iter().map(|row| row.id).collect::<Vec<_>>(),
-        [2],
+        [2, 3],
         "scaled 1e-5 relative tolerance must match delta {delta} at coordinate {base}"
     );
 }

@@ -496,13 +496,10 @@ pub(crate) fn scoped_nonvisible_successors(
         .chain(nonvisible_by_id.values().map(|row| (*row).clone()))
         .collect();
     let faces_with_stored_loop: BTreeSet<u32> = build(&stored_rows)
-        .map(|(_, loops)| {
-            loops
-                .iter()
-                .filter_map(|lp| lp.face_id().map(NonZeroU32::get))
-                .collect()
-        })
-        .unwrap_or_default();
+        .1
+        .iter()
+        .filter_map(|lp| lp.face_id().map(NonZeroU32::get))
+        .collect();
     let mut selected = BTreeSet::new();
     let mut overrides = BTreeMap::<(u32, usize), u32>::new();
     for start in visible_by_id.values() {
@@ -700,7 +697,7 @@ pub(crate) fn extend_component_curves(
     }
 }
 
-pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loop>), CodecError> {
+pub(crate) fn build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<Loop>) {
     let mut rows = crate::identity::uniquely_identified_rows(rows, |row| row.id);
     rows.sort_unstable_by_key(|row| row.id);
     let half_edge_id = |index: usize| HalfEdgeId {
@@ -804,7 +801,7 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
             }
         }
     }
-    Ok((edges, loops))
+    (edges, loops)
 }
 
 #[cfg(test)]

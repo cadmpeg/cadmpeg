@@ -28,7 +28,7 @@ fn row(id: u32, next: u32) -> CurveTopologyRow {
 }
 
 fn build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<super::Loop>) {
-    super::build(rows).expect("derived topology")
+    super::build(rows)
 }
 
 fn orphan_edge() -> HalfEdge {
