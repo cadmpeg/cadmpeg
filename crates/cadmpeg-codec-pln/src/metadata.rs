@@ -16,9 +16,8 @@ pub(crate) const KIND_PREVIEW_CACHE: u16 = 0x0112;
 // resource-cap: MAX_QLZ_CHUNK_BYTES = 1
 pub(crate) const MAX_QLZ_CHUNK_BYTES: usize = 16 * 1024 * 1024;
 
-const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::{JPEG_MAGIC, PNG_MAGIC};
 const PNG_IEND: &[u8; 4] = b"IEND";
-const JPEG_MAGIC: &[u8; 3] = b"\xFF\xD8\xFF";
 const MIME_JPEG: &[u8] = b"\x0aimage/jpeg";
 
 /// Maximum preview-cache JPEG entries counted in a single `0x0112` block.
@@ -178,7 +177,7 @@ fn scan_preview_cache_jpegs(block: &[u8]) -> (usize, u64) {
             break;
         };
         if let Some(jpeg) = block.get(data_start..data_end) {
-            if jpeg.starts_with(JPEG_MAGIC) {
+            if jpeg.starts_with(&JPEG_MAGIC) {
                 count += 1;
                 if let Some(next_total) = total_bytes.checked_add(u64_from_index(jpeg_len)) {
                     total_bytes = next_total;

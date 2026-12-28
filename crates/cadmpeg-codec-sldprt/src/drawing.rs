@@ -42,7 +42,7 @@ const APP_XML_SECTION: &str = "docprops/app.xml";
 const SHEET_IMAGE_PREFIX: &str = "images/sheet_";
 
 const SHEET_SIZE_TRAILER: &[u8] = &[0x00, 0x00, 0x00, 0x00, 0x00];
-const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC;
 const METRES_TO_MILLIMETRES: f64 = 1000.0;
 const MIN_SHEET_METRES: f64 = 0.001;
 // resource-cap: MAX_SHEET_METRES = N
@@ -358,7 +358,7 @@ fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a 
             continue;
         };
         let payload = section.payload();
-        if payload.starts_with(PNG_MAGIC) {
+        if payload.starts_with(&PNG_MAGIC) {
             images.insert(index, payload);
         }
     }
