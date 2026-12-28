@@ -3,9 +3,6 @@
 
 #![allow(clippy::default_trait_access)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
@@ -15,7 +12,6 @@ use cadmpeg_ir::CadIr;
 use crate::test_support::exchange::{decode_inline, decode_source};
 use crate::test_support::validated_part::{part, validation_property, Item, PartBody};
 use crate::test_support::{assert_valid, reports_loss, retains_record_number};
-use crate::StepCodec;
 
 const CUBE: PartBody = PartBody::Solid {
     min: [0.0; 3],
