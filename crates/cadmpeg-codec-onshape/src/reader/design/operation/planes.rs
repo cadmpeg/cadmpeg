@@ -51,13 +51,11 @@ fn helix_point(
     };
     refuse_flips(source)?;
     let id = crate::reader::id("feature", &end.native);
-    let features = &context.sources.features;
-    let helix = features
-        .iter()
-        .find(|feature| feature.id == id)
-        .ok_or("the selected helix is not an earlier active feature")?;
-    super::helix::read(helix, context)
-        .map_err(|refusal| Refusal::form(format!("the selected helix is unresolved: {refusal}")))?;
+    if !context.seeds.contains(&id) {
+        return Err(Refusal::form(
+            "the selected helix is not an earlier active feature",
+        ));
+    }
     let owner = NativeOwner::Feature(FeatureId::mint(id).map_err(|_| "invalid helix feature")?);
     let input = |id: &str, relation| -> Reading<ConstructionInput> {
         let pick = picks::native(id, Some(owner.clone()))?;
@@ -129,11 +127,8 @@ fn construction(
     let roles = roles(kind, &operands)?;
     let mut inputs = Vec::new();
     for (indices, relation) in roles {
-        let selection = picks::owned_ids(
-            source,
-            "entities",
-            indices.iter().map(|i| ids[*i]).collect(),
-        )?;
+        let picked: Vec<_> = indices.iter().map(|i| ids[*i]).collect();
+        let selection = picks::native_ids(&picked, Some((source, "entities")))?;
         inputs.push(related(relation, selection));
     }
     Ok(datum(source, Construction::new(inputs, None)))

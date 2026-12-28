@@ -155,7 +155,7 @@ pub(super) fn check_identity_and_order(
     let distinct = ids.entity_identities_distinct();
     let workers = cadmpeg_core::parallelism();
     if distinct && workers > 1 {
-        let mut native_arenas: Vec<cadmpeg_ir::native::view::NativeArena<'_>> = Vec::new();
+        let mut native_arenas: Vec<cadmpeg_ir::document::native_view::NativeArena<'_>> = Vec::new();
         let mut by_arena: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         view.for_each(|format, arena, records| {
             if !records.is_empty() {
@@ -166,7 +166,7 @@ pub(super) fn check_identity_and_order(
                     .extend(
                         records
                             .records()
-                            .map(cadmpeg_ir::native::view::NativeEntity::id),
+                            .map(cadmpeg_ir::document::native_view::NativeEntity::id),
                     );
             }
         });
@@ -176,7 +176,7 @@ pub(super) fn check_identity_and_order(
         collect_model_arena_tasks(view.ir, file_keys, &mut tasks);
         for &arena in &native_arenas {
             match arena {
-                cadmpeg_ir::native::view::NativeArena::Product(records) => {
+                cadmpeg_ir::document::native_view::NativeArena::Product(records) => {
                     for chunk in records.chunks(chunk_size) {
                         tasks.push(Box::new(move || {
                             let mut local = Vec::new();
@@ -187,7 +187,7 @@ pub(super) fn check_identity_and_order(
                         }));
                     }
                 }
-                cadmpeg_ir::native::view::NativeArena::Source(records, order) => {
+                cadmpeg_ir::document::native_view::NativeArena::Source(records, order) => {
                     for chunk in order.chunks(chunk_size) {
                         tasks.push(Box::new(move || {
                             let mut local = Vec::new();
@@ -247,7 +247,7 @@ pub(super) fn check_identity_and_order(
             .extend(
                 records
                     .records()
-                    .map(cadmpeg_ir::native::view::NativeEntity::id),
+                    .map(cadmpeg_ir::document::native_view::NativeEntity::id),
             );
         Ok(())
     })?;

@@ -20,7 +20,7 @@ use super::super::uniqueness::{
     unique_feature_datum_plane, unique_feature_definition_for_transform,
     unique_feature_section_transform, unique_owned_feature_definition,
 };
-use super::axes::{model_feature_ids, section_profile_ref};
+use super::axes::{model_feature_order, section_profile_ref};
 use super::knit::{
     draft_neutral_plane_selection, feature_result_surface_ids_by_feature,
     feature_surface_transitions, fill_operation, merge_operation, thicken_plane_offset,
@@ -56,9 +56,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
+use std::collections::BTreeMap;
 
 pub(super) fn thicken_operation(
     scan: &ContainerScan,
@@ -73,7 +73,7 @@ pub(super) fn thicken_operation(
     let faces = if let Some(transitions) = transitions.as_ref() {
         let mut source_ids = Vec::new();
         source_ids.extend(transitions.iter().map(|(source_id, _)| *source_id));
-        let available_features = model_feature_ids(scan)?;
+        let available_features = model_feature_order(scan)?;
         let result_surface_ids = feature_result_surface_ids_by_feature(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
@@ -82,31 +82,35 @@ pub(super) fn thicken_operation(
             "creo:allfeatur:thicken_source_surfaces#{feature_id}:{}",
             CommaList(&source_ids)
         );
-        let mut faces = Vec::new();
-        for surface_id in &source_ids {
-            let text = format!("creo:visibgeom:face#{surface_id}");
-            let face = FaceId::mint(text).map_err(cadmpeg_core::CodecError::malformed)?;
-            faces.push(face);
-        }
-        if faces.iter().all(|face| {
-            ir.geometry
-                .faces
-                .iter()
-                .any(|candidate| candidate.id == *face)
-        }) {
-            Faces::Current {
-                entities: faces,
-                native,
-            }
-        } else if let Some(faces) = generated_entity_refs(
+        if let Some(faces) = generated_entity_refs(
+            scan,
+            cadmpeg_ir::design::names::NameKind::Surface,
+            feature_id,
             &source_ids,
-            &scan.surfaces.rows,
             &available_features,
             &result_surface_ids,
         )? {
             Faces::generated(faces, native)
         } else {
-            faces_by_id(scan, feature_id, &source_ids, native)
+            let mut faces = Vec::new();
+            for surface_id in &source_ids {
+                let text = format!("creo:visibgeom:face#{surface_id}");
+                let face = FaceId::mint(text).map_err(cadmpeg_core::CodecError::malformed)?;
+                faces.push(face);
+            }
+            if faces.iter().all(|face| {
+                ir.geometry
+                    .faces
+                    .iter()
+                    .any(|candidate| candidate.id == *face)
+            }) {
+                Faces::Current {
+                    entities: faces,
+                    native,
+                }
+            } else {
+                faces_by_id(scan, feature_id, &source_ids, native)
+            }
         }
     } else {
         Faces::Unread
@@ -126,7 +130,7 @@ fn hole_face_selection(
     feature_id: u32,
     surface_id: u32,
     result_surface_ids: &BTreeMap<u32, Vec<u32>>,
-    available_features: &BTreeSet<cadmpeg_ir::design::ids::FeatureId>,
+    feature_order: &BTreeMap<cadmpeg_ir::design::ids::FeatureId, usize>,
 ) -> Result<Faces, cadmpeg_core::CodecError> {
     let native = format!("creo:visibgeom:surface#{surface_id}");
     let candidate_id = format!("creo:visibgeom:face#{surface_id}");
@@ -152,9 +156,11 @@ fn hole_face_selection(
         return Ok(Faces::Native(native));
     }
     if let Some(faces) = generated_entity_refs(
+        scan,
+        cadmpeg_ir::design::names::NameKind::Surface,
+        feature_id,
         &[surface_id],
-        &scan.surfaces.rows,
-        available_features,
+        feature_order,
         result_surface_ids,
     )? {
         return Ok(Faces::generated(faces, native));
@@ -395,7 +401,7 @@ pub(in super::super) fn schema_operation(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
         );
-        let available_features = model_feature_ids(scan)?;
+        let available_features = model_feature_order(scan)?;
         let face_selection = |surface_id| {
             hole_face_selection(
                 scan,
@@ -428,10 +434,16 @@ pub(in super::super) fn schema_operation(
                                 )
                             },
                             |(entry_surface_id, direction, extent)| {
+                                let (position, direction) = drilled_placement.map_or(
+                                    (None, Vector3::from(direction)),
+                                    |(position, direction)| {
+                                        (FinitePoint3::new(position), direction)
+                                    },
+                                );
                                 (
                                     Some(face_selection(entry_surface_id)),
-                                    None,
-                                    NonzeroVector3::new(Vector3::from(direction)),
+                                    position,
+                                    NonzeroVector3::new(direction),
                                     None,
                                     Some(extent),
                                     false,
@@ -474,14 +486,10 @@ pub(in super::super) fn schema_operation(
                     && !counterbore
                     && stepped_dimensions.is_none()
                     && diameter.as_ref().is_none_or(|diameter| {
-                        (FiniteReal::new(diameter.get()))
-                            .zip(FiniteReal::new(*drilled_diameter))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
+                        approximately_equal(diameter.get(), *drilled_diameter)
                     })
                     && depth.as_ref().is_none_or(|depth: &NonZeroLength| {
-                        FiniteReal::new(depth.get())
-                            .zip(FiniteReal::new(*drilled_depth))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
+                        approximately_equal(depth.get(), *drilled_depth)
                     })
             });
         let drilled_axis = if drilled_placement.is_none() {
@@ -623,11 +631,11 @@ pub(in super::super) fn schema_operation(
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if schema_class == Some(SchemaClass::DatumPlane) {
+        if let Some(datum) = unique_feature_datum_plane(&scan.planes.datums, feature_id) {
+            return Ok(datum_plane_operation(datum));
+        }
         if let Some(frame) = section_datum_frame(&scan.features, feature_id) {
             return Ok(Operation::DatumPlane(Some(frame)));
-        }
-        if let Some(datum) = unique_feature_datum_plane(&scan.planes.datums, feature_id) {
-            return Ok(datum_plane_operation(&datum.plane()));
         }
         if scan
             .planes
@@ -658,6 +666,16 @@ pub(in super::super) fn schema_operation(
             }
             return Ok(Operation::DatumPlane(None));
         }
+        if scan.surfaces.nonvisible_rows.iter().any(|row| {
+            row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
+        }) {
+            return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
+                ctx,
+                scan,
+                source_carriers,
+                feature_id,
+            )?));
+        }
         if let Some(definition) = exactly_one(
             scan.features
                 .definitions
@@ -682,7 +700,10 @@ pub(in super::super) fn schema_operation(
             }
         }
         return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
-            ctx, scan, feature_id,
+            ctx,
+            scan,
+            source_carriers,
+            feature_id,
         )?));
     }
     if schema_class == Some(SchemaClass::SurfaceMerge) {
@@ -764,6 +785,7 @@ pub(in super::super) fn schema_operation(
 fn nonvisible_datum_plane_frame(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<PlaneFrame>, cadmpeg_core::CodecError> {
     let Some(row) = exactly_one(scan.surfaces.nonvisible_rows.iter().filter(|row| {
@@ -774,22 +796,45 @@ fn nonvisible_datum_plane_frame(
     if crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id) != Some(row) {
         return Ok(None);
     }
-    let mut unreported = Vec::new();
-    let frames = super::super::surfaces::prototypes::first_instance_nonvisible_plane_frames(
-        ctx,
-        scan,
-        &mut unreported,
-    )?;
-    Ok(frames.get(&row.id).and_then(|(origin, normal, reference)| {
+    let prototype = source_carriers.nonvisible_plane_frame(ctx, scan, row.id)?;
+    let stored = exactly_one(
+        scan.planes
+            .nonvisible_frames
+            .iter()
+            .filter(|plane| plane.row == *row),
+    );
+    let frame = stored.map(|plane| {
+        (
+            plane.frame.origin(),
+            plane.frame.axis(),
+            plane.frame.ref_direction(),
+        )
+    });
+    if let (Some(frame), Some(prototype)) = (frame, prototype) {
+        if !super::super::surfaces::prototypes::frame_places_plane(prototype, frame.0, frame.1) {
+            return Ok(None);
+        }
+    }
+    Ok(frame.and_then(|(origin, normal, reference)| {
         PlaneFrame::new(
-            Point3::from(*origin),
-            Vector3::from(*normal),
-            Vector3::from(*reference),
+            Point3::from(origin),
+            Vector3::from(normal),
+            Vector3::from(reference),
         )
     }))
 }
 
-pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) -> Operation {
+pub(in super::super) fn datum_plane_operation(
+    record: &crate::datum::DatumPlaneRecord,
+) -> Operation {
+    if let Some(frame) = record.stored_frame() {
+        return Operation::DatumPlane(PlaneFrame::new(
+            Point3::from(frame.origin()),
+            Vector3::from(frame.axis()),
+            Vector3::from(frame.ref_direction()),
+        ));
+    }
+    let datum = record.plane();
     let normal = datum.normal();
     Operation::DatumPlane(PlaneFrame::new(
         Point3::new(
@@ -798,7 +843,7 @@ pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) 
             normal[2] * datum.offset(),
         ),
         Vector3::from(normal),
-        cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+        cadmpeg_ir::scalar::reference::derive_reference_direction(Vector3::from(normal)),
     ))
 }
 
@@ -829,7 +874,7 @@ fn reconciled_datum_plane_operation(
                 _ => None,
             }
         })
-        .unwrap_or_else(|| cadmpeg_ir::geometry::derive_reference_direction(normal));
+        .unwrap_or_else(|| cadmpeg_ir::scalar::reference::derive_reference_direction(normal));
     Ok(Some(Operation::DatumPlane(PlaneFrame::new(
         Point3::from(plane.origin),
         normal,

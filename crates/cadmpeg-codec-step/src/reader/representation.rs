@@ -81,39 +81,97 @@ pub(super) fn of_properties(exchange: &Exchange) -> BTreeMap<u64, Vec<(u64, Opti
     relations
 }
 
+pub(super) fn single_property_representation(listed: &[(u64, Option<u64>)]) -> Option<u64> {
+    let representations = listed
+        .iter()
+        .map(|(_, representation)| *representation)
+        .collect::<BTreeSet<_>>();
+    match representations.into_iter().collect::<Vec<_>>()[..] {
+        [Some(representation)] => Some(representation),
+        _ => None,
+    }
+}
+
+pub(super) fn single_property_item<'a>(
+    exchange: &'a Exchange,
+    listed: &[(u64, Option<u64>)],
+) -> Result<(u64, u64, &'a RawRecord), &'static str> {
+    let Some(representation) = single_property_representation(listed) else {
+        return Err("it has no single property definition representation");
+    };
+    let Some((item, record)) = single_item(exchange, representation) else {
+        return Err("its representation has no single item");
+    };
+    Ok((representation, item, record))
+}
+
 pub(super) fn is_representation_name(name: &str) -> bool {
     name == "REPRESENTATION"
         || name.ends_with("_REPRESENTATION")
-        || name == "SHAPE_REPRESENTATION_WITH_PARAMETERS"
-        || name == "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS"
+        || matches!(
+            name,
+            "SHAPE_REPRESENTATION_WITH_PARAMETERS"
+                | "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS"
+                | "DRAUGHTING_MODEL"
+                | "PRESENTATION_AREA"
+                | "PRESENTATION_VIEW"
+                | "DRAWING_SHEET_REVISION"
+                | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_AREA"
+                | "MECHANICAL_DESIGN_SHADED_PRESENTATION_AREA"
+        )
 }
 
-pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
+pub(super) fn relationship_endpoints(record: &RawRecord) -> Option<(u64, u64)> {
+    let relationship = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP")?;
+    let base = record.partial("REPRESENTATION_RELATIONSHIP");
+    let mut ends = relationship
+        .parameters
+        .iter()
+        .chain(base.into_iter().flat_map(|base| base.parameters.iter()))
+        .filter_map(ValueExt::reference);
+    Some((ends.next()?, ends.next()?))
+}
+
+/// Builds a `SHAPE_REPRESENTATION_RELATIONSHIP` adjacency graph.
+///
+/// For `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` records, `transformed`
+/// returns `Some(Some((parent, child)))` to add a directed edge, `Some(None)`
+/// to omit the link, or `None` to keep the link undirected.
+pub(super) fn relationship_graph(
+    exchange: &Exchange,
+    transformed: impl Fn(u64) -> Option<Option<(u64, u64)>>,
+) -> BTreeMap<u64, BTreeSet<u64>> {
     let mut related = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for record in exchange.records().values() {
+    for (&record_id, record) in exchange.records() {
+        if record
+            .partial("SHAPE_REPRESENTATION_RELATIONSHIP")
+            .is_none()
+        {
+            continue;
+        }
         if record
             .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
             .is_some()
         {
-            continue;
+            match transformed(record_id) {
+                Some(Some((parent, child))) => {
+                    related.entry(parent).or_default().insert(child);
+                    continue;
+                }
+                Some(None) => continue,
+                None => {}
+            }
         }
-        let Some(relationship) = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP") else {
-            continue;
-        };
-        let base = record
-            .partial("REPRESENTATION_RELATIONSHIP")
-            .unwrap_or(relationship);
-        let mut ends = relationship
-            .parameters
-            .iter()
-            .chain(&base.parameters)
-            .filter_map(ValueExt::reference);
-        if let (Some(left), Some(right)) = (ends.next(), ends.next()) {
+        if let Some((left, right)) = relationship_endpoints(record) {
             related.entry(left).or_default().insert(right);
             related.entry(right).or_default().insert(left);
         }
     }
     related
+}
+
+pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
+    relationship_graph(exchange, |_| Some(None))
 }
 
 pub(super) fn joined(representation: u64, related: &BTreeMap<u64, BTreeSet<u64>>) -> BTreeSet<u64> {

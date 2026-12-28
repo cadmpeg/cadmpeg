@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use serde::{Deserialize, Serialize};

@@ -17,6 +17,7 @@ pub(crate) mod test_class25;
 pub(crate) mod test_constraint;
 pub(crate) mod test_container;
 pub(crate) mod test_e5;
+pub(crate) mod test_face_family;
 pub(crate) mod test_feature_tree;
 pub(crate) mod test_formula;
 pub(crate) mod test_geometry;

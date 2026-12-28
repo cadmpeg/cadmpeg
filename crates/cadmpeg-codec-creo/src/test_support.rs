@@ -52,7 +52,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::Exactness;
 use std::num::NonZeroU32;
 
@@ -777,6 +777,26 @@ pub(crate) fn allfeatur_row(
     row
 }
 
+/// A counted frame with datum plane 4 of feature 1 on `y = 0`, with its stored
+/// frame.
+pub(crate) fn complete_datum_plane_payload() -> Vec<u8> {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend([4, 0x22, 1, 1, 1, 0]);
+    for values in [
+        [-2.0, -3.0, 2.0, 3.0, 2.0, 0.0, 3.0, -2.0, 0.0, -3.0].as_slice(),
+        &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
+    ] {
+        for value in values {
+            payload.push(0xed);
+            payload.extend(f64::to_be_bytes(*value));
+        }
+        payload.push(0xe3);
+    }
+    payload.pop();
+    payload.extend([0xe1, 0xe3]);
+    payload
+}
+
 pub(crate) fn push_generated_scalar(bytes: &mut Vec<u8>, value: f64) {
     match value {
         0.0 => bytes.push(0x0f),
@@ -1077,16 +1097,7 @@ pub(crate) fn closed_loop(
     face_id: Option<std::num::NonZeroU32>,
     half_edges: Vec<crate::topology::HalfEdgeId>,
 ) -> crate::topology::Loop {
-    let graph = half_edges
-        .iter()
-        .zip(half_edges.iter().cycle().skip(1))
-        .map(|(id, next)| crate::topology::HalfEdge {
-            id: *id,
-            face_id,
-            next: Some(*next),
-        })
-        .collect::<Vec<_>>();
-    { crate::topology::Loop::new(face_id, half_edges, &graph) }.expect("ring admission")
+    crate::topology::Loop::from_test_ring(face_id, half_edges).expect("ring admission")
 }
 
 pub(crate) fn empty_container_scan() -> crate::container::ContainerScan<'static> {

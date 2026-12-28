@@ -388,7 +388,8 @@ fn entities_and_relations_of_absent_sketches_are_charged_once() {
             model.planar.clear();
         }
         let mut losses = Vec::new();
-        let records = super::super::Records::new(&model, &[], &mut losses);
+        let places = HashMap::new();
+        let records = super::super::Records::new(&model, &[], &places, &mut losses);
         assert!(records.planar.is_empty());
         assert!(records.spatial.is_empty());
         assert_eq!(

@@ -924,8 +924,10 @@ pub(crate) fn projected_curve_payload() -> Vec<u8> {
 /// Where the entries of a test palette hold their names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorNames {
-    /// In a roster before the palette record.
+    /// In a roster before the palette record, ordered ascending (`0..=216`).
     Roster,
+    /// In a roster before the palette record, ordered descending (`216..=0`).
+    ReversedRoster,
     /// In each entry.
     Entries,
 }
@@ -944,9 +946,16 @@ pub(crate) fn color_table(class: &[u8], names: ColorNames) -> Vec<u8> {
         frame
     };
     let mut bytes = Vec::new();
-    if names == ColorNames::Roster {
-        bytes.extend_from_slice(&[0x02, 0x80, 0xd9, 0x01]);
-        bytes.extend((0..=216).flat_map(name));
+    match names {
+        ColorNames::Roster => {
+            bytes.extend_from_slice(&[0x02, 0x80, 0xd9, 0x01]);
+            bytes.extend((0..=216).flat_map(name));
+        }
+        ColorNames::ReversedRoster => {
+            bytes.extend_from_slice(&[0x02, 0x80, 0xd9, 0x01]);
+            bytes.extend((0..=216).rev().flat_map(name));
+        }
+        ColorNames::Entries => {}
     }
     bytes.extend_from_slice(&[0x00, 0xc0, 0x13, 0x0a, 0xc6, 0x01, 0x80, 0xd9]);
     for ordinal in 0..=216 {
@@ -963,6 +972,14 @@ pub(crate) fn color_table(class: &[u8], names: ColorNames) -> Vec<u8> {
         match names {
             ColorNames::Roster if ordinal < 127 => bytes.extend_from_slice(&[0x05, ordinal + 1]),
             ColorNames::Roster => bytes.extend_from_slice(&[0x05, 0x80, ordinal]),
+            ColorNames::ReversedRoster => {
+                let index = 216 - ordinal;
+                if index < 127 {
+                    bytes.extend_from_slice(&[0x05, index + 1]);
+                } else {
+                    bytes.extend_from_slice(&[0x05, 0x80, index]);
+                }
+            }
             ColorNames::Entries => {
                 bytes.push(0x03);
                 bytes.extend(name(ordinal));

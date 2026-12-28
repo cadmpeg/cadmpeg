@@ -17,6 +17,7 @@ use crate::design::dimension::Dimension;
 use crate::design::evaluation::{CurrentState, EvaluationStatus};
 use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::ids::ConfigurationId;
+use crate::design::nested_override::NestedOverride;
 use crate::design::ops::assembly::{Place, PlaceSet};
 use crate::design::ops::body::{Combine, NewComponent};
 use crate::design::options::NativeOption;
@@ -26,7 +27,7 @@ use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::presentation::{PresentationItem, PresentationLayer};
-use crate::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
+use crate::products::{Occurrence, ProductDefinition, Storage};
 use crate::references::InstanceTarget;
 use crate::topology::Color;
 use crate::transform::Transform;
@@ -596,7 +597,7 @@ fn colourless_appearance_is_a_statement_that_blocks_fallback() {
 
 #[test]
 fn colour_precedence_resolves_occurrences_and_definitions_from_inside_out() {
-    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::AppearancePrecedence;
 
     let mut document = cube();
     let body = document.geometry.bodies[0].id.clone();
@@ -659,7 +660,7 @@ fn colour_precedence_resolves_occurrences_and_definitions_from_inside_out() {
 
 #[test]
 fn colour_of_an_instance_body_binding_respects_precedence_and_arena_order() {
-    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::AppearancePrecedence;
 
     let mut document = cube();
     document.geometry.faces[0].color = Some(color(0.1));
@@ -695,7 +696,7 @@ fn colour_of_an_instance_body_binding_respects_precedence_and_arena_order() {
 
 #[test]
 fn colour_from_a_display_arrangement_precedes_the_occurrence_binding() {
-    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::AppearancePrecedence;
     use crate::design::configuration::{ArrangementAppearance, InstanceAppearance};
 
     let mut document = cube();
@@ -751,7 +752,7 @@ fn colour_from_a_display_arrangement_precedes_the_occurrence_binding() {
 
 #[test]
 fn colour_arrangement_paths_start_at_the_scope_definition() {
-    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::AppearancePrecedence;
     use crate::design::configuration::{ArrangementAppearance, InstanceAppearance};
 
     let mut document = cube();

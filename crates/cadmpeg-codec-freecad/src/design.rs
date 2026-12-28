@@ -3,8 +3,7 @@
 
 use crate::native::body_membership_property;
 use crate::native::property;
-use crate::type_names::is_datum;
-use crate::type_names::is_primitive;
+use crate::type_names::{is_datum, is_primitive, is_sketch};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -30,7 +29,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector};
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
@@ -132,7 +131,7 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
-    pub(crate) topology: &'a [crate::brep::topology_transfer::TopologyOccurrence],
+    pub(crate) topology: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
 }
 
 #[derive(Clone, Copy)]
@@ -473,7 +472,7 @@ pub(crate) fn transfer(
         &mut features,
     );
     clone::settle(&ir.geometry, &mut features);
-    append_varset_parameters(ctx, &mut reads, objects, &properties_by_owner)?;
+    append_varset_parameters(&mut reads, objects, &properties_by_owner)?;
     component_parameters::append(
         &mut reads,
         objects,
@@ -986,13 +985,7 @@ fn append_spreadsheet(
         let cell_address = CellAddress::parse(address).ok_or_else(|| {
             CodecError::malformed(format_args!("{} cell has invalid address", property.id))
         })?;
-        let address_key = cadmpeg_ir::ids::IdentityKey::encode_segment(address);
-        let id = ParameterId::mint(design_identity_text(
-            "parameter",
-            object,
-            format_args!(":cell:{address_key}"),
-        ))
-        .map_err(CodecError::malformed)?;
+        let id = parameter_id(object, ParameterPlace::Cell(address))?;
         cell_ids.push(SpreadsheetCell {
             address: cell_address,
             parameter: id.clone(),
@@ -1483,7 +1476,6 @@ fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> boo
 /// Appends one scope-level parameter (`owner: None`) for each dynamic scalar
 /// property of every `App::VarSet` object.
 fn append_varset_parameters(
-    ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -1504,7 +1496,8 @@ fn append_varset_parameters(
                 }
             )
         }) {
-            let Some((value, fallback_text)) = dynamic_scalar_value(ctx, property)? else {
+            let Some((value, fallback_text)) = component_parameters::dynamic_component(property)
+            else {
                 continue;
             };
             let (engine, expression) = match expression_binding(owned, &property.name) {
@@ -1519,15 +1512,7 @@ fn append_varset_parameters(
                 );
             }
             reads.push(StoredParameter {
-                id: ParameterId::mint(design_identity_text(
-                    "parameter",
-                    object,
-                    format_args!(
-                        ":{}",
-                        cadmpeg_ir::ids::IdentityKey::encode_segment(&property.name)
-                    ),
-                ))
-                .map_err(CodecError::malformed)?,
+                id: parameter_id(object, ParameterPlace::Property(&property.name))?,
                 owner: None,
                 position: u32::try_from(property.order).map_err(|_| {
                     CodecError::malformed(format_args!(
@@ -1544,83 +1529,6 @@ fn append_varset_parameters(
         }
     }
     Ok(())
-}
-
-/// Reads a scalar value and its source literal text from a dynamic property.
-pub(super) fn dynamic_scalar_value(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<Option<(StoredValue, String)>, CodecError> {
-    match property.type_name.as_str() {
-        "App::PropertyLength" | "App::PropertyDistance" => {
-            let Some(value) = scalar_value(ctx, property)? else {
-                return Ok(None);
-            };
-            let text = scalar_text(ctx, property, str::to_owned)?
-                .unwrap_or_else(|| format!("{}", value.get()));
-            Ok(Some((
-                StoredValue::Length(Length::from_assigned_real(value)),
-                text,
-            )))
-        }
-        "App::PropertyAngle" => {
-            let Some(value) = scalar_value(ctx, property)? else {
-                return Ok(None);
-            };
-            let Some(angle) = Angle::new(value.get().to_radians()) else {
-                return Ok(None);
-            };
-            let text = scalar_text(ctx, property, str::to_owned)?
-                .unwrap_or_else(|| format!("{}", value.get()));
-            Ok(Some((StoredValue::Angle(angle), text)))
-        }
-        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
-            let Some(value) = scalar_value(ctx, property)? else {
-                return Ok(None);
-            };
-            let text = scalar_text(ctx, property, str::to_owned)?
-                .unwrap_or_else(|| format!("{}", value.get()));
-            Ok(Some((StoredValue::Real(value), text)))
-        }
-        "App::PropertyArea" | "App::PropertyVolume" => {
-            let Some(value) = scalar_value(ctx, property)? else {
-                return Ok(None);
-            };
-            let text = scalar_text(ctx, property, str::to_owned)?
-                .unwrap_or_else(|| format!("{}", value.get()));
-            let quantity = if property.type_name == "App::PropertyArea" {
-                cadmpeg_ir::design::units::Quantity::of(2, 0, 0, 0)
-            } else {
-                cadmpeg_ir::design::units::Quantity::of(3, 0, 0, 0)
-            };
-            Ok(Some((StoredValue::Quantity { quantity, value }, text)))
-        }
-        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
-            let Some(Ok(integer)) = scalar_text(ctx, property, str::parse::<i64>)? else {
-                return Ok(None);
-            };
-            let text =
-                scalar_text(ctx, property, str::to_owned)?.unwrap_or_else(|| integer.to_string());
-            Ok(Some((StoredValue::Integer(integer), text)))
-        }
-        "App::PropertyBool" => {
-            let Some(flag) = property.sole_flag() else {
-                return Ok(None);
-            };
-            let text = if flag { "True" } else { "False" };
-            Ok(Some((StoredValue::Boolean(flag), text.to_owned())))
-        }
-        "App::PropertyString" => {
-            let Some(text) = crate::facts::attribute(property, "String") else {
-                return Ok(None);
-            };
-            Ok(Some((
-                StoredValue::String(text.to_owned()),
-                text.to_owned(),
-            )))
-        }
-        _ => Ok(None),
-    }
 }
 
 pub(crate) fn has_real_angle(kind: &str) -> bool {
@@ -1645,15 +1553,7 @@ fn property_parameter(
         );
     }
     Ok(StoredParameter {
-        id: ParameterId::mint(design_identity_text(
-            "parameter",
-            object,
-            format_args!(
-                ":{}",
-                cadmpeg_ir::ids::IdentityKey::encode_segment(&property.name)
-            ),
-        ))
-        .map_err(CodecError::malformed)?,
+        id: parameter_id(object, ParameterPlace::Property(&property.name))?,
         owner: Some(owner),
         position: u32::try_from(property.order).map_err(|_| {
             CodecError::malformed(format_args!(
@@ -2003,50 +1903,18 @@ fn parse_sketch(
     let mut externals = BTreeMap::new();
     let mut matched_references = BTreeSet::new();
     if let Some(geometry) = property(properties, "Geometry") {
-        if geometry.type_name != "Part::PropertyGeometryList" {
-            return Err(CodecError::malformed(format_args!(
-                "{} has runtime type {}, expected Part::PropertyGeometryList",
-                geometry.id, geometry.type_name
-            )));
-        }
-        let xml = ctx
-            .parse_xml(geometry.xml.text(), "FreeCAD XML tree")
-            .map_err(|error| {
-                let CodecError::Malformed(error) = error else {
-                    return error;
-                };
-                CodecError::malformed(format_args!(
-                    "invalid sketch geometry {}: {error}",
-                    geometry.id
-                ))
-            })?;
-        let records = direct_counted_records(xml.tree(), "GeometryList", "Geometry", &geometry.id)?;
-        for (index, node) in records.into_iter().enumerate() {
-            let carrier = sketch_carrier(node);
-            if let (Some(kind), Some(carrier)) = (node.attribute("type"), carrier.as_ref()) {
-                validate_sketch_carrier(kind, carrier, index + 1)?;
+        with_geometry_records(ctx, geometry, "sketch geometry", |records| {
+            for (index, node) in records.into_iter().enumerate() {
+                let curve = read_sketch_geometry(node, index + 1, losses)?;
+                read_entities.push(ReadEntity::curve(
+                    sketch_entity_id(object, index)?,
+                    curve,
+                    is_construction_geometry(node),
+                    Some(geometry.id.clone()),
+                ));
             }
-            let native_kind = node
-                .attribute("type")
-                .or_else(|| carrier.map(|child| child.tag_name().name()))
-                .unwrap_or("unknown");
-            let native_kind = native_kind.to_owned();
-            let attributes = sketch_attributes(carrier);
-            let curve = match carrier
-                .map(|carrier| sketch_nurbs(&native_kind, carrier))
-                .transpose()?
-                .flatten()
-            {
-                Some(nurbs) => nurbs,
-                None => sketch_geometry(&native_kind, &attributes, losses)?,
-            };
-            read_entities.push(ReadEntity::curve(
-                sketch_entity_id(object, index)?,
-                curve,
-                is_construction_geometry(node),
-                Some(geometry.id.clone()),
-            ));
-        }
+            Ok(())
+        })?;
     }
     if let Some(external_geometry) = property(properties, "ExternalGeo") {
         match sketch_cache::project(
@@ -2336,9 +2204,9 @@ struct ReadFrame {
 
 fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
     FrameValue::from_normal_and_u_axis(
-        cadmpeg_ir::units::FinitePoint3::new(frame.origin)?,
-        cadmpeg_ir::units::FiniteVector3::new(frame.normal)?,
-        cadmpeg_ir::units::FiniteVector3::new(frame.u_axis)?,
+        cadmpeg_ir::scalar::FinitePoint3::new(frame.origin)?,
+        cadmpeg_ir::scalar::FiniteVector3::new(frame.normal)?,
+        cadmpeg_ir::scalar::FiniteVector3::new(frame.u_axis)?,
     )
 }
 
@@ -2494,7 +2362,7 @@ fn sketch_nurbs(
     let degree = usize::try_from(lanes.degree)
         .map_err(|_| CodecError::malformed("sketch B-spline degree exceeds usize"))?;
     let padding = if lanes.periodic {
-        crate::brep::periodic_knot_padding(&lanes.knots, lanes.degree)?
+        cadmpeg_brep::periodic_knot_padding(&lanes.knots, lanes.degree)?
     } else {
         0
     };
@@ -2509,20 +2377,18 @@ fn sketch_nurbs(
             lanes.knots.len()
         )));
     }
-    let knots = if lanes.periodic {
-        let Some(knots) = crate::brep::extend_periodic_knots(&lanes.knots, padding) else {
-            return Ok(None);
-        };
-        knots
-    } else {
-        lanes.knots
-    };
     let mut control_points = lanes.control_points;
-    control_points.extend_from_within(..padding);
     let mut weights = lanes.weights;
-    if let Some(weights) = &mut weights {
-        weights.extend_from_within(..padding);
-    }
+    let knots = match cadmpeg_brep::periodic_to_full(
+        lanes.knots,
+        &mut control_points,
+        weights.as_mut(),
+        padding,
+    ) {
+        Ok(knots) => knots,
+        Err(_) if lanes.periodic => return Ok(None),
+        Err(error) => return Err(error),
+    };
     Ok(Some(SketchCurve::Nurbs {
         curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_checked_lanes(
             lanes.degree,
@@ -2541,11 +2407,7 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
         return None;
     }
     let degree = node.attribute("Degree")?.parse::<u32>().ok()?;
-    let periodic = match node.attribute("IsPeriodic")? {
-        "1" | "true" | "True" => true,
-        "0" | "false" | "False" => false,
-        _ => return None,
-    };
+    let periodic = crate::native::parse_bool(node.attribute("IsPeriodic")?)?;
     let pole_count = node.attribute("PolesCount")?.parse::<usize>().ok()?;
     let knot_count = node.attribute("KnotsCount")?.parse::<usize>().ok()?;
     if pole_count == 0
@@ -2730,15 +2592,7 @@ fn bool_property(
     Ok(required!(scalar_text(
         ctx,
         required!(property(properties, name)),
-        |value| {
-            if value == "1" || value.eq_ignore_ascii_case("true") {
-                Some(true)
-            } else if value == "0" || value.eq_ignore_ascii_case("false") {
-                Some(false)
-            } else {
-                None
-            }
-        }
+        crate::native::parse_bool
     )?))
 }
 
@@ -2825,11 +2679,7 @@ fn direct_bool_value(
         property,
         "Bool",
         "value",
-        |value| match value {
-            "true" => Some(true),
-            "false" => Some(false),
-            _ => None,
-        }
+        crate::native::parse_bool
     )?))
 }
 
@@ -2912,12 +2762,7 @@ fn parse_constraints(
             node.attribute("Value")
                 .and_then(|value| value.parse::<f64>().ok())
                 .map(|value| {
-                    let id = ParameterId::mint(design_identity_text(
-                        "parameter",
-                        object,
-                        format_args!(":constraint:{}", index + 1),
-                    ))
-                    .map_err(CodecError::malformed)?;
+                    let id = parameter_id(object, ParameterPlace::Constraint(index + 1))?;
                     let value = match type_code {
                         Some(9) => {
                             StoredValue::Angle(cadmpeg_ir::scalar::Angle::new(value).ok_or_else(
@@ -3088,14 +2933,7 @@ fn operand_locus(target: &OperandTarget, entities: &EntityIndex<'_>) -> Option<S
 }
 
 fn bool_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    let value = node.attribute(name)?;
-    if value == "1" || value.eq_ignore_ascii_case("true") {
-        Some(true)
-    } else if value == "0" || value.eq_ignore_ascii_case("false") {
-        Some(false)
-    } else {
-        None
-    }
+    crate::native::parse_bool(node.attribute(name)?)
 }
 
 fn finite_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<FiniteReal> {
@@ -3653,7 +3491,7 @@ fn preceding_profile_feature_dependencies<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
     payloads: &[ShapePayloadMeta],
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     feature_order: ProfileFeatureOrder<'a>,
     in_cycle: &BTreeSet<String>,
     attachment_owners: &HashSet<&str>,
@@ -3816,7 +3654,7 @@ fn vector_property(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-) -> Result<Option<cadmpeg_ir::units::FiniteVector3>, CodecError> {
+) -> Result<Option<cadmpeg_ir::scalar::FiniteVector3>, CodecError> {
     let property = required!(property(properties, name));
     if !is_vector_property_type(&property.type_name) {
         return Ok(None);
@@ -3832,7 +3670,7 @@ fn vector_property(
                     .ok()
                     .and_then(FiniteReal::new)
             };
-            Some(cadmpeg_ir::units::FiniteVector3::from_components(
+            Some(cadmpeg_ir::scalar::FiniteVector3::from_components(
                 component("valueX")?,
                 component("valueY")?,
                 component("valueZ")?,
@@ -3846,7 +3684,7 @@ fn vector_list_property(
     properties: &[&PropertyRecord],
     name: &str,
     entries: &HashMap<&str, &[u8]>,
-) -> Result<Option<Vec<cadmpeg_ir::units::FinitePoint3>>, CodecError> {
+) -> Result<Option<Vec<cadmpeg_ir::scalar::FinitePoint3>>, CodecError> {
     let Some(property) = property(properties, name) else {
         return Ok(None);
     };
@@ -4017,48 +3855,68 @@ fn frame_axis_reference(
     properties: &[&PropertyRecord],
     name: &str,
     references: DesignReferenceGraph<'_>,
-) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
+) -> Result<Option<(Point3, cadmpeg_ir::scalar::UnitVector3)>, CodecError> {
+    if let Some(direction) = vector_property(ctx, properties, name)? {
+        return Ok(Some((
+            Point3::new(0.0, 0.0, 0.0),
+            required!(cadmpeg_ir::scalar::UnitVector3::normalized(direction.get())),
+        )));
+    }
+    Ok(property(properties, name)
+        .and_then(|property| linked_frame_axis(property, references))
+        .map(|(origin, direction, _)| (origin, direction)))
+}
+
+/// How the line that a link names lies on its target.
+#[derive(Clone, Copy)]
+enum FrameAxis {
+    /// The target is a line, or the link names one of its axes.
+    Axis,
+    /// The target is a plane, and the line is its normal.
+    PlaneNormal,
+}
+
+/// The line that a link to a datum, an origin feature or a sketch states
+/// through the placement of its target.
+fn linked_frame_axis(
+    property: &PropertyRecord,
+    references: DesignReferenceGraph<'_>,
+) -> Option<(Point3, cadmpeg_ir::scalar::UnitVector3, FrameAxis)> {
     let DesignReferenceGraph {
         objects,
         properties_by_owner,
         ..
     } = references;
-    if let Some(direction) = vector_property(ctx, properties, name)? {
-        return Ok(Some((
-            Point3::new(0.0, 0.0, 0.0),
-            required!(cadmpeg_ir::units::UnitVector3::normalized(direction.get())),
-        )));
-    }
-    let (link, selector) = required!(singular_reference_link(required!(property(
-        properties, name
-    ))));
-    let target = required!(link.object());
-    let object = required!(objects.get(target));
-    let owned = required!(properties_by_owner.get(target).map(Vec::as_slice));
-    let (origin, z_axis, x_axis, y_axis) = required!(placement_frame(owned));
-    let direction = match object.type_name.as_str() {
+    let (link, selector) = singular_reference_link(property)?;
+    let target = link.object()?;
+    let object = objects.get(target)?;
+    let owned = properties_by_owner.get(target).map(Vec::as_slice)?;
+    let (origin, z_axis, x_axis, y_axis) = placement_frame(owned)?;
+    let (direction, lies) = match object.type_name.as_str() {
         // `App::Line` has base direction (1,0,0); `PartDesign::Line` (0,0,1).
-        "App::Line" => x_axis,
-        "PartDesign::Line" => z_axis,
-        "PartDesign::Plane" | "App::Plane" => z_axis,
+        "App::Line" => (x_axis, FrameAxis::Axis),
+        "PartDesign::Line" => (z_axis, FrameAxis::Axis),
+        "PartDesign::Plane" | "App::Plane" => (z_axis, FrameAxis::PlaneNormal),
         kind => {
             let named = match kind {
                 "PartDesign::CoordinateSystem" => datum_part,
                 kind if is_sketch(kind) => sketch_axis,
-                _ => return Ok(None),
+                _ => return None,
             };
-            match selector.map_or(Some(PrincipalEntity::ZAxis), named) {
-                Some(PrincipalEntity::XAxis) => x_axis,
-                Some(PrincipalEntity::YAxis) => y_axis,
-                Some(PrincipalEntity::ZAxis) => z_axis,
-                _ => return Ok(None),
-            }
+            let axis = match selector.map_or(Some(PrincipalEntity::ZAxis), named)? {
+                PrincipalEntity::XAxis => x_axis,
+                PrincipalEntity::YAxis => y_axis,
+                PrincipalEntity::ZAxis => z_axis,
+                _ => return None,
+            };
+            (axis, FrameAxis::Axis)
         }
     };
-    Ok(Some((
+    Some((
         origin,
-        required!(cadmpeg_ir::units::UnitVector3::normalized(direction)),
-    )))
+        cadmpeg_ir::scalar::UnitVector3::normalized(direction)?,
+        lies,
+    ))
 }
 
 fn plane_reference(
@@ -4066,7 +3924,7 @@ fn plane_reference(
     name: &str,
     objects: &HashMap<&str, &ObjectRecord>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Option<(Point3, cadmpeg_ir::units::UnitVector3)> {
+) -> Option<(Point3, cadmpeg_ir::scalar::UnitVector3)> {
     let (link, selector) = singular_reference_link(property(properties, name)?)?;
     let target = link.object()?;
     let object = objects.get(target)?;
@@ -4094,7 +3952,7 @@ fn plane_reference(
         },
         _ => return None,
     };
-    Some((origin, cadmpeg_ir::units::UnitVector3::normalized(normal)?))
+    Some((origin, cadmpeg_ir::scalar::UnitVector3::normalized(normal)?))
 }
 
 fn link_selectors(link: &crate::native::LinkTarget) -> impl Iterator<Item = &str> {
@@ -4217,6 +4075,87 @@ fn feature_id(object: &ObjectRecord) -> Result<FeatureId, CodecError> {
         .map_err(CodecError::malformed)
 }
 
+#[derive(Clone, Copy)]
+enum ParameterPlace<'a> {
+    Property(&'a str),
+    Constraint(usize),
+    Cell(&'a str),
+}
+
+fn parameter_id(
+    object: &ObjectRecord,
+    place: ParameterPlace<'_>,
+) -> Result<ParameterId, CodecError> {
+    let text = match place {
+        ParameterPlace::Property(name) => design_identity_text(
+            "parameter",
+            object,
+            format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(name)),
+        ),
+        ParameterPlace::Constraint(index) => {
+            design_identity_text("parameter", object, format_args!(":constraint:{index}"))
+        }
+        ParameterPlace::Cell(address) => design_identity_text(
+            "parameter",
+            object,
+            format_args!(
+                ":cell:{}",
+                cadmpeg_ir::ids::IdentityKey::encode_segment(address)
+            ),
+        ),
+    };
+    ParameterId::mint(text).map_err(CodecError::malformed)
+}
+
+fn with_geometry_records<R>(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    label: &str,
+    read: impl FnOnce(Vec<roxmltree::Node<'_, '_>>) -> Result<R, CodecError>,
+) -> Result<R, CodecError> {
+    if property.type_name != "Part::PropertyGeometryList" {
+        return Err(CodecError::malformed(format_args!(
+            "{} has runtime type {}, expected Part::PropertyGeometryList",
+            property.id, property.type_name
+        )));
+    }
+    let xml = ctx
+        .parse_xml(property.xml.text(), "FreeCAD XML tree")
+        .map_err(|error| {
+            let CodecError::Malformed(error) = error else {
+                return error;
+            };
+            CodecError::malformed(format_args!("invalid {label} {}: {error}", property.id))
+        })?;
+    let records = direct_counted_records(xml.tree(), "GeometryList", "Geometry", &property.id)?;
+    read(records)
+}
+
+fn read_sketch_geometry(
+    node: roxmltree::Node<'_, '_>,
+    position: usize,
+    losses: &mut Vec<LossNote>,
+) -> Result<SketchCurve, CodecError> {
+    let carrier = sketch_carrier(node);
+    if let (Some(kind), Some(carrier)) = (node.attribute("type"), carrier.as_ref()) {
+        validate_sketch_carrier(kind, carrier, position)?;
+    }
+    let native_kind = node
+        .attribute("type")
+        .or_else(|| carrier.map(|child| child.tag_name().name()))
+        .unwrap_or("unknown")
+        .to_owned();
+    let attributes = sketch_attributes(carrier);
+    match carrier
+        .map(|carrier| sketch_nurbs(&native_kind, carrier))
+        .transpose()?
+        .flatten()
+    {
+        Some(nurbs) => Ok(nurbs),
+        None => sketch_geometry(&native_kind, &attributes, losses),
+    }
+}
+
 fn design_identity_text(
     kind: &str,
     object: &ObjectRecord,
@@ -4228,9 +4167,6 @@ fn design_identity_text(
     )
 }
 
-fn is_sketch(kind: &str) -> bool {
-    kind == "Sketcher::SketchObject"
-}
 fn is_extrusion(kind: &str) -> bool {
     matches!(
         kind,

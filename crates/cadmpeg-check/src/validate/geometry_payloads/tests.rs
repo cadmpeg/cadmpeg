@@ -49,7 +49,7 @@ fn tessellation_body_is_checked_in_its_named_state() {
     });
     mesh.state = Some(StateRef::new(of));
     ir.model.tessellations.push(mesh);
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     let mut findings = Vec::new();
     super::check_tessellations(&ModelIndex::new_model_only(&ir), &mut findings);
     assert!(findings.is_empty(), "{findings:?}");
@@ -76,7 +76,7 @@ fn tessellation_body_is_checked_in_its_named_state() {
         .as_mut()
         .unwrap()
         .delta
-        .records = cadmpeg_ir::document::Topology::default();
+        .records = cadmpeg_ir::brep::Topology::default();
     findings.clear();
     super::check_tessellations(&ModelIndex::new_model_only(&ir), &mut findings);
     assert!(findings
@@ -96,7 +96,7 @@ fn tessellation_triangle_groups_and_texture_assignments_validate() {
 
     let texture = AssetId::mint("synthetic:test:asset#mesh-texture").expect("identity grammar");
     let valid = Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#valid-groups")
+        cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#valid-groups")
             .expect("valid identity"),
         TessellationMesh::List {
             vertices: vec![
@@ -206,7 +206,7 @@ fn face_grouped(
 ) -> Tessellation {
     use cadmpeg_ir::tessellation::TessellationTriangleGroup;
     let mesh = Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#face-groups")
+        cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#face-groups")
             .expect("valid identity"),
         TessellationMesh::List {
             vertices: vec![
@@ -345,7 +345,8 @@ fn meshed(id: &str, of: Meshed) -> Tessellation {
 
 #[test]
 fn a_definition_mesh_names_a_stored_definition() {
-    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
     let part: cadmpeg_ir::ids::ProductDefinitionId = "test:model:product#part".try_into().unwrap();
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.model.tessellations.push(meshed(

@@ -10,19 +10,18 @@ use cadmpeg_ir::design::configuration::{
     ParameterOverride, PartNumber,
 };
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::parameter::LimitsAndFits;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::pmi::LimitsAndFits;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::test_support::design::{document, feature, id, parameter};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 #[test]
 fn a_scope_names_an_active_configuration_of_its_own() {
@@ -164,10 +163,10 @@ fn parameter_tolerances_need_a_quantity() {
     let mut angle = parameter("angle", ValueKind::Quantity(Quantity::ANGLE));
     angle.tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
-            source: Some(cadmpeg_ir::pmi::FitStandard::Iso286),
+            source: Some(cadmpeg_ir::design::parameter::FitStandard::Iso286),
             ..LimitsAndFits::new(
                 cadmpeg_core::text::NonBlankString::new("H").unwrap(),
-                cadmpeg_ir::pmi::FitZone::Hole,
+                cadmpeg_ir::design::parameter::FitZone::Hole,
                 cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             )
         },
@@ -442,4 +441,73 @@ fn parameter_override_values_follow_the_parameter_kind() {
         .unwrap()
         .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
     assert!(!has_mismatch(&ir));
+}
+
+#[test]
+fn a_single_limit_parameter_needs_a_value() {
+    let mut ir = document();
+    let mut p = parameter("p", ValueKind::Quantity(Quantity::LENGTH));
+    p.value = None;
+    p.tolerance = Some(Tolerance::SingleLimit(
+        cadmpeg_ir::design::parameter::LimitSide::Maximum,
+    ));
+    ir.design.parameters.push(p);
+    assert_finding(&ir, "design.single-limit-tolerance-without-value");
+}
+
+#[test]
+fn decimals_on_a_parameter_need_a_length_or_angle() {
+    let mass = Quantity {
+        length: 0,
+        mass: 1,
+        angle: 0,
+        time: 0,
+    };
+    for kind in [
+        ValueKind::Boolean,
+        ValueKind::Integer,
+        ValueKind::Text,
+        ValueKind::Quantity(mass),
+    ] {
+        let mut ir = document();
+        let mut p = parameter("p", kind);
+        p.decimals = Some(2);
+        ir.design.parameters.push(p);
+        assert_finding(&ir, "design.parameter-states-decimals-no-length");
+    }
+}
+
+#[test]
+fn a_parameter_fit_and_its_mate_state_the_other_zone() {
+    use cadmpeg_ir::design::parameter::FitZone;
+    use cadmpeg_ir::test_support::designation;
+    let fit = |fit: FitZone, mate: Option<FitZone>| Tolerance::Fit {
+        fit: designation("H", fit),
+        mate: mate.map(|zone| designation("G", zone)),
+        deviations: None,
+    };
+    for (own, mate) in [
+        (FitZone::Hole, Some(FitZone::Shaft)),
+        (FitZone::Shaft, Some(FitZone::Hole)),
+        (FitZone::Hole, None),
+    ] {
+        let mut ir = document();
+        let mut bore = parameter("bore", ValueKind::Quantity(Quantity::LENGTH));
+        bore.tolerance = Some(fit(own, mate));
+        ir.design.parameters.push(bore);
+        let findings = design_findings(&ir);
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule.as_str() == "design.parameter-fit-mate-state-same-zone"),
+            "{findings:#?}"
+        );
+    }
+    for zone in [FitZone::Hole, FitZone::Shaft] {
+        let mut ir = document();
+        let mut bore = parameter("bore", ValueKind::Quantity(Quantity::LENGTH));
+        bore.tolerance = Some(fit(zone, Some(zone)));
+        ir.design.parameters.push(bore);
+        assert_finding(&ir, "design.parameter-fit-mate-state-same-zone");
+    }
 }

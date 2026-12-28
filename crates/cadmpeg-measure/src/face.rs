@@ -284,14 +284,6 @@ impl<'ir> FaceInput<'_, 'ir> {
         &self,
         eval: &Eval<'_, '_>,
         face: &'ir Face,
-    ) -> Result<FaceResult<'ir>, ResourceLimit> {
-        self.measure_for(eval, face, FaceNeeds::Report)
-    }
-
-    pub(super) fn measure_for(
-        &self,
-        eval: &Eval<'_, '_>,
-        face: &'ir Face,
         needs: FaceNeeds,
     ) -> Result<FaceResult<'ir>, ResourceLimit> {
         self.measure_with_cached(eval, face, needs, None, None)
@@ -703,32 +695,7 @@ impl<'ir> FaceInput<'_, 'ir> {
         let loops = self.loops(face, &boundary, region.as_ref().ok(), &mut caveats);
         caveats.sort();
 
-        let boundary_length = match &lengths.failure {
-            None => measured(
-                Scalar::new(lengths.boundary),
-                Unit::Millimeter,
-                lengths.method,
-                Errors::new(
-                    lengths.boundary_error,
-                    lengths.boundary_model + placement_term(1, lengths.boundary),
-                ),
-                id,
-            ),
-            Some(missing) => missing.quantity(),
-        };
-        let seam_length = match &lengths.failure {
-            None => measured(
-                Scalar::new(lengths.seam),
-                Unit::Millimeter,
-                lengths.seam_method,
-                Errors::new(
-                    lengths.seam_error,
-                    lengths.seam_model + placement_term(1, lengths.seam),
-                ),
-                id,
-            ),
-            Some(missing) => missing.quantity(),
-        };
+        let (boundary_length, seam_length) = lengths.quantities(id, placement_term);
 
         let extents = if row_work {
             extent_quantities(
@@ -1265,34 +1232,10 @@ impl<'ir> FaceInput<'_, 'ir> {
         basis: BoxBasis,
     ) -> (Quantity<BoxValue>, Option<Aabb>) {
         let id = face.id.as_str();
-        let mut aabb: Option<Aabb> = None;
-        let mut numeric_error: f64 = 0.0;
-        let mut include = |other: Aabb| {
-            aabb = Some(aabb.map_or(other, |aabb| aabb.union(other)));
+        let (aabb, numeric_error) = match self.boundary_aabb(face, coedges, boundary) {
+            Ok(found) => found,
+            Err(missing) => return (missing.quantity(), None),
         };
-        for coedge in coedges {
-            let Some(edge) = self.edges.get(coedge.edge.as_str()) else {
-                continue;
-            };
-            match &edge.bbox {
-                Ok(curve_box) => {
-                    include(curve_box.aabb);
-                    numeric_error = numeric_error.max(curve_box.numeric_error);
-                }
-                Err(missing) => return (missing.quantity(), None),
-            }
-        }
-        if let Ok(boundary) = boundary {
-            for resolution in &boundary.resolved.loops {
-                if let Ok(ResolvedLoop {
-                    kind: LoopKind::Vertex(point),
-                    ..
-                }) = &resolution.outcome
-                {
-                    include(Aabb::of_point(*point));
-                }
-            }
-        }
         let Some(aabb) = aabb else {
             return (
                 unavailable(
@@ -1856,6 +1799,39 @@ struct Lengths {
     seam_model: f64,
     seam_method: Method,
     failure: Option<Missing>,
+}
+
+impl Lengths {
+    pub(super) fn quantities(
+        &self,
+        id: &str,
+        placement_term: impl Fn(u8, f64) -> f64,
+    ) -> (Quantity<Scalar>, Quantity<Scalar>) {
+        let one = |value, error, model, method| match &self.failure {
+            None => measured(
+                Scalar::new(value),
+                Unit::Millimeter,
+                method,
+                Errors::new(error, model + placement_term(1, value)),
+                id,
+            ),
+            Some(missing) => missing.quantity(),
+        };
+        (
+            one(
+                self.boundary,
+                self.boundary_error,
+                self.boundary_model,
+                self.method,
+            ),
+            one(
+                self.seam,
+                self.seam_error,
+                self.seam_model,
+                self.seam_method,
+            ),
+        )
+    }
 }
 
 impl Default for Lengths {

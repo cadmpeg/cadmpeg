@@ -7,9 +7,10 @@
 //! curve of the Type 142 starts at the same point.
 
 use super::rational_support::{CurveEnd, SeamCuts};
+use super::records::use_allowance;
 use super::{
-    effective_topology_tolerance, topology_edge_explicit_tolerance, CarrierEntity, CurveSpan,
-    TopologyIndex, WrittenBoundary, WrittenPcurveUse,
+    point_coordinate_scale, CarrierEntity, CurveSpan, TopologyIndex, WrittenBoundary,
+    WrittenPcurveUse,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -22,7 +23,7 @@ use cadmpeg_ir::eval::{
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::cell::OnceCell;
 
 const CUT_RESOLUTION: f64 = 1.0e-9;
@@ -108,14 +109,13 @@ pub(super) fn start_at_seam_cut<'ir>(
         uv.u,
         uv.v,
     ))?
-    .map(cadmpeg_ir::units::FinitePoint3::get) else {
+    .map(cadmpeg_ir::scalar::FinitePoint3::get) else {
         return unstarted("has no finite support point");
     };
     let [start, end] = carrier.span.range.get();
     let seed = 0.5f64.mul_add(end - start, start);
-    let exact = CUT_RESOLUTION * point.x.abs().max(point.y.abs()).max(point.z.abs()).max(1.0);
-    let tolerance =
-        effective_topology_tolerance(topology_edge_explicit_tolerance(index, carrier.edge));
+    let exact = CUT_RESOLUTION * point_coordinate_scale(point);
+    let tolerance = use_allowance(index, carrier.coedge, carrier.edge);
     let mut parameter = None;
     let model = model.get_or_init(|| ModelIndex::build(index.ir));
     for tolerance in [exact, tolerance] {

@@ -3,16 +3,16 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::brep::Topology;
 use crate::design::construction::{Construction, ConstructionKind};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::{Neutral, Node, UnaryOp};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
-use crate::document::Topology;
+use crate::design::parameter::{FitZone, LimitsAndFits};
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{ProductDefinitionId, UnknownId};
-use crate::pmi::{FitZone, LimitsAndFits};
 use crate::process::technology::Technology;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -115,8 +115,8 @@ pub fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
     Feature::new(id, FeatureDefinition::new(operation))
 }
 
-pub fn root_file_source() -> crate::document::SourceMeta {
-    crate::document::SourceMeta::classified(
+pub fn root_file_source() -> crate::provenance::SourceMeta {
+    crate::provenance::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("test:root"),
         )),

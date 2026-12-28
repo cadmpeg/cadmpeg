@@ -24,7 +24,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{unique_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
@@ -54,6 +54,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use self::points::Points;
+use super::parameters::OwnerPlace;
 use super::timeline;
 use crate::design::constraints::scalar_close;
 use crate::design::features::Feature as Stored;
@@ -443,12 +444,14 @@ pub(super) struct Records<'a> {
     planar: HashMap<&'a SketchId, PlanarRecords<'a>>,
     spatial: HashMap<&'a SpatialSketchId, SpatialRecords<'a>>,
     parameters: HashMap<&'a ParameterId, &'a Parameter>,
+    owned: HashMap<(&'a str, u32), Option<&'a ParameterId>>,
 }
 
 impl<'a> Records<'a> {
     pub(super) fn new(
         sketches: &'a sketches::Sketches,
         parameters: &'a [Parameter],
+        places: &'a HashMap<String, OwnerPlace>,
         losses: &mut Vec<LossNote>,
     ) -> Self {
         let mut stray = Vec::new();
@@ -499,7 +502,16 @@ impl<'a> Records<'a> {
                 .iter()
                 .map(|parameter| (&parameter.id, parameter))
                 .collect(),
+            owned: unique_index(parameters.iter().filter_map(|parameter| {
+                let place = places.get(&parameter.record)?;
+                Some(((place.list.0.as_str(), place.owner_index), &parameter.id))
+            })),
         }
+    }
+
+    /// The one parameter whose owner is the record `owner` of `stream`.
+    fn owned_by(&self, stream: &str, owner: u32) -> Option<&'a ParameterId> {
+        *self.owned.get(&(stream, owner))?
     }
 
     fn stored_quantity(&self, parameter: &ParameterId) -> Option<Quantity> {
@@ -993,16 +1005,42 @@ impl DerivedEntities {
 
     fn charge(self, sketch: &str, losses: &mut Vec<LossNote>) {
         if let Some(first) = self.entities.first() {
-            losses.push(F3dLossCode::DesignSketchDerivationSourceNative.note(format!(
-                "{} derived entities of sketch {sketch}, first {first}, state the selection record of their derivation as a native source; the picked model entities are not resolved",
-                self.entities.len()
-            )));
+            losses.push(derivation_source_native_note(
+                sketch,
+                self.entities.len(),
+                first,
+            ));
         }
         if let Some(first) = self.native.first() {
             losses.push(F3dLossCode::DesignSketchDerivationModeNative.note(format!(
                 "{} derived entities of sketch {sketch}, first {first}, have a derivation kind with no typed mode; they state the native kind",
                 self.native.len()
             )));
+        }
+    }
+}
+
+fn derivation_source_native_note(sketch: &str, count: usize, first: &str) -> LossNote {
+    F3dLossCode::DesignSketchDerivationSourceNative.note(format!(
+        "{count} derived entities of sketch {sketch}, first {first}, state the selection record of their derivation as a native source; the picked model entities are not resolved"
+    ))
+}
+
+fn record_unresolved_derivation<'d, S: cadmpeg_ir::design::ops::sketch::SketchSpace>(
+    sketch: &'d str,
+    entity_id: &str,
+    definition: &EntityDefinition<S>,
+    is_unresolved: &impl Fn(&Derivation) -> bool,
+    unresolved_by_sketch: &mut BTreeMap<&'d str, (usize, String)>,
+) {
+    if let EntityDefinition::Defined { form, .. } = definition {
+        if let EntityForm::Derived(derivation) = form.as_ref() {
+            if is_unresolved(derivation) {
+                unresolved_by_sketch
+                    .entry(sketch)
+                    .and_modify(|(count, _)| *count += 1)
+                    .or_insert_with(|| (1, entity_id.to_owned()));
+            }
         }
     }
 }
@@ -1031,53 +1069,29 @@ pub(crate) fn restate_derivation_sources(
         } => members.as_slice().iter().any(unresolved_pick),
         Picks::Rule { resolved: None, .. } => true,
     };
-    let mut unresolved_by_sketch: HashMap<&str, (usize, String)> = HashMap::new();
+    let mut unresolved_by_sketch: BTreeMap<&str, (usize, String)> = BTreeMap::new();
     for entity in &design.sketch_entities {
-        if let EntityDefinition::Defined { form, .. } = &entity.definition {
-            if let EntityForm::Derived(derivation) = form.as_ref() {
-                if is_unresolved(derivation) {
-                    unresolved_by_sketch
-                        .entry(entity.sketch.as_str())
-                        .and_modify(|(count, _)| *count += 1)
-                        .or_insert_with(|| (1, entity.id.to_string()));
-                }
-            }
-        }
+        record_unresolved_derivation(
+            entity.sketch.as_str(),
+            entity.id.as_str(),
+            &entity.definition,
+            &is_unresolved,
+            &mut unresolved_by_sketch,
+        );
     }
     for entity in &design.spatial_sketch_entities {
-        if let EntityDefinition::Defined { form, .. } = &entity.definition {
-            if let EntityForm::Derived(derivation) = form.as_ref() {
-                if is_unresolved(derivation) {
-                    unresolved_by_sketch
-                        .entry(entity.sketch.as_str())
-                        .and_modify(|(count, _)| *count += 1)
-                        .or_insert_with(|| (1, entity.id.to_string()));
-                }
-            }
-        }
+        record_unresolved_derivation(
+            entity.sketch.as_str(),
+            entity.id.as_str(),
+            &entity.definition,
+            &is_unresolved,
+            &mut unresolved_by_sketch,
+        );
     }
-    let mut updated = Vec::with_capacity(losses.len());
-    for loss in std::mem::take(losses) {
-        if loss.code != code {
-            updated.push(loss);
-            continue;
-        }
-        let sketch = loss
-            .message
-            .split_once("derived entities of sketch ")
-            .and_then(|(_, rest)| rest.split_once(", first "))
-            .map(|(sketch, _)| sketch);
-        let Some(sketch) = sketch else {
-            updated.push(loss);
-            continue;
-        };
-        if let Some((count, first)) = unresolved_by_sketch.get(sketch) {
-            updated.push(F3dLossCode::DesignSketchDerivationSourceNative.note(format!(
-                "{count} derived entities of sketch {sketch}, first {first}, state the selection record of their derivation as a native source; the picked model entities are not resolved"
-            )));
-        }
+    losses.retain(|loss| loss.code != code);
+    for (sketch, (count, first)) in unresolved_by_sketch {
+        losses.push(derivation_source_native_note(sketch, count, &first));
     }
-    *losses = updated;
 }
 
 fn relation(

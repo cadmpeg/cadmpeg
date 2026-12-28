@@ -317,20 +317,14 @@ impl<'a> Writer<'_, 'a> {
         Some((place, prototype.as_str(), *shape))
     }
 
-    pub(super) fn semantic_aspect(&mut self, side: &Side) -> Ref {
-        let feature = (DATUM_FEATURE, side.shape, side.parts.clone());
-        match self.aspects.written.get(&feature) {
-            Some(feature) => *feature,
-            None => self.plain_aspect(side),
-        }
-    }
-
-    pub(super) fn plain_aspect(&mut self, side: &Side) -> Ref {
-        let key = (SHAPE_ASPECT, side.shape, side.parts.clone());
-        match self.aspects.written.get(&key) {
-            Some(aspect) => *aspect,
-            None => self.new_aspect(SHAPE_ASPECT, side),
-        }
+    pub(super) fn aspect(&mut self, side: &Side, entities: &[&'static str]) -> Ref {
+        entities
+            .iter()
+            .find_map(|entity| {
+                let key = (*entity, side.shape, side.parts.clone());
+                self.aspects.written.get(&key).copied()
+            })
+            .unwrap_or_else(|| self.new_aspect(SHAPE_ASPECT, side))
     }
 
     pub(super) fn new_aspect(&mut self, entity: &'static str, side: &Side) -> Ref {
@@ -398,7 +392,7 @@ impl<'a> Writer<'_, 'a> {
         if again {
             self.new_aspect(SHAPE_ASPECT, &side)
         } else {
-            self.plain_aspect(&side)
+            self.aspect(&side, &[SHAPE_ASPECT])
         }
     }
 
@@ -425,7 +419,7 @@ impl<'a> Writer<'_, 'a> {
         let component = if again {
             self.new_aspect(SHAPE_ASPECT, &side)
         } else {
-            self.plain_aspect(&side)
+            self.aspect(&side, &[SHAPE_ASPECT])
         };
         let location = self.component_location(place);
         let aspect = self.b.emitter.emit(

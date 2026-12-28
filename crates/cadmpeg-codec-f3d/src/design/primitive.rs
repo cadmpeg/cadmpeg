@@ -234,7 +234,7 @@ fn box_frame(
         ])?;
         return Some((frame, None));
     };
-    let [x, y, z, _] = matrix.rows();
+    let [x, y, z, _] = matrix.value.rows();
     let local = Transform::affine([x, y, z].map(|[x, y, z, translation]| {
         [
             x,

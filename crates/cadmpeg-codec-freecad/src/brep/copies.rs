@@ -5,11 +5,11 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
-use super::{
+use crate::native::{EntryRecord, PropertyRecord};
+use cadmpeg_brep::{
     location_transform_error, transform_power, LocationFactor, LocationRef, ShapePayload, Tables,
     TextLocation, TextOrientation, TextShapeKind,
 };
-use crate::native::{EntryRecord, PropertyRecord};
 
 const EPS_COPY_ROTATION: f64 = 1.0e-9;
 const EPS_COPY_POSITION: f64 = 1.0e-7;

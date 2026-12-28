@@ -292,7 +292,7 @@ pub(super) fn extended_selector44_indexed_line(payload: &[u8], offset: usize) ->
 }
 
 struct LinkedProfileCurveRecord {
-    inline: cadmpeg_ir::units::FiniteVector<2>,
+    inline: cadmpeg_ir::scalar::FiniteVector<2>,
     references: [u32; 2],
     state: u16,
     reference_count: u16,
@@ -793,7 +793,11 @@ fn extended_compact_endpoint_markers<'a>(
         })
     };
     match (endpoint_by_object(first), endpoint_by_object(second)) {
-        (Some(first), Some(second)) if first.id() != second.id() => vec![first, second],
+        (Some(first), Some(second))
+            if super::typed_relations::distinct_endpoints([first, second]).is_some() =>
+        {
+            vec![first, second]
+        }
         _ => {
             if compact_indexed_curve_record_end(payload, offset)
                 == Some(CompactIndexedCurveRecordEnd::Terminal116)
@@ -804,8 +808,9 @@ fn extended_compact_endpoint_markers<'a>(
                     owned.get(index).copied()
                 };
                 if let (Some(first), Some(second)) = (endpoint(first), endpoint(second)) {
-                    if first.id() != second.id() {
-                        return vec![first, second];
+                    if let Some(pair) = super::typed_relations::distinct_endpoints([first, second])
+                    {
+                        return pair.to_vec();
                     }
                 }
             }
@@ -905,7 +910,7 @@ fn current_wide_arc_direct_markers<'a>(
     let [Some(start), Some(end)] = direct.map(|marker| {
         marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     }) else {
         return None;
     };
@@ -916,7 +921,7 @@ fn current_wide_arc_direct_markers<'a>(
         }
         let Some([u, v]) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -962,7 +967,7 @@ fn wide_direct_line_endpoint_markers<'a>(
     let [Some(first), Some(second)] = endpoints else {
         return None;
     };
-    (first.id() != second.id()).then_some([first, second])
+    super::typed_relations::distinct_endpoints([first, second])
 }
 
 pub(super) fn compact_curve_endpoint_indices(payload: &[u8], offset: usize) -> Option<[u32; 2]> {
@@ -1062,7 +1067,7 @@ pub(super) fn coordinate_roster_curve_endpoint_markers_at<'a>(
                     else {
                         return None;
                     };
-                    (first.id() != second.id()).then_some([first, second])
+                    super::typed_relations::distinct_endpoints([first, second])
                 })()
             })
         };
@@ -1323,11 +1328,12 @@ fn compact_legacy_96_profile_roster_endpoint_markers<'a>(
         .into_iter()
         .filter_map(|index| owned.get(usize::from(index?)).copied())
         .collect::<Vec<_>>();
-        if endpoints.len() == 2 && endpoints[0].id() != endpoints[1].id() {
-            endpoints
-        } else {
-            Vec::new()
+        if let [first, second] = endpoints.as_slice() {
+            if super::typed_relations::distinct_endpoints([*first, *second]).is_some() {
+                return endpoints;
+            }
         }
+        Vec::new()
     })
 }
 
@@ -1353,7 +1359,11 @@ fn compact_legacy_embedded_coordinate_roster_endpoint_markers<'a>(
     };
     let [first, second] = [endpoint(endpoint_offset), endpoint(endpoint_offset + 2)];
     match (first, second) {
-        (Some(first), Some(second)) if first.id() != second.id() => Some(vec![first, second]),
+        (Some(first), Some(second))
+            if super::typed_relations::distinct_endpoints([first, second]).is_some() =>
+        {
+            Some(vec![first, second])
+        }
         _ => None,
     }
 }
@@ -1579,7 +1589,7 @@ pub(super) fn inferred_point_coordinates_by_index(
         }
         let Some(point) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -1829,7 +1839,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
     markers: &[&SketchInputEntity],
-) -> Option<[cadmpeg_ir::units::FiniteVector<2>; 2]> {
+) -> Option<[cadmpeg_ir::scalar::FiniteVector<2>; 2]> {
     let offset = usize::try_from(curve.offset()).ok()?;
     let declaration = payload.get(offset + 96..offset + 106)?;
     let declaration_id = View::u16_le_at(declaration, 0)?;
@@ -1872,7 +1882,7 @@ pub(super) fn extended_linked_inline_line_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
     markers: &[&SketchInputEntity],
-) -> Option<[cadmpeg_ir::units::FiniteVector<2>; 2]> {
+) -> Option<[cadmpeg_ir::scalar::FiniteVector<2>; 2]> {
     let offset = usize::try_from(curve.offset()).ok()?;
     if !has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER) {
         return None;
@@ -1913,7 +1923,7 @@ pub(super) fn extended_identity_inline_line_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
     markers: &[&SketchInputEntity],
-) -> Option<[cadmpeg_ir::units::FiniteVector<2>; 2]> {
+) -> Option<[cadmpeg_ir::scalar::FiniteVector<2>; 2]> {
     let offset = usize::try_from(curve.offset()).ok()?;
     if !extended_identity_inline_line_record(payload, offset) {
         return None;
@@ -2193,7 +2203,7 @@ pub(super) fn coordinate_circle_radius(
             .map(|marker| {
                 marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
             })
         else {
             continue;
@@ -2868,7 +2878,7 @@ pub(super) fn coordinate_ellipse_axes(
     let [Some(first), Some(second), Some(third), Some(fourth)] = corners.map(|marker| {
         marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     }) else {
         return None;
     };
@@ -4528,7 +4538,7 @@ fn legacy_compact_92_profile_object_endpoint_markers<'a>(
             }))
         };
         let [first, second] = [endpoint(64)?, endpoint(66)?];
-        (first.id() != second.id()).then_some([first, second])
+        super::typed_relations::distinct_endpoints([first, second])
     })();
     pair.map(|pair| pair.to_vec())
 }

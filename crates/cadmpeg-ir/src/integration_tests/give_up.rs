@@ -2,9 +2,10 @@
 //! A design written past a bound, or whose scope is given up, keeps no
 //! record whose scope or container is gone (§3.3, §3.4, §5.1, §5.2).
 
+use crate::arenas::{Arena, Seed};
 use crate::bounds::MAX_EXPRESSION_DEPTH;
 use crate::design::expr::Expression;
-use crate::give_up::{drop_records, Arena, Seed};
+use crate::give_up::{release_records, ReleaseMode};
 use crate::ids::ProductDefinitionId;
 use crate::report::Severity;
 use crate::test_support::design::{document, id};
@@ -42,6 +43,7 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
         decoded,
         crate::format_id!("test"),
         &Strictness::default(),
+        crate::codec::ContentDigest::Record,
     )
     .expect("an expression past the bound does not refuse the decode");
 
@@ -94,13 +96,14 @@ fn a_dropped_scope_keeps_its_containers_and_their_records() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("a decode context");
-    let removed = drop_records(
+    let removed = release_records(
         &ctx,
         &mut ir,
         vec![Seed {
             arena: Arena::home("design", "scopes").expect("a registered arena"),
             id: part.as_str().to_owned(),
         }],
+        ReleaseMode::Drop,
     )
     .expect("the removal completes");
 

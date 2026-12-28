@@ -692,3 +692,34 @@ fn closed_and_open_shells_of_one_member_become_a_solid_and_a_sheet() {
         .collect();
     assert!(serious.is_empty(), "{serious:?}");
 }
+
+#[test]
+fn inspect_lists_other_members_when_one_exceeds_per_expand_limit() {
+    use cadmpeg_test_support::zip_fixture::{archive, deflate_stored_block, RawEntry};
+    let large = vec![b'x'; 2048];
+    let bytes = archive(&[
+        RawEntry::stored("model.pvs", PVS_0304),
+        RawEntry::stored("small.ol", OL_09),
+        RawEntry::compressed("large.ol", 8, &deflate_stored_block(&large), &large),
+    ]);
+    let mut options = InspectOptions::default();
+    options.limits.max_decompressed_bytes_per_expand = 1024;
+    let summary = PvzCodec
+        .inspect(&mut Cursor::new(&bytes), &options)
+        .expect("per-expand limit on one member should not fail inspection");
+    let small = summary
+        .entries
+        .iter()
+        .find(|entry| entry.name == "small.ol")
+        .unwrap();
+    let large_entry = summary
+        .entries
+        .iter()
+        .find(|entry| entry.name == "large.ol")
+        .unwrap();
+    assert_eq!(
+        small.attributes.get("signature").map(String::as_str),
+        Some("DIV-OL09BL")
+    );
+    assert!(large_entry.attributes.contains_key("open_error"));
+}

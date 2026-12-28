@@ -8,7 +8,7 @@ use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
 use crate::layout::local_component_occurrence_leading_flag_prefix as leading_prefix;
 use crate::layout::local_component_occurrence_prefix as fixed_prefix;
 use crate::layout::local_component_occurrence_sourced_prefix as sourced_prefix;
-use crate::records::identity::{Located, IDENTITY_MATRIX};
+use crate::records::identity::Located;
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
@@ -423,30 +423,16 @@ impl Serialize for DesignComponentInsertConstruction {
 impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertConstruction {
     type Error = String;
     fn try_from(wire: DesignComponentInsertConstructionWire) -> Result<Self, Self::Error> {
-        let placement = match (wire.transform_offset, wire.carrier_transform_offset) {
-            (Some(offset), carrier_offset) => Some(DesignComponentInsertMatrix {
-                scope: Located {
-                    value: wire.transform,
-                    offset,
-                },
-                carrier_offset,
-            }),
-            (None, None) => {
-                if wire
-                    .transform
-                    .iter()
-                    .flatten()
-                    .zip(IDENTITY_MATRIX.iter().flatten())
-                    .any(|(value, identity)| value.to_bits() != identity.to_bits())
-                {
-                    return Err("transform must be identity when transform_offset is absent".into());
-                }
-                None
-            }
-            (None, Some(_)) => {
-                return Err("carrier_transform_offset requires transform_offset".into())
-            }
-        };
+        let placement = wire
+            .transform
+            .stored_at(wire.transform_offset)?
+            .map(|scope| DesignComponentInsertMatrix {
+                scope,
+                carrier_offset: wire.carrier_transform_offset,
+            });
+        if placement.is_none() && wire.carrier_transform_offset.is_some() {
+            return Err("carrier_transform_offset requires transform_offset".into());
+        }
         let occurrence_key = match (wire.occurrence_key, wire.occurrence_key_offset) {
             (Some(value), Some(offset)) => Some(Located { value, offset }),
             (None, None) => None,
@@ -1246,51 +1232,48 @@ impl DesignComponentOccurrence {
         self.byte_offset
     }
 
-    pub fn component_guid_offset(&self) -> u64 {
-        match &self.frame {
-            DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 48,
-            DesignComponentOccurrenceFrame::EmptyAttributes => self.byte_offset
-                + cadmpeg_core::decode::u64_from_index(
+    fn guid_offsets(&self) -> (u64, u64) {
+        use cadmpeg_core::decode::u64_from_index;
+        let (base, component, occurrence) = match &self.frame {
+            DesignComponentOccurrenceFrame::Fixed => (self.byte_offset, 48, 124),
+            DesignComponentOccurrenceFrame::EmptyAttributes => (
+                self.byte_offset,
+                u64_from_index(
                     crate::layout::local_component_occurrence_empty_attributes_prefix::CARRIER_GUID
                         + 4,
                 ),
-            DesignComponentOccurrenceFrame::FixedTyped { .. } => {
-                self.byte_offset
-                    + cadmpeg_core::decode::u64_from_index(
-                        crate::layout::local_component_occurrence_typed_prefix::CARRIER_GUID + 4,
-                    )
+                u64_from_index(
+                    crate::layout::local_component_occurrence_empty_attributes_prefix::OCCURRENCE_GUID
+                        + 4,
+                ),
+            ),
+            DesignComponentOccurrenceFrame::FixedTyped { .. } => (
+                self.byte_offset,
+                u64_from_index(
+                    crate::layout::local_component_occurrence_typed_prefix::CARRIER_GUID + 4,
+                ),
+                u64_from_index(
+                    crate::layout::local_component_occurrence_typed_prefix::OCCURRENCE_GUID + 4,
+                ),
+            ),
+            DesignComponentOccurrenceFrame::Attributed(frame) => {
+                return (frame.component_guid_offset, frame.occurrence_guid_offset);
             }
-            DesignComponentOccurrenceFrame::Attributed(frame) => frame.component_guid_offset,
-            DesignComponentOccurrenceFrame::LeadingFlag(frame) => {
-                self.byte_offset
-                    + Self::leading_flag_body_offset(&self.placement, frame)
-                    + cadmpeg_core::decode::u64_from_index(leading_body::CARRIER_GUID + 4)
-            }
-        }
+            DesignComponentOccurrenceFrame::LeadingFlag(frame) => (
+                self.byte_offset + Self::leading_flag_body_offset(&self.placement, frame),
+                u64_from_index(leading_body::CARRIER_GUID + 4),
+                u64_from_index(leading_body::OCCURRENCE_GUID + 4),
+            ),
+        };
+        (base + component, base + occurrence)
+    }
+
+    pub fn component_guid_offset(&self) -> u64 {
+        self.guid_offsets().0
     }
 
     fn occurrence_guid_offset(&self) -> u64 {
-        match &self.frame {
-            DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 124,
-            DesignComponentOccurrenceFrame::EmptyAttributes => {
-                self.byte_offset + cadmpeg_core::decode::u64_from_index(crate::layout::local_component_occurrence_empty_attributes_prefix::OCCURRENCE_GUID + 4)
-            }
-            DesignComponentOccurrenceFrame::FixedTyped { .. } => {
-                self.byte_offset
-                    + cadmpeg_core::decode::u64_from_index(
-                        crate::layout::local_component_occurrence_typed_prefix::OCCURRENCE_GUID + 4,
-                    )
-            }
-            DesignComponentOccurrenceFrame::Attributed(frame) => frame.occurrence_guid_offset,
-            DesignComponentOccurrenceFrame::LeadingFlag(frame) => {
-                self.byte_offset
-                    + Self::leading_flag_body_offset(&self.placement, frame)
-                    + cadmpeg_core::decode::u64_from_index(
-                        leading_body::OCCURRENCE_GUID
-                            + 4,
-                    )
-            }
-        }
+        self.guid_offsets().1
     }
 
     fn owner_entity_offset(&self) -> u64 {
