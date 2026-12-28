@@ -1205,8 +1205,9 @@ impl<'a> StateTailsIndex<'a> {
     }
 
     /// The loss that names holes whose state is that of their thread by an
-    /// assumption: no result body of the two is current, and no scope links the
-    /// thread. A hole without a result has no such state.
+    /// assumption: no result body of the two is current, and no linked-scope
+    /// entry that is read names the thread. A hole without a result has no such
+    /// state.
     fn assumed_results<'h>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1233,7 +1234,7 @@ impl<'a> StateTailsIndex<'a> {
         (!holes.is_empty()).then(|| {
             F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
                 &holes,
-                "Hole scope(s) have no current result body, and no scope links their Thread. The state after such a Hole is assumed to be the state after its Thread.",
+                "Hole scope(s) have no current result body, and no linked-scope entry that the decoder reads names their Thread. The state after such a Hole is assumed to be the state after its Thread.",
             )
         })
     }
