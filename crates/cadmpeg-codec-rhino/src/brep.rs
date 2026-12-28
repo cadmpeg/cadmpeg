@@ -3030,6 +3030,57 @@ mod tests {
         assert_eq!(regions[0].sides, vec![0, 1]);
     }
 
+    #[test]
+    fn region_element_class_wrapper_checksum_reaches_the_caller() {
+        let mut face_side = class_wrapper_for(ON_BREP_FACE_SIDE, &region_face_side(0, 0, 0, 1));
+        let class =
+            crate::chunks::chunk_at(&face_side, 0, face_side.len(), ArchiveVersion::V5, false)
+                .expect("class wrapper");
+        let uuid = crate::chunks::chunk_at(
+            &face_side,
+            class.body().start,
+            class.body().end,
+            ArchiveVersion::V5,
+            true,
+        )
+        .expect("class uuid");
+        face_side[uuid.body().end] ^= 1;
+        let sides = [
+            face_side,
+            class_wrapper_for(ON_BREP_FACE_SIDE, &region_face_side(1, 0, 0, -1)),
+        ]
+        .concat();
+        let side_array = region_array(&sides, 2);
+        let region = class_wrapper_for(
+            ON_BREP_REGION,
+            &region_record(0, 0, &[0, 1], [-1.0, -1.0, 0.0, 2.0, 2.0, 1.0]),
+        );
+        let region_array = region_array(&region, 1);
+        let mut header = 1_i32.to_le_bytes().to_vec();
+        header.extend(0_i32.to_le_bytes());
+        let payload = anonymous_mixed(&header, &[&side_array, &region_array]);
+        let descriptor = region_topology_userdata_descriptor(0..payload.len());
+        let mut warnings = Diagnostics::new();
+        let (read_sides, regions, _, loaded) = read_region_topology_userdata(
+            &payload,
+            &descriptor,
+            ArchiveVersion::V6,
+            1,
+            &mut warnings,
+        )
+        .expect("bad class-wrapper CRC still reads the region");
+
+        assert!(loaded);
+        assert_eq!(read_sides.len(), 2);
+        assert_eq!(regions.len(), 1);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)),
+            "class-wrapper checksum was dropped: {warnings:?}"
+        );
+    }
+
     fn class_wrapper(data: &[u8]) -> Vec<u8> {
         class_wrapper_for(Uuid::from_canonical([9; 16]), data)
     }
