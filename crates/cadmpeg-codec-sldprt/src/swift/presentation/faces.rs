@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
-use super::{framed_text, OBJECT_TAG};
+use super::framed_text;
 use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::layout::identity_reference_header as header;
 use crate::sole::sole;
+use crate::word::{is_class_token, CLASS_TAG_BIT};
 
 const IDENTITY_CLASS_SUFFIX: &str = "IdRep_c";
 const FEATURE_RECORD_CLASS: &str = "moFR_c";
@@ -193,7 +194,7 @@ impl<'a> Reader<'a> {
     }
 
     fn is_tag(value: u16) -> bool {
-        value & OBJECT_TAG != 0 && value != u16::MAX
+        is_class_token(value)
     }
 
     fn feature_record_tags(&self, headers: &[usize]) -> BTreeSet<u16> {
@@ -269,7 +270,7 @@ impl<'a> Reader<'a> {
         let anchors = self.anchors();
         tags.into_iter()
             .filter(|tag| {
-                let index = tag & !OBJECT_TAG;
+                let index = tag & !CLASS_TAG_BIT;
                 let feasible = declared.iter().filter(|declared| {
                     let below = anchors
                         .iter()
@@ -294,10 +295,10 @@ impl<'a> Reader<'a> {
             .hop_classes
             .keys()
             .zip(self.identity_classes())
-            .map(|(tag, declared)| (declared.offset, tag & !OBJECT_TAG))
+            .map(|(tag, declared)| (declared.offset, tag & !CLASS_TAG_BIT))
             .collect::<Vec<_>>();
         if let (Some(declared), Some(tag)) = (self.feature_record, self.feature_record_tag) {
-            anchors.push((declared.offset, tag & !OBJECT_TAG));
+            anchors.push((declared.offset, tag & !CLASS_TAG_BIT));
         }
         anchors
     }
@@ -401,7 +402,7 @@ impl<'a> Reader<'a> {
             Some(0) => true,
             Some(u16::MAX) => declaration_at(self.archive, offset)
                 .is_some_and(|declared| declared.name.ends_with(IDENTITY_CLASS_SUFFIX)),
-            Some(value) if value & OBJECT_TAG == 0 => true,
+            Some(value) if value & CLASS_TAG_BIT == 0 => true,
             Some(_) => self.hop_tag_at(offset).is_some(),
             None => false,
         }

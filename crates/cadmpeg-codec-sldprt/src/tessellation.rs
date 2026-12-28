@@ -28,7 +28,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
-use cadmpeg_ir::topology::FaceBoundary;
+use cadmpeg_ir::topology::{FaceBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
@@ -285,7 +285,7 @@ pub(crate) fn agree_surface_tokens(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReusedTagVerdict {
     Absent,
-    Admit(u16),
+    Admit,
     Withhold,
 }
 
@@ -384,7 +384,7 @@ fn admit_reused_face_tag_indexed(
         survivor = Some(tag);
     }
     match survivor {
-        Some(tag) => ReusedTagVerdict::Admit(tag),
+        Some(_) => ReusedTagVerdict::Admit,
         None => ReusedTagVerdict::Absent,
     }
 }
@@ -440,7 +440,7 @@ pub(crate) fn persistent_join_verdict_indexed(
         .and_then(|previous| faces.get(previous))
         .map_or(face.table.start(), |previous| previous.table.end());
     match admit_reused_face_tag_indexed(payload, face, previous_table_end, intervals) {
-        ReusedTagVerdict::Absent | ReusedTagVerdict::Admit(_) => {
+        ReusedTagVerdict::Absent | ReusedTagVerdict::Admit => {
             PersistentJoinVerdict::Admit(identity)
         }
         ReusedTagVerdict::Withhold => {
@@ -1143,16 +1143,6 @@ pub(crate) fn assign_unique_surface_owners(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
     let work_limit = tessellation_owner_work_limit(tessellation_owner_rows(ir));
-    assign_unique_surface_owners_within(ctx, ir, stored, losses, work_limit)
-}
-
-fn assign_unique_surface_owners_within(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    stored: &HashSet<BodyId>,
-    losses: &mut Vec<LossNote>,
-    work_limit: usize,
-) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
     assign_unique_surface_owners_with_workers(
         ctx,
         ir,
@@ -1400,7 +1390,16 @@ fn find_mesh_surface_owner(
                 fits = false;
                 break;
             }
-            let measure = || surface_residual(ctx, surface, local, tolerance);
+            let measure = || {
+                surface_measure_with(
+                    ctx,
+                    surface,
+                    local,
+                    Some(tolerance),
+                    SurfaceMeasureMode::ResidualOnly,
+                )
+                .map(|measured| measured.map(|measure| measure.residual))
+            };
             let residual = if contains_nurbs_surface(surface) {
                 solves.surface_residual(ctx, surface, local, tolerance, measure)?
             } else {
@@ -1501,7 +1500,14 @@ fn approximate_surface_owner(
             let Some(surface) = candidate.surface.solved() else {
                 return Ok(None);
             };
-            let Some(measure) = surface_measure(ctx, surface, local_point, None)? else {
+            let Some(measure) = surface_measure_with(
+                ctx,
+                surface,
+                local_point,
+                None,
+                SurfaceMeasureMode::WithNormal,
+            )?
+            else {
                 return Ok(None);
             };
             let residual = measure.residual;
@@ -1627,7 +1633,7 @@ fn approximate_trimmed_surface_owner(
                     candidate.surface.solved()?,
                     candidate.local_point(*point)?,
                     None,
-                    false,
+                    SurfaceMeasureMode::ResidualOnly,
                 ) {
                     Ok(Some(measure)) => measure.residual,
                     Ok(None) => return None,
@@ -1716,7 +1722,7 @@ pub(crate) fn assign_persistent_owners(
             .map(|binding| (binding.tessellation.as_str(), &binding.identity)),
     );
     assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
-        let identity = (*identities_by_table.get(table)?)?;
+        let identity = identities_by_table.get(table)?.as_ref()?;
         *faces_by_identity.get(identity)?
     })
 }
@@ -1835,8 +1841,7 @@ struct CircularHole {
 #[derive(Debug, Clone)]
 enum AnalyticTrim {
     Planar(PlanarTrim),
-    Cylindrical(CylindricalTrim),
-    Conical(ConicalTrim),
+    RuledRevolved(RuledRevolvedTrim),
 }
 
 impl AnalyticTrim {
@@ -1849,11 +1854,7 @@ impl AnalyticTrim {
     ) -> bool {
         match self {
             Self::Planar(trim) => trim.contains_mesh(mesh, inverse_body, tolerance, work),
-            Self::Cylindrical(trim) => {
-                work.charge_by(mesh.vertices.len())
-                    && trim.contains_mesh(mesh, inverse_body, tolerance)
-            }
-            Self::Conical(trim) => {
+            Self::RuledRevolved(trim) => {
                 work.charge_by(mesh.vertices.len())
                     && trim.contains_mesh(mesh, inverse_body, tolerance)
             }
@@ -1929,18 +1930,7 @@ enum HoleConstraint<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct CylindricalTrim {
-    origin: Point3,
-    frame: OrthonormalFrame3,
-    radius: f64,
-    min_axial: f64,
-    max_axial: f64,
-    angular_start: f64,
-    angular_span: f64,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct ConicalTrim {
+struct RuledRevolvedTrim {
     origin: Point3,
     frame: OrthonormalFrame3,
     radius: f64,
@@ -1952,39 +1942,7 @@ struct ConicalTrim {
     angular_span: f64,
 }
 
-impl CylindricalTrim {
-    fn contains_mesh(
-        self,
-        mesh: &MeshSamples,
-        inverse_body: cadmpeg_ir::transform::Transform,
-        tolerance: f64,
-    ) -> bool {
-        mesh.vertices.iter().all(|point| {
-            let Some(point) = inverse_body.apply_point(point.get()) else {
-                return false;
-            };
-            let point = point.get();
-            let axial = point
-                .vector_from(self.origin)
-                .dot(*self.frame.axis().as_raw());
-            let angular = cylinder_angle(point, self.origin, &self.frame);
-            axial.is_finite()
-                && axial >= self.min_axial - tolerance
-                && axial <= self.max_axial + tolerance
-                && angular.is_some_and(|angular| {
-                    self.angular_span >= std::f64::consts::TAU - EPS_CYLINDER_ANGLE
-                        || angle_in_sweep(
-                            angular,
-                            self.angular_start,
-                            self.angular_start + self.angular_span,
-                            tolerance / self.radius,
-                        )
-                })
-        })
-    }
-}
-
-impl ConicalTrim {
+impl RuledRevolvedTrim {
     fn contains_mesh(
         self,
         mesh: &MeshSamples,
@@ -2000,7 +1958,7 @@ impl ConicalTrim {
                 .vector_from(self.origin)
                 .dot(*self.frame.axis().as_raw());
             let local_radius = self.radius + axial * self.slope;
-            let angular = cone_angle(point, self.origin, &self.frame, self.ratio);
+            let angular = revolved_angle(point, self.origin, &self.frame, self.ratio.get());
             axial.is_finite()
                 && local_radius.is_finite()
                 && axial >= self.min_axial - tolerance
@@ -2261,6 +2219,7 @@ struct BoundaryTolerance {
     sampling_tolerance: f64,
 }
 
+#[cfg(test)]
 fn planar_boundary_samples(
     curve: &CurveGeometry,
     start: Point3,
@@ -2269,121 +2228,132 @@ fn planar_boundary_samples(
     frame: PlaneFrame,
     limits: BoundaryTolerance,
 ) -> Option<(Vec<Point2>, f64)> {
+    planar_boundary_samples_with_range(
+        curve,
+        BoundarySpan {
+            param_range: None,
+            sense: Sense::Forward,
+            start,
+            end,
+        },
+        surface,
+        frame,
+        limits,
+    )
+}
+
+#[derive(Clone, Copy)]
+struct BoundarySpan {
+    param_range: Option<[f64; 2]>,
+    sense: Sense,
+    start: Point3,
+    end: Point3,
+}
+
+fn planar_boundary_samples_with_range(
+    curve: &CurveGeometry,
+    span: BoundarySpan,
+    surface: &SurfaceGeometry,
+    frame: PlaneFrame,
+    limits: BoundaryTolerance,
+) -> Option<(Vec<Point2>, f64)> {
+    let BoundarySpan {
+        param_range,
+        sense,
+        start,
+        end,
+    } = span;
     let BoundaryTolerance {
         tolerance,
         sampling_tolerance,
     } = limits;
-    match curve {
+    let (arc, axis) = match curve {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
-            Some((vec![frame.project(start)], 0.0))
+            return Some((vec![frame.project(start)], 0.0));
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let center = circle_curve.center().get();
-            let axis = *circle_curve.frame().axis().as_raw();
             let (reference, transverse) = perpendicular_basis(circle_curve.frame());
             let radius = circle_curve.radius().get();
-            if axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
-                || radius <= tolerance
-                || surface.solved()?.signed_distance(center)?.abs() > tolerance
-            {
-                return None;
-            }
-            let endpoint_tolerance = tolerance.max(sampling_tolerance);
-            let start_parameter = ellipse_parameter(
-                start,
-                center,
-                reference,
-                transverse,
-                radius,
-                radius,
-                endpoint_tolerance,
-            );
-            let start_parameter = start_parameter?;
-            let end_parameter = ellipse_parameter(
-                end,
-                center,
-                reference,
-                transverse,
-                radius,
-                radius,
-                endpoint_tolerance,
-            );
-            let end_parameter = end_parameter?;
-            let span = shortest_arc_span(start_parameter, end_parameter)?;
-            PlanarArc {
-                center,
-                first_direction: reference,
-                second_direction: transverse,
-                first_radius: radius,
-                second_radius: radius,
-            }
-            .samples(
-                start_parameter,
-                span,
-                surface,
-                frame,
-                BoundaryTolerance {
-                    tolerance,
-                    sampling_tolerance,
+            (
+                PlanarArc {
+                    center: circle_curve.center().get(),
+                    first_direction: reference,
+                    second_direction: transverse,
+                    first_radius: radius,
+                    second_radius: radius,
                 },
+                *circle_curve.frame().axis().as_raw(),
             )
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            let center = ellipse_curve.center().get();
-            let axis = *ellipse_curve.frame().axis().as_raw();
-            let major_direction = *ellipse_curve.frame().reference().as_raw();
-            let minor_direction = *ellipse_curve.frame().binormal().as_raw();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            if axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
-                || major_radius <= tolerance
-                || minor_radius <= tolerance
-                || surface.solved()?.signed_distance(center)?.abs() > tolerance
-            {
-                return None;
-            }
-            let endpoint_tolerance = tolerance.max(sampling_tolerance);
-            let start_parameter = ellipse_parameter(
-                start,
-                center,
-                major_direction,
-                minor_direction,
-                major_radius,
-                minor_radius,
-                endpoint_tolerance,
-            );
-            let start_parameter = start_parameter?;
-            let end_parameter = ellipse_parameter(
-                end,
-                center,
-                major_direction,
-                minor_direction,
-                major_radius,
-                minor_radius,
-                endpoint_tolerance,
-            );
-            let end_parameter = end_parameter?;
-            let span = shortest_arc_span(start_parameter, end_parameter)?;
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => (
             PlanarArc {
-                center,
-                first_direction: major_direction,
-                second_direction: minor_direction,
-                first_radius: major_radius,
-                second_radius: minor_radius,
-            }
-            .samples(
-                start_parameter,
-                span,
-                surface,
-                frame,
-                BoundaryTolerance {
-                    tolerance,
-                    sampling_tolerance,
-                },
-            )
-        }
-        _ => None,
+                center: ellipse_curve.center().get(),
+                first_direction: *ellipse_curve.frame().reference().as_raw(),
+                second_direction: *ellipse_curve.frame().binormal().as_raw(),
+                first_radius: ellipse_curve.major_radius().get(),
+                second_radius: ellipse_curve.minor_radius().get(),
+            },
+            *ellipse_curve.frame().axis().as_raw(),
+        ),
+        _ => return None,
+    };
+    if axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
+        || arc.first_radius <= tolerance
+        || arc.second_radius <= tolerance
+        || surface.solved()?.signed_distance(arc.center)?.abs() > tolerance
+    {
+        return None;
     }
+    let endpoint_tolerance = tolerance.max(sampling_tolerance);
+    let (start_parameter, span) = if let Some([lower, upper]) = param_range {
+        let (t_start, t_end) = match sense {
+            Sense::Forward => (lower, upper),
+            Sense::Reversed => (upper, lower),
+        };
+        let span = t_end - t_start;
+        if !span.is_finite()
+            || span.abs() <= EPS_CYLINDER_ANGLE
+            || span.abs() > std::f64::consts::TAU + EPS_CYLINDER_ANGLE
+            || arc.point_at(t_start).distance(start) > endpoint_tolerance
+            || arc.point_at(t_end).distance(end) > endpoint_tolerance
+        {
+            return None;
+        }
+        (t_start, span)
+    } else {
+        let start_parameter = ellipse_parameter(
+            start,
+            arc.center,
+            arc.first_direction,
+            arc.second_direction,
+            arc.first_radius,
+            arc.second_radius,
+            endpoint_tolerance,
+        )?;
+        let end_parameter = ellipse_parameter(
+            end,
+            arc.center,
+            arc.first_direction,
+            arc.second_direction,
+            arc.first_radius,
+            arc.second_radius,
+            endpoint_tolerance,
+        )?;
+        (
+            start_parameter,
+            shortest_arc_span(start_parameter, end_parameter)?,
+        )
+    };
+    arc.samples(
+        start_parameter,
+        span,
+        surface,
+        frame,
+        BoundaryTolerance {
+            tolerance,
+            sampling_tolerance,
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -2396,6 +2366,12 @@ struct PlanarArc {
 }
 
 impl PlanarArc {
+    fn point_at(self, parameter: f64) -> Point3 {
+        self.center
+            .translated(self.first_direction, self.first_radius * parameter.cos())
+            .translated(self.second_direction, self.second_radius * parameter.sin())
+    }
+
     fn samples(
         self,
         start_parameter: f64,
@@ -2420,10 +2396,7 @@ impl PlanarArc {
                 return None;
             };
             let parameter = start_parameter + span * index_value / segment_value;
-            let point = self
-                .center
-                .translated(self.first_direction, self.first_radius * parameter.cos())
-                .translated(self.second_direction, self.second_radius * parameter.sin());
+            let point = self.point_at(parameter);
             if solved_surface
                 .signed_distance(point)
                 .is_none_or(|distance| distance.abs() > tolerance)
@@ -2529,10 +2502,14 @@ fn planar_trim(
             {
                 return None;
             }
-            let (samples, sample_tolerance) = planar_boundary_samples(
+            let (samples, sample_tolerance) = planar_boundary_samples_with_range(
                 &records.curves(edge.curve()?.as_str())?.geometry,
-                start,
-                end,
+                BoundarySpan {
+                    param_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                    sense: coedge.sense,
+                    start,
+                    end,
+                },
                 surface,
                 frame,
                 crate::tessellation::BoundaryTolerance {
@@ -2683,117 +2660,35 @@ fn planar_hole_trim(
     })
 }
 
-fn cylindrical_trim(
+fn ruled_revolved_trim(
     face: &cadmpeg_ir::topology::Face,
     surface: &SurfaceGeometry,
     topology: &TrimTopology<'_>,
-) -> Option<CylindricalTrim> {
+) -> Option<RuledRevolvedTrim> {
     let records = &topology.records;
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = surface else {
-        return None;
+    let (origin, frame, radius, ratio, slope, half_angle) = match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => (
+            cylinder.origin().get(),
+            *cylinder.frame(),
+            cylinder.radius().get(),
+            PositiveReal::ONE,
+            0.0,
+            None,
+        ),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+            let half_angle = cone.half_angle().get();
+            (
+                cone.origin().get(),
+                *cone.frame(),
+                cone.radius().get(),
+                cone.ratio(),
+                half_angle.tan(),
+                Some(half_angle),
+            )
+        }
+        _ => return None,
     };
-    let origin = cylinder_surface.origin().get();
-    let frame = *cylinder_surface.frame();
     let axis = *frame.axis().as_raw();
-    let radius = cylinder_surface.radius().get();
-    if radius <= EPS_DISPLAY_QUANTIZATION {
-        return None;
-    }
-    let Some(
-        FaceBoundary::Unspecified([loop_id])
-        | FaceBoundary::Classified {
-            outer: loop_id,
-            inner: [],
-        },
-    ) = face.loops.boundary()
-    else {
-        return None;
-    };
-    let loop_ = records.loops(loop_id.as_str())?;
-    if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
-        return None;
-    }
-    let tolerance = FaceEvaluationTolerance::of(face).get();
-    let mut axial_bounds = None::<(f64, f64)>;
-    for coedge_id in loop_.coedges() {
-        let coedge = records.coedges(coedge_id.as_str())?;
-        if coedge.owner_loop != loop_.id {
-            return None;
-        }
-        let edge = records.edges(coedge.edge.as_str())?;
-        let curve = &records.curves(edge.curve()?.as_str())?.geometry;
-        match curve {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-                let direction = *line_curve.direction().as_raw();
-                if direction.dot(axis).abs() < 1.0 - EPS_AXIS_ALIGNMENT {
-                    return None;
-                }
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-                let curve_axis = circle_curve.frame().axis().as_raw();
-                let curve_radius = circle_curve.radius().get();
-                if curve_axis.dot(axis).abs() < 1.0 - EPS_AXIS_ALIGNMENT
-                    || (curve_radius - radius).abs() > tolerance
-                {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-        for vertex_id in edge.vertices() {
-            let point = topology.position(vertex_id)?;
-            if surface.solved()?.signed_distance(point)?.abs() > tolerance {
-                return None;
-            }
-            let axial = point.vector_from(origin).dot(axis);
-            if !axial.is_finite() {
-                return None;
-            }
-            axial_bounds = Some(match axial_bounds {
-                Some((min_axial, max_axial)) => (min_axial.min(axial), max_axial.max(axial)),
-                None => (axial, axial),
-            });
-        }
-    }
-    let (min_axial, max_axial) = axial_bounds?;
-    let mut angles = Vec::new();
-    for coedge_id in loop_.coedges() {
-        let coedge = records.coedges(coedge_id.as_str())?;
-        let edge = records.edges(coedge.edge.as_str())?;
-        for vertex_id in edge.vertices() {
-            let point = topology.position(vertex_id)?;
-            let angle = cylinder_angle(point, origin, &frame)?;
-            angles.push(angle);
-        }
-    }
-    let (angular_start, angular_span) = circular_interval(&mut angles)?;
-    (max_axial - min_axial > tolerance).then_some(CylindricalTrim {
-        origin,
-        frame,
-        radius,
-        min_axial,
-        max_axial,
-        angular_start,
-        angular_span,
-    })
-}
-
-fn conical_trim(
-    face: &cadmpeg_ir::topology::Face,
-    surface: &SurfaceGeometry,
-    topology: &TrimTopology<'_>,
-) -> Option<ConicalTrim> {
-    let records = &topology.records;
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) = surface else {
-        return None;
-    };
-    let origin = cone_surface.origin().get();
-    let frame = *cone_surface.frame();
-    let axis = *frame.axis().as_raw();
-    let radius = cone_surface.radius().get();
-    let ratio = cone_surface.ratio();
-    let half_angle = cone_surface.half_angle().get();
-    let slope = half_angle.tan();
     if radius <= EPS_DISPLAY_QUANTIZATION || !slope.is_finite() {
         return None;
     }
@@ -2811,9 +2706,12 @@ fn conical_trim(
     if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
         return None;
     }
+    let solved = surface.solved()?;
     let tolerance = FaceEvaluationTolerance::of(face).get();
+    let (reference, transverse) = perpendicular_basis(&frame);
     let mut axial_bounds = None::<(f64, f64)>;
     let mut angles = Vec::new();
+    let mut arc_sweeps = Vec::new();
     for coedge_id in loop_.coedges() {
         let coedge = records.coedges(coedge_id.as_str())?;
         if coedge.owner_loop != loop_.id {
@@ -2821,35 +2719,99 @@ fn conical_trim(
         }
         let edge = records.edges(coedge.edge.as_str())?;
         let curve = &records.curves(edge.curve()?.as_str())?.geometry;
-        match curve {
+        let arc_for_range = match curve {
             CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
                 let direction = *line_curve.direction().as_raw();
-                if direction.dot(axis).abs() < 1.0 - EPS_AXIS_ALIGNMENT {
-                    return None;
+                match half_angle {
+                    None => {
+                        if direction.dot(axis).abs() < 1.0 - EPS_AXIS_ALIGNMENT {
+                            return None;
+                        }
+                    }
+                    Some(half_angle) => {
+                        if (ratio.get() - 1.0).abs() <= EPS_AXIS_ALIGNMENT
+                            && (direction.dot(axis).abs() - half_angle.cos()).abs()
+                                > EPS_AXIS_ALIGNMENT
+                        {
+                            return None;
+                        }
+                        let (p0, p1) = match edge.ends.as_ref() {
+                            Some(ends) => (
+                                topology.position(&ends.start)?,
+                                topology.position(&ends.end)?,
+                            ),
+                            None => {
+                                let o = line_curve.origin().get();
+                                (o, o.translated(direction, 1.0))
+                            }
+                        };
+                        let mid = Point3::new(
+                            0.5 * (p0.x + p1.x),
+                            0.5 * (p0.y + p1.y),
+                            0.5 * (p0.z + p1.z),
+                        );
+                        for pt in [p0, mid, p1] {
+                            if solved
+                                .signed_distance(pt)
+                                .is_none_or(|d| d.abs() > tolerance)
+                            {
+                                return None;
+                            }
+                        }
+                    }
                 }
+                None
             }
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) if half_angle.is_some() => {
                 if nurbs.degree() != 1
                     || nurbs.periodic()
                     || nurbs.pole_rows().count() != 2
                     || nurbs.control_points().iter().any(|point| {
-                        surface.solved().is_none_or(|surface| {
-                            surface
-                                .signed_distance(point.get())
-                                .is_none_or(|distance| distance.abs() > tolerance)
-                        })
+                        solved
+                            .signed_distance(point.get())
+                            .is_none_or(|distance| distance.abs() > tolerance)
                     })
                 {
                     return None;
                 }
+                None
             }
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
+                let center = circle_curve.center().get();
+                let curve_axis = circle_curve.frame().axis().as_raw();
+                let curve_radius = circle_curve.radius().get();
+                let center_delta = center.vector_from(origin);
+                let center_axial = center_delta.dot(axis);
+                let expected_radius = (radius + center_axial * slope).abs();
+                let radial_ok = half_angle.is_none()
+                    || (center_delta - axis.scale(center_axial)).norm() <= tolerance;
+                if (ratio.get() - 1.0).abs() > EPS_AXIS_ALIGNMENT
+                    || curve_axis.dot(axis).abs() < 1.0 - EPS_AXIS_ALIGNMENT
+                    || !radial_ok
+                    || (curve_radius - expected_radius).abs() > tolerance
+                {
+                    return None;
+                }
+                let (c_ref, c_trans) = perpendicular_basis(circle_curve.frame());
+                Some((
+                    PlanarArc {
+                        center,
+                        first_direction: c_ref,
+                        second_direction: c_trans,
+                        first_radius: curve_radius,
+                        second_radius: curve_radius,
+                    },
+                    *curve_axis,
+                ))
+            }
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))
+                if half_angle.is_some() =>
+            {
                 let center = ellipse_curve.center().get();
                 let curve_axis = ellipse_curve.frame().axis().as_raw();
                 let major_direction = *ellipse_curve.frame().reference().as_raw();
                 let major_radius = ellipse_curve.major_radius().get();
                 let minor_radius = ellipse_curve.minor_radius().get();
-                let (reference, transverse) = perpendicular_basis(&frame);
                 let center_delta = center.vector_from(origin);
                 let center_axial = center_delta.dot(axis);
                 let center_radial = center_delta - axis.scale(center_axial);
@@ -2873,35 +2835,40 @@ fn conical_trim(
                 {
                     return None;
                 }
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-                let center = circle_curve.center().get();
-                let curve_axis = circle_curve.frame().axis().as_raw();
-                let curve_radius = circle_curve.radius().get();
-                if (ratio.get() - 1.0).abs() > EPS_AXIS_ALIGNMENT
-                    || curve_axis.dot(axis).abs() < 1.0 - EPS_AXIS_ALIGNMENT
-                {
-                    return None;
-                }
-                let center_delta = center.vector_from(origin);
-                let center_axial = center_delta.dot(axis);
-                let center_radial = center_delta - axis.scale(center_axial);
-                let expected_radius = (radius + center_axial * slope).abs();
-                if center_radial.norm() > tolerance
-                    || (curve_radius - expected_radius).abs() > tolerance
-                {
-                    return None;
-                }
+                Some((
+                    PlanarArc {
+                        center,
+                        first_direction: major_direction,
+                        second_direction: *ellipse_curve.frame().binormal().as_raw(),
+                        first_radius: major_radius,
+                        second_radius: minor_radius,
+                    },
+                    *curve_axis,
+                ))
             }
             _ => return None,
+        };
+        if let (Some((arc, curve_axis)), Some(range)) = (arc_for_range, edge.param_range()) {
+            let [lower, upper] = range.get();
+            let span = (upper - lower).abs();
+            if span >= std::f64::consts::TAU - EPS_CYLINDER_ANGLE {
+                arc_sweeps.push((0.0, std::f64::consts::TAU));
+            } else if span > EPS_CYLINDER_ANGLE {
+                let a_start = revolved_angle(arc.point_at(lower), origin, &frame, ratio.get())?;
+                if curve_axis.dot(axis) >= 0.0 {
+                    arc_sweeps.push((a_start, span));
+                } else {
+                    arc_sweeps.push(((a_start - span).rem_euclid(std::f64::consts::TAU), span));
+                }
+            }
         }
         for vertex_id in edge.vertices() {
             let point = topology.position(vertex_id)?;
-            if surface.solved()?.signed_distance(point)?.abs() > tolerance {
+            if solved.signed_distance(point)?.abs() > tolerance {
                 return None;
             }
             let axial = point.vector_from(origin).dot(axis);
-            let angle = cone_angle(point, origin, &frame, ratio)?;
+            let angle = revolved_angle(point, origin, &frame, ratio.get())?;
             if !axial.is_finite() || !angle.is_finite() {
                 return None;
             }
@@ -2913,8 +2880,9 @@ fn conical_trim(
         }
     }
     let (min_axial, max_axial) = axial_bounds?;
-    let (angular_start, angular_span) = circular_interval(&mut angles)?;
-    (max_axial - min_axial > tolerance).then_some(ConicalTrim {
+    let (angular_start, angular_span) =
+        merge_arc_sweeps(&arc_sweeps).or_else(|| circular_interval(&mut angles))?;
+    (max_axial - min_axial > tolerance).then_some(RuledRevolvedTrim {
         origin,
         frame,
         radius,
@@ -2925,6 +2893,44 @@ fn conical_trim(
         angular_start,
         angular_span,
     })
+}
+
+fn merge_arc_sweeps(sweeps: &[(f64, f64)]) -> Option<(f64, f64)> {
+    if sweeps.is_empty() {
+        return None;
+    }
+    let tau = std::f64::consts::TAU;
+    let mut intervals = Vec::with_capacity(sweeps.len());
+    for &(start, span) in sweeps {
+        if span >= tau - EPS_CYLINDER_ANGLE {
+            return Some((0.0, tau));
+        }
+        let start = start.rem_euclid(tau);
+        let end = start + span;
+        if end <= tau {
+            intervals.push((start, end));
+        } else {
+            intervals.push((start, tau));
+            intervals.push((0.0, end - tau));
+        }
+    }
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (s, e) in intervals {
+        match merged.last_mut() {
+            Some(last) if s <= last.1 + EPS_CYLINDER_ANGLE => last.1 = last.1.max(e),
+            _ => merged.push((s, e)),
+        }
+    }
+    match merged.as_slice() {
+        [(start, end)] => Some((*start, (*end - *start).min(tau))),
+        [(start0, end0), (start1, end1)]
+            if *start0 <= EPS_CYLINDER_ANGLE && *end1 >= tau - EPS_CYLINDER_ANGLE =>
+        {
+            Some((*start1, (tau - *start1 + *end0).min(tau)))
+        }
+        _ => None,
+    }
 }
 
 fn perpendicular_basis(frame: &OrthonormalFrame3) -> (Vector3, Vector3) {
@@ -2938,26 +2944,15 @@ fn perpendicular_basis(frame: &OrthonormalFrame3) -> (Vector3, Vector3) {
     (reference, divided(axis.cross(reference)))
 }
 
-fn cylinder_angle(point: Point3, origin: Point3, frame: &OrthonormalFrame3) -> Option<f64> {
-    let (reference, transverse) = perpendicular_basis(frame);
-    let delta = point.vector_from(origin);
-    let angle = delta.dot(transverse).atan2(delta.dot(reference));
-    angle
-        .is_finite()
-        .then_some(angle.rem_euclid(std::f64::consts::TAU))
-}
-
-fn cone_angle(
+fn revolved_angle(
     point: Point3,
     origin: Point3,
     frame: &OrthonormalFrame3,
-    ratio: PositiveReal,
+    ratio: f64,
 ) -> Option<f64> {
     let (reference, transverse) = perpendicular_basis(frame);
     let delta = point.vector_from(origin);
-    let major = delta.dot(reference);
-    let minor = delta.dot(transverse);
-    let angle = (minor / ratio.get()).atan2(major);
+    let angle = (delta.dot(transverse) / ratio).atan2(delta.dot(reference));
     angle
         .is_finite()
         .then_some(angle.rem_euclid(std::f64::consts::TAU))
@@ -3005,12 +3000,9 @@ fn analytic_trim(
                 .or_else(|| planar_hole_trim(face, surface, topology))
                 .map(AnalyticTrim::Planar)
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-            cylindrical_trim(face, surface, topology).map(AnalyticTrim::Cylindrical)
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-            conical_trim(face, surface, topology).map(AnalyticTrim::Conical)
-        }
+        SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_),
+        ) => ruled_revolved_trim(face, surface, topology).map(AnalyticTrim::RuledRevolved),
         _ => None,
     }
 }
@@ -3107,96 +3099,147 @@ fn triangulate_polygon(
     work: &WorkBudget,
 ) -> Option<Vec<[Point2; 3]>> {
     let polygon = boundary.points.as_slice();
-    if !charge_product(work, polygon.len(), polygon.len()) || !boundary.is_simple(tolerance) {
+    let size = polygon.len();
+    if size < 3 || !charge_product(work, size, size) || !boundary.is_simple(tolerance) {
         return None;
     }
     let orientation = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?
         .get()
         .signum();
     let finite_tol = tolerance.is_finite() && tolerance >= 0.0;
-    let mut remaining = Vec::new();
-    remaining.extend(0..polygon.len());
-    let mut triangles = Vec::new();
-    while remaining.len() > 3 {
-        let mut ear_position = None;
-        'ears: for position in 0..remaining.len() {
+    let mut prev: Vec<usize> = (0..size).map(|i| (i + size - 1) % size).collect();
+    let mut next: Vec<usize> = (0..size).map(|i| (i + 1) % size).collect();
+    let turn = |p: usize, c: usize, n: usize| {
+        let (previous, current, following) = (polygon[p], polygon[c], polygon[n]);
+        let scale = point_distance(previous, current).max(point_distance(current, following));
+        let cross = signed_area_twice(previous, current, following);
+        (
+            cross.is_finite() && orientation * cross > tolerance * scale,
+            cross,
+        )
+    };
+    let mut reflex: Vec<usize> = Vec::new();
+    let mut slot: Vec<Option<usize>> = polygon.iter().map(|_| None).collect();
+    let update_reflex = |i: usize,
+                         before: usize,
+                         after: usize,
+                         list: &mut Vec<usize>,
+                         slot: &mut [Option<usize>]| {
+        let include = before != i && !turn(before, i, after).0;
+        if let Some(at) = slot[i] {
+            if !include {
+                list.swap_remove(at);
+                if at < list.len() {
+                    slot[list[at]] = Some(at);
+                }
+                slot[i] = None;
+            }
+        } else if include {
+            slot[i] = Some(list.len());
+            list.push(i);
+        }
+    };
+    for i in 0..size {
+        update_reflex(i, prev[i], next[i], &mut reflex, &mut slot);
+    }
+    let mut blocked: Vec<Option<(usize, usize)>> = polygon.iter().map(|_| None).collect();
+    let mut triangles = Vec::with_capacity(size - 2);
+    let mut head = 0;
+    for remaining in (4..=size).rev() {
+        let mut ear = None;
+        let mut position = head;
+        'ears: for _ in 0..remaining {
             if !work.charge() {
                 return None;
             }
-            let previous_position = (position + remaining.len() - 1) % remaining.len();
-            let next_position = (position + 1) % remaining.len();
-            let previous = polygon[remaining[previous_position]];
-            let current = polygon[remaining[position]];
-            let next = polygon[remaining[next_position]];
-            let scale = point_distance(previous, current).max(point_distance(current, next));
-            let cross = signed_area_twice(previous, current, next);
-            if !cross.is_finite() || orientation * cross <= tolerance * scale {
-                continue;
-            }
-            if !charge_product(work, 2, remaining.len()) {
-                return None;
-            }
-            let diag_min_u = previous.u.min(next.u);
-            let diag_max_u = previous.u.max(next.u);
-            let diag_min_v = previous.v.min(next.v);
-            let diag_max_v = previous.v.max(next.v);
-            for edge_position in 0..remaining.len() {
-                let edge_next_position = (edge_position + 1) % remaining.len();
-                if edge_position == previous_position
-                    || edge_position == position
-                    || edge_position == next_position
-                    || edge_next_position == previous_position
-                    || edge_next_position == position
-                    || edge_next_position == next_position
-                {
-                    continue;
+            let previous_idx = prev[position];
+            let next_idx = next[position];
+            let (convex, _) = turn(previous_idx, position, next_idx);
+            if convex {
+                let stale = blocked[position].is_none_or(|(blocker, end)| next[blocker] != end);
+                if stale {
+                    if !work.charge_by(reflex.len().max(1)) {
+                        return None;
+                    }
+                    let previous = polygon[previous_idx];
+                    let current = polygon[position];
+                    let following = polygon[next_idx];
+                    let triangle = [previous, current, following];
+                    let triangle_box = PolygonBox::new(&triangle, tolerance);
+                    let diag_min_u = previous.u.min(following.u);
+                    let diag_max_u = previous.u.max(following.u);
+                    let diag_min_v = previous.v.min(following.v);
+                    let diag_max_v = previous.v.max(following.v);
+                    let diag_blocked = |a: usize, b: usize| {
+                        if a == previous_idx
+                            || a == position
+                            || a == next_idx
+                            || b == previous_idx
+                            || b == position
+                            || b == next_idx
+                        {
+                            return false;
+                        }
+                        let edge_start = polygon[a];
+                        let edge_end = polygon[b];
+                        if finite_tol
+                            && (edge_start.u.min(edge_end.u) > diag_max_u + tolerance
+                                || diag_min_u > edge_start.u.max(edge_end.u) + tolerance
+                                || edge_start.v.min(edge_end.v) > diag_max_v + tolerance
+                                || diag_min_v > edge_start.v.max(edge_end.v) + tolerance)
+                        {
+                            return false;
+                        }
+                        segments_intersect(previous, following, edge_start, edge_end, tolerance)
+                    };
+                    blocked[position] = reflex.iter().copied().find_map(|r| {
+                        let point = polygon[r];
+                        let inside = r != previous_idx
+                            && r != position
+                            && r != next_idx
+                            && !triangle_box
+                                .as_ref()
+                                .is_some_and(|bounds| bounds.excludes(point))
+                            && polygon_strictly_contains(&triangle, point, tolerance);
+                        if inside || diag_blocked(r, next[r]) {
+                            Some((r, next[r]))
+                        } else if diag_blocked(prev[r], r) {
+                            Some((prev[r], r))
+                        } else {
+                            None
+                        }
+                    });
                 }
-                let edge_start = polygon[remaining[edge_position]];
-                let edge_end = polygon[remaining[edge_next_position]];
-                if finite_tol
-                    && (edge_start.u.min(edge_end.u) > diag_max_u + tolerance
-                        || diag_min_u > edge_start.u.max(edge_end.u) + tolerance
-                        || edge_start.v.min(edge_end.v) > diag_max_v + tolerance
-                        || diag_min_v > edge_start.v.max(edge_end.v) + tolerance)
-                {
-                    continue;
-                }
-                if segments_intersect(previous, next, edge_start, edge_end, tolerance) {
-                    continue 'ears;
+                if blocked[position].is_none() {
+                    ear = Some(position);
+                    break 'ears;
                 }
             }
-            let triangle = [previous, current, next];
-            let triangle_box = PolygonBox::new(&triangle, tolerance);
-            for (other_position, index) in remaining.iter().enumerate() {
-                let point = polygon[*index];
-                if other_position != previous_position
-                    && other_position != position
-                    && other_position != next_position
-                    && !triangle_box
-                        .as_ref()
-                        .is_some_and(|bounds| bounds.excludes(point))
-                    && polygon_strictly_contains(&triangle, point, tolerance)
-                {
-                    continue 'ears;
-                }
-            }
-            ear_position = Some(position);
-            break;
+            position = next[position];
         }
-        let position = ear_position?;
-        let previous_position = (position + remaining.len() - 1) % remaining.len();
-        let next_position = (position + 1) % remaining.len();
-        triangles.push([
-            polygon[remaining[previous_position]],
-            polygon[remaining[position]],
-            polygon[remaining[next_position]],
-        ]);
-        remaining.remove(position);
+        let i = ear?;
+        let before = prev[i];
+        let after = next[i];
+        triangles.push([polygon[before], polygon[i], polygon[after]]);
+        if i == head {
+            head = after;
+        }
+        next[before] = after;
+        prev[after] = before;
+        next[i] = i;
+        update_reflex(i, i, i, &mut reflex, &mut slot);
+        for neighbor in [before, after] {
+            blocked[neighbor] = None;
+            update_reflex(
+                neighbor,
+                prev[neighbor],
+                next[neighbor],
+                &mut reflex,
+                &mut slot,
+            );
+        }
     }
-    let [first, second, third] = remaining.as_slice() else {
-        return None;
-    };
-    let [first, second, third] = [polygon[*first], polygon[*second], polygon[*third]];
+    let [first, second, third] = [polygon[head], polygon[next[head]], polygon[prev[head]]];
     let scale = point_distance(first, second)
         .max(point_distance(second, third))
         .max(point_distance(third, first));
@@ -3285,6 +3328,29 @@ struct TrimPolygon {
     simple_at: std::sync::OnceLock<(u64, bool)>,
 }
 
+fn edge_indices<I: Iterator<Item = usize>>(
+    len: usize,
+    band: Option<I>,
+) -> impl Iterator<Item = usize> {
+    enum Indices<I> {
+        Band(I),
+        All(std::ops::Range<usize>),
+    }
+    impl<I: Iterator<Item = usize>> Iterator for Indices<I> {
+        type Item = usize;
+        fn next(&mut self) -> Option<usize> {
+            match self {
+                Self::Band(iter) => iter.next(),
+                Self::All(range) => range.next(),
+            }
+        }
+    }
+    match band {
+        Some(iter) => Indices::Band(iter),
+        None => Indices::All(0..len),
+    }
+}
+
 impl TrimPolygon {
     fn new(points: Vec<Point2>) -> Self {
         Self {
@@ -3318,14 +3384,13 @@ impl TrimPolygon {
     }
 
     fn boundary_within(&self, point: Point2, tolerance: f64) -> bool {
-        match self
-            .bands
-            .as_ref()
-            .and_then(|bands| bands.near(point, tolerance))
-        {
-            Some(edges) => edges_within(&self.points, edges, point, tolerance),
-            None => polygon_boundary_within(&self.points, point, tolerance),
-        }
+        let edges = edge_indices(
+            self.points.len(),
+            self.bands
+                .as_ref()
+                .and_then(|bands| bands.near(point, tolerance)),
+        );
+        edges_within(&self.points, edges, point, tolerance)
     }
 
     fn contains(&self, point: Point2, tolerance: f64) -> bool {
@@ -3337,10 +3402,14 @@ impl TrimPolygon {
     }
 
     fn crossings_odd(&self, point: Point2) -> bool {
-        match self.bands.as_ref().and_then(|bands| bands.at(point)) {
-            Some(edges) => crossings_odd(&self.points, edges.iter().copied(), point),
-            None => crossings_odd(&self.points, 0..self.points.len(), point),
-        }
+        let edges = edge_indices(
+            self.points.len(),
+            self.bands
+                .as_ref()
+                .and_then(|bands| bands.at(point))
+                .map(|edges| edges.iter().copied()),
+        );
+        crossings_odd(&self.points, edges, point)
     }
 }
 
@@ -3838,22 +3907,25 @@ fn convex_polygon_contains(polygon: &[Point2], point: Point2, tolerance: f64) ->
     true
 }
 
+fn polygon_edge_distances(
+    polygon: &[Point2],
+    center: Point2,
+) -> impl Iterator<Item = Option<f64>> + '_ {
+    (0..polygon.len()).map(move |index| {
+        match [center, polygon[index], polygon[(index + 1) % polygon.len()]].map(FinitePoint2::new)
+        {
+            [Some(point), Some(start), Some(end)] => {
+                Some(point_segment_distance(point, start, end))
+            }
+            _ => None,
+        }
+    })
+}
+
 fn circle_inside_polygon(polygon: &[Point2], hole: CircularHole, tolerance: f64) -> bool {
     polygon_contains(polygon, hole.center, tolerance)
-        && (0..polygon.len()).all(|index| {
-            match [
-                hole.center,
-                polygon[index],
-                polygon[(index + 1) % polygon.len()],
-            ]
-            .map(FinitePoint2::new)
-            {
-                [Some(point), Some(start), Some(end)] => {
-                    point_segment_distance(point, start, end) >= hole.radius - tolerance
-                }
-                _ => false,
-            }
-        })
+        && polygon_edge_distances(polygon, hole.center)
+            .all(|distance| distance.is_some_and(|distance| distance >= hole.radius - tolerance))
 }
 
 fn circle_inside_circle(outer: CircularHole, inner: CircularHole, tolerance: f64) -> bool {
@@ -3970,20 +4042,8 @@ fn circle_overlaps_polygon(circle: CircularHole, polygon: &[Point2], tolerance: 
         || polygon
             .iter()
             .any(|point| point_distance(*point, circle.center) < circle.radius + tolerance)
-        || (0..polygon.len()).any(|index| {
-            match [
-                circle.center,
-                polygon[index],
-                polygon[(index + 1) % polygon.len()],
-            ]
-            .map(FinitePoint2::new)
-            {
-                [Some(point), Some(start), Some(end)] => {
-                    point_segment_distance(point, start, end) < circle.radius + tolerance
-                }
-                _ => false,
-            }
-        })
+        || polygon_edge_distances(polygon, circle.center)
+            .any(|distance| distance.is_some_and(|distance| distance < circle.radius + tolerance))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -3992,25 +4052,10 @@ struct SurfaceMeasure {
     normal: Option<Vector3>,
 }
 
-fn surface_measure(
-    ctx: &DecodeContext<'_>,
-    surface: &SolvedSurfaceGeometry,
-    point: Point3,
-    fit_tolerance: Option<f64>,
-) -> Result<Option<SurfaceMeasure>, cadmpeg_core::CodecError> {
-    surface_measure_with(ctx, surface, point, fit_tolerance, true)
-}
-
-fn surface_residual(
-    ctx: &DecodeContext<'_>,
-    surface: &SolvedSurfaceGeometry,
-    point: Point3,
-    fit_tolerance: f64,
-) -> Result<Option<f64>, cadmpeg_core::CodecError> {
-    Ok(
-        surface_measure_with(ctx, surface, point, Some(fit_tolerance), false)?
-            .map(|measure| measure.residual),
-    )
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceMeasureMode {
+    ResidualOnly,
+    WithNormal,
 }
 
 fn surface_measure_with(
@@ -4018,8 +4063,9 @@ fn surface_measure_with(
     surface: &SolvedSurfaceGeometry,
     point: Point3,
     fit_tolerance: Option<f64>,
-    with_normal: bool,
+    mode: SurfaceMeasureMode,
 ) -> Result<Option<SurfaceMeasure>, cadmpeg_core::CodecError> {
+    let with_normal = mode == SurfaceMeasureMode::WithNormal;
     if let SolvedSurfaceGeometry::Nurbs(nurbs) = surface {
         let Some(tolerance) = fit_tolerance else {
             return Ok(None);
@@ -4056,13 +4102,8 @@ fn surface_measure_with(
             let Some(local_point) = inverse.apply_point(point) else {
                 return Ok(None);
             };
-            let Some(mut measure) = surface_measure_with(
-                ctx,
-                placed.basis(),
-                local_point.get(),
-                fit_tolerance,
-                with_normal,
-            )?
+            let Some(mut measure) =
+                surface_measure_with(ctx, placed.basis(), local_point.get(), fit_tolerance, mode)?
             else {
                 return Ok(None);
             };
