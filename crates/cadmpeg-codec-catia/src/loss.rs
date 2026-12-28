@@ -7,10 +7,11 @@
 //! human-readable message text, so a reworded message is not a contract change
 //! and a new drop path without a code does not compile.
 //!
-//! [`CatiaLossCode::note`] is the single practical construction path for a
-//! decode-time [`LossNote`] in this crate: it fixes the loss category and
-//! severity from the code so the two cannot drift apart across sites. The
-//! caller supplies the loss message.
+//! [`CatiaLossCode::note`] is the construction path for a decode-time
+//! [`LossNote`] in this crate: it fixes the loss category and severity from
+//! the code so the two cannot drift apart across sites. The caller supplies
+//! the loss message. [`CatiaLossCode::note_count`] is that path when one note
+//! stands for several source instances; the count is data, not only text.
 //! Local codes appear on
 //! [`LossNote::code`] under the `catia` namespace.
 //!
@@ -1021,6 +1022,14 @@ impl CatiaLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
+    }
+
+    /// A loss that reports `count` source instances, with the category and
+    /// severity of this code.
+    #[must_use]
+    pub(crate) fn note_count(self, count: usize, message: impl Into<String>) -> LossNote {
+        self.note(message)
+            .with_count(cadmpeg_core::decode::u64_from_index(count))
     }
 }
 

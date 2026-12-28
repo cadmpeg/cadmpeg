@@ -660,10 +660,13 @@ fn finish_decode(
     if row_colors.unbound != 0 {
         report
             .losses
-            .push(CatiaLossCode::AttributesVisualizationUnbound.note(format!(
-                "{} stored face color(s) bind to no transferred face.",
-                row_colors.unbound
-            )));
+            .push(CatiaLossCode::AttributesVisualizationUnbound.note_count(
+                row_colors.unbound,
+                format!(
+                    "{} stored face color(s) bind to no transferred face.",
+                    row_colors.unbound
+                ),
+            ));
     }
     let sheet_count = sketch::outer_sheet::transfer(
         ctx,
@@ -822,12 +825,15 @@ fn finish_decode(
             .map_or(0, |count| count)
     };
     if untransferred_line_profile_count > 0 {
-        report.losses.push(
-            (CatiaLossCode::GeometryLineProfileNotTransferred).note(format!(
-                "{untransferred_line_profile_count} consolidated line-profile record(s) retain \
+        report
+            .losses
+            .push(CatiaLossCode::GeometryLineProfileNotTransferred.note_count(
+                untransferred_line_profile_count,
+                format!(
+                    "{untransferred_line_profile_count} consolidated line-profile record(s) retain \
              exact line geometry but were not transferred by the active geometry route."
-            )),
-        );
+                ),
+            ));
     }
     if !native.zero_entity_support_runs.is_empty()
         || !native.zero_entity_edge_strides.is_empty()
@@ -921,13 +927,16 @@ bound_edge_stride_record_count = supports.bound_edge_strides,
     if formula_transfer.untransferred_formula_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryFormulasUntransferred.note(format!(
-                "{} formula(s) do not transfer, because their text has no reading, their \
+            .push(CatiaLossCode::HistoryFormulasUntransferred.note_count(
+                formula_transfer.untransferred_formula_count,
+                format!(
+                    "{} formula(s) do not transfer, because their text has no reading, their \
                  expression does not reproduce the stored value of their output, or a record \
                  states no single input or output. Each output with a stored value transfers as a \
                  parameter without an expression.",
-                formula_transfer.untransferred_formula_count
-            )));
+                    formula_transfer.untransferred_formula_count
+                ),
+            ));
     }
     if formula_transfer.external_formula_count
         + formula_transfer.external_relation_count
@@ -949,39 +958,51 @@ bound_edge_stride_record_count = supports.bound_edge_strides,
     if formula_transfer.inactive_formula_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryFormulasInactive.note(format!(
+            .push(CatiaLossCode::HistoryFormulasInactive.note_count(
+                formula_transfer.inactive_formula_count,
+                format!(
                 "{} inactive formula(s) do not transfer. They do not drive their outputs, which \
                  transfer with their stored values.",
                 formula_transfer.inactive_formula_count
-            )));
+            ),
+            ));
     }
     if formula_transfer.unchecked_formula_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryFormulasUnchecked.note(format!(
+            .push(CatiaLossCode::HistoryFormulasUnchecked.note_count(
+                formula_transfer.unchecked_formula_count,
+                format!(
                 "{} formula(s) transfer without a check against the stored value of their output, \
                  because an operand has no read value or a function has no neutral form.",
                 formula_transfer.unchecked_formula_count
-            )));
+            ),
+            ));
     }
     if formula_transfer.assumed_unit_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryParameterUnitAssumed.note(format!(
-                "{} parameter(s) of an area, volume, mass, or density type transfer with their \
+            .push(CatiaLossCode::HistoryParameterUnitAssumed.note_count(
+                formula_transfer.assumed_unit_count,
+                format!(
+                    "{} parameter(s) of an area, volume, mass, or density type transfer with their \
                  stored numbers read in units of the metre and the kilogram.",
-                formula_transfer.assumed_unit_count
-            )));
+                    formula_transfer.assumed_unit_count
+                ),
+            ));
     }
     report.losses.extend(knowledge_losses(&formula_transfer));
     if formula_transfer.unread_value_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryParameterValueUnread.note(format!(
-                "{} parameter(s) transfer without a value, because their stored value has no \
+            .push(CatiaLossCode::HistoryParameterValueUnread.note_count(
+                formula_transfer.unread_value_count,
+                format!(
+                    "{} parameter(s) transfer without a value, because their stored value has no \
                  reading.",
-                formula_transfer.unread_value_count
-            )));
+                    formula_transfer.unread_value_count
+                ),
+            ));
     }
     let unread_parameters =
         formula_transfer.unread_set_member_count + formula_transfer.legacy.unread;
@@ -1088,10 +1109,15 @@ legacy_named_value_count = legacy.named_values,
         );
     }
     if formula_transfer.legacy.unitless != 0 {
-        report.losses.push(CatiaLossCode::HistoryLegacyInlineQuantityUnread.note(format!(
-            "{} legacy value(s) transfer as stored numbers; their roles or types do not establish a physical quantity.",
-            formula_transfer.legacy.unitless
-        )));
+        report
+            .losses
+            .push(CatiaLossCode::HistoryLegacyInlineQuantityUnread.note_count(
+                formula_transfer.legacy.unitless,
+                format!(
+                    "{} legacy value(s) transfer as stored numbers; their roles or types do not establish a physical quantity.",
+                    formula_transfer.legacy.unitless
+                ),
+            ));
     }
     if formula_transfer.legacy.unnamed != 0 {
         let count = u64_from_index(formula_transfer.legacy.unnamed);
@@ -1199,86 +1225,7 @@ legacy_named_value_count = legacy.named_values,
             tolerance_transfer.secondary_tolerances,
         );
     }
-    if tolerance_transfer.unresolved_identity_collisions != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::SourceAnnotationCollision.note(format!(
-                "Retained {} PMI candidates with conflicting neutral identities",
-                tolerance_transfer.unresolved_identity_collisions
-            )));
-    }
-    if tolerance_transfer.unresolved_candidates != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiToleranceUntransferred.note(format!(
-                "Retained {} untransferred source geometric tolerances",
-                tolerance_transfer.unresolved_candidates
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_secondaries != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred.note(format!(
-                "Retained {} untransferred secondary geometric tolerance values",
-                tolerance_transfer.unresolved_secondaries
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_magnitudes != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
-                "Retained {} unread magnitudes of transferred geometric tolerances",
-                tolerance_transfer.unresolved_magnitudes
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_target_bindings != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(
-                "Retained {} unresolved PMI target-roster members in source records",
-                tolerance_transfer.unresolved_target_bindings
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_bindings != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiTopologyTargetUnresolved.note(format!(
-                "Retained {} source shape-aspect components without neutral face, edge, or plane bindings",
-                tolerance_transfer.unresolved_bindings
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_datum_systems != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiDatumSystemUnresolved.note(format!(
-                "Retained {} unresolved PMI datum systems in source records",
-                tolerance_transfer.unresolved_datum_systems
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_semantics != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiSemanticsUnresolved.note(format!(
-                "Retained unassigned fields for {} source geometric tolerances",
-                tolerance_transfer.unresolved_semantics
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_field_keys != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::AttributesPmiFieldKeyUnresolved.note(format!(
-                "Retained unbound source field keys for {} geometric tolerances",
-                tolerance_transfer.unresolved_field_keys
-            )));
-    }
-    if tolerance_transfer.unresolved_composite_links != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiCompositeLinkUntransferred.note(format!(
-                "Retained {} composite tolerance relationships without neutral links",
-                tolerance_transfer.unresolved_composite_links
-            )),
-        );
-    }
+    report.losses.extend(tolerance_losses(&tolerance_transfer));
     let owners = transfer_presentation(
         ctx,
         scene.as_ref(),
@@ -1380,13 +1327,105 @@ legacy_named_value_count = legacy.named_values,
     Ok(decoded)
 }
 
+fn tolerance_losses(
+    transfer: &crate::pmi::geometric_tolerance::Transfer,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
+    let mut charge = |count: usize, code: CatiaLossCode, message: String| {
+        if count != 0 {
+            losses.push(code.note_count(count, message));
+        }
+    };
+    charge(
+        transfer.unresolved_identity_collisions,
+        CatiaLossCode::SourceAnnotationCollision,
+        format!(
+            "Retained {} PMI candidates with conflicting neutral identities",
+            transfer.unresolved_identity_collisions
+        ),
+    );
+    charge(
+        transfer.unresolved_candidates,
+        CatiaLossCode::AttributesPmiToleranceUntransferred,
+        format!(
+            "Retained {} untransferred source geometric tolerances",
+            transfer.unresolved_candidates
+        ),
+    );
+    charge(
+        transfer.unresolved_secondaries,
+        CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred,
+        format!(
+            "Retained {} untransferred secondary geometric tolerance values",
+            transfer.unresolved_secondaries
+        ),
+    );
+    charge(
+        transfer.unresolved_magnitudes,
+        CatiaLossCode::AttributesPmiMagnitudeUnresolved,
+        format!(
+            "Retained {} unread magnitudes of transferred geometric tolerances",
+            transfer.unresolved_magnitudes
+        ),
+    );
+    charge(
+        transfer.unresolved_target_bindings,
+        CatiaLossCode::AttributesPmiTargetRosterUnresolved,
+        format!(
+            "Retained {} unresolved PMI target-roster members in source records",
+            transfer.unresolved_target_bindings
+        ),
+    );
+    charge(
+        transfer.unresolved_bindings,
+        CatiaLossCode::AttributesPmiTopologyTargetUnresolved,
+        format!(
+            "Retained {} source shape-aspect components without neutral face, edge, or plane bindings",
+            transfer.unresolved_bindings
+        ),
+    );
+    charge(
+        transfer.unresolved_datum_systems,
+        CatiaLossCode::AttributesPmiDatumSystemUnresolved,
+        format!(
+            "Retained {} unresolved PMI datum systems in source records",
+            transfer.unresolved_datum_systems
+        ),
+    );
+    charge(
+        transfer.unresolved_semantics,
+        CatiaLossCode::AttributesPmiSemanticsUnresolved,
+        format!(
+            "Retained unassigned fields for {} source geometric tolerances",
+            transfer.unresolved_semantics
+        ),
+    );
+    charge(
+        transfer.unresolved_field_keys,
+        CatiaLossCode::AttributesPmiFieldKeyUnresolved,
+        format!(
+            "Retained unbound source field keys for {} geometric tolerances",
+            transfer.unresolved_field_keys
+        ),
+    );
+    charge(
+        transfer.unresolved_composite_links,
+        CatiaLossCode::AttributesPmiCompositeLinkUntransferred,
+        format!(
+            "Retained {} composite tolerance relationships without neutral links",
+            transfer.unresolved_composite_links
+        ),
+    );
+    losses
+}
+
 fn knowledge_losses(
     transfer: &formula::FormulaTransfer,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let mut losses = Vec::new();
     let mut charge = |count: usize, code: CatiaLossCode, message: &str| {
         if count != 0 {
-            losses.push(code.note(format!("{count} {message}")));
+            losses.push(code.note_count(count, format!("{count} {message}")));
         }
     };
     charge(
