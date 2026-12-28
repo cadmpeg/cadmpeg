@@ -1863,7 +1863,7 @@ pub(super) struct CreoCurveParameterRecord<'a> {
     skipped_references: ProjectSeq<'a, crate::curve::CurveParameterReference, u32>,
     references: ProjectSeq<'a, crate::curve::CurveParameterReference, CurveReference<'a>>,
     opaque_spans: ProjectSeq<'a, crate::curve::CurveParameterOpaqueSpan, CurveOpaqueSpan<'a>>,
-    reference_geometry: [u32; 2],
+    reference_geometry: [Option<u32>; 2],
     suffix: &'static str,
     suffix_candidate_count: Option<usize>,
     pub(super) offset: usize,

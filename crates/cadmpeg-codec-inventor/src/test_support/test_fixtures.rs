@@ -858,6 +858,86 @@ fn primary_envelope_fixture_with_carrier_and_failures(
     file
 }
 
+pub(crate) struct CompanionSegmentSpec<'a> {
+    pub(crate) display_name: &'a str,
+    pub(crate) segment_id: [u8; 16],
+    pub(crate) type_name: &'a str,
+    pub(crate) version: u8,
+    pub(crate) records: &'a [([u8; 16], Vec<u8>)],
+}
+
+pub(crate) fn companion_rse_streams(
+    schema: u32,
+    segments: &[CompanionSegmentSpec<'_>],
+) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    out.push(("RSeStorage/V1/RSeDb".to_owned(), database_fixture(schema)));
+    out.push((
+        "RSeStorage/RSeDbRevisionInfo".to_owned(),
+        revision_fixture(),
+    ));
+    let identities: Vec<SegmentIdentity> = segments
+        .iter()
+        .map(|spec| SegmentIdentity {
+            display_name: Box::leak(spec.display_name.to_owned().into_boxed_str()),
+            segment_id: spec.segment_id,
+            type_name: Box::leak(spec.type_name.to_owned().into_boxed_str()),
+        })
+        .collect();
+    let mut reg_bytes = Vec::new();
+    push_u32(
+        &mut reg_bytes,
+        u32::try_from(identities.len()).expect("segment count fits u32"),
+    );
+    for (ident, spec) in identities.iter().zip(segments.iter()) {
+        push_utf16(&mut reg_bytes, ident.display_name);
+        reg_bytes.extend_from_slice(&ident.segment_id);
+        push_fields(&mut reg_bytes, "20*16 u32:3 u32:1");
+        for value in 4..9 {
+            push_u32(&mut reg_bytes, value);
+        }
+        push_u32(&mut reg_bytes, 9);
+        push_utf16(&mut reg_bytes, ident.type_name);
+        push_u32(&mut reg_bytes, 10);
+        push_u32(&mut reg_bytes, 11);
+        push_version(&mut reg_bytes, spec.version);
+        push_fields(&mut reg_bytes, "u32:12 20*16 30*9");
+        reg_bytes.extend_from_slice(&ident.segment_id);
+        push_fields(&mut reg_bytes, "u32:13 u32:2 u32:14 i16:-1 i16:2");
+        for value in 15_u16..21 {
+            reg_bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        reg_bytes.extend_from_slice(&21_u16.to_le_bytes());
+    }
+    push_fields(&mut reg_bytes, "u16:22 u16:23 u32:1 61*16 u32:0");
+    out.push(("RSeStorage/RSeSegInfo".to_owned(), reg_bytes));
+
+    for (idx, (ident, spec)) in identities.iter().zip(segments.iter()).enumerate() {
+        let token = format!("seg{idx}");
+        let layout: Vec<([u8; 16], usize)> = spec
+            .records
+            .iter()
+            .map(|(type_id, payload)| (*type_id, payload.len()))
+            .collect();
+        let payloads: Vec<&[u8]> = spec
+            .records
+            .iter()
+            .map(|(_, payload)| payload.as_slice())
+            .collect();
+        let decl = EnvelopeDeclarations {
+            schema,
+            design_version: spec.version,
+            brep_version: spec.version,
+            ..EnvelopeDeclarations::default()
+        };
+        let meta = meta_stream_fixture(ident, &layout, decl, 1, None);
+        let bulk = bulk_stream_fixture_at_version(&payloads, 1, spec.version);
+        out.push((format!("RSeStorage/M{token}"), meta));
+        out.push((format!("RSeStorage/B{token}"), bulk));
+    }
+    out
+}
+
 fn database_fixture(schema: u32) -> Vec<u8> {
     let mut bytes = vec![0x21; 16];
     push_u32(&mut bytes, schema);
