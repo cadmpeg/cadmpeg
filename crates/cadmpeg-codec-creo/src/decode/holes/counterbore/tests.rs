@@ -285,6 +285,39 @@ fn a_counterbore_with_two_circles_per_cylinder_gets_its_entry_direction_and_span
 
 #[test]
 fn counterbore_dimensions_ignores_another_hole_sharing_cbore_radius() {
+    let (scan, ir) = two_counterbores_of_one_outer_radius();
+    let carriers = SourceUnitCarriers::default();
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &carriers, 40),
+        Some((8.0, 20.0, 5.0))
+    );
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &carriers, 41),
+        Some((12.0, 20.0, 5.0))
+    );
+}
+
+#[test]
+fn a_counterbore_without_its_own_table_takes_the_one_that_its_radius_proves() {
+    let (mut scan, ir) = two_counterbores_of_one_outer_radius();
+    let carriers = SourceUnitCarriers::default();
+    scan.features.definitions.remove(0);
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &carriers, 40),
+        Some((12.0, 20.0, 5.0))
+    );
+    scan.features.definitions.clear();
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &carriers, 40),
+        None
+    );
+}
+
+/// Holes 40 and 41 with bore radii 4 and 6 and one counterbore radius.
+fn two_counterbores_of_one_outer_radius() -> (
+    crate::container::ContainerScan<'static>,
+    cadmpeg_ir::document::CadIr,
+) {
     let mut scan = crate::test_support::empty_container_scan();
     let entry_end = b"\xe3\x00\x00\xe2\x00\x18\xe5\xe2\x18\x18\x18";
     let mut feat_defs =
@@ -372,13 +405,5 @@ fn counterbore_dimensions_ignores_another_hole_sharing_cbore_radius() {
         411,
         cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 10.0),
     ));
-    let carriers = SourceUnitCarriers::default();
-    assert_eq!(
-        super::counterbore_dimensions(&scan, &ir, &carriers, 40),
-        Some((8.0, 20.0, 5.0))
-    );
-    assert_eq!(
-        super::counterbore_dimensions(&scan, &ir, &carriers, 41),
-        Some((12.0, 20.0, 5.0))
-    );
+    (scan, ir)
 }
