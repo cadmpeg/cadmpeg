@@ -45,7 +45,7 @@ use cadmpeg_ir::queries::state_view::ResolvedState;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::string_values::{string_values, strings_in};
+use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_lower::freeze::{current_is_after, Boundary, Effect, FreezeCut, Step, Timeline};
 use cadmpeg_lower::lowering::lowering_report;
