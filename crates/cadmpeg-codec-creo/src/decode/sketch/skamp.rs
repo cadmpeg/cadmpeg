@@ -394,25 +394,11 @@ pub(in crate::decode) fn unique_decoded_section_segment(
 pub(in crate::decode) fn section_segment_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<&crate::feature::definitions::FeatureSegment> {
-    let mut rows = Vec::new();
-    if let Some(table) = definition.segments.as_ref() {
-        rows.extend(table.rows.ordinary());
-    }
-    rows
-}
-
-pub(in crate::decode) fn complete_section_segment_rows(
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> Vec<&crate::feature::definitions::FeatureSegment> {
-    let mut rows = Vec::new();
-    if let Some(table) = definition
+    definition
         .segments
         .as_ref()
-        .filter(|table| table.is_complete())
-    {
-        rows.extend(table.rows.ordinary());
-    }
-    rows
+        .map(|table| table.rows.ordinary().collect())
+        .unwrap_or_default()
 }
 
 pub(super) fn section_skamp_point_entity_id(

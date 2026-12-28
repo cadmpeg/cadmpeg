@@ -7,7 +7,7 @@ use super::super::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_entity_geometry,
 };
 use super::super::sketch::radii::trim_segment_id;
-use super::super::sketch::skamp::complete_section_segment_rows;
+use super::super::sketch::skamp::section_segment_rows;
 use super::super::sketch_ids::model_sketch_id;
 use super::super::sweep::profiles::connected_sketch_profile_vertices;
 use super::super::sweep::surfaces::{
@@ -168,8 +168,13 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         let Some(sketch_id) = model_sketch_id(scan, definition) else {
             continue;
         };
+        let segments = definition
+            .segments
+            .as_ref()
+            .filter(|table| table.is_complete())
+            .map(|_| section_segment_rows(definition))
+            .unwrap_or_default();
         if let Some(section) = source_carriers.section(&sketch_id) {
-            let segments = complete_section_segment_rows(definition);
             for id in profile_segment_ids(definition.identity.id(), &segments, &section.profiles) {
                 insert_generating_segment_id(&mut generating_ids, id);
             }
@@ -181,7 +186,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 feature_id,
                 &scan.features.entity_tables,
                 order,
-                complete_section_segment_rows(definition)
+                segments
                     .iter()
                     .filter(|segment| {
                         generating_ids.contains(&segment.external_id)
@@ -210,7 +215,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 crate::surface::SurfaceKind::Spline,
             ),
         };
-        for segment in complete_section_segment_rows(definition)
+        for segment in segments
             .iter()
             .filter(|segment| generating_ids.contains(&segment.external_id))
         {

@@ -12,7 +12,7 @@ use super::super::sketch::geometry::{
 };
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch::radii::trim_segment_id;
-use super::super::sketch::skamp::complete_section_segment_rows;
+use super::super::sketch::skamp::section_segment_rows;
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -439,7 +439,13 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         };
         let points = resolved_section_points(ctx, definition)?;
         let solved = extrusion_solved_segment_ids(definition);
-        for segment in complete_section_segment_rows(definition)
+        let segments = definition
+            .segments
+            .as_ref()
+            .filter(|table| table.is_complete())
+            .map(|_| section_segment_rows(definition))
+            .unwrap_or_default();
+        for segment in segments
             .iter()
             .filter(|segment| solved.contains(&segment.external_id))
         {
