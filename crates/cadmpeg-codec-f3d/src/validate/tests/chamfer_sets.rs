@@ -33,6 +33,13 @@ fn a_set_can_name_a_record_of_its_scope_without_a_decoded_owner() {
         .collect::<Vec<_>>();
     assert!(!angles.is_empty());
     let group = sets[0].group_record_index.expect("an edge group");
+    let member = stored
+        .design_construction_operand_groups
+        .iter()
+        .find(|stored| stored.record_index == group)
+        .expect("the edge group")
+        .members()[0]
+        .value;
     let findings = |edit: Edit<'_>, is_decoded: &dyn Fn(u32) -> bool| {
         let mut native = stored.clone();
         native
@@ -82,8 +89,10 @@ fn a_set_can_name_a_record_of_its_scope_without_a_decoded_owner() {
     assert_eq!(findings(&as_stored, &|_| true), 0);
     assert_eq!(findings(&as_stored, &|_| false), 0);
     assert_eq!(findings(&as_stored, &|record| !angles.contains(&record)), 0);
-    let errors: [(&str, Edit<'_>); 4] = [
+    let errors: [(&str, Edit<'_>); 6] = [
         ("an edge group", &equal(group)),
+        ("a set", &equal(sets[0].record_index)),
+        ("a member of an edge group", &equal(member)),
         ("a record outside the scope", &equal(u32::MAX)),
         ("the angle and the distance exchanged", &exchanged),
         ("one owner for two distances", &same),

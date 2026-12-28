@@ -8,8 +8,8 @@ use std::collections::HashSet;
 /// and face groups, the scope itself, and, for each value of its specification, an owner of
 /// its scope whose parameter belongs to the namespace of that value, a fixed scalar, or a
 /// record without a decoded owner. In a scope without fixed scalars, the reference table
-/// lists such a record, and it is no operand group. The kinds of two decoded distance owners
-/// make a pair. A set
+/// lists such a record, and it is no operand group, no member of one, and no set. The kinds of
+/// two decoded distance owners make a pair. A set
 /// with both groups names a role-`0x08` edge group and a role-`0x10` face group;
 /// a set with two distances or an angle, or in another frame than the one that
 /// `f3d.md` states, names them in either order.
@@ -69,11 +69,19 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         let lanes = scope.fixed_chamfer_parameters().map_or([None; 2], |fixed| {
             fixed.lanes().map(|lane| lane.map(|lane| lane.record_index))
         });
+        let is_other_part = |record: u32| {
+            list.sets.iter().any(|set| set.record_index == record)
+                || ctx
+                    .operand_groups_by_index
+                    .iter()
+                    .filter(|((stream, _), _)| *stream == native_stream)
+                    .any(|((_, group_index), group)| {
+                        *group_index == record || group.has_member(record)
+                    })
+        };
         let is_unowned = |record: u32| {
-            let key = (native_stream, record);
-            let is_listed =
-                || scope.names_record(record) && !ctx.operand_groups_by_index.contains_key(&key);
-            !ctx.owners_by_index.contains_key(&key) && (lanes[0].is_some() || is_listed())
+            !ctx.owners_by_index.contains_key(&(native_stream, record))
+                && (lanes[0].is_some() || scope.names_record(record) && !is_other_part(record))
         };
         let fits = |record: u32, kinds: &[&str]| {
             lanes.contains(&Some(record)) || is_unowned(record) || owned_kind(record, kinds)
