@@ -842,6 +842,7 @@ pub(crate) fn project(
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
         sketches.append(scope_sketches);
+        sketches.append(body_projected.sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),

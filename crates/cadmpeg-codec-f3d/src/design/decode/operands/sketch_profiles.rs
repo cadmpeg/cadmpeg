@@ -1168,11 +1168,13 @@ pub(super) fn parse_profile_region_groups(
 
 pub(super) const SKETCHLESS_PROFILE_CHAIN_MARKER: [u8; 6] = [1, 1, 0, 0, 0, 0];
 
-pub(super) fn sketchless_profile_selection_asset(
+/// The asset GUID and the owner text of a selection whose chain record names no
+/// Sketch.
+fn sketchless_profile_selection(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     header: &DesignRecordHeader,
-) -> Option<String> {
+) -> Option<(String, String)> {
     use crate::layout::compact_reference_sketchless_profile_chain_record as compact_chain;
     use crate::layout::typed_reference_sketchless_profile_chain_record as typed_chain;
     let start = usize::try_from(header.byte_offset).ok()?;
@@ -1229,7 +1231,147 @@ pub(super) fn sketchless_profile_selection_asset(
     {
         return None;
     }
-    Some(asset_guid)
+    Some((asset_guid, owner_text))
+}
+
+/// The selection of an Extrude whose sole profile member names no Sketch, with
+/// its stored rings.
+pub(crate) struct SketchlessProfile {
+    pub(crate) scope_id: String,
+    pub(crate) asset_guid: String,
+    /// Whether the asset GUID is not the one of the Design.
+    pub(crate) is_foreign: bool,
+    pub(crate) owner_text: String,
+    /// The profile normal that the scope stores.
+    pub(crate) normal: cadmpeg_ir::math::Vector3,
+    pub(crate) groups:
+        Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup>,
+}
+
+pub(crate) fn sketchless_profiles(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    groups: &[DesignConstructionOperandGroup],
+    headers: &[DesignRecordHeader],
+    extrusions: &[crate::design::extrusions::Extrusion<'_>],
+) -> Result<Vec<SketchlessProfile>, CodecError> {
+    use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    let headers = indexed_operand_headers(headers);
+    let mut found = Vec::new();
+    for extrusion in extrusions {
+        if !matches!(
+            extrusion.profile,
+            ProfileRef::Planar(PlanarProfileRef::Native(_))
+        ) {
+            continue;
+        }
+        let scope = extrusion.scope;
+        let Some((stream, prologue)) = native_stream(&scope.id).zip(scope.extrude_prologue())
+        else {
+            continue;
+        };
+        let mut profiles = groups.iter().filter(|group| {
+            group.scope_record_index == scope.record_index
+                && group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
+                && native_stream(&group.id) == Some(stream)
+        });
+        let (Some(group), None) = (profiles.next(), profiles.next()) else {
+            continue;
+        };
+        let [member] = group.members() else {
+            continue;
+        };
+        let Some(header) = headers.get(&(stream, member.value)) else {
+            continue;
+        };
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+        else {
+            continue;
+        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let records = scan.design_record_offsets(&entry.name)?;
+        let Some((asset_guid, owner_text)) = sketchless_profile_selection(bytes, &records, header)
+        else {
+            continue;
+        };
+        if cadmpeg_core::text::is_guid_hyphenated(&owner_text) {
+            continue;
+        }
+        let Some((normal, _)) = pick_normal(bytes, prologue) else {
+            continue;
+        };
+        let Some(groups) = sketchless_rings(ctx, bytes, &records, header.record_index)? else {
+            continue;
+        };
+        found.push(SketchlessProfile {
+            scope_id: scope.id.clone(),
+            is_foreign: is_foreign_asset(&asset_guid, scan.design_asset_guid()),
+            asset_guid,
+            owner_text,
+            normal,
+            groups,
+        });
+    }
+    Ok(found)
+}
+
+impl SketchlessProfile {
+    /// The stored kind of an entry whose kind is read by assumption.
+    pub(crate) fn assumed_kind(&self) -> Option<u32> {
+        self.groups
+            .iter()
+            .flat_map(|group| std::iter::once(&group.region).chain(&group.further))
+            .flatten()
+            .flat_map(|ring| &ring.entries)
+            .find_map(|entry| entry.assumed_kind)
+    }
+}
+
+/// The region groups of the identity record behind the selection record
+/// `record_index`.
+fn sketchless_rings(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+) -> Result<
+    Option<Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup>>,
+    CodecError,
+> {
+    let Some((start, end)) = sketchless_rings_span(bytes, records, record_index) else {
+        return Ok(None);
+    };
+    for kinds in [TYPED_ENTRY_KINDS, COMPACT_ENTRY_KINDS] {
+        if let Some(groups) = parse_profile_region_groups(ctx, bytes, start, end, kinds)? {
+            return Ok(Some(groups));
+        }
+    }
+    Ok(None)
+}
+
+fn sketchless_rings_span(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+) -> Option<(usize, usize)> {
+    let identity_index = record_index.checked_add(3)?;
+    let &identity_at = records.offsets(identity_index).first()?;
+    let zeros = identity_at + compact_profile_identity::ZERO_RUN_10;
+    let mut start = identity_at + compact_profile_identity::SELECTION_REFERENCE;
+    if bytes.get(zeros..start) != Some(&[0; 10][..]) {
+        return None;
+    }
+    let (target, _) = take_reference(bytes, &mut start)?.local()?;
+    let end = next_indexed_record_offset(bytes, zeros)?;
+    (target == u64::from(record_index)
+        && indexed_record_header_at(bytes, end)?.record_index == identity_index)
+        .then_some((start, end))
+}
+
+fn is_foreign_asset(asset_guid: &str, design_asset_guid: Option<&str>) -> bool {
+    design_asset_guid.is_some_and(|design| !design.eq_ignore_ascii_case(asset_guid))
 }
 
 pub(super) fn sketchless_profile_selection_loss(
@@ -1238,9 +1380,7 @@ pub(super) fn sketchless_profile_selection_loss(
     asset_guid: &str,
     design_asset_guid: Option<&str>,
 ) -> LossNote {
-    let foreign =
-        design_asset_guid.is_some_and(|design_guid| !design_guid.eq_ignore_ascii_case(asset_guid));
-    let message = if foreign {
+    let message = if is_foreign_asset(asset_guid, design_asset_guid) {
         format!(
             "Feature {feature}: profile selection record {selection_record} has a chain record that names no Sketch; its asset GUID {asset_guid} is not the Design's asset GUID, and the profile stays native."
         )
@@ -1304,8 +1444,7 @@ pub(crate) fn sketchless_profile_selection_losses(
             let records = records_by_stream
                 .entry(stream)
                 .or_insert_with(|| IndexedRecordOffsets::build(bytes));
-            let Some(asset_guid) = sketchless_profile_selection_asset(bytes, records, header)
-            else {
+            let Some((asset_guid, _)) = sketchless_profile_selection(bytes, records, header) else {
                 continue;
             };
             losses.push(sketchless_profile_selection_loss(
