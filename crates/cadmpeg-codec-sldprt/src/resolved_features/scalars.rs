@@ -1,5 +1,6 @@
 //! Named scalar records, operands and feature object names.
 
+use super::names::name_end;
 use super::parameter_classes::{ambiguous_count_cell, count_cell, count_trailer};
 use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
@@ -9,6 +10,7 @@ use super::{
     SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
 use crate::declaration::schema_one_declarations;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
     FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
@@ -42,9 +44,6 @@ pub(crate) fn stating<T>(
     scalars
 }
 
-/// The start of a counted UTF-16 string.
-const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
-
 pub(crate) fn named_scalars(
     payload: &[u8],
     parent: &str,
@@ -64,7 +63,7 @@ pub(crate) fn named_scalars(
         // The value of a string parameter is a string, which no dimension holds.
         if payload
             .get(value_offset..)
-            .is_some_and(|value| value.starts_with(STRING_MARKER))
+            .is_some_and(|value| value.starts_with(&STRING_MARKER))
         {
             continue;
         }
@@ -147,17 +146,7 @@ pub(super) fn short_header_witnesses(
         let Some(name_offset) = usize::try_from(name.offset).ok() else {
             continue;
         };
-        let Some(units) = name_offset
-            .checked_add(NAME_MARKER.len())
-            .and_then(|at| payload.get(at))
-            .copied()
-        else {
-            continue;
-        };
-        let Some(header) = name_offset
-            .checked_add(NAME_MARKER.len() + 1)
-            .and_then(|at| at.checked_add(usize::from(units).checked_mul(2)?))
-        else {
+        let Some(header) = name_end(payload, name_offset) else {
             continue;
         };
         let Some(value) = scalar_value_offset(payload, name_offset, padded) else {
@@ -214,8 +203,7 @@ pub(super) fn short_header_witnesses(
 pub(super) fn is_loose(payload: &[u8], name: &FeatureInputName) -> bool {
     let read = || {
         let at = usize::try_from(name.offset).ok()?;
-        let units = usize::from(*payload.get(at.checked_add(NAME_MARKER.len())?)?);
-        let header = at + NAME_MARKER.len() + 1 + units * 2;
+        let header = name_end(payload, at)?;
         let after = payload.get(header..)?.strip_prefix(SCALAR_HEADER)?;
         let trailer = after.get(size_of::<f64>()..)?;
         let next = trailer.get(class_reference::CLASS_REFERENCE..)?;
@@ -238,10 +226,7 @@ pub(super) fn scalar_value_offset(
     name_offset: usize,
     padded: bool,
 ) -> Option<usize> {
-    let units = usize::from(*payload.get(name_offset.checked_add(NAME_MARKER.len())?)?);
-    let header_offset = name_offset
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)?;
+    let header_offset = name_end(payload, name_offset)?;
     if let Some(value_offset) = scalar_header_end(payload, header_offset) {
         return Some(value_offset);
     }
@@ -296,10 +281,7 @@ pub(super) fn padded_header(payload: &[u8], names: &[FeatureInputName]) -> bool 
 }
 
 fn value_only_header_end(payload: &[u8], name_offset: usize) -> Option<usize> {
-    let units = usize::from(*payload.get(name_offset.checked_add(NAME_MARKER.len())?)?);
-    let header_offset = name_offset
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)?;
+    let header_offset = name_end(payload, name_offset)?;
     let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
     (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER)).then_some(header_end)
 }

@@ -2,8 +2,11 @@
 
 use super::{is_class_token, NAME_MARKER};
 use crate::declaration::{schema_one_declarations, Declaration};
+use crate::framed_string::text_range;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputClass, FeatureInputName, FeatureInputOperandKind};
+use std::ops::Range;
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 
@@ -81,6 +84,20 @@ pub(crate) fn name_marker(payload: &[u8]) -> [u8; 5] {
     name_marker
 }
 
+/// The most UTF-16 code units of an object's name.
+const NAME_UNITS_MAX: usize = 128;
+
+/// The code units of the name behind the two bytes of the class token at `token_at`.
+pub(super) fn object_name(payload: &[u8], token_at: usize) -> Option<Range<usize>> {
+    text_range(payload, token_at.checked_add(size_of::<u16>())?)
+        .filter(|text| (1..=NAME_UNITS_MAX).contains(&(text.len() / 2)))
+}
+
+/// Where the name behind the class token at `token_at` ends.
+pub(super) fn name_end(payload: &[u8], token_at: usize) -> Option<usize> {
+    text_range(payload, token_at.checked_add(size_of::<u16>())?).map(|text| text.end)
+}
+
 fn payload_name_candidates(
     payload: &[u8],
 ) -> impl Iterator<Item = (usize, Option<ObjectId>, &[u8])> {
@@ -93,13 +110,10 @@ fn payload_name_candidates(
         Some(offset)
     })
     .filter_map(move |offset| {
-        let range = crate::framed_string::text_range(payload, offset + 2)?;
-        if !(1..=128).contains(&(range.len() / 2)) {
-            return None;
-        }
-        let end = range.end;
-        let units = payload.get(range)?;
-        let object_id = end
+        let text = object_name(payload, offset)?;
+        let units = payload.get(text.clone())?;
+        let object_id = text
+            .end
             .checked_add(8)
             .and_then(|position| View::u32_le_at(payload, position))
             .and_then(|value| ObjectId::try_from(value).ok());
@@ -187,8 +201,7 @@ fn name_class_token(payload: &[u8]) -> Option<u16> {
         if !is_class_token(token) {
             return None;
         }
-        let range = crate::framed_string::text_range(payload, token_offset + 2)?;
-        (1..=128).contains(&(range.len() / 2)).then_some(token)
+        object_name(payload, token_offset).map(|_| token)
     })
 }
 

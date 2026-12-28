@@ -2,13 +2,14 @@
 //! their prefix and placement, the reference dimension and the dimension tolerance.
 
 use super::{
-    before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, FFFEFF, LONG_REF_EXTRA,
-    LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
+    before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, PLACEMENT_GAPS,
+    TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
 };
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
 use crate::carchive::rules::favhandle::view_block_end;
 use crate::carchive::rules::frame::frame;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::reference_dimension_prefix as ref_dim_prefix;
@@ -61,7 +62,7 @@ const SPATIAL_OPERANDS: usize = 2;
 const SPATIAL_BLOCK_LENS: [usize; 2] = [16, 18];
 
 fn spatial_form(r: &Reader<'_>) -> bool {
-    if r.eq(r.p + 12, &FFFEFF)
+    if r.eq(r.p + 12, &STRING_MARKER)
         || !matches!(r.pu32(r.p + spatial_head::FLAG), Ok(0 | 1))
         || !r.zeros(
             r.p + spatial_head::ZEROS,
@@ -99,7 +100,7 @@ fn spatial_operands(r: &mut Reader<'_>) -> Res<()> {
     }
     let lens: Vec<usize> = SPATIAL_BLOCK_LENS
         .into_iter()
-        .filter(|len| r.eq(r.p + *len, &FFFEFF))
+        .filter(|len| r.eq(r.p + *len, &STRING_MARKER))
         .collect();
     if let [len] = lens.as_slice() {
         r.skip(*len);
@@ -172,7 +173,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
         // No layout is stated between 7000 and 8000: the gap of 7000 or of 8000 after which a `CString` stands.
         let found = [DISPLAY_GAP_7000, DISPLAY_GAP_BEFORE_11000]
             .into_iter()
-            .find(|&gap| r.eq(r.p + gap, &FFFEFF));
+            .find(|&gap| r.eq(r.p + gap, &STRING_MARKER));
         if let Some(gap) = found {
             r.layout_assumptions.push(format!(
                 "display dimension of swVersion {version}: assume a {gap}-byte gap before its string"
@@ -187,7 +188,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
         DISPLAY_GAP_LATE
     };
     r.skip(gap);
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     } else {
         return Err(bad("display dim: no string (pre-14000 form)"));
@@ -226,7 +227,7 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
         let end = (r.p + 64).min(r.len());
         let has_marker = r.b[r.p.min(end)..end]
             .windows(3)
-            .any(|w| w == [0xff, 0xfe, 0xff]);
+            .any(|w| w == STRING_MARKER);
         if has_marker {
             let mut j = r.p;
             while j < r.p + 64 && j + 4 < r.len() {
@@ -347,7 +348,8 @@ const DIM_HANDLE_LEAD: usize = 42;
 
 const DIM_HANDLE_RELATION_LEAD: usize = 56;
 
-const SK_DIM_HANDLE_HEAD: usize = 12;
+/// The bytes of a sketch dimension handle after its first reference.
+const SK_DIM_HANDLE_HEAD: usize = 10;
 
 /// The u32 `8` and u32 `16` before a sketch dimension handle's last values.
 const SK_DIM_HANDLE_END_MARK: [u8; 8] = [8, 0, 0, 0, 16, 0, 0, 0];
@@ -383,7 +385,7 @@ pub(crate) fn late_unit_words_end(r: &Reader<'_>) -> Option<usize> {
                         .is_ok_and(|w| w != 0 && w <= SK_DIM_UNIT_WORD_MAX)
                 })
                 && r.zeros(r.p + z + 6, SK_DIM_UNIT_WORDS)
-                && r.eq(r.p + z + 6 + SK_DIM_UNIT_WORDS, &FFFEFF)
+                && r.eq(r.p + z + 6 + SK_DIM_UNIT_WORDS, &STRING_MARKER)
         })
         .map(|z| r.p + z + 6 + SK_DIM_UNIT_WORDS)
 }
@@ -396,7 +398,7 @@ pub(crate) fn unit_list_tail(r: &mut Reader<'_>) -> Res<()> {
     if flag(r.p + 4)
         && flag(r.p + 6)
         && r.zeros(r.p + 8, 2)
-        && r.eq(r.p + SK_DIM_UNIT_WORDS, &FFFEFF)
+        && r.eq(r.p + SK_DIM_UNIT_WORDS, &STRING_MARKER)
     {
         r.skip(SK_DIM_UNIT_WORDS);
         return Ok(());
@@ -405,11 +407,9 @@ pub(crate) fn unit_list_tail(r: &mut Reader<'_>) -> Res<()> {
         r.p = end;
         return Ok(());
     }
-    let Some(z) = (0..SK_DIM_UNIT_TAIL_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &FFFEFF))
-    else {
-        return Err(bad(format!("dimension handle unit tail at +{}", r.p)));
-    };
-    r.skip(z);
+    r.p = r
+        .string_after_zeros(r.p, SK_DIM_UNIT_TAIL_REACH - 1)
+        .ok_or_else(|| bad(format!("dimension handle unit tail at +{}", r.p)))?;
     Ok(())
 }
 
@@ -422,11 +422,8 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     if c.as_deref() == Some(SPATIAL_DIM_HANDLE) && spatial_form(r) {
         spatial_operands(r)?;
     } else {
-        r.skip(if r.eq(r.p, &LONG_REF_MARK) {
-            SK_DIM_HANDLE_HEAD + LONG_REF_EXTRA
-        } else {
-            SK_DIM_HANDLE_HEAD
-        });
+        r.p = r.tag_end(r.p);
+        r.skip(SK_DIM_HANDLE_HEAD);
         let mut units = Vec::new();
         if r.zeros(r.p, SK_DIM_UNIT_LEAD) && objat(r, r.p + SK_DIM_UNIT_LEAD + 2) {
             // A list of entity handles, each after a u16, then u16 `0`, `1` or `2`, three
@@ -452,7 +449,7 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
             unit_list_tail(r)?;
         }
     }
-    if r.eq(r.p, &[1, 0, 0, 0]) && r.eq(r.p + 4, &FFFEFF) {
+    if r.eq(r.p, &[1, 0, 0, 0]) && r.eq(r.p + 4, &STRING_MARKER) {
         // u32 `1` before the strings.
         r.skip(4);
     }
@@ -482,14 +479,14 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     });
     let tail = if count { 282 } else { 310 };
     let long = tail + SK_DIM_HANDLE_LONG_TAIL;
-    if !objat(r, r.p + tail) && r.eq(r.p + long, &FFFEFF) && objat(r, r.p + long + 4) {
+    if !objat(r, r.p + tail) && r.eq(r.p + long, &STRING_MARKER) && objat(r, r.p + long + 4) {
         r.skip(long);
         note_handle_value(r, r.p)?;
         strs.push(V::from(r.cstring()?));
         return Ok(list(strs));
     }
     // The empty string of the end block takes four bytes.
-    note_handle_value(r, r.p + tail - FFFEFF.len() - 1)?;
+    note_handle_value(r, r.p + tail - STRING_MARKER.len() - 1)?;
     r.skip(tail);
     Ok(list(strs))
 }
@@ -500,7 +497,7 @@ fn note_handle_value(r: &mut Reader<'_>, end: usize) -> Res<()> {
     const BLOCK: usize = 24;
     let block = end
         .checked_sub(BLOCK)
-        .filter(|&block| r.eq(end, &FFFEFF) && r.eq(block, &SK_DIM_HANDLE_END_MARK));
+        .filter(|&block| r.eq(end, &STRING_MARKER) && r.eq(block, &SK_DIM_HANDLE_END_MARK));
     if let Some(block) = block {
         r.handle_value = Some(r.pf64(block + BLOCK - 8)?);
     }
@@ -516,10 +513,10 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
     for _ in 0..4 {
         r.cstring()?;
     }
-    if !r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF) {
+    if !r.eq(r.p + 234, &STRING_MARKER) && !r.eq(r.p + 262, &STRING_MARKER) {
         // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
         // (EV-53).
-        let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
+        let Some(at) = r.find(&STRING_MARKER, r.p, r.p + PLACEMENT_SHORT_MAX) else {
             return Err(bad("feature dim placement: no short block"));
         };
         let end = r
@@ -537,12 +534,12 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
         r.cstring()?;
         return Ok(());
     }
-    let short = r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF);
+    let short = r.eq(r.p + 234, &STRING_MARKER) && !r.eq(r.p + 262, &STRING_MARKER);
     r.skip(if short { 234 } else { 262 });
     r.cstring()?;
     let gap = PLACEMENT_GAPS
         .into_iter()
-        .find(|&gap| r.eq(r.p + gap, &FFFEFF))
+        .find(|&gap| r.eq(r.p + gap, &STRING_MARKER))
         .unwrap_or(PLACEMENT_GAPS[0]);
     r.skip(gap);
     r.cstring()?;
@@ -561,7 +558,7 @@ pub(crate) fn featdimhandle(r: &mut Reader<'_>) -> Res<V> {
 
 fn feature_dimension_value(r: &mut Reader<'_>) -> Res<V> {
     let d = r.ptr(None)?;
-    if d.is_ref() && r.eq(r.p + 6, &FFFEFF) {
+    if d.is_ref() && r.eq(r.p + 6, &STRING_MARKER) {
         r.skip(6);
         placement(r)?;
     }
@@ -586,7 +583,7 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
                 .cstring_end(end)
                 .ok_or_else(|| bad("component dimension strings"))?;
         }
-        if !r.eq(end + 234, &FFFEFF) && !r.eq(end + 262, &FFFEFF) {
+        if !r.eq(end + 234, &STRING_MARKER) && !r.eq(end + 262, &STRING_MARKER) {
             return Err(bad("component dimension placement frame"));
         }
         placement(r)?;
@@ -625,7 +622,7 @@ pub(crate) fn dimtol(r: &mut Reader<'_>) -> Res<V> {
         TOLERANCE_ZEROS
     };
     r.expect_zeros(zeros, "tolerance zero bytes")?;
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         for _ in 0..3 {
             r.cstring()?;
         }
@@ -664,11 +661,7 @@ pub(crate) fn display_object_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
     if !isclass(reader, at, DISPLAY)? {
         return Ok(false);
     }
-    let lead = if reader.pu16(at)? == 0xffff {
-        at + 6 + usize::from(reader.pu16(at + 4)?)
-    } else {
-        at + 2
-    };
+    let lead = reader.body_at(at)?;
     Ok(reader.zeros(
         lead + display_lead::ZEROS,
         display_lead::MARKS - display_lead::ZEROS,

@@ -9,8 +9,11 @@
 //! scales no body still gives its tail from the stream end when the interval
 //! held no tail.
 
+use super::names::object_name;
+use crate::carchive::rules::feature::BODY_SELECTOR_IDS;
 use crate::loss::SldprtLossCode;
 use crate::stored::triple;
+use crate::word::{back_ref_at, class_tag_at};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,8 +39,6 @@ const BODY_CLASSES: &[&str] = &[
     "moCompSurfaceBody_c",
     "moCompAtomBody_c",
 ];
-
-const BODY_SELECTOR_IDS: u32 = 4096;
 
 const BODY_GAP: usize = 8;
 
@@ -328,8 +329,7 @@ fn name_end(payload: &[u8], name_at: usize) -> Option<usize> {
     if !super::is_class_token(token) {
         return None;
     }
-    let range = crate::framed_string::text_range(payload, name_at.checked_add(2)?)?;
-    (1..=128).contains(&(range.len() / 2)).then_some(range.end)
+    object_name(payload, name_at).map(|text| text.end)
 }
 
 fn read_interval(
@@ -500,15 +500,8 @@ fn skip_pointer(payload: &[u8], at: usize, end: usize) -> Option<usize> {
         let name_end = next.checked_add(4)?.checked_add(len)?;
         return (name_end <= end).then_some(name_end);
     }
-    if tag == 0x7fff {
-        let word = View::u32_le_at(payload, next)?;
-        if (word & 0x8000_0000) == 0 {
-            return None;
-        }
-        let long = next.checked_add(4)?;
-        return (long <= end).then_some(long);
-    }
-    Some(next)
+    let (_, next) = class_tag_at(payload, at).or_else(|| back_ref_at(payload, at))?;
+    (next <= end).then_some(next)
 }
 
 fn identifier_list(payload: &[u8], at: usize, end: usize, last: bool) -> Option<usize> {
