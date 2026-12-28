@@ -1912,7 +1912,7 @@ fn dimstyle_controls_decode_scale_font_and_mask_children() {
     )
     .expect("parse dimension style end-to-end");
     let json = cadmpeg_core::serde_erase::json::to_value(&parsed).expect("serialize dimstyle");
-    let controls = &json["details"]["controls"];
+    let controls = &json["controls"];
     assert_eq!(
         controls["scale_value"]["decoded"]["left_to_right_scale"],
         cadmpeg_core::json!(2.0)
