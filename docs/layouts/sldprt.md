@@ -6950,6 +6950,30 @@ Parsed by:
 | 1 | 8 | `minus_ones` | `bytes[8]` | little | spec | a flag byte, two i32 `-1` and six zero bytes · value `[255, 255, 255, 255, 255, 255, 255, 255]` |
 | 9 | 6 | `zeros` | `bytes[6]` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
 
+## `macro_mesh_vertex`
+
+Spec §2.3 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/macro_meshes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | A vertex record is a little-endian u32 `3` and three little-endian f64, the coordinates in metres in the space of the model · value `3` |
+| 4 | 24 | `coordinates` | `f64[3]` | little | spec | A vertex record is a little-endian u32 `3` and three little-endian f64, the coordinates in metres in the space of the model |
+
+## `macro_mesh_face`
+
+Spec §2.3 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/macro_meshes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | A triangle record is a little-endian u32 `3` and three little-endian u32, the zero-based positions of its vertices · value `3` |
+| 4 | 12 | `vertices` | `u32[3]` | little | spec | A triangle record is a little-endian u32 `3` and three little-endian u32, the zero-based positions of its vertices |
+
 ## `held_line`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 100 B

@@ -13,6 +13,11 @@
 //! the node itself. A node's value depends only on its parameter, so every
 //! thread count gives the same values, charges, refusals and kept values.
 //!
+//! The nodes run on the process's worker pool. Its free permits are only a
+//! snapshot: the pool may grant no helper, and then the calling thread
+//! evaluates the whole batch. No batch starts while every thread already
+//! measures an item of its own.
+//!
 //! [`ItemBudget::admits`]: crate::budget::ItemBudget::admits
 
 use std::cell::RefCell;
@@ -22,7 +27,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace};
-use cadmpeg_core::parallelism::join_pool;
+use cadmpeg_core::parallelism::{available_helpers, join_pool};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::index::ModelIndex;
 
@@ -62,7 +67,7 @@ impl Schedule {
             } else {
                 SPLITS_IN_ORDER
             },
-            idle: idle_threads(),
+            idle: available_helpers().min(idle_threads()),
         }
     }
 }
@@ -200,8 +205,9 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
         if self.tried.contains(&first.to_bits()) {
             return None;
         }
-        let threads = schedule.idle + 1;
-        (threads > 1).then(|| (threads * NODES_PER_THREAD).div_ceil(2 * RULE_ORDER.len()))
+        let threads = schedule.idle.checked_add(1)?;
+        let nodes = threads.checked_mul(NODES_PER_THREAD)?;
+        (threads > 1).then(|| nodes.div_ceil(2 * RULE_ORDER.len()))
     }
 
     fn evaluate(&mut self, panels: &[[f64; 2]]) {
@@ -215,7 +221,7 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
                 let at = gauss_kronrod_nodes(low, high);
                 for index in RULE_ORDER {
                     let t = at[index];
-                    if self.tried.insert(t.to_bits()) && !self.job.piece.keeps_sample(t) {
+                    if !self.tried.contains(&t.to_bits()) && !self.job.piece.keeps_sample(t) {
                         nodes.push(t);
                     }
                 }
@@ -228,12 +234,12 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
         if workers == 0 {
             return;
         }
+        self.tried.extend(nodes.iter().map(|t| t.to_bits()));
         let count = nodes.len();
         #[cfg(test)]
-        tally::add(|tally| {
-            tally.batches += 1;
-            tally.evaluated += count;
-        });
+        let caller = std::thread::current().id();
+        #[cfg(test)]
+        let helper_nodes = AtomicUsize::new(0);
         let origin = Origin {
             checkpoint: self.eval.ctx.checkpoint(),
             limit: self.eval.work.remaining(),
@@ -248,6 +254,10 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
             let Some(&t) = nodes.get(position) else {
                 break;
             };
+            #[cfg(test)]
+            if std::thread::current().id() != caller {
+                helper_nodes.fetch_add(1, Ordering::Relaxed);
+            }
             let evaluated = std::panic::catch_unwind(AssertUnwindSafe(|| job.evaluate(&origin, t)))
                 .ok()
                 .flatten();
@@ -256,6 +266,19 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
                 .unwrap_or_else(PoisonError::into_inner) = evaluated;
         };
         join_pool(workers, &task, task);
+        #[cfg(test)]
+        {
+            let on_helpers = helper_nodes.load(Ordering::Relaxed);
+            tally::add(|tally| {
+                tally.batches += 1;
+                tally.evaluated += count;
+                tally.helper_nodes += on_helpers;
+                if on_helpers == 0 {
+                    tally.caller_only_batches += 1;
+                    tally.caller_only_nodes += count;
+                }
+            });
+        }
         let mut evaluated = self.evaluated.borrow_mut();
         for (t, slot) in nodes.into_iter().zip(results) {
             if let Some(ahead) = slot.into_inner().unwrap_or_else(PoisonError::into_inner) {
@@ -281,7 +304,9 @@ pub(crate) mod tally {
         pub(crate) batches: usize,
         pub(crate) evaluated: usize,
         pub(crate) committed: usize,
-        pub(crate) spawned: usize,
+        pub(crate) helper_nodes: usize,
+        pub(crate) caller_only_batches: usize,
+        pub(crate) caller_only_nodes: usize,
     }
 
     impl Tally {
@@ -289,7 +314,9 @@ pub(crate) mod tally {
             batches: 0,
             evaluated: 0,
             committed: 0,
-            spawned: 0,
+            helper_nodes: 0,
+            caller_only_batches: 0,
+            caller_only_nodes: 0,
         };
     }
 
@@ -302,6 +329,8 @@ pub(crate) mod tally {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -404,5 +433,174 @@ mod tests {
                 "allowance={allowance}"
             );
         }
+    }
+
+    fn plane_node(eval: &Eval<'_, '_>, t: f64) -> crate::failure::Measure<[f64; 2]> {
+        eval.charge(7)?;
+        Ok([(30.0 * t).sin(), (17.0 * t).cos()])
+    }
+
+    fn in_order_reference(
+        index: &ModelIndex<'_>,
+        chart: &Chart<'_>,
+        piece: &Piece<'_>,
+        target: Target<2>,
+    ) -> (String, usize) {
+        let ctx = service_context();
+        let pass = PassAllowance::new(usize::MAX);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index,
+            work: &slice,
+        };
+        let node = |eval: &Eval<'_, '_>, t: f64, _| plane_node(eval, t);
+        let (integral, _) = scheduled(IN_ORDER, || {
+            integrate_piece(&eval, chart, piece, &[], target, &node)
+        });
+        (format!("{integral:?}"), pass.used())
+    }
+
+    #[test]
+    fn a_panicking_node_evaluated_ahead_falls_back_to_the_caller() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let index = ModelIndex::build(&ir);
+        let (chart, piece) = unit_plane_segment();
+        let target = Target::outer([1.0, 1.0]);
+        let (expected, expected_used) = in_order_reference(&index, &chart, &piece, target);
+
+        let seen = AtomicUsize::new(0);
+        let panicked = AtomicBool::new(false);
+        // The first panel's 15 nodes run in order; the next node runs ahead.
+        let node = |eval: &Eval<'_, '_>, t: f64, _| {
+            if seen.fetch_add(1, Ordering::Relaxed) >= 15 && !panicked.swap(true, Ordering::Relaxed)
+            {
+                panic!("a node evaluated ahead panics");
+            }
+            plane_node(eval, t)
+        };
+        let ctx = service_context();
+        let pass = PassAllowance::new(usize::MAX);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice,
+        };
+        let (got, tally) = cadmpeg_core::parallelism::serially(|| {
+            scheduled(
+                Schedule {
+                    splits_in_order: 0,
+                    idle: 3,
+                },
+                || integrate_piece(&eval, &chart, &piece, &[], target, &node),
+            )
+        });
+        assert_eq!(format!("{got:?}"), expected);
+        assert_eq!(pass.used(), expected_used);
+        assert!(panicked.load(Ordering::Relaxed));
+        assert!(tally.batches > 0 && tally.committed > 0, "{tally:?}");
+        assert_eq!(tally.helper_nodes, 0);
+        assert_eq!(tally.caller_only_batches, tally.batches);
+    }
+
+    #[test]
+    fn panels_refuses_an_idle_count_that_overflows() {
+        use std::cell::RefCell;
+        use std::collections::HashSet;
+        use std::sync::RwLock;
+
+        use super::{Job, Reader};
+        use crate::quadrature::Ahead;
+
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let index = ModelIndex::build(&ir);
+        let (chart, piece) = unit_plane_segment();
+        let memo = RwLock::default();
+        let node = |eval: &Eval<'_, '_>, t: f64, _| plane_node(eval, t);
+        let job = Job {
+            index: &index,
+            chart: &chart,
+            piece: &piece,
+            node: &node,
+            memo: &memo,
+        };
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 16);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &slice,
+        };
+        let evaluated = RefCell::new(crate::fast_map());
+        let mut reader = Reader {
+            eval: &eval,
+            job: &job,
+            evaluated: &evaluated,
+            tried: HashSet::default(),
+            expensive_chart: true,
+        };
+        for idle in [usize::MAX, usize::MAX / 2] {
+            let (panels, _) = scheduled(
+                Schedule {
+                    splits_in_order: 0,
+                    idle,
+                },
+                || reader.panels(0, 0.0, 1.0),
+            );
+            assert_eq!(panels, None, "idle={idle}");
+        }
+    }
+
+    #[test]
+    #[ignore = "holds every permit of WorkerPool::global(); run with --ignored --test-threads=1"]
+    fn a_batch_runs_on_the_caller_when_the_pool_grants_no_helper() {
+        struct Release<'a>(&'a AtomicBool);
+        impl Drop for Release<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let index = ModelIndex::build(&ir);
+        let (chart, piece) = unit_plane_segment();
+        let target = Target::outer([1.0, 1.0]);
+        let (expected, expected_used) = in_order_reference(&index, &chart, &piece, target);
+        let node = |eval: &Eval<'_, '_>, t: f64, _| plane_node(eval, t);
+
+        let release = AtomicBool::new(false);
+        let hold = || {
+            while !release.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+        };
+        let (got, used, tally) =
+            cadmpeg_core::parallelism::join_pool(cadmpeg_core::parallelism(), &hold, || {
+                let _release = Release(&release);
+                let ctx = service_context();
+                let pass = PassAllowance::new(usize::MAX);
+                let slice = pass.face_slice();
+                let eval = Eval {
+                    ctx: &ctx,
+                    index: &index,
+                    work: &slice,
+                };
+                let (integral, tally) = scheduled(
+                    Schedule {
+                        splits_in_order: 0,
+                        idle: 3,
+                    },
+                    || integrate_piece(&eval, &chart, &piece, &[], target, &node),
+                );
+                (format!("{integral:?}"), pass.used(), tally)
+            });
+        assert_eq!(got, expected);
+        assert_eq!(used, expected_used);
+        assert!(tally.batches > 0 && tally.committed > 0, "{tally:?}");
+        assert_eq!(tally.helper_nodes, 0);
+        assert_eq!(tally.caller_only_batches, tally.batches);
+        assert_eq!(tally.caller_only_nodes, tally.evaluated);
     }
 }

@@ -31,7 +31,7 @@ use crate::psm::{Cluster, TypeTable};
 use crate::slots::ScalarSlot::Double;
 use crate::slots::{is, profile_side};
 
-mod side;
+pub(super) mod side;
 
 const FUNCTION: &str = "JMBaseContourFlangeFunction";
 
