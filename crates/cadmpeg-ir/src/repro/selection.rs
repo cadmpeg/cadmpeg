@@ -295,7 +295,7 @@ pub fn select(
         }
         Err(error) => return Err(error),
     };
-    let mut value = crate::native::replay::value(&projection).map_err(CodecError::malformed)?;
+    let mut value = crate::json_text::replay::value(&projection).map_err(CodecError::malformed)?;
     for home in crate::document::ArenaHome::ALL {
         let Some(arenas) = value[home.as_str()].as_object_mut() else {
             continue;

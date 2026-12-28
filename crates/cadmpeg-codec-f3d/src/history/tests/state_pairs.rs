@@ -1800,6 +1800,7 @@ fn edge_recipe_scope_binding_with_peer(
             operands: &operands,
             recipes: &[],
             tags: &tags,
+            primary_brep: None,
         },
         &histories,
         &[],

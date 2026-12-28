@@ -22,7 +22,8 @@ use cadmpeg_container::compound::{
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
-    index_from_u32, u64_from_index, utf16le_lossy, ArenaClass, DecodeContext, ExpandSpec, View,
+    index_from_u32, u64_from_index, utf16le, utf16le_lossy, ArenaClass, DecodeContext, ExpandSpec,
+    View,
 };
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -442,6 +443,7 @@ struct NativeMarkers {
 
 pub(crate) const COMPOUND_STREAM_PART: &str = "compound-stream";
 pub(crate) const NATIVE_BLOCK_PART: &str = "native-block";
+pub(crate) const NATIVE_DIRECTORY_PART: &str = "native-directory";
 pub(crate) const PARASOLID_STREAMS_PART: &str = "parasolid-streams";
 /// The part one ZLB-wrapped zlib member of an owner is: inflated to its
 /// declared size.
@@ -630,13 +632,17 @@ fn walk_native_markers_with_workers(
         cursor = off + 1;
     }
     let tail_start = native_layout::validate(
+        ctx,
         bytes,
-        &mut blocks,
-        &mut unreadable_frames,
-        &oversized_frames,
         per_expand,
-        &mut cache_cells,
-        &mut directory,
+        &mut native_layout::LayoutState {
+            blocks: &mut blocks,
+            unreadable: &mut unreadable_frames,
+            oversized: &oversized_frames,
+            cells: &mut cache_cells,
+            directory: &mut directory,
+            given_up: &mut given_up,
+        },
     )?;
     let mut given_up_end = 0;
     for (offset, end) in unreadable_frames {
@@ -1818,16 +1824,56 @@ pub(crate) fn virtual_component_key(name: &str) -> Option<String> {
 
 const XML_LEAD_MARKERS: [u8; 2] = [0x85, 0x86];
 
-pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
-    let bytes = match bytes.split_first() {
-        Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,
-        _ => bytes,
-    };
-    if bytes.starts_with(&[0xff, 0xfe]) {
-        Some(utf16le_lossy(&bytes[2..]))
+pub(crate) struct DecodedXml<'a> {
+    pub(crate) text: std::borrow::Cow<'a, str>,
+    pub(crate) utf16_damaged: bool,
+}
+
+pub(crate) fn utf16_damage_note(section: &str) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::SldprtLossCode::ContainerXmlUtf16Damaged.note(format!(
+        "{section}: UTF-16LE XML text had an odd trailing byte or unpaired surrogate; \
+         replaced damaged units with U+FFFD and ignored any trailing byte."
+    ))
+}
+
+pub(crate) fn decode_xml_text(
+    bytes: &[u8],
+    strip_lead: bool,
+    admit_utf16: impl FnOnce(usize) -> Result<(), CodecError>,
+) -> Result<DecodedXml<'_>, CodecError> {
+    let bytes = if strip_lead {
+        match bytes.split_first() {
+            Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,
+            _ => bytes,
+        }
     } else {
-        std::str::from_utf8(bytes).ok().map(str::to_string)
+        bytes
+    };
+    if let Some(body) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        admit_utf16(body.len() / 2)?;
+        let (text, utf16_damaged) = match utf16le(body) {
+            Some(text) => (text, false),
+            None => (utf16le_lossy(body), true),
+        };
+        return Ok(DecodedXml {
+            text: std::borrow::Cow::Owned(text),
+            utf16_damaged,
+        });
     }
+    std::str::from_utf8(bytes)
+        .map(|text| DecodedXml {
+            text: std::borrow::Cow::Borrowed(text),
+            utf16_damaged: false,
+        })
+        .map_err(|_| CodecError::malformed("SolidWorks XML has no supported text encoding"))
+}
+
+pub(crate) fn xml_text_checked(bytes: &[u8]) -> Option<DecodedXml<'_>> {
+    decode_xml_text(bytes, true, |_| Ok(())).ok()
+}
+
+pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
+    xml_text_checked(bytes).map(|decoded| decoded.text.into_owned())
 }
 
 /// `text` stored in the encoding of `original`, a section that
@@ -1864,6 +1910,7 @@ pub(crate) struct SolidWorksEnvelopeScan {
     manifest_active_configuration: ManifestActiveConfiguration,
     configuration_source_indices: BTreeMap<String, Vec<usize>>,
     configuration_bindings: configuration_bindings::ConfigurationBindings,
+    pub(crate) utf16_damaged: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1896,10 +1943,14 @@ fn scan_solidworks_envelopes<'a>(
 ) -> Result<SolidWorksEnvelopeScan, CodecError> {
     let mut scan = SolidWorksEnvelopeScan::default();
     for (section, payload) in sections {
-        let Some(text) = xml_text(payload) else {
+        let Some(decoded) = xml_text_checked(payload) else {
             continue;
         };
-        let Some(document) = readable(ctx.parse_xml(&text, operation))? else {
+        if decoded.utf16_damaged {
+            scan.utf16_damaged
+                .push(section.unwrap_or("SolidWorks XML envelope").to_owned());
+        }
+        let Some(document) = readable(ctx.parse_xml(decoded.text.as_ref(), operation))? else {
             continue;
         };
         let root = document.root_element();

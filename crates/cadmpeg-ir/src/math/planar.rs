@@ -144,19 +144,20 @@ pub fn ccw_range(center: Point2, from: Point2, to: Point2) -> Option<[Angle; 2]>
 
 /// Twice the signed area of a finite polygon. Exact products preserve small
 /// areas under translation and cancel intermediate products outside f64 range.
-pub fn polygon_area_twice(points: &[Point2]) -> Option<FiniteReal> {
-    if points.iter().any(|point| !point.is_finite()) {
+pub fn polygon_area_twice<P: Copy + Into<Point2>>(points: &[P]) -> Option<FiniteReal> {
+    if points.iter().any(|&point| !point.into().is_finite()) {
         return None;
     }
     if let Some(exact) = fast_polygon_area_twice(points) {
         return Some(exact);
     }
     let mut area = ExactSignedSum::default();
-    for (first, second) in points
+    for (&first, &second) in points
         .iter()
         .zip(points.iter().cycle().skip(1))
         .take(points.len())
     {
+        let (first, second) = (first.into(), second.into());
         area.add_product(first.u, second.v);
         area.add_product(-first.v, second.u);
     }
@@ -167,7 +168,7 @@ pub fn polygon_area_twice(points: &[Point2]) -> Option<FiniteReal> {
 /// Bit-exact compensated-summation fast path for [`polygon_area_twice`].
 /// Returns `Some` only when every `two_prod` is exact (no overflow/underflow)
 /// and the accumulated error margin cannot cross an `f64` rounding boundary.
-fn fast_polygon_area_twice(points: &[Point2]) -> Option<FiniteReal> {
+fn fast_polygon_area_twice<P: Copy + Into<Point2>>(points: &[P]) -> Option<FiniteReal> {
     const SAFE_LOW: f64 = 1.0e-150;
     const SAFE_HIGH: f64 = 1.0e150;
     #[inline]
@@ -182,11 +183,12 @@ fn fast_polygon_area_twice(points: &[Point2]) -> Option<FiniteReal> {
     let mut hi = 0.0_f64;
     let mut lo = 0.0_f64;
     let mut lo_abs = 0.0_f64;
-    let mut prev = points[n - 1];
+    let mut prev = points[n - 1].into();
     if !in_safe_range(prev.u) || !in_safe_range(prev.v) {
         return None;
     }
     for &next in points {
+        let next = next.into();
         if !in_safe_range(next.u) || !in_safe_range(next.v) {
             return None;
         }
@@ -1165,10 +1167,20 @@ mod tests {
     #[test]
     fn numerical_audit_polygon_area_keeps_translation_and_orientation() {
         for offset in [0., 1e8] {
-            let mut p = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
-                .map(|p| Point2::new(offset + p[0], offset + p[1]));
+            let mut raw =
+                [[0., 0.], [1., 0.], [1., 1.], [0., 1.]].map(|p| [offset + p[0], offset + p[1]]);
+            assert_eq!(
+                super::polygon_area_twice(&raw).map(FiniteReal::get),
+                Some(2.)
+            );
+            let mut p = raw.map(Point2::from);
             assert_eq!(super::polygon_area_twice(&p).map(FiniteReal::get), Some(2.));
+            raw.reverse();
             p.reverse();
+            assert_eq!(
+                super::polygon_area_twice(&raw).map(FiniteReal::get),
+                Some(-2.)
+            );
             assert_eq!(
                 super::polygon_area_twice(&p).map(FiniteReal::get),
                 Some(-2.)

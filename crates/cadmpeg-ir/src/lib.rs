@@ -30,6 +30,9 @@ mod identity_rewrite;
 
 pub mod annotations;
 pub mod appearance;
+mod arena_records;
+#[doc(hidden)]
+pub mod arenas;
 pub mod assets;
 pub mod attributes;
 pub mod bounds;
@@ -45,6 +48,7 @@ pub mod diff;
 pub mod disjoint_set;
 pub mod display;
 pub mod document;
+pub mod document_digest;
 pub mod drawings;
 #[doc(hidden)]
 pub mod eval;
@@ -58,6 +62,8 @@ pub mod identity_hash;
 pub mod ids;
 #[doc(hidden)]
 pub mod index;
+#[doc(hidden)]
+pub mod json_text;
 pub mod math;
 pub mod members;
 pub mod native;
@@ -66,6 +72,7 @@ pub mod native_refs;
 pub mod normalize;
 mod one_zero;
 pub mod part21;
+mod past_bounds;
 pub mod physics;
 pub mod pmi;
 pub mod point_cloud;
@@ -75,6 +82,7 @@ pub mod products;
 mod provenance;
 #[doc(hidden)]
 pub mod queries;
+pub mod read;
 pub mod references;
 pub mod report;
 pub mod scalar;
@@ -96,10 +104,7 @@ pub use diff::{
     diff, ArenaDiff, ArenaKind, AttributeChange, DialectsChange, IrDiff, ModifiedEntity,
     NonEmptyFields, SourceDiff,
 };
-pub use document::read::{CadirRead, ReadFailure, ReadOptions};
-pub use document::{
-    ArenaHome, ArenaName, CadIr, CensusKey, ScopeViolation, SourceMeta, IR_VERSION,
-};
+pub use document::{ArenaHome, ArenaName, CadIr, ScopeViolation, SourceMeta, IR_VERSION};
 pub use ids::{is_valid_identity, IdentityError};
 pub use native::{
     LossCount, Native, NativeConvertError, NativeField, NativeNamespace, NativeRecord,
@@ -122,7 +127,9 @@ pub use provenance::{
     SourceGeometryRole, SourceLocation, SourceObjectAssociation, SourceProvenance,
     StaticStreamName, StreamName,
 };
+pub use read::{CadirRead, ReadFailure, ReadOptions};
 
+pub use report::CensusKey;
 pub use source_fidelity::{
     decode_sidecar_path, DecodeSidecar, DecodeSidecarParseError, RetainedBytes,
     RetainedSourceRecord, SourceFidelity,

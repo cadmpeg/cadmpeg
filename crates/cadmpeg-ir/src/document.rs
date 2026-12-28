@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned document structure and canonical arena ordering.
 
+use crate::arenas::{drop_repeated_copies, Arena, DifferingCopies, RepeatedId};
+use crate::report::check::ValidationCoverage;
+use crate::report::CensusKey;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Borrow;
-use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -27,7 +30,6 @@ use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
     ProceduralSurfaceRow, Surface, SurfaceGeometry,
 };
-use crate::hash::finite_json::CanonicalJsonError;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::native::Native;
@@ -45,11 +47,9 @@ pub mod census;
 #[doc(hidden)]
 pub mod design_records;
 mod design_references;
-mod legacy;
-mod one_zero;
+pub(crate) mod legacy;
+pub(crate) mod one_zero;
 pub mod procedural;
-pub mod read;
-pub(crate) mod records;
 
 struct UnknownProjection<T>(T);
 
@@ -59,7 +59,7 @@ impl<T: Borrow<NativeUnknownRecord>> Serialize for UnknownProjection<T> {
     }
 }
 
-impl<T: crate::document::records::RecordWeight> crate::document::records::RecordWeight
+impl<T: crate::arena_records::RecordWeight> crate::arena_records::RecordWeight
     for UnknownProjection<T>
 {
     const HEAVY: bool = T::HEAVY;
@@ -389,7 +389,7 @@ impl<Id: Serialize, G: Serialize, C: Serialize, R: Serialize, O: Serialize> Seri
     }
 }
 
-impl crate::document::records::RecordWeight for SurfaceWire<'_> {
+impl crate::arena_records::RecordWeight for SurfaceWire<'_> {
     const HEAVY: bool = false;
 
     fn weight(&self) -> usize {
@@ -402,7 +402,7 @@ impl crate::document::records::RecordWeight for SurfaceWire<'_> {
             } => n
                 .u_count()
                 .checked_mul(n.v_count())
-                .unwrap_or(crate::document::records::INTRA_PARALLEL_WEIGHT * 32),
+                .unwrap_or(crate::arena_records::INTRA_PARALLEL_WEIGHT * 32),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(p))
             | SurfaceGeometry::Procedural {
                 cache: Some(SolvedSurfaceGeometry::Polygonal(p)),
@@ -411,7 +411,7 @@ impl crate::document::records::RecordWeight for SurfaceWire<'_> {
                 .vertices()
                 .len()
                 .checked_add(p.triangles().len())
-                .unwrap_or(crate::document::records::INTRA_PARALLEL_WEIGHT * 32),
+                .unwrap_or(crate::arena_records::INTRA_PARALLEL_WEIGHT * 32),
             _ => 0,
         };
         1 + n / 32
@@ -420,7 +420,7 @@ impl crate::document::records::RecordWeight for SurfaceWire<'_> {
 
 struct CurveWire<'a>(&'a Curve);
 
-impl crate::document::records::RecordWeight for CurveWire<'_> {
+impl crate::arena_records::RecordWeight for CurveWire<'_> {
     const HEAVY: bool = false;
 
     fn weight(&self) -> usize {
@@ -493,7 +493,7 @@ struct ProceduralWire<'a, C: ProceduralWireCarrier> {
     procedural: &'a C::Construction,
 }
 
-impl<C: ProceduralWireCarrier> crate::document::records::RecordWeight for ProceduralWire<'_, C> {
+impl<C: ProceduralWireCarrier> crate::arena_records::RecordWeight for ProceduralWire<'_, C> {
     const HEAVY: bool = false;
 }
 
@@ -567,18 +567,6 @@ macro_rules! model_read_type {
     (procedural_surfaces, $ty:ty) => { Vec<ProceduralSurfaceRow> };
     (procedural_curves, $ty:ty) => { Vec<ProceduralCurveRow> };
     ($field:ident, $ty:ty) => { Vec<$ty> };
-}
-
-macro_rules! model_read_id {
-    (procedural_surfaces, $ty:ty) => {
-        ProceduralSurfaceRow::id_str
-    };
-    (procedural_curves, $ty:ty) => {
-        ProceduralCurveRow::id_str
-    };
-    ($field:ident, $ty:ty) => {
-        <$ty as crate::schema::ArenaRecord>::record_identity
-    };
 }
 
 macro_rules! model_read_value {
@@ -686,7 +674,7 @@ fn state_delta_weight(delta: &crate::design::evaluation::StateDelta) -> usize {
     let mut total = 1usize;
     for n in counts {
         let Some(next) = total.checked_add(n) else {
-            return crate::document::records::INTRA_PARALLEL_WEIGHT;
+            return crate::arena_records::INTRA_PARALLEL_WEIGHT;
         };
         total = next;
     }
@@ -695,7 +683,7 @@ fn state_delta_weight(delta: &crate::design::evaluation::StateDelta) -> usize {
 
 macro_rules! impl_record_weights {
     (@heavy $ty:ty) => {
-        impl crate::document::records::RecordWeight for $ty {
+        impl crate::arena_records::RecordWeight for $ty {
             const HEAVY: bool = true;
 
             fn weight(&self) -> usize {
@@ -712,7 +700,7 @@ macro_rules! impl_record_weights {
         impl_record_weights!(@heavy $ty);
     };
     (@one $other:ident, $ty:ty) => {
-        impl crate::document::records::RecordWeight for $ty {
+        impl crate::arena_records::RecordWeight for $ty {
             const HEAVY: bool = false;
         }
     };
@@ -778,7 +766,7 @@ macro_rules! declare_home_arenas {
                 $(drop_repeated_copies(
                     &mut self.$field,
                     crate::schema::ArenaRecord::record_identity,
-                    &crate::give_up::Arena::Home { home, field: stringify!($field) },
+                    &crate::arenas::Arena::Home { home, field: stringify!($field) },
                     differing,
                     &mut repeated,
                 );)*
@@ -800,7 +788,7 @@ macro_rules! declare_home_arenas {
                             drop_repeated_copies(
                                 rows,
                                 crate::schema::ArenaRecord::record_identity,
-                                &crate::give_up::Arena::Home { home, field: stringify!($field) },
+                                &crate::arenas::Arena::Home { home, field: stringify!($field) },
                                 differing,
                                 &mut repeated,
                             );
@@ -951,21 +939,21 @@ macro_rules! declare_topology {
         struct TopologyWriteWire<'a> {
             $(
                 $(#[$attribute])*
-                #[serde(serialize_with = "crate::document::records::records")]
+                #[serde(serialize_with = "crate::arena_records::records")]
                 $field: model_write_type!($field, $ty, 'a),
             )*
         }
 
-        #[derive(Deserialize)]
+        #[derive(Default, Deserialize)]
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[cfg_attr(feature = "schema", schemars(rename = "Topology"))]
         #[serde(deny_unknown_fields)]
-        struct TopologyReadWire {
+        pub(crate) struct TopologyReadWire {
             $(
                 $(#[$attribute])*
                 $($(#[$schema_attr])*)?
                 #[doc = $doc]
-                $field: model_read_type!($field, $ty),
+                pub(crate) $field: model_read_type!($field, $ty),
             )*
         }
 
@@ -979,23 +967,9 @@ macro_rules! declare_topology {
                     .map_err(serde::de::Error::custom)
             }
 
-            const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
+            pub(crate) const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
 
-            fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
-                let wire = TopologyReadWire {
-                    $($field: home.arena(stringify!($field), model_read_id!($field, $ty), true),)*
-                };
-                let read = Self::from_read_wire(wire, &mut |arena, id, error| {
-                    home.give_up_record(arena, id, &error);
-                    Ok::<(), std::convert::Infallible>(())
-                });
-                match read {
-                    Ok(topology) => topology,
-                    Err(never) => match never {},
-                }
-            }
-
-            fn from_read_wire<E>(
+            pub(crate) fn from_read_wire<E>(
                 mut wire: TopologyReadWire,
                 refused: &mut dyn FnMut(&str, &str, String) -> Result<(), E>,
             ) -> Result<Self, E> {
@@ -1071,7 +1045,7 @@ macro_rules! declare_topology {
         /// Every topology arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedTopology<'a> {
-            $($(#[$attribute])* #[serde(serialize_with = "crate::document::records::records")] $field: sorted_model_type!($field, $ty, 'a),)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: sorted_model_type!($field, $ty, 'a),)*
         }
 
         impl Topology {
@@ -1204,7 +1178,7 @@ macro_rules! declare_design {
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedDesign<'a> {
-            $(#[serde(serialize_with = "crate::document::records::records")] $field: Vec<&'a $ty>,)*
+            $(#[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
             names: &'a crate::design::names::NameTable,
         }
 
@@ -1213,7 +1187,7 @@ macro_rules! declare_design {
         #[derive(Serialize)]
         #[serde(rename = "Design")]
         struct DesignWriteWire<'a> {
-            $(#[serde(serialize_with = "crate::document::records::records")] $field: &'a Vec<$ty>,)*
+            $(#[serde(serialize_with = "crate::arena_records::records")] $field: &'a Vec<$ty>,)*
             names: &'a crate::design::names::NameTable,
         }
 
@@ -1227,14 +1201,7 @@ macro_rules! declare_design {
         }
 
         impl Design {
-            const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field),)* "names"];
-
-            fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
-                Self {
-                    $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity, false),)*
-                    names: home.names(),
-                }
-            }
+            pub(crate) const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field),)* "names"];
 
             pub(crate) fn append(&mut self, mut other: Self) {
                 self.append_arenas(&mut other);
@@ -1291,7 +1258,7 @@ macro_rules! declare_process {
         /// Every process arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedProcess<'a> {
-            $(#[serde(serialize_with = "crate::document::records::records")] $field: Vec<&'a $ty>,)*
+            $(#[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
         }
 
         /// The JSON of a [`Process`] whose arenas are in canonical identity
@@ -1299,7 +1266,7 @@ macro_rules! declare_process {
         #[derive(Serialize)]
         #[serde(rename = "Process")]
         struct ProcessWriteWire<'a> {
-            $(#[serde(serialize_with = "crate::document::records::records")] $field: &'a Vec<$ty>,)*
+            $(#[serde(serialize_with = "crate::arena_records::records")] $field: &'a Vec<$ty>,)*
         }
 
         impl Process {
@@ -1311,13 +1278,7 @@ macro_rules! declare_process {
         }
 
         impl Process {
-            const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
-
-            fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
-                Self {
-                    $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity, false),)*
-                }
-            }
+            pub(crate) const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
 
             pub(crate) fn append(&mut self, mut other: Self) {
                 self.append_arenas(&mut other);
@@ -1423,7 +1384,7 @@ macro_rules! declare_document_arenas {
             ) -> crate::give_up::References {
                 use crate::schema::ArenaRecord;
                 $({
-                    let arena = crate::give_up::Arena::Home {
+                    let arena = crate::arenas::Arena::Home {
                         home: stringify!($home),
                         field: stringify!($field),
                     };
@@ -1443,7 +1404,7 @@ macro_rules! declare_document_arenas {
                 mut references: crate::give_up::References,
             ) -> crate::give_up::References {
                 $({
-                    let arena = crate::give_up::Arena::Home {
+                    let arena = crate::arenas::Arena::Home {
                         home: stringify!($home),
                         field: stringify!($field),
                     };
@@ -1458,7 +1419,7 @@ macro_rules! declare_document_arenas {
             pub(crate) fn copies_of(&self, id: &str) -> usize {
                 let mut copies = 0;
                 $({
-                    let arena = crate::give_up::Arena::Home {
+                    let arena = crate::arenas::Arena::Home {
                         home: stringify!($home),
                         field: stringify!($field),
                     };
@@ -1484,11 +1445,11 @@ macro_rules! declare_document_arenas {
             pub(crate) fn holder(
                 &self,
                 native_links: crate::give_up::NativeLinks,
-                arena: &crate::give_up::Arena,
+                arena: &crate::arenas::Arena,
                 id: &str,
                 gone: &std::collections::BTreeSet<String>,
             ) -> Option<crate::give_up::Holder> {
-                let crate::give_up::Arena::Home { home, field } = arena else {
+                let crate::arenas::Arena::Home { home, field } = arena else {
                     return match native_links {
                         crate::give_up::NativeLinks::Read => self.native.holder(arena, id, gone),
                         crate::give_up::NativeLinks::Unread => None,
@@ -1515,12 +1476,12 @@ macro_rules! declare_document_arenas {
 
             pub(crate) fn remove_ids(
                 &mut self,
-                arena: &crate::give_up::Arena,
+                arena: &crate::arenas::Arena,
                 ids: &std::collections::BTreeSet<String>,
             ) -> std::collections::BTreeMap<String, usize> {
                 use crate::schema::ArenaRecord;
                 let mut removed = std::collections::BTreeMap::new();
-                let crate::give_up::Arena::Home { home, field } = arena else {
+                let crate::arenas::Arena::Home { home, field } = arena else {
                     return self.native.remove_ids(arena, ids);
                 };
                 $(if *home == stringify!($home) && *field == stringify!($field) {
@@ -1539,11 +1500,11 @@ macro_rules! declare_document_arenas {
 
             pub(crate) fn rewrite_records(
                 &mut self,
-                arena: &crate::give_up::Arena,
+                arena: &crate::arenas::Arena,
                 id: &str,
                 rewrite: &mut dyn FnMut(&mut serde_json::Value) -> bool,
             ) -> bool {
-                let crate::give_up::Arena::Home { home, field } = arena else {
+                let crate::arenas::Arena::Home { home, field } = arena else {
                     return false;
                 };
                 $(if *home == stringify!($home) && *field == stringify!($field) {
@@ -1646,62 +1607,6 @@ fn arena_is_strictly_ordered<T: crate::schema::ArenaRecord>(values: &[T]) -> boo
         .all(|pair| pair[0].record_identity() < pair[1].record_identity())
 }
 
-#[derive(Debug)]
-pub(crate) struct RepeatedId {
-    pub(crate) arena: crate::give_up::Arena,
-    pub(crate) id: String,
-    pub(crate) copies: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DifferingCopies {
-    /// Every copy, for the decode wrapper's give-up (§2.8).
-    Keep,
-    /// The first copy in arena order, as a CADIR writer states it (§3.4).
-    First,
-}
-
-pub(crate) fn drop_repeated_copies<T: PartialEq>(
-    records: &mut Vec<T>,
-    id: impl Fn(&T) -> &str,
-    arena: &crate::give_up::Arena,
-    differing: DifferingCopies,
-    repeated: &mut Vec<RepeatedId>,
-) {
-    let mut run: Option<(RepeatedId, bool)> = None;
-    records.dedup_by(|later, earlier| {
-        if id(later) != id(earlier) {
-            return false;
-        }
-        match run.as_mut() {
-            Some((current, differs)) if current.id == id(later) => {
-                current.copies += 1;
-                *differs |= later != earlier;
-            }
-            _ => {
-                repeated.extend(
-                    run.take()
-                        .filter(|(_, differs)| *differs)
-                        .map(|(repeated_id, _)| repeated_id),
-                );
-                run = Some((
-                    RepeatedId {
-                        arena: arena.clone(),
-                        id: id(later).to_owned(),
-                        copies: 2,
-                    },
-                    later != earlier,
-                ));
-            }
-        }
-        differing == DifferingCopies::First || later == earlier
-    });
-    repeated.extend(
-        run.filter(|(_, differs)| *differs)
-            .map(|(repeated_id, _)| repeated_id),
-    );
-}
-
 fn sorted_rows<'a, T: crate::schema::ArenaRecord, U>(
     entities: &'a [T],
     project: impl FnMut(&'a T) -> U,
@@ -1779,11 +1684,11 @@ macro_rules! declare_arena_name {
         }
 
         impl<'a> Arenas<'a> {
-            pub(crate) fn seeds_of(self, class: ArenaClass) -> Vec<crate::give_up::Seed> {
+            pub(crate) fn seeds_of(self, class: ArenaClass) -> Vec<crate::arenas::Seed> {
                 let mut seeds = Vec::new();
                 $(if arena_class!($class) == class {
-                    seeds.extend(self.$home.$field.iter().map(|record| crate::give_up::Seed {
-                        arena: crate::give_up::Arena::Home { home: stringify!($home), field: stringify!($field) },
+                    seeds.extend(self.$home.$field.iter().map(|record| crate::arenas::Seed {
+                        arena: crate::arenas::Arena::Home { home: stringify!($home), field: stringify!($field) },
                         id: crate::schema::ArenaRecord::record_identity(record).to_owned(),
                     }));
                 })*
@@ -1802,13 +1707,13 @@ macro_rules! declare_arena_name {
                 ids
             }
 
-            pub(crate) fn unwritable(self) -> Vec<(crate::give_up::Seed, crate::hash::finite_json::CanonicalJsonError)> {
+            pub(crate) fn unwritable(self) -> Vec<(crate::arenas::Seed, crate::hash::finite_json::CanonicalJsonError)> {
                 let mut unwritable = Vec::new();
                 $(for record in &self.$home.$field {
                     if let Some(refusal) = crate::hash::canonical_refusal(record) {
                         unwritable.push((
-                            crate::give_up::Seed {
-                                arena: crate::give_up::Arena::Home { home: stringify!($home), field: stringify!($field) },
+                            crate::arenas::Seed {
+                                arena: crate::arenas::Arena::Home { home: stringify!($home), field: stringify!($field) },
                                 id: crate::schema::ArenaRecord::record_identity(record).to_owned(),
                             },
                             refusal,
@@ -1850,7 +1755,7 @@ macro_rules! declare_arena_name {
             ) -> std::collections::BTreeSet<ArenaName> {
                 let mut arenas = std::collections::BTreeSet::new();
                 $(if scope.holds(arena_class!($class)) {
-                    let arena = crate::give_up::Arena::Home { home: stringify!($home), field: stringify!($field) };
+                    let arena = crate::arenas::Arena::Home { home: stringify!($home), field: stringify!($field) };
                     if self.$home.$field.iter().any(|record| {
                         crate::give_up::Holder::of(
                             &arena,
@@ -1941,7 +1846,7 @@ macro_rules! declare_model_wire {
         struct ModelWriteWire<'a> {
             $(
                 $(#[$attribute])*
-                #[serde(serialize_with = "crate::document::records::records")]
+                #[serde(serialize_with = "crate::arena_records::records")]
                 $field: model_write_type!($field, $ty, 'a),
             )*
         }
@@ -2019,20 +1924,14 @@ macro_rules! declare_model_wire {
         }
 
         impl Model {
-            const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
-
-            fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
-                Self {
-                    $($field: home.arena(stringify!($field), model_read_id!($field, $ty), false),)*
-                }
-            }
+            pub(crate) const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
         }
 
         /// Every model arena the wire carries, borrowed in canonical identity
         /// order.
         #[derive(Serialize)]
         pub(crate) struct SortedModel<'a> {
-            $($(#[$attribute])* #[serde(serialize_with = "crate::document::records::records")] $field: sorted_model_type!($field, $ty, 'a),)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: sorted_model_type!($field, $ty, 'a),)*
         }
 
         impl Model {
@@ -2212,152 +2111,17 @@ impl Serialize for GeometrySnapshot<'_> {
     }
 }
 
-const SURFACES_UNKNOWN_GEOMETRY: &str = "surfaces_unknown_geometry";
-
-/// A document census key: a registered arena, the unknown-surface
-/// tally, a native arena row, or a target-record kind.
-///
-/// Construction from a wire string classifies registered arena names and
-/// `surfaces_unknown_geometry` so those rows cannot be stored as an untyped
-/// other key. Remaining strings are native arena rows (`native.{format}.{name}`)
-/// and export target-record kinds.
-#[derive(Debug, Clone)]
-pub struct CensusKey(CensusKeyInner);
-
-#[derive(Debug, Clone)]
-enum CensusKeyInner {
-    Registered(ArenaName),
-    SurfacesUnknownGeometry,
-    Other(String),
-}
-
 impl CensusKey {
     /// Key for a registered arena.
     #[must_use]
     pub const fn arena(name: ArenaName) -> Self {
-        Self(CensusKeyInner::Registered(name))
-    }
-
-    /// Key for the unknown-surface geometry tally.
-    #[must_use]
-    pub const fn surfaces_unknown_geometry() -> Self {
-        Self(CensusKeyInner::SurfacesUnknownGeometry)
-    }
-
-    /// Key for a native namespace arena row, serialized as `native.{format}.{name}`.
-    #[must_use]
-    pub fn native(format: &str, name: &str) -> Self {
-        Self(CensusKeyInner::Other(format!("native.{format}.{name}")))
-    }
-
-    /// Classify a wire key, routing registry names and the unknown-surface
-    /// tally to their closed variants.
-    #[must_use]
-    pub fn from_wire(value: impl Into<String>) -> Self {
-        let value = value.into();
-        if let Some(name) = ArenaName::parse(&value) {
-            return Self::arena(name);
-        }
-        if value == SURFACES_UNKNOWN_GEOMETRY {
-            return Self::surfaces_unknown_geometry();
-        }
-        Self(CensusKeyInner::Other(value))
-    }
-
-    /// Rebuild a count map, classifying each wire key.
-    #[must_use]
-    pub fn count_map<K, I>(counts: I) -> BTreeMap<Self, usize>
-    where
-        I: IntoIterator<Item = (K, usize)>,
-        K: Into<String>,
-    {
-        counts
-            .into_iter()
-            .map(|(key, count)| (Self::from_wire(key), count))
-            .collect()
-    }
-
-    /// Wire spelling of this key.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        match &self.0 {
-            CensusKeyInner::Registered(name) => name.as_str(),
-            CensusKeyInner::SurfacesUnknownGeometry => SURFACES_UNKNOWN_GEOMETRY,
-            CensusKeyInner::Other(value) => value,
-        }
+        Self::named(name.as_str())
     }
 }
 
 impl From<ArenaName> for CensusKey {
     fn from(name: ArenaName) -> Self {
         Self::arena(name)
-    }
-}
-
-impl fmt::Display for CensusKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl AsRef<str> for CensusKey {
-    fn as_ref(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl Borrow<str> for CensusKey {
-    fn borrow(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl PartialEq for CensusKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
-    }
-}
-
-impl Eq for CensusKey {}
-
-impl PartialOrd for CensusKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for CensusKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.as_str().cmp(other.as_str())
-    }
-}
-
-impl Hash for CensusKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
-    }
-}
-
-impl Serialize for CensusKey {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for CensusKey {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::from_wire(String::deserialize(deserializer)?))
-    }
-}
-
-#[cfg(feature = "schema")]
-impl JsonSchema for CensusKey {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "CensusKey".into()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        String::json_schema(generator)
     }
 }
 
@@ -2566,7 +2330,9 @@ impl Topology {
     }
 }
 
-fn check_ir_version<E: serde::de::Error>(version: Option<&serde_json::Value>) -> Result<(), E> {
+pub(crate) fn check_ir_version<E: serde::de::Error>(
+    version: Option<&serde_json::Value>,
+) -> Result<(), E> {
     if version.and_then(serde_json::Value::as_str) != Some(IR_VERSION) {
         return Err(E::custom(legacy::unsupported_version(version)));
     }
@@ -2632,8 +2398,8 @@ pub struct Arenas<'a> {
 pub struct CadIr {
     /// Closed fragment of a larger document.
     pub fragment: bool,
-    scope: ContentScope,
-    omitted: Omissions,
+    pub(crate) scope: ContentScope,
+    pub(crate) omitted: Omissions,
     /// Source-container metadata.
     pub source: Option<SourceMeta>,
     /// Document-wide tolerances.
@@ -2800,7 +2566,7 @@ enum NativeText<'a, 'input> {
 enum NativeWrite<'a> {
     Records(&'a Native),
     SortedRecords(crate::native::SortedNative<'a>),
-    Pretty(crate::hash::PrettyNative<'a, 'a>),
+    Pretty(crate::native::pretty::PrettyNative<'a, 'a>),
 }
 
 impl Serialize for NativeWrite<'_> {
@@ -2907,10 +2673,12 @@ impl CadIr {
                     NativeWrite::Records(&self.native)
                 }
                 NativeText::Records => NativeWrite::SortedRecords(self.native.sorted()),
-                NativeText::Stored(admission) => NativeWrite::Pretty(crate::hash::PrettyNative {
-                    ctx: admission.context().map(|(ctx, _)| ctx),
-                    native: &self.native,
-                }),
+                NativeText::Stored(admission) => {
+                    NativeWrite::Pretty(crate::native::pretty::PrettyNative {
+                        ctx: admission.context().map(|(ctx, _)| ctx),
+                        native: &self.native,
+                    })
+                }
             },
         }
         .serialize(serializer)
@@ -2996,7 +2764,11 @@ pub(crate) fn check_state_chain_limit(
     result.map_err(cadmpeg_core::CodecError::malformed)
 }
 
-fn admit_state_chains(design: &Design, process: &Process, cycles: Cycles) -> Result<(), String> {
+pub(crate) fn admit_state_chains(
+    design: &Design,
+    process: &Process,
+    cycles: Cycles,
+) -> Result<(), String> {
     let evaluations = ArenaChains::of_evaluations(&design.evaluations);
     evaluations.admit("evaluation", cycles)?;
     ArenaChains::of_process_states(&process.states, &evaluations).admit("process state", cycles)
@@ -3336,55 +3108,6 @@ impl CadIr {
         self.arenas().entity_count()
     }
 
-    /// Serialize a finalized, identity-sorted view as pretty JSON.
-    ///
-    /// Serializes a [`finalize`](Self::finalize)d copy where an arena is out
-    /// of order, so callers need not pre-sort.
-    ///
-    /// The text is written through the same finite adapter the digest uses, so
-    /// a non-finite float is refused rather than written as `null`.
-    ///
-    /// §2.8 has serialization refuse no value of a checked type. A document
-    /// that holds a non-finite float or nests past a bound of §2.5 is outside
-    /// the `CadIr` type, so these refusals fall outside that rule. The CADIR
-    /// encoder is the writer that drops what CADIR cannot hold (§3.4).
-    ///
-    /// # Errors
-    ///
-    /// [`CanonicalJsonError::NonFinite`] for a document holding a non-finite
-    /// float, and [`CanonicalJsonError::PastBound`] for a document nesting
-    /// past a bound of §2.5.
-    pub fn to_canonical_json(&self) -> Result<String, CanonicalJsonError> {
-        let canonical = if self.is_finalized() {
-            std::borrow::Cow::Borrowed(self)
-        } else {
-            let mut sorted = self.clone();
-            sorted.finalize();
-            std::borrow::Cow::Owned(sorted)
-        };
-        let (bytes, measured) = crate::hash::measured_canonical_json(&canonical)?;
-        let past = measured
-            .records
-            .iter()
-            .map(|(place, bound)| {
-                let at = canonical.record_at(place).map_or_else(
-                    || "in a record".to_owned(),
-                    |seed| format!("in record {} of arena {}", seed.id, seed.arena),
-                );
-                (at, *bound)
-            })
-            .chain(measured.outside.iter().map(|(outside, bound)| {
-                (format!("outside every record ({})", outside.field), *bound)
-            }))
-            .next();
-        if let Some((at, bound)) = past {
-            return Err(CanonicalJsonError::PastBound { bound, at });
-        }
-        String::from_utf8(bytes).map_err(|error| {
-            CanonicalJsonError::Serialize(<serde_json::Error as serde::ser::Error>::custom(error))
-        })
-    }
-
     /// Strict parser for tests that refuses any addition to the document.
     #[doc(hidden)]
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
@@ -3469,7 +3192,7 @@ impl CadIr {
                             drop_repeated_copies(
                                 records,
                                 crate::native::NativeRecord::id,
-                                &crate::give_up::Arena::Native { codec, arena },
+                                &crate::arenas::Arena::Native { codec, arena },
                                 differing,
                                 &mut repeated,
                             );
@@ -3501,12 +3224,12 @@ impl CadIr {
     /// record without its references into the design class, and returns the
     /// ids of those records with the give-up seeds of the records whose own
     /// target is a design record.
-    pub(crate) fn leave_design_out(&mut self) -> (Vec<String>, Vec<crate::give_up::Seed>) {
+    pub(crate) fn leave_design_out(&mut self) -> (Vec<String>, Vec<crate::arenas::Seed>) {
         let (kept, left_out) = design_references::leave_out(&mut self.model);
         let seeds = left_out
             .into_iter()
-            .map(|(arena, id)| crate::give_up::Seed {
-                arena: crate::give_up::Arena::Home {
+            .map(|(arena, id)| crate::arenas::Seed {
+                arena: crate::arenas::Arena::Home {
                     home: arena.home().as_str(),
                     field: arena.key(),
                 },
@@ -3514,37 +3237,6 @@ impl CadIr {
             })
             .collect();
         (kept, seeds)
-    }
-
-    pub(crate) fn record_at(&self, place: &crate::bounds::Place) -> Option<crate::give_up::Seed> {
-        use crate::bounds::Place;
-        use crate::give_up::{Arena, Seed};
-        match place {
-            Place::Home { home, arena, index } => {
-                let id = match home.as_str() {
-                    "geometry" => self.geometry.id_at(arena, *index),
-                    "model" => self.model.id_at(arena, *index),
-                    "design" => self.design.id_at(arena, *index),
-                    "process" => self.process.id_at(arena, *index),
-                    _ => None,
-                }?;
-                Some(Seed {
-                    arena: Arena::home(home, arena)?,
-                    id,
-                })
-            }
-            Place::Native {
-                codec,
-                arena,
-                index,
-            } => Some(Seed {
-                id: self.native.id_at(codec, arena, *index)?,
-                arena: Arena::Native {
-                    codec: codec.clone(),
-                    arena: arena.clone(),
-                },
-            }),
-        }
     }
 
     /// Sort geometry, model, design, process, native, and unknown-record
@@ -3594,6 +3286,53 @@ impl CadIr {
     /// Count arena rows and native loss tallies without running validation.
     pub fn census(&self) -> BTreeMap<CensusKey, usize> {
         census::count(crate::native::view::NativeView::new(self, None))
+    }
+}
+
+impl Arena {
+    /// The arena at `field` of `home`, where a document has one.
+    #[must_use]
+    pub fn home(home: &str, field: &str) -> Option<Self> {
+        let home = ArenaHome::parse(home)?;
+        ArenaName::ALL
+            .iter()
+            .find(|arena| arena.home() == home && arena.key() == field)
+            .map(|arena| Self::Home {
+                home: home.as_str(),
+                field: arena.key(),
+            })
+    }
+
+    /// The classes whose records the arena can hold.
+    #[must_use]
+    pub fn classes(&self) -> Vec<ArenaClass> {
+        match self {
+            Self::Home { home, field } => ArenaName::ALL
+                .iter()
+                .filter(|arena| arena.home().as_str() == *home && arena.key() == *field)
+                .map(|arena| arena.class())
+                .collect(),
+            Self::Native { .. } => ArenaClass::ALL.to_vec(),
+        }
+    }
+}
+
+impl ValidationCoverage {
+    /// The exclusions stated by the input document. Process data is optional
+    /// at design depth.
+    #[must_use]
+    pub fn for_document(ir: &crate::CadIr) -> Self {
+        let scope = ir.scope();
+        let required = if scope.design {
+            ContentScope::design()
+        } else {
+            ContentScope::full()
+        };
+        Self {
+            excluded_classes: scope.missing_from(required).into_iter().collect(),
+            omitted: ir.omitted().clone(),
+            skipped_native: BTreeSet::new(),
+        }
     }
 }
 

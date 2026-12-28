@@ -149,7 +149,7 @@ fn scan_array<'a, E>(
     )
 }
 
-pub(super) fn emit<S: ser::Serializer>(
+pub(crate) fn emit<S: ser::Serializer>(
     json: &str,
     serializer: S,
     depth: usize,
@@ -204,7 +204,7 @@ pub(super) fn emit<S: ser::Serializer>(
     Ok(emitted)
 }
 
-pub(super) fn transcode<S: ser::Serializer>(json: &str, serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn transcode<S: ser::Serializer>(json: &str, serializer: S) -> Result<S::Ok, S::Error> {
     let mut deserializer = serde_json::Deserializer::from_str(json);
     deserializer.disable_recursion_limit();
     let written =
@@ -415,7 +415,7 @@ impl<'de> de::Visitor<'de> for Plain {
     }
 }
 
-pub(super) fn member<'a>(json: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn member<'a>(json: &'a str, name: &str) -> Option<&'a str> {
     let mut found = None;
     scan_object(
         json,
@@ -431,9 +431,9 @@ pub(super) fn member<'a>(json: &'a str, name: &str) -> Option<&'a str> {
     found
 }
 
-pub(super) type MemberTexts<'a> = Vec<(Cow<'a, str>, &'a str)>;
+pub(crate) type MemberTexts<'a> = Vec<(Cow<'a, str>, &'a str)>;
 
-pub(super) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool {
+pub(crate) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool {
     scan_object(
         json,
         |key, value| {
@@ -445,12 +445,12 @@ pub(super) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool 
     .is_ok()
 }
 
-pub(super) struct Elements<'a> {
+pub(crate) struct Elements<'a> {
     rest: Option<&'a str>,
 }
 
 impl<'a> Elements<'a> {
-    pub(super) fn of(json: &'a str) -> Option<Self> {
+    pub(crate) fn of(json: &'a str) -> Option<Self> {
         let rest = trim_json_ws(json).strip_prefix('[')?;
         Some(Self { rest: Some(rest) })
     }
@@ -527,7 +527,7 @@ impl<'de> de::Visitor<'de> for Key {
 mod tests {
 
     use super::emit;
-    use crate::native::MAX_NATIVE_NESTING_DEPTH;
+    use crate::json_text::MAX_NATIVE_NESTING_DEPTH;
     use cadmpeg_core::serde_erase::json;
     use serde_json::Value;
 

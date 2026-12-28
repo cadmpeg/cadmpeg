@@ -33,7 +33,8 @@ use cadmpeg_core::CodecError;
 
 use serde::ser::{self, Serialize};
 
-use super::{nests_too_deep_message, NativeConvertError, Nesting, MAX_NATIVE_NESTING_DEPTH};
+use super::NativeConvertError;
+use crate::json_text::{nests_too_deep_message, Nesting, MAX_NATIVE_NESTING_DEPTH};
 
 // serde_json's RawValue Serialize protocol. The RawValue owner fixtures check
 // this spelling against the dependency's actual serializer.
@@ -1024,7 +1025,7 @@ impl ser::SerializeStruct for CanonStruct<'_, '_> {
                     return Err(ser::Error::custom("raw JSON payload must be a string"));
                 };
                 let start = out.len();
-                match super::replay::emit(
+                match crate::json_text::replay::emit(
                     &json,
                     CanonText::within(ctx, *depth, out, nesting.as_deref_mut()),
                     *depth,
