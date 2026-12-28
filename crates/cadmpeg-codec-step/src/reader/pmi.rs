@@ -1479,7 +1479,7 @@ fn datum_references_for_compartment(
     if let Some(base) = base {
         for datum in super::reference::entities(base, ctx, "step_pmi_datum_id_walk") {
             let datum = datum?;
-            if annotations.get(&datum).is_none() {
+            if annotations.get(datum).is_none() {
                 unread.get_or_insert(datum);
                 continue;
             }

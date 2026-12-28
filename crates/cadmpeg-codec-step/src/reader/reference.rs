@@ -7,19 +7,29 @@ use cadmpeg_core::CodecError;
 use crate::parse::reference::{references_with, StepRef};
 use crate::parse::Value;
 
-pub(super) fn references<'a, 'ctx, 'arena>(
+pub(super) fn references<'a, 'ctx, 'arena, 'out>(
     value: &'a Value,
     ctx: &'ctx DecodeContext<'arena>,
-) -> impl Iterator<Item = Result<u64, CodecError>> + 'a {
+) -> impl Iterator<Item = Result<u64, CodecError>> + 'out
+where
+    'a: 'out,
+    'ctx: 'out,
+    'arena: 'out,
+{
     entities(value, ctx, "step_reference_value_walk")
 }
 
-pub(super) fn entities<'a, 'ctx, 'arena>(
+pub(super) fn entities<'a, 'ctx, 'arena, 'out>(
     value: &'a Value,
     ctx: &'ctx DecodeContext<'arena>,
     operation: &'static str,
-) -> impl Iterator<Item = Result<u64, CodecError>> + 'a {
-    references_with(value, ctx, operation).filter_map(|item| match item {
+) -> impl Iterator<Item = Result<u64, CodecError>> + 'out
+where
+    'a: 'out,
+    'ctx: 'out,
+    'arena: 'out,
+{
+    references_with(value, ctx, operation).filter_map(move |item| match item {
         Ok(StepRef::Entity(id)) => Some(Ok(id)),
         Ok(StepRef::External(_)) => None,
         Err(error) => Some(Err(error)),

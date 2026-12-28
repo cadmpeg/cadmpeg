@@ -9,8 +9,8 @@ use cadmpeg_ir::unknown::part::Cause;
 use super::expansion::{omitted_anchor_named, BoundedExpansions};
 use super::{
     AnchorEntry, BTreeMap, BTreeSet, DataRecords, DecodeContext, GiveUpCause, GivenUpStatement,
-    ParseDiagnostic, ParseDiagnosticKind, ParseError, Parser, Range, RawRecord, RecordTable,
-    ReferenceEntry, TokenKind, Value,
+    ParseDiagnosticKind, ParseError, Parser, Range, RawRecord, RecordTable, ReferenceEntry,
+    TokenKind, Value,
 };
 
 fn omitted_for(
