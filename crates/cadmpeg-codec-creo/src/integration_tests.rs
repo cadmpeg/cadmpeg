@@ -8,6 +8,7 @@ mod construction_planes;
 mod cylinder_rows;
 mod general_tolerance;
 mod hole_places;
+mod metadata;
 mod pmi;
 mod pmi_notes;
 mod revolved_rows;
