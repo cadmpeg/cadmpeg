@@ -23,6 +23,7 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
+use crate::metastream::sole_row;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -369,7 +370,7 @@ pub(super) fn validate_parameter_scopes(
                             && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
                                 guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
                             })
-                            && type_table(&native.design_types, native_stream).iter().flat_map(|row| row.entities.values()).filter(|id| **id == u64::from(record_index)).count() == 1
+                            && sole_row(type_table(&native.design_types, native_stream).into_iter().map(|row| &**row).enumerate(), u64::from(record_index)).is_some()
                             && native.design_record_headers.iter().filter(|header| design_stream(&header.id) == native_stream && header.byte_offset > frame.primary_offset).map(|header| header.byte_offset).min().is_none_or(|next| frame.end_offset <= next)
                     })
                 })
@@ -1700,28 +1701,25 @@ pub(super) fn validate_parameter_scopes(
                 .is_some_and(|(left, right)| left < right)
         };
         let has_type = |index, guid: &str| {
-            native
-                .design_types
-                .iter()
-                .filter(|kind| {
-                    ids::design_segment(kind.id()) == ids::design_segment(&scope.id)
-                        && kind.is_type(guid)
-                        && kind
-                            .entities
-                            .values()
-                            .any(|entity| *entity == u64::from(index))
-                })
-                .count()
-                == 1
+            let rows = native.design_types.iter().filter(|kind| {
+                ids::design_segment(kind.id()) == ids::design_segment(&scope.id)
+                    && kind.is_type(guid)
+            });
+            sole_row(rows.map(|kind| &**kind).enumerate(), u64::from(index)).is_some()
         };
         let valid = scope.extrude_prologue().is_none_or(|prologue| {
             frame_layouts::frame_stores(scope, prologue)
                 && match prologue {
                     records::feature::extrude::DesignExtrudePrologue::ReferenceAware {
+                        common,
                         first_side_target_ordinal: Some(target),
-                        side_extent_discriminator_offsets: [first_side, _],
                         ..
-                    } => shape_target_ordinal_valid(scope, target, first_side, scope_groups.clone()),
+                    } => shape_target_ordinal_valid(
+                        scope,
+                        target,
+                        common.side_extent_discriminator_offsets[0],
+                        scope_groups.clone(),
+                    ),
                     _ => true,
                 }
         }) && match &scope.payload() {
@@ -1904,15 +1902,14 @@ pub(super) fn act_link_is_document_root(
     }
     let folder = stream.rsplitn(3, '/').nth(2);
     let component_entities = |entity: u32| {
-        native.design_types.iter().any(|kind| {
-            kind.is_type(records::body_ownership::COMPONENT_GUID)
-                && ids::native_stream(kind.id()).and_then(|design| design.rsplitn(3, '/').nth(2))
-                    == folder
-                && kind
-                    .entities
-                    .values()
-                    .any(|value| *value == u64::from(entity))
-        })
+        let rows = native.design_types.iter().filter(|kind| {
+            ids::native_stream(kind.id()).and_then(|design| design.rsplitn(3, '/').nth(2)) == folder
+        });
+        crate::metastream::registered_as(
+            rows.map(|kind| &**kind),
+            u64::from(entity),
+            records::body_ownership::COMPONENT_GUID,
+        )
     };
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
 }

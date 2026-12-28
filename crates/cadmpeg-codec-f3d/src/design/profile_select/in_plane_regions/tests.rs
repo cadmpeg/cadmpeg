@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{interval, InPlaneSketch};
@@ -244,7 +245,7 @@ fn with_extrude<T>(
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &placements,
                         curve_identities: &identities,

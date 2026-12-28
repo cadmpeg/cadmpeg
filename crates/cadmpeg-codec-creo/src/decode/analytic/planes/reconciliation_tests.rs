@@ -280,7 +280,8 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
-    .expect("valid source object identity");
+    .expect("valid source object identity")
+    .0;
 
     assert_eq!(transferred, 1);
     let plane = ir
@@ -354,7 +355,8 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
-        .expect("valid source object identity"),
+        .expect("valid source object identity")
+        .0,
         0
     );
 }
@@ -441,7 +443,8 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
             &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
-        .expect("valid source object identity"),
+        .expect("valid source object identity")
+        .0,
         1
     );
     assert!(ir.geometry.surfaces.iter().any(|surface| {
@@ -516,7 +519,7 @@ fn plane_surface_reconciliation_requires_one_chart_direction() {
         candidate([0.0, 0.0, 3.0], [1.0, 0.0, 0.0], 20),
         candidate([0.0, 0.0, 3.0], [2.0, 0.0, 0.0], 10),
     ])
-    .is_some_and(|(_, u_axis, offset)| u_axis == [1.0, 0.0, 0.0] && offset == 10));
+    .is_some_and(|surface| surface.u_axis == [1.0, 0.0, 0.0] && surface.offset == 10));
     assert!(agreed_plane_surface(&[
         candidate([0.0, 0.0, 3.0], [1.0, 0.0, 0.0], 10),
         candidate([0.0, 0.0, 3.0], [0.0, 1.0, 0.0], 20),
@@ -674,7 +677,7 @@ fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");
-    let (plane, u_axis, _) =
+    let super::PlacedPlaneSurface { plane, u_axis, .. } =
         agreed_plane_surface(candidates).expect("frame-selected outline plane");
     assert_eq!(plane.origin, [100.0, -4.0, 300.0]);
     assert_eq!(plane.normal, [0.0, 1.0, 0.0]);
@@ -696,7 +699,8 @@ fn matrix_frame_owns_conflicting_held_coordinate_plane() {
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");
-    let (plane, u_axis, _) = agreed_plane_surface(candidates).expect("matrix frame plane");
+    let super::PlacedPlaneSurface { plane, u_axis, .. } =
+        agreed_plane_surface(candidates).expect("matrix frame plane");
     assert_eq!(plane.normal, [component, 0.0, component]);
     assert_eq!(u_axis, [component, 0.0, -component]);
 }

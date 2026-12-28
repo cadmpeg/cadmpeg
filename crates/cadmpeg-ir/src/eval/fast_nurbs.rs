@@ -28,7 +28,7 @@
 //! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
 //! reports no terms.
 
-use super::basis::{bspline_span_counting, bspline_span_hinted};
+use super::basis::{bspline_span_search, differentiate_window};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::math::sum::two_sum;
@@ -218,11 +218,14 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
             return None;
         }
         let mut steps = 0;
-        let span = if charged {
-            bspline_span_counting(knots, degree, count, t, &mut steps)?
-        } else {
-            bspline_span_hinted(knots, degree, count, t, span_hint)?
-        };
+        let span = bspline_span_search(
+            knots,
+            degree,
+            count,
+            t,
+            span_hint,
+            charged.then_some(&mut steps),
+        )?;
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
         if (degree == 2 || degree == 3)
             && self.try_fill_bezier::<ORDER, SAVE_LOWER>(window, span, degree, t, steps)
@@ -397,11 +400,14 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
             return None;
         }
         let mut steps = 0;
-        let span = if charged {
-            bspline_span_counting(knots, degree, count, t, &mut steps)?
-        } else {
-            bspline_span_hinted(knots, degree, count, t, span_hint)?
-        };
+        let span = bspline_span_search(
+            knots,
+            degree,
+            count,
+            t,
+            span_hint,
+            charged.then_some(&mut steps),
+        )?;
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
         self.fill_from_window::<ORDER, true>(window, span, degree, t, steps)
     }
@@ -635,11 +641,11 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
                     cox_de_boor_step(values, &right_d, &left_d, j)?;
                 }
                 if ORDER >= 1 && LEVELS >= 2 {
-                    differentiate_window(window, degree, &mut rest[0])?;
+                    differentiate_window(degree, window, &mut rest[0])?;
                 }
                 if ORDER >= 2 && LEVELS >= 3 {
-                    differentiate_window(&window[1..], degree - 1, &mut rest[1])?;
-                    differentiate_window(window, degree, &mut rest[1])?;
+                    differentiate_window(degree - 1, &window[1..], &mut rest[1])?;
+                    differentiate_window(degree, window, &mut rest[1])?;
                 }
                 let max_level = if ORDER >= 2 { 2 } else { ORDER };
                 for level in &self.levels[..=max_level] {
@@ -826,32 +832,6 @@ fn cox_de_boor_step(values: &mut [f64], right_d: &[f64], left_d: &[f64], j: usiz
         saved = left_term;
     }
     values[j] = saved;
-    Some(())
-}
-
-#[inline]
-fn differentiate_window(window: &[f64], degree: usize, level: &mut [f64]) -> Option<()> {
-    let degree_real = f64_from_index(degree)?;
-    if !(window[degree] - window[0]).is_finite()
-        || !(window[2 * degree + 1] - window[degree + 1]).is_finite()
-    {
-        return None;
-    }
-    let mut left = 0.0;
-    for local in 0..degree {
-        let denominator = window[degree + 1 + local] - window[local + 1];
-        if !denominator.is_finite() {
-            return None;
-        }
-        let right = if denominator == 0.0 {
-            0.0
-        } else {
-            degree_real * level[local] / denominator
-        };
-        level[local] = left - right;
-        left = right;
-    }
-    level[degree] = left;
     Some(())
 }
 

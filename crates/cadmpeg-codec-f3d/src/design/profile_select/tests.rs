@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use crate::test_support::stream_sketch_curve;
 
 use super::{
@@ -176,7 +177,7 @@ fn planar_resolution<'a>(
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {
             profile_curves: &[],
-            operands,
+            operands: Operands::held(operands),
             placements,
             curve_identities,
             sketches,
@@ -522,7 +523,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {
             profile_curves: &[],
-            operands: &[],
+            operands: Operands::held(&[]),
             placements: &placements,
             curve_identities: &curves,
             sketches: &[],
@@ -762,7 +763,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     let operands = [operand(10, 0, 100), operand(11, 1, 200)];
     let resolution = EntitySelectionPathResolution {
         profile_curves: &[],
-        operands: &operands,
+        operands: Operands::held(&operands),
         placements: std::slice::from_ref(&placement),
         curve_identities: &curves,
         sketches: &sketches,
@@ -784,7 +785,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     });
     let ambiguous_resolution = EntitySelectionPathResolution {
         profile_curves: &[],
-        operands: &operands,
+        operands: Operands::held(&operands),
         placements: std::slice::from_ref(&placement),
         curve_identities: &curves,
         sketches: &sketches,

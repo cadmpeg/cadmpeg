@@ -438,12 +438,13 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     ) -> Result<Option<f64>, ResourceLimit> {
         let uv = match surface {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
+                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
                     self.admission,
                     nurbs,
                     point,
                     None,
-                )?
+                )
+                .map(|found| found.map(|(uv, _)| uv))?
             }
             _ => cadmpeg_ir::eval::analytic_surface_parameters(surface, point),
         };

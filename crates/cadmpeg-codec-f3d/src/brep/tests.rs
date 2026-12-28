@@ -453,6 +453,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
         sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
         ordinal_blobs: std::collections::BTreeSet::new(),
         contested_selectors: crate::loss::named_records::NamedRecords::default(),
+        framing_losses: Vec::new(),
     };
 
     let past = with_context(|ctx| {

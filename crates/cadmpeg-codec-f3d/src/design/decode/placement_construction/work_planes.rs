@@ -202,10 +202,14 @@ pub(crate) fn is_plane_entity(
     registrations: &crate::design::decode::operands::work_constructions::Registrations<'_>,
     entity: u32,
 ) -> bool {
-    matches!(
-        registrations.get(&u64::from(entity)).map(Vec::as_slice),
-        Some([(guid, PLANE_ENTITY_VERSION_WITHOUT_ID | WORK_PLANE_FEATURE_NAME_VERSION)])
-            if guid.eq_ignore_ascii_case(WORK_PLANE_FEATURE_NAME_TYPE_GUID)
+    crate::design::decode::operands::work_constructions::registered_only_as(
+        registrations,
+        entity,
+        WORK_PLANE_FEATURE_NAME_TYPE_GUID,
+        &[
+            PLANE_ENTITY_VERSION_WITHOUT_ID,
+            WORK_PLANE_FEATURE_NAME_VERSION,
+        ],
     )
 }
 
@@ -324,14 +328,17 @@ fn decode_constructed_plane_entities(
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
-        let frames = scan_typed_primary_frames(
+        let typed = scan_typed_primary_frames(
             scan,
             &entry.name,
             &meta,
             WORK_PLANE_FEATURE_NAME_TYPE_GUID,
             "work-plane",
         )?;
-        for frame in frames {
+        for (entity, _) in typed.refused {
+            unread.push(&format!("record {entity} of {}", entry.name));
+        }
+        for frame in typed.frames {
             if frame.design_type.module != DESIGN_MODULE_GEOMETRY
                 || !frame
                     .design_type
