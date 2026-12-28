@@ -308,10 +308,10 @@ fn a_part_keeps_the_features_behind_its_cut_beside_an_external_document() {
 
 /// A cut that leaves out a body does not replace the import of all bodies.
 #[test]
-fn a_part_with_an_unproduced_body_is_imported_whole_beside_an_external_document() {
+fn a_part_with_a_body_that_no_feature_makes_is_imported_whole_beside_an_external_document() {
     let mut ir = unsupported_and_a_square();
     append_body(&mut ir, third_box());
-    let built = build(&with_source(&unproduced_last(ir))).unwrap();
+    let built = build(&with_source(&state_current(ir))).unwrap();
     assert_eq!(built.document["features"].as_array().unwrap().len(), 1);
     let code = SolidcraftLossCode::WriterHistoryStepFallback.kind();
     assert!(built.losses.iter().any(|loss| loss.code == code));

@@ -628,7 +628,10 @@ fn discarded_options(options: &NativeOptions) -> String {
     if options.is_empty() {
         return String::new();
     }
-    let names: Vec<_> = options.keys().map(|name| name.as_str()).collect();
+    let names: Vec<_> = options
+        .keys()
+        .map(cadmpeg_ir::design::names::CodecName::as_str)
+        .collect();
     format!(
         " It also discards the native options {} of the feature.",
         names.join(", ")
