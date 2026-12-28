@@ -302,6 +302,53 @@ fn eval_saved_json(name: &str, document: &Value) -> Option<Value> {
     Some(json!({"saved": reopened, "measured": measured}))
 }
 
+/// An occurrence that hides one inside it which has no record is written, and a
+/// loss names it.
+#[test]
+fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
+    let hides = |steps: Vec<StepRef>| cadmpeg_ir::products::NestedOverride {
+        visible: Some(false),
+        ..cadmpeg_ir::products::NestedOverride::new(OccurrencePath(
+            steps
+                .into_iter()
+                .map(|occurrence| PathStep {
+                    occurrence,
+                    configuration: None,
+                })
+                .collect(),
+        ))
+    };
+    let (base, _) = assembly_cube(true);
+    let child = base.model.occurrences[2].id.clone();
+    let code = SolidcraftLossCode::WriterHiddenOccurrenceOmitted.kind();
+    let hidden_losses = |ir: &CadIr| {
+        let (output, _, _, _, losses) =
+            document(ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+        let named: Vec<_> = losses
+            .into_iter()
+            .filter(|loss| loss.code == code)
+            .map(|loss| loss.message)
+            .collect();
+        (output["visibility"].clone(), named)
+    };
+
+    let mut written = base.clone();
+    written.model.occurrences[0].overrides = vec![hides(vec![StepRef::Occurrence(child.clone())])];
+    assert_eq!(
+        hidden_losses(&written),
+        (json!({"hidden_occurrences": [[1, 3]]}), Vec::new())
+    );
+
+    let mut suppressed = written;
+    suppressed.model.occurrences[2].suppressed = Some(true);
+    let (visibility, losses) = hidden_losses(&suppressed);
+    assert!(visibility.is_null());
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert!(loss.contains(base.model.occurrences[0].id.as_str()));
+}
+
 #[test]
 fn hidden_top_level_and_nested_occurrences_survive_save_and_reopen() {
     let (mut ir, _) = assembly_cube(true);

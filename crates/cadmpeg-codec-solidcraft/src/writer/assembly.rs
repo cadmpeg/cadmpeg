@@ -48,6 +48,8 @@ pub(super) struct AssemblyPlan {
     pub occurrence_records: Vec<Value>,
     pub has_grounded_occurrence: bool,
     pub hidden_occurrences: Vec<Vec<u64>>,
+    /// Occurrences that hide one inside them for which no record is written.
+    pub unwritten_hides: Vec<OccurrenceId>,
     /// Suppressed occurrences, and the occurrences inside omitted components.
     pub omitted_occurrences: BTreeSet<OccurrenceId>,
     /// Components that only suppressed occurrences reach. Each keeps its id in
@@ -273,26 +275,23 @@ impl AssemblyPlan {
             occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
         }
         let mut hides = BTreeMap::<u64, Vec<Vec<u64>>>::new();
+        let mut unwritten_hides = Vec::new();
         for occurrence in written() {
-            let unwritten = || {
-                CodecError::NotImplemented(format!(
-                    "occurrence {} hides an occurrence that is not written",
-                    occurrence.id
-                ))
-            };
-            let id = |occurrence: &OccurrenceId| {
-                occurrences.get(occurrence).copied().ok_or_else(unwritten)
+            let Some(&id) = occurrences.get(&occurrence.id) else {
+                continue;
             };
             if occurrence.visible == Some(false) {
-                hides.entry(id(&occurrence.id)?).or_default().push(vec![]);
+                hides.entry(id).or_default().push(vec![]);
             }
             for nested in &occurrence.overrides {
                 let steps = nested.path.0.iter().map(|step| match &step.occurrence {
-                    StepRef::Occurrence(step) => id(step),
-                    StepRef::Native(_) => Err(unwritten()),
+                    StepRef::Occurrence(step) => occurrences.get(step).copied(),
+                    StepRef::Native(_) => None,
                 });
-                let below = steps.collect::<Result<_, _>>()?;
-                hides.entry(id(&occurrence.id)?).or_default().push(below);
+                match steps.collect::<Option<Vec<_>>>() {
+                    Some(below) => hides.entry(id).or_default().push(below),
+                    None => unwritten_hides.push(occurrence.id.clone()),
+                }
             }
         }
         let hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, &hides)?;
@@ -309,6 +308,7 @@ impl AssemblyPlan {
             occurrence_records,
             has_grounded_occurrence,
             hidden_occurrences,
+            unwritten_hides,
             omitted_occurrences,
             omitted_components,
         })
@@ -390,6 +390,11 @@ impl AssemblyPlan {
                 )),
             );
         }
+        losses.extend(self.unwritten_hides.iter().map(|id| {
+            SolidcraftLossCode::WriterHiddenOccurrenceOmitted.note(format!(
+                "Occurrence {id} hides an occurrence inside it for which the writer has no record. The document does not state that it is hidden."
+            ))
+        }));
         for product in &ir.model.product_definitions {
             if self.writes(product) {
                 continue;

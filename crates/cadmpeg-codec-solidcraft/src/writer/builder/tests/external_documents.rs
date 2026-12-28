@@ -69,6 +69,20 @@ fn two_rectangles() -> CadIr {
     ir
 }
 
+fn roll_back_before(ir: &mut CadIr, feature: &str) {
+    let root = ir.design.scopes[0].roots[0].clone();
+    for container in &mut ir.design.containers {
+        if container.id() == &root {
+            let Container::Ordered { rollback, .. } = container else {
+                panic!("ordered root");
+            };
+            *rollback = Some(Rollback::Before(Member::Feature(design::feature_id(
+                feature,
+            ))));
+        }
+    }
+}
+
 /// [`two_rectangles`] rolled back to before a later sketch.
 fn rolled_back() -> CadIr {
     let mut ir = two_rectangles();
@@ -78,17 +92,7 @@ fn rolled_back() -> CadIr {
         design::frame(UnitVector3::Z_AXIS),
         design::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0]]),
     );
-    let root = ir.design.scopes[0].roots[0].clone();
-    for container in &mut ir.design.containers {
-        if container.id() == &root {
-            let Container::Ordered { rollback, .. } = container else {
-                panic!("ordered root");
-            };
-            *rollback = Some(Rollback::Before(Member::Feature(design::feature_id(
-                "Later",
-            ))));
-        }
-    }
+    roll_back_before(&mut ir, "Later");
     state_after(ir, design::feature_id("Boss"), EvaluationStatus::Current)
 }
 
@@ -194,12 +198,11 @@ fn an_embedded_definition_keeps_the_body_count_of_a_component() {
     assert_refused(&ir);
 }
 
-/// Only the last feature that changes a body can make more bodies than the
-/// writer counts. The state after each earlier one is stated and has the bodies
-/// that the writer counts.
+/// The state after each feature but the last states how many bodies it makes.
 #[test]
-fn only_the_last_feature_of_a_part_makes_several_bodies_beside_an_external_document() {
-    let base = with_source(&state_current(two_rectangles_and_a_square()));
+fn a_stated_state_holds_the_several_bodies_of_an_earlier_feature_beside_an_external_document() {
+    let plain = state_current(two_rectangles_and_a_square());
+    let base = with_source(&plain);
     assert_refused(&base);
     let after_boss = |bodies: &[Topology]| {
         let mut ir = base.clone();
@@ -212,10 +215,95 @@ fn only_the_last_feature_of_a_part_makes_several_bodies_beside_an_external_docum
         ir
     };
     let first = design::cube().geometry;
-    assert_refused(&after_boss(&[first.clone(), second_box()]));
-    let built = build(&after_boss(&[first])).unwrap();
-    assert_eq!(built.frozen_imports, 0);
-    assert_eq!(built.document["features"].as_array().unwrap().len(), 4);
+    let expected = part(&build(&plain).unwrap());
+    let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
+    for bodies in [vec![first.clone(), second_box()], vec![first.clone()]] {
+        let built = build(&after_boss(&bodies)).unwrap();
+        assert_eq!(built.frozen_imports, 0);
+        assert_eq!(part(&built), expected);
+        let assumed = built.losses.iter().filter(|loss| loss.code == code);
+        assert_eq!(assumed.count(), 1);
+    }
+    assert_refused(&after_boss(&[first, second_box(), third_box()]));
+}
+
+/// The writer does not know the names of the bodies behind a feature that
+/// makes several, so no record there can name one.
+#[test]
+fn no_feature_names_a_body_behind_several_bodies_beside_an_external_document() {
+    let mut ir = two_rectangles();
+    let boss = ir.geometry.clone();
+    let ir = &mut with_later(ir, Some(Boolean::NewBody));
+    append_body(ir, third_box());
+    remember_records(ir, "Boss", boss);
+    let ir = state_current(ir.clone());
+    assert!(build(&with_source(&ir)).is_ok());
+
+    let mut on_face = ir;
+    let top = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: design::feature_id("Boss"),
+        role: Some(cadmpeg_ir::design::names::GenerationRole::End),
+        generator: None,
+        index: None,
+    };
+    attach_sketch(&mut on_face, "Small", top, [31.0, 1.0, 10.0]);
+    assert!(build(&on_face).is_ok());
+    assert_refused(&with_source(&on_face));
+}
+
+/// A feature without a serializer that makes the first body, and an extrusion
+/// of one square after it.
+fn unsupported_and_a_square() -> CadIr {
+    let mut ir = design::cube();
+    let first = ir.geometry.clone();
+    super::assembly_unlock::add_native(&mut ir, "Unsupported", None);
+    remember_records(&mut ir, "Unsupported", first);
+    design::push_sketch(
+        &mut ir,
+        "Square",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[30.0, 0.0], [40.0, 0.0], [40.0, 10.0], [30.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Pad", "Square", Boolean::NewBody, 10.0);
+    append_body(&mut ir, second_box());
+    ir
+}
+
+/// An external document that no occurrence places does not move the cut of a
+/// part, also where the timeline is rolled back.
+#[test]
+fn a_part_keeps_the_features_behind_its_cut_beside_an_external_document() {
+    let current = state_current(unsupported_and_a_square());
+    let mut rolled = unsupported_and_a_square();
+    design::push_sketch(
+        &mut rolled,
+        "Later",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0]]),
+    );
+    roll_back_before(&mut rolled, "Later");
+    let rolled = state_after(rolled, design::feature_id("Pad"), EvaluationStatus::Current);
+    for (base, count) in [(current, 3), (rolled, 4)] {
+        let expected = build(&base).unwrap();
+        let built = build(&with_source(&base)).unwrap();
+        assert_eq!(built.frozen_imports, 1);
+        assert_eq!(built.document["features"].as_array().unwrap().len(), count);
+        assert_eq!(built.document["components"], source_component());
+        assert_eq!(part(&built), part(&expected));
+        assert_eq!(built.losses, expected.losses);
+    }
+}
+
+/// A cut that leaves out a body does not replace the import of all bodies.
+#[test]
+fn a_part_with_an_unproduced_body_is_imported_whole_beside_an_external_document() {
+    let mut ir = unsupported_and_a_square();
+    append_body(&mut ir, third_box());
+    let built = build(&with_source(&unproduced_last(ir))).unwrap();
+    assert_eq!(built.document["features"].as_array().unwrap().len(), 1);
+    let code = SolidcraftLossCode::WriterHistoryStepFallback.kind();
+    assert!(built.losses.iter().any(|loss| loss.code == code));
 }
 
 /// `ir` with a later sketch of a small square, and with the extrusion `Later`

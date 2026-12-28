@@ -727,16 +727,20 @@ struct BodyCount {
     /// Whether the feature is of a kind that the writer lets make more bodies
     /// than it counts.
     several: bool,
+    /// Whether a record from this feature on names a body that an earlier
+    /// feature makes.
+    names_body: bool,
     /// Whether a later record names a body, or states a feature that can make
     /// or change one.
     followed: bool,
 }
 
 impl BodyCount {
-    fn after(feature: &Feature, bodies: usize) -> Self {
+    fn after(feature: &Feature, bodies: usize, names_body: bool) -> Self {
         Self {
             feature: feature.id.clone(),
             bodies,
+            names_body,
             several: matches!(
                 feature.definition.operation,
                 FeatureOperation::Extrude(_)
@@ -917,7 +921,8 @@ fn serialize_features(
                 return None;
             }
             let source = item.feature.id.clone();
-            let before = lowered.lineage.body_counter.last();
+            let earlier = lowered.lineage.body_counter.clone();
+            let before = earlier.last();
             let result = (|| -> Result<Value, CodecError> {
             write.failed_at.set(index);
             if item.in_placed_container {
@@ -1359,12 +1364,13 @@ fn serialize_features(
                     }
                 }
                 let lineage = &lowered.lineage;
+                let named = strings_in(&record).iter().any(|name| earlier.has_made(name));
                 if changes_bodies(item) {
-                    body_counts.push(BodyCount::after(&item.feature, lineage.active_bodies.len()));
-                } else if let Some(last) = body_counts.last_mut().filter(|last| !last.followed) {
-                    let named = strings_in(&record);
-                    last.followed = !makes_no_body(&item.feature.definition.operation)
-                        || named.iter().any(|name| lineage.body_counter.has_made(name));
+                    let bodies = lineage.active_bodies.len();
+                    body_counts.push(BodyCount::after(&item.feature, bodies, named));
+                } else if let Some(last) = body_counts.last_mut() {
+                    last.names_body |= named;
+                    last.followed |= named || !makes_no_body(&item.feature.definition.operation);
                 }
                 sources.push(source);
                 record
@@ -1484,12 +1490,13 @@ fn assembly_body_groups<'a>(
     Ok(groups)
 }
 
-/// Whether the last of `counts` can make more bodies than the writer counts.
-/// The target names each of these bodies, and the writer knows one name. So the
-/// design is one part, the writer counts right after each earlier feature, no
-/// later record names a body or can change one, and the current state after the
-/// last feature holds each body.
-fn last_makes_several_bodies(
+/// Whether the features of `counts` can make more bodies than the writer
+/// counts. The target names each of these bodies, and the writer knows one
+/// name. So the design is one part, the stated state after each earlier feature
+/// holds the bodies that the writer counts and those that such a feature adds,
+/// no later record names a body, and the current state after the last feature
+/// holds each body.
+fn features_make_several_bodies(
     ir: &CadIr,
     assembly: &AssemblyPlan,
     lowered: &LoweredDesign,
@@ -1529,20 +1536,27 @@ fn last_makes_several_bodies(
             && earlier.iter().all(|count| index(&count.feature).is_some())
     });
     let after = |count: &BodyCount| Position::After(Member::Feature(count.feature.clone()));
-    let counted = |count: &BodyCount| {
+    // The bodies after each earlier feature that the writer does not count.
+    let uncounted = earlier.iter().try_fold(0, |before, count| {
         let state = ir.usable_state_at(definition, configuration, &[after(count)], limits);
-        let state = state.ok().flatten();
-        state.is_some_and(|(_, state)| state.records().bodies.len() == count.bodies)
+        let (_, state) = state.ok().flatten()?;
+        let more = state.records().bodies.len().checked_sub(count.bodies)?;
+        let named = count.followed || (before > 0 && count.names_body);
+        (more == 0 && before == 0 || !named && (more == before || (more > before && count.several)))
+            .then_some(more)
+    });
+    let Some(uncounted) = uncounted else {
+        return false;
     };
     let bodies = &ir.geometry.bodies;
     let stated = super::lower::identity_state(ir, definition, configuration, &after(last), limits);
-    last.several
+    (last.several || ir.geometry.bodies.len() == last.bodies + uncounted)
         && !last.followed
+        && !(uncounted > 0 && last.names_body)
         && in_one_container
         && assembly.is_part(ir)
         && bodies.iter().all(|body| current.bodies.contains(&body.id))
         && stated.is_none_or(|state| state.records().bodies.len() == bodies.len())
-        && earlier.iter().all(counted)
 }
 
 fn written_body_groups<'a>(
@@ -2319,7 +2333,18 @@ fn build_document(
                 lowered.lineage.losses.borrow_mut().truncate(initial_losses);
                 let groups = written_body_groups(ir, &assembly)?;
                 let failure = failure.as_ref().map(|reason| (refused, reason));
-                let cut = match failure.filter(|_| !unusable) {
+                let part = match failure {
+                    Some(failure) if !unusable && assembly.is_part(ir) => part_cut(
+                        ir,
+                        &lowered,
+                        &mut write,
+                        &assembly,
+                        &mut body_components,
+                        failure,
+                    )?,
+                    _ => None,
+                };
+                let cut = match failure.filter(|_| !unusable && part.is_none()) {
                     Some(failure) => component_cut(
                         ir,
                         &groups,
@@ -2329,7 +2354,7 @@ fn build_document(
                         &mut body_components,
                         failure,
                     )?,
-                    None => None,
+                    None => part,
                 };
                 if let Some((trial, timeline)) = cut {
                     lowered = trial;
@@ -2360,7 +2385,7 @@ fn build_document(
                         &body_components,
                         || {
                             let limits = &ctx.policy().limits;
-                            last_makes_several_bodies(ir, &assembly, &lowered, counts, limits)
+                            features_make_several_bodies(ir, &assembly, &lowered, counts, limits)
                         },
                     )?;
                     lowered.lineage.losses.get_mut().extend(assumed);
@@ -2378,6 +2403,7 @@ fn build_document(
                         &assembly,
                         &mut body_components,
                         error,
+                        &|_, _, _| Ok(None),
                     )
                 };
                 let states = ir.design.features.iter().any(|feature| {
@@ -2615,7 +2641,7 @@ fn require_owned_bodies(
             )));
         }
         loss = Some(SolidcraftLossCode::WriterFeatureBodiesAssumed.note(format!(
-            "The writer counts {count} of the {owned} bodies of component {id}. It assumes that the last feature that changes a body makes the others. A look of one of them can be on another one."
+            "The writer counts {count} of the {owned} bodies of component {id}. It assumes that the features that can make several bodies make the others. A look of one of them can be on another one."
         )));
     }
     Ok(loss)
@@ -2659,6 +2685,54 @@ fn live_timeline(
     })
 }
 
+/// Whether the features behind a cut and its import make each body, and the
+/// loss of a count that is assumed.
+type HoldsBodies<'a> = dyn Fn(
+        &LoweredDesign,
+        &SerializedFeatures,
+        &BTreeMap<String, u64>,
+    ) -> Result<Option<LossNote>, CodecError>
+    + 'a;
+
+/// The [`prefix_cut`] of a design that is one part beside external documents,
+/// where the import and the features behind it make each body of the part.
+fn part_cut(
+    ir: &CadIr,
+    lowered: &LoweredDesign,
+    write: &mut FeatureWrite<'_>,
+    assembly: &AssemblyPlan,
+    body_components: &mut BTreeMap<String, u64>,
+    (at, reason): (usize, &CodecError),
+) -> Result<Option<(LoweredDesign, WrittenTimeline)>, CodecError> {
+    let CodecError::NotImplemented(reason) = reason else {
+        return Ok(None);
+    };
+    let limits = &write.ctx.policy().limits;
+    write.failed_at.set(at);
+    let cut = prefix_cut(
+        ir,
+        lowered,
+        write,
+        assembly,
+        body_components,
+        CodecError::NotImplemented(reason.clone()),
+        &|trial, done, components| {
+            require_owned_bodies(ir, assembly, &trial.lineage, components, || {
+                features_make_several_bodies(ir, assembly, trial, &done.body_counts, limits)
+            })
+        },
+    );
+    match cut {
+        Ok(cut) => Ok(Some(cut)),
+        Err(CodecError::NotImplemented(_)) => {
+            write.start = 0;
+            body_components.clear();
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// The timeline in which one STEP import holds the first usable state from the
 /// refused feature on, and the features after that state are written, as the
 /// design that states them.
@@ -2669,6 +2743,7 @@ fn prefix_cut(
     assembly: &AssemblyPlan,
     body_components: &mut BTreeMap<String, u64>,
     native_err: CodecError,
+    holds_bodies: &HoldsBodies<'_>,
 ) -> Result<(LoweredDesign, WrittenTimeline), CodecError> {
     let trigger = write.failed_at.get();
     let mut later = BTreeMap::new();
@@ -2709,6 +2784,11 @@ fn prefix_cut(
                     continue;
                 }
             };
+            let assumed = match holds_bodies(&trial, &downstream, body_components) {
+                Ok(assumed) => assumed,
+                Err(CodecError::NotImplemented(_)) => continue,
+                Err(error) => return Err(error),
+            };
             let imported = super::import::boundary_ir(ir, topology, scope);
             let Ok((import, blob)) = super::import::record(
                 &imported,
@@ -2730,6 +2810,7 @@ fn prefix_cut(
             let passed = later.into_iter().filter(|(at, _)| *at < end);
             let losses = trial.lineage.losses.get_mut();
             losses.extend(passed.map(|(_, loss)| loss));
+            losses.extend(assumed);
             let timeline = WrittenTimeline {
                 emitted: emitted_names(&downstream.sources, &downstream.records),
                 records: std::iter::once(import).chain(downstream.records).collect(),
