@@ -11,6 +11,7 @@ use crate::design::profile_select::{
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::scope_members::Operands;
+use crate::design::sketch_curves::SketchCurveIndex;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::plane_faces;
 use cadmpeg_core::json;
@@ -168,11 +169,17 @@ fn bind_with_work(
             curve
         })
         .collect::<Vec<_>>();
+    let index = SketchCurveIndex::new(&curves);
+    let entity_ids = curves
+        .iter()
+        .map(|curve| index.entity_id(&sketch_id, curve))
+        .collect::<Vec<_>>();
     let mut entities = segments
         .iter()
-        .map(|(id, start, end)| {
+        .zip(&entity_ids)
+        .map(|((id, start, end), entity_id)| {
             let mut entity = SketchEntity::new(
-                neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                entity_id.clone(),
                 sketch_id.clone(),
                 SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
                     .unwrap(),
@@ -202,11 +209,17 @@ fn bind_with_work(
         origin: None,
         profiles: loops
             .iter()
-            .map(|segments| {
-                segments
+            .map(|boundary| {
+                boundary
                     .iter()
-                    .map(|(id, ..)| SketchEntityUse {
-                        entity: neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                    .map(|side| SketchEntityUse {
+                        entity: segments
+                            .iter()
+                            .position(|segment| segment == side)
+                            .map_or_else(
+                                || neutral_sketch_curve_id(&sketch_id, side.0, secondary(side.0)),
+                                |position| entity_ids[position].clone(),
+                            ),
                         reversed: false,
                     })
                     .collect()
@@ -910,11 +923,11 @@ fn a_ring_with_a_lost_curve_takes_the_region_whose_material_a_cut_removes() {
 }
 
 /// The Cut of `MIDDLE_PART` beside air over the left part, whose outer side
-/// has the identity `left`.
-fn cut_beside_air(form: Form, left: u64, members: &[Member]) -> Bound {
-    let mut rectangle = RECTANGLE;
-    rectangle[3].0 = left;
-    let mut segments = rectangle.to_vec();
+/// is `left`.
+fn cut_beside_air(form: Form, left: &[Segment], members: &[Member]) -> Bound {
+    let mut rectangle = RECTANGLE[..3].to_vec();
+    rectangle.extend(left);
+    let mut segments = rectangle.clone();
     segments.extend([DIVIDED, SECOND]);
     bind_with_work(
         &ProfileGeometryWork::new(),
@@ -930,7 +943,7 @@ fn cut_beside_air(form: Form, left: u64, members: &[Member]) -> Bound {
 fn a_part_over_air_is_left_out_when_the_rings_omit_an_older_side_of_it() {
     const LATER: u64 = LOST + 6;
     for form in [Form::Counted, Form::Group] {
-        let bound = cut_beside_air(form, LEFT, &MIDDLE_PART);
+        let bound = cut_beside_air(form, &RECTANGLE[3..], &MIDDLE_PART);
         assert_eq!(bound.regions().len(), 1);
         let loss = bound
             .losses
@@ -946,7 +959,37 @@ fn a_part_over_air_is_left_out_when_the_rings_omit_an_older_side_of_it() {
             (MARKED, MIDDLE_PART.to_vec()),
             (LEFT, named),
         ] {
-            let bound = cut_beside_air(form, left, &members);
+            let (_, start, end) = RECTANGLE[3];
+            let bound = cut_beside_air(form, &[(left, start, end)], &members);
+            assert!(!matches!(
+                &bound.profile,
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+            ));
+        }
+    }
+}
+
+/// A name that several curve records share stands for each of their curves.
+#[test]
+fn a_shared_name_counts_for_the_curves_of_all_its_records() {
+    const OLDER: u64 = 100;
+    let halves = [
+        (LEFT, (0.0, 10.0), (0.0, 5.0)),
+        (LEFT, (0.0, 5.0), (0.0, 0.0)),
+    ];
+    let around_older = [
+        (LEFT, (0.0, 10.0), (0.0, 6.0)),
+        (OLDER, (0.0, 6.0), (0.0, 4.0)),
+        (LEFT, (0.0, 4.0), (0.0, 0.0)),
+    ];
+    let mut named = MIDDLE_PART.to_vec();
+    named.push((LEFT, [1, 1]));
+    for form in [Form::Counted, Form::Group] {
+        for left in [&halves[..], &around_older] {
+            let bound = cut_beside_air(form, left, &MIDDLE_PART);
+            assert_eq!(bound.regions().len(), 1);
+            assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+            let bound = cut_beside_air(form, left, &named);
             assert!(!matches!(
                 &bound.profile,
                 ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })

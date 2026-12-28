@@ -3,7 +3,7 @@
 //! curves that these rings could name and do not.
 
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
-use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
@@ -12,6 +12,7 @@ use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use super::stored_rings::member_selections;
 use super::transition_check::{lies_on, profile_groups};
 use super::{ScopedExtrudeProfileResolution, SketchCurveSelectionResolution};
+use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::Sketch;
 
 pub(super) struct RingNames {
@@ -42,13 +43,14 @@ impl RingNames {
         let stream = native_stream(&scope.id)?;
         let (owner, names) = operand_names(scope).or_else(|| group_names(scope, selection))?;
         let highest = names.iter().copied().max()?;
+        let index = SketchCurveIndex::new(selection.paths.curve_identities);
         let mut named = Vec::new();
         let mut omitted = FastSet::default();
         for curve in selection.paths.curve_identities.iter().filter(|curve| {
             native_stream(&curve.id) == Some(stream) && curve.owner_reference == Some(owner)
         }) {
             let primary = curve.primary_id.get();
-            let id = neutral_sketch_curve_id(&sketch.id, primary, curve.secondary_id);
+            let id = index.entity_id(&sketch.id, curve);
             let entity = resolution
                 .profile_work
                 .find_entity(resolution.entities, &id)
