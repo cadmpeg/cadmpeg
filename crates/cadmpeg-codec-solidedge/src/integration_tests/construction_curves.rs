@@ -120,6 +120,8 @@ fn key_point_extent(proxy: u32) -> Vec<u8> {
 /// A proxy with one vertex record at `point` in metres (§7.6).
 fn vertex_proxy(point: [f64; 3]) -> Vec<u8> {
     let mut proxy = vec![0_u8; 16];
+    // One record, stated nine bytes before its class identifier (§7.6).
+    proxy[7..11].copy_from_slice(&1_u32.to_le_bytes());
     proxy.extend([0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]);
     proxy.extend([0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
     for value in point {
