@@ -119,9 +119,11 @@ fn scrubbed_set(
         changed: Vec::new(),
         unchecked: Vec::new(),
     };
+    let stream = View::over_retained(&bytes);
     properties(
         &ctx,
-        View::over_retained(&bytes),
+        stream,
+        crate::property_sections::open(stream).unwrap(),
         &mut patched,
         "SummaryInformation",
         &mut report,

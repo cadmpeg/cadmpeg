@@ -637,7 +637,10 @@ pub(crate) fn unsupported_annotation_classes(
     if let Some(classes) = roster_mismatch_classes(&root) {
         return Ok(classes);
     }
-    Ok(project_with_topology(ctx, &root, None, &rendered_dimensions)?.unsupported)
+    Ok(
+        project_with_spherical_diameter_displays(ctx, &root, None, &rendered_dimensions, &[], &[])?
+            .unsupported,
+    )
 }
 
 fn scan_root(ctx: &DecodeContext<'_>, scan: &ContainerScan<'_>) -> Result<RootScan, CodecError> {

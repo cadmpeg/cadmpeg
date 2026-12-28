@@ -456,7 +456,7 @@ fn container_only_decode_retains_unsupported_swift_annotation_loss() {
         "SWIFT/Schema",
         &payload,
     ));
-    let mut options = DecodeOptions::default();
+    let mut options = cadmpeg_ir::codec::DecodeOptions::default();
     options.demand = cadmpeg_core::decode::DecodeDepth::Container.into();
     let decoded = crate::SldprtCodec
         .decode(&mut std::io::Cursor::new(bytes), &options)
