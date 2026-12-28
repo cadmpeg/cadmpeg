@@ -1229,10 +1229,10 @@ pub(crate) fn standard_scale(value: i32) -> Option<f64> {
     StandardUnit::from_value(value).map(StandardUnit::millimeters_per_unit)
 }
 
-fn read_record_body<T>(
-    data: &[u8],
+fn read_record_body<'a, T>(
+    data: &'a [u8],
     record: &Record,
-    parse: impl FnOnce(&mut BoundedReader<'_>) -> Result<T, FramingError>,
+    parse: impl FnOnce(&mut BoundedReader<'a>) -> Result<T, FramingError>,
 ) -> Result<T, FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let value = parse(&mut reader)?;
@@ -1429,7 +1429,8 @@ fn skip_versioned_anonymous(
     let (mut payload, _) = anonymous_payload(data, reader, archive, label, warnings)?;
     let version = anonymous_version(&mut payload, label)?;
     skip_fields(&mut payload, version.1, fields)?;
-    payload.skip_remaining()
+    payload.skip_remaining()?;
+    Ok(())
 }
 
 fn parse_plugin_list(

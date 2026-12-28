@@ -756,7 +756,7 @@ fn settings_mesh_plugin_attributes_and_earth_anchor_are_not_silently_dropped() {
     let settings_table = support::table(archive, 0x1000_0002, &[mesh_rec, plugin_rec, attrs_rec]);
     let bytes = support::minimal_document("80", &[settings_table]);
     let result = crate::RhinoCodec
-        .decode(&bytes, &DecodeOptions::default())
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode settings document");
     let losses = &result.report().losses;
     assert!(

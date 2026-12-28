@@ -1526,7 +1526,7 @@ fn rdk_material_records(
 }
 
 fn find_rdk_material_userdata<'a, U, T>(
-    records: impl Iterator<Item = &'a UserdataDescriptor>,
+    records: impl Iterator<Item = &'a ClassUserdata>,
     mut parse: impl FnMut(Range<usize>) -> Result<U, FramingError>,
     mut accept: impl FnMut(Result<U, FramingError>) -> Option<T>,
 ) -> Result<Option<T>, CodecError> {
@@ -2542,7 +2542,7 @@ fn parse_light(
             })?;
         }
     }
-    let factor = scale.millimeters_per_unit();
+    let factor = scale.value();
     for (power, coeff) in [(1, &mut attenuation[1]), (2, &mut attenuation[2])] {
         let divisor = factor.powi(power);
         *coeff = FiniteReal::new(coeff.get() / divisor).ok_or_else(|| {
@@ -3955,8 +3955,10 @@ fn bitmap_buffer(
         crate::geometry_error::GeometryError::UnsupportedVersion { offset, message } => {
             FramingError::unsupported(offset, message)
         }
-        crate::geometry_error::GeometryError::Resource(limit) => FramingError::Resource(limit),
-        other => FramingError::structural(start, other.to_string()),
+        crate::geometry_error::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
+            FramingError::Resource(limit)
+        }
+        crate::geometry_error::GeometryError::Malformed(error) => error,
     })? {
         Some((_, len)) => len,
         None => 0,
@@ -4119,7 +4121,7 @@ fn parse_texture_mapping(
     let projection = reader.u32()?;
     let mut primitive_transform = xform(&mut reader)?;
     let primitive_transform_units = if let Some(scale) = physical_scale {
-        let factor = scale.millimeters_per_unit();
+        let factor = scale.value();
         for row in &mut primitive_transform {
             for entry in &mut row[..3] {
                 *entry = FiniteReal::new(entry.get() / factor).ok_or_else(|| {

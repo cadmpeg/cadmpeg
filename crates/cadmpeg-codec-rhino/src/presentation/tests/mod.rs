@@ -1586,7 +1586,7 @@ fn undefined_group_index_member_emits_loss() {
         ],
     );
     let result = crate::RhinoCodec
-        .decode(&bytes, &DecodeOptions::default())
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode");
     assert!(
         result
@@ -1701,7 +1701,7 @@ fn windows_bitmap_corrupted_crc_emits_integrity_failure() {
     );
     let bytes = support::minimal_document("80", &[support::table(archive, 0x1000_0024, &[rec])]);
     let result = crate::RhinoCodec
-        .decode(&bytes, &DecodeOptions::default())
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode");
     assert!(
         result
@@ -1759,7 +1759,7 @@ fn inch_texture_mapping_scales_primitive_transform_to_millimeters() {
         ],
     );
     let result = crate::RhinoCodec
-        .decode(&bytes, &DecodeOptions::default())
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode");
     let ns = result.ir().native.namespace_any("rhino").unwrap();
     let fields = ns.arenas()["texture_mappings"][0].fields().unwrap();
