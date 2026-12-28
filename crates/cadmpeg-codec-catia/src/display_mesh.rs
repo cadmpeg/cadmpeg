@@ -2186,4 +2186,108 @@ mod tests {
             .iter()
             .any(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()));
     }
+
+    #[test]
+    fn a_face_run_whose_trim_does_not_close_counts_its_faces() {
+        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        let mut packet = triangle([0, 1, 2]);
+        packet[4] = 0x09;
+        let mut bytes = spine(&[packet], None, &points);
+        bytes.extend_from_slice(&mode1(&points));
+        let (ir, report, _) = attached(&bytes);
+        assert!(ir.model.tessellations.is_empty());
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind())
+            .expect("omitted faces");
+        assert_eq!(loss.count, Some(1));
+    }
+
+    #[test]
+    fn a_negative_zero_vertex_selects_the_zero_row() {
+        let table = VisualizationTable::of_row_bits(&[[
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+            0.0f32.to_bits(),
+        ]]);
+        let run = super::ParsedRun {
+            run: super::FaceRun {
+                face_start: 0,
+                packets: vec![vec![[0, 0, 0]]],
+                edges: Vec::new(),
+                delimiter: false,
+                sag: None,
+            },
+            vertices: vec![[-0.0, 0.0, 0.0]],
+            vertex_at: 1,
+        };
+        assert_eq!(
+            super::select_table(&run, std::slice::from_ref(&table)),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_point_run_spine_without_a_transferred_solid_stays_an_unbound_mesh() {
+        let (mut main, _) = cube_point_run_streams(&[0, 1, 2, 3, 4, 5, 6, 7]);
+        main.extend_from_slice(&counted_mode1(&CUBE));
+        let (mut ir, families) = standard_faces(6);
+        let mut report = report();
+        attach(
+            &VisualizationTables::read(&main),
+            &main,
+            &mut ir,
+            &mut report,
+            &families,
+        );
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert!(ir.model.tessellations[0].of.body().is_none());
+    }
+
+    fn point_run_body(faces: usize, origin_x: f32) -> Vec<u8> {
+        let point = |index: u8| [origin_x + f32::from(index), 0.0, 0.0];
+        let mut bytes = Vec::new();
+        for _ in 0..faces {
+            bytes.extend(cube_frame_handle_trim([0.0, 0.0, 1.0], [0, 1, 2, 0]));
+        }
+        for _ in 0..faces {
+            bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0x01, 0x02, 0x03, 0x04]);
+        }
+        bytes.extend_from_slice(&[0x01, 0x01, 0x01]);
+        bytes.extend_from_slice(&[0x03, 0x02, 0x01]);
+        bytes.extend_from_slice(&f32s(&point(0)));
+        bytes.extend_from_slice(&f32s(&point(1)));
+        bytes.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        bytes.extend_from_slice(&[0x01, 0x06, 0x02]);
+        for index in 0..2 {
+            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
+            bytes.extend_from_slice(&f32s(&point(index)));
+        }
+        bytes
+    }
+
+    #[test]
+    fn each_point_run_emits_a_mesh_when_the_runs_differ_in_length() {
+        let large = point_run_body(2, 0.0);
+        let small = point_run_body(1, 100.0);
+        let points = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [100.0, 0.0, 0.0],
+            [101.0, 0.0, 0.0],
+        ];
+        let mut bytes = mode1(&points);
+        bytes.extend_from_slice(&large);
+        bytes.extend_from_slice(&small);
+        let (ir, report, _) = attached(&bytes);
+        assert!(
+            report.losses.iter().all(|loss| {
+                loss.code != CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()
+            }),
+            "{:?}",
+            report.losses
+        );
+        assert_eq!(ir.model.tessellations.len(), 2);
+    }
 }
