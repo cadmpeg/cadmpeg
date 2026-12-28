@@ -12,9 +12,10 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 

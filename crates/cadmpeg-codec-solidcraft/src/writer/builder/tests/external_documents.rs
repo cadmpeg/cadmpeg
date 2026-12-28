@@ -10,7 +10,8 @@ use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::CurrentState;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
 
 /// `base` with an external document that no occurrence places.
 fn with_source(base: &CadIr) -> CadIr {
@@ -252,15 +253,19 @@ fn a_record_names_a_body_behind_several_bodies_beside_an_external_document() {
 }
 
 /// Asserts that an external document leaves the part `ir` as it is, with the
-/// loss of the bodies that the writer does not count.
+/// loss of the bodies that the writer does not count and that of the name.
 fn assert_part_with_assumed_bodies(ir: &CadIr) {
     let expected = build(ir).unwrap();
     let built = build(&with_source(ir)).unwrap();
     assert_eq!(built.frozen_imports, 0);
     assert_eq!(part(&built), part(&expected));
-    let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
-    let assumed = built.losses.iter().filter(|loss| loss.code == code);
-    assert_eq!(assumed.count(), 1);
+    for code in [
+        SolidcraftLossCode::WriterFeatureBodiesAssumed,
+        SolidcraftLossCode::WriterBodyNameAssumed,
+    ] {
+        let assumed = built.losses.iter().filter(|loss| loss.code == code.kind());
+        assert_eq!(assumed.count(), 1);
+    }
 }
 
 /// A feature without a serializer that makes the first body, and an extrusion

@@ -4,10 +4,9 @@
 use super::{FixtureError, Stated};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::tessellation::{
-    Meshed, ShadedVertex, Tessellation, TessellationId, TessellationMesh,
-};
+use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 /// The emitter profile of the mesh fixtures.
