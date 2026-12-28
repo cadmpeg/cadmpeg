@@ -10,17 +10,14 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::HIDDEN_FLAG;
+use super::{HIDDEN_FLAG, NODE_FLAG, PLACEMENT_FLAG, PLACEMENT_HEAD};
 use crate::layout::{
     visibility_header, visibility_placement, visibility_property, visibility_record,
 };
 
 const FORM_SHORT: u32 = 1;
 const FORM_PROPERTIES: u32 = 2;
-const NODE_FLAG: u32 = 0x8000_0000;
 const WORD_FLAGS: u32 = 0x0008_0001;
-const PLACEMENT_FLAG: u32 = 0x8000;
-const PLACEMENT_HEAD: [u32; 2] = [1, 1];
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Visibility {
