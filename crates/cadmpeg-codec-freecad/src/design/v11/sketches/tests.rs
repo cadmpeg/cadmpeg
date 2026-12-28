@@ -2030,7 +2030,7 @@ fn sketch_link_to_whole_body_picks_container_result() {
         .as_ref()
         .and_then(|r| match r {
             cadmpeg_ir::design::construction::InputReference::Picks(s) => Some(s),
-            _ => None,
+            cadmpeg_ir::design::construction::InputReference::Built(_) => None,
         })
         .expect("input picks")
         .picks

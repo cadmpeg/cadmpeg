@@ -313,7 +313,7 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
                 && source
                     .subelements
                     .iter()
-                    .all(|name| name.as_str().contains("Face"))
+                    .all(|name| is_face_element(name.as_str()))
         });
     Controls {
         native_options,
@@ -415,6 +415,13 @@ fn stored(
         native_options,
         source_settings,
     }
+}
+
+fn is_face_element(path: &str) -> bool {
+    let last = path.rsplit('.').next().unwrap_or(path);
+    last.strip_prefix("Face").is_some_and(|digits| {
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 fn omit(names: &[&str], stating: &Stating<'_>, losses: &mut Vec<LossNote>) {

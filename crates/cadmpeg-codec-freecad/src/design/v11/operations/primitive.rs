@@ -211,9 +211,10 @@ mod tests {
  <Object name="Sheet"><Properties Count="1">
   <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1"><Cell address="A1" content="0"/></Cells></Property>
  </Properties></Object>
- <Object name="Cyl"><Properties Count="5">
+ <Object name="Cyl"><Properties Count="6">
   <Property name="Radius" type="App::PropertyLength"><Float value="5"/></Property>
   <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="360"/></Property>
   <Property name="FirstAngle" type="App::PropertyAngle"><Float value="0"/></Property>
   <Property name="SecondAngle" type="App::PropertyAngle"><Float value="0"/></Property>
   <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="FirstAngle" expression="Sheet.A1 * 1 deg"/></ExpressionEngine></Property>

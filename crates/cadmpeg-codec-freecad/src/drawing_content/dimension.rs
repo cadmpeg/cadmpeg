@@ -544,7 +544,8 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
         && value
             .attributes
             .get("value")
-            .is_some_and(|value| value == "false")
+            .and_then(|value| crate::native::parse_bool(value))
+            == Some(false)
         && value
             .text
             .as_ref()

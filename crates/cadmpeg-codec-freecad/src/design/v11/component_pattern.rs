@@ -44,6 +44,7 @@ pub(super) fn parameters(
     patterns: &[CopyPattern],
     objects: &[ObjectRecord],
     source: &Source<'_>,
+    existing: &BTreeSet<ParameterId>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<StoredParameter>, CodecError> {
     let mut parameters = Vec::new();
@@ -63,7 +64,7 @@ pub(super) fn parameters(
         };
         let owner = feature_id(object)?;
         let mut stated = BTreeSet::new();
-        for (position, binding) in (0_u32..).zip(engine.bindings()) {
+        for binding in engine.bindings() {
             let Some(expression) = binding.expression else {
                 continue;
             };
@@ -84,16 +85,19 @@ pub(super) fn parameters(
                 )));
                 continue;
             };
-            if !stated.insert(path) {
+            let id = ParameterId::mint(design_identity_text(
+                "parameter",
+                object,
+                format_args!(":{}", IdentityKey::encode_segment(path)),
+            ))
+            .map_err(CodecError::malformed)?;
+            if existing.contains(&id) || !stated.insert(path) {
                 continue;
             }
+            let position = u32::try_from(property.order)
+                .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
             parameters.push(StoredParameter {
-                id: ParameterId::mint(design_identity_text(
-                    "parameter",
-                    object,
-                    format_args!(":{}", IdentityKey::encode_segment(path)),
-                ))
-                .map_err(CodecError::malformed)?,
+                id,
                 owner: Some(owner.clone()),
                 position,
                 name: path.to_owned(),
@@ -111,25 +115,27 @@ pub(super) fn parameters(
 }
 
 fn value(property: &PropertyRecord, component: Option<&str>) -> Option<StoredValue> {
-    let stored = property.values().first()?;
-    let number = |name: &str| stored.attributes.get(name)?.parse::<f64>().ok();
+    let number = |text: &str| text.parse::<f64>().ok();
     match (property.type_name.as_str(), component) {
-        ("App::PropertyInteger", None) => stored
+        ("App::PropertyInteger", None) => property
+            .sole_value("Integer")?
             .attributes
             .get("value")?
             .parse::<i64>()
             .ok()
             .map(StoredValue::Integer),
         ("App::PropertyAngle", None) => {
-            Angle::new(number("value")?.to_radians()).map(StoredValue::Angle)
+            Angle::new(number(property.sole_value("Float")?.attributes.get("value")?)?.to_radians())
+                .map(StoredValue::Angle)
         }
         (kind, Some(component)) => {
-            let number = number(match component {
+            let stored = property.sole_value("PropertyVector")?;
+            let number = number(stored.attributes.get(match component {
                 "x" => "valueX",
                 "y" => "valueY",
                 "z" => "valueZ",
                 _ => return None,
-            })?;
+            })?)?;
             match kind {
                 "App::PropertyVectorDistance" => Length::new(number).map(StoredValue::Length),
                 "App::PropertyVector" => FiniteReal::new(number).map(StoredValue::Real),
@@ -507,12 +513,17 @@ mod tests {
                 ],
             ),
         ];
-        let source = Source::of(&objects, &properties);
+        let source = Source::of(
+            &objects,
+            &properties,
+            crate::persistence::Vocabulary::Objects,
+        );
         let mut losses = Vec::new();
         let params = parameters(
             &[ortho_pattern("fcstd:native:object#Arr")],
             &objects,
             &source,
+            &std::collections::BTreeSet::new(),
             &mut losses,
         )
         .unwrap();
@@ -549,12 +560,17 @@ mod tests {
                 )],
             ),
         ];
-        let source = Source::of(&objects, &properties);
+        let source = Source::of(
+            &objects,
+            &properties,
+            crate::persistence::Vocabulary::Objects,
+        );
         let mut losses = Vec::new();
         let params = parameters(
             &[ortho_pattern("fcstd:native:object#Arr")],
             &objects,
             &source,
+            &std::collections::BTreeSet::new(),
             &mut losses,
         )
         .unwrap();

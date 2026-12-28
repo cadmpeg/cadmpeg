@@ -26,7 +26,10 @@ pub(crate) fn transfer(
         let support = stored_property(owned, current);
         let mode = stored_property(owned, "MapMode");
         let primitive = crate::type_names::is_primitive(&object.type_name);
-        let former = if mode.is_some() && (primitive || support.is_none()) {
+        // A sketch of an early version states no mode. A shape binder names its
+        // own operand `Support`, so an object without a mode is taken only there.
+        let attached = mode.is_some() || crate::type_names::is_sketch(&object.type_name);
+        let former = if attached && (primitive || support.is_none()) {
             stored_property(owned, former)
         } else {
             None

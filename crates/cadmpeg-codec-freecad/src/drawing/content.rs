@@ -155,29 +155,26 @@ pub(crate) fn enrich(
 }
 
 fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, FreecadLossCode)> {
-    Some(match property.type_name.as_str() {
-        "TechDraw::PropertyCosmeticEdgeList" => (
-            "CosmeticEdge",
+    let record_tag = super::formats::record_tag(&property.type_name)?;
+    let (source, loss) = match record_tag {
+        "CosmeticEdge" => (
             CurveSource::Cosmetic,
             FreecadLossCode::DrawingCosmeticEdgeNotTransferred,
         ),
-        "TechDraw::PropertyCenterLineList" => (
-            "CenterLine",
+        "CenterLine" => (
             CurveSource::CenterLine,
             FreecadLossCode::DrawingCenterLineNotTransferred,
         ),
-        "TechDraw::PropertyCosmeticVertexList" => (
-            "CosmeticVertex",
+        "CosmeticVertex" => (
             CurveSource::Cosmetic,
             FreecadLossCode::DrawingCosmeticVertexNotTransferred,
         ),
-        "TechDraw::PropertyGeomFormatList" => (
-            "GeomFormat",
+        _ => (
             CurveSource::Cosmetic,
             FreecadLossCode::DrawingGeometryFormatNotTransferred,
         ),
-        _ => return None,
-    })
+    };
+    Some((record_tag, source, loss))
 }
 
 pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
@@ -234,11 +231,7 @@ fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
 }
 
 fn boolean(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    match child(node, name)?.attribute("value")? {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
-    }
+    crate::native::parse_bool(child(node, name)?.attribute("value")?)
 }
 
 fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {

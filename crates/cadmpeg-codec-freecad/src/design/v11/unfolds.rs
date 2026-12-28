@@ -120,6 +120,18 @@ fn rename<T: Serialize + DeserializeOwned>(
     Ok(())
 }
 
+/// The members that hold a text of the source. An identity is never one of them.
+const FREE_TEXT: [&str; 8] = [
+    "name",
+    "source_name",
+    "label",
+    "title",
+    "text",
+    "content",
+    "comment",
+    "description",
+];
+
 fn rename_value(value: &mut Value, names: &HashMap<String, String>, own: Option<&str>) -> bool {
     let renamed = |text: &str| names.get(text).filter(|_| own != Some(text)).cloned();
     match value {
@@ -136,8 +148,14 @@ fn rename_value(value: &mut Value, names: &HashMap<String, String>, own: Option<
         }
         Value::Object(members) => {
             let mut changed = false;
+            let holds_text =
+                matches!(members.get("kind"), Some(Value::String(kind)) if kind == "text");
             for (key, mut member) in std::mem::take(members) {
-                changed |= rename_value(&mut member, names, own);
+                let stored_text = member.is_string()
+                    && (FREE_TEXT.contains(&key.as_str()) || holds_text && key == "value");
+                if !stored_text {
+                    changed |= rename_value(&mut member, names, own);
+                }
                 let name = renamed(&key);
                 changed |= name.is_some();
                 members.insert(name.unwrap_or(key), member);
@@ -169,8 +187,8 @@ mod tests {
         let op = || FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("fcstd:test"),
             marker: None,
-            native_options: Default::default(),
-            source_settings: Default::default(),
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
         };
         let wall = Feature::new(wall_id.clone(), FeatureDefinition::new(op()));
         let mut other = Feature::new(other_id.clone(), FeatureDefinition::new(op()));
@@ -189,5 +207,22 @@ mod tests {
         .unwrap();
         let found = features.iter().find(|f| f.id == other_id).unwrap();
         assert_eq!(found.name.as_deref(), Some(wall_id.as_str()));
+    }
+
+    #[test]
+    fn a_text_keeps_its_words_and_a_reference_takes_the_new_name() {
+        let names = std::collections::HashMap::from([("a#1".to_owned(), "a#2".to_owned())]);
+        let mut value = cadmpeg_core::json!([
+            {"kind": "text", "value": "a#1"},
+            {"kind": "parameter", "value": "a#1"},
+        ]);
+        assert!(super::rename_value(&mut value, &names, None));
+        assert_eq!(
+            value,
+            cadmpeg_core::json!([
+                {"kind": "text", "value": "a#1"},
+                {"kind": "parameter", "value": "a#2"},
+            ])
+        );
     }
 }

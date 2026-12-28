@@ -463,6 +463,13 @@ pub(crate) fn resolve_state_picks(
     if ir.design.features.is_empty() && ir.design.sketches.is_empty() {
         return Ok(());
     }
+    let stateless = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.is_stateless())
+        .map(|feature| &feature.id)
+        .collect::<HashSet<_>>();
     let mut entering = HashMap::new();
     for container in &ir.design.containers {
         let Container::Ordered { members, .. } = container else {
@@ -474,7 +481,9 @@ pub(crate) fn resolve_state_picks(
                 if let Some(prev) = previous {
                     entering.insert(feature.clone(), prev.clone());
                 }
-                previous = Some(feature);
+                if !stateless.contains(feature) {
+                    previous = Some(feature);
+                }
             }
         }
     }
@@ -814,8 +823,8 @@ mod tests {
             FeatureDefinition::new(FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("fcstd:PartDesign::Pad"),
                 marker: None,
-                native_options: Default::default(),
-                source_settings: Default::default(),
+                native_options: BTreeMap::default(),
+                source_settings: BTreeMap::default(),
             }),
         );
         pad.native_ref =
@@ -837,7 +846,7 @@ mod tests {
                     cadmpeg_ir::codec_name!("fcstd:Support"),
                     NativeOption::Selection(sel),
                 )]),
-                source_settings: Default::default(),
+                source_settings: BTreeMap::default(),
             }),
         );
         pocket.native_ref =
@@ -900,7 +909,7 @@ mod tests {
             &properties,
             &occurrences,
             &state_ids,
-            &Default::default(),
+            &HashMap::default(),
         )
         .unwrap();
         let FeatureOperation::Native { native_options, .. } =

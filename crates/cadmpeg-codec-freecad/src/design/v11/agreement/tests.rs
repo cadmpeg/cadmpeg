@@ -242,7 +242,7 @@ fn disagreeing_empty_source_expression_produces_empty_tokens() {
             id.clone(),
             scope,
             ParameterDefinition::Expression(Expression::Neutral(Neutral(
-                expr::parse("2 rad", &[], &[]).unwrap(),
+                expr::parse("2[rad]", &[], &[]).unwrap(),
             ))),
         )
     };

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body states as evaluations, with full-snapshot ids (§5.4).
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
@@ -661,7 +663,7 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
         roots: Vec::default(),
         active_configuration: None,
         active_arrangements: std::collections::BTreeSet::default(),
-        occurrences: std::collections::BTreeMap::default(),
+        occurrences: BTreeMap::default(),
         unproduced: std::collections::BTreeSet::default(),
         unstated: None,
     });
@@ -923,8 +925,8 @@ fn tip_stored_feature_with_two_bodies_does_not_repeat_them() {
             bodies: Some(vec![tip1, tip2]),
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
-            native_options: Default::default(),
-            source_settings: Default::default(),
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
         }),
     ));
     ir.design
@@ -1033,7 +1035,7 @@ fn touched_member_with_empty_shape_emits_stale_empty_evaluation() {
         Position::After(Member::Feature(fillet_feature)),
         EvaluationStatus::Current,
     ));
-    let mut pocket_attrs = std::collections::BTreeMap::new();
+    let mut pocket_attrs = BTreeMap::new();
     pocket_attrs.insert("Touched".to_owned(), "1".to_owned());
     let objects = vec![crate::native::ObjectRecord {
         identity: crate::native::object_identity::ObjectIdentity::from_name("Pocket".to_owned()),
@@ -1081,6 +1083,7 @@ fn touched_member_with_empty_shape_emits_stale_empty_evaluation() {
         &mut ir,
         &intermediate,
         &super::NameSources {
+            schema: crate::persistence::Vocabulary::Objects,
             objects: &objects,
             properties: &properties,
             element_maps: &[],

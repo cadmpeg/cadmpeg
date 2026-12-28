@@ -16,63 +16,161 @@ use crate::facts::codec_name;
 use crate::native::parse_bool;
 
 #[derive(Clone, Copy)]
-enum Form {
+pub(crate) enum Form {
     Integer,
+    /// An integer from zero to this value.
+    Choice(i64),
     Real,
     Bool,
     Text,
+    Color,
+    Guid,
     Vector,
-    Texts,
+    Items {
+        count: &'static str,
+        item: &'static str,
+        form: &'static Form,
+    },
 }
 
-fn fields(record_tag: &str) -> &'static [(&'static str, Form)] {
-    match record_tag {
-        "CosmeticEdge" => &[
-            ("Style", Form::Integer),
-            ("Weight", Form::Real),
-            ("Color", Form::Text),
-            ("LineNumber", Form::Integer),
-        ],
-        "CenterLine" => &[
-            ("Mode", Form::Integer),
-            ("HShift", Form::Real),
-            ("VShift", Form::Real),
-            ("Rotate", Form::Real),
-            ("Extend", Form::Real),
-            ("Type", Form::Integer),
-            ("Flip", Form::Bool),
-            ("Faces", Form::Texts),
-            ("Edges", Form::Texts),
-            ("CLPoints", Form::Texts),
-            ("Style", Form::Integer),
-            ("Weight", Form::Real),
-            ("Color", Form::Text),
-            ("LineNumber", Form::Integer),
-            ("ISOLineNumber", Form::Integer),
-        ],
-        "CosmeticVertex" => &[
-            ("Point", Form::Vector),
-            ("HLRVisible", Form::Bool),
-            ("IsCenter", Form::Bool),
-            ("PermaPoint", Form::Vector),
-            ("LinkGeom", Form::Integer),
-            ("Color", Form::Text),
-            ("Size", Form::Real),
-            ("Style", Form::Integer),
-            ("Visible", Form::Bool),
-            ("Tag", Form::Text),
-        ],
-        "GeomFormat" => &[
-            ("GeomIndex", Form::Integer),
-            ("Style", Form::Integer),
-            ("Weight", Form::Real),
-            ("Color", Form::Text),
-            ("Visible", Form::Bool),
-            ("LineNumber", Form::Integer),
-            ("ISOLineNumber", Form::Integer),
-        ],
-        _ => &[],
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    Required,
+    Optional,
+    /// At most one of these fields ends the record, after its geometry.
+    Last,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Field {
+    pub(crate) name: &'static str,
+    pub(crate) form: Form,
+    pub(crate) place: Place,
+    /// Whether the field is an option of the view.
+    option: bool,
+}
+
+/// A field that the record always stores and that is no option of the view.
+pub(crate) const fn field(name: &'static str, form: Form) -> Field {
+    Field {
+        name,
+        form,
+        place: Place::Required,
+        option: false,
     }
+}
+
+const fn option(name: &'static str, form: Form) -> Field {
+    Field {
+        option: true,
+        ..field(name, form)
+    }
+}
+
+const fn last(name: &'static str) -> Field {
+    Field {
+        place: Place::Last,
+        ..option(name, Form::Integer)
+    }
+}
+
+const fn texts(name: &'static str, count: &'static str, item: &'static str) -> Field {
+    let form = &Form::Text;
+    option(name, Form::Items { count, item, form })
+}
+
+/// Each record of a view's lists with its fields in stored order. The geometry
+/// that a `GeometryType` announces follows that field and is not listed.
+const RECORDS: &[(&str, &[Field])] = &[
+    (
+        "CosmeticEdge",
+        &[
+            option("Style", Form::Integer),
+            option("Weight", Form::Real),
+            option("Color", Form::Color),
+            field("Visible", Form::Bool),
+            field("GeometryType", Form::Integer),
+            last("LineNumber"),
+        ],
+    ),
+    (
+        "CenterLine",
+        &[
+            field("Start", Form::Vector),
+            field("End", Form::Vector),
+            option("Mode", Form::Choice(2)),
+            option("HShift", Form::Real),
+            option("VShift", Form::Real),
+            option("Rotate", Form::Real),
+            option("Extend", Form::Real),
+            option("Type", Form::Choice(2)),
+            option("Flip", Form::Bool),
+            texts("Faces", "FaceCount", "Face"),
+            texts("Edges", "EdgeCount", "Edge"),
+            texts("CLPoints", "CLPointCount", "CLPoint"),
+            option("Style", Form::Integer),
+            option("Weight", Form::Real),
+            option("Color", Form::Color),
+            field("Visible", Form::Bool),
+            field("GeometryType", Form::Integer),
+            last("LineNumber"),
+            last("ISOLineNumber"),
+        ],
+    ),
+    (
+        "CosmeticVertex",
+        &[
+            option("Point", Form::Vector),
+            field("Extract", Form::Integer),
+            option("HLRVisible", Form::Bool),
+            field("Ref3D", Form::Integer),
+            option("IsCenter", Form::Bool),
+            field("Cosmetic", Form::Bool),
+            field("CosmeticLink", Form::Integer),
+            field("CosmeticTag", Form::Text),
+            Field {
+                place: Place::Optional,
+                ..field("VertexTag", Form::Guid)
+            },
+            option("PermaPoint", Form::Vector),
+            option("LinkGeom", Form::Integer),
+            option("Color", Form::Color),
+            option("Size", Form::Real),
+            option("Style", Form::Integer),
+            option("Visible", Form::Bool),
+            option("Tag", Form::Guid),
+        ],
+    ),
+    (
+        "GeomFormat",
+        &[
+            option("GeomIndex", Form::Integer),
+            option("Style", Form::Integer),
+            option("Weight", Form::Real),
+            option("Color", Form::Color),
+            option("Visible", Form::Bool),
+            last("LineNumber"),
+            last("ISOLineNumber"),
+        ],
+    ),
+];
+
+/// The record that a property of this type lists.
+pub(crate) fn record_tag(property_type: &str) -> Option<&'static str> {
+    let listed = property_type
+        .strip_prefix("TechDraw::Property")?
+        .strip_suffix("List")?;
+    RECORDS
+        .iter()
+        .find(|(tag, _)| *tag == listed)
+        .map(|(tag, _)| *tag)
+}
+
+pub(crate) fn fields(record_tag: &str) -> &'static [Field] {
+    RECORDS
+        .iter()
+        .find(|(tag, _)| *tag == record_tag)
+        .map_or(&[], |(_, fields)| *fields)
 }
 
 pub(super) fn options(
@@ -82,10 +180,11 @@ pub(super) fn options(
 ) -> Vec<(CodecName, NativeOption)> {
     fields(record_tag)
         .iter()
-        .filter_map(|(field, form)| {
+        .filter(|field| field.option)
+        .filter_map(|field| {
             let stored = records
                 .iter()
-                .map(|record| super::content::child(*record, field))
+                .map(|record| super::content::child(*record, field.name))
                 .collect::<Vec<_>>();
             if stored.iter().all(Option::is_none) {
                 return None;
@@ -93,12 +192,12 @@ pub(super) fn options(
             let values = stored
                 .into_iter()
                 .map(|node| match node {
-                    Some(node) => value(node, *form),
+                    Some(node) => value(node, field.form),
                     None => BlankText::new(String::new()).map(NativeOption::Blank),
                 })
                 .collect::<Option<Vec<_>>>()?;
             Some((
-                codec_name(&format!("{property}.{field}"))?,
+                codec_name(&format!("{property}.{}", field.name))?,
                 NativeOption::List(values),
             ))
         })
@@ -108,7 +207,7 @@ pub(super) fn options(
 fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
     let text = node.attribute("value").unwrap_or_default();
     let typed = match form {
-        Form::Integer => text
+        Form::Integer | Form::Choice(_) => text
             .parse()
             .ok()
             .map(|value| NativeOption::Integer(Dimension::Literal(value))),
@@ -118,15 +217,14 @@ fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
             .and_then(FiniteReal::new)
             .map(|value| NativeOption::Real(Dimension::Literal(value))),
         Form::Bool => parse_bool(text).map(|value| NativeOption::Bool(Dimension::Literal(value))),
-        Form::Text => None,
+        Form::Text | Form::Color | Form::Guid => None,
         Form::Vector => return vector(node),
-        Form::Texts => {
-            let texts = node
-                .children()
-                .filter(Node::is_element)
-                .map(|item| NativeOption::text(item.attribute("value").unwrap_or_default()))
-                .collect();
-            return Some(NativeOption::List(texts));
+        Form::Items { form, .. } => {
+            let items = node.children().filter(Node::is_element);
+            return items
+                .map(|item| value(item, *form))
+                .collect::<Option<Vec<_>>>()
+                .map(NativeOption::List);
         }
     };
     typed.or_else(|| Some(NativeOption::text(text)))
