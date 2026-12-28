@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
-use serde::{Deserialize, Serialize};
+use serde::{ser::SerializeStruct, Deserialize, Serialize};
 
 use crate::reader::{Cursor, ListWords};
 
