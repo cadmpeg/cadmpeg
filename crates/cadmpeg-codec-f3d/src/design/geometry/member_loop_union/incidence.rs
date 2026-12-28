@@ -25,7 +25,7 @@ pub(super) enum PieceReading {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BoundaryMatch {
-    ExactEdge,
+    ExactEdge { assume_twin_circles: bool },
     CoveredByBoundary,
 }
 
@@ -37,8 +37,13 @@ pub(super) fn validate(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
     boundary_match: BoundaryMatch,
-    assume_twin_circles: bool,
 ) -> Result<Option<PieceReading>, CodecError> {
+    let assume_twin_circles = matches!(
+        boundary_match,
+        BoundaryMatch::ExactEdge {
+            assume_twin_circles: true
+        }
+    );
     let Some((pieces, reading)) = member_pieces(
         entities,
         members,
@@ -59,7 +64,9 @@ pub(super) fn validate(
         return Ok(None);
     };
     let matched = match boundary_match {
-        BoundaryMatch::ExactEdge => pieces.iter().all(|piece| is_edge(piece, &edges, tolerance)),
+        BoundaryMatch::ExactEdge { .. } => {
+            pieces.iter().all(|piece| is_edge(piece, &edges, tolerance))
+        }
         BoundaryMatch::CoveredByBoundary => pieces
             .iter()
             .all(|piece| piece.covered_by(&edges, tolerance)),

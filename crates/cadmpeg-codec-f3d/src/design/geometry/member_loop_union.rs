@@ -65,7 +65,6 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
         work,
         ctx,
         incidence::BoundaryMatch::CoveredByBoundary,
-        false,
     )?
     .is_some())
 }
@@ -381,8 +380,9 @@ fn resolve_program(
                 tolerance,
                 work,
                 ctx,
-                incidence::BoundaryMatch::ExactEdge,
-                assume_twin_circles,
+                incidence::BoundaryMatch::ExactEdge {
+                    assume_twin_circles,
+                },
             )?
         } else {
             None
