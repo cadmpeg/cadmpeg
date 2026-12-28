@@ -15,6 +15,7 @@ use crate::layout::visual_states_feature_appearance_prefix as feature_visual;
 use crate::sole::sole;
 use crate::tessellation::DisplayFace;
 
+pub(crate) mod face_colors;
 pub(crate) mod visual_states;
 
 const VISUAL_PROPERTIES_CLASS: &[u8] = b"moVisualProperties_c";
