@@ -106,6 +106,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | VDA-FS `.vda`                                      | L0    |
 | Scalable Vector Graphics `.svg`                    | L2    |
 | Autodesk Navisworks `.nwd` and `.nwc`              | L0    |
+| FBX `.fbx`                                         | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1695,6 +1696,33 @@ Content detection distinguishing Navisworks `#LcUStream`, labeled binary, and Na
 - **Write:** None.
 
 See [`formats/nwd.md`](formats/nwd.md) and [`formats/nwd-open-items.md`](formats/nwd-open-items.md).
+
+## FBX `.fbx`
+
+**Container and kernel:** Autodesk FBX hierarchical node-tree 3D scene exchange format across binary 32-bit (`fbx:binary-7100`, versions `< 7500`), binary 64-bit (`fbx:binary-7500`, versions `>= 7500`), and ASCII (`fbx:ascii`) encodings.
+
+<!-- generated: dialects fbx -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `fbx:binary-7100` | detected | none  |
+| `fbx:binary-7500` | detected | none  |
+| `fbx:ascii`       | detected | none  |
+| `fbx:unknown`     | refused  | none  |
+
+<!-- /generated: dialects fbx -->
+
+Content detection separating binary and ASCII FBX streams from unrelated text and binary formats, bounded node-tree parsing (primitives, uncompressed and zlib-compressed typed arrays), `FBXHeaderExtension` and `GlobalSettings` (`UnitScaleFactor` cm-to-mm conversion and coordinate axes) extraction, polygon-mesh fan triangulation, `Model`/`Connections` scene-hierarchy and local-transform lowering, and explicit typed `fbx/*` losses for unlowered domains establish L0. Full pivot-chain transforms (`FBX-01`), layer elements and material appearances (`FBX-02`), coordinate-basis policy (`FBX-03`), NURBS/SubD lowering (`FBX-04`), and checked-in real-file evaluations block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects 23-byte `Kaydara FBX Binary  \0\x1a\0` binary headers (distinguishing 32-bit `< 7500` and 64-bit `>= 7500` node offsets) and UTF-8/ASCII FBX node trees (`; FBX `, `FBXHeaderExtension:`, `GlobalSettings:`, `Objects:`, `Connections:`) while rejecting XML, JSON, STEP, USDA, OBJ, VDA-FS, and unrelated text or binary streams.
+- **Metadata, geometry, and hierarchy:** Extracts `FBXHeaderExtension` (version, creator, timestamp) and `GlobalSettings` (`UnitScaleFactor` in cm converted to mm, up/front/coord axes) into `SourceMeta`. Decodes binary primitives (`Y/C/I/F/D/L/S/R`) and arrays (`f/d/l/i/b`, including bounded zlib decompression) as well as ASCII v6/v7 arrays. Fan-triangulates `Geometry` `Vertices`/`PolygonVertexIndex` polygons into CADIR `Tessellation` meshes and lowers `Model` (`Lcl Translation`, `Lcl Rotation`, `Lcl Scaling`, `RotationOrder`, optional `PreRotation`/`PostRotation`) and `Connections` (`OO`) into `ProductDefinition` and `Occurrence` records with cycle protection. Emits explicit typed `fbx/*` losses for NURBS/SubD, materials/textures, skinning/deformers/blendshapes, animations/takes, lights/cameras, and unrecognized property types or encodings.
+- **Write:** None.
+
+See [`formats/fbx.md`](formats/fbx.md) and [`formats/fbx-open-items.md`](formats/fbx-open-items.md).
 
 ## Maintaining these profiles
 

@@ -728,6 +728,30 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "fbx")]
+    #[test]
+    fn fbx_sources_resolve_and_disambiguate_against_other_codecs() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "fbx", &["fbx"]);
+        assert!(crate::Format::from_name("fbx")
+            .expect("registry loads")
+            .is_none());
+
+        let mut fbx_binary = b"Kaydara FBX Binary  \x00\x1a\x00".to_vec();
+        fbx_binary.extend_from_slice(&7400_u32.to_le_bytes());
+        fbx_binary.extend_from_slice(&[0_u8; 13]);
+        assert_detected_as(&catalog, &fbx_binary, "fbx");
+
+        let fbx_ascii = b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\nObjects: {\n}\n";
+        assert_detected_as(&catalog, fbx_ascii, "fbx");
+
+        #[cfg(feature = "usd")]
+        {
+            let usda = b"#usda 1.0\n(\n    metersPerUnit = 0.001\n)\ndef Xform \"World\" {}\n";
+            assert_detected_as(&catalog, usda, "usd");
+        }
+    }
+
     #[cfg(feature = "vda")]
     #[test]
     fn vda_sources_resolve_and_disambiguate_against_other_ascii_codecs() {

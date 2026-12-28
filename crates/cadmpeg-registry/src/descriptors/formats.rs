@@ -74,6 +74,10 @@ writable!(
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_f3d::F3dCodec)
 );
+#[cfg(feature = "fbx")]
+reader!(FBX, cadmpeg_ir::format_id!("fbx"), &["fbx"], || Box::new(
+    cadmpeg_codec_fbx::FbxCodec
+));
 #[cfg(feature = "fcstd")]
 writable!(
     FCSTD,
@@ -302,6 +306,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &EDRAWINGS,
     #[cfg(feature = "f3d")]
     &F3D,
+    #[cfg(feature = "fbx")]
+    &FBX,
     #[cfg(feature = "fcstd")]
     &FCSTD,
     #[cfg(feature = "idf")]

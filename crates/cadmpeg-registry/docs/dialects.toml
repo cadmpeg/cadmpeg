@@ -3131,3 +3131,46 @@ title = "Truncated or noncanonical Navisworks container"
 unknown_kind = "recovered-residual"
 discriminants = { container = "noncanonical", header = "truncated #LcUStream or labeled NavisWorks prefix" }
 witness = "code:crates/cadmpeg-codec-nwd/src/header.rs"
+
+
+
+# --------------------------------------------------------------------------
+# Autodesk FBX binary and ASCII (.fbx)
+# --------------------------------------------------------------------------
+# Hierarchical node-tree 3D scene exchange format in two physical encodings:
+#   - Binary 32-bit (`fbx:binary-7100`): 23-byte `Kaydara FBX Binary  \0\x1a\0`
+#     magic + little-endian u32 version < 7500 with 32-bit node record offsets.
+#   - Binary 64-bit (`fbx:binary-7500`): 23-byte binary magic + version >= 7500
+#     with 64-bit node record offsets.
+#   - ASCII (`fbx:ascii`): UTF-8/ASCII text node tree (`; FBX `,
+#     `FBXHeaderExtension:`, `GlobalSettings:`, `Objects:`, `Connections:`).
+[format.fbx]
+complete = false
+aliases = []
+
+[[dialect]]
+id = "fbx:binary-7100"
+title = "Autodesk FBX Binary (32-bit node offsets, < 7500)"
+discriminants = { container = "binary", magic = "Kaydara FBX Binary  \\0\\x1a\\0", version = "< 7500" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+id = "fbx:binary-7500"
+title = "Autodesk FBX Binary (64-bit node offsets, >= 7500)"
+discriminants = { container = "binary", magic = "Kaydara FBX Binary  \\0\\x1a\\0", version = ">= 7500" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+id = "fbx:ascii"
+title = "Autodesk FBX ASCII node tree"
+discriminants = { container = "flat", grammar = "FBXHeaderExtension / Objects / Connections text blocks" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and decode/inspect refuse) for inputs that
+# match neither the binary FBX header nor the ASCII FBX node-tree grammar.
+id = "fbx:unknown"
+title = "Unrecognized FBX input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-fbx/src/detect.rs"

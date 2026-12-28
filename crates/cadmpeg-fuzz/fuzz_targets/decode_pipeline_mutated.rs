@@ -35,6 +35,8 @@ use cadmpeg_codec_dxf::DxfCodec;
 use cadmpeg_codec_edrawings::EdrawingsCodec;
 #[cfg(feature = "f3d")]
 use cadmpeg_codec_f3d::F3dCodec;
+#[cfg(feature = "fbx")]
+use cadmpeg_codec_fbx::FbxCodec;
 #[cfg(feature = "freecad")]
 use cadmpeg_codec_freecad::FcstdCodec;
 #[cfg(feature = "idf")]
@@ -203,6 +205,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(DwgCodec),
         #[cfg(feature = "dwf")]
         Box::new(DwfCodec),
+        #[cfg(feature = "fbx")]
+        Box::new(FbxCodec),
         #[cfg(feature = "vda")]
         Box::new(VdaCodec),
         #[cfg(feature = "nwd")]

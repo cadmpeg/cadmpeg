@@ -322,3 +322,11 @@ id = "nwd"
 names = ["NwdCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls NwdCodec directly"
+
+
+
+[[crate]]
+id = "fbx"
+names = ["FbxCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls FbxCodec directly"
