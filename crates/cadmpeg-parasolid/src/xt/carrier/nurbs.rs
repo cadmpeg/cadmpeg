@@ -254,7 +254,7 @@ fn decode_b_curves(
                 let target = if planar {
                     &mut pcurve_refusals
                 } else {
-                    refusals
+                    &mut *refusals
                 };
                 target.push(CarrierRefusal {
                     pos: node.pos(),

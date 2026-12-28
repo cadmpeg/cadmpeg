@@ -8,9 +8,9 @@ use super::blend::{
     blend_surface_parameters_for_fit_with_grid_and_budget,
     blend_surface_point_inner_with_index_and_budget, closest_spine_parameter_with_index_and_budget,
     decoded_surface_point_inner_with_budget, decoded_surface_point_with_budget,
-    decoded_surface_point_with_geometry_and_budget, pcurve_surface_point_with_budget,
-    spine_contact_pcurve_with_index, BlendContactSeedCache, BlendParameterGrid, BlendSectionDomain,
-    BoundaryInverseTarget, CircularBlendDefinition, DirectSurface,
+    pcurve_surface_point_with_budget, spine_contact_pcurve_with_index, BlendContactSeedCache,
+    BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget, CircularBlendDefinition,
+    DirectSurface,
 };
 use super::geometry_work::projections::Projections;
 #[cfg(any(test, feature = "test-support"))]
