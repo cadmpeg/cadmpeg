@@ -1032,18 +1032,16 @@ fn written_part(
             &mut losses,
         )?
     } else {
-        if let Some(body) = ir
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| !is_decoder_free_geometry_body(body))
-        {
-            return Err(naming(body.id.as_str())(CodecError::NotImplemented(
-                format!(
-                    "IGES semantic writer does not encode faceless body {}",
-                    body.id
-                ),
-            )));
+        let bodies = ir.geometry.bodies.iter();
+        let faceless = bodies.filter(|body| !is_decoder_free_geometry_body(body));
+        let refused = faceless.map(|body| {
+            naming(body.id.as_str())(CodecError::NotImplemented(format!(
+                "IGES semantic writer does not encode faceless body {}",
+                body.id
+            )))
+        });
+        if let Some(unwritten) = Unwritten::together(refused.collect()) {
+            return Err(unwritten);
         }
         let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
         let mut entities = Vec::new();
@@ -1153,9 +1151,15 @@ fn written_part(
         }
         entities
     };
-    for entity in &entities {
-        ensure_version_support(std::slice::from_ref(entity), version)
-            .map_err(|error| Unwritten::of(error, entity.restates.iter().cloned().collect()))?;
+    let unsupported = entities.iter().filter_map(|entity| {
+        let error = ensure_version_support(std::slice::from_ref(entity), version).err()?;
+        Some(Unwritten::of(
+            error,
+            entity.restates.iter().cloned().collect(),
+        ))
+    });
+    if let Some(unwritten) = Unwritten::together(unsupported.collect()) {
+        return Err(unwritten);
     }
     let minimum_resolution = match &unwired {
         Cow::Borrowed(_) => minimum_resolution_for_output(ctx, &index)?,

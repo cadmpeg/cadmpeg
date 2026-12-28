@@ -693,15 +693,17 @@ fn edge_points(read: &CadIr) -> Vec<Point3> {
 }
 
 #[test]
-fn a_cylinder_face_whose_parameter_curves_have_no_exact_form_keeps_its_model_space_boundary() {
+fn a_cylinder_face_under_a_tilted_cut_gets_the_parameter_curves_it_lacks() {
     let sweep = PI / 3.0;
     for (stretch, bottom_pcurve) in [(STRETCH, false), (MIRROR_STRETCH, false), (STRETCH, true)] {
         let (losses, read) = written_under(cut_cylinder_sector(sweep, bottom_pcurve), stretch, &[]);
-        for code in ["iges/writer.body-omitted", "iges/writer.face-omitted"] {
+        for code in [
+            "iges/writer.body-omitted",
+            "iges/writer.face-omitted",
+            "iges/writer.pcurve-omitted",
+        ] {
             assert!(charged(&losses, code).is_empty(), "{losses:#?}");
         }
-        let omitted = charged(&losses, "iges/writer.pcurve-omitted");
-        assert_eq!(omitted.len(), usize::from(bottom_pcurve), "{losses:#?}");
         assert_eq!(read.geometry.faces.len(), 1);
         let support = read
             .geometry
@@ -725,7 +727,8 @@ fn a_cylinder_face_whose_parameter_curves_have_no_exact_form_keeps_its_model_spa
             .geometry
             .coedges
             .iter()
-            .all(|coedge| coedge.pcurves.is_empty()));
+            .all(|coedge| !coedge.pcurves.is_empty()));
+        assert_boundary_in_domain(&read);
         let points = edge_points(&read);
         assert!(!points.is_empty());
         for point in points.into_iter().map(|point| stretch.source(point)) {
@@ -980,19 +983,26 @@ fn helix(sweep: f64, rise: [f64; 2]) -> NurbsCurve {
     NurbsCurve::from_lanes(3, knots, points, None, false).expect("a helix")
 }
 
-#[test]
-fn a_cylinder_face_under_a_helix_keeps_all_its_parameter_curves() {
-    let sweep = PI / 3.0;
-    let rise = [6.0, 9.0];
+const HELIX_SWEEP: f64 = PI / 3.0;
+const HELIX_RISE: [f64; 2] = [6.0, 9.0];
+const HELIX_SLOPE: f64 = (HELIX_RISE[1] - HELIX_RISE[0]) / HELIX_SWEEP;
+
+/// The sector of a cylinder below a helix, with a parameter line on each
+/// coedge of `stated`, drawn `turns` turns away.
+fn sector_under_helix(stated: &[&str], turns: f64) -> CadIr {
+    let (sweep, rise) = (HELIX_SWEEP, HELIX_RISE);
     let mut ir = cylinder_sector_under(sweep, rise, SolvedCurveGeometry::Nurbs(helix(sweep, rise)));
-    let slope = (rise[1] - rise[0]) / sweep;
-    for (key, origin, direction, length) in [
+    for (key, [u, v], direction, length) in [
         ("bottom", [0.0, 0.0], [1.0, 0.0], sweep),
         ("start", [0.0, 0.0], [0.0, 1.0], rise[0]),
         ("end", [sweep, 0.0], [0.0, 1.0], rise[1]),
-        ("cut", [0.0, rise[0]], [1.0, slope], sweep),
+        ("cut", [0.0, rise[0]], [1.0, HELIX_SLOPE], sweep),
     ] {
-        let mut use_ = parameter_line(&mut ir, key, origin, direction, length);
+        if !stated.contains(&key) {
+            continue;
+        }
+        let place = [turns.mul_add(2.0 * PI, u), v];
+        let mut use_ = parameter_line(&mut ir, key, place, direction, length);
         use_.isoparametric = None;
         let coedge = id(CoedgeId::mint, "coedge", key);
         let coedge = (ir.geometry.coedges.iter_mut())
@@ -1005,24 +1015,53 @@ fn a_cylinder_face_under_a_helix_keeps_all_its_parameter_curves() {
         coedge.pcurves = vec![use_];
     }
     ir.finalize();
+    ir
+}
+
+fn assert_trimmed_below_helix(ir: &CadIr, stretch: Stretch) {
+    let (losses, read) = written_under(ir.clone(), stretch, &[]);
+    for code in ["iges/writer.pcurve-omitted", "iges/writer.face-omitted"] {
+        assert!(charged(&losses, code).is_empty(), "{losses:#?}");
+    }
+    assert!(read
+        .geometry
+        .coedges
+        .iter()
+        .all(|coedge| !coedge.pcurves.is_empty()));
+    assert_boundary_in_domain(&read);
+    let (points, ends) = boundary(&read);
+    assert_parameter_loop_closes(&ends);
+    for point in points.into_iter().map(|point| stretch.source(point)) {
+        assert!(
+            (point.x.hypot(point.y) - CYLINDER_RADIUS).abs() <= ON_SURFACE,
+            "{point:?} lies off the cylinder"
+        );
+        let top = HELIX_SLOPE.mul_add(point.y.atan2(point.x), HELIX_RISE[0]);
+        assert!(
+            (-ON_SURFACE..=top + ON_SURFACE).contains(&point.z),
+            "{point:?} lies above the helix"
+        );
+    }
+}
+
+#[test]
+fn a_cylinder_face_under_a_helix_keeps_all_its_parameter_curves() {
+    let ir = sector_under_helix(&["bottom", "start", "end", "cut"], 0.0);
     for stretch in [IDENTITY, STRETCH, MIRROR_STRETCH] {
-        let (losses, read) = written_under(ir.clone(), stretch, &[]);
-        for code in ["iges/writer.pcurve-omitted", "iges/writer.face-omitted"] {
-            assert!(charged(&losses, code).is_empty(), "{losses:#?}");
-        }
-        assert_boundary_in_domain(&read);
-        let (points, ends) = boundary(&read);
-        assert_parameter_loop_closes(&ends);
-        for point in points.into_iter().map(|point| stretch.source(point)) {
-            assert!(
-                (point.x.hypot(point.y) - CYLINDER_RADIUS).abs() <= ON_SURFACE,
-                "{point:?} lies off the cylinder"
-            );
-            let top = slope.mul_add(point.y.atan2(point.x), rise[0]);
-            assert!(
-                (-ON_SURFACE..=top + ON_SURFACE).contains(&point.z),
-                "{point:?} lies above the helix"
-            );
+        assert_trimmed_below_helix(&ir, stretch);
+    }
+}
+
+#[test]
+fn a_spline_edge_of_a_cylinder_face_gets_a_parameter_curve() {
+    assert_trimmed_below_helix(&sector_under_helix(&[], 0.0), IDENTITY);
+}
+
+#[test]
+fn a_missing_parameter_curve_joins_the_stated_ones() {
+    for stated in [&["cut"][..], &["bottom", "start", "end"], &["start", "cut"]] {
+        for turns in [0.0, 2.0] {
+            assert_trimmed_below_helix(&sector_under_helix(stated, turns), IDENTITY);
         }
     }
 }
