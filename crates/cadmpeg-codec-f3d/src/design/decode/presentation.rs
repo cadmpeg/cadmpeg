@@ -1653,4 +1653,60 @@ mod tests {
         }
         assert_eq!(names("Bracket"), ["Bracket"]);
     }
+
+    #[test]
+    fn a_body_presentation_with_a_wrong_entity_number_keeps_the_other_and_reports_a_loss() {
+        let good = 42u64;
+        let bad = 50u64;
+        let node_guid = "11111111-2222-8333-A444-555555555555";
+        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
+        let mut bytes = named_frame(256, good);
+        push_node_material(&mut bytes, node_guid, visual_guid, good + 1, "Good");
+        let bad_start = bytes.len();
+        bytes.extend_from_slice(&named_frame(256, bad + 1));
+        push_node_material(&mut bytes, node_guid, visual_guid, bad + 1, "Bad");
+        let meta = meta_of(
+            vec![presentation_type(good), presentation_type(bad)],
+            vec![primary_record(good, 0), primary_record(bad, bad_start)],
+        );
+        let (presentations, losses) = read_presentations(&bytes, &meta);
+        assert_eq!(presentations.len(), 1);
+        assert_eq!(presentations[0].entity_suffix, good);
+        assert_eq!(presentations[0].name.as_deref(), Some("Good"));
+        assert_eq!(losses, [F3dLossCode::BodyPresentationUnread.kind()]);
+    }
+
+    #[test]
+    fn a_duplicate_type_registration_of_an_unrelated_entity_keeps_the_body_name() {
+        let entity = 42u64;
+        let unrelated = 999u64;
+        let node_guid = "11111111-2222-8333-A444-555555555555";
+        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
+        let mut bytes = named_frame(256, entity);
+        push_node_material(&mut bytes, node_guid, visual_guid, entity + 1, "Bottom");
+        let meta = meta_of(
+            vec![
+                presentation_type(entity),
+                design_type(
+                    "11111111-1111-1111-1111-111111111111",
+                    None,
+                    0,
+                    "Fusion",
+                    vec![unrelated],
+                ),
+                design_type(
+                    "22222222-2222-2222-2222-222222222222",
+                    None,
+                    0,
+                    "Fusion",
+                    vec![unrelated],
+                ),
+            ],
+            vec![primary_record(entity, 0)],
+        );
+        let (presentations, losses) = read_presentations(&bytes, &meta);
+        assert_eq!(presentations.len(), 1);
+        assert_eq!(presentations[0].name.as_deref(), Some("Bottom"));
+        assert_eq!(losses, Vec::new());
+    }
 }

@@ -341,6 +341,40 @@ fn work_plane_feature_name_isolated_by_stream() {
     });
 }
 
+#[test]
+fn a_plane_entity_with_the_wrong_id_suffix_reports_an_undecoded_name() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut archive = build_work_plane_test_archive(
+        &[(stream, 405, 407, [0, 1], 1, "Floor")],
+        WITHOUT_PROPERTIES,
+    );
+    let needle: Vec<u8> = "0_405"
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    let hits: Vec<usize> = archive
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, window)| *window == needle.as_slice())
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(hits.len(), 1);
+    let at = hits[0];
+    archive[at + needle.len() - 2] = b'6';
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let mut scope = named_plane_scope(stream);
+        let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
+        assert_eq!(scope.display_name, None);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded
+                .note("")
+                .code
+        );
+    });
+}
+
 fn named_plane_scope(
     stream: &str,
 ) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {

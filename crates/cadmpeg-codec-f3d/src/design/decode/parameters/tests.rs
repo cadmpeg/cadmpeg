@@ -311,13 +311,7 @@ fn primary_index_names_the_later_parameter_frame() {
     let mut bulk = first;
     bulk.extend_from_slice(&second);
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
-            "",
-            1,
-            "CommonData",
-            &[71],
-        )],
+        &[(super::PARAMETER_TAIL_TYPE_GUID, "", 1, "CommonData", &[19])],
         &[(71, primary_offset)],
     );
     let archive = design_stream_archive(stream, &bulk, &meta);
@@ -1150,4 +1144,70 @@ fn an_instance_number_states_a_dimension_in_every_language() {
         let parameter = parse_design_parameter_record(&frame).expect("owned parameter");
         assert_eq!(parameter.kind(), kind, "{source_kind}");
     }
+}
+
+#[test]
+fn an_owner_that_links_back_to_another_parameter_does_not_refuse_the_file() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let make_param = |index: u32, name: &str| {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
+                id: cadmpeg_f3d_native::ids::native_design_parameter_id(
+                    stream,
+                    u64::from(index) * 100,
+                ),
+                byte_offset: u64::from(index) * 100,
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "305".to_owned(),
+                )
+                .unwrap(),
+                record_index: index,
+                source_ordinal: 0,
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
+                    "Distance".into(),
+                    Some(44),
+                    Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
+                        offset: 222,
+                    }),
+                )
+                .unwrap(),
+                expression: "6 cm".into(),
+                expression_offset: 240,
+                source_kind_offset: 260,
+                unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: "cm".into(),
+                    offset: 280,
+                }),
+                name: name.into(),
+                name_offset: 300,
+                evaluated_value: 6.0,
+                evaluated_value_offset: 320,
+            },
+        )
+        .unwrap()
+    };
+    let first = make_param(45, "first");
+    let second = make_param(46, "second");
+    let header = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+        id: cadmpeg_f3d_native::ids::native_design_record_header_id(stream, 0),
+        record_index: 44,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "292".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: 0,
+    };
+    let mut exact = parameter_owner_frame();
+    exact.extend_from_slice(&3u32.to_le_bytes());
+    exact.extend_from_slice(b"293");
+    exact.extend_from_slice(&44u32.to_le_bytes());
+    let owners = with_scan(&manifest_archive(&[(stream, &exact)]), |scan| {
+        crate::design::decode::parameters::decode_parameter_owners(
+            scan,
+            &[first, second],
+            std::slice::from_ref(&header),
+        )
+    });
+    assert!(owners.is_ok(), "unexpected refusal: {:?}", owners.err());
 }
