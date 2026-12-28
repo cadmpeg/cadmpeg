@@ -21,11 +21,11 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, ProceduralCurveId,
+    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
-use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell, Vertex};
 
 use super::super::construction::{
     curve_has_record, surface_has_record, CarrierId, SurfaceCurveRecord, SurfaceRecord,
@@ -495,10 +495,20 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
         .chain(edges.iter().flat_map(Edge::vertices))
         .filter(|vertex| !used_vertices.contains(vertex))
         .collect();
-    let vertices = model.vertices.len();
-    model
+    let removed_vertices: Vec<Vertex> = model
         .vertices
-        .retain(|vertex| !omitted_vertices.contains(&vertex.id));
+        .extract_if(.., |vertex| omitted_vertices.contains(&vertex.id))
+        .collect();
+    let used_points: BTreeSet<&PointId> =
+        model.vertices.iter().map(|vertex| &vertex.point).collect();
+    let omitted_points: BTreeSet<&PointId> = removed_vertices
+        .iter()
+        .map(|vertex| &vertex.point)
+        .filter(|point| !used_points.contains(point))
+        .collect();
+    model
+        .points
+        .retain(|point| !omitted_points.contains(&point.id));
     let used_pcurves: BTreeSet<&PcurveId> = pcurves(&model.coedges, &model.loops).collect();
     let omitted_pcurves: BTreeSet<&PcurveId> = pcurves(&left_out.coedges, &left_out.loops)
         .filter(|pcurve| !used_pcurves.contains(pcurve))
@@ -514,7 +524,7 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
             .map(|body| body.id.to_string())
             .collect(),
         omitted_edges: edges.len(),
-        omitted_vertices: vertices - model.vertices.len(),
+        omitted_vertices: removed_vertices.len(),
         omitted_pcurve_uses: left_out
             .coedges
             .iter()

@@ -23,8 +23,8 @@ use crate::xt::node_kind::NodeKind;
 use crate::xt::policy::EmittedProjectionHost;
 use crate::xt::project::{
     bound_trim_range, closed_edge_curve_point, curve_sense, decoded_tolerance, ends_along_curve,
-    ordered_curve_candidates, ordered_point_candidates, ring_bcurve_domain,
-    synthesize_closed_edge_vertex, traverses_closed_curve_once, ClosedEdge, CurvePointCache,
+    ring_bcurve_domain, synthesize_closed_edge_vertex, traverses_closed_curve_once, ClosedEdge,
+    CurvePointCache,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{Graph, Node};
@@ -112,14 +112,10 @@ pub(crate) fn stream_wire(
     let stream = parsed.stream(index);
     let graph = &stream.graph;
     let scope = profiles.identity.scope(XtScopeRole::Stream(ordinal))?;
-    let mut points = BTreeMap::new();
-    for (pi, (position, node)) in ordered_point_candidates(graph).into_iter().enumerate() {
-        let id: PointId = scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::PointCarrier),
-            profiles.identity.carrier_key(pi, Some(node.xmt())),
-        )?;
-        points.insert(node.xmt(), (id, position));
-    }
+    let points =
+        super::insert_point_carriers(graph, &scope, profiles.identity, |id, _, position, _| {
+            Ok((id, position))
+        })?;
     let mut curves = WireCurves {
         trims: stream
             .trimmed_curves
@@ -128,13 +124,7 @@ pub(crate) fn stream_wire(
             .collect(),
         ..WireCurves::default()
     };
-    for (ci, (geometry, node)) in ordered_curve_candidates(graph).into_iter().enumerate() {
-        let id: CurveId = scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::Curve),
-            profiles.identity.carrier_key(ci, Some(node.xmt())),
-        )?;
-        curves.carriers.insert(node.xmt(), (id, geometry));
-    }
+    super::insert_analytic_curve_carriers(graph, &scope, profiles.identity, &mut curves.carriers)?;
     let needs_nurbs = extras
         .wire_shells
         .iter()
@@ -148,16 +138,13 @@ pub(crate) fn stream_wire(
         });
     if needs_nurbs {
         let nurbs = parsed.parse_nurbs(index, layout);
-        for (ci, curve) in nurbs.curves.into_iter().enumerate() {
-            let Some(node) = graph.at_pos(curve.pos) else {
-                continue;
-            };
-            let id: CurveId = scope.id_from_display_kind(
-                profiles.identity.kind(XtIdentityKind::NurbsCurve),
-                profiles.identity.carrier_key(ci, Some(node.xmt())),
-            )?;
-            curves.carriers.insert(node.xmt(), (id, curve.geometry));
-        }
+        super::insert_nurbs_curve_carriers(
+            graph,
+            &scope,
+            profiles.identity,
+            &nurbs.curves,
+            &mut curves.carriers,
+        )?;
         for polyline in parsed
             .primary(index)
             .into_iter()

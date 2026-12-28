@@ -6544,7 +6544,7 @@ Parsed by:
 | 20 | 4 | `first_word` | `u32` | little | spec | Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block |
 | 24 | 4 | `second_word` | `u32` | little | spec | Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block |
 | 28 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes · value `0` |
-| 32 | 4 | `version` | `u32` | little | spec | when its version word is a multiple of 100 from 4400 |
+| 32 | 4 | `version` | `u32` | little | spec | when its version word is a multiple of 100 from 3000 |
 | 36 | 18 | `tail` | `bytes[18]` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes |
 
 Unstated regions:
@@ -6587,7 +6587,7 @@ Parsed by:
 | 20 | 4 | `first_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
 | 24 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
 | 28 | 4 | `reserved` | `u32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `0` |
-| 32 | 4 | `version` | `u32` | little | spec | its version word can be a multiple of 100 from 4400 |
+| 32 | 4 | `version` | `u32` | little | spec | its version word can be a multiple of 100 from 3000 |
 
 ## `up_to_surface_short_tail`
 
@@ -6672,7 +6672,7 @@ Parsed by:
 
 Spec §In-context references · layout: byte offsets · size: 58 B
 
-The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000.
+The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000, and in some files of swVersion 5000.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs`
@@ -6685,7 +6685,7 @@ Parsed by:
 
 Spec §In-context references · layout: byte offsets · size: 35 B
 
-A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000 writes its first 26 bytes.
+A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000, and some files of swVersion 5000, write its first 26 bytes.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs`

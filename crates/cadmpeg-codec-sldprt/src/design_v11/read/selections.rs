@@ -27,6 +27,7 @@ use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
+use crate::word::{is_class_token, CLASS_TAG_BIT};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -1111,12 +1112,12 @@ fn post_stop_plane_face_markers(
         let tag_before = (h >= start + 2)
             .then(|| cadmpeg_core::decode::View::u16_le_at(payload, h - 2))
             .flatten()
-            .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0);
+            .filter(|&tag| is_class_token(tag));
         if !inline_face_ref && tag_before.is_none() {
             continue;
         }
         if let (Some(classes), Some(tag)) = (classes, tag_before) {
-            if let Some(known_name) = classes.get(&(tag & 0x7fff)) {
+            if let Some(known_name) = classes.get(&(tag & !CLASS_TAG_BIT)) {
                 if known_name != "moFaceRef_c" {
                     continue;
                 }
@@ -1135,8 +1136,8 @@ fn post_stop_plane_face_markers(
         }) || classes.is_some_and(|classes| {
             (lookback_start..tag_end).any(|pos| {
                 cadmpeg_core::decode::View::u16_le_at(payload, pos)
-                    .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0)
-                    .and_then(|tag| classes.get(&(tag & 0x7fff)))
+                    .filter(|&tag| is_class_token(tag))
+                    .and_then(|tag| classes.get(&(tag & !CLASS_TAG_BIT)))
                     .is_some_and(|name| {
                         matches!(name.as_str(), "moCompRefPlane_c" | "moFaceRefPlnData_c")
                     })
