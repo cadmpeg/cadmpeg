@@ -93,6 +93,7 @@ pub(crate) fn assert_inspect_input_limit(
     (value, stderr)
 }
 
+#[cfg(any(feature = "f3d", all(feature = "creo", feature = "step")))]
 #[track_caller]
 pub(crate) fn export_note_contains(report: &Value, needle: &str) -> bool {
     report["export"]["notes"]
