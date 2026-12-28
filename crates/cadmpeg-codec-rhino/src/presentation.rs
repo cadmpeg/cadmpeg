@@ -874,18 +874,18 @@ struct LayerHierarchyPresentation {
     expanded: Option<bool>,
 }
 
-#[allow(clippy::ref_option)] // serde(serialize_with) passes &Option<T>.
-fn serialize_layer_plot_color<S: serde::Serializer>(
-    value: &Option<settings::LayerPlot>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    value.map(|plot| plot.color).serialize(serializer)
+#[derive(Debug)]
+struct LayerPlotColor(settings::LayerPlot);
+
+impl Serialize for LayerPlotColor {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.color.serialize(serializer)
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
 struct LayerPlotPresentation {
-    #[serde(serialize_with = "serialize_layer_plot_color")]
-    plot_color: Option<settings::LayerPlot>,
+    plot_color: Option<LayerPlotColor>,
     plot_weight_mm: Option<FiniteReal>,
 }
 
@@ -5307,7 +5307,7 @@ pub(crate) fn install(
                 .plot
                 .map_or_else(LayerPlotPresentation::default, |value| {
                     LayerPlotPresentation {
-                        plot_color: Some(value),
+                        plot_color: Some(LayerPlotColor(value)),
                         plot_weight_mm: Some(value.weight_mm),
                     }
                 }),
