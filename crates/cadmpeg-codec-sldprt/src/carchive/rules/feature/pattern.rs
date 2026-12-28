@@ -785,7 +785,7 @@ pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
 }
 
 fn display_objects(r: &mut Reader<'_>) -> Res<()> {
-    each_display(r, |r, p| item1(r, &p))
+    each_display(r, |r, p| item1(r, &p).map(|_| ()))
 }
 
 /// Whether a circular pattern's instance block opens at `at`: u32 `0` or `1`,

@@ -450,7 +450,7 @@ fn line_selection(
     {
         // A box and a point and normal, then two transforms (u16 `0`, three f64 and a scale f64 `1`),
         // an f64, a zero byte, u32 `1` and a little-endian u32.
-        let frame = f64s(r, LINE_SELECTION_FRAME_VALUES)?;
+        let frame = super::feature::f64s(r, LINE_SELECTION_FRAME_VALUES)?;
         let transforms = super::frame::read_transform_pair(r, false)?
             .into_iter()
             .map(V::List)

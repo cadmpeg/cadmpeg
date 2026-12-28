@@ -5252,10 +5252,10 @@ pub(crate) fn skip_counted_ptrs(r: &mut Reader<'_>, max: u16, what: &str) -> Res
     Ok(count)
 }
 
-pub(crate) fn read_values<T: Into<V>>(
-    r: &mut Reader<'_>,
+pub(crate) fn read_values<'a, T: Into<V>>(
+    r: &mut Reader<'a>,
     n: usize,
-    mut read: impl FnMut(&mut Reader<'_>) -> Res<T>,
+    mut read: impl FnMut(&mut Reader<'a>) -> Res<T>,
 ) -> Res<Vec<V>> {
     let mut out = Vec::new();
     for _ in 0..n {
