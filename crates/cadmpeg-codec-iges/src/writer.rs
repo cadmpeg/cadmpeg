@@ -5278,7 +5278,10 @@ impl<'a> PcurveOrientationContext<'a, '_> {
                 moving.push((pcurve, [from, to]));
             }
         }
-        let Some(&(pcurve, [from, to])) = moving.first() else {
+        let (Some(&(pcurve, [from, to])), Some(parts)) = (
+            moving.first(),
+            cadmpeg_core::convert::f64_from_index(moving.len()),
+        ) else {
             return Ok(None);
         };
         let edge = coedge_edge(self.index, coedge)?;
@@ -5286,7 +5289,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         let span = edge_span(self.ctx, self.index, edge, &geometry)?;
         let [edge_start, edge_end] = span.range.finite_components().map(FiniteReal::get);
         // The first pcurve covers one part of the edge. The parts are taken as equal.
-        let edge_part = (edge_end - edge_start) / moving.len() as f64;
+        let edge_part = (edge_end - edge_start) / parts;
         let edge_point = |parameter: f64| {
             evaluated(cadmpeg_ir::eval::decode::curve_point(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),

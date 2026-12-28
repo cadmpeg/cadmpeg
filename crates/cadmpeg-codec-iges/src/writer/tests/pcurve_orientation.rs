@@ -353,7 +353,6 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
     let e_id = EdgeId::mint("test:iges:edge#circle").expect("identity grammar");
     let l_id = LoopId::mint("test:iges:loop#l").expect("identity grammar");
     let co_id = CoedgeId::mint("test:iges:coedge#c").expect("identity grammar");
-    let p_id = PcurveId::mint("test:iges:pcurve#degenerate").expect("identity grammar");
 
     ir.geometry.points.push(Point::new(
         pt_id.clone(),
@@ -391,17 +390,22 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
         co_id,
         Sense::Forward,
     ));
-    // Constant pcurve at (-1,0) lies bit-for-bit equidistant from (-PI+s) and (PI-s).
-    ir.geometry.pcurves.push(Pcurve {
-        id: p_id.clone(),
-        geometry: PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(-1.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
-        ),
-        metadata: PcurveMetadata::general(
-            None,
-            Some(cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]).unwrap()),
-            None,
-        ),
+    // The chain runs along the axis of symmetry of the circle and back, so each of its points is
+    // equally far from both directions of the edge.
+    let uses = [("out", [-1.0, 0.0]), ("back", [0.0, -1.0])].map(|(name, [from, to])| {
+        let id = PcurveId::mint(format!("test:iges:pcurve#{name}")).expect("identity grammar");
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(from, 0.0), Point2::new(to - from, 0.0)).unwrap(),
+            ),
+            metadata: PcurveMetadata::general(
+                None,
+                Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).unwrap()),
+                None,
+            ),
+        });
+        PcurveUse::new(id)
     });
     let index = TopologyIndex::new(&ir);
     let context = PcurveOrientationContext {
@@ -416,7 +420,7 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
         coedge: index.records.coedges("test:iges:coedge#c"),
     };
     let mut losses = Vec::new();
-    validate_brep_pcurve_uses(&context, &[PcurveUse::new(p_id)], &mut losses)
+    validate_brep_pcurve_uses(&context, &uses, &mut losses)
         .expect("undecided closed chain assumes traversal");
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert_eq!(
