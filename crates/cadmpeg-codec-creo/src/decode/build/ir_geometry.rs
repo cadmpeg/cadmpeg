@@ -291,10 +291,16 @@ pub(super) fn transfer_and_record_scanned_geometry(
         scan,
         ir,
         annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        &carrier_state,
+        match cached_solve {
+            Some(cached) => {
+                super::super::analytic::carriers::TopologicalVertexSource::Cached(cached)
+            }
+            None => super::super::analytic::carriers::TopologicalVertexSource::Solve {
+                carrier_state: &carrier_state,
+                nurbs_endpoint_witnesses: &nurbs_boundary_curves.endpoint_witnesses,
+            },
+        },
         source_carriers,
-        cached_solve,
     )?;
     let topology_carriers = transfer_carrier_intersection_curves(
         ctx,

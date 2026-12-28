@@ -621,10 +621,11 @@ fn topology_bound_cylinder_replaces_an_unknown_visible_carrier() {
             &scan,
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &BTreeSet::new(),
-            &carrier_state,
+            super::TopologicalVertexSource::Solve {
+                carrier_state: &carrier_state,
+                nurbs_endpoint_witnesses: &BTreeSet::new(),
+            },
             &mut carriers,
-            None,
         )
     })
     .expect("valid source object identity");

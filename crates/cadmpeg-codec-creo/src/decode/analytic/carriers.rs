@@ -232,19 +232,28 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
     Ok((transferred, (!changed).then_some(solved_vertices)))
 }
 
+pub(in crate::decode) enum TopologicalVertexSource<'a, 's> {
+    Solve {
+        carrier_state: &'a PlacedCarrierState<'s>,
+        nurbs_endpoint_witnesses: &'a BTreeSet<CurveId>,
+    },
+    Cached(CachedTopologicalVertices),
+}
+
 pub(in crate::decode) fn transfer_topology_bound_cylinders(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
-    carrier_state: &PlacedCarrierState<'_>,
+    vertices: TopologicalVertexSource<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
-    cached: Option<CachedTopologicalVertices>,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let solved_vertices = match cached {
-        Some(cached) => cached,
-        None => {
+    let solved_vertices = match vertices {
+        TopologicalVertexSource::Cached(cached) => cached,
+        TopologicalVertexSource::Solve {
+            carrier_state,
+            nurbs_endpoint_witnesses,
+        } => {
             let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
             solve_topological_vertices(
                 ctx,
