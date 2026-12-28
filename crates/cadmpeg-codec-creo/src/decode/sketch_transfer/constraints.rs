@@ -1583,14 +1583,19 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             parameter,
                         });
                     }
+                    let zero_schema_orientation = dimension.unit()
+                        == crate::feature::definitions::DimensionUnit::SchemaDefined
+                        && dimension.value.resolved() == Some(0.0);
+                    let unindexed_orientation = relation.sign == 0 && relation.dimension_id == 0;
                     if relation.relation_type == 0
                         && matches!(relation.sign, 0 | 1 | 0xf6)
-                        && dimension.unit()
-                            == crate::feature::definitions::DimensionUnit::SchemaDefined
-                        && dimension.value.resolved() == Some(0.0)
+                        && (zero_schema_orientation || unindexed_orientation)
                     {
-                        let vectors = relation.operand_vectors?;
-                        if section_linear_distance_vectors(vectors) {
+                        if let Some(orientation) = (|| {
+                            let vectors = relation.operand_vectors?;
+                            if !section_linear_distance_vectors(vectors) {
+                                return None;
+                            }
                             let [Some(first_id), Some(second_id), _, _] = vectors[0] else {
                                 return None;
                             };
@@ -1607,11 +1612,30 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             }
                             let measured =
                                 unique_decoded_section_segment(definition, item.entity_id)?;
-                            if matches!(
-                                measured.kind,
-                                crate::feature::definitions::FeatureSegmentKind::Line(_)
-                            ) && (measured.point_ids() == [first_id, second_id]
-                                || measured.point_ids() == [second_id, first_id])
+                            let endpoints_agree = zero_schema_orientation
+                                || match (
+                                    resolved_coordinates
+                                        .get(&first_id)
+                                        .and_then(|point| point[fixed.index()]),
+                                    resolved_coordinates
+                                        .get(&second_id)
+                                        .and_then(|point| point[fixed.index()]),
+                                ) {
+                                    (Some(first), Some(second)) => !linear_binding_contradicts(
+                                        0.0,
+                                        [first, 0.0],
+                                        [second, 0.0],
+                                        Some(SectionAxis::U),
+                                    ),
+                                    _ => false,
+                                };
+                            if endpoints_agree
+                                && matches!(
+                                    measured.kind,
+                                    crate::feature::definitions::FeatureSegmentKind::Line(_)
+                                )
+                                && (measured.point_ids() == [first_id, second_id]
+                                    || measured.point_ids() == [second_id, first_id])
                                 && measured
                                     .vertical_horizontal
                                     .and_then(SectionAxis::from_selector)
@@ -1621,6 +1645,9 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                                 let entity = sketch_entity_id(sketch, measured.external_id)?;
                                 return Some(SectionRelationKind::fixed_line(fixed, entity));
                             }
+                            None
+                        })() {
+                            return Some(orientation);
                         }
                     }
                     if dimension.unit() != crate::feature::definitions::DimensionUnit::Millimeters {
