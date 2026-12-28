@@ -201,8 +201,7 @@ impl<'a> FaceState<'a> {
 
         if let Some(current) = root {
             if !current.bodies.is_empty() {
-                let body_ids: FastSet<&'a str> =
-                    current.bodies.iter().map(BodyId::as_str).collect();
+                let body_ids: FastSet<&str> = current.bodies.iter().map(BodyId::as_str).collect();
                 for body in &geometry.bodies {
                     if body_ids.contains(body.id.as_str()) {
                         bodies.insert(body.id.as_str(), body);
