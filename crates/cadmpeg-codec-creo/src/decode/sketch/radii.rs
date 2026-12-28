@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::SectionGeometry;
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 use super::super::feature_history::dimensions::{
