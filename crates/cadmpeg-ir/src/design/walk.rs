@@ -705,6 +705,18 @@ macro_rules! walk_expression {
     };
 }
 
+impl<R> Leaf for ExpressionToken<R> {}
+
+impl<R> WalkMut for ExpressionToken<R> {
+    fn walk_mut<V: VisitMut>(
+        &mut self,
+        _: &DecodeContext<'_>,
+        _: &mut V,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
+
 impl<R: Walk> Walk for ExpressionToken<R> {
     fn walk<'a, V: Visit<'a>>(
         &'a self,
@@ -718,8 +730,6 @@ impl<R: Walk> Walk for ExpressionToken<R> {
     }
 }
 
-impl Leaf for OccurrencePath {}
-
 impl Walk for OccurrencePath {
     fn walk<'a, V: Visit<'a>>(
         &'a self,
@@ -729,8 +739,6 @@ impl Walk for OccurrencePath {
         visit.occurrence_path(self)
     }
 }
-
-impl Leaf for ParameterRef {}
 
 impl Walk for ParameterRef {
     fn walk<'a, V: Visit<'a>>(
@@ -808,6 +816,7 @@ macro_rules! empty {
 }
 
 empty!(bool, u32, CodecName, DefinitionOverride, Picked);
+leaves!(OccurrencePath, ParameterRef);
 
 macro_rules! references {
     ($($id:ty => $kind:ident),* $(,)?) => {

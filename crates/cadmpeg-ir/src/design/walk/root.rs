@@ -194,7 +194,6 @@ walk_fields! {
         unproduced: _,
         unstated: _,
     }
-    struct CurrentState { at: _, bodies: _, poses, status: _, native_ref: _ }
     struct OccurrenceDesign {
         configuration,
         arrangements,
@@ -239,6 +238,28 @@ walk_fields! {
     enum Member { Feature(feature), Container(container) }
     enum Driver { Feature(feature), Native(_) }
     enum ParameterOwner { Feature(feature), Container(container), Attribute(_) }
+}
+
+impl Walk for CurrentState {
+    fn walk<'a, V: Visit<'a>>(
+        &'a self,
+        _: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
+        self.poses
+            .keys()
+            .try_for_each(|path| visit.occurrence_path(path))
+    }
+}
+
+impl WalkMut for CurrentState {
+    fn walk_mut<V: VisitMut>(
+        &mut self,
+        _: &DecodeContext<'_>,
+        _: &mut V,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
 }
 
 /// The definition of an override belongs to the feature it overrides, so the
