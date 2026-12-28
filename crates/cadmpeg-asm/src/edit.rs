@@ -258,6 +258,24 @@ impl AsmEditSet {
         Ok(offset)
     }
 
+    fn required_payload_value<T>(
+        &self,
+        bytes: &[u8],
+        record: &Record,
+        index: usize,
+        tag: u8,
+        extract: impl FnOnce(sab::Token) -> Option<T>,
+    ) -> Result<(usize, T), CodecError> {
+        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
+        extract(token).map(|value| (offset, value)).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{} record {} payload field {index} is not tag {tag:#04x}",
+                record.head(),
+                record.index
+            ))
+        })
+    }
+
     /// Locate one double payload and retain its decoded value.
     pub fn required_payload_double(
         &self,
@@ -265,15 +283,10 @@ impl AsmEditSet {
         record: &Record,
         index: usize,
     ) -> Result<(usize, f64), CodecError> {
-        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
-        let sab::Token::Double(value) = token else {
-            return Err(CodecError::malformed(format_args!(
-                "{} record {} payload field {index} is not tag 0x06",
-                record.head(),
-                record.index
-            )));
-        };
-        Ok((offset, value))
+        self.required_payload_value(bytes, record, index, 0x06, |token| match token {
+            sab::Token::Double(value) => Some(value),
+            _ => None,
+        })
     }
 
     /// Locate one vector payload and retain its decoded components.
@@ -283,15 +296,10 @@ impl AsmEditSet {
         record: &Record,
         index: usize,
     ) -> Result<(usize, [f64; 3]), CodecError> {
-        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
-        let sab::Token::Vector3(value) = token else {
-            return Err(CodecError::malformed(format_args!(
-                "{} record {} payload field {index} is not tag 0x14",
-                record.head(),
-                record.index
-            )));
-        };
-        Ok((offset, value))
+        self.required_payload_value(bytes, record, index, 0x14, |token| match token {
+            sab::Token::Vector3(value) => Some(value),
+            _ => None,
+        })
     }
 
     /// Replace one tagged integer payload without changing its encoded width.
@@ -307,6 +315,24 @@ impl AsmEditSet {
         Self::patch_layout_integer(bytes, offset + 1, self.ref_width, value)
     }
 
+    fn patch_boolean_payload(
+        &self,
+        bytes: &mut [u8],
+        record: &Record,
+        index: usize,
+        value: bool,
+        kind: &str,
+    ) -> Result<(), CodecError> {
+        let (offset, _) = Self::payload_field(bytes, record, self.ref_width, index)?;
+        Self::patch_boolean_at(bytes, offset, value).map_err(|_| {
+            CodecError::malformed(format_args!(
+                "{} record {} payload field {index} is not {kind}",
+                record.head(),
+                record.index
+            ))
+        })
+    }
+
     /// Replace one boolean sense token without changing its field position.
     pub fn patch_sense_field(
         &self,
@@ -315,15 +341,13 @@ impl AsmEditSet {
         index: usize,
         sense: Sense,
     ) -> Result<(), CodecError> {
-        let (offset, _) = Self::payload_field(bytes, record, self.ref_width, index)?;
-        if !matches!(bytes.get(offset), Some(0x0a | 0x0b)) {
-            return Err(CodecError::malformed(format_args!(
-                "{} record {} payload field {index} is not a sense token",
-                record.head(),
-                record.index
-            )));
-        }
-        Self::patch_native_bool(bytes, offset, sense == Sense::Reversed)
+        self.patch_boolean_payload(
+            bytes,
+            record,
+            index,
+            sense == Sense::Reversed,
+            "a sense token",
+        )
     }
 
     /// Replace one boolean token without changing its field position.
@@ -334,21 +358,7 @@ impl AsmEditSet {
         index: usize,
         value: bool,
     ) -> Result<(), CodecError> {
-        let (offset, _) =
-            sab::payload_token(bytes, record, self.ref_width, index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} record {} lacks boolean field {index}",
-                    record.head(),
-                    record.index
-                ))
-            })?;
-        Self::patch_boolean_at(bytes, offset, value).map_err(|_| {
-            CodecError::malformed(format_args!(
-                "{} record {} payload field {index} is not a boolean token",
-                record.head(),
-                record.index
-            ))
-        })
+        self.patch_boolean_payload(bytes, record, index, value, "a boolean token")
     }
 
     /// Replace one boolean carrier at an absolute byte offset.
@@ -503,14 +513,7 @@ impl AsmEditSet {
                 "ASM NURBS integer edit exceeds BinaryFile4 range".into(),
             ));
         }
-        let end = offset
-            .checked_add(width.bytes())
-            .ok_or_else(|| CodecError::Malformed("ASM integer payload offset overflows".into()))?;
-        let target = bytes.get_mut(offset..end).ok_or_else(|| {
-            CodecError::Malformed("ASM NURBS integer payload is truncated".into())
-        })?;
-        target.copy_from_slice(&value.to_le_bytes()[..width.bytes()]);
-        Ok(())
+        Self::patch_bytes_at(bytes, offset, 0, &value.to_le_bytes()[..width.bytes()])
     }
 
     /// Replace an integer payload whose carrier tag is at `tag_offset`.
@@ -2196,6 +2199,63 @@ mod tests {
             .expect_err("four bytes do not fit in two")
             .to_string();
         assert!(!truncated.contains("F3D"), "{truncated}");
+        assert!(truncated.contains("truncated"), "{truncated}");
+
+        let mut written = [0_u8; 4];
+        AsmEditSet::patch_layout_integer(&mut written, 0, RefWidth::Four, 0x0102_0304)
+            .expect("a four-byte field stores this value");
+        assert_eq!(written, 0x0102_0304_i32.to_le_bytes());
+    }
+
+    #[test]
+    fn vector_field_keeps_its_components_and_rejects_the_wrong_tag() {
+        let mut bytes = vec![0x0d, 1, b'x', 0x14];
+        for value in [1.0_f64, 2.0, 3.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(0x11);
+        let records =
+            crate::test_support::sab::frame(&bytes, 0, bytes.len(), RefWidth::Four).unwrap();
+        let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Four);
+        let (offset, value) = edits
+            .required_payload_vector(&bytes, &records[0], 0)
+            .unwrap();
+        assert_eq!((offset, value), (3, [1.0, 2.0, 3.0]));
+        bytes[3] = 0x06;
+        assert!(edits
+            .required_payload_vector(&bytes, &records[0], 0)
+            .unwrap_err()
+            .to_string()
+            .contains("is not tag 0x14"));
+    }
+
+    #[test]
+    fn sense_and_boolean_fields_write_the_native_byte_or_name_the_token() {
+        use cadmpeg_ir::topology::Sense;
+
+        let mut bytes = vec![0x0d, 1, b'x', 0x0b, 0x11];
+        let records =
+            crate::test_support::sab::frame(&bytes, 0, bytes.len(), RefWidth::Four).unwrap();
+        let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Four);
+        edits
+            .patch_boolean_field(&mut bytes, &records[0], 0, true)
+            .unwrap();
+        assert_eq!(bytes[3], 0x0a);
+        edits
+            .patch_sense_field(&mut bytes, &records[0], 0, Sense::Forward)
+            .unwrap();
+        assert_eq!(bytes[3], 0x0b);
+        bytes[3] = 0x06;
+        assert!(edits
+            .patch_boolean_field(&mut bytes, &records[0], 0, true)
+            .unwrap_err()
+            .to_string()
+            .contains("is not a boolean token"));
+        assert!(edits
+            .patch_sense_field(&mut bytes, &records[0], 0, Sense::Reversed)
+            .unwrap_err()
+            .to_string()
+            .contains("is not a sense token"));
     }
 
     fn projection_fixture(width: RefWidth, early_close: bool) -> (Vec<u8>, crate::sab::Record) {
