@@ -18,6 +18,7 @@ use crate::carchive::reader::{
     ForeignEntity, ForeignVertex, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
 };
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
+use crate::carchive::rules::feature::is_version;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::WalkedStartTags;
 use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header};
@@ -2556,7 +2557,10 @@ pub(super) fn compact_termination_reference_path_at(
         while payload.get(at) == Some(&0) && at - offset < 32 {
             at += 1;
         }
-        at - offset >= 6 && payload.get(at..at + 4) == Some(&[1, 0, 0, 0])
+        at - offset >= 6
+            && (payload.get(at..at + 4) == Some(&[1, 0, 0, 0])
+                || (View::u32_le_at(payload, at).is_some_and(is_version)
+                    && payload.get(at + 4..at + 8) == Some(&[0; 4])))
     };
     let mut entries = Vec::new();
     let mut seen = 0usize;

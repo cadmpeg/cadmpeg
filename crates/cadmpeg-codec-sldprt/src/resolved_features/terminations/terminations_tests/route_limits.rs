@@ -254,6 +254,7 @@ fn compact_termination_reference_path_counts_null_pointers_with_gaps() {
         gap2: &'a [u8],
         tail_gap: &'a [u8],
         trailer: &'a [u8],
+        end: &'a [u8],
     }
     let cases = [
         Case {
@@ -261,24 +262,35 @@ fn compact_termination_reference_path_counts_null_pointers_with_gaps() {
             gap2: &[0; 8],
             tail_gap: &[0; 8],
             trailer: &[0; 10],
+            end: &[1, 0, 0, 0],
         },
         Case {
             gap1: &[6, 0, 0, 0],
             gap2: &[6, 0, 0, 0],
             tail_gap: &[1, 0, 0, 0],
             trailer: &[0; 10],
+            end: &[1, 0, 0, 0],
         },
         Case {
             gap1: &[0; 4],
             gap2: &[0; 4],
             tail_gap: &[0; 4],
             trailer: &[0; 6],
+            end: &[1, 0, 0, 0],
         },
         Case {
             gap1: &[],
             gap2: &[],
             tail_gap: &[],
             trailer: &[0; 10],
+            end: &[1, 0, 0, 0],
+        },
+        Case {
+            gap1: &[6, 0, 0, 0],
+            gap2: &[6, 0, 0, 0],
+            tail_gap: &[],
+            trailer: &[0; 8],
+            end: &[0x28, 0x23, 0, 0, 0, 0, 0, 0],
         },
     ];
     for case in cases {
@@ -304,7 +316,7 @@ fn compact_termination_reference_path_counts_null_pointers_with_gaps() {
         payload.extend_from_slice(case.tail_gap);
         payload.extend_from_slice(&[0, 0]);
         payload.extend_from_slice(case.trailer);
-        payload.extend_from_slice(&[1, 0, 0, 0]);
+        payload.extend_from_slice(case.end);
         let entries = super::super::compact_termination_reference_path_at(&payload, marker)
             .expect("5-slot path with 3 entries and 2 null pointers must parse");
         assert_eq!(entries.len(), 3);
