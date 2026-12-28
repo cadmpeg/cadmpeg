@@ -170,13 +170,6 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     }
 }
 
-impl<'a> KeyedRows<'a, AsmHistoricalRelation> {
-    pub fn members(&self, owner: i64) -> Option<&'a [i64]> {
-        self.get(owner)
-            .map(|relation| relation.member_refs.as_slice())
-    }
-}
-
 /// The places of `rows` by key, rows of one key in table order. `None` where
 /// the table has that order.
 fn key_order<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Vec<usize>> {

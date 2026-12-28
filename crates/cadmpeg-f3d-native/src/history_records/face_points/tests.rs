@@ -326,7 +326,7 @@ fn historical_face_points_complete_rejects_duplicate_keys() {
         super::FaceBoundaries::new(&dup_face_loops)
             .stated_edges(10)
             .collect::<Vec<_>>(),
-        vec![20]
+        Vec::<i64>::new()
     );
 
     let mut dup_loop_coedges = base.clone();
@@ -339,14 +339,14 @@ fn historical_face_points_complete_rejects_duplicate_keys() {
         super::FaceBoundaries::new(&dup_loop_coedges)
             .stated_edges(10)
             .collect::<Vec<_>>(),
-        vec![20]
+        Vec::<i64>::new()
     );
 
     let mut dup_coedges = base.clone();
     dup_coedges.coedge_topology.push(AsmHistoricalCoedge {
         coedge: 12,
         owner_loop: 11,
-        edge: 20,
+        edge: 21,
         next: 12,
         previous: 12,
         radial_next: 12,
@@ -356,7 +356,7 @@ fn historical_face_points_complete_rejects_duplicate_keys() {
         super::FaceBoundaries::new(&dup_coedges)
             .stated_edges(10)
             .collect::<Vec<_>>(),
-        vec![20]
+        Vec::<i64>::new()
     );
 
     let mut dup_edges = base.clone();

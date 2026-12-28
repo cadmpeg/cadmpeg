@@ -259,7 +259,7 @@ mod tests {
         let stated = |face| boundaries.stated_edges(face).collect::<Vec<_>>();
         assert_eq!(stated(1), [5, 6]);
         assert_eq!(stated(2), [7]);
-        assert_eq!(stated(3), [8]);
+        assert_eq!(stated(3), [] as [i64; 0]);
         assert_eq!(stated(4), [9]);
         assert!(stated(5).is_empty());
     }
