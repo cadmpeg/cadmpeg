@@ -81,7 +81,7 @@ pub(super) fn parse_record(record: &[u8]) -> Option<ParsedExtrefRecord<'_>> {
         return None;
     }
     let declared_count = view.u16_be()?;
-    let declared = usize::from(declared_count).saturating_sub(1);
+    let declared = usize::from(declared_count.max(1) - 1);
     let mut entries = Vec::new();
     let mut tail_start = view.position();
     let mut framed = true;
