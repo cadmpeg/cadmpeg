@@ -971,7 +971,9 @@ pub fn boolean_parameter_value<'a>(
     record: &dyn Fn(
         &crate::design::ids::ParameterId,
     ) -> Option<&'a crate::design::parameter::DesignParameter>,
-    program: &dyn Fn(&crate::design::ids::ProgramId) -> Option<&'a crate::design::program::Program>,
+    program: &dyn Fn(
+        &crate::design::ids::ParameterProgramId,
+    ) -> Option<&'a crate::design::program::ParameterProgram>,
 ) -> Option<bool> {
     use crate::design::configuration::{ParameterCaches, Stated};
     use crate::design::dimension::RefTarget;
