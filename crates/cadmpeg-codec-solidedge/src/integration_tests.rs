@@ -2,6 +2,7 @@
 
 mod construction_curves;
 mod construction_offsets;
+mod lofted_surfaces;
 mod open_protrusions;
 mod part_copies;
 mod reference_planes;
