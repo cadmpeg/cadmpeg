@@ -685,7 +685,7 @@ fn derived_pcurve(
 }
 
 // resource-cap: MAX_DERIVED_PCURVE_WORKERS = N
-const MAX_DERIVED_PCURVE_WORKERS: usize = 12;
+const MAX_DERIVED_PCURVE_WORKERS: usize = 16;
 
 const PARALLEL_CYLINDRICAL_MIN_CANDIDATES: usize = 32;
 
@@ -700,6 +700,17 @@ fn ordered_on_workers<I: Sync, T: Send>(
     inputs: &[I],
     evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
 ) -> Result<Vec<T>, CodecError> {
+    ordered_on_workers_with_serial_warm(ctx, solves, max_workers, inputs, |_, _| {}, evaluate)
+}
+
+fn ordered_on_workers_with_serial_warm<I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
+    max_workers: usize,
+    inputs: &[I],
+    warm_serial: impl FnOnce(&DecodeContext<'_>, &[I]),
+    evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
+) -> Result<Vec<T>, CodecError> {
     let workers = cadmpeg_core::parallelism()
         .min(max_workers)
         .min(inputs.len());
@@ -707,7 +718,10 @@ fn ordered_on_workers<I: Sync, T: Send>(
         .filter(|_| workers > 1)
         .map(|shared| shared.fit_workers(workers));
     let workers = permit.as_ref().map_or(workers, WorkerLease::count);
-    let schedule = if inputs.len() >= 8 {
+    if permit.as_ref().is_some_and(|lease| lease.count() == 0) {
+        warm_serial(ctx, inputs);
+    }
+    let schedule = if inputs.len() >= 2 {
         Schedule::at_once(workers)
     } else {
         Schedule {

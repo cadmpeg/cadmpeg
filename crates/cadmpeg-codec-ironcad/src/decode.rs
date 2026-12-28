@@ -91,7 +91,10 @@ pub(crate) fn decode(
     token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
-    let snapshot = container::open(ctx, root)?;
+    let (snapshot, kind) = container::open_classified(ctx, root)?;
+    if kind == container::DocumentKind::Drawing {
+        return crate::drawing::decode(ctx, root, &snapshot);
+    }
     let mut layers = dialect::layers();
     let mut streams = StreamLedger::default();
     let mut losses = Vec::new();
