@@ -2271,11 +2271,10 @@ fn build_document(
         };
         let is_omitted = match omits(has_joints) {
             // A position capture that only a joint prevents.
-            Err(CodecError::NotImplemented(reason))
-                if has_assembly && has_joints && matches!(omits(false), Ok(true)) =>
+            Err(CodecError::NotImplemented(_))
+                if has_joints && matches!(omits(false), Ok(true)) =>
             {
-                refused.insert(item.feature.id.clone(), reason);
-                false
+                true
             }
             omits => omits?,
         };

@@ -63,6 +63,11 @@ fn a_grouped_identity_carrier_reads_under_any_class_tag() {
             .unwrap()
             .expect("an occurrence key");
         assert_eq!(key.value.as_str(), OCCURRENCE);
+        assert_eq!(
+            super::super::assumes_occurrence_key(&bytes).unwrap(),
+            !repeats_identity,
+            "class {class_tag}"
+        );
         assert_eq!(key.offset, 321 + 2 * (role.len() - 36), "class {class_tag}");
     }
 }

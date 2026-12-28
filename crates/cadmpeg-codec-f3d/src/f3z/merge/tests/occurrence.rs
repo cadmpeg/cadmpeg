@@ -803,6 +803,7 @@ fn standalone_joint_inside_an_unmerged_document_keeps_a_nested_occurrence_path()
     crate::decode::joint_descent::rebind_joints(
         &mut crate::decode::joint_descent::JointRows {
             occurrences: &model.occurrences,
+            groups: &std::collections::BTreeSet::new(),
             inserted: &std::collections::BTreeSet::new(),
             yielded: &std::collections::BTreeSet::new(),
             joints: &mut joints,
@@ -859,6 +860,7 @@ fn an_archive_joint_whose_path_stops_inside_an_insert_is_kept() {
         crate::decode::joint_descent::rebind_joints(
             &mut crate::decode::joint_descent::JointRows {
                 occurrences: &model.occurrences,
+                groups: &std::collections::BTreeSet::new(),
                 inserted: &inserted,
                 yielded: &std::collections::BTreeSet::new(),
                 joints: &mut joints,
@@ -886,7 +888,9 @@ fn an_archive_joint_whose_path_stops_inside_an_insert_is_kept() {
 fn an_archive_joint_that_names_an_insert_stays_beside_an_unread_path() {
     use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
     let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
-    for keyed_by_insert in [true, false] {
+    for (keyed_by_insert, in_group) in [(true, false), (false, false), (true, true)] {
+        let groups = in_group.then(|| "f3d:scope#standalone".to_owned());
+        let groups = groups.into_iter().collect();
         let (mut model, mut joints, insertion) = standalone_joint_model(Vec::new());
         let id = |name: &str| {
             cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{name}")).unwrap()
@@ -908,6 +912,7 @@ fn an_archive_joint_that_names_an_insert_stays_beside_an_unread_path() {
         rebind_joints(
             &mut JointRows {
                 occurrences: &model.occurrences,
+                groups: &groups,
                 inserted: &inserted,
                 yielded: &std::collections::BTreeSet::new(),
                 joints: &mut joints,
@@ -918,7 +923,7 @@ fn an_archive_joint_that_names_an_insert_stays_beside_an_unread_path() {
             JointRebind::All,
             &mut losses,
         );
-        let code = if keyed_by_insert {
+        let code = if keyed_by_insert && !in_group {
             assert_eq!(joints, decoded);
             crate::loss::F3dLossCode::AssemblyJointSourceBindingAssumed
         } else {
@@ -1078,6 +1083,7 @@ fn qualified_external_joint_binds_without_changing_source_operands() {
         crate::decode::joint_descent::rebind_joints(
             &mut crate::decode::joint_descent::JointRows {
                 occurrences: &model.occurrences,
+                groups: &std::collections::BTreeSet::new(),
                 inserted: &std::collections::BTreeSet::new(),
                 yielded: &std::collections::BTreeSet::new(),
                 joints: &mut joints,

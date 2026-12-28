@@ -47,6 +47,10 @@ fn a_typed_placement_gives_its_key_only_in_a_complete_frame_that_names_one_targe
             .unwrap()
             .unwrap();
         assert_eq!(key.value.as_str(), KEY);
+        assert_eq!(
+            super::super::assumes_occurrence_key(&body).unwrap(),
+            separated
+        );
         assert_eq!(&body[key.offset..key.offset + text.len()], text);
     }
     let mut longer = typed_placement(true, 3);

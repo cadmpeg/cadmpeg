@@ -436,3 +436,53 @@ fn an_untyped_path_record_before_the_end_of_the_stream_keeps_the_row() {
     assert!(positions.rows[0].path_index.is_none());
     assert!(positions.rows[0].matrix.is_some());
 }
+
+#[test]
+fn the_paths_that_each_scope_can_have_take_the_budget_before_the_other_paths() {
+    let keys = [OCCURRENCE_KEY; 64];
+    let several: &[&[&str]] = &[&keys, &keys];
+    let append = |bytes: &mut Vec<u8>, types: &mut StreamTypes<'static>, row, paths: &[&[&str]]| {
+        crate::test_support::position::append_identity_locator_paths_at(
+            bytes, types, 6, row, paths,
+        );
+    };
+    let readings = |bytes: &[u8], scope: &DesignParameterScope, types: &StreamTypes<'_>| {
+        let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+        let mut readings = Vec::new();
+        for limit in (0..512 * 1024).step_by(1024) {
+            let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+            policy.limits.max_retained_bytes = limit;
+            crate::test_support::with_decode_policy(&policy, |ctx| {
+                let read = decode(ctx, bytes, &records, scope, types, None).unwrap();
+                readings.push(read.map(|(positions, set_aside)| {
+                    let rows = positions.rows.iter();
+                    (
+                        rows.map(|row| row.path_index).collect::<Vec<_>>(),
+                        set_aside,
+                    )
+                }));
+            });
+        }
+        readings.dedup();
+        readings
+    };
+    let (mut bytes, scope, mut types) = fixture(&[Some(MOVED), Some(MOVED)]);
+    append(&mut bytes, &mut types, 703, &[&keys]);
+    append(&mut bytes, &mut types, 700, &[&keys]);
+    bytes.truncate(bytes.len() - 11);
+    assert_eq!(
+        readings(&bytes, &scope, &types),
+        [
+            None,
+            Some((vec![None, Some(0)], false)),
+            Some((vec![Some(0), Some(1)], false))
+        ]
+    );
+    let (mut bytes, scope, mut types) = fixture(&[Some(MOVED)]);
+    append(&mut bytes, &mut types, 700, several);
+    append(&mut bytes, &mut types, 700, &[&keys]);
+    let wrapper = u64::from(702_u32);
+    types.insert(wrapper, ("FF415D89-A1DB-44AC-B824-E9A772B86ED4", 1));
+    let read = readings(&bytes, &scope, &types);
+    assert_eq!(read[..2], [None, Some((vec![Some(0)], false))]);
+}

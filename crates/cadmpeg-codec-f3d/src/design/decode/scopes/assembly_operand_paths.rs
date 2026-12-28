@@ -107,13 +107,12 @@ pub(super) fn unique_envelope(
 /// The one locator path of a Position row, and whether it has priority over
 /// another complete path. A path of one record comes first, then a path of
 /// several records, then a path whose wrapper ends the stream.
-fn position_envelope(
+pub(super) fn position_envelope(
     bytes: &[u8],
-    offsets: impl Iterator<Item = usize>,
-    parse: impl FnMut(usize) -> Option<DesignAssemblyOperandPath>,
+    paths: impl IntoIterator<Item = DesignAssemblyOperandPath>,
 ) -> Option<(DesignAssemblyOperandPath, bool)> {
     let mut forms: [Vec<DesignAssemblyOperandPath>; 3] = Default::default();
-    for path in offsets.filter_map(parse) {
+    for path in paths {
         let ends_stream = usize::try_from(path.link().wrapper_byte_offset)
             .ok()
             .and_then(|at| next_indexed_record_offset(bytes, at.checked_add(1)?))
@@ -214,17 +213,18 @@ pub(super) fn exact_rigid_group_member_paths(
     separate_envelopes(bytes, leading.iter().chain(&paths)).then_some(paths)
 }
 
-/// The locator path of a Position row, with the mark of [`position_envelope`].
-pub(super) fn exact_position_operand_path(
+/// The locator paths of a Position row that have `form`.
+pub(super) fn position_operand_paths(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     target: &Located<u32>,
-) -> Result<Option<(DesignAssemblyOperandPath, bool)>, CodecError> {
+    form: PathForm,
+) -> Result<Vec<DesignAssemblyOperandPath>, CodecError> {
     let Some(position) = super::position::registered(scope, types) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     if !types
         .get(u64::from(target.value))
@@ -233,14 +233,14 @@ pub(super) fn exact_position_operand_path(
                 && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
         })
     {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let Some(start) = envelope_search_start(scope) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let mut refused = None;
     let offsets = records.offsets(target.value).iter().copied();
-    let path = position_envelope(bytes, offsets.filter(|at| *at >= start), |at| {
+    let paths = offsets.filter(|at| *at >= start).filter_map(|at| {
         exact_assembly_operand_path_envelope(
             bytes,
             scope,
@@ -248,7 +248,10 @@ pub(super) fn exact_position_operand_path(
             target.value,
             target.offset,
             at,
-            |retained, form| {
+            |retained, found| {
+                if found != form {
+                    return None;
+                }
                 if form == PathForm::Position {
                     return ctx
                         .admit_optional(retained, 0, "state F3D Position locator path")
@@ -261,7 +264,8 @@ pub(super) fn exact_position_operand_path(
         )
         .filter(DesignAssemblyOperandPath::admitted_by_type)
     });
-    refused.map_or(Ok(path), Err)
+    let paths = paths.collect();
+    refused.map_or(Ok(paths), Err)
 }
 
 pub(super) fn version_four_wide_prefix_loss(
@@ -313,7 +317,7 @@ pub(super) fn path_locator_body(bytes: &[u8], locator_at: usize) -> Option<()> {
 /// Whether each scope can have a path, or only the identity locator of a
 /// Position row.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PathForm {
+pub(super) enum PathForm {
     Common,
     Position,
 }

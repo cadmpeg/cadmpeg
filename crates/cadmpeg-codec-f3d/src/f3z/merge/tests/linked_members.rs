@@ -190,6 +190,7 @@ fn a_joint_stays_where_only_a_yielding_key_selects_its_linked_member() {
         rebind_joints(
             &mut JointRows {
                 occurrences: &model.occurrences,
+                groups: &std::collections::BTreeSet::new(),
                 inserted: &std::collections::BTreeSet::new(),
                 yielded: &yielded,
                 joints: &mut joints,

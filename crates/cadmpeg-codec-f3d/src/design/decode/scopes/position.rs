@@ -1,4 +1,6 @@
-use super::assembly_operand_paths::{exact_position_operand_path, WIDE_PATH_LOCATOR_TYPE_GUID};
+use super::assembly_operand_paths::{
+    position_envelope, position_operand_paths, PathForm, WIDE_PATH_LOCATOR_TYPE_GUID,
+};
 use super::shared_frames::zeros;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
@@ -263,29 +265,31 @@ fn with_paths(
     mut positions: DesignCapturedPositions,
     set_aside: &std::cell::Cell<bool>,
 ) -> Result<Option<DesignCapturedPositions>, CodecError> {
-    let mut by_target = std::collections::BTreeMap::new();
+    let read = |target: &Located<u32>, form| {
+        position_operand_paths(ctx, bytes, records, scope, types, target, form)
+    };
+    let mut stated = std::collections::BTreeMap::new();
+    for position in &positions.rows {
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            stated.entry(position.target.value)
+        {
+            let paths = read(&position.target, PathForm::Common)?;
+            entry.insert((position.target.clone(), paths));
+        }
+    }
+    for (target, paths) in stated.values_mut() {
+        paths.extend(read(target, PathForm::Position)?);
+    }
+    let mut indices = std::collections::BTreeMap::new();
     for position in &mut positions.rows {
-        position.path_index = match by_target.entry(position.target.value) {
-            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                let path = exact_position_operand_path(
-                    ctx,
-                    bytes,
-                    records,
-                    scope,
-                    types,
-                    &position.target,
-                )?;
-                let index = path.map(|(path, preferred)| {
-                    set_aside.set(set_aside.get() || preferred);
-                    let index = positions.paths.len();
-                    positions.paths.push(path);
-                    index
-                });
-                entry.insert(index);
-                index
-            }
-        };
+        let target = position.target.value;
+        position.path_index = *indices.entry(target).or_insert_with(|| {
+            let (_, paths) = stated.remove(&target)?;
+            let (path, preferred) = position_envelope(bytes, paths)?;
+            set_aside.set(set_aside.get() || preferred);
+            positions.paths.push(path);
+            positions.paths.len().checked_sub(1)
+        });
     }
     Ok(positions.valid_for_scope(scope).then_some(positions))
 }

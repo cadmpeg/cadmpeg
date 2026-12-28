@@ -72,20 +72,20 @@ pub(crate) fn append_locator_path(
     keys: &[&str],
     lists: &[&[&str]],
 ) {
-    append_locator_paths(bytes, types, backlink, &[keys], lists);
+    append_locator_paths(bytes, types, (700, backlink), &[keys], lists);
 }
 
 fn append_locator_paths(
     bytes: &mut Vec<u8>,
     types: &mut crate::design::decode::meta::StreamTypes<'static>,
-    backlink: u32,
+    (first, backlink): (u32, u32),
     paths: &[&[&str]],
     lists: &[&[&str]],
 ) {
     let count = u32::try_from(paths.len()).unwrap();
-    let wrapper = 701 + count;
+    let wrapper = first + 1 + count;
     let mut locator = Vec::new();
-    super::indexed_header(&mut locator, *b"259", 700);
+    super::indexed_header(&mut locator, *b"259", first);
     locator.extend_from_slice(&[0; 28]);
     locator.extend_from_slice(&3_u32.to_le_bytes());
     locator.extend_from_slice(&[0; 13]);
@@ -97,7 +97,7 @@ fn append_locator_paths(
     locator.extend_from_slice(&[0; 2]);
     assert_eq!(locator.len(), 97);
     bytes.extend_from_slice(&locator);
-    for (record, keys) in (701..).zip(paths) {
+    for (record, keys) in (first + 1..).zip(paths) {
         push_path_record(bytes, record, keys, lists);
         types.insert(
             u64::from(record),
@@ -111,11 +111,14 @@ fn append_locator_paths(
     bytes.extend_from_slice(&[0; 10]);
     bytes.push(1);
     bytes.extend_from_slice(&count.to_le_bytes());
-    for record in 701..wrapper {
+    for record in first + 1..wrapper {
         super::push_marked_reference(bytes, record);
     }
     super::indexed_header(bytes, *b"262", wrapper + 1);
-    types.insert(700, ("2E3AC990-483D-4A55-8662-C064B976A957", 5));
+    types.insert(
+        u64::from(first),
+        ("2E3AC990-483D-4A55-8662-C064B976A957", 5),
+    );
 }
 
 fn push_path_record(bytes: &mut Vec<u8>, record: u32, keys: &[&str], lists: &[&[&str]]) {
@@ -159,16 +162,26 @@ pub(crate) fn append_identity_locator_paths(
     version: u32,
     paths: &[&[&str]],
 ) {
+    append_identity_locator_paths_at(bytes, types, version, 700, paths);
+}
+
+pub(crate) fn append_identity_locator_paths_at(
+    bytes: &mut Vec<u8>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
+    version: u32,
+    first: u32,
+    paths: &[&[&str]],
+) {
     use crate::layout::assembly_operand_path_wrapper as wrapper;
     use crate::layout::assembly_wide_operand_path_identity_locator as wide;
     let start = bytes.len();
-    append_locator_paths(bytes, types, 500, paths, &[]);
-    let wrapper_record = 701 + u32::try_from(paths.len()).unwrap();
+    append_locator_paths(bytes, types, (first, 500), paths, &[]);
+    let wrapper_record = first + 1 + u32::try_from(paths.len()).unwrap();
     bytes[start + wide::DISCRIMINATOR..start + wide::DISCRIMINATOR + 4]
         .copy_from_slice(&1_u32.to_le_bytes());
     let path = start + wide::LEN;
     let mut wrapper_at = path;
-    for record in 701..wrapper_record {
+    for record in first + 1..wrapper_record {
         wrapper_at = crate::metastream::next_indexed_record_offset(bytes, wrapper_at + 1).unwrap();
         types.insert(
             u64::from(record),
@@ -182,7 +195,7 @@ pub(crate) fn append_identity_locator_paths(
     );
     if version < 6 {
         let mut ordinary = Vec::new();
-        super::indexed_header(&mut ordinary, *b"259", 700);
+        super::indexed_header(&mut ordinary, *b"259", first);
         ordinary.extend_from_slice(&[0; 10]);
         super::push_marked_reference(&mut ordinary, 900);
         ordinary.extend_from_slice(&[1, 0]);
@@ -191,7 +204,10 @@ pub(crate) fn append_identity_locator_paths(
         ordinary.extend_from_slice(&1_u32.to_le_bytes());
         ordinary.extend_from_slice(&[0; 2]);
         bytes.splice(start..path, ordinary);
-        types.insert(700, ("2E3AC990-483D-4A55-8662-C064B976A957", 3));
+        types.insert(
+            u64::from(first),
+            ("2E3AC990-483D-4A55-8662-C064B976A957", 3),
+        );
     }
 }
 

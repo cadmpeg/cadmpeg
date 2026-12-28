@@ -74,6 +74,7 @@ pub(crate) fn rebind_joint_descent(
         .map(|(id, key)| (id.to_owned(), key.to_owned()))
         .collect::<BTreeMap<_, _>>();
     let mut inserts = Vec::new();
+    let mut groups = std::collections::BTreeSet::new();
     let types = cadmpeg_f3d_native::native::iter_design_types(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
     let mut complete_scopes = CompleteJointScopes::new(&types);
@@ -81,6 +82,9 @@ pub(crate) fn rebind_joint_descent(
         let scope = scope?;
         if insert_key(&scope).is_some() {
             inserts.push(scope.clone());
+        }
+        if crate::design::assembly::rigid_as_built_scope(&scope) {
+            groups.insert(scope.id.clone());
         }
         complete_scopes.add(scope);
     }
@@ -124,6 +128,10 @@ pub(crate) fn rebind_joint_descent(
                 .insert(occurrence.id.clone(), key.to_ascii_lowercase());
         }
     }
+    let group_keys = RootKeys {
+        settled: root_keys.settled.clone(),
+        all: root_keys.settled.clone(),
+    };
     let inserted = ir
         .model
         .occurrences
@@ -143,12 +151,17 @@ pub(crate) fn rebind_joint_descent(
             note.code != F3dLossCode::AssemblyLinkedMemberUnjoined.kind()
                 || !note.message.contains(&binding_prefix)
         });
+        let root_keys = if groups.contains(&joint.scope) {
+            &group_keys
+        } else {
+            &root_keys
+        };
         for connector in &mut joint.connectors {
             if bind_linked_operand(
                 &mut connector.operand,
                 joint.id.as_str(),
                 linked_assets,
-                &root_keys,
+                root_keys,
                 &complete_children,
                 losses,
             ) {
@@ -159,6 +172,7 @@ pub(crate) fn rebind_joint_descent(
     rebind_joints(
         &mut JointRows {
             occurrences: &ir.model.occurrences,
+            groups: &groups,
             inserted: &inserted,
             yielded: &yielded,
             joints,
@@ -307,6 +321,8 @@ fn add_joint_children<'o>(
 
 pub(crate) struct JointRows<'a> {
     pub(crate) occurrences: &'a [cadmpeg_ir::products::Occurrence],
+    /// The scopes of the rigid groups. A key of an insert keeps none of their joints.
+    pub(crate) groups: &'a std::collections::BTreeSet<String>,
     /// The occurrences whose key an insert gives.
     pub(crate) inserted: &'a std::collections::BTreeSet<&'a OccurrenceId>,
     /// The joints with a linked member that only a key that yields selects.
@@ -328,14 +344,20 @@ pub(crate) fn rebind_joints(
         .map(|occurrence| &occurrence.id)
         .collect::<std::collections::BTreeSet<_>>();
     let mut refused = std::collections::BTreeSet::new();
+    let none = std::collections::BTreeSet::new();
     for joint in model.joints.iter_mut() {
         let joint_id = joint.id.clone();
+        let inserted = if model.groups.contains(&joint.scope) {
+            &none
+        } else {
+            model.inserted
+        };
         if complete_scopes.contains(&joint.scope) && !joint.has_native_connector() {
             if !retain_complete_joint(
                 joint,
                 complete_children,
                 &instances,
-                (model.inserted, model.yielded.contains(&joint_id)),
+                (inserted, model.yielded.contains(&joint_id)),
                 mode,
                 losses,
             ) {

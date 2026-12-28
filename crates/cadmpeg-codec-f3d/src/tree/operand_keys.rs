@@ -38,6 +38,7 @@ pub(crate) enum KeyMode {
 /// The keys of the occurrences. An insert gives its key to its own occurrence or
 /// to the reference that it joins. A key that yields names an occurrence only
 /// while no other record of the document has it.
+#[derive(Clone)]
 pub(crate) struct OperandKeys<'a> {
     keys: BTreeMap<&'a str, (Option<&'a str>, &'a str)>,
     /// The records whose key an insert gives.
@@ -173,6 +174,19 @@ impl<'a> OperandKeys<'a> {
             }
         }
         self
+    }
+
+    /// These keys without the keys that yield, or `None` where no key yields.
+    pub(crate) fn settled(&self) -> Option<Self> {
+        if self.yielding.is_empty() {
+            return None;
+        }
+        let mut settled = self.clone();
+        for record in std::mem::take(&mut settled.yielding) {
+            settled.keys.remove(record);
+            settled.inserted.remove(record);
+        }
+        Some(settled)
     }
 
     /// The key of the linked member that `record` places, when it does not yield.

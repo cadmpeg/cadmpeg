@@ -209,3 +209,29 @@ fn inserts_with_different_keys_give_their_one_reference_no_key() {
         assert_eq!(keys.key(&references[0].id), expected);
     }
 }
+
+#[test]
+fn an_insert_that_agrees_with_several_references_gives_no_key() {
+    let mut second = reference(None);
+    second.id = "f3d:xref:reference#1".into();
+    let references = [reference(None), second];
+    let scopes = [insert(100, 7, true)];
+    let keys = OperandKeys::new(&[], &references, &scopes);
+    for record in [&references[0].id, &references[1].id, &scopes[0].id] {
+        assert_eq!(keys.key(record), None);
+    }
+    let scopes = [insert(100, 8, true)];
+    let keys = OperandKeys::new(&[], &references, &scopes);
+    assert_eq!(keys.key(&scopes[0].id), Some(KEY));
+}
+
+#[test]
+fn settled_keys_hold_no_key_that_yields() {
+    let scopes = [insert(100, 8, true), insert(200, 9, false)];
+    let keys = OperandKeys::new(&[], &[], &scopes).settled().unwrap();
+    assert_eq!(keys.key(&scopes[0].id), None);
+    assert!(!keys.is_inserted(&scopes[0].id));
+    assert_eq!(keys.key(&scopes[1].id), Some(KEY));
+    assert!(keys.is_inserted(&scopes[1].id));
+    assert!(keys.settled().is_none());
+}

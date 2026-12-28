@@ -257,6 +257,8 @@ pub(crate) struct LocalOccurrencePaths {
     paths: std::collections::HashMap<(String, Vec<String>), Option<OccurrenceId>>,
     unplaced_external: Vec<String>,
     projected_occurrence_is_external: BTreeMap<OccurrenceId, bool>,
+    /// The paths without the keys that yield, where a key yields.
+    settled: Option<Box<LocalOccurrencePaths>>,
 }
 
 impl LocalOccurrencePaths {
@@ -275,6 +277,36 @@ impl LocalOccurrencePaths {
             .filter_map(crate::tree::operand_keys::insert_key)
             .map(|(id, _)| id)
             .collect::<BTreeSet<_>>();
+        let mut paths = Self::with_keys(&operand_keys, external, &inserted, &parents, occurrences);
+        paths.settled = operand_keys.settled().map(|keys| {
+            let inserted = BTreeSet::new();
+            Box::new(Self::with_keys(
+                &keys,
+                external,
+                &inserted,
+                &parents,
+                occurrences,
+            ))
+        });
+        paths
+    }
+
+    /// The paths that bind the operands of `scope`. A rigid group moves its
+    /// members, so it uses no key that yields.
+    pub(crate) fn of_scope(&self, scope: &DesignParameterScope) -> &Self {
+        self.settled
+            .as_deref()
+            .filter(|_| crate::design::assembly::rigid_as_built_scope(scope))
+            .unwrap_or(self)
+    }
+
+    fn with_keys(
+        operand_keys: &crate::tree::operand_keys::OperandKeys<'_>,
+        external: &[cadmpeg_f3d_native::records::xref::XrefReference],
+        inserted: &BTreeSet<&str>,
+        parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+        occurrences: &[Occurrence],
+    ) -> Self {
         let unplaced_external = external
             .iter()
             .filter(|reference| !crate::xref::has_projected_placement(reference, occurrences))
@@ -493,6 +525,39 @@ mod tests {
     }
 
     #[test]
+    fn a_rigid_group_scope_gets_the_paths_without_the_keys_that_yield() {
+        let stream = "f3d:Design/BulkStream.dat";
+        let key = "bc7c305e-42cc-4c2d-a213-063506349b08";
+        let group = crate::test_support::rigid_group_fixture::rigid_scope(
+            &format!("{stream}:design-parameter-scope#100"),
+            None,
+        );
+        for (yields, group_reaches) in [(true, false), (false, true)] {
+            let insert = crate::test_support::keyed_insert(stream, (200, 201), key, yields);
+            let mut occurrence = Occurrence::new(
+                OccurrenceId::mint("f3d:model:occurrence#insert").unwrap(),
+                crate::xref::document_definition_id("part.f3d"),
+                None,
+            );
+            occurrence.native_ref = cadmpeg_ir::native::native_record_id(insert.id.clone());
+            let paths = LocalOccurrencePaths::new(
+                &[],
+                &[],
+                &[],
+                std::slice::from_ref(&occurrence),
+                std::slice::from_ref(&insert),
+            );
+            let keys = [key.to_owned()];
+            let expected = Some((occurrence.id.clone(), 1));
+            assert_eq!(paths.of_scope(&insert).resolve(stream, &keys), expected);
+            assert_eq!(
+                paths.of_scope(&group).resolve(stream, &keys),
+                expected.filter(|_| group_reaches)
+            );
+        }
+    }
+
+    #[test]
     fn an_insert_gives_its_key_to_the_reference_of_its_carrier() {
         use cadmpeg_f3d_native::records::feature::scope::{
             DesignFeatureKind, DesignScopePayloadMut,
@@ -598,6 +663,7 @@ mod tests {
             unplaced_external: vec!["f3d:xref:reference#1".to_owned()],
             projected_occurrence_is_external: BTreeMap::from([(external.clone(), true)]),
             paths: std::collections::HashMap::new(),
+            settled: None,
         };
         for require_complete_local_path in [false, true] {
             assert!(paths.refuses_residual_keys(stream, &local, require_complete_local_path));
