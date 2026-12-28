@@ -22,6 +22,7 @@ default = [
   "cgr",
   "creo",
   "dgn",
+  "dwf",
   "dwg",
   "dxf",
   "edrawings",
@@ -65,6 +66,7 @@ catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
 cgr = ["_reader", "dep:cadmpeg-codec-cgr"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
+dwf = ["_reader", "dep:cadmpeg-codec-dwf"]
 dwg = ["_reader", "dep:cadmpeg-codec-dwg"]
 dxf = ["_reader", "dep:cadmpeg-codec-dxf"]
 edrawings = ["_reader", "dep:cadmpeg-codec-edrawings"]
@@ -121,6 +123,7 @@ cadmpeg-codec-catiav4 = { workspace = true, optional = true }
 cadmpeg-codec-cgr = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
+cadmpeg-codec-dwf = { workspace = true, optional = true }
 cadmpeg-codec-dwg = { workspace = true, optional = true }
 cadmpeg-codec-dxf = { workspace = true, optional = true }
 cadmpeg-codec-edrawings = { workspace = true, optional = true }
