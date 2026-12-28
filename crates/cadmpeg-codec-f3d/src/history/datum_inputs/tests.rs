@@ -604,6 +604,39 @@ fn a_sole_recipe_target_on_a_surface_that_is_not_compared_is_read_by_its_names()
 }
 
 #[test]
+fn a_sole_recipe_target_leaves_out_the_named_planes_that_the_placement_contradicts() {
+    let mut topology = faced_state();
+    let mut samples = topology.face_samples.to_vec();
+    samples[2].surface =
+        HistoricalFaceSurface::Sphere(SphereSurface::try_new(CORNER, Z, X, RADIUS).unwrap());
+    topology.face_samples = samples.into();
+    topology.persistent_subentity_tags = vec![tag("6", 11), tag("6", 12)].into();
+    let above = Point3::new(40.0, 30.0, 50.0);
+    let select = |sole| target(topology.clone(), &["6"], facing(above, Z, sole));
+    assert_eq!(select(true), entity(DesignDatumEntityKind::Face, 12, true));
+    assert!(select(false).is_empty());
+}
+
+#[test]
+fn a_target_agrees_up_to_each_limit_of_the_placement() {
+    let at =
+        |point, normal| !body_target(faced_state(), 301, facing(point, normal, true)).is_empty();
+    let tilted = |axis: Vector3, sine: f64| axis + X.scale(sine);
+    let wall = |radius: f64| Point3::new(45.0, 30.0 + radius, 0.0);
+    for (part, agrees) in [(0.9, true), (1.1, false)] {
+        for side in [-1.0, 1.0] {
+            let height = side * part * 1.0e-5;
+            assert_eq!(at(Point3::new(40.0, 30.0, height), Z), agrees, "{height}");
+            let sine = side * part * 4.5e-5;
+            assert_eq!(at(CORNER, tilted(Z, sine)), agrees, "{sine}");
+            assert_eq!(at(wall(RADIUS), tilted(Y, sine)), agrees, "{sine}");
+        }
+        assert_eq!(at(wall(RADIUS + part * 1.0e-5), Y), agrees);
+        assert_eq!(at(wall(RADIUS * (1.0 - part * 0.01)), Y), agrees);
+    }
+}
+
+#[test]
 fn datum_face_normal_and_on_line_direction_tolerances_are_symmetric() {
     for (angle, expected_non_empty) in [(1.0e-5_f64, true), (1.0e-4_f64, false)] {
         let tilted_from_z = Vector3::new(angle.sin(), 0.0, angle.cos());

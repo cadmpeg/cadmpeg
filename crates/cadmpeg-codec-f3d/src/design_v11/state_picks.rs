@@ -3578,7 +3578,7 @@ impl FeatureWalker<'_, '_> {
             (
                 &self.ranked_decal_target,
                 F3dLossCode::FeatureDecalTargetAssumed,
-                "the names of the recipe of a Decal target and the placement together do not give exactly one face of the input state; where several faces with the names have a plane or a cylinder through the centre of the placement, with a centre up to 0.01 of the radius inside a cylinder on a chord of the display mesh, and the normal of the placement, the target is assumed to select the one whose neighbours carry the most names of the recipe; where no face has, it is assumed to select the face that the names alone select, and of several the one with the most such neighbours",
+                "the names of the recipe of a Decal target and the placement together do not give exactly one face of the input state; where several faces with the names have a plane or a cylinder through the centre of the placement, with a centre up to 0.01 of the radius inside a cylinder on a chord of the display mesh, and the normal of the placement, the target is assumed to select the one whose neighbours carry the most names of the recipe; where no face has, it is assumed to select the face that the names alone select, without the planes and cylinders that the placement of a Decal with one target contradicts, and of several the one with the most such neighbours",
             ),
             (
                 &self.ranked_datum_input,
