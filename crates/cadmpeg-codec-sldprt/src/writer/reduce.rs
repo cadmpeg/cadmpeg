@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::write::{edit_dropped, output_empty};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -158,11 +158,7 @@ fn range_stated_by_vertices(
     ) else {
         return Ok(false);
     };
-    let at = |parameter| match curve_point_solved(
-        EvaluationAdmission::Write(ctx),
-        geometry,
-        parameter,
-    ) {
+    let at = |parameter| match curve_point(EvaluationAdmission::Write(ctx), geometry, parameter) {
         Ok(point) => Ok(Some(point.get())),
         Err(failure) => failure.non_finite().map(|_| None),
     };

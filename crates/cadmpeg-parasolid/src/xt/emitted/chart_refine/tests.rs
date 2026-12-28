@@ -421,6 +421,7 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
             refined,
             Some(near),
             super::REFINED_CHORD_TOLERANCE_MM,
+            None,
         )
         .unwrap()
         .unwrap_or_else(|| panic!("{at}: off the ribbon at {refined:?}"))
