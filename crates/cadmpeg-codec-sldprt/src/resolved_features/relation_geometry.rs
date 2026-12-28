@@ -250,10 +250,12 @@ fn spatial_relation_point(
         entity.sketch == *sketch && entity.native_ref.as_deref() == Some(marker.id())
     });
     if let Some(entity) = matches.next() {
-        let drawn = matches!(*entity.geometry.definition(),
+        let entity = sole(std::iter::once(entity).chain(matches))?;
+        let drawn = matches!(
+            *entity.geometry.definition(),
             SpatialSketchGeometryDefinition::Point { position: candidate } if candidate == position
         );
-        return (drawn && matches.next().is_none()).then(|| (entity.id().clone(), None));
+        return drawn.then(|| (entity.id().clone(), None));
     }
     let id_text = format!("{}:relation-point:{}", sketch.as_str(), marker.offset());
     let id = SpatialSketchEntityId::mint(id_text).ok()?;

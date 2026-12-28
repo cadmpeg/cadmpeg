@@ -14,6 +14,7 @@ use crate::records::FeatureInputScalarRole;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
+use crate::sole::sole;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::{history_feature, input_name};
@@ -688,8 +689,7 @@ fn linear_handle_driver<'a>(
             && in_relation)
             .then_some(driving)
     });
-    let first = candidates.next();
-    first.filter(|_| candidates.next().is_none())
+    sole(candidates)
 }
 
 #[test]

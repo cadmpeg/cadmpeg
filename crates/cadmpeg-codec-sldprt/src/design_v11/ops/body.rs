@@ -515,13 +515,13 @@ fn origin_feature(reader: &Reader<'_>) -> Option<cadmpeg_ir::design::ids::Featur
     use crate::history::classify::HistoryRoles;
 
     let context = reader.context;
-    let histories = context.read.histories.iter();
-    let mut origins = histories.flat_map(|history| {
+    let origin = sole(context.read.histories.iter().flat_map(|history| {
         let roles = HistoryRoles::new(&history.features);
-        let records = history.features.iter();
-        records.filter(move |record| roles.role(record) == Some(TreeNodeRole::ModelOrigin))
-    });
-    let origin = origins.next().filter(|_| origins.next().is_none())?;
+        history
+            .features
+            .iter()
+            .filter(move |record| roles.role(record) == Some(TreeNodeRole::ModelOrigin))
+    }))?;
     let feature = context.features.get(&origin.id)?;
     context
         .precedes(feature, &reader.feature.id)

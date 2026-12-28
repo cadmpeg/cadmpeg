@@ -2764,12 +2764,9 @@ pub(super) fn unique_marker_candidate(candidates: &[(String, bool)]) -> Option<&
         .filter(|(_, coordinate)| *coordinate)
         .map(|(id, _)| id.as_str());
     if let Some(first) = coordinate.next() {
-        return coordinate.next().is_none().then_some(first);
+        return sole(std::iter::once(first).chain(coordinate));
     }
-    let [(id, _)] = candidates else {
-        return None;
-    };
-    Some(id)
+    sole(candidates.iter().map(|(id, _)| id.as_str()))
 }
 
 pub(super) fn operand_accepts_marker(

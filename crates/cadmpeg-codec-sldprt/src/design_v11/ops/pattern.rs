@@ -59,13 +59,6 @@ fn wrapped_seed(list: &[u32], source: u32, copies: Copies) -> Option<u32> {
     (producer != source).then_some(producer)
 }
 
-fn one<T: Clone>(values: &[T]) -> Option<T> {
-    match values {
-        [value] => Some(value.clone()),
-        _ => None,
-    }
-}
-
 fn length(value: f64) -> Option<Length> {
     PositiveLength::new(value).map(Length::from)
 }
@@ -405,7 +398,7 @@ impl Reader<'_> {
             .as_ref()
             .and_then(|walked| walked.axis)
             .map(|(origin, direction)| AxisValue { origin, direction })
-            .or_else(|| one(&operands.axes));
+            .or_else(|| sole(&operands.axes).cloned());
         let unstated = axis.is_none();
         let (axis, segment) = match axis {
             Some(stored) if self.copies_contradict(&stored) => {
@@ -485,8 +478,7 @@ impl Reader<'_> {
         }
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
-            let names = dimensions.iter().copied();
-            one(&names.filter(|name| holds(name)).collect::<Vec<_>>())
+            sole(dimensions.iter().copied().filter(|name| holds(name)))
         };
         let angle = held(&|name| self.holds(name, &ANGLE));
         let count = held(&|name| {
@@ -635,7 +627,8 @@ impl Reader<'_> {
     }
 
     fn along(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
-        let path = one(&operands.paths)
+        let path = sole(&operands.paths)
+            .cloned()
             .and_then(|path| self.sketch(&path.id))
             .unwrap_or_else(|| self.unread_picks("the path of a pattern"));
         PatternLayout::Path {
@@ -663,12 +656,13 @@ impl Reader<'_> {
     }
 
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
-        let frame = one(&operands.planes);
+        let frame = sole(&operands.planes).cloned();
         let walked = self.context.read.mirror(self.record);
         let resolved = frame
             .or_else(|| stored_plane_frame(walked?.stored_plane?))
             .and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));
-        let datum = one(&operands.plane_sources)
+        let datum = sole(&operands.plane_sources)
+            .cloned()
             .or_else(|| self.walked_mirror_plane())
             .and_then(|record| self.context.features.get(&record.id))
             .filter(|feature| self.context.precedes(feature, &self.feature.id))

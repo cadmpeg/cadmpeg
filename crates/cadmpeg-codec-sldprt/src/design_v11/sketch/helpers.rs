@@ -611,7 +611,7 @@ fn name_positions(
     let Picks::Named(picks) = &points.picks else {
         return (false, false);
     };
-    let [only] = picks.as_slice() else {
+    let Some(only) = sole(picks.as_slice()) else {
         return (false, false);
     };
     let PickTarget::Sketch(sketch) = &only.target else {
