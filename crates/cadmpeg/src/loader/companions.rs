@@ -52,6 +52,10 @@ impl Directory {
 }
 
 impl Companions for Directory {
+    fn root_id(&self) -> Option<String> {
+        Some(self.input.to_string_lossy().into_owned())
+    }
+
     fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, CompanionError> {
         Ok(self.resolve(anchor, path)?.to_string_lossy().into_owned())
     }

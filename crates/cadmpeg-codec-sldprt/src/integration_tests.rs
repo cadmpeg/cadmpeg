@@ -153,9 +153,7 @@ fn compound_pipeline_aligns_detection_inspection_blocks_cache_directory_and_meta
 fn parasolid_pipeline_composes_closed_open_analytic_freeform_and_degenerate_topology() {
     let cube = cadmpeg_parasolid::xt::encode::write_transmit_stream(
         &cadmpeg_ir::examples::unit_cube().unwrap(),
-        &crate::writer::emitter_profile(
-            cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-        ),
+        &crate::writer::emitter_profile(),
     )
     .unwrap();
     let mut cube_source = outer_header();
