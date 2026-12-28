@@ -9,8 +9,10 @@ use crate::design::test_support::{design_type, primary_record};
 use crate::metastream::MetaStream;
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::base_feature::DesignMovedBody;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
-use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 
 const SELECTION_TYPE: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const SELECTION_BASE: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
@@ -225,4 +227,57 @@ fn a_removal_scope_removes_the_body_of_its_group() {
     let moves = stream.moves();
     assert_eq!(moves.removed(45), Some(50));
     assert_eq!(moves.removed(39), None);
+}
+
+/// Each paste object stores the map of its body as an entry, and its body group
+/// stores the placements of the two occurrences.
+#[test]
+fn the_placements_of_a_body_group_give_the_map_of_the_entry() {
+    const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
+    for archive in [
+        &include_bytes!(
+            "../../../../../../../../corpus/f3d/cut_paste_between_turned_components.f3d"
+        )[..],
+        &include_bytes!(
+            "../../../../../../../../corpus/f3d/cut_paste_between_turned_components_exchanged.f3d"
+        )[..],
+    ] {
+        let result = crate::test_support::native_fixture::decode_full(archive);
+        let native = crate::test_support::native_fixture::f3d_native(result.ir());
+        let paste = native
+            .design_parameter_scopes
+            .iter()
+            .filter_map(DesignParameterScope::base_feature_construction)
+            .find(|construction| !construction.moved_bodies().is_empty())
+            .expect("a paste that moves its body");
+        let [moved] = paste.moved_bodies() else {
+            panic!("expected one moved body")
+        };
+        assert!(moved.transform.is_some());
+        let owner = u64::from(paste.timeline_owner().expect("the paste object"));
+        let maps = crate::test_support::zip_fixture::with_scan(archive, |scan| {
+            let root = scan.entry_view(DESIGN).unwrap();
+            let meta = crate::design::decode::meta::metadata_for_bulk_stream(scan, DESIGN)
+                .unwrap()
+                .unwrap();
+            let moves = move_groups(root, &meta).unwrap();
+            let named = moves.groups.values().filter_map(|group| {
+                let Placement::Between { object, placements } = &group.placement else {
+                    return None;
+                };
+                (*object == owner).then(|| {
+                    assert_eq!(group.source.value, moved.source.value);
+                    DesignMovedBody::between(group.source, **placements).map()
+                })
+            });
+            named.collect::<Vec<_>>()
+        });
+        let [Some(map)] = maps[..] else {
+            panic!("expected one map: {maps:?}")
+        };
+        assert!(
+            placements_agree(map, moved.map().unwrap()),
+            "{map:?} {moved:?}"
+        );
+    }
 }
