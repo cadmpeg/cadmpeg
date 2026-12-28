@@ -24,8 +24,8 @@ use crate::geometry::{
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::FinitePoint3;
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
 use crate::CadIr;
 
 fn edge_line() -> CurveGeometry {
@@ -50,19 +50,14 @@ fn curve_surface_model(
         cache: None,
     };
     let mut ir = CadIr::empty();
+    ir.geometry.curves.extend(
+        ids.iter()
+            .zip(curves)
+            .map(|(id, geometry)| Curve::new(id.clone(), geometry)),
+    );
     ir.geometry
-        .curves
-        .extend(ids.iter().zip(curves).map(|(id, geometry)| Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        }));
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: geometry.clone(),
-        source_object: None,
-    });
+        .surfaces
+        .push(Surface::new(surface_id.clone(), geometry.clone()));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         definition(&ids),
@@ -196,23 +191,18 @@ fn procedural_curve_model(
     let construction =
         ProceduralCurveId::mint("test:model:procedural#curve").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry
-        .curves
-        .extend(ids.iter().zip(curves).map(|(id, geometry)| Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        }));
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: owner.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.extend(
+        ids.iter()
+            .zip(curves)
+            .map(|(id, geometry)| Curve::new(id.clone(), geometry)),
+    );
+    ir.geometry.curves.push(Curve::new(
+        owner.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(&owner, ProceduralCurve::new(construction, definition(&ids)))
         .expect("procedural curve fixture");
@@ -440,7 +430,8 @@ fn a_revolution_whose_directrix_point_overflows_reports_the_point_its_revolution
                 curves[0].clone(),
                 (
                     FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite origin"),
-                    crate::units::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit axis"),
+                    crate::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        .expect("unit axis"),
                 ),
                 [0.0, std::f64::consts::TAU],
                 None,
@@ -533,7 +524,7 @@ fn an_offset_pcurve_over_an_offset_basis_has_no_tangent() {
             &outer,
             0.5
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(0.5, 2.0))
     );
     assert_eq!(
@@ -766,7 +757,7 @@ fn a_revolution_whose_directrix_acceleration_overflows_keeps_its_point_and_first
                     curves[0].clone(),
                     (
                         FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite origin"),
-                        crate::units::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        crate::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
                             .expect("unit axis"),
                     ),
                     [0.0, std::f64::consts::TAU],
@@ -856,14 +847,13 @@ fn an_extrusion_over_a_helix_whose_acceleration_overflows_keeps_its_first_partia
     let surface = SurfaceId::mint("test:model:surface#extrusion").expect("valid identity");
     let construction =
         ProceduralSurfaceId::mint("test:model:procedural#extrusion").expect("valid identity");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Extrusion(

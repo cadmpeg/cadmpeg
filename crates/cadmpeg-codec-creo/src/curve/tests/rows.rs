@@ -175,6 +175,79 @@ fn recognizes_only_affine_cylindrical_helix_programs() {
     assert!(expression_helix(&expression_records(sample_alias)[0]).is_none());
 }
 
+fn helix_radius(program: &[u8]) -> Option<f64> {
+    let mut payload =
+        b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\xe0\x0aexpression\0\xf8".to_vec();
+    payload.push(
+        u8::try_from(program.split_inclusive(|byte| *byte == 0).count()).expect("line count"),
+    );
+    payload.extend_from_slice(program);
+    let [record] = expression_records(&payload).try_into().ok()?;
+    expression_helix(&record).map(|helix| helix.radius.get())
+}
+
+#[test]
+fn a_dimensioned_right_side_takes_its_declared_unit_once() {
+    let radius = helix_radius(b"rad[in]=2[in]\0r=rad\0theta=t*360\0z=t*10\0").expect("helix");
+    assert!((radius - 50.8).abs() <= 1.0e-12 * 50.8, "{radius}");
+    let radius = helix_radius(b"rad[in]=2\0r=rad\0theta=t*360\0z=t*10\0").expect("helix");
+    assert!((radius - 50.8).abs() <= 1.0e-12 * 50.8, "{radius}");
+    assert_eq!(
+        helix_radius(b"r=5[mm]+2\0theta=t*360\0z=t*10\0"),
+        None,
+        "a sum of a length and a number has no value"
+    );
+}
+
+#[test]
+fn a_scoped_or_system_target_supplies_following_curve_equation_lines() {
+    assert_eq!(
+        helix_radius(b"d7:0=5\0r=d7:0\0theta=t*360\0z=t*10\0"),
+        Some(5.0)
+    );
+    assert_eq!(
+        helix_radius(b"d7=5\0r=d7\0theta=t*360\0z=t*10\0"),
+        Some(5.0)
+    );
+}
+
+#[test]
+fn a_curve_equation_line_outside_utf_8_leaves_the_other_lines() {
+    assert_eq!(
+        helix_radius(b"/* rayon \xe9\0r=5\0theta=t*360\0z=t*10\0"),
+        Some(5.0)
+    );
+}
+
+#[test]
+fn a_parameter_row_reads_a_packed_curve_id_as_its_topology_row_does() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    for id in [&[21][..], &[0xc0, 0x40, 0x00]] {
+        payload.extend_from_slice(id);
+        payload.extend_from_slice(&[0, 4, 1, 0xf6, 0xff, 1, 2]);
+        payload.extend_from_slice(id);
+        payload.extend_from_slice(id);
+        payload.extend_from_slice(&[0, 0, 0xe3, 0xe1, 0xe3]);
+    }
+    let face_ids = BTreeSet::from([1, 2]);
+    let rows = topology_rows_with_face_ids(&payload, Some(&face_ids));
+    let records = crate::decode::with_service_context(|ctx| {
+        parameter_records_with_face_ids(ctx, &payload, Some(&face_ids))
+    })
+    .expect("parameter records");
+    assert_eq!(
+        rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [21, 16_384]
+    );
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| (record.curve_id, record.type_byte, record.body.as_slice()))
+            .collect::<Vec<_>>(),
+        [(21, 0, &[0xff][..]), (16_384, 0, &[0xff][..])]
+    );
+}
+
 #[test]
 fn reciprocal_face_cycles_disambiguate_a_bounded_row_suffix() {
     fn row(payload: &mut Vec<u8>, id: u8, faces: &[u8], next: [u8; 2]) {
@@ -212,7 +285,7 @@ fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {
         curve_id,
         center_row_frame: [3.0, 4.0],
         radius_mm: 2.0,
-        sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length([
+        sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([
             1.0, 0.0,
         ])
         .expect("unit sample direction")
@@ -405,4 +478,101 @@ fn counted_angular_frame_reads_pi_half_with_ec_and_ee_scalars() {
     let mut bad_ee = body.clone();
     bad_ee[15] = 0x00;
     assert!(crate::curve::two_chart_sample_count(&bad_ee, 2, 2, &cache).is_none());
+}
+
+#[test]
+fn prototype_pcurve_endpoints_rejects_null_and_truncated_curve_id() {
+    let tail = b"\xe0\x02crv_pnt_arr\0\xf9\x02\x04\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f";
+    for (bad_id, suffix) in [(&[0xe1_u8][..], &tail[..]), (&[0x80_u8][..], &[][..])] {
+        let mut payload = b"crv_array\0\xe0\x01crv_id\0".to_vec();
+        payload.extend_from_slice(bad_id);
+        payload.extend_from_slice(suffix);
+        let mut losses = Vec::new();
+        assert!(
+            crate::curve::prototype_pcurve_endpoints(&payload, &mut losses).is_empty(),
+            "bad id {bad_id:02x?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn expression_helix_reads_external_dimension_symbol() {
+    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
+        \xe0\x0aexpression\0\xf8\x03r=d0\0theta=720*t\0z=5*t\0";
+    let mut records = expression_records(payload);
+    let mut external = crate::curve::ExternalRelationSymbols::default();
+    external.observe(
+        "d0".to_owned(),
+        Some(crate::curve::CurveExpressionValue::Length(
+            cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap(),
+        )),
+    );
+    crate::decode::with_service_context(|ctx| {
+        crate::curve::reevaluate_expression_records(ctx, &mut records, None, None, &external)
+    })
+    .expect("reevaluate");
+    assert_eq!(
+        expression_helix(&records[0]).map(|helix| helix.radius.get()),
+        Some(10.0)
+    );
+}
+
+#[test]
+fn unframed_boundary_anchored_curve_row_reports_loss() {
+    let mut payload = b"crv_array\0topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        21, 0, 4, 1, 0xf6, 0xff, 1, 2, 21, 21, 0, 0, 0xe3, 0xe1, 0xe3,
+    ]);
+    payload.extend_from_slice(&[22, 0, 4, 1, 0xf6, 0xff, 0xe3, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[
+        23, 0, 4, 1, 0xf6, 0xff, 1, 2, 23, 23, 0, 0, 0xe3, 0xe1, 0xe3,
+    ]);
+    let bytes = crate::test_support::build_prt("test", &[("VisibGeom", payload.clone())]);
+    let scan = crate::container::scan_bytes_ok(bytes);
+    let visib_code = crate::loss::CreoLossCode::VisibGeomCurveUntransferred.kind();
+    assert!(
+        scan.framing
+            .local_work_cap_losses
+            .iter()
+            .any(|loss| loss.code == visib_code),
+        "expected VisibGeomCurveUntransferred for the unframed VisibGeom segment, got {:?}",
+        scan.framing.local_work_cap_losses
+    );
+    let novis_bytes = crate::test_support::build_prt("test", &[("NovisGeom", payload)]);
+    let novis_scan = crate::container::scan_bytes_ok(novis_bytes);
+    let novis_code = crate::loss::CreoLossCode::NovisGeomCurveUntransferred.kind();
+    assert!(
+        novis_scan
+            .framing
+            .local_work_cap_losses
+            .iter()
+            .any(|loss| loss.code == novis_code),
+        "expected NovisGeomCurveUntransferred for the unframed NovisGeom segment, got {:?}",
+        novis_scan.framing.local_work_cap_losses
+    );
+    assert!(
+        novis_scan
+            .framing
+            .local_work_cap_losses
+            .iter()
+            .all(|loss| loss.code != visib_code),
+        "NovisGeom framing failure must not be charged as VisibGeomCurveUntransferred"
+    );
+}
+
+#[test]
+fn unreadable_cross_section_curve_row_reports_or_keeps_valid_rows() {
+    let mut payload = b"Sld_Xsections\0crv_array\0\xf2\xf8\x03\
+        \xe0\x01crv_id\0\x01\xe0\x01type\0\x02\
+        topol_ref_data\0"
+        .to_vec();
+    payload.extend_from_slice(&[2, 0, 4, 1, 0xf6, 0, 5, 0, 6, 7, 0, 0xe3, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xe3, 0xe1, 0xe3]);
+    let bytes = crate::test_support::build_prt("test", &[("Xsections", payload)]);
+    let scan = crate::container::scan_bytes_ok(bytes);
+    assert!(
+        !scan.curves.cross_section_rows.is_empty()
+            || !scan.framing.local_work_cap_losses.is_empty(),
+        "expected valid cross-section curve row to be kept or a loss reported"
+    );
 }

@@ -11,6 +11,7 @@ use crate::design_read::sketches::{
 };
 use crate::design_read::DesignRead;
 use cadmpeg_core::decode::test_support::service_decode_context;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -20,7 +21,7 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BodyForm, BooleanOp, NativeOption};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -400,6 +401,54 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
         };
         assert_eq!(boss.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
         assert!(!boss.unread("where an extrude starts"));
+    }
+}
+
+/// A symmetric extrude goes to both sides of its start. Where its profile plane has no place, the
+/// span of the offset gives the direction. Another extrude has a side of its own.
+#[test]
+fn a_symmetric_extrude_without_a_placed_profile_goes_along_its_start_offset() {
+    let start = |end: Termination, span: Option<[f64; 3]>| {
+        boss_with_read(
+            &[("D1", "10"), ("D19", "5")],
+            None,
+            |objects, record, read| {
+                read.sketches[0].placement = SketchPlacement::Unresolved {};
+                let spec = EndSpec {
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span,
+                    }),
+                    ..end_spec(Some(end), None, None)
+                };
+                objects.end_specs.insert(record.to_owned(), spec);
+            },
+        )
+    };
+    let side = "the side of the profile plane where an extrude starts";
+    let span = Some([-0.005, 0.0, 0.0]);
+    let symmetric = start(Termination::Symmetric, span);
+    let Some(ExtrudeDirection::Along { direction, .. }) = &symmetric.extrude.direction else {
+        panic!("a direction")
+    };
+    let resolved = direction.resolved.unwrap();
+    assert_eq!(*resolved.as_raw(), Vector3::new(-1.0, 0.0, 0.0));
+    let distance = Dimension::Parameter(symmetric.dimensions["D19"].clone());
+    assert_eq!(
+        symmetric.extrude.origin,
+        Some(ExtrudeOrigin::Offset(distance))
+    );
+    assert!(!symmetric.unread(side));
+    for other in [
+        start(Termination::Blind { depth_m: None }, span),
+        start(Termination::Symmetric, None),
+    ] {
+        assert!(!matches!(
+            other.extrude.direction,
+            Some(ExtrudeDirection::Along { .. })
+        ));
+        assert!(other.unread(side));
     }
 }
 
@@ -826,7 +875,14 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             Some(0.0),
             normal(None),
         ),
-        (BooleanOp::Join, false, &one, &blind, Some(10.0), None),
+        (
+            BooleanOp::Join,
+            false,
+            &one,
+            &blind,
+            Some(10.0),
+            normal(Some(Dimension::Literal(true))),
+        ),
     ] {
         let solid = start.map(|start| Solid {
             start,
@@ -1347,15 +1403,14 @@ fn an_extrude_up_to_the_point_of_the_origin_feature_ends_at_the_origin() {
     use crate::carchive::reader::WalkedEntity;
     use cadmpeg_ir::design::construction::InputReference;
 
-    let keywords = boss_keywords(&[("D1", "10")]).replacen(
-        "<Sketch ",
-        r#"<Sketch Name="Origin" Type="OriginProfileFeature" id="106"/><Sketch "#,
-        1,
-    );
-    let (ir, native, stated) = fixture(keywords.as_bytes());
-    let mut records = native.feature_histories[0].features.iter();
-    let record = records.find(|record| record.name == "Boss").unwrap();
-    let ends_at = |sketch| {
+    let origin = r#"<Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>"#;
+    let keywords = boss_keywords(&[("D1", "10")]);
+    let before = keywords.replacen("<Sketch ", &format!("{origin}<Sketch "), 1);
+    let after = keywords.replacen("</Keywords>", &format!("{origin}</Keywords>"), 1);
+    let ends_at = |keywords: &str, sketch| {
+        let (ir, native, stated) = fixture(keywords.as_bytes());
+        let mut records = native.feature_histories[0].features.iter();
+        let record = records.find(|record| record.name == "Boss").unwrap();
         let termination = Termination::ToVertex {
             reference: "vertex".to_owned(),
             point: None,
@@ -1393,15 +1448,18 @@ fn an_extrude_up_to_the_point_of_the_origin_feature_ends_at_the_origin() {
     let PickTarget::Datum {
         feature,
         part: None,
-    } = ends_at(106)
+    } = ends_at(&before, 106)
     else {
         panic!("expected the origin feature")
     };
+    let (_, native, _) = fixture(before.as_bytes());
     let mut records = native.feature_histories[0].features.iter();
     let origin = records.find(|record| record.name == "Origin").unwrap();
     let origin = crate::history::project::neutral_feature_id(&origin.id).unwrap();
     assert_eq!(feature, origin);
-    assert!(matches!(ends_at(8), PickTarget::Native { .. }));
+    assert!(matches!(ends_at(&before, 8), PickTarget::Native { .. }));
+    // The extrude follows the feature that it names.
+    assert!(matches!(ends_at(&after, 106), PickTarget::Datum { .. }));
 }
 
 /// A vertex by the identities of the edges that meet there, or as an end of an

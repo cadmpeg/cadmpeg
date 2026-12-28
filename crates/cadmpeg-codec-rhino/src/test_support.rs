@@ -165,7 +165,7 @@ pub(crate) fn positive_angle(value: f64) -> cadmpeg_ir::scalar::PositiveAngle {
 
 pub(crate) fn point3(coordinates: [f64; 3]) -> crate::settings::Point3 {
     crate::settings::Point3(
-        cadmpeg_ir::units::FiniteVector::new(coordinates).expect("finite fixture point"),
+        cadmpeg_ir::scalar::FiniteVector::new(coordinates).expect("finite fixture point"),
     )
 }
 
@@ -177,12 +177,12 @@ pub(crate) fn millimeter_scale(millimeters_per_unit: f64) -> crate::settings::Mi
     .expect("test millimetre scale");
     let units = crate::settings::UnitsAndTolerances {
         unit,
-        absolute_tolerance: crate::test_support::positive(0.01),
+        absolute_tolerance: Some(crate::test_support::positive(0.01)),
         absolute_tolerance_millimeters: cadmpeg_ir::scalar::PositiveLength::new(
             0.01 * millimeters_per_unit,
         ),
-        angular_tolerance: crate::test_support::positive_angle(0.1),
-        relative_tolerance: crate::test_support::positive(0.01),
+        angular_tolerance: Some(crate::test_support::positive_angle(0.1)),
+        relative_tolerance: Some(crate::test_support::positive(0.01)),
         distance_display: None,
     };
     let crate::settings::UnitBinding::Millimeters(scale) =

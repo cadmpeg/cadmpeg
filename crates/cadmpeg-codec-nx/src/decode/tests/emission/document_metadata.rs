@@ -174,12 +174,16 @@ fn decode_transfers_each_valid_model_view_jpeg_as_a_named_asset() {
     assert!(unknowns
         .iter()
         .any(|unknown| unknown.id.as_str() == "nx:container:jpeg-model-view#1"));
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("model_views")));
-    let findings = cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("model_views"))
+            .count(),
+        1
+    );
+    let findings = cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validation")
         .findings
         .into_iter()

@@ -10,7 +10,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -47,12 +47,13 @@ fn names_extent(object: &Object<'_>, end: usize, sections: usize) -> bool {
         .any(|after| slot(object, end, after).is_ok_and(|id| id != 0))
 }
 
-fn closed(
+pub(crate) fn closed(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
     sections: usize,
+    bases: [usize; 2],
 ) -> Option<bool> {
     let span = sections.checked_mul(LOFT_SECTION_STRIDE)?;
     let slots = FeatureSlots::new(cluster, types, object, end);
@@ -61,8 +62,8 @@ fn closed(
             .scalar(base.checked_add(span)?, "loft extent", Double)
             .ok()
     };
-    let first = value(FIRST_EXTENT_AFTER_NAME_BASE)?;
-    let second = value(SECOND_EXTENT_AFTER_NAME_BASE)?;
+    let first = value(bases[0])?;
+    let second = value(bases[1])?;
     if is(first, EXTENT_CLOSED) && is(second, EXTENT_CLOSED) {
         Some(true)
     } else if is(first, EXTENT_OPEN) && is(second, EXTENT_OPEN) {
@@ -72,16 +73,21 @@ fn closed(
     }
 }
 
-fn loft(
+pub(crate) struct Operands {
+    pub(crate) sections: Vec<Section>,
+    guides: Vec<Guide>,
+    pub(crate) incomplete: bool,
+}
+
+pub(crate) fn operands(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    ir: &CadIr,
     object: &Object<'_>,
     end: usize,
     cut: bool,
+    select: impl Fn(u32, &str) -> Result<OrderedSelection, String>,
     losses: &mut Vec<LossNote>,
-) -> Result<(FeatureOperation, bool), String> {
-    let owner = &feature_id(object.id);
+) -> Result<Operands, String> {
     let mut sections = Vec::new();
     let mut incomplete = false;
     let mut proxy_sections = 0_usize;
@@ -102,7 +108,7 @@ fn loft(
             proxy_sections += 1;
             selection
         } else {
-            profiles_selection(ir, cluster, types, owner, &[profile], false, "section")?
+            select(profile, "section")?
         };
         sections.push(Section::new(SectionForm::Profile(selection)));
     }
@@ -129,9 +135,7 @@ fn loft(
     for word in stored.words {
         let path = word
             .map_err(|()| "the guide list does not read to its end".to_owned())
-            .and_then(|profile| {
-                profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")
-            });
+            .and_then(|profile| select(profile, "guide"));
         match path {
             Ok(path) => guides.push(Guide::new(path)),
             Err(reason) => {
@@ -150,21 +154,29 @@ fn loft(
             object.id
         )));
     }
-    let closed = closed(cluster, types, object, end, sections.len()).map(Dimension::Literal);
-    Ok((
-        FeatureOperation::Loft(Box::new(Loft {
-            sections,
-            guides,
-            ..Loft::new(
-                LoftShape {
-                    closed,
-                    ..LoftShape::new()
-                },
-                output(cut),
-            )
-        })),
+    Ok(Operands {
+        sections,
+        guides,
         incomplete,
-    ))
+    })
+}
+
+pub(crate) fn operation(
+    operands: Operands,
+    closed: Option<bool>,
+    output: cadmpeg_ir::design::options::SolidOutput,
+) -> FeatureOperation {
+    FeatureOperation::Loft(Box::new(Loft {
+        sections: operands.sections,
+        guides: operands.guides,
+        ..Loft::new(
+            LoftShape {
+                closed: closed.map(Dimension::Literal),
+                ..LoftShape::new()
+            },
+            output,
+        )
+    }))
 }
 
 pub(crate) fn project(
@@ -184,15 +196,25 @@ pub(crate) fn project(
         |_, function, object, end, ir, losses| {
             let object_id = object.id;
             let cut = function == LOFT_CUTOUT_FUNCTION;
-            let (operation, incomplete) = loft(cluster, types, ir, object, end, cut, losses)
-                .map_err(|reason| {
-                    (
-                        SolidEdgeLossCode::FeatureExtentUnread,
-                        format!(
-                            "the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays unresolved"
-                        ),
-                    )
-                })?;
+            let owner = &feature_id(object_id);
+            let select = |profile, what: &str| {
+                profiles_selection(ir, cluster, types, owner, &[profile], false, what)
+            };
+            let operands = operands(cluster, types, object, end, cut, select, losses)
+                .map_err(|reason| (
+                    SolidEdgeLossCode::FeatureExtentUnread,
+                    format!("the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays unresolved"),
+                ))?;
+            let incomplete = operands.incomplete;
+            let closed = closed(
+                cluster,
+                types,
+                object,
+                end,
+                operands.sections.len(),
+                [FIRST_EXTENT_AFTER_NAME_BASE, SECOND_EXTENT_AFTER_NAME_BASE],
+            );
+            let operation = operation(operands, closed, output(cut));
             let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
                 if loft.shape.closed.is_none()
                     && names_extent(object, end, loft.sections.len()));

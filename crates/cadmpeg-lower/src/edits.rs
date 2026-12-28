@@ -13,7 +13,8 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use cadmpeg_ir::codec::write::edit_dropped;
+use cadmpeg_check::edit::Editor;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::compare::numbers_agree;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -109,8 +110,10 @@ pub fn dropped_edits(format: &str, edits: &[DesignEdit]) -> Vec<LossNote> {
     arenas
         .into_iter()
         .filter_map(|(arena, paths)| {
-            edit_dropped(
+            ListedExportLoss::EditDropped(
                 ArenaName::record_kind("design", arena).unwrap_or(EntityKind::DesignScope),
+            )
+            .note(
                 format,
                 "keeps the stored state of the source file, whose records do not carry these \
                  design edits",
@@ -140,8 +143,7 @@ pub fn dropped_records(
                 }
                 _ => None,
             };
-            edit_dropped(
-                kind.unwrap_or(EntityKind::DesignFeature),
+            ListedExportLoss::EditDropped(kind.unwrap_or(EntityKind::DesignFeature)).note(
                 format,
                 reason,
                 arena
@@ -170,31 +172,51 @@ pub fn replay_expressions(
     if expressions.is_empty() {
         return Ok(Vec::new());
     }
-    let mut editor = match document.edit(&Strictness::default()) {
+    let mut editor = match Editor::new(document, &Strictness::default()) {
         Ok(editor) => editor,
         Err(EditError::ResourceLimit(limit)) => return Err(limit.into()),
         Err(error) => return Err(CodecError::malformed(error)),
     };
-    let mut pending = expressions;
-    loop {
-        let before = pending.len();
-        let mut refused = Vec::new();
-        let mut errors = Vec::new();
-        for (parameter, expression) in pending {
-            match editor.set_parameter_expression(&parameter, expression.clone()) {
-                Ok(()) => {}
-                Err(EditError::ResourceLimit(limit)) => return Err(limit.into()),
-                Err(error) => {
-                    refused.push((parameter.clone(), expression));
-                    errors.push((parameter, error));
+    let retry =
+        |pending: Vec<(ParameterId, Expression)>,
+         apply: &mut dyn FnMut(&ParameterId, Expression) -> Result<(), EditError>| {
+            let mut pending = pending;
+            loop {
+                let before = pending.len();
+                let mut refused = Vec::new();
+                let mut errors = Vec::new();
+                for (parameter, expression) in pending {
+                    match apply(&parameter, expression.clone()) {
+                        Ok(()) => {}
+                        Err(EditError::ResourceLimit(limit)) => return Err(limit),
+                        Err(error) => {
+                            refused.push((parameter.clone(), expression));
+                            errors.push((parameter, error));
+                        }
+                    }
                 }
+                if refused.is_empty() || refused.len() == before {
+                    return Ok(errors);
+                }
+                pending = refused;
             }
-        }
-        if refused.is_empty() || refused.len() == before {
-            return Ok(errors);
-        }
-        pending = refused;
+        };
+    let batch = editor.apply_batch(|candidate| {
+        retry(expressions.clone(), &mut |parameter, expression| {
+            candidate.set_parameter_expression(parameter, expression)
+        })
+    });
+    match batch {
+        Ok(Some(Ok(errors))) => return Ok(errors),
+        Ok(Some(Err(limit))) => return Err(limit.into()),
+        Ok(None) => {}
+        Err(EditError::ResourceLimit(limit)) => return Err(limit.into()),
+        Err(error) => return Err(CodecError::malformed(error)),
     }
+    retry(expressions, &mut |parameter, expression| {
+        editor.set_parameter_expression(parameter, expression)
+    })
+    .map_err(Into::into)
 }
 
 /// The edits of `edited` since `stored` that `replayed`, `stored` with the

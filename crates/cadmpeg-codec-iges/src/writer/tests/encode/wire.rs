@@ -105,8 +105,8 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
 #[test]
 fn encode_drops_a_reversed_composite_with_shared_wire_vertex() {
     let decoded = reversed_composite_with_shared_vertex();
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None).unwrap();
     assert_charged(&plan, "iges/writer.body-omitted");
@@ -176,8 +176,8 @@ fn encode_reverses_a_composite_constituent_as_a_directed_type_102_child() {
             same_float(origin.x, 2.0) && same_float(direction.x, -1.0)
         })
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -192,7 +192,8 @@ fn synthesized_wire_refuses_shared_vertex_identity() {
     ir.geometry
         .edges
         .sort_by(|left, right| left.id.cmp(&right.id));
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     assert_eq!(
         ir.geometry.edges[0].ends.as_ref().unwrap().start,
@@ -217,7 +218,8 @@ fn a_named_wire_body_is_written_as_its_curves() {
     let decoded = decode(line_file(0));
     let mut ir = decoded.ir().clone();
     ir.geometry.bodies[0].name = Some("Owned wire".into());
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
@@ -265,7 +267,7 @@ fn a_composite_edge_of_a_wire_body_is_written_once_with_its_constituents() {
 /// constituent, where another edge of the body trims that constituent. Returns
 /// the start of the composite, that middle, and the end of the constituent.
 fn composite_with_a_trimmed_constituent(
-) -> (EditableDecodeResult, [cadmpeg_ir::units::FinitePoint3; 3]) {
+) -> (EditableDecodeResult, [cadmpeg_ir::scalar::FinitePoint3; 3]) {
     use cadmpeg_ir::topology::EdgeCarrier;
 
     let mut decoded = reversed_composite_with_shared_vertex();
@@ -339,7 +341,7 @@ fn composite_with_a_trimmed_constituent(
     (decoded, positions)
 }
 
-fn near(left: [f64; 3], right: cadmpeg_ir::units::FinitePoint3) -> bool {
+fn near(left: [f64; 3], right: cadmpeg_ir::scalar::FinitePoint3) -> bool {
     let right = right.get();
     left.iter()
         .zip([right.x, right.y, right.z])
@@ -506,7 +508,7 @@ fn a_constructed_curve_of_a_wire_body_is_written_in_its_solved_form_with_a_loss(
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
     assert!(generated.losses.iter().any(|loss| {
         loss.code == IgesLossCode::ProceduralReduced.kind()
-            && loss.message.starts_with("1 procedural curve definition(s)")
+            && loss.message.contains("test:model:construction#wire")
     }));
     assert_eq!(
         loose_segments(decode(generated.bytes).ir()),
@@ -596,7 +598,7 @@ fn a_curve_that_a_free_edge_also_uses_is_written_beside_the_trimmed_copies() {
     ir.geometry.edges.push(free);
     ir.geometry
         .push_wire_body(
-            cadmpeg_ir::topology::wire_body::WireBodyIds {
+            cadmpeg_ir::brep::wire_body::WireBodyIds {
                 body: cadmpeg_ir::ids::BodyId::mint("iges:model:body#free-geometry")
                     .expect("an id"),
                 region: cadmpeg_ir::ids::RegionId::mint("iges:model:region#free-geometry")
@@ -646,8 +648,8 @@ fn loose_segments(ir: &cadmpeg_ir::CadIr) -> Vec<[[f64; 3]; 2]> {
 /// without a curve, and a free vertex at (7, 8, 9). Returns the positions at
 /// parameters 0, 0.5, and 2.
 fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
+    use cadmpeg_ir::brep::wire_body::WireBodyIds;
     use cadmpeg_ir::ids::{BodyId, EdgeId, PointId, RegionId, ShellId, VertexId};
-    use cadmpeg_ir::topology::wire_body::WireBodyIds;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube builds");
@@ -673,7 +675,7 @@ fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
     let vertices = positions
         .into_iter()
         .chain([
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(7.0, 8.0, 9.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(7.0, 8.0, 9.0))
                 .expect("a finite point"),
         ])
         .enumerate()

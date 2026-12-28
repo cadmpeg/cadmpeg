@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use crate::feature_list::{
     construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
@@ -42,6 +42,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::unit_axes;
 use crate::units::MM_PER_M;
 
 pub(crate) mod current_members;
@@ -119,6 +120,7 @@ pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
 /// The function of a swept cutout, whose profiles follow the same layout (§5.3).
 pub(crate) const SWEEP_CUTOUT_FUNCTION: &str = "JMMultiSweepCutoutFunction";
 
+pub(crate) const LOFTED_FLANGE_FUNCTION: &str = "JMLoftedFlangeAssocFunc";
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
 pub(crate) const LOFT_CUTOUT_FUNCTION: &str = "JMLoftedCutoutFunction";
 pub(crate) const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
@@ -543,11 +545,7 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     let origin = vector(bytes, at)?;
     let normal = vector(bytes, at.checked_add(profile::NORMAL - profile::ORIGIN)?)?;
     let x_axis = vector(bytes, at.checked_add(profile::X_AXIS - profile::ORIGIN)?)?;
-    let unit = |axis: Vector3| (axis.norm() - 1.0).abs() <= EPS_AXIS_UNIT;
-    if !unit(normal) || !unit(x_axis) || normal.dot(x_axis).abs() > EPS_AXIS_ORTHO {
-        return None;
-    }
-    let normal = UnitVector3::normalized(normal)?;
+    let [normal, x_axis] = unit_axes([normal, x_axis], EPS_AXIS_UNIT, EPS_AXIS_ORTHO)?;
     FrameValue::from_axes(
         FinitePoint3::new(Point3::new(
             origin.x * MM_PER_M,
@@ -555,7 +553,7 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
             origin.z * MM_PER_M,
         ))?,
         normal,
-        normal.perpendicular_direction(x_axis)?,
+        x_axis,
     )
 }
 
@@ -1132,6 +1130,27 @@ fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
     ))
 }
 
+fn loft_words(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Vec<Result<u32, ()>> {
+    let raw_sections = loft_section_words(cluster, types, object, end);
+    let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
+    let mut words: Vec<Result<u32, ()>> = raw_sections
+        .into_iter()
+        .filter(|word| match word {
+            Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
+            Err(()) => true,
+        })
+        .collect();
+    if section_count >= 2 {
+        words.extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
+    }
+    words
+}
+
 fn profile_words(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1169,21 +1188,11 @@ fn profile_words(
             None => vec![Err(())],
         };
     }
+    if function == LOFTED_FLANGE_FUNCTION {
+        return loft_section_words(cluster, types, object, end);
+    }
     if matches!(function.as_str(), LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION) {
-        let raw_sections = loft_section_words(cluster, types, object, end);
-        let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
-        let mut words: Vec<Result<u32, ()>> = raw_sections
-            .into_iter()
-            .filter(|word| match word {
-                Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
-                Err(()) => true,
-            })
-            .collect();
-        if section_count >= 2 {
-            words
-                .extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
-        }
-        return words;
+        return loft_words(cluster, types, object, end);
     }
     if matches!(function.as_str(), BASE_TAB_FUNCTION | TAB_FUNCTION) {
         return match tab_profiles(object, end, types.has_legacy_feature_storage()) {
@@ -1694,7 +1703,7 @@ pub(crate) fn project(
         let direct = matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
         let surface = matches!(
             &entry.kind,
-            Kind::Construction(Some(name)) if name == EXTRUDE_FUNCTION
+            Kind::Construction(Some(name)) if matches!(name.as_str(), EXTRUDE_FUNCTION | crate::feature_list::LOFT_SURFACE_FUNCTION)
         );
         if !direct && !surface && !matches!(&entry.kind, Kind::Function(Some(_))) {
             continue;
@@ -1708,10 +1717,17 @@ pub(crate) fn project(
         let words = if direct {
             vec![Ok(entry.object)]
         } else if surface {
-            vec![construction_function(object.bytes)
-                .and_then(|(_, end)| end.checked_add(construction_extrude_slots::PROFILE))
-                .and_then(|at| View::u32_le_at(object.bytes, at))
-                .ok_or(())]
+            match construction_function(object.bytes) {
+                Some((function, end)) if function == crate::feature_list::LOFT_SURFACE_FUNCTION => {
+                    loft_words(cluster, types, &object, end)
+                }
+                Some((_, end)) => vec![end
+                    .checked_add(construction_extrude_slots::PROFILE)
+                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .filter(|id| *id != 0)
+                    .ok_or(())],
+                None => vec![Err(())],
+            }
         } else {
             profile_words(cluster, types, &object)
         };

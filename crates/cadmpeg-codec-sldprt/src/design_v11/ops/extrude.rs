@@ -18,8 +18,8 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{Picked, SetSelection};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::profile_check::Unchecked;
 use super::super::read::selections::Stored;
@@ -238,19 +238,22 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     if let (Some(condition), Some(termination)) =
         (record.properties.get("EndCondition"), termination)
     {
+        use crate::history::parameters::EndConditionToken as Token;
         let agrees = matches!(
-            (condition.as_str(), termination),
+            (Token::parse(condition), termination),
             (
-                "Blind",
+                Some(Token::Blind),
                 Termination::Blind { .. } | Termination::BlindTwoDirections { .. }
-            ) | ("TwoSided", Termination::BlindTwoDirections { .. })
-                | ("Symmetric", Termination::Symmetric)
-                | ("ThroughAllBoth", Termination::ThroughAllBoth)
-                | ("ThroughAll", Termination::ThroughAll)
-                | ("ThroughNext", Termination::ThroughNext)
-                | ("ToVertex", Termination::ToVertex { .. })
+            ) | (
+                Some(Token::TwoSided),
+                Termination::BlindTwoDirections { .. }
+            ) | (Some(Token::Symmetric), Termination::Symmetric)
+                | (Some(Token::ThroughAllBoth), Termination::ThroughAllBoth)
+                | (Some(Token::ThroughAll), Termination::ThroughAll)
+                | (Some(Token::ThroughNext), Termination::ThroughNext)
+                | (Some(Token::ToVertex), Termination::ToVertex { .. })
                 | (
-                    "ToFace",
+                    Some(Token::ToFace),
                     Termination::Face {
                         condition: FaceCondition::ToFace,
                         ..
@@ -263,7 +266,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                     }
                 )
                 | (
-                    "OffsetFromFace",
+                    Some(Token::OffsetFromFace),
                     Termination::Face {
                         condition: FaceCondition::OffsetFromFace,
                         ..
@@ -284,19 +287,23 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.configuration_conflict();
     }
     if spec.is_some() && record.properties.contains_key("EndCondition2") {
+        use crate::history::parameters::EndConditionToken as Token;
         let agrees = matches!(
             (
-                record.properties.get("EndCondition2").map(String::as_str),
+                record
+                    .properties
+                    .get("EndCondition2")
+                    .and_then(|s| Token::parse(s)),
                 termination
             ),
             (
-                Some("Blind"),
+                Some(Token::Blind),
                 Some(Termination::BlindTwoDirections {
                     second: SecondDirection::Blind { .. },
                     ..
                 })
             ) | (
-                Some("ThroughAll"),
+                Some(Token::ThroughAll),
                 Some(Termination::BlindTwoDirections {
                     second: SecondDirection::ThroughAll,
                     ..
@@ -443,8 +450,24 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .as_ref()
             .and_then(|sketch| reader.travel(sketch, sheet, claim, &span));
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
-        reader.direction(claim, stored.is_some(), stated, swept.as_ref())
+        reader.direction(
+            DirectionClaim {
+                reversed: claim,
+                stored: stored.is_some(),
+                stated,
+                kind: if cut {
+                    ExtrudeKind::Cut
+                } else {
+                    ExtrudeKind::Boss
+                },
+            },
+            swept.as_ref(),
+        )
     };
+    let direction = spec
+        .filter(|_| !record.properties.contains_key("Direction"))
+        .and_then(|spec| reader.offset_direction(spec, sketch.as_ref(), direction.as_ref(), &span))
+        .or(direction);
     let side = direction.clone();
     let direction = match spec.filter(|_| !record.properties.contains_key("Direction")) {
         Some(spec) => reader.named_direction(spec, sketch.as_ref(), direction),
@@ -547,7 +570,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         outside: cuts_outside.then_some(Dimension::Literal(true)),
         native_options,
         ..Extrude::new(
-            profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
+            profile.unwrap_or_else(|| reader.unread_picks(super::EXTRUDE_PROFILE)),
             output,
         )
     }))
@@ -562,7 +585,47 @@ const ENDS_AT: &str = "the face an extrude ends at";
 
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExtrudeKind {
+    Boss,
+    Cut,
+}
+
+#[derive(Clone, Copy)]
+struct DirectionClaim {
+    reversed: bool,
+    stored: bool,
+    stated: bool,
+    kind: ExtrudeKind,
+}
+
 impl Reader<'_> {
+    /// The direction of the start offset of a symmetric extrude whose profile plane is not placed.
+    /// The extrude goes to both sides of its start, so only the offset has a side.
+    fn offset_direction(
+        &self,
+        spec: &EndSpec,
+        sketch: Option<&SketchId>,
+        direction: Option<&ExtrudeDirection>,
+        span: &Span<Length>,
+    ) -> Option<ExtrudeDirection> {
+        let symmetric = matches!(span, Span::Symmetric { .. });
+        let offset = spec.start == Some(StartCondition::Offset);
+        if !symmetric || !offset || spec.direction.is_some() || spec.travel.is_some() {
+            return None;
+        }
+        let known = sketch.zip(direction);
+        if known.is_some_and(|(sketch, side)| self.first_travel(sketch, side).is_some()) {
+            return None;
+        }
+        let [x, y, z] = spec.start_offset.as_ref()?.span?;
+        let offset = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
+        Some(ExtrudeDirection::Along {
+            direction: Box::new(super::datum::resolved(offset)),
+            lengths_along_normal: None,
+        })
+    }
+
     fn start_offset(
         &mut self,
         spec: &EndSpec,
@@ -901,23 +964,29 @@ impl Reader<'_> {
 
     fn direction(
         &mut self,
-        reversed: bool,
-        stored: bool,
-        stated: bool,
+        claim: DirectionClaim,
         swept: Option<&Swept>,
     ) -> Option<ExtrudeDirection> {
+        let DirectionClaim {
+            reversed,
+            stored,
+            stated,
+            kind,
+        } = claim;
         let solid = &self.context.solid;
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);
         let two_sided = swept.is_some_and(|swept| matches!(swept.reach, Reach::TwoSided { .. }));
         if contradicted && !reversed {
-            if !stored && !two_sided {
+            if kind == ExtrudeKind::Cut && !stored && !two_sided {
                 self.unread("the direction of an extrude that its solid contradicts");
                 return None;
             }
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
             if stated {
-                let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
                 self.out.extrudes.overruled.push(extrude);
+            } else {
+                self.out.extrudes.contradicted.push(extrude);
             }
             self.inferred("definition.operation.value.direction");
             return Some(ExtrudeDirection::ProfileNormal {
@@ -1174,15 +1243,7 @@ impl Reader<'_> {
             | Termination::Body { condition, .. } => condition,
         };
         if *condition == FaceCondition::OffsetFromFace {
-            let offset = self
-                .depth(side)
-                .or_else(|| sole.then(|| self.sole_depth()).flatten());
-            match offset {
-                Some(offset) => {
-                    native_options.insert(face_offset(side), NativeOption::Length(offset));
-                }
-                None => self.unread("the offset of an extrude from its face"),
-            }
+            self.record_face_offset(side, sole, native_options);
         }
         let target = match termination {
             Termination::Face {
@@ -1227,28 +1288,34 @@ impl Reader<'_> {
         })
     }
 
+    fn record_face_offset(&mut self, side: usize, sole: bool, native_options: &mut NativeOptions) {
+        let offset = self
+            .depth(side)
+            .or_else(|| sole.then(|| self.sole_depth()).flatten());
+        match offset {
+            Some(offset) => {
+                native_options.insert(face_offset(side), NativeOption::Length(offset));
+            }
+            None => self.unread("the offset of an extrude from its face"),
+        }
+    }
+
     fn named_end(
         &mut self,
         condition: &str,
         native_options: &mut NativeOptions,
     ) -> Option<Limit<Length>> {
+        use crate::history::parameters::EndConditionToken as Token;
         let named_by = |attribute: &str| self.record.properties.get(attribute).cloned();
-        match condition {
-            "ToVertex" => {
+        match Token::parse(condition) {
+            Some(Token::ToVertex) => {
                 let reference = named_by("Vertex")?;
                 self.vertex(&reference, None, None)
             }
-            "ToFace" | "OffsetFromFace" => {
+            Some(token @ (Token::ToFace | Token::OffsetFromFace)) => {
                 let reference = named_by("Face");
-                if condition == "OffsetFromFace" {
-                    if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
-                        native_options.insert(
-                            cadmpeg_ir::codec_name!("sldprt:face_offset"),
-                            NativeOption::Length(offset),
-                        );
-                    } else {
-                        self.unread("the offset of an extrude from its face");
-                    }
+                if token == Token::OffsetFromFace {
+                    self.record_face_offset(0, true, native_options);
                 }
                 let picks = named(std::iter::once(text(&reference?, None)))?;
                 Some(Limit::ToGeometry {
@@ -1369,20 +1436,24 @@ impl Reader<'_> {
 }
 
 fn worded_termination(condition: &str, second: Option<&str>) -> Option<Termination> {
-    Some(match condition {
-        "Blind" => Termination::Blind { depth_m: None },
-        "TwoSided" => Termination::BlindTwoDirections {
+    use crate::history::parameters::EndConditionToken as Token;
+    Some(match Token::parse(condition)? {
+        Token::Blind => Termination::Blind { depth_m: None },
+        Token::TwoSided => Termination::BlindTwoDirections {
             depth_m: None,
             second: match second {
-                None | Some("Blind") => SecondDirection::Blind { depth_m: None },
-                Some("ThroughAll") => SecondDirection::ThroughAll,
-                Some(_) => SecondDirection::Unresolved,
+                None => SecondDirection::Blind { depth_m: None },
+                Some(word) => match Token::parse(word) {
+                    Some(Token::Blind) => SecondDirection::Blind { depth_m: None },
+                    Some(Token::ThroughAll) => SecondDirection::ThroughAll,
+                    _ => SecondDirection::Unresolved,
+                },
             },
         },
-        "Symmetric" => Termination::Symmetric,
-        "ThroughAll" => Termination::ThroughAll,
-        "ThroughAllBoth" => Termination::ThroughAllBoth,
-        "ThroughNext" => Termination::ThroughNext,
+        Token::Symmetric => Termination::Symmetric,
+        Token::ThroughAll => Termination::ThroughAll,
+        Token::ThroughAllBoth => Termination::ThroughAllBoth,
+        Token::ThroughNext => Termination::ThroughNext,
         _ => return None,
     })
 }

@@ -17,11 +17,12 @@ use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
+use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::topology::parallel;
 
 use super::super::swept::Context;
 use super::super::typed::{counted_note, named, profile_differs, profile_unchecked};
@@ -31,6 +32,7 @@ use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::history::parameters::EndConditionToken as Token;
 use crate::loss::SldprtLossCode;
 use crate::records::classify;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
@@ -38,6 +40,7 @@ use crate::resolved_features::axes::{
     profile_axis, AxisSource, PlacedProfile, RevolutionInput, EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9,
 };
 use crate::resolved_features::component_paths::is_profile_feature_object;
+use crate::sole::same_ends;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
@@ -50,6 +53,7 @@ pub(super) struct Losses {
     inferred: Vec<AxisPick>,
     disagrees: Vec<AxisPick>,
     off_segment: Vec<AxisPick>,
+    unset: Vec<AxisPick>,
     derived: Vec<AxisPick>,
     sense: Vec<(FeatureId, Option<String>)>,
     off_plane: Vec<(FeatureId, Option<String>)>,
@@ -79,6 +83,14 @@ impl Losses {
              by its position among the sketch's line records; the ends of that line are not the \
              ends of the segment of the axis that the record stores",
             &self.off_segment,
+        );
+        let unset = axis_lines(
+            SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+            "pick, as their axis, the line of their profile sketch that the axis reference names \
+             by its position among the sketch's line records; the axis that the record stores, one \
+             metre along x from the origin, is read as a value that was not set, as it lies \
+             outside the plane of the sketch",
+            &self.unset,
         );
         let derived = axis_lines(
             SldprtLossCode::DesignRevolveAxisDerived,
@@ -150,6 +162,7 @@ impl Losses {
             inferred,
             disagrees,
             off_segment,
+            unset,
             derived,
             differs,
             unchecked,
@@ -236,15 +249,16 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         derived_chord,
         sketch.as_ref(),
     );
-    let two_sided = record
+    let end_condition = record
         .properties
         .get("EndCondition")
-        .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
+        .map(|condition| Token::parse(condition));
+    let two_sided = end_condition == Some(Some(Token::TwoSided));
     let has_second =
         record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
-    let symmetric = record.properties.get("EndCondition").map_or_else(
+    let symmetric = end_condition.map_or_else(
         || context.read.turn_end(record) == Some(MID_PLANE),
-        |condition| condition.eq_ignore_ascii_case("Symmetric"),
+        |condition| condition == Some(Token::Symmetric),
     );
     let unstated = has_second && !record.properties.contains_key("EndCondition");
     let span = if symmetric {
@@ -456,6 +470,19 @@ impl<'a> Reader<'a> {
         let axis = axis?;
         let lines = sketch.map_or(Some(Vec::new()), |sketch| on_axis(axis, sketch, context));
         let Some(lines) = lines else {
+            let unset = line
+                .segment
+                .is_some_and(|segment| segment.map(|end| [end.x, end.y, end.z]) == UNSET_SEGMENT);
+            let named = line.named.filter(|_| stored && unset).zip(sketch);
+            let named = named.and_then(|(position, own)| line_record(own, position, context));
+            if let Some(named) = named {
+                let (feature, name) = (self.feature.id.clone(), self.feature.name.clone());
+                let pick = (feature, name, Some(named.id.clone()), 1);
+                self.out.revolves.unset.push(pick);
+                self.inferred("definition.operation.value.axis.inputs");
+                let named = PickTarget::SketchEntity(named.id.clone());
+                return Some(coincident(Self::picked(named)));
+            }
             if stored {
                 let revolve = (self.feature.id.clone(), self.feature.name.clone());
                 self.out.revolves.off_plane.push(revolve);
@@ -525,6 +552,9 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The segment, in millimetres, that an axis reference stores where the line was not evaluated.
+const UNSET_SEGMENT: [[f64; 3]; 2] = [[0.0; 3], [1000.0, 0.0, 0.0]];
+
 #[derive(Clone, Copy)]
 struct StoredLine {
     named: Option<u16>,
@@ -538,10 +568,9 @@ struct OnAxis<'a> {
 }
 
 impl OnAxis<'_> {
-    fn spans(&self, [start, end]: [Vector3; 2]) -> bool {
+    fn spans(&self, segment: [Vector3; 2]) -> bool {
         let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
-        let [first, last] = self.ends;
-        (at(first, start) && at(last, end)) || (at(first, end) && at(last, start))
+        same_ends(self.ends, segment, at)
     }
 }
 
@@ -599,13 +628,17 @@ fn line_record<'a>(
     context: &'a Context<'_>,
 ) -> Option<&'a SketchEntity<Planar>> {
     let mut lines = Vec::new();
+    // A curve of an unread kind can be a line.
+    let mut unread = false;
     for entity in context
         .entities
         .iter()
         .filter(|entity| &entity.sketch == sketch)
     {
-        if is_line(entity)? {
-            lines.push((stored_record(entity)?, entity));
+        match is_line(entity) {
+            Some(true) => lines.push((stored_record(entity)?, entity)),
+            Some(false) => {}
+            None => unread = true,
         }
     }
     for (dropped, kept) in context
@@ -616,13 +649,31 @@ fn line_record<'a>(
         let Some(record) = stored_record(dropped) else {
             continue;
         };
-        if is_line(dropped)? {
+        let line = is_line(dropped);
+        unread |= line.is_none();
+        if line == Some(true) {
             let kept = context.entities.iter().find(|entity| &entity.id == kept)?;
             lines.push((record, kept));
         }
     }
-    let (lane, _) = lines.first()?.0;
+    let (lane, offset) = lines.first()?.0;
     if lines.iter().any(|((other, _), _)| *other != lane) {
+        return None;
+    }
+    let mut lanes = context.read.lanes.iter();
+    let payload = lanes.find(|own| own.id.rsplit_once('#').is_some_and(|(_, key)| key == lane));
+    let records = payload.and_then(|own| {
+        crate::resolved_features::sketch_lists::line_records(
+            &own.native_payload,
+            usize::try_from(offset).ok()?,
+        )
+    });
+    if let Some(records) = records {
+        let record = u64::try_from(*records.get(usize::from(position))?).ok()?;
+        let mut lines = lines.iter().filter(|((_, offset), _)| *offset == record);
+        return lines.next().map(|(_, entity)| *entity);
+    }
+    if unread {
         return None;
     }
     lines.sort_by_key(|((_, offset), _)| *offset);
@@ -738,7 +789,7 @@ fn line_on_axis(
     };
     let origin = from_origin(frame.origin);
     let (u, v) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
-    let place = |p: cadmpeg_ir::units::FinitePoint2| origin + u.scale(p.u) + v.scale(p.v);
+    let place = |p: cadmpeg_ir::scalar::FinitePoint2| origin + u.scale(p.u) + v.scale(p.v);
     let dist = |p: Vector3| {
         let offset = p - line_origin;
         (offset - direction.scale(offset.dot(direction))).norm()

@@ -39,6 +39,7 @@ fn a_mirrored_sketch_line_is_a_revolve_axis_whether_or_not_it_is_construction() 
         id: SketchEntityId::mint(id("entity", &format!("axis/{name}"))).unwrap(),
         construction,
         endpoint_refs: Vec::new(),
+        conic: None,
         geometry: SolvedGeometry::Line {
             start: Point2 { u: 0.0, v: 0.0 },
             end: Point2 {
@@ -74,4 +75,17 @@ fn a_mirrored_sketch_line_is_a_revolve_axis_whether_or_not_it_is_construction() 
         let axis = sketch_axis(&feature, &sketches).unwrap();
         assert_eq!(axis.direction, direction, "{name}");
     }
+}
+
+#[test]
+fn pitch_mm_parses_fraction_without_whole_part() {
+    let pitch = pitch_mm("1/20in").expect("1/20in must parse");
+    assert!((pitch - 25.4 / 20.0).abs() < 1e-12, "{pitch}");
+    let spaced = pitch_mm("1/16 in").expect("1/16 in must parse");
+    assert!((spaced - 25.4 / 16.0).abs() < 1e-12, "{spaced}");
+    let mixed = pitch_mm("1 1/4in").expect("1 1/4in must parse");
+    assert!((mixed - 25.4 * 1.25).abs() < 1e-12, "{mixed}");
+    assert!(pitch_mm("0/20in").is_none());
+    assert!(pitch_mm("1/0in").is_none());
+    assert!(pitch_mm("-1/20in").is_none());
 }

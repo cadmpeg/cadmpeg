@@ -17,11 +17,11 @@ use crate::records::{ArchiveParameterClass, FeatureInputLane};
 use crate::sole::sole;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::Exactness;
-use std::collections::BTreeMap;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-resolvedfeatures";
 
@@ -114,6 +114,22 @@ fn fillet_zero_block_losses(blocks: Vec<(usize, u32)>) -> Vec<LossNote> {
                 "fillet end block at {at}: a file below swVersion {FILLET_ZERO_BLOCK_UNTIL} writes \
                  five zero bytes, the u32 {word} twice and twenty-nine zero bytes, so the decoder \
                  reads that end; what the u32 counts is open item EV-12"
+            ))
+        })
+        .collect()
+}
+
+fn helix_range_losses(
+    config_name: &str,
+    ranges: Vec<(Option<u32>, Vec<Vec<f64>>)>,
+) -> Vec<LossNote> {
+    ranges
+        .into_iter()
+        .map(|(feature, records)| {
+            let feature = feature.map_or_else(|| "a helix".to_owned(), |id| format!("helix {id}"));
+            SldprtLossCode::FeatureHelixRangeTableNative.note(format!(
+                "{feature} in {config_name} holds {} variable-pitch range record(s) whose values stay in the native stream",
+                records.len()
             ))
         })
         .collect()
@@ -511,14 +527,6 @@ fn type_scalars_from_archive(
             walk.native_body_lists.len()
         )));
     }
-    if !walk.macro_meshes.is_empty() {
-        let vertices: u64 = walk.macro_meshes.iter().map(|&(v, _)| u64::from(v)).sum();
-        let faces: u64 = walk.macro_meshes.iter().map(|&(_, f)| u64::from(f)).sum();
-        losses.push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(format!(
-            "{} macro-feature mesh body/bodies ({vertices} vertices, {faces} triangles) in {config_name} do not transfer to neutral geometry",
-            walk.macro_meshes.len(),
-        )));
-    }
     for assumption in std::mem::take(&mut walk.layout_assumptions) {
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
     }
@@ -528,6 +536,15 @@ fn type_scalars_from_archive(
     losses.extend(fillet_zero_block_losses(std::mem::take(
         &mut walk.fillet_zero_blocks,
     )));
+    losses.extend(std::mem::take(&mut walk.bend_tables).iter().map(|path| {
+        SldprtLossCode::FeatureBendTableNative.note(format!(
+            "a flange of {config_name} takes its bend radius from the bend table {path:?}, whose axes and values stay in the native stream"
+        ))
+    }));
+    losses.extend(helix_range_losses(
+        &config_name,
+        std::mem::take(&mut walk.helix_ranges),
+    ));
     let tails = ArchiveTails {
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),
@@ -535,6 +552,7 @@ fn type_scalars_from_archive(
     let mut marks = std::mem::take(&mut walk.marks);
     let stopped_in = walk.stopped_in;
     let patterns = std::mem::take(&mut walk.pattern_seeds);
+    losses.extend(parameters_without_scalars(&walk, lane, section));
     let object_ids = scalar_archive_object_ids(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
@@ -705,6 +723,37 @@ fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stop
     for mark in marks.iter_mut().filter(|mark| mark.at >= stopped_at) {
         mark.end = mark.at;
     }
+}
+
+fn parameters_without_scalars(
+    walk: &crate::carchive::Walk,
+    lane: &FeatureInputLane,
+    section: &str,
+) -> Option<LossNote> {
+    let scanned = lane
+        .scalars
+        .iter()
+        .map(|scalar| scalar.offset)
+        .collect::<HashSet<_>>();
+    let missed = walk
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            ArchiveParameterClass::from_class_name(&parameter.class).is_some()
+                && !scanned.contains(&u64_from_index(parameter.value_at))
+        })
+        .map(|parameter| match &parameter.name {
+            crate::carchive::reader::V::Str(name) => format!("{name:?} at {}", parameter.at),
+            _ => format!("the one at {}", parameter.at),
+        });
+    let missed = NamedCount::of(missed);
+    (!missed.is_empty()).then(|| {
+        SldprtLossCode::FeatureInputParameterWithoutScalar.note(format!(
+            "the archive walk of {section} reads {} parameters that the scan of its named \
+             scalars does not take, and no feature gets their values: {missed}",
+            missed.count()
+        ))
+    })
 }
 
 fn scalar_archive_object_ids(walk: &crate::carchive::Walk) -> HashMap<u64, u32> {

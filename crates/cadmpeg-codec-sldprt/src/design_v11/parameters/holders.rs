@@ -23,6 +23,33 @@ use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::scalars::FeatureObjects;
 
+/// The revolutions without a wall. Their own dimensions are angles.
+const TURNED_CLASSES: [&str; 3] = ["moRevolution_c", "moRevCut_c", "moRevolvRefSurf_c"];
+
+/// Whether a length `name` in the object of `record` is that of a sketch in the object, which a
+/// revolution shows about its axis.
+fn turns_sketch_length(
+    histories: &[FeatureHistory],
+    exact: &ExactProfiles,
+    lane: &str,
+    record: &Feature,
+    name: &str,
+) -> bool {
+    let class = record.input_class.as_deref();
+    let (Some(number), Some(own)) = (record.source_value(), record.parameters.get(name)) else {
+        return false;
+    };
+    let children = exact.children(lane, number);
+    let mut records = histories.iter().flat_map(|history| &history.features);
+    class.is_some_and(|class| TURNED_CLASSES.contains(&class))
+        && records.any(|sketch| {
+            let child = sketch.source_value();
+            let shown = sketch.parameters.get(name);
+            child.is_some_and(|child| children.contains(&child))
+                && shown.is_some_and(|shown| one_text(own, shown))
+        })
+}
+
 impl<'a> Decoded<'a> {
     pub(in crate::design_v11) fn hold_companion_dimensions(
         &mut self,
@@ -35,11 +62,7 @@ impl<'a> Decoded<'a> {
             .iter()
             .filter(|lane| is_supplemental_config_lane(lane))
         {
-            let names = lane
-                .names
-                .iter()
-                .map(|name| (name.id.as_str(), name.value.as_str()))
-                .collect::<HashMap<_, _>>();
+            let names = crate::resolved_features::scalars::name_values(lane);
             let borne = cadmpeg_core::decode::unique_keys(
                 lane.scalars.iter().filter_map(|scalar| scalar.object_id),
             );
@@ -146,9 +169,7 @@ impl<'a> Decoded<'a> {
         }
         let mut held = HashMap::<_, Vec<_>>::new();
         for lane in lanes {
-            let names = lane.names.iter();
-            let names = names.map(|name| (name.id.as_str(), name.value.as_str()));
-            let names = names.collect::<HashMap<_, _>>();
+            let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
                 let name = names.get(scalar.name.as_str());
                 let Some((&name, _)) = name.and_then(|name| missing.get_key_value(name)) else {
@@ -220,9 +241,7 @@ impl<'a> Decoded<'a> {
         let mut held = HashMap::<_, Vec<_>>::new();
         for lane in lanes {
             let objects = FeatureObjects::new(histories, lane);
-            let names = lane.names.iter();
-            let names = names.map(|name| (name.id.as_str(), name.value.as_str()));
-            let names = names.collect::<HashMap<_, _>>();
+            let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
                 let (Some(&name), Ok(at)) = (
                     names.get(scalar.name.as_str()),
@@ -245,10 +264,17 @@ impl<'a> Decoded<'a> {
                 let Some((_, record)) = record else {
                     continue;
                 };
+                let stated = self.stated.get(scalar.id.as_str()).copied();
+                let length = stated.and_then(Statement::parameter);
+                if matches!(length, Some(StatedParameter::Length(_)))
+                    && turns_sketch_length(histories, exact, &lane.id, record, name)
+                {
+                    continue;
+                }
                 held.entry((record.id.as_str(), name))
                     .or_default()
                     .push(NamedScalar {
-                        stated: self.stated.get(scalar.id.as_str()).copied(),
+                        stated,
                         driving: scalar.role == FeatureInputScalarRole::Driving,
                         value: scalar.value.map(FiniteReal::get),
                         class: scalar.archive_class,

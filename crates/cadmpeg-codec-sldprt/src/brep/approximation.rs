@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::parallelism::WorkerLease;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_parasolid::xt::emitted::project::ApproximationEvent;
-use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, SupportStamp};
+use cadmpeg_parasolid::xt::emitted::replay_solves::{CompactInputKey, ReplaySolves};
 
 use crate::loss::SldprtLossCode;
 
@@ -106,36 +109,18 @@ pub(crate) struct ApproximationCounts {
 }
 
 struct ModelLookups<'a> {
-    procedural_curves: std::collections::HashMap<
-        &'a str,
-        &'a cadmpeg_ir::geometry::ProceduralCurve,
-        cadmpeg_ir::identity_hash::FastBuildHasher,
-    >,
-    surfaces: std::collections::HashMap<
-        &'a cadmpeg_ir::ids::SurfaceId,
-        &'a cadmpeg_ir::geometry::Surface,
-        cadmpeg_ir::identity_hash::FastBuildHasher,
-    >,
+    records: TopologyRecords<'a>,
     surface_stamps: std::collections::HashMap<
         &'a cadmpeg_ir::ids::SurfaceId,
-        Option<SupportStamp>,
+        Option<CompactInputKey>,
         cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
 }
 
 impl<'a> ModelLookups<'a> {
-    fn new(model: &'a cadmpeg_ir::document::Topology) -> Self {
+    fn new(model: &'a cadmpeg_ir::brep::Topology) -> Self {
         Self {
-            procedural_curves: model
-                .procedural_curves
-                .iter()
-                .map(|procedural| (procedural.id.as_str(), procedural))
-                .collect(),
-            surfaces: model
-                .surfaces
-                .iter()
-                .map(|surface| (&surface.id, surface))
-                .collect(),
+            records: TopologyRecords::new(model),
             surface_stamps: std::collections::HashMap::default(),
         }
     }
@@ -144,21 +129,21 @@ impl<'a> ModelLookups<'a> {
 impl ApproximationCounts {
     pub(super) fn measure_model(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let mut lookups = ModelLookups::new(model);
         self.intersection_supports_with(model, solves, &mut lookups)?;
         let requested = cadmpeg_core::parallelism();
         self.intersection_side_pcurves_with(model, solves, &mut lookups, requested)?;
-        self.boundary_pcurves_with(model, &lookups.procedural_curves);
+        self.boundary_pcurves(&lookups.records);
         Ok(())
     }
 
     #[cfg(test)]
     pub(super) fn intersection_supports(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let mut lookups = ModelLookups::new(model);
@@ -167,7 +152,7 @@ impl ApproximationCounts {
 
     fn intersection_supports_with<'a>(
         &mut self,
-        model: &'a cadmpeg_ir::document::Topology,
+        model: &'a cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         lookups: &mut ModelLookups<'a>,
     ) -> Result<(), cadmpeg_core::CodecError> {
@@ -175,10 +160,10 @@ impl ApproximationCounts {
 
         type SupportCheck<'a> = (
             &'a CurveGeometry,
-            Option<SupportStamp>,
+            Option<CompactInputKey>,
             [Option<(
                 &'a cadmpeg_ir::geometry::SurfaceGeometry,
-                Option<SupportStamp>,
+                Option<CompactInputKey>,
             )>; 2],
             Option<f64>,
         );
@@ -192,7 +177,7 @@ impl ApproximationCounts {
             else {
                 continue;
             };
-            let Some(procedural) = lookups.procedural_curves.get(construction.as_str()) else {
+            let Some(procedural) = lookups.records.procedural_curves(construction.as_str()) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -207,7 +192,7 @@ impl ApproximationCounts {
             let [first, second] = context.sides();
             let sides = [first, second].map(|side| {
                 side.surface.as_ref().and_then(|id| {
-                    let surface = lookups.surfaces.get(id)?;
+                    let surface = lookups.records.surfaces(id.as_str())?;
                     let stamp = solves.and_then(|solves| {
                         *lookups
                             .surface_stamps
@@ -243,13 +228,7 @@ impl ApproximationCounts {
         };
         let requested = cadmpeg_core::parallelism().min(checks.len());
         let permit = solves.map(|solves| solves.fit_workers(requested));
-        let workers = permit
-            .as_ref()
-            .map_or(
-                requested,
-                cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers::count,
-            )
-            .max(1);
+        let workers = permit.as_ref().map_or(requested, WorkerLease::count).max(1);
         let schedule = check_schedule(checks.len(), workers);
         let checked = schedule.map(checks.len(), |index| check_one(checks[index]));
         drop(permit);
@@ -269,7 +248,7 @@ impl ApproximationCounts {
     #[cfg(test)]
     pub(super) fn intersection_side_pcurves(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let requested = cadmpeg_core::parallelism();
@@ -279,7 +258,7 @@ impl ApproximationCounts {
     #[cfg(test)]
     fn intersection_side_pcurves_with_workers(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         requested_workers: usize,
     ) -> Result<(), cadmpeg_core::CodecError> {
@@ -289,7 +268,7 @@ impl ApproximationCounts {
 
     fn intersection_side_pcurves_with<'a>(
         &mut self,
-        model: &'a cadmpeg_ir::document::Topology,
+        model: &'a cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         lookups: &mut ModelLookups<'a>,
         requested_workers: usize,
@@ -298,13 +277,11 @@ impl ApproximationCounts {
 
         use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
         use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-        use cadmpeg_ir::geometry::procedural_curves::{
-            DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-        };
+        use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
         use cadmpeg_ir::identity_hash::FastBuildHasher;
-        use cadmpeg_ir::topology::ParameterInterval;
-        use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
+        use cadmpeg_ir::scalar::DirectedParameterRange;
+        use cadmpeg_ir::scalar::ParameterInterval;
 
         #[derive(Default)]
         struct Lane {
@@ -322,7 +299,7 @@ impl ApproximationCounts {
             support: &'a IntcurveSupportSide,
             surface: &'a SurfaceGeometry,
             solved: ParameterInterval,
-            stamps: [Option<SupportStamp>; 3],
+            stamps: [Option<CompactInputKey>; 3],
             stated: Option<f64>,
         }
 
@@ -335,7 +312,7 @@ impl ApproximationCounts {
             else {
                 continue;
             };
-            let Some(procedural) = lookups.procedural_curves.get(construction.as_str()) else {
+            let Some(procedural) = lookups.records.procedural_curves(construction.as_str()) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -355,7 +332,7 @@ impl ApproximationCounts {
                 let Some(surface) = support
                     .surface
                     .as_ref()
-                    .and_then(|id| lookups.surfaces.get(id))
+                    .and_then(|id| lookups.records.surfaces(id.as_str()))
                 else {
                     continue;
                 };
@@ -392,7 +369,7 @@ impl ApproximationCounts {
         }
         let requested = requested_workers.min(checks.len());
         let permit = solves.map(|solves| solves.fit_workers(requested));
-        let workers = permit.as_ref().map_or(requested, FitWorkers::count).max(1);
+        let workers = permit.as_ref().map_or(requested, WorkerLease::count).max(1);
         let check_one = |check: &Check<'_>| {
             let run = || {
                 side_pcurve_departure(
@@ -446,34 +423,14 @@ impl ApproximationCounts {
         self.inverse_boundary.add(distance);
     }
 
-    #[cfg(test)]
-    pub(super) fn boundary_pcurves(&mut self, model: &cadmpeg_ir::document::Topology) {
-        use std::collections::HashMap;
-
-        use cadmpeg_ir::identity_hash::FastBuildHasher;
-
-        let procedural_curves: HashMap<_, _, FastBuildHasher> = model
-            .procedural_curves
-            .iter()
-            .map(|procedural| (procedural.id.as_str(), procedural))
-            .collect();
-        self.boundary_pcurves_with(model, &procedural_curves);
-    }
-
-    fn boundary_pcurves_with<'a>(
-        &mut self,
-        model: &'a cadmpeg_ir::document::Topology,
-        procedural_curves: &std::collections::HashMap<
-            &'a str,
-            &'a cadmpeg_ir::geometry::ProceduralCurve,
-            cadmpeg_ir::identity_hash::FastBuildHasher,
-        >,
-    ) {
+    fn boundary_pcurves(&mut self, records: &TopologyRecords<'_>) {
         use std::collections::{HashMap, HashSet};
 
         use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
         use cadmpeg_ir::identity_hash::FastBuildHasher;
         use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
+
+        let model = records.geometry();
         let curve_chart_tolerances: HashMap<_, f64, FastBuildHasher> = model
             .curves
             .iter()
@@ -485,7 +442,7 @@ impl ApproximationCounts {
                 else {
                     return None;
                 };
-                let procedural = procedural_curves.get(construction.as_str())?;
+                let procedural = records.procedural_curves(construction.as_str())?;
                 if !matches!(
                     procedural.definition(),
                     ProceduralCurveDefinition::Intersection { .. }
@@ -509,11 +466,6 @@ impl ApproximationCounts {
                 Some((edge.id.as_str(), tolerance))
             })
             .collect();
-        let pcurves: HashMap<_, _, FastBuildHasher> = model
-            .pcurves
-            .iter()
-            .map(|pcurve| (pcurve.id.as_str(), pcurve))
-            .collect();
         let mut pcurve_tolerances: HashMap<_, (f64, f64), FastBuildHasher> = HashMap::default();
         let mut ordered_ids: Vec<&str> = Vec::new();
         let mut seen_ids: HashSet<&str, FastBuildHasher> = HashSet::default();
@@ -527,7 +479,7 @@ impl ApproximationCounts {
                 if id.contains(":pcurve#cylinder:") || id.contains(":pcurve#nurbs-surface-cache:") {
                     continue;
                 }
-                let Some(pcurve) = pcurves.get(id) else {
+                let Some(pcurve) = records.pcurves(id) else {
                     continue;
                 };
                 let Some(fit) = pcurve
@@ -676,7 +628,7 @@ fn side_pcurve_departure(
     pcurve: &cadmpeg_ir::geometry::procedural_curves::SupportPcurve,
     side: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    solved: cadmpeg_ir::topology::ParameterInterval,
+    solved: cadmpeg_ir::scalar::ParameterInterval,
 ) -> Result<SupportDeviation, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission, EvaluationFailure};
     use cadmpeg_ir::math::{Point2, Point3};
@@ -685,7 +637,7 @@ fn side_pcurve_departure(
         maximum: 0.0,
         complete: true,
     };
-    let Some(domain) = eval::nurbs_curve_parameter_domain(chart) else {
+    let Some(domain) = nurbs_curve_parameter_domain(chart) else {
         return Ok(SupportDeviation::default());
     };
     let [low, high] = domain.endpoints();
@@ -738,7 +690,7 @@ fn support_deviation(
     let Some(SolvedCurveGeometry::Nurbs(curve)) = curve.solved() else {
         return Ok(SupportDeviation::default());
     };
-    let Some(domain) = eval::nurbs_curve_parameter_domain(curve) else {
+    let Some(domain) = nurbs_curve_parameter_domain(curve) else {
         return Ok(SupportDeviation::default());
     };
     let [low, high] = domain.endpoints();
@@ -760,7 +712,7 @@ fn support_deviation(
                         )
                         .map_err(EvaluationFailure::ResourceLimit)
                     };
-                    let miss = |found: &Option<(_, cadmpeg_ir::units::FinitePoint3)>| {
+                    let miss = |found: &Option<(_, cadmpeg_ir::scalar::FinitePoint3)>| {
                         found.map_or(f64::INFINITY, |(_, on)| on.get().distance(point.get()))
                     };
                     let mut found = match seed {

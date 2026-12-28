@@ -4,9 +4,9 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{NonZeroLength, NonZeroReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::dressup::{ReadOffsetJoin, ReadOffsetMode};
 use super::operand::{Links, ReadSelection};
@@ -116,12 +116,10 @@ pub(super) fn read_offset(
         required!(super::scalar_named(ctx, properties, "Value")?
             .and_then(NonZeroLength::from_assigned_real));
     let mode = match crate::native::property(properties, "Mode") {
-        Some(_) => Some(required!(super::dressup::offset_mode(
-            ctx, kind, properties
-        )?)),
+        Some(_) => Some(required!(super::dressup::offset_mode(kind, properties))),
         None => None,
     };
-    let join = required!(super::dressup::offset_join(ctx, kind, properties)?);
+    let join = required!(super::dressup::offset_join(kind, properties));
     let flag = |name: &str| super::bool_property(ctx, properties, name);
     Ok(Some(ReadOffset {
         source: links.selection(source),

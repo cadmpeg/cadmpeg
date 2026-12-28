@@ -112,3 +112,41 @@ fn owned_linear_knot_marker_preserves_cubic_ruled_geometry_on_either_axis() {
         assert!(decode(&bytes).is_none());
     }
 }
+
+#[test]
+fn mode_05_unusable_weights_records_refusal() {
+    let mut bytes = vec![5, 9, 0x0e];
+    scalar(&mut bytes, 0.0);
+    scalar(&mut bytes, 1.0);
+    bytes.extend([5, 9, 0x0e]);
+    scalar(&mut bytes, 0.0);
+    scalar(&mut bytes, 1.0);
+    bytes.push(0x05);
+    for (x, y) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+        scalar(&mut bytes, x);
+        scalar(&mut bytes, y);
+        scalar(&mut bytes, 0.0);
+    }
+    for w in [1.0, 0.0, 1.0, 1.0] {
+        scalar(&mut bytes, w);
+    }
+    bytes.extend(a5_surface_tail());
+    let mut refusal = LaneRefusals::new();
+    let decoded = a5_surface(
+        &bytes,
+        ConsolidatedFrame {
+            pos: 0,
+            payload: 0,
+            end: bytes.len(),
+            header_token: 5,
+        },
+        &mut refusal,
+        true,
+    )
+    .expect("bounded surface parser");
+    assert!(decoded.is_none());
+    assert!(
+        refusal.note_count() > 0,
+        "failed mode 0x05 weight program must record a refusal note"
+    );
+}

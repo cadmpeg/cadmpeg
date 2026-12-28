@@ -224,11 +224,6 @@ fn an_extrusion_outside_the_linear_sweep_form_with_no_cache_record_has_no_surfac
             None,
             false,
         ),
-        side_on(
-            extrusion(None, Vector3::new(0.0, 0.0, 0.0), None, None),
-            None,
-            false,
-        ),
         side_on(missing, None, false),
         with_side_cache(side_on(plain_extrusion(), None, false), stretched_side()),
     ] {

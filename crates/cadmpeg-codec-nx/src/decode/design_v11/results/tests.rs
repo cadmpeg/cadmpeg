@@ -112,7 +112,7 @@ fn a_result_member_is_generated_by_its_feature_or_merged_from_its_features() {
         "{message}"
     );
     assert_eq!(
-        cadmpeg_ir::validate::validate_neutral(&ir)
+        cadmpeg_check::validate::validate_neutral(&ir)
             .unwrap()
             .findings
             .into_iter()
@@ -171,4 +171,50 @@ fn a_partial_or_overlong_lineage_stays_merged() {
         assert!(matches!(name, Some(TopoName::Merged { .. })), "{name:?}");
         assert_eq!(losses, 1);
     }
+}
+
+#[test]
+fn an_overlong_lineage_loss_names_the_modifier_bound() {
+    let (a, b) = (FeatureId::mint(A).unwrap(), FeatureId::mint(B).unwrap());
+    let (mut ir, mut history) = part();
+    let face = EntityRef::Face(ir.geometry.faces[1].id.clone());
+    history.lineages.insert(
+        face.id().to_owned(),
+        EntityLineage {
+            maker: a.clone(),
+            modifiers: vec![b.clone(); MAX_MODIFIERS],
+            collectors: BTreeSet::new(),
+        },
+    );
+    let losses = project_history(&mut ir, &history);
+    assert!(matches!(
+        name_of(&ir, &face),
+        Some(TopoName::Modified { .. })
+    ));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != NxLossCode::NameMergedFromGroups.kind()));
+
+    let (mut ir, mut history) = part();
+    let face = EntityRef::Face(ir.geometry.faces[1].id.clone());
+    history.lineages.insert(
+        face.id().to_owned(),
+        EntityLineage {
+            maker: a,
+            modifiers: vec![b; MAX_MODIFIERS + 1],
+            collectors: BTreeSet::new(),
+        },
+    );
+    let losses = project_history(&mut ir, &history);
+    let merged = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::NameMergedFromGroups.kind())
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(merged.len(), 1, "{merged:?}");
+    assert!(
+        merged[0].contains(&MAX_MODIFIERS.to_string()) && !merged[0].contains("no order"),
+        "{}",
+        merged[0]
+    );
 }

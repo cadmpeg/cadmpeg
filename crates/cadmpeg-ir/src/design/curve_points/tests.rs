@@ -9,8 +9,8 @@ use crate::design::ids::{SketchEntityId, SketchId};
 use crate::design::ops::sketch::{DefiningRole, EntityDefinition, EntityRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
 use crate::math::Point2;
+use crate::scalar::FinitePoint2;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint2;
 
 fn id(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("test:design:entity#{name}")).unwrap()
@@ -89,9 +89,8 @@ fn two_entities_of_one_rank_leave_the_point_without_an_entity() {
     assert_eq!(
         ambiguous,
         [AmbiguousPoint {
-            curve: &id("line"),
-            point: CurvePoint::Start,
             entities: vec![&id("second"), &id("first")],
+            ..AmbiguousPoint::new(&id("line"), CurvePoint::Start)
         }]
     );
     let line = id("line");

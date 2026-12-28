@@ -7,10 +7,11 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::insert_attribute_text;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceFidelity;
+use cadmpeg_ir::SourceMeta;
 
 use crate::loss::UsdLossCode;
 
@@ -54,8 +55,13 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         given_up.append(&mut layers.given_up);
     }
     let mut source_fidelity = SourceFidelity::for_root(root);
-    let losses = GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity)?;
-    body.losses.extend(losses);
+    GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,

@@ -53,7 +53,8 @@ fn assert_no_reconciliation(notes: &[LossNote]) {
 pub(super) fn assert_shared_sheet(ir: &CadIr) {
     let mut rooted = ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut rooted);
-    let validation = cadmpeg_ir::validate_neutral(&rooted).expect("validate recovered sheet");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&rooted).expect("validate recovered sheet");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     assert_eq!(ir.geometry.faces.len(), 2);
     assert_eq!(ir.geometry.edges.len(), 7);
@@ -127,11 +128,7 @@ fn shared_sheet_centers_incident_endpoints_within_the_surface_tolerance() {
     let mut records = BTreeMap::new();
     reconcile_admitted_vertices(&mut patches, &BTreeSet::from([0, 1]), &mut records);
     for side in patches.iter().flat_map(|patch| &patch.sides) {
-        for (&(vertex, point), t) in side
-            .vertices
-            .iter()
-            .zip(side.curve.full_knot_endpoints().endpoints())
-        {
+        for (&(vertex, point), t) in side.vertices.iter().zip(side.curve.full_knot_endpoints()) {
             if vertex == 1 {
                 assert!((point.x - 1.00075).abs() < 1.0e-12);
                 assert!(

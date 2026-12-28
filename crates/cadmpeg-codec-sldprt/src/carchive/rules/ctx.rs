@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
-use super::feature::{isver, objat, ver_or, FFFEFF};
+use super::feature::{class_ends_with, isver, objat, ver_or};
 use super::frame::{frame, frame_end};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
 use crate::layout::context_form_a_tail_short as form_a_short;
@@ -157,7 +158,7 @@ fn bodied_selection(
     super::sketch::blob(r)?;
     if r.zeros(r.p, 2)
         && r.zeros(r.p + BODY_WORDS_END, 16)
-        && r.eq(r.p + BODY_WORDS_END + 16, &super::feature::FFFEFF)
+        && r.eq(r.p + BODY_WORDS_END + 16, &STRING_MARKER)
     {
         // u16 `0` and two little-endian u32 before the mate's tail.
         r.skip(2);
@@ -427,7 +428,7 @@ fn line_selection(
     }
     if r.eq(r.p, &[0])
         && (super::feature::objat(r, r.p + 1)
-            || (r.zeros(r.p + 1, 16) && r.eq(r.p + 17, &[0xff, 0xfe, 0xff]))
+            || (r.zeros(r.p + 1, 16) && r.eq(r.p + 17, &STRING_MARKER))
             || (r.zeros(r.p + 1, 8)
                 && super::feature::isclass(r, r.p + 9, &["moMateAnalysisData_c"])?))
     {
@@ -444,27 +445,16 @@ fn line_selection(
     }
     let block = 8 * LINE_SELECTION_FRAME_VALUES;
     let transform = 2 + 8 * 3;
-    if r.zeros(r.p + block, 2)
-        && r.pf64(r.p + block + transform).is_ok_and(|v| v == 1.0)
-        && r.zeros(r.p + block + transform + 8, 2)
-        && r.pf64(r.p + block + 2 * transform + 8)
-            .is_ok_and(|v| v == 1.0)
+    if super::frame::transform_pair_at(r, r.p + block)
         && r.eq(r.p + block + 2 * transform + 24, &[0, 1, 0, 0, 0])
     {
         // A box and a point and normal, then two transforms (u16 `0`, three f64 and a scale f64 `1`),
         // an f64, a zero byte, u32 `1` and a little-endian u32.
-        let frame = (0..LINE_SELECTION_FRAME_VALUES)
-            .map(|_| r.f64().map(V::from))
-            .collect::<Res<Vec<_>>>()?;
-        let mut transforms = Vec::new();
-        for _ in 0..2 {
-            r.expect_zeros(2, "line selection transform u16 0")?;
-            let values = (0..3)
-                .map(|_| r.f64().map(V::from))
-                .collect::<Res<Vec<_>>>()?;
-            r.f64()?;
-            transforms.push(V::List(values));
-        }
+        let frame = super::feature::f64s(r, LINE_SELECTION_FRAME_VALUES)?;
+        let transforms = super::frame::read_transform_pair(r, false)?
+            .into_iter()
+            .map(V::List)
+            .collect();
         let tail = r.f64()?;
         r.expect_bytes(&[0, 1, 0, 0, 0], "line selection transform tail")?;
         let word = r.u32()?;
@@ -552,10 +542,7 @@ fn contextcomp_body(r: &mut Reader<'_>) -> Res<V> {
         && r.zeros(r.p + 4, 8)
         && r.pu32(r.p + 12)? == 1
     {
-        let mut z = 16;
-        while z < CONTEXT_SHORT_REACH && r.zeros(r.p + z, 1) {
-            z += 1;
-        }
+        let z = 16 + r.zero_run(r.p + 16, CONTEXT_SHORT_REACH - 16);
         if super::feature::objat(r, r.p + z) {
             r.skip(z - 1);
             return Ok(V::map([
@@ -769,7 +756,7 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     }
     // A file of some versions writes the i32 `-1` at once, with no byte and
     // `CString` before it; a fourth `CString` can stand in place of the byte and `CString`.
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     } else if !r.eq(r.p, &[0xff; 4]) {
         r.u8()?;
@@ -795,7 +782,7 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     r.u8()?;
     r.u32()?;
     let inst = r.ptr(None)?;
-    if r.ffs(r.p, 4) && r.eq(r.p + 8, &FFFEFF) {
+    if r.ffs(r.p, 4) && r.eq(r.p + 8, &STRING_MARKER) {
         // i32 `-1` with no u16 `0` before it; the list's u32 and configuration name follow.
         let b0 = r.u32()?;
         return Ok(V::map([
@@ -956,13 +943,7 @@ pub(crate) fn in_place_mate(r: &mut Reader<'_>, mut n: V) -> Res<V> {
         .find(|&z| (r.zeros(r.p, z) || (z >= 8 && r.zeros(r.p + z - 8, 8))) && objat(r, r.p + z))
     {
         let q = r.p + z;
-        let selection = if r.pu16(q)? == 0xffff {
-            let len = usize::from(r.pu16(q + 4)?);
-            r.slice(q + 6, len).ends_with(b"Ref_w")
-        } else {
-            r.tagged_class_at(q)
-                .is_some_and(|class| class.ends_with("Ref_w"))
-        };
+        let selection = class_ends_with(r, q, &["Ref_w"]);
         r.skip(z);
         if !selection {
             break;

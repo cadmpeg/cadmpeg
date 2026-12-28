@@ -217,7 +217,7 @@ fn decode_maps_a_line_generatrix_pcurve_to_the_neutral_distance_parameter() {
     };
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected a bounded procedural revolution");
     };
@@ -249,7 +249,8 @@ fn decode_maps_a_line_generatrix_pcurve_to_the_neutral_distance_parameter() {
         ),
         "a boundary with no closed parameter-space image keeps its source traversal with one loss"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -310,7 +311,8 @@ fn decode_unscales_procedural_pcurve_coordinates_before_neutral_mapping() {
         ),
         "a boundary with no closed parameter-space image keeps its source traversal with one loss"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

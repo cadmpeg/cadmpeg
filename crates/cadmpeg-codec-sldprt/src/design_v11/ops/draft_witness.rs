@@ -10,8 +10,8 @@
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::{Face, Sense};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::names::class;
 use super::Reader;
@@ -35,22 +35,25 @@ pub(super) fn narrows(
 fn side_faces<'a>(reader: &Reader<'a>) -> Option<Vec<Option<&'a Face>>> {
     let context = reader.context;
     let source = reader.record.source_value()?;
-    let faces = context.names.identities().iter().filter(|identity| {
-        matches!(
-            identity.values[..],
-            [class::FROM_SKETCH_ENTITY | class::FROM_SKETCH_ENTITY_3INT, producer, ..]
-                if producer == source
-        )
-    });
-    let faces = faces.map(|identity| context.faces.iter().find(|row| row.id == identity.target));
+    let faces = context
+        .identities_of_producer(source)
+        .iter()
+        .filter(|identity| {
+            matches!(
+                identity.values[..],
+                [
+                    class::FROM_SKETCH_ENTITY | class::FROM_SKETCH_ENTITY_3INT,
+                    ..
+                ]
+            )
+        })
+        .map(|identity| context.face(&identity.target));
     Some(faces.collect())
 }
 
 /// The lean of the outward normal of `face` along `travel`.
 fn face_lean(reader: &Reader<'_>, face: &Face, travel: UnitVector3) -> Option<f64> {
-    let mut surfaces = reader.context.surfaces.iter();
-    let surface = surfaces.find(|row| row.id == face.surface)?;
-    let lean = lean(&surface.geometry, travel)?;
+    let lean = lean(&reader.context.surface(face)?.geometry, travel)?;
     Some(if face.sense == Sense::Reversed {
         -lean
     } else {

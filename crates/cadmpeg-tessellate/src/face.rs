@@ -61,6 +61,12 @@ pub struct FaceMesh {
     pub deviation: f64,
     /// Refinement stopped before its chord or angle limits were verified.
     pub refinement_exhausted: bool,
+    /// At least one vertex had no surface normal and zero accumulated
+    /// triangle normal, so a placeholder `+Z` normal was emitted.
+    pub fallback_normals: bool,
+    /// The stored face sense disagreed with its declared outer loop and was
+    /// reversed to triangulate the face.
+    pub sense_reversed: bool,
 }
 
 fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
@@ -155,12 +161,14 @@ pub(crate) fn tessellate_within(
         chord: options.chord,
         angle: options.angle,
     };
+    let mut sense_reversed = false;
     let (traced_loops, regions) =
         match layout(&sampler, scope.edges, &carrier, face, orientation > 0.0) {
             Err(refusal) if refusal.misoriented => {
                 let laid = layout(&sampler, scope.edges, &carrier, face, orientation < 0.0)
                     .map_err(|_| refusal)?;
                 orientation = -orientation;
+                sense_reversed = true;
                 laid
             }
             laid => laid?,
@@ -174,7 +182,7 @@ pub(crate) fn tessellate_within(
         anisotropy: [1.0, 1.0],
     };
     let mut planar = carrier.planar();
-    let mut fan = false;
+    let mut structured = false;
     let single = regions.len() == 1;
     let mut fixed = Vec::new();
     let mut facets = Vec::new();
@@ -211,7 +219,19 @@ pub(crate) fn tessellate_within(
             if let Some(sectors) = cone_fan(&carrier, &mut mesh, options)? {
                 facets = sectors;
                 fixed.resize(mesh.uv.len(), None);
-                fan = true;
+                structured = true;
+                continue;
+            }
+        }
+        if single
+            && rings_by_index.is_empty()
+            && carrier.is_torus()
+            && carrier.pole_circles.is_empty()
+        {
+            if let Some(strip) = torus_strip(&carrier, &mut mesh, options)? {
+                facets = strip;
+                fixed.resize(mesh.uv.len(), None);
+                structured = true;
                 continue;
             }
         }
@@ -228,15 +248,17 @@ pub(crate) fn tessellate_within(
         angle: options.angle,
         max_vertices: options.max_vertices,
     };
-    let grid = if fan {
+    let grid = if structured {
         None
     } else {
         mesh.grid(&carrier, &limits)?
     };
     let unrefined = mesh.stretched().then(|| mesh.clone());
-    mesh.flip()?;
+    if !structured {
+        mesh.flip()?;
+    }
     let mut refinement_exhausted =
-        !fan && !planar && mesh.refine(&carrier, &limits, grid.as_ref())?;
+        !structured && !planar && mesh.refine(&carrier, &limits, grid.as_ref())?;
     if let Some(original) = unrefined.filter(|_| mesh.folded()) {
         mesh = original;
         mesh.anisotropy = [1.0, 1.0];
@@ -292,6 +314,7 @@ pub(crate) fn tessellate_within(
         coedges,
         deviation,
         refinement_exhausted,
+        sense_reversed,
     ))
 }
 
@@ -350,6 +373,323 @@ fn cone_fan(
         mesh.normals.push(None);
     }
     Ok(Some(sectors))
+}
+
+struct TorusRings {
+    split: usize,
+    v_lo: f64,
+    v_hi: f64,
+    lower: Vec<usize>,
+    upper: Vec<usize>,
+}
+
+fn torus_strip_rings(mesh: &Mesh) -> Option<TorusRings> {
+    use cadmpeg_ir::compare::floats_agree;
+    let n = mesh.uv.len();
+    if n < 6 || mesh.normals.iter().any(Option::is_none) {
+        return None;
+    }
+    let v0 = mesh.uv[0][1];
+    let split = mesh.uv.iter().position(|uv| !floats_agree(uv[1], v0))?;
+    if split < 3 || n - split < 3 {
+        return None;
+    }
+    let v1 = mesh.uv[split][1];
+    if floats_agree(v0, v1) || !mesh.uv[split..].iter().all(|uv| floats_agree(uv[1], v1)) {
+        return None;
+    }
+    let mut first: Vec<usize> = (0..split).collect();
+    let mut second: Vec<usize> = (split..n).collect();
+    for ring in [&mut first, &mut second] {
+        if mesh.uv[ring[ring.len() - 1]][0] < mesh.uv[ring[0]][0] {
+            ring.reverse();
+        }
+        let u_start = mesh.uv[ring[0]][0];
+        let u_end = mesh.uv[ring[ring.len() - 1]][0];
+        if !floats_agree(u_end - u_start, TAU)
+            || ring
+                .windows(2)
+                .any(|pair| mesh.uv[pair[1]][0] <= mesh.uv[pair[0]][0])
+        {
+            return None;
+        }
+    }
+    let (v_lo, lower, v_hi, upper) = if v0 < v1 {
+        (v0, first, v1, second)
+    } else {
+        (v1, second, v0, first)
+    };
+    Some(TorusRings {
+        split,
+        v_lo,
+        v_hi,
+        lower,
+        upper,
+    })
+}
+
+fn zipper_band(uv: &[Uv], low: &[usize], high: &[usize], out: &mut Vec<[usize; 3]>) {
+    let (mut i, mut k) = (0, 0);
+    while i + 1 < low.len() || k + 1 < high.len() {
+        let take_low = if i + 1 >= low.len() {
+            false
+        } else if k + 1 >= high.len() {
+            true
+        } else {
+            uv[low[i + 1]][0] <= uv[high[k + 1]][0]
+        };
+        if take_low {
+            out.push([low[i], low[i + 1], high[k]]);
+            i += 1;
+        } else {
+            out.push([low[i], high[k + 1], high[k]]);
+            k += 1;
+        }
+    }
+}
+
+fn torus_strip(
+    carrier: &Carrier<'_, '_>,
+    mesh: &mut Mesh,
+    options: Options,
+) -> Result<Option<Vec<[usize; 3]>>, Refusal> {
+    use cadmpeg_core::convert::f64_from_index;
+    use cadmpeg_ir::compare::floats_agree;
+    let n = mesh.uv.len();
+    if n > options.max_vertices || !options.chord.is_finite() || !options.angle.is_finite() {
+        return Ok(None);
+    }
+    let Some(rings) = torus_strip_rings(mesh) else {
+        return Ok(None);
+    };
+    let TorusRings {
+        split,
+        v_lo,
+        v_hi,
+        lower,
+        upper,
+    } = rings;
+    let aligned = lower.len() == upper.len()
+        && lower
+            .iter()
+            .zip(&upper)
+            .all(|(&lo, &hi)| floats_agree(mesh.uv[lo][0], mesh.uv[hi][0]));
+    let span_v = v_hi - v_lo;
+    let scale_v = mesh.scales[lower[0]][1];
+    let curv_v = carrier
+        .curvature(mesh.uv[lower[0]], 1, span_v, scale_v)?
+        .abs();
+    let length_v = span_v * scale_v;
+    let initial_rows = if curv_v > 0.0 && options.chord > 0.0 && options.angle > 0.0 {
+        let allowed = (8.0 * options.chord / curv_v)
+            .sqrt()
+            .min(options.angle / curv_v)
+            .min(length_v);
+        crate::count::ceil_count(length_v / allowed)
+            .unwrap_or(1)
+            .max(1)
+    } else {
+        1
+    };
+    let max_rows = if aligned {
+        initial_rows
+            .checked_mul(4)
+            .map_or(initial_rows, |cap| cap.max(64))
+    } else {
+        initial_rows
+            .checked_add(8)
+            .map_or(initial_rows, |cap| cap.max(16))
+    };
+    let row_index = |row: usize, rows: usize| -> Option<f64> {
+        let denom = f64_from_index(rows)?;
+        let num = f64_from_index(row)?;
+        Some(v_lo + span_v * (num / denom))
+    };
+    for rows in initial_rows..=max_rows {
+        let trans = if aligned {
+            0
+        } else {
+            (0..rows)
+                .max_by(|&a, &b| {
+                    let score = |row: usize| {
+                        let v_mid = row_index(2 * row + 1, 2 * rows).unwrap_or(v_lo);
+                        carrier.torus_latitude_cos(v_mid).map_or(0.0, f64::abs)
+                    };
+                    score(a).total_cmp(&score(b))
+                })
+                .unwrap_or(0)
+        };
+        let extra_count = if aligned {
+            (rows - 1).checked_mul(lower.len())
+        } else {
+            trans
+                .checked_mul(lower.len())
+                .and_then(|a| (rows - 1 - trans).checked_mul(upper.len())?.checked_add(a))
+        };
+        let Some(extra_count) = extra_count else {
+            return Ok(None);
+        };
+        if n.checked_add(extra_count)
+            .is_none_or(|total| total > options.max_vertices)
+        {
+            return Ok(None);
+        }
+        let mut extra_uv = Vec::with_capacity(extra_count);
+        let mut extra_points = Vec::with_capacity(extra_count);
+        let mut extra_normals = Vec::with_capacity(extra_count);
+        let mut extra_scales = Vec::with_capacity(extra_count);
+        let mut row_nodes: Vec<Vec<usize>> = Vec::with_capacity(rows + 1);
+        row_nodes.push(lower.clone());
+        let mut sampled = true;
+        for row in 1..rows {
+            let Some(v) = row_index(row, rows) else {
+                sampled = false;
+                break;
+            };
+            let source = if aligned || row <= trans {
+                &lower
+            } else {
+                &upper
+            };
+            let mut indices = Vec::with_capacity(source.len());
+            for &src in source {
+                let uv = [mesh.uv[src][0], v];
+                let Some(sample) = carrier.vertex_sample(uv, None)? else {
+                    sampled = false;
+                    break;
+                };
+                if sample.normal.is_none() {
+                    sampled = false;
+                    break;
+                }
+                indices.push(n + extra_uv.len());
+                extra_uv.push(uv);
+                extra_points.push(sample.point);
+                extra_normals.push(sample.normal);
+                extra_scales.push(sample.scales);
+            }
+            if !sampled {
+                break;
+            }
+            row_nodes.push(indices);
+        }
+        if !sampled {
+            return Ok(None);
+        }
+        row_nodes.push(upper.clone());
+        let get_uv = |idx: usize| {
+            if idx < n {
+                mesh.uv[idx]
+            } else {
+                extra_uv[idx - n]
+            }
+        };
+        let get_point = |idx: usize| {
+            if idx < n {
+                mesh.points[idx]
+            } else {
+                extra_points[idx - n]
+            }
+        };
+        let get_normal = |idx: usize| {
+            if idx < n {
+                mesh.normals[idx]
+            } else {
+                extra_normals[idx - n]
+            }
+        };
+        let forward_tri = |[a, b, c]: [usize; 3]| -> bool {
+            let (pa, pb, pc) = (get_point(a), get_point(b), get_point(c));
+            let facing = cross(sub(pb, pa), sub(pc, pa));
+            let edge_on = f64::from(f32::EPSILON) * length(facing);
+            [a, b, c]
+                .into_iter()
+                .filter_map(get_normal)
+                .all(|normal| dot(facing, normal) >= edge_on)
+        };
+        let mut tris = Vec::with_capacity(rows * (lower.len() + upper.len()));
+        let mut all_uv = Vec::new();
+        for row in 0..rows {
+            let (low, high) = (&row_nodes[row], &row_nodes[row + 1]);
+            if low.len() == high.len() && (aligned || row != trans) {
+                for i in 0..low.len() - 1 {
+                    let (lo0, lo1, hi1, hi0) = (low[i], low[i + 1], high[i + 1], high[i]);
+                    let first_pair = [[lo0, lo1, hi1], [lo0, hi1, hi0]];
+                    let second_pair = [[lo0, lo1, hi0], [lo1, hi1, hi0]];
+                    if first_pair.into_iter().all(forward_tri) {
+                        tris.extend(first_pair);
+                    } else if second_pair.into_iter().all(forward_tri) {
+                        tris.extend(second_pair);
+                    } else {
+                        tris.extend(first_pair);
+                    }
+                }
+            } else {
+                if all_uv.is_empty() {
+                    all_uv.extend_from_slice(&mesh.uv);
+                    all_uv.extend_from_slice(&extra_uv);
+                }
+                zipper_band(&all_uv, low, high, &mut tris);
+            }
+        }
+        let mut ok = true;
+        for &tri in &tris {
+            let [a, b, c] = tri;
+            if !forward_tri(tri) {
+                ok = false;
+                break;
+            }
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                let on_boundary = p < n && q < n && (p < split) == (q < split);
+                if on_boundary {
+                    continue;
+                }
+                let (Some(np), Some(nq)) = (get_normal(p), get_normal(q)) else {
+                    ok = false;
+                    break;
+                };
+                if crate::plane::angle(np, nq) > options.angle {
+                    ok = false;
+                    break;
+                }
+                let mid_uv = crate::plane::midpoint(get_uv(p), get_uv(q));
+                let Some(on) = carrier.point(mid_uv)? else {
+                    ok = false;
+                    break;
+                };
+                if crate::plane::distance(on, crate::plane::mid3(get_point(p), get_point(q)))
+                    > options.chord
+                {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+            let centre_uv = [
+                (get_uv(a)[0] + get_uv(b)[0] + get_uv(c)[0]) / 3.0,
+                (get_uv(a)[1] + get_uv(b)[1] + get_uv(c)[1]) / 3.0,
+            ];
+            let Some(on) = carrier.point(centre_uv)? else {
+                ok = false;
+                break;
+            };
+            let centre_pt = crate::plane::centroid3(get_point(a), get_point(b), get_point(c));
+            if crate::plane::distance(on, centre_pt) > options.chord {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            mesh.uv.extend(extra_uv);
+            mesh.points.extend(extra_points);
+            mesh.normals.extend(extra_normals);
+            mesh.scales.extend(extra_scales);
+            return Ok(Some(tris));
+        }
+    }
+    Ok(None)
 }
 
 fn layout<'ir>(
@@ -456,6 +796,7 @@ fn finish(
     coedges: Vec<CoedgeTrace>,
     deviation: f64,
     refinement_exhausted: bool,
+    sense_reversed: bool,
 ) -> FaceMesh {
     let smallest = DEGENERATE_AREA_RATIO * carrier.size * carrier.size;
     let mut triangles = Vec::new();
@@ -479,12 +820,14 @@ fn finish(
         }
         triangles.push(triangle);
     }
+    let mut fallback_normals = false;
     let normals = mesh
         .normals
         .iter()
         .zip(&accumulated)
         .map(|(surface, sum)| {
-            let fallback = unit(*sum).unwrap_or(Vector3::new(0.0, 0.0, 1.0));
+            let averaged = unit(*sum);
+            let fallback = averaged.unwrap_or(Vector3::new(0.0, 0.0, 1.0));
             match *surface {
                 Some(normal) => {
                     let oriented = scaled(normal, orientation);
@@ -494,7 +837,12 @@ fn finish(
                         oriented
                     }
                 }
-                None => fallback,
+                None => {
+                    if averaged.is_none() {
+                        fallback_normals = true;
+                    }
+                    fallback
+                }
             }
         })
         .collect();
@@ -505,6 +853,8 @@ fn finish(
         coedges,
         deviation,
         refinement_exhausted,
+        fallback_normals,
+        sense_reversed,
     }
 }
 

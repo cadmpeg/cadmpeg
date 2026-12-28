@@ -316,19 +316,11 @@ pub(crate) fn inventory(
     document: &RseInventory<'_>,
 ) -> Result<Inventory, CodecError> {
     let mut inventory = Inventory::default();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.version_major() else {
-            continue;
-        };
+    for (segment, version, table) in document.record_tables(&[SegmentKind::PmDc, SegmentKind::AmDc])
+    {
         if !matches!(version, 15..=31) {
             continue;
         }
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
         let token = segment.pair.token.key();
         let by_ordinal = table
             .records
@@ -343,9 +335,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.records,
                         payload,
-                        TYPE,
                         token,
-                        record.ordinal,
+                        record,
                         "admit Inventor spatial sketch record",
                     )?;
                     admitted.insert(record.ordinal);
@@ -389,9 +380,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.arcs,
                             payload,
-                            ARC_TYPE,
                             token,
-                            ordinal,
+                            member,
                             "admit Inventor spatial sketch arc",
                         )
                     }),
@@ -400,9 +390,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.splines,
                             payload,
-                            SPLINE_TYPE,
                             token,
-                            ordinal,
+                            member,
                             "admit Inventor spatial sketch spline",
                         )
                     }),
@@ -411,9 +400,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.routes,
                             payload,
-                            ROUTE_TYPE,
                             token,
-                            ordinal,
+                            member,
                             "admit Inventor spatial sketch route line",
                         )
                     }),
@@ -423,9 +411,8 @@ pub(crate) fn inventory(
                                 ctx,
                                 &mut inventory.ellipse_arcs,
                                 payload,
-                                ELLIPSE_ARC_TYPE,
                                 token,
-                                ordinal,
+                                member,
                                 "admit Inventor spatial sketch ellipse arc",
                             )
                         })
@@ -436,9 +423,8 @@ pub(crate) fn inventory(
                                 ctx,
                                 &mut inventory.copied_curves,
                                 payload,
-                                COPIED_CURVE_TYPE,
                                 token,
-                                ordinal,
+                                member,
                                 "admit Inventor spatial sketch copied curve",
                             )
                         })
@@ -456,9 +442,8 @@ pub(crate) fn inventory(
                                 ctx,
                                 &mut inventory.constraints,
                                 payload,
-                                member.type_id,
                                 token,
-                                ordinal,
+                                member,
                                 "admit Inventor spatial sketch constraint",
                             )
                         })

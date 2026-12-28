@@ -28,13 +28,9 @@ fn round_trip(ir: &CadIr) -> CadIr {
         coedge.pcurves.clear();
     }
     let ir = &ir;
-    let stream = cadmpeg_parasolid::xt::encode::write_transmit_stream(
-        ir,
-        &crate::writer::emitter_profile(
-            cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-        ),
-    )
-    .unwrap();
+    let stream =
+        cadmpeg_parasolid::xt::encode::write_transmit_stream(ir, &crate::writer::emitter_profile())
+            .unwrap();
     let mut native = crate::test_support::container::outer_header();
     native.extend(crate::test_support::container::make_block(
         0x20,
@@ -98,7 +94,7 @@ fn reversed_nurbs_edge(gap: f64) -> CadIr {
         if moved.contains(&point.id) {
             let p = point.position().get();
             let off = cadmpeg_ir::math::Point3::new(p.x + 0.6 * gap, p.y, p.z + 0.8 * gap);
-            point.set_position(cadmpeg_ir::units::FinitePoint3::new(off).unwrap());
+            point.set_position(cadmpeg_ir::scalar::FinitePoint3::new(off).unwrap());
         }
     }
     ir
@@ -107,7 +103,7 @@ fn reversed_nurbs_edge(gap: f64) -> CadIr {
 #[test]
 fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
     let ir = reversed_nurbs_edge(1.0e-3);
-    let source = cadmpeg_ir::validate_neutral(&ir).unwrap();
+    let source = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !format!("{:?}", source.findings).contains("runs against its curve"),
         "{:?}",
@@ -130,7 +126,7 @@ fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
         "{} edges, curves {kinds:#?}",
         decoded.geometry.edges.len()
     );
-    let report = cadmpeg_ir::validate_neutral(&decoded).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&decoded).unwrap();
     let findings = format!("{:?}", report.findings);
     assert!(!findings.contains("runs against its curve"), "{findings}");
 }

@@ -8,8 +8,8 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_check::draft::ModelDraft;
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -21,12 +21,12 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::frame::{rotate_about, turn, unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
@@ -273,7 +273,7 @@ impl SolidBuilder {
         ];
         let faces = self.faces.len();
         let mut draft = ModelDraft::new();
-        let failed = |error: cadmpeg_ir::draft::DraftError| error.to_string();
+        let failed = |error: cadmpeg_check::draft::DraftError| error.to_string();
         for point in self.points {
             identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&point.id));
             draft.insert(point).map_err(failed)?;

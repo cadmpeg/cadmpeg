@@ -6,8 +6,8 @@
 //!   [`AdditiveTraceTotals`]
 //! - Layer B: [`AsmIncrementalEngine`], [`AsmEngineSnapshot`],
 //!   [`AsmRewindCheckpoint`], [`AsmStepOutput`], [`AsmPagedArenas`],
-//!   [`PagedArena`], [`OrderKey`], [`DirtyEditManifest`], [`SubphaseId`],
-//!   [`InputSource`], [`WholeDecodeReason`], [`AsmStepPlan`] / [`StepPlan`].
+//!   [`PagedArena`], [`OrderKey`], [`DirtyEditManifest`],
+//!   [`WholeDecodeReason`], [`AsmStepPlan`] / [`StepPlan`].
 
 mod admission;
 mod engine;
@@ -22,14 +22,14 @@ pub use admission::{
     TrackedUnknownEntry,
 };
 pub use engine::{
-    decode_whole_state_local, decode_whole_unit_local, decode_whole_unit_scoped, AsmEngineSnapshot,
-    AsmIncrementalEngine, AsmPagedArenas, AsmRewindCheckpoint, AsmStepError, AsmStepInput,
-    AsmStepOutput, WaveExecutionOutput, WaveStepInput, WaveStepResult,
+    decode_whole_local, decode_whole_unit_scoped, AsmEngineSnapshot, AsmIncrementalEngine,
+    AsmPagedArenas, AsmRewindCheckpoint, AsmStepError, AsmStepInput, AsmStepOutput,
+    WaveExecutionOutput, WaveStepInput, WaveStepResult, WholeDecodeMode,
 };
 pub use paged::{PagedArena, SlotDiffEntry, SlotPagedMap};
 pub use types::{
-    AdditiveTraceTotals, ArenaDirtyKeys, ArenaKind, AsmSlotChange, AsmStepPlan, DirtyEditManifest,
-    InputSource, OrderKey, SlotRecord, StepPlan, SubphaseId, WholeDecodeReason,
+    materialize_slot_changes, AdditiveTraceTotals, ArenaDirtyKeys, ArenaKind, AsmSlotChange,
+    AsmStepPlan, DirtyEditManifest, OrderKey, SlotRecord, StepPlan, WholeDecodeReason,
 };
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, Surface
 use crate::ids::{ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::FiniteVector3;
+use crate::scalar::FiniteVector3;
 use crate::CadIr;
 
 fn rational_bicubic() -> NurbsSurface {
@@ -55,19 +55,17 @@ fn first_order_walk_has_the_bits_of_the_second_order_walk() {
         ProceduralSurfaceId::mint("test:model:procedural#offset").expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(rational_bicubic())),
-            source_object: None,
-        },
-        Surface {
-            id: offset.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(rational_bicubic())),
+        ),
+        Surface::new(
+            offset.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        },
+        ),
     ]);
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,

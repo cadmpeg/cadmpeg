@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, SlopeAngle};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{
     face_maker_class, face_maker_mode, Links, ReadBoolean, ReadProfile, ReadSelection,
@@ -194,7 +194,7 @@ fn part_extrusion(
     };
     let raw_direction = super::vector_property(ctx, properties, "Dir")?;
     let direction_magnitude = raw_direction.map(|direction| direction.get().norm());
-    let direction_mode = required!(super::enumeration_selector(ctx, properties, "DirMode", 0)?);
+    let direction_mode = required!(super::enumeration_selector(properties, "DirMode", 0));
     let (vector, source) = match direction_mode {
         0 => (
             Some(required!(UnitVector3::normalized(
@@ -216,7 +216,7 @@ fn part_extrusion(
         }
         2 => (
             profile_normal
-                .or(raw_direction.map(cadmpeg_ir::units::FiniteVector3::get))
+                .or(raw_direction.map(cadmpeg_ir::scalar::FiniteVector3::get))
                 .and_then(UnitVector3::normalized),
             ReadDirectionSource::ProfileNormal,
         ),
@@ -374,7 +374,7 @@ fn pad(
         profile_normal,
         ..
     } = &carried;
-    let legacy_two_lengths = legacy_two_lengths(ctx, properties)?;
+    let legacy_two_lengths = legacy_two_lengths(properties);
     let side = required!(side_type(ctx, properties)?);
     let read_side = |number| pad_side(ctx, kind, properties, links, number, legacy_two_lengths);
     let extent = match side {
@@ -527,7 +527,8 @@ fn pad_side(
     let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
     let angle = match (taper_angle(ctx, properties, names.taper)?, &termination) {
         (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
-        (angle, _) => angle,
+        (angle, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => angle,
+        (_, _) => None,
     };
     Ok(Some(ReadSide {
         names,
@@ -549,11 +550,10 @@ fn termination(
         0
     } else {
         required!(super::enumeration_selector(
-            ctx,
             properties,
             &format!("Type{suffix}"),
             0
-        )?)
+        ))
     };
     let offset = if crate::native::property(properties, &format!("Offset{suffix}")).is_some() {
         Some(Length::from_assigned_real(required!(super::scalar_named(
@@ -605,24 +605,21 @@ fn taper_angle(
     Ok(SlopeAngle::new(degrees.get().to_radians()))
 }
 
-fn legacy_two_lengths(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<bool, CodecError> {
-    Ok(crate::native::property(properties, "SideType").is_none()
-        && super::enumeration_selector(ctx, properties, "Type", 0)? == Some(4))
+fn legacy_two_lengths(properties: &[&PropertyRecord]) -> bool {
+    crate::native::property(properties, "SideType").is_none()
+        && super::enumeration_selector(properties, "Type", 0) == Some(4)
 }
 
 fn side_type(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
 ) -> Result<Option<u64>, CodecError> {
-    Ok(if legacy_two_lengths(ctx, properties)? {
+    Ok(if legacy_two_lengths(properties) {
         Some(1)
     } else if required!(super::bool_selector(ctx, properties, "Midplane", false)?) {
         Some(2)
     } else if crate::native::property(properties, "SideType").is_some() {
-        super::enumeration_selector(ctx, properties, "SideType", 0)?
+        super::enumeration_selector(properties, "SideType", 0)
     } else {
         Some(0)
     })

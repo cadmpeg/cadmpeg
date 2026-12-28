@@ -18,7 +18,7 @@ use crate::presentation::LINETYPE_TABLE;
 use crate::presentation::MODEL_ATTRIBUTES;
 use crate::settings::StandardUnit;
 use crate::settings::UnitBinding;
-use crate::test_support::test_dump::utf16_bytes;
+use crate::test_support::test_dump::{crc_chunk, utf16_bytes};
 use cadmpeg_ir::document::CadIr;
 
 fn with_test_context<R>(
@@ -72,11 +72,7 @@ fn modern_hatch_pattern_record(
     component.extend(5_i32.to_le_bytes());
     component.push(1);
     component.extend(utf16_bytes("modern hatch"));
-    component.extend(crc32fast::hash(&component).to_le_bytes());
-    let mut component_chunk = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    component_chunk
-        .extend((i64::try_from(component.len()).expect("fixture value fits i64")).to_le_bytes());
-    component_chunk.extend(component);
+    let component_chunk = crc_chunk(archive, MODEL_ATTRIBUTES, &component);
 
     let component_len = component_chunk.len();
     let mut body = component_chunk;
@@ -120,11 +116,7 @@ fn modern_linetype(archive: ArchiveVersion, always_model_distance: bool) -> Vec<
     component.extend(9_i32.to_le_bytes());
     component.push(1);
     component.extend(utf16_bytes("modern dash"));
-    component.extend(crc32fast::hash(&component).to_le_bytes());
-    let mut attributes = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    attributes
-        .extend((i64::try_from(component.len()).expect("fixture value fits i64")).to_le_bytes());
-    attributes.extend(component);
+    let attributes = crc_chunk(archive, MODEL_ATTRIBUTES, &component);
 
     let attr_len = attributes.len();
     let mut body = attributes;
@@ -293,12 +285,14 @@ fn assert_install_follows_unit_binding(
     );
     let scan = crate::container::scan_owned(bytes.clone()).expect("complete pattern document");
     let mut ir = CadIr::empty();
-    let installed = install(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-        &scan,
-        &mut ir,
-    )
+    let installed = crate::decode::with_expand_bytes(&bytes, |expand| {
+        install(
+            expand,
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            &mut ir,
+        )
+    })
     .expect("pattern install");
     let records = &ir.native.namespace_any("rhino").unwrap().arenas()[arena];
     assert_eq!(records.len(), usize::from(typed), "unit={unit:?}");
@@ -388,12 +382,14 @@ fn modern_hatch_pattern_uses_its_explicit_unit_binding() {
         );
         let scan = crate::container::scan_owned(bytes.clone()).expect("complete hatch document");
         let mut ir = CadIr::empty();
-        let installed = install(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            &mut ir,
-        )
+        let installed = crate::decode::with_expand_bytes(&bytes, |expand| {
+            install(
+                expand,
+                cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+                &scan,
+                &mut ir,
+            )
+        })
         .expect("hatch install");
         let hatch_patterns = &ir.native.namespace_any("rhino").unwrap().arenas()["hatch_patterns"];
         assert_eq!(

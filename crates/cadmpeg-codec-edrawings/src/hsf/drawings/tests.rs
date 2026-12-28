@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::attributes::AttributeValue;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
     CurveSource, CurveVisibility, DrawingCurveGeometry, DrawingDefinition, ScaleFrom,
     ViewDerivation,
@@ -17,6 +17,7 @@ use cadmpeg_ir::pmi::{
     HorizontalAnchor, Placement, PmiDefinition, PresentationForm, VerticalAnchor,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::SourceMeta;
 
 use super::super::emit;
 use super::super::structure::Structure;
@@ -161,7 +162,7 @@ fn decode_synthetic(bytes: &[u8]) -> (CadIr, Vec<LossNote>, bool) {
     )
     .expect("emit succeeds");
     ir.finalize();
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate succeeds");
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validate succeeds");
     assert!(
         report
             .findings

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::{ArenaClass, ContentScope};
-use cadmpeg_core::serde_erase::json;
-
-use crate::document::{ArenaName, EntityRewrite, Model, ScopeViolation, SourceMeta, Topology};
+use crate::arenas::home::EntityRewrite;
+use crate::brep::Topology;
+use crate::document::{ArenaName, Model, ScopeViolation};
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -11,11 +10,12 @@ use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point3, Vector3};
-use crate::validate::validate_neutral;
-use crate::{diff, CadIr};
+use crate::provenance::SourceMeta;
+use crate::CadIr;
+use cadmpeg_core::decode::{ArenaClass, ContentScope};
+use cadmpeg_core::serde_erase::json;
 
 mod append;
 mod scope;
@@ -33,18 +33,16 @@ fn procedural_owner_maps_agree_with_the_owner_scan() {
         ("second-shared", Some("shared")),
         ("solved", None),
     ] {
-        model.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("test:model:curve#{key}")).expect("valid identity"),
-            geometry: match owner {
+        model.curves.push(Curve::new(
+            CurveId::mint(format!("test:model:curve#{key}")).expect("valid identity"),
+            match owner {
                 Some(owner) => CurveGeometry::Procedural {
                     construction: construction(owner),
                     cache: None,
                 },
                 None => CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             },
-            source_object: None,
-        });
+        ));
     }
     let owners = model.procedural_curve_owners();
     for key in ["unique", "shared", "missing"] {
@@ -141,37 +139,14 @@ fn entity_schema_registry_covers_arenas_and_unit_cube_references_resolve() {
 }
 
 #[test]
-fn arena_registry_drives_counts_and_diff_dispatch() {
-    let ir = unit_cube().expect("valid unit cube fixture");
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    let diff_kinds = diff(&ir, &ir)
-        .per_arena
-        .into_iter()
-        .map(|arena| arena.kind.to_string())
-        .collect::<Vec<_>>();
-
-    let arena_names = ArenaName::ALL
-        .iter()
-        .map(|arena| arena.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(&diff_kinds[..ArenaName::ALL.len()], arena_names);
-    for name in &arena_names {
-        assert!(
-            report.entity_counts.contains_key(*name),
-            "entity counts omitted registered arena {name}"
-        );
-    }
-}
-
-#[test]
 fn procedural_carrier_ownership_preserves_the_flat_cadir_wire() {
     let mut ir = CadIr::empty();
     let surface = SurfaceId::mint("test:model:surface#cache").expect("valid identity");
     let surface_construction =
         ProceduralSurfaceId::mint("test:model:surface-construction#cache").expect("valid identity");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             crate::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(1.0, 2.0, 3.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -179,8 +154,7 @@ fn procedural_carrier_ownership_preserves_the_flat_cadir_wire() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_surface(
             &surface,
@@ -198,15 +172,13 @@ fn procedural_carrier_ownership_preserves_the_flat_cadir_wire() {
     let curve = CurveId::mint("test:model:curve#direct").expect("valid identity");
     let curve_construction =
         ProceduralCurveId::mint("test:model:curve-construction#direct").expect("valid identity");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Procedural {
             construction: curve_construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,
@@ -245,11 +217,10 @@ fn procedural_surface_attachment_moves_solved_cache() {
     let owner = SurfaceId::mint("test:model:surface#1").unwrap();
     let construction = ProceduralSurfaceId::mint("test:model:surface-construction#1").unwrap();
     let mut base = CadIr::empty();
-    base.geometry.surfaces.push(Surface {
-        id: owner.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    base.geometry.surfaces.push(Surface::new(
+        owner.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
     let procedural = ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Unknown {
@@ -289,14 +260,10 @@ fn procedural_curve_attachment_moves_solved_cache() {
     let owner = CurveId::mint("test:model:curve#1").unwrap();
     let construction = ProceduralCurveId::mint("test:model:curve-construction#1").unwrap();
     let mut base = CadIr::empty();
-    base.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: owner.clone(),
-        geometry: CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Unknown {
-            record: None,
-        }),
-        source_object: None,
-    });
+    base.geometry.curves.push(Curve::new(
+        owner.clone(),
+        CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Unknown { record: None }),
+    ));
     let procedural = ProceduralCurve::new(
         construction,
         ProceduralCurveDefinition::Exact { cache: None },
@@ -379,7 +346,7 @@ fn json_round_trip_preserves_ulp_edge_scalars_exactly() {
     {
         let moved = point.position().get();
         point.set_position(
-            crate::units::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
+            crate::scalar::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
                 .expect("a finite position is a point"),
         );
     }
@@ -720,12 +687,10 @@ fn repeated_finalize_admits_thousands_of_sorted_long_identities() {
     let mut geometry = Topology::default();
     let suffix = "x".repeat(128);
     for index in 0..4096 {
-        geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("test:model:curve#{index:04}{suffix}")).unwrap(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        geometry.curves.push(Curve::new(
+            CurveId::mint(format!("test:model:curve#{index:04}{suffix}")).unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
     }
     let before = geometry.clone();
     let arena = DecodeArena::new();
@@ -746,18 +711,20 @@ fn a_model_reference_into_the_design_outside_the_scope_is_refused() {
     use crate::references::InstanceTarget;
 
     let attribute = |target: InstanceTarget<AttributeTarget>, values| SourceAttribute {
-        id: crate::ids::AttributeId::mint("synthetic:test:attribute#part-number").unwrap(),
-        target,
-        name: "Part Number".into(),
         values,
+        ..SourceAttribute::new(
+            crate::ids::AttributeId::mint("synthetic:test:attribute#part-number").unwrap(),
+            target,
+            "Part Number".into(),
+        )
     };
     let configuration =
         crate::design::ids::ConfigurationId::mint("synthetic:test:configuration#large").unwrap();
     let state = crate::design::refs::StateRef {
         configuration: Some(configuration.clone()),
-        of: crate::design::refs::Evaluated::Tool(
+        ..crate::design::refs::StateRef::new(crate::design::refs::Evaluated::Tool(
             crate::design::ids::FeatureId::mint("synthetic:test:feature#cut").unwrap(),
-        ),
+        ))
     };
     let attributes = ArenaName::parse("attributes").unwrap();
     for record in [
@@ -826,16 +793,15 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
     ir.set_scope(ContentScope::geometry());
     ir.model
         .solver_settings
-        .push(crate::physics::solver::SolverSettings {
-            id: crate::ids::SolverSettingsId::mint("synthetic:test:solver#joint").unwrap(),
-            solver: "physx".to_owned(),
-            schema: "PhysxJointAPI".to_owned(),
-            target: crate::physics::solver::SolverTarget::Joint {
+        .push(crate::physics::solver::SolverSettings::new(
+            crate::ids::SolverSettingsId::mint("synthetic:test:solver#joint").unwrap(),
+            "physx".to_owned(),
+            "PhysxJointAPI".to_owned(),
+            crate::physics::solver::SolverTarget::Joint {
                 joint: crate::design::ids::FeatureId::mint("synthetic:test:feature#hinge").unwrap(),
             }
             .into(),
-            values: std::collections::BTreeMap::new(),
-        });
+        ));
     assert_eq!(
         ir.scope_violations(),
         [ScopeViolation::Referenced {
@@ -845,44 +811,6 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
     );
     ir.set_scope(ContentScope::design());
     assert!(ir.scope_violations().is_empty());
-}
-
-#[test]
-fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
-    let ir = unit_cube().expect("valid unit cube fixture");
-    let sorted = json::to_value(&ir).expect("a sorted document writes");
-    assert!(ir.geometry.points.len() >= 2);
-
-    let mut unsorted = ir.clone();
-    unsorted.geometry.points.swap(0, 1);
-    let report = validate_neutral(&unsorted).expect("validate in memory");
-    assert!(report
-        .findings
-        .iter()
-        .any(|finding| finding.check == crate::report::check::Check::ArenaOrder));
-    assert_eq!(
-        json::to_value(&unsorted).expect("an unsorted document writes"),
-        sorted
-    );
-    let mut repeated = ir.clone();
-    let mut later = repeated.geometry.points[0].clone();
-    later
-        .set_position(crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"));
-    repeated.geometry.points.insert(0, later);
-    let wire = json::to_value(&repeated).expect("a repeated id writes");
-    let points = wire["geometry"]["points"].as_array().unwrap();
-    assert_eq!(points.len(), ir.geometry.points.len() + 1);
-    assert_eq!(points[0]["position"]["x"].as_f64(), Some(1.0));
-    assert_eq!(points[0]["position"]["y"].as_f64(), Some(2.0));
-    assert_eq!(points[0]["position"]["z"].as_f64(), Some(3.0));
-
-    let mut swapped = sorted;
-    swapped["geometry"]["points"]
-        .as_array_mut()
-        .unwrap()
-        .swap(0, 1);
-    assert!(CadIr::from_json(&swapped.to_string()).is_err());
-    assert!(CadIr::from_json(&wire.to_string()).is_err());
 }
 
 #[test]
@@ -921,12 +849,10 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
     let mut ir = unit_cube().unwrap();
     let mut records = Vec::new();
     for at in (0..2049).rev() {
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("test:model:curve#{at:04}")).unwrap(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint(format!("test:model:curve#{at:04}")).unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         records.push(
             NativeRecord::from_typed(&cadmpeg_core::json!({
                 "id": format!("test:model:item#{:04}", at / 2),
@@ -953,7 +879,7 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
     );
     let expected = crate::hash::finite_json::to_canonical_json_string(&serial).unwrap();
     let spool = Buffer::default();
-    let (rendered, bounds) = crate::hash::spooled_canonical_json(&ir, &spool).unwrap();
+    let (rendered, bounds) = crate::document_digest::spooled_canonical_json(&ir, &spool).unwrap();
     assert!(bounds.records.is_empty() && bounds.outside.is_empty());
     assert_eq!(
         rendered.content_digest().to_string(),
@@ -964,7 +890,7 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
 
 #[test]
 fn repeated_ids_parallel_matches_serial() {
-    use crate::document::DifferingCopies;
+    use crate::arenas::DifferingCopies;
     use crate::native::NativeRecord;
 
     let mut ir = CadIr::empty();
@@ -993,7 +919,7 @@ fn repeated_ids_parallel_matches_serial() {
         let serial_rep = serial.repeated_ids_on(differing, 1);
         let parallel_rep = parallel.repeated_ids_on(differing, 4);
         assert_eq!(parallel, serial, "{differing:?}");
-        let keys = |v: Vec<crate::document::RepeatedId>| -> Vec<(String, usize)> {
+        let keys = |v: Vec<crate::arenas::RepeatedId>| -> Vec<(String, usize)> {
             v.into_iter().map(|r| (r.id, r.copies)).collect()
         };
         assert_eq!(keys(parallel_rep), keys(serial_rep), "{differing:?}");

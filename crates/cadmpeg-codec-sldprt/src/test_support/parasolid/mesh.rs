@@ -146,12 +146,11 @@ pub(crate) fn mesh_body_sequence(body_count: u16, faces_per_body: u16) -> Vec<u8
 pub(crate) fn decoded_mesh_tetrahedron_stream() -> Vec<u8> {
     use cadmpeg_ir::geometry::sampled::PolygonalSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::ids::TessellationId;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::tessellation::{
-        Meshed, ShadedVertex, Tessellation, TessellationId, TessellationMesh,
-    };
+    use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
     use cadmpeg_ir::topology::{FaceLoops, Shell};
-    use cadmpeg_parasolid::xt::encode::{write_transmit_stream, SchemaDiscriminant};
+    use cadmpeg_parasolid::xt::encode::write_transmit_stream;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("example cube");
     let model = &mut ir.geometry;
@@ -204,11 +203,8 @@ pub(crate) fn decoded_mesh_tetrahedron_stream() -> Vec<u8> {
         faces: vec![face_id],
     });
     ir.model.tessellations.push(tessellation);
-    write_transmit_stream(
-        &ir,
-        &crate::writer::emitter_profile(SchemaDiscriminant::SchSw33103),
-    )
-    .expect("encode mesh transmit stream")
+    write_transmit_stream(&ir, &crate::writer::emitter_profile())
+        .expect("encode mesh transmit stream")
 }
 
 pub(crate) fn received_mesh_tetrahedron_pair() -> (Vec<u8>, Vec<u8>) {

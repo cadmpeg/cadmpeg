@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::{
     decode::{unique_entries, unique_index, DecodeContext, View},
@@ -25,6 +26,8 @@ use super::operation::{Operation, Operations};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{state_content_header, u32_list, PmDcReference};
 use crate::reader::Cursor;
+use crate::records::RseRecordTable;
+use crate::units::MM_PER_CM;
 
 pub(super) const SELECTOR_TYPE: [u8; 16] = [
     0x2c, 0x81, 0xaa, 0x03, 0xd2, 0x11, 0xff, 0x26, 0x00, 0x08, 0x1f, 0xbb, 0x32, 0xa3, 0xdc, 0x09,
@@ -127,10 +130,7 @@ pub(in crate::feature) enum Surface {
     },
 }
 
-const EPS_CYLINDER_SINE: f64 = 1e-9;
-const EPS_THREAD_DIAMETER_MM: f64 = 1e-6;
-const MM_PER_ARCHIVE_LENGTH: f64 = 10.0;
-const EPS_CONE_RATIO: f64 = 1e-9;
+use crate::units::{EPS_COARSE, EPS_EXACT};
 
 pub(super) fn parse(
     ctx: &DecodeContext<'_>,
@@ -232,6 +232,37 @@ pub(super) fn parse_direct(
     }))
 }
 
+/// The records of one segment that the links of its selectors can name.
+pub(super) struct SelectorTargets {
+    types: HashMap<u32, Option<[u8; 16]>>,
+    body_sources: HashMap<u32, Option<u32>>,
+}
+
+impl SelectorTargets {
+    pub(super) fn of(table: &RseRecordTable<'_>, version: u8) -> Self {
+        let records = || table.records.iter();
+        Self {
+            types: unique_index(records().map(|record| (record.ordinal, record.type_id))),
+            body_sources: unique_index(
+                records()
+                    .filter(|record| record.type_id == BODY_TYPE)
+                    .filter_map(|record| {
+                        let source = crate::pmdc::state_source_index(record.payload, version);
+                        Some((record.ordinal, source.ok()?))
+                    }),
+            ),
+        }
+    }
+
+    pub(super) fn type_at(&self, ordinal: u32) -> Option<[u8; 16]> {
+        self.types.get(&ordinal).copied().flatten()
+    }
+
+    pub(super) fn body_source_at(&self, ordinal: u32) -> Option<u32> {
+        self.body_sources.get(&ordinal).copied().flatten()
+    }
+}
+
 pub(super) fn selector_links(
     [body, item, context]: [PmDcReference; 3],
     body_source: u32,
@@ -264,7 +295,7 @@ pub(super) fn links(
 
 fn is_surface(record: &Record, kind: &str) -> bool {
     record.head() == kind
-        || (super::edge_selection::history_section(&record.name)
+        || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == kind))
 }
 
@@ -293,7 +324,7 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
     else {
         return Surface::Other;
     };
-    if ratio.is_finite() && (ratio - 1.0).abs() > EPS_CONE_RATIO {
+    if ratio.is_finite() && (ratio - 1.0).abs() > EPS_EXACT {
         return Surface::Other;
     }
     let radius = major.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
@@ -311,11 +342,11 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
 fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<InlineSurface> {
     match classify_surface(face, by_index) {
         Surface::Plane => (),
-        Surface::Cone { sine, .. } if sine.abs() <= EPS_CYLINDER_SINE => (),
+        Surface::Cone { sine, .. } if sine.abs() <= EPS_EXACT => (),
         _ => return None,
     }
     let mut surface = surface_record(face, by_index)?.clone();
-    if super::edge_selection::history_section(&surface.name) {
+    if KernelFamily::of_history_section_end(&surface.name).is_some() {
         if let Some(Token::Ident(kind)) = surface.tokens.first() {
             surface.name = kind.to_string();
         }
@@ -365,7 +396,7 @@ fn surface_signature<'a>(
 
 fn is_face(record: &Record) -> bool {
     record.head() == "face"
-        || (super::edge_selection::history_section(&record.name)
+        || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "face"))
 }
 
@@ -597,6 +628,7 @@ pub(crate) fn selection_sources<'a>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     MoveFace,
+    DeleteFace,
     Extrusion,
     Shell,
     Draft,
@@ -609,6 +641,7 @@ impl Kind {
     fn of(operation: &Operation) -> Option<Self> {
         match operation {
             Operation::MoveFaces { .. } => Some(Self::MoveFace),
+            Operation::DeleteFaces { .. } => Some(Self::DeleteFace),
             Operation::Shell { .. } => Some(Self::Shell),
             Operation::Draft { .. } => Some(Self::Draft),
             Operation::Thread { .. } => Some(Self::Thread),
@@ -628,12 +661,9 @@ fn thread_diameter(operation: &Operation) -> Option<f64> {
 
 fn thread_surface_admitted(surface: Surface, diameter: Option<f64>) -> bool {
     match surface {
-        Surface::Cone { sine, radius, .. } if sine.abs() > EPS_CYLINDER_SINE && radius > 0.0 => {
-            true
-        }
-        Surface::Cone { radius, .. } => diameter.is_none_or(|diameter| {
-            (2.0 * radius * MM_PER_ARCHIVE_LENGTH - diameter).abs() <= EPS_THREAD_DIAMETER_MM
-        }),
+        Surface::Cone { sine, radius, .. } if sine.abs() > EPS_EXACT && radius > 0.0 => true,
+        Surface::Cone { radius, .. } => diameter
+            .is_none_or(|diameter| (2.0 * radius * MM_PER_CM - diameter).abs() <= EPS_COARSE),
         Surface::Plane | Surface::Other => false,
     }
 }
@@ -647,11 +677,10 @@ fn thread_tolerance_used(surface: Surface, diameter: Option<f64>) -> bool {
     else {
         return false;
     };
-    let cylinder = sine.abs() <= EPS_CYLINDER_SINE;
+    let cylinder = sine.abs() <= EPS_EXACT;
     (ratio.is_finite() && ratio != 1.0)
         || (cylinder && sine != 0.0)
-        || (cylinder
-            && diameter.is_some_and(|diameter| 2.0 * radius * MM_PER_ARCHIVE_LENGTH != diameter))
+        || (cylinder && diameter.is_some_and(|diameter| 2.0 * radius * MM_PER_CM != diameter))
 }
 
 fn thread_ratio_nonfinite(surface: Surface) -> bool {
@@ -667,27 +696,9 @@ pub(crate) fn project(
     if inventory.edge_inputs.faces.is_empty() {
         return Ok(());
     }
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
-    let properties = unique_index(
-        inventory
-            .properties
-            .iter()
-            .map(|property| (property.id(), property)),
-    );
-    let by_ordinal = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
+    let sources = crate::record_identity::records_by_id(&inventory.features);
+    let properties = crate::record_identity::records_by_id(&inventory.properties);
+    let by_ordinal = crate::record_identity::record_index(&inventory.properties);
     for node in nodes {
         let (Some(Some(source)), Some(operation)) = (
             sources.get(&node.record).copied(),
@@ -857,9 +868,7 @@ pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::
         })
         .count();
     let mut notes = Vec::new();
-    if count > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.note(format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
-    }
+    notes.extend(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.counted(count, |count| format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
     for operation in operations.values() {
         for end in super::extrusion::terminations(operation) {
             if matches!(
@@ -945,30 +954,14 @@ pub(crate) fn assumption_losses(
     let tolerated = thread_count(&thread_tolerance_used);
     let nonfinite = thread_count(&|surface, _| thread_ratio_nonfinite(surface));
     let mut notes = Vec::new();
-    if selecting > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinInputRevisionAssumed.note(format!("{selecting} face-selecting feature(s) keep historical face selections; the join does not establish the stored body state of a matched revision, so the selection assumes that the revision represents the input face of the feature.")));
-    }
-    if repeated > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinRepeatedAttribute.note(format!("{repeated} face-selecting feature(s) select a face through a matching attribute that repeats on its owner; the selection assumes that the copies state one selection.")));
-    }
-    if modified > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinStateAssumed.note(format!("{modified} face-selecting feature(s) select a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
-    }
-    if unshared > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinUnsharedFamily.note(format!("{unshared} face-selecting feature(s) select a face with a generated-name family that shares no feature with the selector; the selection assumes that another family of the face identifies it.")));
-    }
-    if nonfinite > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinThreadRatioNonfinite.note(format!("{nonfinite} Thread feature(s) select a cone face whose stored axis ratio is not a finite number; the selection assumes that the face is a circular cone.")));
-    }
-    if tolerated > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinThreadToleranceAssumed.note(format!("{tolerated} Thread feature(s) select a face within the tolerances of the cone axis ratio, the cylinder sine, or the stated diameter; the selection assumes that the difference is rounding.")));
-    }
-    if identical > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinIdenticalOwners.note(format!("{identical} face-selecting feature(s) select a face through a selector pair with several matched owners of identical surface geometry; the selection takes the owner with the lowest entity index.")));
-    }
-    if qualifier > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceMatchQualifierAssumed.note(format!("{qualifier} face-selecting feature(s) select a face through a matching attribute whose last integer is not one; the selection assumes that the qualifier does not change the matched face.")));
-    }
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinInputRevisionAssumed.counted(selecting, |selecting| format!("{selecting} face-selecting feature(s) keep historical face selections; the join does not establish the stored body state of a matched revision, so the selection assumes that the revision represents the input face of the feature.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinRepeatedAttribute.counted(repeated, |repeated| format!("{repeated} face-selecting feature(s) select a face through a matching attribute that repeats on its owner; the selection assumes that the copies state one selection.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinStateAssumed.counted(modified, |modified| format!("{modified} face-selecting feature(s) select a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinUnsharedFamily.counted(unshared, |unshared| format!("{unshared} face-selecting feature(s) select a face with a generated-name family that shares no feature with the selector; the selection assumes that another family of the face identifies it.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinThreadRatioNonfinite.counted(nonfinite, |nonfinite| format!("{nonfinite} Thread feature(s) select a cone face whose stored axis ratio is not a finite number; the selection assumes that the face is a circular cone.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinThreadToleranceAssumed.counted(tolerated, |tolerated| format!("{tolerated} Thread feature(s) select a face within the tolerances of the cone axis ratio, the cylinder sine, or the stated diameter; the selection assumes that the difference is rounding.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinIdenticalOwners.counted(identical, |identical| format!("{identical} face-selecting feature(s) select a face through a selector pair with several matched owners of identical surface geometry; the selection takes the owner with the lowest entity index.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceMatchQualifierAssumed.counted(qualifier, |qualifier| format!("{qualifier} face-selecting feature(s) select a face through a matching attribute whose last integer is not one; the selection assumes that the qualifier does not change the matched face.")));
     notes
 }
 

@@ -8,7 +8,7 @@ use crate::sketch::read::ReadSketch;
 use crate::test_support::origin_plane_sketch;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_test_support::ids::mint;
 
 fn plane_sketch(id: &SketchId) -> ReadSketch {
@@ -28,7 +28,7 @@ fn line_entity(id: &SketchId, name: &str, start: Point2, end: Point2) -> ReadEnt
             start: FinitePoint2::new(start).expect("start"),
             end: FinitePoint2::new(end).expect("end"),
         }),
-        construction: false,
+        construction: Some(false),
         native_ref: None,
         endpoint_refs: Vec::new(),
     }
@@ -211,7 +211,7 @@ mod whole_curve {
         let twin = line(&id, "twin", (30.0, 0.0), (0.0, 0.0));
         assert!(run(&[long.clone(), twin], &edge).is_none());
         let mut construction = long.clone();
-        construction.construction = true;
+        construction.construction = Some(true);
         assert!(run(&[construction], &edge).is_none());
         assert!(run(
             std::slice::from_ref(&long),
@@ -307,8 +307,8 @@ mod selected_path {
         assert_eq!(selected(&path), Some([named].as_slice()));
         assert_eq!(path.names, [5]);
         assert_eq!(
-            path.curves,
-            [PathCurve::Line {
+            path.spans.iter().map(|span| span.curve).collect::<Vec<_>>(),
+            [SweepCurve::Line {
                 start: Point3::new(0.0, 0.0, 0.0),
                 end: Point3::new(30.0, 0.0, 0.0),
             }]
@@ -337,7 +337,6 @@ mod selected_path {
             assert!(matches!(&path.reference, PathRead::Native(value) if value == "native"));
             assert_eq!(path.names, [5, 6]);
             assert_eq!(path.endpoints, [Point3::new(0.0, 0.0, 0.0), end]);
-            assert!(path.curves.is_empty());
             assert!(path.spans.is_empty());
             assert!(!path.tangent);
         }
@@ -350,7 +349,7 @@ mod selected_path {
         assert_eq!(selected(&path), Some([named].as_slice()));
         let ambiguous = resolve(false, true).expect("path");
         assert!(selected(&ambiguous).is_none());
-        assert!(ambiguous.curves.is_empty());
+        assert!(ambiguous.spans.is_empty());
     }
 
     type Segment<'a> = (&'a str, (f64, f64), (f64, f64));
@@ -463,7 +462,7 @@ mod selected_path {
                 center: FinitePoint2::new(Point2::new(10.0, 5.0)).expect("center"),
                 radius: cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("radius"),
             }),
-            construction: false,
+            construction: Some(false),
             native_ref: None,
             endpoint_refs: Vec::new(),
         };
@@ -615,4 +614,12 @@ fn a_corner_a_cusp_and_an_arc_without_a_middle_do_not_continue_the_path() {
         &[first, apart],
         &[first_curve, apart_curve]
     ));
+}
+
+#[test]
+fn open_run_refuses_a_path_that_visits_a_vertex_three_times() {
+    let (a_b, _) = line_edge([0.0, 0.0, 0.0], [10.0, 0.0, 0.0]);
+    let (b_c, _) = line_edge([10.0, 0.0, 0.0], [10.0, 10.0, 0.0]);
+    let (c_b, _) = line_edge([10.0, 10.0, 0.0], [10.0, 0.0, 0.0]);
+    assert!(super::open_run(&[a_b, b_c, c_b]).is_none());
 }

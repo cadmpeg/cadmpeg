@@ -3,9 +3,9 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{
     allow_multi, Links, ReadBoolean, ReadLinePick, ReadMultiFace, ReadProfile, ReadSelection,
@@ -49,7 +49,7 @@ pub(super) fn read(
 ) -> Result<Option<ReadHelicalSweep>, CodecError> {
     let scalar = |name: &str| super::scalar_named(ctx, properties, name);
     let flag = |name: &str| super::bool_selector(ctx, properties, name, false);
-    let mode = match required!(super::enumeration_selector(ctx, properties, "Mode", 0)?) {
+    let mode = match required!(super::enumeration_selector(properties, "Mode", 0)) {
         0 => ReadHelixMode::PitchHeightAngle,
         1 => ReadHelixMode::PitchTurnsAngle,
         2 => ReadHelixMode::HeightTurnsAngle,

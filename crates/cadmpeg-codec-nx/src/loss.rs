@@ -43,6 +43,8 @@ cadmpeg_ir::loss_codes! {
     EdgeIntervalReanchored => ("topology.edge-interval-reanchored", Warning, TopologyNotTransferred),
     EdgeIntervalOffChart => ("topology.edge-interval-off-chart", Warning, TopologyNotTransferred),
     EdgeIntervalDropped => ("topology.edge-interval-dropped", Warning, TopologyNotTransferred),
+    RingEdgeStartConflict => ("topology.ring-edge-start-conflict", Warning, TopologyNotTransferred),
+    PcurveIntervalDropped => ("topology.pcurve-interval-dropped", Warning, TopologyNotTransferred),
     CarrierBlendSubtypeAssumed => ("carrier.blend-subtype-assumed", Warning, ObjectRecordsUntransferred),
     CarrierBlendSectionOrderAssumed => ("carrier.blend-section-order-assumed", Warning, ObjectRecordsUntransferred),
     CarrierLinearPcurveExtensionAssumed => ("carrier.linear-pcurve-extension-assumed", Warning, ObjectRecordsUntransferred),
@@ -59,6 +61,7 @@ cadmpeg_ir::loss_codes! {
     IntersectionChartParametersAssumed => ("intersection.chart-parameters-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionChartTrimBoundAssumed => ("intersection.chart-trim-bound-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionOffEdgeBoundaryAssumed => ("intersection.off-edge-boundary-assumed", Warning, ObjectRecordsUntransferred),
+    IntersectionCacheToleranceRaised => ("intersection.cache-tolerance-raised", Warning, ObjectRecordsUntransferred),
     IntersectionCacheToleranceUnverified => ("intersection.cache-tolerance-unverified", Warning, ObjectRecordsUntransferred),
     IntersectionRecordsOpaque => ("intersection.records-opaque", Warning, ObjectRecordsUntransferred),
     IntersectionIdentityDuplicated => ("intersection.identity-duplicated", Warning, ObjectRecordsUntransferred),
@@ -78,6 +81,7 @@ cadmpeg_ir::loss_codes! {
     AttributeListUnresolved => ("attribute.list-unresolved", Warning, AttributesNotTransferred),
     AttributeRecordUnresolved => ("attribute.record-unresolved", Warning, AttributesNotTransferred),
     FeatureSuppressionUnresolved => ("feature.suppression-unresolved", Warning, FeatureHistoryRetained),
+    FeatureStateOmitted => ("feature.state-omitted", Warning, FeatureHistoryRetained),
     ConfigurationStateUnresolved => ("configuration.state-unresolved", Warning, FeatureHistoryRetained),
     ExpressionParameterIncomplete => ("expression.parameter-incomplete", Warning, FeatureHistoryRetained),
     FeatureNativeKindRetained => ("feature.native-kind-retained", Warning, FeatureHistoryRetained),
@@ -115,6 +119,8 @@ cadmpeg_ir::loss_codes! {
     TopologyBodyFieldsUnprojected => ("topology.body-fields-unprojected", Warning, TopologyNotTransferred),
     TopologyBodyChildPartsAssumed => ("topology.body-child-parts-assumed", Warning, TopologyNotTransferred),
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
+    /// A Parasolid GROUP has an ambiguous node identity or a broken membership chain.
+    GroupMembershipUnresolved => ("topology.group-membership-unresolved", Warning, TopologyNotTransferred),
     TopologyWireNotTransferred => ("topology.wire-not-transferred", Warning, TopologyNotTransferred),
     TopologyCoedgeCurveUnresolved => ("topology.coedge-curve-unresolved", Warning, TopologyNotTransferred),
     GeometryPcurveNotTransferred => ("geometry.pcurve-not-transferred", Warning, PcurveOmitted),
@@ -234,6 +240,9 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::IntersectionOffEdgeBoundaryAssumed { .. } => {
             NxLossCode::IntersectionOffEdgeBoundaryAssumed
         }
+        XtLoss::IntersectionCacheToleranceRaised { .. } => {
+            NxLossCode::IntersectionCacheToleranceRaised
+        }
         XtLoss::IntersectionCacheToleranceUnverified { .. } => {
             NxLossCode::IntersectionCacheToleranceUnverified
         }
@@ -244,6 +253,8 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::EdgeIntervalReanchored { .. } => NxLossCode::EdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => NxLossCode::EdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => NxLossCode::EdgeIntervalDropped,
+        XtLoss::RingEdgeStartConflict { .. } => NxLossCode::RingEdgeStartConflict,
+        XtLoss::PcurveIntervalDropped { .. } => NxLossCode::PcurveIntervalDropped,
         XtLoss::ChartParametersAssumed { .. } => NxLossCode::IntersectionChartParametersAssumed,
         XtLoss::ChartTrimBounded { .. } => NxLossCode::IntersectionChartTrimBoundAssumed,
         XtLoss::PcurveDomainExtended { .. } => NxLossCode::CarrierLinearPcurveExtensionAssumed,
@@ -315,6 +326,8 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
+                "topology.ring-edge-start-conflict",
+                "topology.pcurve-interval-dropped",
                 "carrier.blend-subtype-assumed",
                 "carrier.blend-section-order-assumed",
                 "carrier.linear-pcurve-extension-assumed",
@@ -329,6 +342,7 @@ mod tests {
                 "intersection.chart-parameters-assumed",
                 "intersection.chart-trim-bound-assumed",
                 "intersection.off-edge-boundary-assumed",
+                "intersection.cache-tolerance-raised",
                 "intersection.cache-tolerance-unverified",
                 "intersection.records-opaque",
                 "intersection.identity-duplicated",
@@ -345,6 +359,7 @@ mod tests {
                 "attribute.list-unresolved",
                 "attribute.record-unresolved",
                 "feature.suppression-unresolved",
+                "feature.state-omitted",
                 "configuration.state-unresolved",
                 "expression.parameter-incomplete",
                 "feature.native-kind-retained",
@@ -382,6 +397,7 @@ mod tests {
                 "topology.body-fields-unprojected",
                 "topology.body-child-parts-assumed",
                 "topology.record-unresolved",
+                "topology.group-membership-unresolved",
                 "topology.wire-not-transferred",
                 "topology.coedge-curve-unresolved",
                 "geometry.pcurve-not-transferred",
@@ -459,6 +475,21 @@ mod tests {
                     gap: 0.5,
                 },
                 NxLossCode::EdgeIntervalOffChart,
+            ),
+            (
+                XtLoss::RingEdgeStartConflict {
+                    stream: 1,
+                    count: 2,
+                    gap: 0.5,
+                },
+                NxLossCode::RingEdgeStartConflict,
+            ),
+            (
+                XtLoss::PcurveIntervalDropped {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::PcurveIntervalDropped,
             ),
             (
                 XtLoss::PcurveDomainExtended {

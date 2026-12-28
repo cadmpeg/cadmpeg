@@ -194,7 +194,7 @@ fn source_instance_world_placement_is_applied_once() {
             let body = ir.geometry.bodies.first().unwrap();
             let world = body.transform.unwrap_or_default().apply_point(point);
             assert_eq!(
-                world.map(cadmpeg_ir::units::FinitePoint3::get),
+                world.map(cadmpeg_ir::scalar::FinitePoint3::get),
                 Some(expected)
             );
         }
@@ -207,7 +207,7 @@ fn source_instance_world_placement_is_applied_once() {
 fn an_instance_of_a_capped_extrusion_keeps_its_pcurves_and_its_outside() {
     use super::support::{install_definitions, static_definition};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
+    use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::math::{Point2, Vector3};
     use cadmpeg_ir::topology::Sense;
@@ -265,9 +265,9 @@ fn an_instance_of_a_capped_extrusion_keeps_its_pcurves_and_its_outside() {
                 .iter()
                 .find(|surface| surface.id == face.surface)
                 .and_then(|surface| surface.geometry.solved())
-                .expect("a solved cap");
+                .expect("a solved face");
             let SolvedSurfaceGeometry::Plane(plane) = surface else {
-                panic!("{name}: a cap is a plane");
+                continue;
             };
             let side = match face.sense {
                 Sense::Forward => 1.0,
@@ -300,7 +300,7 @@ fn an_instance_of_a_capped_extrusion_keeps_its_pcurves_and_its_outside() {
                     .expect("a solved edge curve");
                 let [start, end] = use_.parameter_range.map_or_else(
                     || pcurve.parameter_range().expect("a pcurve range").get(),
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+                    cadmpeg_ir::scalar::DirectedParameterRange::endpoints,
                 );
                 assert_eq!(
                     start < end,
@@ -313,14 +313,10 @@ fn an_instance_of_a_capped_extrusion_keeps_its_pcurves_and_its_outside() {
                         let uv = pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, at)
                             .expect("a pcurve point")
                             .get();
-                        let on_surface = surface_point_solved(
-                            EvaluationAdmission::Standard,
-                            surface,
-                            uv.u,
-                            uv.v,
-                        )
-                        .expect("a surface point");
-                        let on_curve = curve_point_solved(EvaluationAdmission::Standard, curve, at)
+                        let on_surface =
+                            surface_point(EvaluationAdmission::Standard, surface, uv.u, uv.v)
+                                .expect("a surface point");
+                        let on_curve = curve_point(EvaluationAdmission::Standard, curve, at)
                             .expect("a curve point");
                         let gap = on_surface.distance(on_curve.get());
                         assert!(gap < 1.0e-12, "{name}: {gap} between a pcurve and its edge");

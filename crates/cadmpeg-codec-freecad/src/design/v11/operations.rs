@@ -25,6 +25,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
     PlaneValue, PostStep, Relation, Subject,
@@ -34,7 +35,7 @@ use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{
@@ -52,18 +53,17 @@ use cadmpeg_ir::design::selection::{
     Anchor, DatumPart, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
 };
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::bindings;
 use super::sketches::{
-    attachment, datum_part, is_attached, is_outside_current, leading_offset, named_pick,
-    own_result, pick, sketch_axis, Attached,
+    attachment, frame_part, is_attached, is_outside_current, leading_offset, named_pick,
+    own_result, pick, Attached,
 };
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
@@ -133,13 +133,41 @@ fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O>
 
 fn name_pick(object: &str, part: Option<&str>) -> Option<Picked> {
     let name = part.map_or_else(|| object.to_owned(), |part| format!("{object}.{part}"));
-    Some(pick(
-        PickTarget::Native { within: None },
-        Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("fcstd"),
-            value: NativeNameValue::Text(NonBlankString::new(name)?),
+    crate::facts::native_pick(None, &name)
+}
+
+fn geometry_limit<Q>(
+    selection: &ReadSelection,
+    offset: Option<Length>,
+    offset_name: &str,
+    stating: &Stating<'_>,
+    on_plane: impl FnOnce(Construction<kinds::Plane>, Length, &str) -> Construction<kinds::Plane>,
+) -> Limit<Q> {
+    let offset = offset.filter(|value| value.get() != 0.0);
+    match stating.end_plane(selection) {
+        Some(plane) => Limit::ToPlane(match offset {
+            Some(value) => on_plane(plane, value, offset_name),
+            None => plane,
         }),
-    ))
+        None => Limit::ToGeometry {
+            target: stating.ordered_selection(selection),
+            offset: offset.map(|value| {
+                LimitOffset::Translated(stating.dimension(offset_name, value, value.get()))
+            }),
+            extend: None,
+            far: None,
+        },
+    }
+}
+
+/// The span of a feature that runs to both sides of its sketch, where the limit
+/// is an amount or the whole part.
+fn symmetric_span<Q: Clone>(limit: &Limit<Q>) -> Option<Span<Q>> {
+    match limit {
+        Limit::Amount(amount) => Some(Span::symmetric(amount.clone(), SymmetricMeasure::Total)),
+        Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
+        _ => None,
+    }
 }
 
 fn picked(
@@ -211,15 +239,16 @@ fn flag(
     name: &str,
     value: bool,
 ) -> Dimension<bool> {
-    parameters
+    let candidates = parameters
         .get(&(feature, name))
         .into_iter()
         .flatten()
         .copied()
-        .find(|p| matches!(p.value, Some(ParameterValue::Boolean(v)) if v == value))
-        .map_or(Dimension::Literal(value), |p| {
-            Dimension::Parameter(p.id.clone())
-        })
+        .filter_map(|p| match p.value {
+            Some(ParameterValue::Boolean(v)) => Some((&p.id, v)),
+            _ => None,
+        });
+    super::sketches::bind_flag(candidates, value)
 }
 
 pub(super) struct Context<'a> {
@@ -250,10 +279,10 @@ impl Context<'_> {
     }
 }
 
-pub(super) fn project(
-    feature: &ReadFeature,
+pub(super) fn project<'a>(
+    feature: &'a ReadFeature,
     ordered: bool,
-    context: &Context<'_>,
+    context: &'a Context<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Option<(FeatureOperation, bool)> {
     let stating = &Stating {
@@ -328,9 +357,9 @@ pub(super) fn project(
     Some(stated)
 }
 
-pub(super) fn unfold(
-    feature: &ReadFeature,
-    context: &Context<'_>,
+pub(super) fn unfold<'a>(
+    feature: &'a ReadFeature,
+    context: &'a Context<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Option<FeatureOperation> {
     let ReadOperation::BendWall(read) = &feature.operation else {
@@ -759,31 +788,27 @@ impl Stating<'_> {
             ReadTarget::Datum(_) => None,
         }
         .filter(|sketch| self.context.sketches.contains_key(sketch.as_str()));
-        match (sketch, target) {
-            (Some(sketch), _) => {
-                if let ReadLinePick::Read {
-                    entity: Some(entity),
-                    ..
-                } = &link.line
-                {
-                    let native = NativeName {
-                        codec: cadmpeg_ir::codec_id!("fcstd"),
-                        value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
-                    };
-                    return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
-                }
-                if let Some(axis) = sketch_axis(sketch, name) {
-                    return Some(pick(axis, None));
-                }
-            }
-            (None, ReadTarget::Datum(feature)) if self.context.is_frame(feature) => {
-                if let Some(part) = datum_part(feature, name) {
-                    return Some(pick(part, None));
-                }
-            }
-            _ => {}
+        if let (
+            Some(_),
+            ReadLinePick::Read {
+                entity: Some(entity),
+                ..
+            },
+        ) = (sketch, &link.line)
+        {
+            return Some(pick(
+                PickTarget::SketchEntity(entity.clone()),
+                crate::facts::native_name(name),
+            ));
         }
-        named_pick(self.owner(link)?, name)
+        let frame = match target {
+            ReadTarget::Datum(feature) if self.context.is_frame(feature) => Some(feature),
+            _ => None,
+        };
+        match frame_part(sketch, frame, name) {
+            Some(part) => Some(pick(part, None)),
+            None => named_pick(self.owner(link)?, name),
+        }
     }
 
     /// Whether a selection anchored at `self.anchor` may name `target` without

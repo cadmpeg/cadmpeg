@@ -178,12 +178,12 @@ fn spatial_curve_point(
                 cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, at),
             )?,
         )?
-        .map(cadmpeg_ir::units::FinitePoint3::get)),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)),
         _ => Ok(None),
     }
 }
 
-fn spatial_sketch_entity_endpoints(
+pub(in crate::design) fn spatial_sketch_entity_endpoints(
     ctx: &DecodeContext<'_>,
     geometry: &SpatialSketchGeometry,
 ) -> Result<Option<[Point3; 2]>, CodecError> {

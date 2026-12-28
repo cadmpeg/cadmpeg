@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -13,13 +15,12 @@ use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face};
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
 use self::marked_fields::{resolve, resolve_with_head_consumed};
@@ -314,9 +315,10 @@ fn combine_resolution(
         .push(body_recipe(102, 1, tool_slot));
 
     let mut marks: Vec<Mark> = Vec::new();
-    let mut losses = vec![F3dLossCode::FeatureDesignOperandNative.note(format!(
-        "feature {combine_id}: the design operation states all or part of target, tools in the terms of the source alone."
-    ))];
+    let mut losses = vec![super::native_operand_loss(
+        &combine_id,
+        &BTreeSet::from(["target".to_owned(), "tools".to_owned()]),
+    )];
 
     let cleared = resolve(
         &mut ir,
@@ -1891,6 +1893,7 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 }
 
 mod body_tail_resolution;
+mod component_tool_node;
 mod consumed_face_slots;
 mod copied_bodies;
 mod datum_elements;

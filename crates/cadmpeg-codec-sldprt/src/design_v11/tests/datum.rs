@@ -18,9 +18,9 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::configurations::Configurations;
 use super::super::read::selections::Hops;
@@ -393,7 +393,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );
@@ -601,6 +601,7 @@ fn a_plane_that_constraints_place_states_its_references() {
         };
         let plane = WalkedPlane {
             name: "Plane5".to_owned(),
+            number: None,
             references: vec![
                 reference(PlaneRelation::Angle(angle), 30),
                 reference(PlaneRelation::Coincident, second),
@@ -777,6 +778,7 @@ fn a_plane_through_a_sketch_point_names_the_point() {
     let placed = |sketch, held| {
         let plane = WalkedPlane {
             name: "Plane1".to_owned(),
+            number: None,
             references: vec![WalkedPlaneReference {
                 relation: Some(PlaneRelation::Coincident),
                 entity: Some(WalkedEntity::SketchPoint {

@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge document decode.
 
+use cadmpeg_check::validate::admit::{admit, DRAFT_CORE};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use cadmpeg_ir::{admit, CadIr, SourceFidelity, DRAFT_CORE};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
+use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
     assembly, body_records, brep, container, dialect, embedded, extent_proofs, face_names,
@@ -365,12 +367,7 @@ pub(crate) fn decode(
             &mut body.losses,
         )?;
         untyped_material.charge(&design_bodies, &ir, &mut body.losses);
-        body.losses.extend(GivenUpPart::commit_all(
-            given_up,
-            ctx,
-            &mut ir,
-            &mut fidelity,
-        )?);
+        GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending

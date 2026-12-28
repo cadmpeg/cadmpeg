@@ -14,12 +14,12 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
-use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::EdgeCarrier;
@@ -42,7 +42,7 @@ const CUSTOM_NAMING_FAMILY: &str = "INV_NMX_GEN_TAG";
 const CURVE_LINK_ENTITY_TYPE: u32 = 2;
 const BLOCK_INSTANCE_LINK_ENTITY_TYPE: u32 = 0x0800_0000;
 const BLOCK_CURVE_FIRST_ID_OFFSET: i64 = 1;
-pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = 1.0e-5;
+pub(crate) const EPS_PROFILE_WIRE_POINT_MM: f64 = crate::units::EPS_POINT_MM;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::feature) struct EdgeName {
@@ -87,16 +87,7 @@ pub(crate) fn decode_profile_bodies(
         undecoded: 0,
         bounded: Vec::new(),
     };
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         for record in table
             .records
             .iter()
@@ -385,13 +376,14 @@ struct LoopRegion {
 #[derive(Default)]
 pub(super) struct ProfileIndex<'a> {
     bodies: HashMap<(&'a str, u32), Option<&'a ProfileBody>>,
-    kernel_links: HashMap<(&'a str, u32), &'a PmDcKernelEntityLink>,
+    kernel_links: HashMap<(&'a str, u32), Option<&'a PmDcKernelEntityLink>>,
     curves: HashMap<(&'a str, u32, i64), Option<String>>,
     selected_curves: HashMap<(&'a str, u32), Option<(u32, String)>>,
     by_id: HashMap<&'a str, &'a ReadEntity>,
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
     added: RefCell<HashMap<String, Vec<Vec<CurveUse>>>>,
+    split_limit_hits: std::cell::Cell<usize>,
 }
 
 impl<'a> ProfileIndex<'a> {
@@ -410,18 +402,7 @@ impl<'a> ProfileIndex<'a> {
                 body,
             );
         }
-        let raw = raw_entities
-            .iter()
-            .map(|entity| {
-                (
-                    (
-                        entity.identity.segment_token.as_str(),
-                        entity.identity.record_ordinal,
-                    ),
-                    entity,
-                )
-            })
-            .collect::<HashMap<_, _>>();
+        let raw = crate::record_identity::record_index(raw_entities);
         let mut curves = HashMap::new();
         let mut name = |key, id: Option<String>| {
             if let Some(id) = id {
@@ -435,9 +416,9 @@ impl<'a> ProfileIndex<'a> {
                 .owner
                 .index()
                 .checked_sub(1)
-                .and_then(|ordinal| raw.get(&(token, ordinal)))?;
+                .and_then(|ordinal| *raw.get(&(token, ordinal))?)?;
             let sketch = entity.sketch.index().checked_sub(1)?;
-            Some((token, sketch, *entity, i64::from(link.associative_id)))
+            Some((token, sketch, entity, i64::from(link.associative_id)))
         };
         let mut selected_curves = HashMap::new();
         for link in entity_style_links {
@@ -518,15 +499,7 @@ impl<'a> ProfileIndex<'a> {
             .filter(|entity| entity.curve.planar.is_some())
             .map(|entity| &entity.id)
             .collect::<std::collections::HashSet<_>>();
-        let raw_geometry = cadmpeg_core::decode::unique_index(raw_entities.iter().map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        }));
+        let raw_geometry = crate::record_identity::record_index(raw_entities);
         let mut incomplete_sketches = HashMap::<_, Vec<_>>::new();
         let mut non_curves = std::collections::HashSet::new();
         for entity in raw_entities {
@@ -586,18 +559,7 @@ impl<'a> ProfileIndex<'a> {
             bodies: body_index,
             incomplete_sketches,
             non_curves,
-            kernel_links: kernel_links
-                .iter()
-                .map(|link| {
-                    (
-                        (
-                            link.identity.segment_token.as_str(),
-                            link.identity.record_ordinal,
-                        ),
-                        link,
-                    )
-                })
-                .collect(),
+            kernel_links: crate::record_identity::record_index(kernel_links),
             curves,
             selected_curves,
             by_id: entities
@@ -605,7 +567,21 @@ impl<'a> ProfileIndex<'a> {
                 .map(|entity| (entity.id.as_str(), entity))
                 .collect(),
             added: RefCell::default(),
+            split_limit_hits: std::cell::Cell::new(0),
         }
+    }
+
+    pub(in crate::feature) fn split_limit_loss(
+        &self,
+    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        crate::loss::InventorLossCode::FeatureProfileSplitLoopLimitReached.counted(
+            self.split_limit_hits.get(),
+            |count| {
+                format!(
+                    "{count} composite profile region(s) exceeded the split-loop cap and stayed unsplit."
+                )
+            },
+        )
     }
 
     pub(in crate::feature) fn added_loops(
@@ -721,7 +697,7 @@ impl<'a> ProfileIndex<'a> {
         let mut rings = Vec::new();
         let mut ring_marks = Vec::new();
         for (position, ordinal) in links.iter().enumerate() {
-            let link = self.kernel_links.get(&(token, *ordinal))?;
+            let link = (*self.kernel_links.get(&(token, *ordinal))?)?;
             let body = self
                 .bodies
                 .get(&(token, link.body.index().checked_sub(1)?))
@@ -765,7 +741,7 @@ impl<'a> ProfileIndex<'a> {
         let [ordinal] = links else {
             return None;
         };
-        let link = self.kernel_links.get(&(token, *ordinal))?;
+        let link = (*self.kernel_links.get(&(token, *ordinal))?)?;
         let body = self
             .bodies
             .get(&(token, link.body.record_ordinal()?))?
@@ -790,7 +766,7 @@ impl<'a> ProfileIndex<'a> {
             .get(&(token, sketch_ordinal, name.associative_id))?
             .as_deref()?;
         let entity = self.by_id.get(id)?;
-        if entity.sketch != sketch.id || entity.construction {
+        if entity.sketch != sketch.id || entity.is_construction() {
             return None;
         }
         let Some(PlanarCurve::Nurbs(curve)) = &entity.curve.planar else {
@@ -937,7 +913,7 @@ impl<'a> ProfileIndex<'a> {
                 .get(&(token, sketch_ordinal, name.associative_id))?
                 .as_deref()?;
             let entity = *self.by_id.get(id)?;
-            if entity.sketch != sketch.id || entity.construction {
+            if entity.sketch != sketch.id || entity.is_construction() {
                 return None;
             }
             named.push((entity, edge));
@@ -979,7 +955,7 @@ impl<'a> ProfileIndex<'a> {
     ) -> Option<Piece<'a>> {
         let mut matched = None;
         for &entity in self.by_id.values() {
-            if entity.sketch != sketch.id || entity.construction {
+            if entity.sketch != sketch.id || entity.is_construction() {
                 continue;
             }
             if let Some(piece) = Piece::new(frame, entity, edge) {
@@ -1105,12 +1081,21 @@ fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usiz
 
 fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
     Nesting::try_new(rings.len(), |outer, inner| {
-        rings[inner]
-            .iter()
-            .map(|curve| curve.middle())
-            .find(|point| !rings[outer].iter().any(|curve| curve.touches(*point)))
-            .map(|point| encloses(&rings[outer], point))
-            .ok_or(())
+        let mut contained = None;
+        for curve in &rings[inner] {
+            for t in [0.25, 0.5, 0.75] {
+                let point = curve.sample(t);
+                if rings[outer].iter().any(|other| other.touches(point)) {
+                    continue;
+                }
+                let inside = encloses(&rings[outer], point);
+                if contained.is_some_and(|prev| prev != inside) {
+                    return Err(());
+                }
+                contained = Some(inside);
+            }
+        }
+        contained.ok_or(())
     })
     .ok()
 }
@@ -1523,16 +1508,24 @@ impl LoopCurve {
 
     fn middle(self) -> Point2 {
         match self {
-            Self::Line { start, end } => {
-                Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v))
-            }
+            Self::Circle { center, radius } => polar(center, radius, 0.0),
+            _ => self.sample(0.5),
+        }
+    }
+
+    fn sample(self, t: f64) -> Point2 {
+        match self {
+            Self::Line { start, end } => Point2::new(
+                t.mul_add(end.u - start.u, start.u),
+                t.mul_add(end.v - start.v, start.v),
+            ),
             Self::Arc {
                 center,
                 radius,
                 start_angle,
                 sweep,
-            } => polar(center, radius, sweep.mul_add(0.5, start_angle)),
-            Self::Circle { center, radius } => polar(center, radius, 0.0),
+            } => polar(center, radius, sweep.mul_add(t, start_angle)),
+            Self::Circle { center, radius } => polar(center, radius, TAU * t),
         }
     }
 

@@ -100,7 +100,7 @@ fn semantic_writer_names_an_edge_range_its_vertices_do_not_fix() {
 fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
     let mut ir = written_cube();
     let body = ir.geometry.bodies[0].clone();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.geometry.bodies.push(body);
     let losses = plan_losses(&ir);
     assert!(loss(&losses, "output.empty").is_some(), "{losses:#?}");
@@ -128,7 +128,7 @@ fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
 }
 
 fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     let plan = SldprtCodec
         .plan(EncodeInput::new(ir, None).with_validation(&validation))
         .unwrap();
@@ -150,8 +150,12 @@ fn each_error_of_the_given_document_is_charged_once() {
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(at.x + 1.0, at.y, at.z))
-            .unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            at.x + 1.0,
+            at.y,
+            at.z,
+        ))
+        .unwrap(),
     );
     let (losses, errors) = validated_losses(&ir);
     assert!(errors > 0);
@@ -218,7 +222,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
             ParameterDefinition::Unset,
         )
     });
-    let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     let plan = SldprtCodec
         .plan(EncodeInput::new(&ir, None).with_validation(&validation))
         .unwrap();

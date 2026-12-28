@@ -13,10 +13,9 @@ use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_core::decode::{u64_from_index, work_units, DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
-use cadmpeg_ir::topology::body_reach::{
+use cadmpeg_ir::queries::body_reach::{
     has_solved_geometry, is_self_contained, BodyIndex, UsedRecord,
 };
 use cadmpeg_ir::topology::BodyKind;
@@ -360,41 +359,23 @@ fn read_kinds(
                     continue;
                 };
                 let record_count = archive.revision_count();
-                if kinds.len() >= MAX_HISTORY_BODIES
-                    || !work.charge_by(work_units(versions.len()))
-                    || (archives.insert(want.source) && !work.charge_by(work_units(record_count)))
-                {
-                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                        "{} body slot {} state {} exceeds the history body cap",
-                        want.feature, want.slot, want.state
-                    )));
-                } else {
-                    let lease = pooled.lease()?;
-                    match read_kind_from_lease(
-                        ctx,
-                        (&lease, versions),
-                        (header, *input_bytes),
-                        (pool.ledger(), ExecutionAuthority::GlobalCoordinator),
-                        want.slot,
-                    )? {
-                        Ok(kind) => kinds.push((position, kind)),
-                        Err(Unbuilt::Undecoded) => {
-                            losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
-                                "{} body slot {} state {} has an incomplete or invalid geometry closure",
-                                want.feature, want.slot, want.state
-                            )));
-                        }
-                        Err(Unbuilt::Bounded(limit)) => {
-                            losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                                "{} body slot {} state {}: {}",
-                                want.feature,
-                                want.slot,
-                                want.state,
-                                CodecError::ResourceLimit(limit)
-                            )));
-                        }
-                    }
-                }
+                record_history_body_result(
+                    (position, want, record_count, versions.len()),
+                    &mut kinds,
+                    &mut archives,
+                    work,
+                    losses,
+                    || {
+                        let lease = pooled.lease()?;
+                        read_kind_from_lease(
+                            ctx,
+                            (&lease, versions),
+                            (header, *input_bytes),
+                            (pool.ledger(), ExecutionAuthority::GlobalCoordinator),
+                            want.slot,
+                        )
+                    },
+                )?;
                 drop(pooled);
             }
             ArchiveAvailability::Legacy(cached) => {
@@ -408,39 +389,21 @@ fn read_kinds(
                     continue;
                 };
                 let record_count = cached.archive.0.len();
-                if kinds.len() >= MAX_HISTORY_BODIES
-                    || !work.charge_by(work_units(versions.len()))
-                    || (archives.insert(want.source) && !work.charge_by(work_units(record_count)))
-                {
-                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                        "{} body slot {} state {} exceeds the history body cap",
-                        want.feature, want.slot, want.state
-                    )));
-                } else {
-                    match read_kind_from_legacy(
-                        ctx,
-                        (cached, versions),
-                        (header, *input_bytes),
-                        want.slot,
-                    )? {
-                        Ok(kind) => kinds.push((position, kind)),
-                        Err(Unbuilt::Undecoded) => {
-                            losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
-                                "{} body slot {} state {} has an incomplete or invalid geometry closure",
-                                want.feature, want.slot, want.state
-                            )));
-                        }
-                        Err(Unbuilt::Bounded(limit)) => {
-                            losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                                "{} body slot {} state {}: {}",
-                                want.feature,
-                                want.slot,
-                                want.state,
-                                CodecError::ResourceLimit(limit)
-                            )));
-                        }
-                    }
-                }
+                record_history_body_result(
+                    (position, want, record_count, versions.len()),
+                    &mut kinds,
+                    &mut archives,
+                    work,
+                    losses,
+                    || {
+                        read_kind_from_legacy(
+                            ctx,
+                            (cached, versions),
+                            (header, *input_bytes),
+                            want.slot,
+                        )
+                    },
+                )?;
             }
         }
         tables.release(position, want);
@@ -620,6 +583,64 @@ fn decode_kind_table(
     .map(|decoded| decoded.map_err(Unbuilt::Bounded))
 }
 
+fn record_history_body_result(
+    (position, want, record_count, version_count): (usize, &Want, usize, usize),
+    kinds: &mut Vec<(usize, BodyKind)>,
+    archives: &mut FastSet<usize>,
+    work: &WorkBudget,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    read_kind: impl FnOnce() -> Result<Result<BodyKind, Unbuilt>, CodecError>,
+) -> Result<(), CodecError> {
+    if kinds.len() >= MAX_HISTORY_BODIES
+        || !work.charge_by(work_units(version_count))
+        || (archives.insert(want.source) && !work.charge_by(work_units(record_count)))
+    {
+        losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+            "{} body slot {} state {} exceeds the history body cap",
+            want.feature, want.slot, want.state
+        )));
+        return Ok(());
+    }
+    match read_kind()? {
+        Ok(kind) => kinds.push((position, kind)),
+        Err(Unbuilt::Undecoded) => {
+            losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
+                "{} body slot {} state {} has an incomplete or invalid geometry closure",
+                want.feature, want.slot, want.state
+            )));
+        }
+        Err(Unbuilt::Bounded(limit)) => {
+            losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                "{} body slot {} state {}: {}",
+                want.feature,
+                want.slot,
+                want.state,
+                CodecError::ResourceLimit(limit)
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn admit_decoded_kind(
+    ctx: &DecodeContext<'_>,
+    input_bytes: usize,
+    decoded: Result<Option<Box<Topology>>, Unbuilt>,
+) -> Result<Result<BodyKind, Unbuilt>, CodecError> {
+    let topology = match decoded {
+        Ok(Some(topology)) => topology,
+        Ok(None) => return Ok(Err(Unbuilt::Undecoded)),
+        Err(unbuilt) => return Ok(Err(unbuilt)),
+    };
+    Ok(ctx
+        .scratch(input_bytes, |scratch| {
+            let kind = topology.bodies.first().map(|body| body.kind);
+            let valid = cadmpeg_check::validate::admit::admit_closed_topology(scratch, *topology)?;
+            Ok(kind.filter(|_| valid).ok_or(Unbuilt::Undecoded))
+        })?
+        .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
+}
+
 fn read_kind_from_legacy(
     ctx: &DecodeContext<'_>,
     (cached, versions): (
@@ -635,18 +656,7 @@ fn read_kind_from_legacy(
         }
         None => Ok(None),
     };
-    let topology = match decoded {
-        Ok(Some(topology)) => topology,
-        Ok(None) => return Ok(Err(Unbuilt::Undecoded)),
-        Err(unbuilt) => return Ok(Err(unbuilt)),
-    };
-    Ok(ctx
-        .scratch(input_bytes, |scratch| {
-            let kind = topology.bodies.first().map(|body| body.kind);
-            let valid = cadmpeg_ir::admit_closed_topology(scratch, *topology)?;
-            Ok(kind.filter(|_| valid).ok_or(Unbuilt::Undecoded))
-        })?
-        .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
+    admit_decoded_kind(ctx, input_bytes, decoded)
 }
 
 fn read_kind_from_lease(
@@ -682,18 +692,7 @@ fn read_kind_from_lease(
         },
         decoded => decoded,
     };
-    let topology = match decoded {
-        Ok(Some(topology)) => topology,
-        Ok(None) => return Ok(Err(Unbuilt::Undecoded)),
-        Err(unbuilt) => return Ok(Err(unbuilt)),
-    };
-    Ok(ctx
-        .scratch(input_bytes, |scratch| {
-            let kind = topology.bodies.first().map(|body| body.kind);
-            let valid = cadmpeg_ir::admit_closed_topology(scratch, *topology)?;
-            Ok(kind.filter(|_| valid).ok_or(Unbuilt::Undecoded))
-        })?
-        .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
+    admit_decoded_kind(ctx, input_bytes, decoded)
 }
 
 enum Unbuilt {
@@ -726,24 +725,9 @@ fn extract(
     if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Extract::NotClosed);
     }
-    let mut topology = geometry.subset(|id| reached.contains(id));
-    for surface in &mut topology.surfaces {
-        surface.source_object = None;
-        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
-            if let Some(cache) = cache.take() {
-                surface.geometry = SurfaceGeometry::Solved(cache);
-            }
-        }
-    }
-    for curve in &mut topology.curves {
-        curve.source_object = None;
-        if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
-            if let Some(cache) = cache.take() {
-                curve.geometry = CurveGeometry::Solved(cache);
-            }
-        }
-    }
-    Ok(Extract::Nest(Box::new(topology)))
+    Ok(Extract::Nest(Box::new(
+        geometry.solved_subset(|id| reached.contains(id)),
+    )))
 }
 
 #[cfg(test)]

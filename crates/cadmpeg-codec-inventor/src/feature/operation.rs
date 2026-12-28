@@ -11,24 +11,17 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, NonzeroVector3};
 
 use super::maps::{BodyOperand, ProfileRead};
 
 pub(crate) mod operands;
 
 use operands::{Bend, ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, PlateSide};
-
-#[derive(Clone, Copy)]
-pub(crate) enum CombineOp {
-    Cut,
-    Join,
-    Intersect,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyBoolean {
@@ -48,6 +41,16 @@ impl BodyBoolean {
             _ => return None,
         })
     }
+
+    pub(crate) fn boolean_op(self) -> Option<cadmpeg_ir::design::options::BooleanOp> {
+        use cadmpeg_ir::design::options::BooleanOp;
+        match self {
+            Self::NewBody => None,
+            Self::Cut => Some(BooleanOp::Cut),
+            Self::Join => Some(BooleanOp::Join),
+            Self::Intersect => Some(BooleanOp::Intersect),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +58,12 @@ pub(crate) enum TrimSide {
     Unread,
     Forward,
     Reverse,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PatchRead {
+    Profile(ProfileRead),
+    Loop(Vec<SketchEntityId>),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -230,7 +239,7 @@ pub(crate) enum Operation {
     Combine {
         target: BodyOperand,
         tools: BodyOperand,
-        op: CombineOp,
+        op: cadmpeg_ir::design::options::BooleanOp,
         keep_tools: bool,
     },
     Trim {
@@ -273,7 +282,7 @@ pub(crate) enum Operation {
         gap: Option<PositiveLength>,
     },
     Patch {
-        profile: ProfileRead,
+        bounds: PatchRead,
     },
     Extrude {
         profile_normal: Option<bool>,
@@ -350,6 +359,9 @@ pub(crate) enum Operation {
         faces: FaceRead,
         distance: Length,
     },
+    DeleteFaces {
+        faces: FaceRead,
+    },
     MoveFaces {
         faces: FaceRead,
         direction: UnitVector3,
@@ -362,6 +374,7 @@ pub(crate) enum Operation {
         pitch: Option<PositiveLength>,
         standard: Option<NonBlankString>,
         designation: Option<NonBlankString>,
+        decimal_comma_assumed: bool,
     },
     MirrorBodies {
         source: BodyOperand,
@@ -468,6 +481,7 @@ impl Operation {
             Self::Shell { removed: faces, .. }
             | Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
+            | Self::DeleteFaces { faces }
             | Self::MoveFaces { faces, .. }
             | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => Some(faces),
@@ -506,6 +520,7 @@ impl Operation {
                 .collect(),
             Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
+            | Self::DeleteFaces { faces }
             | Self::MoveFaces { faces, .. }
             | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => vec![faces],
@@ -595,6 +610,7 @@ impl Operation {
             | Self::Shell { .. }
             | Self::Thicken { .. }
             | Self::OffsetFaces { .. }
+            | Self::DeleteFaces { .. }
             | Self::MoveFaces { .. }
             | Self::Hole(_)
             | Self::Thread { .. }
@@ -636,6 +652,7 @@ impl Operation {
             Self::Shell { .. } => OperationFamily::Shell,
             Self::Thicken { .. } => OperationFamily::Thicken,
             Self::OffsetFaces { .. } => OperationFamily::Offset,
+            Self::DeleteFaces { .. } => OperationFamily::DeleteFaces,
             Self::MoveFaces { .. } => OperationFamily::MoveFaces,
             Self::Hole(_) => OperationFamily::Hole,
             Self::Thread { .. } => OperationFamily::Thread,
@@ -664,6 +681,7 @@ impl Operation {
                 | Self::WallWithUnreadAttachment { .. }
                 | Self::BendWithUnreadLine { .. }
                 | Self::Shell { .. }
+                | Self::DeleteFaces { .. }
                 | Self::Thicken { .. }
                 | Self::OffsetFaces {
                     unread_controls: true,
@@ -689,7 +707,13 @@ impl Operation {
     pub(crate) fn has_native_section(&self) -> bool {
         let native = |profile: &ProfileRead| matches!(profile, ProfileRead::Native(_));
         match self {
-            Self::Extrude { profile, .. } | Self::Patch { profile } => native(profile),
+            Self::Extrude { profile, .. } => native(profile),
+            Self::Patch {
+                bounds: PatchRead::Profile(profile),
+            } => native(profile),
+            Self::Patch {
+                bounds: PatchRead::Loop(_),
+            } => false,
             Self::Loft {
                 sections,
                 solid: false,
@@ -741,6 +765,7 @@ impl Operation {
             Self::SplitFace { .. } => "split_face",
             Self::MoveBody { .. } => "move_body",
             Self::MoveFaces { .. } => "move_face",
+            Self::DeleteFaces { .. } => "delete_face",
             Self::Pattern {
                 law: PatternLaw::Linear { .. },
                 ..

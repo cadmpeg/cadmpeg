@@ -19,8 +19,8 @@ use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity, SketchRegion
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 use self::constraints::{Constraint, Selector};
 use super::parameters::Parameters;
@@ -350,16 +350,21 @@ pub(super) fn lower(
                 .map(|other| Constraint::coincident(first, other)),
         );
     }
-    let mut lowered_constraints = members
-        .constraints
-        .into_iter()
-        .map(|record| {
-            if record.native_ref.is_some() {
-                dropped(losses, record.id.as_str(), "constraint native reference");
+    let mut lowered_constraints = Vec::new();
+    for record in members.constraints {
+        match constraints::lower(record, parameters, &selectors, &geometry) {
+            Ok(constraint) => {
+                if record.native_ref.is_some() {
+                    dropped(losses, record.id.as_str(), "constraint native reference");
+                }
+                lowered_constraints.push(constraint);
             }
-            constraints::lower(record, parameters, &selectors, &geometry)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+            Err(CodecError::NotImplemented(reason)) => {
+                dropped(losses, record.id.as_str(), &reason);
+            }
+            Err(error) => return Err(error),
+        }
+    }
     lowered_constraints.extend(joins);
     Ok(SketchPlan {
         placement,

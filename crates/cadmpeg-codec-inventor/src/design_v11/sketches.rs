@@ -18,7 +18,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::math::{portable::Portable, Point2};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
 use crate::feature::node::NodeKind;
@@ -266,16 +266,9 @@ impl Members<'_> {
             if let Some(center_of) = self.centers.roles.get(&entity.id) {
                 point_roles.extend(center_of.iter().cloned());
             }
-            let construction = if entity.construction
-                || matches!(entity.curve.planar, Some(PlanarCurve::Line { .. }))
-            {
-                Some(entity.construction)
-            } else {
-                None
-            };
             ir.design.sketch_entities.push(SketchEntity {
                 roles: point_roles,
-                construction,
+                construction: entity.construction,
                 native_ref: entity.native_ref.clone().and_then(native_record_id),
                 ..SketchEntity::new(entity.id.clone(), sketch.clone(), definition)
             });

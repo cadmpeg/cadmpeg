@@ -5,13 +5,17 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::brep::attrib::NativeIdentity;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
-use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
 use super::parameters::Entries;
@@ -42,16 +46,49 @@ pub(super) struct Context<'a> {
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
-    pub(super) faces: &'a [cadmpeg_ir::topology::Face],
+    pub(super) faces: &'a [Face],
     pub(super) last_body: Option<FeatureId>,
     /// The features that did not run: the suppressed ones, and those after the rollback position.
     pub(super) idle: HashSet<FeatureId>,
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
     pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
+    pub(super) face_by_id: HashMap<&'a FaceId, &'a Face>,
+    pub(super) surface_by_id: HashMap<&'a SurfaceId, &'a Surface>,
+    pub(super) identities_by_producer: HashMap<u32, Vec<&'a NativeIdentity<FaceId>>>,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    pub(super) fn face(&self, face: &FaceId) -> Option<&'a Face> {
+        self.face_by_id.get(face).copied()
+    }
+
+    pub(super) fn surface(&self, face: &Face) -> Option<&'a Surface> {
+        self.surface_by_id.get(&face.surface).copied()
+    }
+
+    pub(super) fn surface_of(&self, face: &FaceId) -> Option<&'a Surface> {
+        self.surface(self.face(face)?)
+    }
+
+    pub(super) fn identities_of_producer(&self, producer: u32) -> &[&'a NativeIdentity<FaceId>] {
+        self.identities_by_producer
+            .get(&producer)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The NURBS faces that the feature with the number `source` made.
+    pub(super) fn nurbs_of(&self, source: u32) -> impl Iterator<Item = &'a NurbsSurface> + '_ {
+        self.identities_of_producer(source)
+            .iter()
+            .filter_map(
+                |identity| match self.surface_of(&identity.target)?.geometry.solved()? {
+                    SolvedSurfaceGeometry::Nurbs(nurbs) => Some(nurbs),
+                    _ => None,
+                },
+            )
+    }
+
     pub(super) fn name(&self, feature: &FeatureId, other: &FeatureId) {
         let named = (feature.clone(), other.clone());
         self.named.borrow_mut().push(named);

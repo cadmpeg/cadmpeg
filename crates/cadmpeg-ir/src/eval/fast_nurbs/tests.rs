@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    curve_lanes, surface_bases, surface_first_lanes, surface_jet_lanes_hinted,
-    surface_point_lanes_hinted, CurveLanes, SurfaceJetLanes,
+    curve_lanes, surface_bases, surface_first_lanes, surface_jet_lanes_hinted, surface_point_lanes,
+    CurveLanes, SurfaceJetLanes,
 };
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::surface_local::nurbs_surface_parameters;
@@ -12,8 +12,8 @@ use crate::geometry::nurbs::{
 };
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::Point3;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::WorkBudget;
 
 type AxisBasis = super::AxisBasis<{ decode::INLINE_SUPPORT }>;
@@ -223,6 +223,7 @@ fn exact_jet(surface: &NurbsSurface, at: [f64; 2]) -> Option<[[f64; 3]; 6]> {
         surface,
         at[0],
         at[1],
+        None,
     );
     EXACT_ONLY.set(false);
     jet.ok().map(|jet| jet_values(&jet))
@@ -309,7 +310,7 @@ fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
         else {
             continue;
         };
-        let lower0 = surface_point_lanes_hinted(&surface, at, None, true).unwrap();
+        let lower0 = surface_point_lanes(&surface, at, true).unwrap();
         assert_eq!(lower0.point, lanes.point, "{surface:?} at {at:?}");
         assert_eq!(lower0.point_work, lanes.point_work);
         let lower1 = surface_first_lanes(&surface, at, true).unwrap();
@@ -511,8 +512,8 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
 #[test]
 fn fast_surface_refuses_cancellation_and_extreme_scales() {
     let centred = bicubic(|i, j| Point3::new(i - 1.5, j - 1.5, 0.0), None);
-    assert!(surface_point_lanes_hinted(&centred, [0.5, 0.5], None, true).is_none());
-    assert!(surface_point_lanes_hinted(&centred, [0.3, 0.5], None, true).is_some());
+    assert!(surface_point_lanes(&centred, [0.5, 0.5], true).is_none());
+    assert!(surface_point_lanes(&centred, [0.3, 0.5], true).is_some());
     for (scale, weight) in [
         (1.0e300, None),
         (1.0e-310, None),
@@ -524,7 +525,7 @@ fn fast_surface_refuses_cancellation_and_extreme_scales() {
             weight,
         );
         assert!(
-            surface_point_lanes_hinted(&surface, [0.3, 0.6], None, true).is_none(),
+            surface_point_lanes(&surface, [0.3, 0.6], true).is_none(),
             "{scale} {weight:?}"
         );
     }
@@ -542,16 +543,18 @@ fn sliced(
     let parent = WorkBudget::new(budget);
     let outcome = EvaluationAdmission::Decode(&ctx).within_work_slice(&parent, |admission| {
         if jet {
-            crate::eval::nurbs_surface_second_partials(admission, surface, at[0], at[1])
+            crate::eval::nurbs_surface_second_partials(admission, surface, at[0], at[1], None)
                 .map(|jet| jet_values(&jet).to_vec())
         } else {
-            crate::eval::nurbs_surface_partials(admission, surface, at[0], at[1]).map(|partials| {
-                vec![
-                    [partials.point.x, partials.point.y, partials.point.z],
-                    [partials.du.x, partials.du.y, partials.du.z],
-                    [partials.dv.x, partials.dv.y, partials.dv.z],
-                ]
-            })
+            crate::eval::nurbs_surface_partials(admission, surface, at[0], at[1], None).map(
+                |partials| {
+                    vec![
+                        [partials.point.x, partials.point.y, partials.point.z],
+                        [partials.du.x, partials.du.y, partials.du.z],
+                        [partials.dv.x, partials.dv.y, partials.dv.z],
+                    ]
+                },
+            )
         }
     });
     EXACT_ONLY.set(false);
@@ -692,7 +695,12 @@ fn exact_curve(
 ) -> Result<[f64; 3], EvaluationFailure<()>> {
     if tangent {
         let geometry = SolvedCurveGeometry::Nurbs(curve.clone());
-        let tangent = crate::eval::curve_tangent_solved(admission, &geometry, t)?;
+        let tangent = crate::eval::curve_derivative(
+            admission,
+            &geometry,
+            t,
+            crate::eval::CurveDerivative::First,
+        )?;
         return Ok([tangent.x, tangent.y, tangent.z]);
     }
     let point = crate::eval::decode::nurbs_curve_point_at(admission, curve, t)
@@ -844,7 +852,7 @@ fn axis_basis_const_order_is_bit_identical_to_exact() {
             ];
             for hint in hints {
                 assert_eq!(
-                    basis::bspline_span_hinted(&knots, degree, count, t, hint),
+                    basis::bspline_span_search(&knots, degree, count, t, hint, None),
                     Some(exact_span),
                     "degree={degree} hint={hint:?} t={t}"
                 );
@@ -977,7 +985,7 @@ fn fast_first_from_cached_is_bit_identical_to_surface_lanes_1() {
         ];
         let at = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
         for charged in [false, true] {
-            let Some(lanes0) = surface_point_lanes_hinted(&surface, at, None, charged) else {
+            let Some(lanes0) = surface_point_lanes(&surface, at, charged) else {
                 continue;
             };
             let cache = lanes0.point_cache.unwrap();
@@ -1095,21 +1103,29 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
         let b_budget = WorkBudget::new(1 << 20);
         let direct = EvaluationAdmission::Decode(&ctx)
             .within_work_slice(&a_budget, |adm| {
-                crate::eval::nurbs_surface_second_partials(adm, surface, at[0], at[1])
+                crate::eval::nurbs_surface_second_partials(adm, surface, at[0], at[1], None)
             })
             .unwrap();
         let hinted = EvaluationAdmission::Decode(&ctx)
             .within_work_slice(&b_budget, |adm| {
-                crate::eval::nurbs_surface_second_partials_with_hint(
-                    adm, surface, at[0], at[1], &mut hint,
+                crate::eval::nurbs_surface_second_partials(
+                    adm,
+                    surface,
+                    at[0],
+                    at[1],
+                    Some(&mut hint),
                 )
             })
             .unwrap();
         assert_eq!(a_budget.remaining(), b_budget.remaining());
         let hinted_again = EvaluationAdmission::Decode(&ctx)
             .within_work_slice(&b_budget, |adm| {
-                crate::eval::nurbs_surface_second_partials_with_hint(
-                    adm, surface, at[0], at[1], &mut hint,
+                crate::eval::nurbs_surface_second_partials(
+                    adm,
+                    surface,
+                    at[0],
+                    at[1],
+                    Some(&mut hint),
                 )
             })
             .unwrap();
@@ -1230,8 +1246,7 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
 #[test]
 fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
     use crate::eval::{
-        nurbs_surface_foot_jet_with_hint, nurbs_surface_partials, nurbs_surface_partials_with_hint,
-        nurbs_surface_second_partials,
+        nurbs_surface_foot_jet_with_hint, nurbs_surface_partials, nurbs_surface_second_partials,
     };
     let surface = bicubic(
         |u, v| {
@@ -1246,16 +1261,17 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
     let mut partials_hint = None;
     let mut foot_hint = None;
     for [u, v] in [[0.15, 0.2], [0.35, 0.45], [0.6, 0.8], [0.9, 0.25]] {
-        let exact = nurbs_surface_second_partials(EvaluationAdmission::Standard, &surface, u, v)
-            .expect("exact jet");
-        let p_plain = nurbs_surface_partials(EvaluationAdmission::Standard, &surface, u, v)
+        let exact =
+            nurbs_surface_second_partials(EvaluationAdmission::Standard, &surface, u, v, None)
+                .expect("exact jet");
+        let p_plain = nurbs_surface_partials(EvaluationAdmission::Standard, &surface, u, v, None)
             .expect("plain partials");
-        let p_hint = nurbs_surface_partials_with_hint(
+        let p_hint = nurbs_surface_partials(
             EvaluationAdmission::Standard,
             &surface,
             u,
             v,
-            &mut partials_hint,
+            Some(&mut partials_hint),
         )
         .expect("hinted partials");
         assert!(partials_hint.is_some());

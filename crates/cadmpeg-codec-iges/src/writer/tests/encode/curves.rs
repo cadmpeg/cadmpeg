@@ -33,8 +33,8 @@ fn encode_emits_the_typed_ellipse_form_for_v5_0() {
         round_trip.report().dialects().unwrap().primary().declared()["effective_version"],
         "5.0"
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -137,7 +137,7 @@ fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
         let mut entities = [crate::writer::encode_nurbs(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &circle,
-            cadmpeg_ir::units::FiniteVector::new(range).expect("a finite range"),
+            cadmpeg_ir::scalar::FiniteVector::new(range).expect("a finite range"),
             "circle",
         )
         .expect("the curve is written")];

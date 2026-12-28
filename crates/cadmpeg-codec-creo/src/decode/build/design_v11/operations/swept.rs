@@ -14,8 +14,8 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::operation::{self, Effect, ExtrudeExtent, Travel};
 
@@ -50,6 +50,7 @@ pub(super) fn amount(value: NonZeroLength) -> Option<Dimension<Length>> {
 
 fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
     Some(match value {
+        ExtrudeExtent::ThroughAll => Span::one_side(Limit::ThroughAll),
         ExtrudeExtent::OneSided(length) => Span::one_side(Limit::Amount(amount(length)?)),
         ExtrudeExtent::TwoSided { first, second } => Span::between(
             Limit::Amount(amount(second)?),

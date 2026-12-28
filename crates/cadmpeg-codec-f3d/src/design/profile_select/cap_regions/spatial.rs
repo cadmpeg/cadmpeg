@@ -11,14 +11,15 @@
 //! each other, carrier by carrier over their whole intervals.
 
 use super::{
-    face_outlines_cover_caps, far_caps, polygon_area, push_polyline, Cap, CapPlane, PlaneFrame,
-    Step, PARALLEL_CAP,
+    face_outlines_cover_caps, far_caps, push_polyline, Cap, CapPlane, PlaneFrame, Step,
+    PARALLEL_CAP,
 };
 use crate::design::geometry::loop_nesting::loops_lie_apart;
+use crate::design::geometry::signed_polygon_area;
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use cadmpeg_f3d_native::history_records::AsmHistory;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::f64::consts::TAU;
 
@@ -121,7 +122,7 @@ fn profile_cap(
     if ring.len() < 3 {
         return None;
     }
-    let area = polygon_area(&ring).abs();
+    let area = signed_polygon_area(&ring).abs();
     (area > tolerance * tolerance).then(|| {
         let measured = vec![None; pieces.len()];
         Cap::new(vec![ring], pieces, corners, area, measured)

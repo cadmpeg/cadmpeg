@@ -20,8 +20,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
 
 use crate::native::{
-    ArchiveSpan, ByteCoverageRecord, DocumentFacts, EntryFacts, EntryRecord, LogicalClassification,
-    LogicalSpan, PropertyRecord,
+    ArchiveSpan, ByteCoverageRecord, ByteSpan, DocumentFacts, EntryFacts, EntryRecord,
+    LogicalClassification, LogicalSpan, PropertyRecord,
 };
 
 pub(crate) fn is_document_member(name: &str) -> bool {
@@ -253,7 +253,7 @@ fn open_members<'a>(
     use cadmpeg_core::parallelism::parallelism;
 
     const WAVE_ENTRIES: usize = 128;
-    const WAVE_BYTES: u64 = 128 * 1024 * 1024;
+    let wave_bytes = cadmpeg_core::decode::u64_from_index(crate::native::WAVE_BYTES);
 
     let files = archive.entries();
     let inflate_parallel = |file: &cadmpeg_container::EntryRecord| {
@@ -272,13 +272,13 @@ fn open_members<'a>(
         }
     };
     let workers = parallelism();
-    for wave in wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, weight) {
+    for wave in wave_ranges(files, WAVE_ENTRIES, wave_bytes, weight) {
         let wave_files = &files[wave];
         let mut inflated = ctx
             .fork_each_with(
                 ForkOptions {
                     workers,
-                    max_inflight_weight: Some(WAVE_BYTES),
+                    max_inflight_weight: Some(wave_bytes),
                 },
                 wave_files,
                 weight,
@@ -483,14 +483,14 @@ pub(crate) fn summarize(
     let kind = cadmpeg_ir::ContainerKind::Zip;
     let notes = summary_notes(scan);
     Ok(match matched {
-        Some(matched) => ContainerSummary::classified(
+        Some(matched) => ContainerSummary::new(
             cadmpeg_core::dialect::DialectLayers::of(matched),
             kind,
             entries,
             losses,
             notes,
         ),
-        None => ContainerSummary::unclassified(
+        None => ContainerSummary::new(
             cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
             kind,
             entries,
@@ -787,6 +787,18 @@ pub(crate) fn opaque_ledger(entries: &[EntryRecord]) -> Result<Vec<LogicalSpan>,
     Ok(output)
 }
 
+/// Whether `spans` account for each byte from zero to `len` once. Without
+/// `len` the end is not tested.
+pub(crate) fn is_exact_chain(spans: impl IntoIterator<Item = ByteSpan>, len: Option<u64>) -> bool {
+    let mut spans = spans.into_iter().collect::<Vec<_>>();
+    spans.sort_by_key(|span| span.start());
+    spans.first().is_some_and(|span| span.start() == 0)
+        && spans
+            .windows(2)
+            .all(|pair| pair[0].end() == pair[1].start())
+        && len.is_none_or(|len| spans.last().is_some_and(|span| span.end() == len))
+}
+
 pub(crate) fn byte_coverage<E: EntryFacts>(
     physical: &[ArchiveSpan],
     entries: &[E],
@@ -811,52 +823,28 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
             named_opaque_entries.insert(span.entry.clone());
         }
     }
-    let mut ordered_physical = Vec::new();
-    ordered_physical.extend(physical.iter());
-    ordered_physical.sort_by_key(|left| left.span.start());
-    let physical_exact = ordered_physical
-        .first()
-        .is_some_and(|span| span.span.start() == 0)
-        && ordered_physical
-            .windows(2)
-            .all(|pair| pair[0].span.end() == pair[1].span.start())
-        && ordered_physical
-            .last()
-            .is_some_and(|span| span.span.end() == physical_byte_len);
+    let physical_exact = is_exact_chain(
+        physical.iter().map(|span| span.span),
+        Some(physical_byte_len),
+    );
     let entry_names = entries.iter().map(E::name).collect::<HashSet<_>>();
     let mut logical_exact = logical
         .iter()
         .all(|span| entry_names.contains(span.entry.as_str()));
     if logical_exact {
-        let mut spans_by_entry = HashMap::<&str, Vec<&LogicalSpan>>::new();
+        let mut spans_by_entry = HashMap::<&str, Vec<ByteSpan>>::new();
         for span in logical {
             spans_by_entry
                 .entry(span.entry.as_str())
                 .or_default()
-                .push(span);
+                .push(span.span);
         }
-        for entry in entries {
-            let mut spans = spans_by_entry
-                .get(entry.name())
-                .cloned()
-                .unwrap_or_default();
-            spans.sort_by_key(|left| left.span.start());
-            let exact = if entry.byte_len() == 0 {
-                spans.is_empty()
-            } else {
-                spans.first().is_some_and(|span| span.span.start() == 0)
-                    && spans
-                        .windows(2)
-                        .all(|pair| pair[0].span.end() == pair[1].span.start())
-                    && spans
-                        .last()
-                        .is_some_and(|span| span.span.end() == entry.byte_len())
-            };
-            if !exact {
-                logical_exact = false;
-                break;
-            }
-        }
+        logical_exact = entries
+            .iter()
+            .all(|entry| match spans_by_entry.get(entry.name()) {
+                None => entry.byte_len() == 0,
+                Some(spans) => is_exact_chain(spans.iter().copied(), Some(entry.byte_len())),
+            });
     }
     let mut opaque_entries = Vec::new();
     opaque_entries.extend(named_opaque_entries);

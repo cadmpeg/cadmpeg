@@ -130,7 +130,7 @@ pub(super) fn add_profile_members(
     use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+    use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
     let sketch = index
         .sketch_ids
         .values()
@@ -174,7 +174,7 @@ pub(super) fn add_profile_members(
                 sketch.clone()
             },
             curve: ReadCurve::geometric(geometry),
-            construction: member.construction,
+            construction: Some(member.construction),
             native_ref: None,
             endpoint_refs: Vec::new(),
         };
@@ -420,10 +420,10 @@ fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
         id: SketchEntityId::mint("test:design:entity#1".to_owned()).expect("entity id"),
         sketch,
         curve: ReadCurve::geometric(Curve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
                 .expect("finite point"),
         )),
-        construction: false,
+        construction: Some(false),
         native_ref: Some(raw[0].id()),
         endpoint_refs: Vec::new(),
     };
@@ -464,7 +464,7 @@ fn surface_extrusion_over_wire(
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3};
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     const BODY_ORDINAL: u32 = 200;
     const WIRE_KEY: u32 = 7;
@@ -509,7 +509,7 @@ fn surface_extrusion_over_wire(
                         start: point(*start),
                         end: point(*end),
                     }),
-                    construction: false,
+                    construction: Some(false),
                     native_ref: None,
                     endpoint_refs: Vec::new(),
                 })

@@ -3,13 +3,13 @@
 //! and solved caches with an admitted fit tolerance.
 
 use cadmpeg_ir::eval::approximation::linear_sweep_directrix;
-use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::curve::CurveChart;
 use super::surface::canal::{CanalChart, CanalSupport, SupportChart};
@@ -326,7 +326,7 @@ impl<'ir> Carrier<'ir> {
                 let stated = procedural.directrix_carrier_interval().or_else(|| {
                     extrusion
                         .parameter_interval()
-                        .map(FiniteVector::finite_components)
+                        .map(IncreasingParameterInterval::finite_endpoints)
                 });
                 if let Some([start, end]) = stated {
                     low = low.max(start.get());
@@ -464,7 +464,7 @@ pub(crate) fn sampled_blend_facing_away(
     let mut partials = Vec::with_capacity(3);
     for v in [v_low, v_low.midpoint(v_high), v_high] {
         let Some(at) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_partials(ctx, fit, u, v),
+            cadmpeg_ir::eval::nurbs_surface_partials(ctx, fit, u, v, None),
         )?
         else {
             return Ok(geometry);

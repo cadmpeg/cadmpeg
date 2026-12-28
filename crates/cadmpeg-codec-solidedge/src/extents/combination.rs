@@ -8,8 +8,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::{Angle, FinitePoint2};
 
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{profile_frame, profile_is_closed_complete, profile_side_curves, sketch_id};

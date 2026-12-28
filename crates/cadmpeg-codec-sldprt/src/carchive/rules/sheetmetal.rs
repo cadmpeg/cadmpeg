@@ -34,7 +34,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
                 "flat pattern: no feature component after the mark record",
             ));
         };
-        r.p = at;
+        r.jump(at)?;
     } else {
         r.skip(FLAT_PATTERN_HEAD);
     }
@@ -84,7 +84,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         if let Some(at) = (r.p..r.p + FLAT_PATTERN_BODY_REACH)
             .find(|&q| isblob(r, q).unwrap_or(false) && r.eq(q + 10, &BLOB_MARK))
         {
-            r.p = at;
+            r.jump(at)?;
             body = super::sketch::blob(r)?;
         }
         let rest = r
@@ -95,7 +95,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("n", n), ("body", body)]));
         }
         if let Some(at) = (r.p..r.p + FLAT_PATTERN_DATA_REACH).find(|&q| per_body_data_at(r, q)) {
-            r.p = at;
+            r.jump(at)?;
             let data = r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
             return Ok(V::map([("n", n), ("body", body), ("data", V::from(data))]));
         }
@@ -151,7 +151,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         if let Some(face) = face {
             // Values, the fixed face and its second face, values and the words block before the
             // per-body sheet-metal data.
-            r.p = face;
+            r.jump(face)?;
             let faces = fixed_faces(r, &n)?;
             let Some(at) = (r.p..r.p + FLAT_PATTERN_FACE_WORDS_REACH)
                 .find(|&q| r.eq(q, &want[..head]) && objat(r, q + want.len() + 4))
@@ -212,12 +212,7 @@ fn per_body_data_at(r: &Reader<'_>, at: usize) -> bool {
     {
         return false;
     }
-    // A long class tag is `ff 7f` and a u32.
-    let body = if r.eq(at, &[0xff, 0x7f]) {
-        at + 6
-    } else {
-        at + 2
-    };
+    let body = r.tag_end(at);
     let Ok(k) = r.pu16(body) else {
         return false;
     };
@@ -274,11 +269,11 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
             )));
         };
         if isclass(r, next, &["moFoldUpDownFeatXformData_c"])? {
-            r.p = next;
+            r.jump(next)?;
             break;
         }
         let values = r.slice(r.p, next - r.p).to_vec();
-        r.p = next;
+        r.jump(next)?;
         objects.push(V::map([
             ("values", V::Bytes(values)),
             ("object", V::from(r.ptr(None)?)),
@@ -464,10 +459,7 @@ const FLANGE_EDGE_GEOM_GAP: usize = 66;
 pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
     let edge = r.ptr(None)?;
-    let mut z = 0;
-    while z < FLANGE_EDGE_ZERO_REACH && r.zeros(r.p + z, 1) {
-        z += 1;
-    }
+    let z = r.zero_run(r.p, FLANGE_EDGE_ZERO_REACH);
     if z > FLANGE_EDGE_GEOM_GAP + 2 && !objat(r, r.p + z) {
         // A null geometry pointer after the gap; the zero bytes that follow belong to the owner.
         r.skip(FLANGE_EDGE_GEOM_GAP);
@@ -477,4 +469,78 @@ pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     r.skip(z);
     let geom = r.ptr(Some(&["moLinearEdgeGeom_c"]))?;
     Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flatpattern;
+    use crate::test_support::carchive::{
+        declaration, named_feature_object, read_with_classes, AFTER_NAMED_OBJECT,
+    };
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn tag(id: u16) -> [u8; 2] {
+        (0x8000 | id).to_le_bytes()
+    }
+
+    #[test]
+    fn flatpattern_counts_declarations_in_bytes_skipped_before_data() {
+        let mut head = named_feature_object(false, true);
+        head.truncate(head.len() - AFTER_NAMED_OBJECT.len());
+        let mut bytes = head;
+        bytes.extend_from_slice(&[0; 122]);
+        bytes.extend_from_slice(&[0, 0]);
+        let unit = |out: &mut Vec<u8>| {
+            out.extend_from_slice(&tag(6));
+            out.extend_from_slice(&[2, 0, 0, 0]);
+            out.extend_from_slice(&[0; 39]);
+        };
+        bytes.extend_from_slice(&tag(2)); // moCompFeature_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&[0; 17]);
+        bytes.extend_from_slice(&tag(3)); // moCompSheetmetalFeat_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&tag(4)); // moCompFace_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0, 0, 0]);
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&tag(4)); // moCompFace_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0, 0, 0]);
+        bytes.extend_from_slice(&[0; 66]);
+        bytes.extend_from_slice(&tag(2)); // moCompFeature_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0; 8]);
+        // Leading non-object bytes followed by a declaration inside the skipped span
+        // before moPerBodySheetMetalDataNew_c.
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend(declaration("moFavoriteFolder_c"));
+        bytes.extend_from_slice(&tag(5)); // moPerBodySheetMetalDataNew_c
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&tag(5));
+
+        let known = HashMap::from([
+            (1, Arc::from("moNodeName_c")),
+            (2, Arc::from("moCompFeature_c")),
+            (3, Arc::from("moCompSheetmetalFeat_c")),
+            (4, Arc::from("moCompFace_c")),
+            (5, Arc::from("moPerBodySheetMetalDataNew_c")),
+            (6, Arc::from("moUnitComponent_c")),
+        ]);
+        let found = read_with_classes(&bytes, known, 7, Some(10000), |reader| {
+            reader.open.push(("moTemplateFlatPattern_c".into(), 0));
+            flatpattern(reader).expect("flatpattern reads");
+            reader
+                .known
+                .clone()
+                .into_map()
+                .values()
+                .any(|name| &**name == "moFavoriteFolder_c")
+        });
+        assert!(found, "skipped declaration must be recorded in known");
+    }
 }

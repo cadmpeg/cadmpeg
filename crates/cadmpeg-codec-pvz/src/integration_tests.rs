@@ -125,7 +125,7 @@ fn decode_classifies_the_package_and_reports_an_undecodable_structure() {
     );
     assert!(result.ir().model.tessellations.is_empty());
 
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -266,7 +266,7 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
             cadmpeg_ir::unknown::part::record_unreadable_kind(),
         ]
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -633,7 +633,7 @@ fn exact_streams_become_solids_that_keep_their_tessellation() {
         "{exact:?}"
     );
     assert!(result.report().geometry_transferred());
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let serious: Vec<_> = report
         .findings
         .iter()
@@ -684,11 +684,42 @@ fn closed_and_open_shells_of_one_member_become_a_solid_and_a_sheet() {
         .map(|mesh| mesh.of.body().cloned())
         .collect();
     assert_eq!(meshes, [Some(solid.id.clone())]);
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let serious: Vec<_> = report
         .findings
         .iter()
         .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Warning)
         .collect();
     assert!(serious.is_empty(), "{serious:?}");
+}
+
+#[test]
+fn inspect_lists_other_members_when_one_exceeds_per_expand_limit() {
+    use cadmpeg_test_support::zip_fixture::{archive, deflate_stored_block, RawEntry};
+    let large = vec![b'x'; 2048];
+    let bytes = archive(&[
+        RawEntry::stored("model.pvs", PVS_0304),
+        RawEntry::stored("small.ol", OL_09),
+        RawEntry::compressed("large.ol", 8, &deflate_stored_block(&large), &large),
+    ]);
+    let mut options = InspectOptions::default();
+    options.limits.max_decompressed_bytes_per_expand = 1024;
+    let summary = PvzCodec
+        .inspect(&mut Cursor::new(&bytes), &options)
+        .expect("per-expand limit on one member should not fail inspection");
+    let small = summary
+        .entries
+        .iter()
+        .find(|entry| entry.name == "small.ol")
+        .unwrap();
+    let large_entry = summary
+        .entries
+        .iter()
+        .find(|entry| entry.name == "large.ol")
+        .unwrap();
+    assert_eq!(
+        small.attributes.get("signature").map(String::as_str),
+        Some("DIV-OL09BL")
+    );
+    assert!(large_entry.attributes.contains_key("open_error"));
 }

@@ -72,7 +72,7 @@ pub(crate) fn placeholder_data_blocks(
 #[track_caller]
 pub(crate) fn assert_valid_ir(ir: &cadmpeg_ir::CadIr) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -152,7 +152,7 @@ pub(crate) fn extract_streams(bytes: &[u8]) -> Vec<crate::parasolid::Stream> {
             let root = cadmpeg_core::decode::View::over_retained(bytes);
             let container =
                 crate::container::scan_bytes(bytes.to_vec()).expect("test SPLMSSTR container");
-            crate::parasolid::extract_streams(ctx, root, &container)
+            crate::parasolid::extract_streams(ctx, root, &container, &mut Vec::new())
                 .expect("test Parasolid streams")
         },
     )

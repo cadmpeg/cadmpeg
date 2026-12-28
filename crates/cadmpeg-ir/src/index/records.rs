@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use super::{lookup_identity, public_result, IdentityIndex, StandardIndex};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use crate::subd::SubdSurface as Subd;
 use crate::topology::{Body, ChildLists, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
@@ -57,6 +57,13 @@ impl<'a> TopologyRecords<'a> {
     /// The regions of each body and the faces of each shell.
     pub fn children(&self) -> &ChildLists<'a> {
         (self.children).get_or_init(|| self.geometry.child_lists())
+    }
+
+    /// The surface of the face that `coedge` bounds.
+    #[must_use]
+    pub fn coedge_surface(&self, coedge: &Coedge) -> Option<&'a Surface> {
+        let face = &self.loops(coedge.owner_loop.as_str())?.face;
+        self.surfaces(self.faces(face.as_str())?.surface.as_str())
     }
 
     /// The points of the vertices of the edges around `face`, each as often as

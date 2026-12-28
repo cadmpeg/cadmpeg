@@ -36,21 +36,15 @@ pub(crate) fn retained_control_losses(
         }
     }
     let mut losses = Vec::new();
-    if sweeps != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.counted(sweeps, |sweeps| format!(
             "Retained {sweeps} native Inventor sweep feature(s): the operands, controls, or complete per-feature result topology do not close the neutral sweep construction."
         )));
-    }
-    if lofts != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureLoftControlsUnresolved.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureLoftControlsUnresolved.counted(lofts, |lofts| format!(
             "Construction operands remain native for {lofts} Inventor loft feature(s): the section conditions, operands, controls, or complete per-feature result topology do not close the neutral loft construction."
         )));
-    }
-    if surface_lofts != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSurfaceLoftSectionsNative.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSurfaceLoftSectionsNative.counted(surface_lofts, |surface_lofts| format!(
             "Retained {surface_lofts} native Inventor surface loft feature(s): the section selections do not close the neutral loft construction."
         )));
-    }
     losses
 }
 
@@ -80,16 +74,12 @@ pub(crate) fn native_path_losses<'a>(
         }
     }
     let mut losses = Vec::new();
-    if native_paths != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathNative.counted(native_paths, |native_paths| format!(
             "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
         )));
-    }
-    if wire_paths != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.counted(wire_paths, |wire_paths| format!(
             "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06)."
         )));
-    }
     losses
 }
 
@@ -101,6 +91,12 @@ pub(crate) const SECTION_TYPE: [u8; 16] = [
 ];
 pub(super) const FACE_LOOP_PARTICIPANT_TYPE: [u8; 16] = [
     0x7c, 0xa8, 0x82, 0xb3, 0xf4, 0x45, 0xb9, 0xff, 0xfe, 0x4a, 0x74, 0x86, 0x10, 0x48, 0x13, 0xa4,
+];
+pub(super) const FACE_LOOP_GROUP_TYPE: [u8; 16] = [
+    0xb5, 0x70, 0x49, 0xda, 0xcb, 0x41, 0xe6, 0x9b, 0xd6, 0x69, 0xc1, 0xab, 0x1e, 0xc8, 0x9a, 0xf8,
+];
+pub(super) const FACE_LOOP_ALT_GROUP_TYPE: [u8; 16] = [
+    0x53, 0x20, 0x79, 0xee, 0xd4, 0x4e, 0x16, 0xb5, 0x0a, 0xf2, 0x19, 0xa3, 0x54, 0x16, 0x35, 0x4f,
 ];
 pub(crate) const SECTION_CONDITION_TYPE: [u8; 16] = [
     0x6c, 0x1c, 0x6c, 0x3c, 0x9a, 0x43, 0xe3, 0x94, 0x73, 0x18, 0xe2, 0xbb, 0xd0, 0xc3, 0x9f, 0xf8,
@@ -172,6 +168,57 @@ pub(super) fn parse_section(
     })
 }
 
+pub(super) fn parse_face_loop_participant(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    parse_property(source, version, "loft face-loop participant", |cursor| {
+        let face_item = cursor.reference("loft face-loop participant face item")?;
+        let edge_items = reference_list(cursor, 2, "loft face-loop participant edge items")?;
+        let group = cursor.reference("loft face-loop participant group")?;
+        let value = cursor.u32("loft face-loop participant value")?;
+        if face_item.index() == 0 || edge_items.references().is_empty() || group.index() == 0 {
+            return Err(CodecError::malformed(
+                "Inventor loft face-loop participant has an empty link",
+            ));
+        }
+        Ok(PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+            face_item,
+            edge_items,
+            group,
+            value,
+        })
+    })
+}
+
+pub(super) fn parse_face_loop_group(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = crate::reader::Cursor::new(source);
+    let header = crate::pmdc::state_content_header(&mut cursor, version)?;
+    let state = cursor.i32("loft face-loop group state")?;
+    let items = reference_list(&mut cursor, 2, "loft face-loop group items")?;
+    let owner = cursor.reference("loft face-loop group owner")?;
+    cursor.finish("loft face-loop group")?;
+    if state != -1 || items.references().is_empty() || owner.index() == 0 {
+        return Err(CodecError::malformed(
+            "Inventor loft face-loop group has an invalid state or empty link",
+        ));
+    }
+    Ok(super::property(
+        version,
+        header,
+        PmDcFeaturePropertyKind::LoftFaceLoopGroup {
+            state,
+            items,
+            owner,
+        },
+    ))
+}
+
 pub(super) fn parse_point_map(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -213,6 +260,16 @@ pub(crate) fn valid_references<'a, 'b>(
                 family: PmDcFeatureReferenceFamily::LoftSections,
                 ..
             }
+        )
+    } else if type_id == type_id_string(FACE_LOOP_PARTICIPANT_TYPE) {
+        matches!(
+            property.kind,
+            PmDcFeaturePropertyKind::LoftFaceLoopParticipant { .. }
+        )
+    } else if type_id == type_id_string(FACE_LOOP_GROUP_TYPE) {
+        matches!(
+            property.kind,
+            PmDcFeaturePropertyKind::LoftFaceLoopGroup { .. }
         )
     } else if [
         SECTION_CONDITION_TYPE,
@@ -281,6 +338,41 @@ pub(crate) fn valid_references<'a, 'b>(
                     .references()
                     .iter()
                     .all(|reference| referenced_type(*reference) == Some(section_type.as_str()))
+        }
+        PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+            face_item,
+            edge_items,
+            group,
+            value,
+        } => {
+            let face_item_type = type_id_string(super::FACE_ITEM_TYPE);
+            let edge_item_type = type_id_string(super::EDGE_ITEM_TYPE);
+            let group_type = type_id_string(FACE_LOOP_GROUP_TYPE);
+            let alt_group_type = type_id_string(FACE_LOOP_ALT_GROUP_TYPE);
+            let group_matches = match *value {
+                1 => referenced_type(*group) == Some(group_type.as_str()),
+                0 => referenced_type(*group) == Some(alt_group_type.as_str()),
+                _ => false,
+            };
+            property.identity.type_id.as_str() == type_id_string(FACE_LOOP_PARTICIPANT_TYPE)
+                && group_matches
+                && referenced_type(*face_item) == Some(face_item_type.as_str())
+                && !edge_items.references().is_empty()
+                && edge_items
+                    .references()
+                    .iter()
+                    .all(|reference| referenced_type(*reference) == Some(edge_item_type.as_str()))
+        }
+        PmDcFeaturePropertyKind::LoftFaceLoopGroup {
+            state,
+            items,
+            owner,
+        } => {
+            let participant_type = type_id_string(FACE_LOOP_PARTICIPANT_TYPE);
+            property.identity.type_id.as_str() == type_id_string(FACE_LOOP_GROUP_TYPE)
+                && *state == -1
+                && !items.references().is_empty()
+                && referenced_type(*owner) == Some(participant_type.as_str())
         }
         _ => true,
     }

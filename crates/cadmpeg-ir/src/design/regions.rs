@@ -18,15 +18,15 @@ use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEn
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::math::period::whole_periods;
-use crate::math::planar::segment::counterclockwise_sweep;
-use crate::math::planar::{
+use crate::math::portable::Portable;
+use crate::math::Point2;
+use crate::numeric::planar::segment::counterclockwise_sweep;
+use crate::numeric::planar::{
     boxes_overlap, circle_intersections, circle_touch, ellipse, line_circle_intersections,
     line_circle_touch, line_crossing,
 };
-use crate::math::portable::Portable;
-use crate::math::Point2;
+use crate::scalar::FinitePoint2;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint2;
 
 pub mod chains;
 mod faces;
@@ -1276,9 +1276,9 @@ impl Arrangement {
                     .zip(FinitePoint2::try_from(curve.point_at(high)).ok())
                     .map(|(start, end)| [start, end]);
                 BoundaryUse {
-                    entity: self.entities[step.curve].clone(),
                     fragment: step.fragment.map(|fragment| Fragment { ends, ..fragment }),
                     reversed: Some(step.to < step.from),
+                    ..BoundaryUse::new(self.entities[step.curve].clone())
                 }
             })
             .collect())
@@ -1302,6 +1302,7 @@ impl Arrangement {
                 .iter()
                 .map(|hole| self.ring(hole, true))
                 .collect::<Projected<_>>()?,
+            ..SketchRegion::new()
         })
     }
 }

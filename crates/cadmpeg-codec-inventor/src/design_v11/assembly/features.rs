@@ -125,24 +125,25 @@ pub(crate) fn project(
         }
     }
     charge_rejections(&rejected, losses);
-    if counts.projected != 0 {
-        losses.push(
-            InventorLossCode::AssemblyFeatureOperandsNative.note(format!(
+    losses.extend(InventorLossCode::AssemblyFeatureOperandsNative.counted(
+        counts.projected,
+        |count| {
+            format!(
                 "Projected {} Inventor assembly feature(s) as history features with their \
              participants; their construction inputs stay in the native records: the profile, \
              extent, position, and edge records resolve to kernel entity links of the kernel \
              carrier the design segment embeds and to geometry of the referenced parts, which \
              the decoder does not read. Kinds: {} extrusion(s), {} revolution(s), {} hole(s), \
              {} fillet(s), {} chamfer(s).",
-                counts.projected,
+                count,
                 counts.extrusions,
                 counts.revolutions,
                 counts.holes,
                 counts.fillets,
                 counts.chamfers
-            )),
-        );
-    }
+            )
+        },
+    ));
     if features.is_empty() {
         return Ok(counts);
     }

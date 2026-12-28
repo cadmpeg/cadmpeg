@@ -25,14 +25,15 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DeviationPair, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
 };
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
-    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits,
-    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
+    DatumReference, DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
+    PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude, PmiQuantity, PmiTarget,
+    PmiValue, Presentation, PresentationForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
@@ -44,13 +45,14 @@ use crate::label::PmDcFeatureLabel;
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::rse::{RseInventory, SegmentKind};
+use crate::units::MM_PER_CM;
 use names::{
     edge_name, edge_sketch_name, generated_name, sole, Axis, BodyNames, EntityKind, NameFamily,
     EDGE_NAME, EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
 };
 use records::{
-    axis_selector, datum_feature, datum_frame, edge_selector, face_selector, frame_owner,
-    frame_row, geometry_link, leader_box, leader_owner, leader_text, naming_table, owner, relation,
+    datum_feature, datum_frame, face_selector, frame_owner, frame_row, geometry_link,
+    item_selector, leader_box, leader_owner, leader_text, naming_table, owner, relation,
     relation_intent_offset, tolerance_feature, tolerance_owner, value, Measure, RecessKind, Record,
     RowDatums, Segment, Selected, Selector, Shown, ThreadNote, ToleranceFeature, Value,
     AXIS_SELECTOR, DATUM_FEATURE, DATUM_FRAME, DATUM_OWNER, EDGE_ITEM, EDGE_SELECTOR,
@@ -59,7 +61,6 @@ use records::{
     TEXT_TYPE, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
-const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 const EDGE_SELECTOR_TAIL_LEN: usize = 13;
 const AXIS_SELECTOR_TAIL_LEN: usize = 12;
 /// The basic minor diameter of an ISO metric internal thread is its major
@@ -219,7 +220,14 @@ impl Joins {
                     }
                 }
             }
-            EDGE_SELECTOR => match edge_selector(segment, payload) {
+            EDGE_SELECTOR => match item_selector(
+                segment,
+                payload,
+                Selected::Edge,
+                &[EDGE_ITEM, WORK_AXIS],
+                true,
+                "edge selector",
+            ) {
                 Ok(selector) => self
                     .selectors
                     .entry(selector.item)
@@ -235,7 +243,14 @@ impl Joins {
                     }
                 }
             },
-            AXIS_SELECTOR => match axis_selector(segment, payload) {
+            AXIS_SELECTOR => match item_selector(
+                segment,
+                payload,
+                Selected::AxisFace,
+                &[WORK_AXIS],
+                false,
+                "axis selector",
+            ) {
                 Ok(selector) => self
                     .selectors
                     .entry(selector.item)
@@ -319,6 +334,7 @@ struct Outcome {
     tolerance_unresolved: usize,
     hole_parameters_assumed: usize,
     thread_diameters_assumed: usize,
+    thread_decimal_commas_assumed: usize,
 }
 
 impl Outcome {
@@ -348,19 +364,10 @@ pub(crate) fn project(
     let names = BodyNames::new(ir);
     let mut outcome = Outcome::default();
     let mut annotations = Vec::new();
-    for rse_segment in &inputs.rse.segments {
-        if rse_segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = rse_segment.version_major() else {
-            continue;
-        };
+    for (rse_segment, version, table) in inputs.rse.record_tables(&[SegmentKind::PmDc]) {
         if !version_supported(version) {
             continue;
         }
-        let Some(table) = rse_segment.record_table() else {
-            continue;
-        };
         let segment = Segment {
             token: rse_segment.pair.token.as_str().to_owned(),
             version,
@@ -417,8 +424,7 @@ pub(crate) fn project(
                         .insert(ordinal, index_references.values().to_vec());
                 }
                 PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } => {
-                    let origin =
-                        origin.map(|coordinate| coordinate.get() * MILLIMETRES_PER_CENTIMETRE);
+                    let origin = origin.map(|coordinate| coordinate.get() * MM_PER_CM);
                     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
                     selections.axes.insert(
                         ordinal,
@@ -628,7 +634,7 @@ fn dimension(
         PmiQuantity::Length
     };
     let scale = if quantity == PmiQuantity::Length {
-        MILLIMETRES_PER_CENTIMETRE
+        MM_PER_CM
     } else {
         1.0
     };
@@ -692,6 +698,9 @@ fn dimension(
         |thread: &ThreadNote| !thread_verified(scope, value.nominal_parameter, thread);
     if matches!(&value.shown, Shown::Thread(thread) if assumed_thread(thread)) {
         outcome.thread_diameters_assumed += 1;
+    }
+    if matches!(&value.shown, Shown::Thread(thread) if thread.decimal_comma_assumed) {
+        outcome.thread_decimal_commas_assumed += 1;
     }
     let mut annotation = PmiAnnotation::new(
         annotation_id(segment, owner_ordinal)?,
@@ -783,7 +792,7 @@ fn note_options(scope: &Scope<'_, '_, '_>, value: &Value) -> NativeOptions {
         .into_iter()
         .filter_map(|(name, parameter, quantity)| {
             let scale = if quantity == PmiQuantity::Length {
-                MILLIMETRES_PER_CENTIMETRE
+                MM_PER_CM
             } else {
                 1.0
             };
@@ -801,9 +810,10 @@ fn note_options(scope: &Scope<'_, '_, '_>, value: &Value) -> NativeOptions {
 fn thread_verified(scope: &Scope<'_, '_, '_>, bore: u32, thread: &ThreadNote) -> bool {
     let minor = thread.diameter - METRIC_MINOR_PITCHES * thread.pitch;
     thread.untoleranced
-        && scope.parameters.get(&bore).is_some_and(|bore| {
-            (bore * MILLIMETRES_PER_CENTIMETRE - minor).abs() <= EPS_MINOR_DIAMETER_MM
-        })
+        && scope
+            .parameters
+            .get(&bore)
+            .is_some_and(|bore| (bore * MM_PER_CM - minor).abs() <= EPS_MINOR_DIAMETER_MM)
 }
 
 fn annotation_id(segment: &Segment<'_>, owner: u32) -> Result<PmiId, CodecError> {
@@ -818,11 +828,9 @@ fn row_id(segment: &Segment<'_>, key: &str) -> Result<PmiId, CodecError> {
 fn targets(scope: &Scope<'_, '_, '_>, intents: &[u32], outcome: &mut Outcome) -> Vec<PmiTarget> {
     let mut targets = Vec::new();
     for intent in intents {
-        if scope.joins.failed_intents.contains(intent) {
-            outcome.unresolved_targets += 1;
-        }
+        let failed = scope.joins.failed_intents.contains(intent);
         let resolved = intent_targets(scope, *intent);
-        if resolved.is_empty() {
+        if failed || resolved.is_empty() {
             outcome.unresolved_targets += 1;
         }
         for target in resolved {
@@ -1287,7 +1295,7 @@ fn decode_zone_modifiers(
         }
         ZONE_FLAG_PROJECTED => {
             if let Some(value) = second_value {
-                let length = PositiveLength::new(value * MILLIMETRES_PER_CENTIMETRE)?;
+                let length = PositiveLength::new(value * MM_PER_CM)?;
                 modifiers.push(ToleranceModifier::ProjectedZone {
                     length: Some(length),
                 });
@@ -1485,8 +1493,7 @@ fn read_row(
     let system_id = row_id(segment, &format!("{key}-datums"))?;
     let kind = characteristic(row.characteristic);
     let magnitude = scope.parameters.get(&row.magnitude).map(|value| {
-        PmiValue::new(value * MILLIMETRES_PER_CENTIMETRE, PmiQuantity::Length)
-            .and_then(PmiMagnitude::new)
+        PmiValue::new(value * MM_PER_CM, PmiQuantity::Length).and_then(PmiMagnitude::new)
     });
     let second_value = scope.parameters.get(&row.secondary[0]).copied();
     let third_value = scope.parameters.get(&row.secondary[1]).copied();
@@ -1609,54 +1616,22 @@ fn leader(
 
 fn losses(outcome: &Outcome) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    if outcome.unresolved_targets > 0 {
-        losses.push(InventorLossCode::PmiTargetUnresolved.note(format!(
-            "{} annotation selection items name no unique active-body face or edge; their annotations carry no target for them",
-            outcome.unresolved_targets
-        )));
-    }
-    if outcome.tolerance_unresolved > 0 {
-        losses.push(InventorLossCode::PmiToleranceUnresolved.note(format!(
-            "{} dimensions store a tolerance outside the established forms or values; they transfer without a tolerance",
-            outcome.tolerance_unresolved
-        )));
-    }
-    if outcome.leaders_native > 0 {
-        losses.push(InventorLossCode::PmiLeaderNative.note(format!(
-            "{} leader annotations have unresolved text and target fields; they stay native",
-            outcome.leaders_native
-        )));
-    }
-    if outcome.frames_native > 0 {
-        losses.push(InventorLossCode::PmiFrameNative.note(format!(
-            "{} feature control frames store a characteristic code, zone or datum modifiers, or further values outside the established grammar; they stay native",
-            outcome.frames_native
-        )));
-    }
-    if outcome.datum_systems_unresolved > 0 {
-        losses.push(InventorLossCode::PmiDatumSystemUnresolved.note(format!(
-            "{} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system",
-            outcome.datum_systems_unresolved
-        )));
-    }
-    if outcome.thread_diameters_assumed > 0 {
-        losses.push(InventorLossCode::PmiThreadDiameterAssumed.note(format!(
-            "{} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; the hole diameter is not the minor diameter of that designation, or a tolerance field is not zero",
-            outcome.thread_diameters_assumed
-        )));
-    }
-    if outcome.hole_parameters_assumed > 0 {
-        losses.push(InventorLossCode::PmiHoleParametersAssumed.note(format!(
-            "{} plain hole notes store an earlier unaligned run that also reads as four parameter references; their hole parameters are read as the run that the plain hole flags follow",
-            outcome.hole_parameters_assumed
-        )));
-    }
+    losses.extend(InventorLossCode::PmiTargetUnresolved.counted(outcome.unresolved_targets, |count| format!("{count} annotation selection items name no unique active-body face or edge; their annotations carry no target for them")));
+    losses.extend(InventorLossCode::PmiToleranceUnresolved.counted(outcome.tolerance_unresolved, |count| format!("{count} dimensions store a tolerance outside the established forms or values; they transfer without a tolerance")));
+    losses.extend(
+        InventorLossCode::PmiLeaderNative.counted(outcome.leaders_native, |count| {
+            format!("{count} leader annotations have unresolved text and target fields; they stay native")
+        }),
+    );
+    losses.extend(InventorLossCode::PmiFrameNative.counted(outcome.frames_native, |count| format!("{count} feature control frames store a characteristic code, zone or datum modifiers, or further values outside the established grammar; they stay native")));
+    losses.extend(InventorLossCode::PmiDatumSystemUnresolved.counted(outcome.datum_systems_unresolved, |count| format!("{count} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system")));
+    losses.extend(InventorLossCode::PmiThreadDiameterAssumed.counted(outcome.thread_diameters_assumed, |count| format!("{count} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; the hole diameter is not the minor diameter of that designation, or a tolerance field is not zero")));
+    losses.extend(InventorLossCode::PmiThreadDecimalCommaAssumed.counted(outcome.thread_decimal_commas_assumed, |count| format!("{count} thread hole note(s) contained a comma followed by three digits; assumed decimal comma rather than thousands grouping")));
+    losses.extend(InventorLossCode::PmiHoleParametersAssumed.counted(outcome.hole_parameters_assumed, |count| format!("{count} plain hole notes store an earlier unaligned run that also reads as four parameter references; their hole parameters are read as the run that the plain hole flags follow")));
     let malformed = outcome.malformed.len();
-    if malformed > 0 {
-        losses.push(InventorLossCode::PmiRecordMalformed.note(format!(
+    losses.extend(InventorLossCode::PmiRecordMalformed.counted(malformed, |malformed| format!(
             "{malformed} annotation records are outside the established grammar; their annotations or joins stay native"
         )));
-    }
     losses
 }
 

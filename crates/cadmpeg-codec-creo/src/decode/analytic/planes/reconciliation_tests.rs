@@ -267,6 +267,8 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         )),
     ));
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let transferred = crate::decode::with_service_context(|ctx| {
         transfer_topology_bound_planes(
             ctx,
@@ -274,10 +276,12 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
             &std::collections::BTreeSet::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
-    .expect("valid source object identity");
+    .expect("valid source object identity")
+    .0;
 
     assert_eq!(transferred, 1);
     let plane = ir
@@ -314,12 +318,14 @@ fn unique_native_conic_loop_places_its_plane_surface() {
                 )),
             ),
         )?;
+        let carrier_state = crate::decode::analytic::carriers::PlacedCarrierState::new(&scan)?;
         transfer_topology_bound_planes(
             ctx,
             &scan,
             &mut ir,
             &mut annotations,
             &std::collections::BTreeSet::new(),
+            &carrier_state,
             &mut carriers,
         )?;
         retain_unresolved_surface_carriers(ctx, &scan, &mut ir, &mut annotations, &mut carriers)
@@ -337,6 +343,8 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         .topology_rows
         .push(scan.curves.topology_rows[0].clone());
     ir.geometry.surfaces.clear();
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     assert_eq!(
         crate::decode::with_service_context(|ctx| transfer_topology_bound_planes(
             ctx,
@@ -344,11 +352,25 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
             &std::collections::BTreeSet::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
-        .expect("valid source object identity"),
+        .expect("valid source object identity")
+        .0,
         0
     );
+}
+
+#[test]
+fn a_stored_plane_stays_beside_a_vertex_within_the_stored_sample_precision() {
+    use crate::decode::analytic::carriers::stored_plane_contradicts_boundary as contradicts;
+    let stored = PlaneEquation {
+        origin: [0.0, 0.0, 2.0],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let triangle = |height| [[0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 1.0, height]];
+    assert!(!contradicts(stored, &triangle(2.0 + 5.0e-6), &[], &[]));
+    assert!(contradicts(stored, &triangle(2.0 + 5.0e-5), &[], &[]));
 }
 
 #[test]
@@ -409,6 +431,8 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
         ));
     }
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     assert_eq!(
         crate::decode::with_service_context(|ctx| transfer_topology_bound_planes(
             ctx,
@@ -416,9 +440,11 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
             &std::collections::BTreeSet::new(),
+            &carrier_state,
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         ))
-        .expect("valid source object identity"),
+        .expect("valid source object identity")
+        .0,
         1
     );
     assert!(ir.geometry.surfaces.iter().any(|surface| {
@@ -493,7 +519,7 @@ fn plane_surface_reconciliation_requires_one_chart_direction() {
         candidate([0.0, 0.0, 3.0], [1.0, 0.0, 0.0], 20),
         candidate([0.0, 0.0, 3.0], [2.0, 0.0, 0.0], 10),
     ])
-    .is_some_and(|(_, u_axis, offset)| u_axis == [1.0, 0.0, 0.0] && offset == 10));
+    .is_some_and(|surface| surface.u_axis == [1.0, 0.0, 0.0] && surface.offset == 10));
     assert!(agreed_plane_surface(&[
         candidate([0.0, 0.0, 3.0], [1.0, 0.0, 0.0], 10),
         candidate([0.0, 0.0, 3.0], [0.0, 1.0, 0.0], 20),
@@ -583,8 +609,8 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     let outline = OutlinePlane {
         surface_id: 52,
         origin: [0.0, -4.0, 0.0],
-        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
         offset: 15,
     };
     let candidate = frame_bound_outline_plane_candidate(&frame, &outline).expect("composite chart");
@@ -593,7 +619,7 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     assert_eq!(candidate.chart.expect("chart").origin, [-9.0, -4.0, 0.0]);
 
     let mut conflicting = outline;
-    conflicting.u_axis = cadmpeg_ir::units::UnitVector3::X_AXIS;
+    conflicting.u_axis = cadmpeg_ir::scalar::UnitVector3::X_AXIS;
     assert!(frame_bound_outline_plane_candidate(&frame, &conflicting).is_none());
 }
 
@@ -651,7 +677,7 @@ fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");
-    let (plane, u_axis, _) =
+    let super::PlacedPlaneSurface { plane, u_axis, .. } =
         agreed_plane_surface(candidates).expect("frame-selected outline plane");
     assert_eq!(plane.origin, [100.0, -4.0, 300.0]);
     assert_eq!(plane.normal, [0.0, 1.0, 0.0]);
@@ -673,7 +699,8 @@ fn matrix_frame_owns_conflicting_held_coordinate_plane() {
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");
-    let (plane, u_axis, _) = agreed_plane_surface(candidates).expect("matrix frame plane");
+    let super::PlacedPlaneSurface { plane, u_axis, .. } =
+        agreed_plane_surface(candidates).expect("matrix frame plane");
     assert_eq!(plane.normal, [component, 0.0, component]);
     assert_eq!(u_axis, [component, 0.0, -component]);
 }
@@ -703,15 +730,15 @@ fn fc05_cap_pair_tangency_selects_one_stored_plane_branch() {
         OutlinePlane {
             surface_id: 1,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 10,
         },
         OutlinePlane {
             surface_id: 2,
             origin: [0.0, 38.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 20,
         },
     ]);
@@ -792,15 +819,15 @@ fn fc05_cap_pair_frame_reconstructs_parameter_origin_from_cap_spans() {
         OutlinePlane {
             surface_id: 1,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 10,
         },
         OutlinePlane {
             surface_id: 2,
             origin: [0.0, 38.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 20,
         },
     ]);
@@ -879,15 +906,15 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
         OutlinePlane {
             surface_id: 1,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 10,
         },
         OutlinePlane {
             surface_id: 2,
             origin: [0.0, 38.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 20,
         },
     ]);
@@ -896,11 +923,10 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
             curve_id: 11,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.5,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Consistent {
                 sense: crate::curve::ParameterSense::Increasing,
                 reference_direction_row_frame: [1.0, 0.0],
@@ -914,11 +940,10 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
             curve_id: 12,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.5,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Consistent {
                 sense: crate::curve::ParameterSense::Increasing,
                 reference_direction_row_frame: [1.0, 0.0],
@@ -985,15 +1010,15 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
         crate::reference::ReferenceCircle::try_new(
             11,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 0.0, -3.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, -3.0].into())
                     .expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(0.5).expect("positive radius"),
-            cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::units::FinitePoint3::new([2.5, 0.0, -3.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.5, 0.0, -3.0].into())
                     .expect("finite start"),
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 0.0, -2.5].into()).expect("finite end"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, -2.5].into()).expect("finite end"),
             ],
             50,
         )
@@ -1001,15 +1026,16 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
         crate::reference::ReferenceCircle::try_new(
             12,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 38.0, -3.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 38.0, -3.0].into())
                     .expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(0.5).expect("positive radius"),
-            cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::units::FinitePoint3::new([2.5, 38.0, -3.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.5, 38.0, -3.0].into())
                     .expect("finite start"),
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 38.0, -2.5].into()).expect("finite end"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 38.0, -2.5].into())
+                    .expect("finite end"),
             ],
             51,
         )

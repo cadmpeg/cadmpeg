@@ -60,7 +60,7 @@ use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::geometry::revolved::revolved_circle;
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
 
@@ -620,22 +620,11 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface_id,
             )?;
-            if source_carriers.holds_surface(&surface_id) {
-                continue;
-            }
             let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
                 &crate::identity::FEATURE_EXTRUSION_CONSTRUCTION,
                 format_args!("{feature_id}:{internal_id}"),
             )?;
-            annotate(
-                annotations,
-                &procedural_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "protextrude_spline_surface_construction",
-                Exactness::Derived,
-            )?;
-            source_carriers.admit_row_surface(
+            if !source_carriers.admit_row_surface(
                 ctx,
                 ir,
                 annotations,
@@ -647,6 +636,16 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                     tag: "protextrude_spline_surface",
                     object: format_args!("VisibGeom:{native_surface_id}"),
                 },
+            )? {
+                continue;
+            }
+            annotate(
+                annotations,
+                &procedural_id,
+                "FeatDefs",
+                cadmpeg_core::decode::u64_from_index(spline.offset),
+                "protextrude_spline_surface_construction",
+                Exactness::Derived,
             )?;
             let Some((lower_knot, upper_knot)) = directrix_range else {
                 push_saved_spline_loss(
@@ -889,11 +888,9 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if source_carriers.holds_surface(&id) {
-            continue;
-        }
+        let already_held = source_carriers.holds_surface(&id);
         let [(first, section)] = candidates.as_slice() else {
-            if !candidates.is_empty() {
+            if !already_held && !candidates.is_empty() {
                 losses.push(CreoLossCode::SweepEnvelopeReplayUnresolved.note(format!(
                     "Surface {} at byte {} has {} qualifying first-instance prototypes",
                     row.id,
@@ -913,15 +910,28 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             .iter()
             .find(|surface| surface.id == first_id)
         else {
-            losses.push(CreoLossCode::SweepEnvelopeReplayUnresolved.note(format!(
-                "Surface {} at byte {} has no resolved first-instance carrier for surface {}",
-                row.id, row.offset, first.id
-            )));
+            if !already_held {
+                losses.push(CreoLossCode::SweepEnvelopeReplayUnresolved.note(format!(
+                    "Surface {} at byte {} has no resolved first-instance carrier for surface {}",
+                    row.id, row.offset, first.id
+                )));
+            }
             continue;
         };
         let geometry = source_carriers.surface_geometry(first_surface).clone();
-        if !sweep_envelope_replay_matches(ctx, &record.body, &geometry, row.id, row.offset, losses)?
-        {
+        let mut ignored_losses = Vec::new();
+        if !sweep_envelope_replay_matches(
+            ctx,
+            &record.body,
+            &geometry,
+            row.id,
+            row.offset,
+            if already_held {
+                &mut ignored_losses
+            } else {
+                losses
+            },
+        )? {
             continue;
         }
         transferred += usize::from(source_carriers.admit_row_surface(
@@ -973,12 +983,7 @@ fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
 
 fn owner_is_protrusion(scan: &ContainerScan, curve_id: u32) -> bool {
     let classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == curve_id);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(row) = scan.curves.topology_row(curve_id) else {
         return false;
     };
     classes.get(row.feature_id) == Some(crate::feature::schema::SchemaClass::Protrusion)
@@ -1062,12 +1067,7 @@ fn angular_endpoints_agree_with_topology(
     surfaces: &[Surface],
     source_carriers: &SourceUnitCarriers,
 ) -> Result<bool, CodecError> {
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == record.curve_id);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(row) = scan.curves.topology_row(record.curve_id) else {
         return Ok(false);
     };
     let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
@@ -1111,7 +1111,7 @@ pub(in crate::decode) fn admit_angular_constraints(
     source_carriers: &SourceUnitCarriers,
     mut losses: Option<&mut Vec<cadmpeg_ir::report::loss::LossNote>>,
 ) -> Result<bool, CodecError> {
-    let unresolved = unresolved_plane_chart_ids(scan);
+    let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
     if !admit_angular_chart_pair(
         ctx,
         record,
@@ -1500,12 +1500,7 @@ pub(in crate::decode) fn sampled_hole_circle_range(
     let Some(record) = records.first() else {
         return Ok(SampledCircleRange::Unrelated);
     };
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == record.curve_id);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(row) = scan.curves.topology_row(record.curve_id) else {
         return Ok(SampledCircleRange::Unrelated);
     };
     let classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
@@ -1576,7 +1571,7 @@ pub(in crate::decode) fn sampled_hole_circle_range(
         } else {
             false
         };
-        let unresolved = unresolved_plane_chart_ids(scan);
+        let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
         if !bounded_owner
             || record.faces.iter().any(|face| unresolved.contains(face))
             || sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none()
@@ -1614,12 +1609,22 @@ fn hole_generator(
     })
 }
 
-fn hole_generator_patch(
-    scan: &ContainerScan<'_>,
+type ActDatumsCache<'a> = std::collections::BTreeMap<
+    usize,
+    Option<(
+        &'a [u8],
+        Vec<(crate::surface::SurfaceRow, usize)>,
+        scalar::ScalarCache,
+    )>,
+>;
+
+fn hole_generator_patch<'a>(
+    scan: &'a ContainerScan<'_>,
     face: u32,
     owner: u32,
     surface: &Surface,
     source: &SourceUnitCarriers,
+    actdatums: &mut ActDatumsCache<'a>,
 ) -> Option<CylinderPatch> {
     let (frame, bounds) = if surface.id.as_str().starts_with("creo:visibgeom:surface#") {
         let row = crate::surface::unique_surface_row(&scan.surfaces.rows, face)?;
@@ -1646,10 +1651,20 @@ fn hole_generator_patch(
             crate::uniqueness::exactly_one(scan.framing.sections.iter().filter(|section| {
                 section.name() == "ActDatums" && section.contains(datum.offset_in_payload)
             }))?;
-        let payload = crate::container::section_region(&scan.framing.data, section)?;
+        let (payload, rows, cache) = actdatums
+            .entry(section.offset())
+            .or_insert_with(|| {
+                let payload = crate::container::section_region(&scan.framing.data, section)?;
+                let rows = crate::surface::counted_row_bounds(payload);
+                let cache = scalar::ScalarCache::from_section(payload);
+                Some((payload, rows, cache))
+            })
+            .as_ref()?;
         let offset = datum.offset_in_payload.checked_sub(section.offset())?;
         let bounds = crate::surface::cylinder_frame_readers::counted_rotation_parameter_bounds(
             payload,
+            rows,
+            cache,
             (face, owner, offset),
             datum.frame,
         )?;
@@ -1696,15 +1711,9 @@ pub(in crate::decode) fn transfer_hole_generators(
     });
     let mut candidates =
         ctx.alloc_filled(rows.clone().count(), None, "stage Creo hole generators")?;
+    let mut actdatums = std::collections::BTreeMap::new();
     for (row, candidate) in rows.zip(&mut candidates) {
-        if crate::uniqueness::exactly_one(
-            scan.curves
-                .topology_rows
-                .iter()
-                .filter(|other| other.id == row.id),
-        )
-        .is_none()
-        {
+        if scan.curves.topology_row(row.id).is_none() {
             continue;
         }
         let id =
@@ -1729,7 +1738,14 @@ pub(in crate::decode) fn transfer_hole_generators(
             continue;
         };
         let patches = [first, second].map(|face| {
-            hole_generator_patch(scan, face, row.feature_id, index.unique(face)?, source)
+            hole_generator_patch(
+                scan,
+                face,
+                row.feature_id,
+                index.unique(face)?,
+                source,
+                &mut actdatums,
+            )
         });
         let [Some(first), Some(second)] = patches else {
             continue;

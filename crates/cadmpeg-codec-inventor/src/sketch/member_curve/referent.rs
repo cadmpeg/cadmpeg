@@ -13,13 +13,13 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{MemberCurveBody, MemberCurveRecord};
 use crate::kernel::KeyedCurve;
+use crate::records::RseRecordTable;
 use crate::rse::{RseInventory, SegmentDescriptor, SegmentKind};
 use crate::sketch::spline::{verify_endpoint_points, EPS_SPLINE_END_ON_POLE_CM};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
+use crate::units::MM_PER_CM;
 
-const MM_PER_CM: f64 = 10.0;
-const EPS_REFERENT_IN_PLANE_CM: f64 = 1.0e-6;
-const EPS_REFERENT_CLOSED_CM: f64 = 1.0e-6;
+use crate::units::EPS_POINT_CM;
 
 /// A planar curve in centimetres of the sketch plane, in the direction of its
 /// kernel record.
@@ -48,10 +48,13 @@ pub(crate) fn resolve_referents(
         return Ok(());
     }
     let mut curves = HashMap::new();
-    for segment in &document.segments {
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         let token = segment.pair.token.key().as_str();
         if let Some(keys) = keys.get(token) {
-            curves.insert(token.to_owned(), segment_curves(ctx, segment, keys)?);
+            curves.insert(
+                token.to_owned(),
+                segment_curves(ctx, segment, version, table, keys)?,
+            );
         }
     }
     attach(inventory, &curves);
@@ -61,15 +64,10 @@ pub(crate) fn resolve_referents(
 fn segment_curves(
     ctx: &DecodeContext<'_>,
     segment: &SegmentDescriptor<'_>,
+    version: u8,
+    table: &RseRecordTable<'_>,
     keys: &BTreeSet<u32>,
 ) -> Result<BTreeMap<u32, KeyedCurve>, CodecError> {
-    let (SegmentKind::PmDc, Some(version), Some(table)) = (
-        &segment.kind,
-        segment.readable_version(),
-        segment.record_table(),
-    ) else {
-        return Ok(BTreeMap::new());
-    };
     let mut carriers = table
         .records
         .iter()
@@ -113,15 +111,7 @@ pub(super) fn attach(
     curves: &HashMap<String, BTreeMap<u32, KeyedCurve>>,
 ) {
     let planes = {
-        let transforms = unique_index(inventory.transforms.iter().map(|transform| {
-            (
-                (
-                    transform.identity.segment_token.as_str(),
-                    transform.identity.record_ordinal,
-                ),
-                transform,
-            )
-        }));
+        let transforms = crate::record_identity::record_index(&inventory.transforms);
         unique_index(inventory.sketches.iter().filter_map(|sketch| {
             let token = sketch.identity.segment_token.as_str();
             let transform = transforms
@@ -171,7 +161,7 @@ fn in_plane(curve: &NurbsCurve, to_plane: Transform) -> Option<PcurveNurbs> {
         .into_iter()
         .map(|pole| {
             let local = to_plane.apply_point(pole.get())?.get();
-            (local.z.abs() <= EPS_REFERENT_IN_PLANE_CM * MM_PER_CM)
+            (local.z.abs() <= EPS_POINT_CM * MM_PER_CM)
                 .then(|| Point2::new(local.x / MM_PER_CM, local.y / MM_PER_CM))
         })
         .collect::<Option<Vec<_>>>()?;
@@ -249,7 +239,7 @@ impl MemberCurveRecord {
 
 fn ends(curve: &PcurveNurbs) -> Option<[[FiniteReal; 2]; 2]> {
     let poles = curve.control_points();
-    let at = |pole: &cadmpeg_ir::units::FinitePoint2| {
+    let at = |pole: &cadmpeg_ir::scalar::FinitePoint2| {
         let pole = pole.get();
         Some([FiniteReal::new(pole.u)?, FiniteReal::new(pole.v)?])
     };
@@ -259,7 +249,7 @@ fn ends(curve: &PcurveNurbs) -> Option<[[FiniteReal; 2]; 2]> {
 fn closed(curve: &PcurveNurbs) -> Option<PcurveNurbs> {
     let mut poles = curve.control_points();
     let [first, last] = [poles.first()?.get(), poles.last()?.get()];
-    if (first.u - last.u).hypot(first.v - last.v) > EPS_REFERENT_CLOSED_CM {
+    if (first.u - last.u).hypot(first.v - last.v) > EPS_POINT_CM {
         return None;
     }
     *poles.last_mut()? = *poles.first()?;

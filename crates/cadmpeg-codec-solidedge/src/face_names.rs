@@ -4,6 +4,7 @@
 //! state `TopoName::Bounded` edge picks and face picks (`docs/formats/solidedge.md`
 //! §7.6 and §12.1).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -11,6 +12,7 @@ use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::{stored_guid_text, NonBlankString};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -22,9 +24,8 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, VertexId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::node_type as kind;
@@ -567,11 +568,10 @@ impl<'a> AmbiguityIndex<'a> {
     fn build(geometry: &'a Topology, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
         let repeated_faces = cadmpeg_core::decode::repeated_keys(face_topo.values().cloned());
         let face_body = geometry.body_owners().of_faces(&geometry.faces);
-        let loop_face: FastMap<&LoopId, &FaceId> =
-            geometry.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+        let records = TopologyRecords::new(geometry);
         let mut edge_faces: BTreeMap<&EdgeId, BTreeSet<&FaceId>> = BTreeMap::new();
         for coedge in &geometry.coedges {
-            if let Some(&face) = loop_face.get(&coedge.owner_loop) {
+            if let Some(face) = records.loops(coedge.owner_loop.as_str()).map(|lp| &lp.face) {
                 edge_faces.entry(&coedge.edge).or_default().insert(face);
             }
         }

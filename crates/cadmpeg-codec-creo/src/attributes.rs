@@ -71,7 +71,17 @@ pub(super) fn attributes<'a>(
     let Some(position) = section.start().checked_add(offset + LABEL.len()) else {
         return Ok(Err(header));
     };
-    if section.seek(position).is_none() || expect(&mut section, b"\xf4\x05\xf8").is_none() {
+    if section.seek(position).is_none() {
+        return Ok(Err(header));
+    }
+    let closes = match section.unread().first() {
+        Some(0xf1..=0xf3) => section.skip(1),
+        Some(0xf4) => section
+            .skip(1)
+            .and_then(|()| integer(&mut section)?.value().map(|_| ())),
+        _ => Some(()),
+    };
+    if closes.is_none() || expect(&mut section, b"\xf8").is_none() {
         return Ok(Err(header));
     }
     let Some(count) = integer(&mut section).and_then(Integer::value) else {
@@ -221,7 +231,7 @@ pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
     let len = match head {
         0x00..=0x02 => usize::from(head) + 3,
         0x04..=0x10 | 0x18 => 1,
-        0x19..=0x4a => match (head - if head < 0x32 { 0x19 } else { 0x32 }) % 5 {
+        0x19..=0x4a => match crate::scalar::grouped_ieee_variant(head)?.1 {
             0 => 8,
             1 | 2 => 3,
             4 => 7,

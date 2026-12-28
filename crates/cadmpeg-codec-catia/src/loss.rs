@@ -139,6 +139,8 @@ pub(crate) enum CatiaLossCode {
     TopologySheetPatchSearchBounded,
     TopologyB5FacesWithheld,
     TopologyB5PopulationBounded,
+    TopologyB5GraphAmbiguous,
+    GeometryB5ConeOffsetNotTransferred,
     TopologyB5HiddenBodyAssumed,
     TopologyB5VertexGapAssumed,
     TopologyZeroEntitySupportsRetained,
@@ -158,6 +160,7 @@ pub(crate) enum CatiaLossCode {
     HistoryModelingScopeUnresolved,
     HistoryObjectRecordsUnresolved,
     HistoryObjectHeadFormAssumed,
+    HistoryEntityTablesUnread,
     HistoryLegacyRunsUnresolved,
     HistoryRelationDependenciesBounded,
     HistoryFormulasUntransferred,
@@ -243,6 +246,8 @@ pub(crate) enum CatiaLossCode {
     /// That remainder stores one trailing marker whose value is 1, in place of
     /// the two tail scalars of the 64-byte remainder. The circle is transferred.
     GeometryE5ShortCircleRemainder,
+    /// A decoded surface that no face and no curve of the result uses.
+    GeometryE5SurfaceUnused,
     /// A class-`0x09` loop omits its surface reference.
     ///
     /// The face surface reference supplies the loop surface. The sign trailer
@@ -601,6 +606,8 @@ impl CatiaLossCode {
             Self::TopologySheetPatchSearchBounded => "topology.sheet-patch-search-bounded",
             Self::TopologyB5FacesWithheld => "topology.b5-faces-withheld",
             Self::TopologyB5PopulationBounded => "topology.b5-population-bounded",
+            Self::TopologyB5GraphAmbiguous => "topology.b5-graph-ambiguous",
+            Self::GeometryB5ConeOffsetNotTransferred => "geometry.b5-cone-offset-not-transferred",
             Self::TopologyB5HiddenBodyAssumed => "topology.b5-hidden-body-assumed",
             Self::TopologyB5VertexGapAssumed => "topology.b5-vertex-gap-assumed",
             Self::TopologyZeroEntitySupportsRetained => "topology.zero-entity-supports-retained",
@@ -620,6 +627,7 @@ impl CatiaLossCode {
             Self::HistoryModelingScopeUnresolved => "history.modeling-scope-unresolved",
             Self::HistoryObjectRecordsUnresolved => "history.object-records-unresolved",
             Self::HistoryObjectHeadFormAssumed => "history.object-head-form-assumed",
+            Self::HistoryEntityTablesUnread => "history.entity-tables-unread",
             Self::HistoryLegacyRunsUnresolved => "history.legacy-runs-unresolved",
             Self::HistoryRelationDependenciesBounded => "history.relation-dependencies-bounded",
             Self::HistoryFormulasUntransferred => "history.formulas-untransferred",
@@ -699,6 +707,7 @@ impl CatiaLossCode {
                 "attributes.pmi-composite-link-untransferred"
             }
             Self::AttributesVisualizationUnbound => "attributes.visualization-unbound",
+            Self::GeometryE5SurfaceUnused => "geometry.e5-surface-unused",
             Self::GeometryE5ShortCircleRemainder => "geometry.e5-short-circle-remainder",
             Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
             Self::TopologyE5ResultUnread => "topology.e5-result-unread",
@@ -781,6 +790,23 @@ impl CatiaLossCode {
             | Self::DesignTableRowsAssumed
             | Self::HistoryObjectListEndAssumed
             | Self::HistoryObjectListOpenerAssumed
+            | Self::HistoryObjectHeadFormAssumed
+            | Self::AssemblyConstraintKindAssumed
+            | Self::AssemblyConnectorSenseAssumed
+            | Self::DesignStoredResultAssumed
+            | Self::DesignSuppressionAssumed
+            | Self::DesignSketchFixedAssumed
+            | Self::DesignLimitKindAssumed
+            | Self::DesignOperandSenseAssumed
+            | Self::DesignThicknessSideAssumed
+            | Self::DesignHoleRecessAssumed
+            | Self::DesignThreadReadingAssumed
+            | Self::DesignSheetMetalReadingAssumed
+            | Self::DesignNameFormAssumed
+            | Self::DesignPropagationAssumed
+            | Self::DesignDatumDefinitionAssumed
+            | Self::DesignSurfaceSideAssumed
+            | Self::DesignSurfaceReadingAssumed
             | Self::HistoryLegacyInlineQuantityUnread
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingTailFlagInferred
@@ -843,6 +869,7 @@ impl CatiaLossCode {
             | Self::GeometryPlaneBoundsNotTransferred
             | Self::GeometryUnresolvedCarriers
             | Self::GeometryE5FaceCarrierUnread
+            | Self::GeometryE5SurfaceUnused
             | Self::GeometryBrepNotTransferred
             | Self::GeometryDisplayMeshFacesUnmapped
             | Self::GeometryDisplayMeshTableUnreadable
@@ -855,6 +882,7 @@ impl CatiaLossCode {
             | Self::GeometryPcurveRechartNonFinite
             | Self::GeometryPcurveCirclePlaneMismatch
             | Self::GeometryPcurveSourceUseUntransferred
+            | Self::GeometryB5ConeOffsetNotTransferred
             | Self::GeometryFaceLocalFreeformNotTransferred
             | Self::GeometryRevolutionProfileUnbound
             | Self::GeometryOffsetSupportUnbound
@@ -882,6 +910,7 @@ impl CatiaLossCode {
             | Self::TopologySheetPatchSearchBounded
             | Self::TopologyB5FacesWithheld
             | Self::TopologyB5PopulationBounded
+            | Self::TopologyB5GraphAmbiguous
             | Self::TopologyB5HiddenBodyAssumed
             | Self::TopologyB5VertexGapAssumed
             | Self::TopologyZeroEntityCandidatesBounded
@@ -931,7 +960,7 @@ impl CatiaLossCode {
             | Self::AssemblyComponentPathAssumed => LossTaxonomy::AssemblyComponentsExternal,
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
-            | Self::HistoryObjectHeadFormAssumed
+            | Self::HistoryEntityTablesUnread
             | Self::HistoryLegacyRunsUnresolved
             | Self::HistoryLegacyNamesUnresolved
             | Self::HistoryRelationDependenciesBounded
@@ -950,14 +979,11 @@ impl CatiaLossCode {
             | Self::AssemblyConstraintsNotTransferred
             | Self::AssemblyConstraintAttributeUnread
             | Self::AssemblyFeatureInputsNotTransferred
-            | Self::AssemblyConstraintKindAssumed
             | Self::AssemblyConnectorGeometryUnread
-            | Self::AssemblyConnectorSenseAssumed
             | Self::AssemblyApplicationDataNotTransferred => LossTaxonomy::FeatureHistoryRetained,
             Self::DesignTreeRecordsUnstated
             | Self::DesignMemberListUnread
             | Self::DesignBooleanToolUnread
-            | Self::DesignStoredResultAssumed
             | Self::DesignStoredResultUnlinked
             | Self::DesignFeaturesUngrouped
             | Self::DesignMembersUnread
@@ -966,33 +992,20 @@ impl CatiaLossCode {
             | Self::DesignRollbackUnread
             | Self::DesignSketchEntitiesUnread
             | Self::DesignSketchSplineConditionsUnread
-            | Self::DesignSuppressionAssumed
             | Self::DesignStateStale
             | Self::DesignSketchConstraintsUnstated
-            | Self::DesignSketchFixedAssumed
-            | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
             | Self::DesignProfileIdentityMismatch
             | Self::DesignProfileMarksUnread
             | Self::DesignBlendSizeUnread
             | Self::DesignOperandsUnread
-            | Self::DesignOperandSenseAssumed
-            | Self::DesignThicknessSideAssumed
-            | Self::DesignHoleRecessAssumed
-            | Self::DesignHoleRecessUnread
-            | Self::DesignThreadReadingAssumed
-            | Self::DesignSheetMetalReadingAssumed
             | Self::DesignPickLimitsUnread
+            | Self::DesignHoleRecessUnread
             | Self::DesignNamesUnstated
-            | Self::DesignNameFormAssumed
             | Self::DesignPickExternal
             | Self::DesignResultUntransferred
-            | Self::DesignPropagationAssumed
-            | Self::DesignDatumDefinitionAssumed
-            | Self::DesignDatumUnplaced
-            | Self::DesignSurfaceSideAssumed
-            | Self::DesignSurfaceReadingAssumed => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignDatumUnplaced => LossTaxonomy::FeatureHistoryRetained,
         }
     }
 
@@ -1116,6 +1129,8 @@ mod tests {
                 "topology.sheet-patch-search-bounded",
                 "topology.b5-faces-withheld",
                 "topology.b5-population-bounded",
+                "topology.b5-graph-ambiguous",
+                "geometry.b5-cone-offset-not-transferred",
                 "topology.b5-hidden-body-assumed",
                 "topology.b5-vertex-gap-assumed",
                 "topology.zero-entity-supports-retained",
@@ -1135,6 +1150,7 @@ mod tests {
                 "history.modeling-scope-unresolved",
                 "history.object-records-unresolved",
                 "history.object-head-form-assumed",
+                "history.entity-tables-unread",
                 "history.legacy-runs-unresolved",
                 "history.relation-dependencies-bounded",
                 "history.formulas-untransferred",
@@ -1209,6 +1225,7 @@ mod tests {
                 "attributes.pmi-composite-link-untransferred",
                 "attributes.visualization-unbound",
                 "geometry.e5-short-circle-remainder",
+                "geometry.e5-surface-unused",
                 "topology.e5-loop-surface-omitted",
                 "topology.e5-result-unread",
                 "topology.e5-unstored-body",
@@ -1261,5 +1278,36 @@ mod tests {
             CatiaLossCode::ALL.iter().map(|code| code.code()),
             |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit(),
         );
+    }
+
+    #[test]
+    fn assumed_reading_diagnostics_use_decode_diagnostic_taxonomy() {
+        use cadmpeg_ir::report::loss::LossTaxonomy;
+
+        for code in [
+            CatiaLossCode::HistoryObjectHeadFormAssumed,
+            CatiaLossCode::AssemblyConstraintKindAssumed,
+            CatiaLossCode::AssemblyConnectorSenseAssumed,
+            CatiaLossCode::DesignStoredResultAssumed,
+            CatiaLossCode::DesignSuppressionAssumed,
+            CatiaLossCode::DesignSketchFixedAssumed,
+            CatiaLossCode::DesignLimitKindAssumed,
+            CatiaLossCode::DesignOperandSenseAssumed,
+            CatiaLossCode::DesignThicknessSideAssumed,
+            CatiaLossCode::DesignHoleRecessAssumed,
+            CatiaLossCode::DesignThreadReadingAssumed,
+            CatiaLossCode::DesignSheetMetalReadingAssumed,
+            CatiaLossCode::DesignNameFormAssumed,
+            CatiaLossCode::DesignPropagationAssumed,
+            CatiaLossCode::DesignDatumDefinitionAssumed,
+            CatiaLossCode::DesignSurfaceSideAssumed,
+            CatiaLossCode::DesignSurfaceReadingAssumed,
+        ] {
+            assert_eq!(
+                code.kind().taxonomy(),
+                LossTaxonomy::DecodeDiagnostic,
+                "{code:?} should be DecodeDiagnostic"
+            );
+        }
     }
 }

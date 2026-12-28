@@ -29,7 +29,7 @@ fn decode(stream: FormulaStream) -> DecodeResult {
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(stream.finish()), &DecodeOptions::default())
         .expect("decode a synthetic part");
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the part")
         .is_ok());
     decoded
@@ -236,6 +236,37 @@ fn a_check_is_a_boolean_parameter_that_holds_its_predicate() {
     let contradicted = check(false);
     assert!(charges(
         &contradicted,
+        CatiaLossCode::HistoryFormulasUntransferred
+    ));
+
+    let mut conflict = FormulaStream::new();
+    conflict.record(
+        ("RelationExpCtr", "RelationExpCtr"),
+        &[
+            ("expression", Field::Entity(1)),
+            ("paramin", Field::List(&[2])),
+            ("result", Field::Entity(3)),
+            ("paramout", Field::Entity(0)),
+        ],
+        &[("CkeAliasName", Stored::Text("Wide"))],
+    );
+    conflict.text("Check", "#1_ > 5mm", "(#1_ : #In LENGTH) : Boolean");
+    conflict.quantity(("LENGTH", "Width"), 8.0, &[]);
+    conflict.flag("Result", true);
+    conflict.record(
+        ("RelationExpCtr", "RelationExpCtr"),
+        &[
+            ("expression", Field::Entity(1)),
+            ("paramin", Field::List(&[2])),
+            ("result", Field::Entity(3)),
+            ("paramout", Field::Entity(0)),
+        ],
+        &[("CkeAliasName", Stored::Text("Other"))],
+    );
+    let decoded = decode(conflict);
+    assert!(!charges(&decoded, CatiaLossCode::HistoryChecksAsParameters));
+    assert!(charges(
+        &decoded,
         CatiaLossCode::HistoryFormulasUntransferred
     ));
 }

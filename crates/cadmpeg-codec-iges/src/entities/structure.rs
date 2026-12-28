@@ -3,9 +3,9 @@
 
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
-    curve_geometry_coplanar, entry_transform, linear_nurbs_points,
-    planar_polyline_has_self_intersection, plane_coordinates, points_coincide, resolve_transform,
-    PlanarPairBudget, ProjectionOutcome, TransformFailure, TransformResolutionError,
+    curve_geometry_coplanar, entry_transform, linear_nurbs_points, plane_coordinates,
+    points_coincide, resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
+    TransformResolutionError,
 };
 use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
@@ -20,21 +20,21 @@ use crate::parameter::{
     ParameterRecord, ResolvedGroups, TokenValue, TrailingPointerAnalysis,
 };
 use crate::profile::{assembly_item_type, dimension_type, group_type, solid_instance_target_type};
+use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::{CommitSession, ModelDraft};
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
-};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1256,7 +1256,7 @@ fn linear_nurbs_is_simple_closed(
             context
                 .transform
                 .apply_point(point)
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
         })
         .collect::<Option<Vec<_>>>()
     else {
@@ -1278,15 +1278,15 @@ fn closed_points_are_simple(
     if !context.pairs.admit(points.len()) {
         return Err(PlaneBoundaryError::PairLimit);
     }
-    if super::geometry::closed_polyline_has_duplicate(points, |left, right| {
-        points_coincide(*left, *right, resolution)
-    }) {
-        return Ok(false);
-    }
     let Some(projected) = plane_coordinates(points, context.plane) else {
         return Ok(false);
     };
-    Ok(!planar_polyline_has_self_intersection(&projected))
+    Ok(super::geometry::closed_polyline_is_simple(
+        points,
+        &projected,
+        resolution,
+        |point| *point,
+    ))
 }
 
 fn analytic_curve_is_simple_closed(
@@ -1377,7 +1377,7 @@ fn bounded_plane_curve_is_simple(
                     context
                         .transform
                         .apply_point(point.get())
-                        .map(cadmpeg_ir::units::FinitePoint3::get)
+                        .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(points) = points else {
@@ -1496,7 +1496,7 @@ fn plane_boundary(
         source_is_certified_simple,
         source_edge
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
     )? {
         return Err(PlaneBoundaryError::NotSimple);
     }
@@ -2233,12 +2233,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 406 && matches!(entry.form, 2..=15 | 18..=36))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let owners = owners_by_property
@@ -2457,12 +2453,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 322 && matches!(entry.form, 0..=2))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let name_valid = matches!(
@@ -2511,12 +2503,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 422 && matches!(entry.form, 0..=1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let definition = negated_sequence(entry.structure);
@@ -2576,12 +2564,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 316 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let count = record.count(1).filter(|count| *count > 0);
@@ -2624,12 +2608,8 @@ pub(super) fn project(
     }
 
     for entry in directory.iter().filter(|entry| entry.entity_type == 302) {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let class_count = record.count(1).filter(|count| *count > 0);
@@ -2673,12 +2653,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| group_type(entry.entity_type, entry.form))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let count = record.count(1).filter(|count| *count > 0);
@@ -2747,12 +2723,8 @@ pub(super) fn project(
         entry.entity_type == 402
             && matches!(entry.form, 2 | 5 | 6 | 8 | 9 | 10 | 11 | 12 | 13 | 16 | 21)
     }) {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let valid = type402_structure_valid(entry, global.global_table())
@@ -3120,12 +3092,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 416 && matches!(entry.form, 0..=4))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let nonempty_string = |index| record.string(index).is_some_and(|value| !value.is_empty());
@@ -3166,12 +3134,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| matches!(entry.entity_type, 412 | 414) && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let target_valid = array_targets.get(&entry.sequence).is_some_and(|target| {
@@ -3221,7 +3185,8 @@ pub(super) fn project(
                 }
         };
         if target_valid && !cyclic && transform_valid && fields_valid {
-            decoded.insert(entry.sequence);
+            // Leave valid Type 412/414 arrays out of `decoded` so the reader
+            // reports EntityRetainedUnprojected until neutral copies are emitted.
         } else {
             super::push_entity_finding(
                 &mut losses,
@@ -3237,12 +3202,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 132 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let position_valid = (1..=3).all(|index| record.number(index).is_some());
@@ -3310,12 +3271,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 430 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let target = super::pointer(record, 1);
@@ -3342,7 +3299,8 @@ pub(super) fn project(
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         if target_valid && transform_valid && !cyclic_instances.contains(sequence) {
-            decoded.insert(*sequence);
+            // Leave valid Type 430 instances out of `decoded` so the reader
+            // reports EntityRetainedUnprojected until neutral copies are emitted.
         } else {
             super::push_entity_finding(
                 &mut losses,
@@ -3356,12 +3314,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 184 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let Some(count) = record.count(1).filter(|count| *count > 0) else {
@@ -3465,9 +3419,9 @@ pub(super) fn project(
                     "solid-assembly use flag, form, members, transforms, or acyclicity is invalid"
                 ),
             );
-            continue;
         }
-        decoded.insert(*sequence);
+        // Leave valid Type 184 assemblies out of `decoded` so the reader
+        // reports EntityRetainedUnprojected until neutral trees are emitted.
     }
 
     let placement_rejections = subfigures::project(
@@ -3486,5 +3440,6 @@ pub(super) fn project(
 }
 
 mod subfigures;
+pub(crate) use subfigures::definition_member_pointers;
 #[cfg(test)]
 mod tests;

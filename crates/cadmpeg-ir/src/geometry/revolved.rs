@@ -9,8 +9,8 @@ use super::nurbs::{
 use super::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 use crate::scalar::{NonZeroReal, PositiveLength};
-use crate::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 /// A cylinder, a cone, a sphere or a torus as the points
 /// `origin + ρ(v)·(cos u·x + ratio·sin u·y) + h(v)·z`.
@@ -189,7 +189,10 @@ impl RevolvedForm {
             NurbsPoleGrid::Rational { rows },
             normal_reversed,
         )?;
-        Ok(RevolvedPatch { surface, profile })
+        Ok(RevolvedPatch {
+            profile,
+            ..RevolvedPatch::new(surface)
+        })
     }
 }
 
@@ -326,7 +329,7 @@ mod tests {
 
     use super::RevolvedForm;
     use crate::eval::admission::EvaluationAdmission;
-    use crate::eval::decode::{nurbs_surface_point, surface_point_solved};
+    use crate::eval::decode::{nurbs_surface_point, surface_point};
     use crate::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
     use crate::geometry::nurbs::arc::RationalArc;
     use crate::geometry::SolvedSurfaceGeometry;
@@ -426,7 +429,7 @@ mod tests {
                 for (a, b) in [(part, 0.3), (part, part), (0.7, part)] {
                     let at = [u[0] + a * (u[1] - u[0]), v[0] + b * (v[1] - v[0])];
                     let expected =
-                        surface_point_solved(EvaluationAdmission::Standard, &surface, at[0], at[1])
+                        surface_point(EvaluationAdmission::Standard, &surface, at[0], at[1])
                             .expect("a point of the surface")
                             .get();
                     let found = nurbs_surface_point(

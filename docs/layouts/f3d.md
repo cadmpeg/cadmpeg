@@ -243,6 +243,22 @@ Parsed by:
 | 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the record stores the indexed header, ten zero bytes, and the projection flag at offset 21 |
 | 21 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 21 |
 
+## `sketch_derivation_prefix_v3`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 24 B
+
+Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 21 | 2 | `zero_pair` | `bytes[2]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 23 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 23 |
+
 ## `sketch_derivation_prefix_v4`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 25 B
@@ -1424,7 +1440,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 4 | `input_count` | `u32` | little | spec | the counted input-reference count at offset `93` |
@@ -1446,7 +1462,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 24 | `tangent_point_data` | `f64[3]` | little | spec | Version `2` stores a tangent triple at offset `93` |
@@ -1497,7 +1513,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 1 | `tangent_prefix` | `u8` | little | spec | a tangent-data prefix byte at offset `93` |
@@ -1508,7 +1524,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 22 B
 
-Offsets are relative to the end of the counted input run, when both references are present.
+Offsets are relative to the end of the counted input run, when both references are present. A version-3 point-data record stores the same references after its counted input run.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs`
@@ -4251,7 +4267,9 @@ Offsets are relative to the primary indexed header. The first GUID follows the c
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the 262-byte zero-body form, offsets 11 through 19 are zero |
 | 20 | 1 | `zero_body_marker` | `u8` | little | spec | offset 20 stores `u8 1`, offsets 21 through 35 are zero |
-| 21 | 15 | `zero_run_15` | `bytes[15]` | little | spec | offsets 21 through 35 are zero |
+| 21 | 8 | `prologue_zero_run_8` | `bytes[8]` | little | spec | offsets 21 through 28 are zero |
+| 29 | 1 | `prologue_flag` | `u8` | little | spec | offset 29 stores `u8 0` or `u8 1` |
+| 30 | 6 | `prologue_zero_run_6` | `bytes[6]` | little | spec | offsets 30 through 35 are zero |
 | 36 | 1 | `shared_metadata_marker` | `u8` | little | spec | offset 36 stores the shared-metadata marker |
 | 37 | 8 | `shared_metadata_record` | `u64` | little | spec | offset 37 its u64 record index |
 | 45 | 6 | `shared_metadata_field` | `bytes[6]` | little | spec | offset 45 the six-byte field |
@@ -6207,6 +6225,9 @@ Offsets are relative to the record's indexed header. The record has no paired he
 Spec §Records of a sketch-driven Revolve · layout: byte offsets · size: 104 B
 
 Offsets are relative to the carrier's indexed header. The record has no paired header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/operands/axis_lines.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -18073,8 +18094,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects. |
-| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1. |
+| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects, and it has this form at every pose of that occurrence. |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator that a constraint scope or its relation record names is a 97-byte version-5 wide operand-path locator with identity flag 1. |
 
 Unstated regions:
 

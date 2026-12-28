@@ -1,0 +1,1603 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Atomic staging for neutral entity transfer.
+
+use std::borrow::BorrowMut;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
+
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::CodecError;
+
+use cadmpeg_ir::annotations::{AnnotationKey, Annotations};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
+use cadmpeg_ir::attributes::SourceAttribute;
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::{CadIr, Model};
+use cadmpeg_ir::drawings::Drawing;
+use cadmpeg_ir::geometry::pcurve::Pcurve;
+use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::schema::{EntityKind, EntitySchema};
+use cadmpeg_ir::subd::SubdSurface;
+use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
+use cadmpeg_ir::Exactness;
+
+use crate::checkpoint::{ArenaEntity, ModelCheckpoint};
+
+#[derive(Debug, Clone, Copy)]
+struct IdentitySlot {
+    kind: EntityKind,
+    index: usize,
+}
+
+#[derive(Debug)]
+struct HashIndex<T> {
+    first: HashMap<u64, T, FastBuildHasher>,
+    later: HashMap<u64, Vec<T>, FastBuildHasher>,
+}
+
+impl<T> Default for HashIndex<T> {
+    fn default() -> Self {
+        Self::with_capacity(0)
+    }
+}
+
+impl<T> HashIndex<T> {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            first: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
+            later: HashMap::default(),
+        }
+    }
+
+    fn insert(&mut self, hash: u64, value: T) {
+        match self.first.entry(hash) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                self.later.entry(hash).or_default().push(value);
+            }
+        }
+    }
+
+    fn get(&self, hash: u64) -> impl Iterator<Item = &T> {
+        self.first
+            .get(&hash)
+            .into_iter()
+            .chain(self.later.get(&hash).into_iter().flatten())
+    }
+
+    fn get_mut(&mut self, hash: u64) -> impl Iterator<Item = &mut T> {
+        self.first
+            .get_mut(&hash)
+            .into_iter()
+            .chain(self.later.get_mut(&hash).into_iter().flatten())
+    }
+
+    fn retain(&mut self, hash: u64, mut keep: impl FnMut(&T) -> bool) {
+        let mut rest = self.later.remove(&hash).unwrap_or_default();
+        rest.retain(&mut keep);
+        if self.first.get(&hash).is_some_and(|first| !keep(first)) {
+            self.first.remove(&hash);
+            if !rest.is_empty() {
+                self.first.insert(hash, rest.remove(0));
+            }
+        }
+        if !rest.is_empty() {
+            self.later.insert(hash, rest);
+        }
+    }
+}
+
+type IdentityIndex = HashIndex<IdentitySlot>;
+
+fn identity_hash(identity: &str) -> u64 {
+    FastBuildHasher::default().hash_one(identity)
+}
+
+fn index_model_identities(staged: &CadIr) -> Result<IdentityIndex, &str> {
+    let mut identity_index = IdentityIndex::default();
+    macro_rules! index_arenas {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+            $(for (slot_index, entity) in staged.$home.$field.iter().enumerate() {
+                let hash = identity_hash(entity.identity());
+                if identity_index_contains(staged, &identity_index, hash, entity.identity()) {
+                    return Err(entity.identity());
+                }
+                identity_index.insert(hash, IdentitySlot { kind: <$ty as EntitySchema>::KIND, index: slot_index });
+            })*
+        };
+    }
+    cadmpeg_ir::document::arena_registry!(index_arenas);
+    Ok(identity_index)
+}
+
+fn identity_index_contains(
+    staged: &CadIr,
+    index: &IdentityIndex,
+    hash: u64,
+    identity: &str,
+) -> bool {
+    for slot in index.get(hash) {
+        if let Some(candidate) = staged.arenas().identity_at(slot.kind, slot.index) {
+            if candidate == identity {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Error returned before an atomic draft commit mutates its destination.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DraftError {
+    /// Decode storage or work exceeds its resource allowance.
+    #[error("resource refusal: {0:?}")]
+    Resource(ResourceLimit),
+    /// A fallible formatter or allocator cannot complete admission.
+    #[error("{0}")]
+    Admission(String),
+    /// An identity already exists in the base model or this draft.
+    #[error("entity identity collision: {0}")]
+    IdentityCollision(String),
+    /// A staged typed reference cannot resolve after commit.
+    #[error("staged entity {owner} has unresolved reference {target}")]
+    UnresolvedReference {
+        /// Staged entity holding the reference.
+        owner: String,
+        /// Missing target identity.
+        target: String,
+    },
+}
+
+impl From<CodecError> for DraftError {
+    fn from(error: CodecError) -> Self {
+        match error {
+            CodecError::ResourceLimit(limit) => Self::Resource(limit),
+            error => Self::Admission(error.to_string()),
+        }
+    }
+}
+
+/// Transactional collection of staged model entities.
+///
+/// A plain draft carries no accounting and can commit through `commit_model`.
+/// [`with_accounting`](Self::with_accounting) adds accounting and requires the
+/// commit route that accepts every accounting destination.
+#[derive(Debug)]
+pub struct ModelDraft<A = ()> {
+    staged: CadIr,
+    insertion_index: Option<IdentityIndex>,
+    accounting: A,
+}
+
+/// Exactness annotations that must accompany a draft commit.
+#[derive(Debug, Default)]
+pub struct DraftAccounting {
+    exactness: BTreeMap<AnnotationKey, Exactness>,
+}
+
+impl Default for ModelDraft {
+    fn default() -> Self {
+        Self {
+            staged: CadIr::empty(),
+            insertion_index: Some(IdentityIndex::default()),
+            accounting: (),
+        }
+    }
+}
+
+impl ModelDraft {
+    /// Creates an empty draft.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add accounting while preserving all staged entities.
+    ///
+    /// Accounted drafts cannot use a model-only commit:
+    ///
+    /// ```compile_fail
+    /// let arena = cadmpeg_core::decode::DecodeArena::new();
+    /// let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default()).unwrap();
+    /// let draft = cadmpeg_check::draft::ModelDraft::new().with_accounting();
+    /// draft.commit_model(&mut cadmpeg_ir::CadIr::empty(), &ctx).unwrap();
+    /// ```
+    ///
+    /// A commit session also requires a draft with no accounting:
+    ///
+    /// ```compile_fail
+    /// let draft = cadmpeg_check::draft::ModelDraft::new().with_accounting();
+    /// let mut document = cadmpeg_ir::CadIr::empty();
+    /// let arena = cadmpeg_core::decode::DecodeArena::new();
+    /// let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default()).unwrap();
+    /// cadmpeg_check::draft::CommitSession::new(&mut document, &ctx, None).unwrap().commit_model(draft).unwrap();
+    /// ```
+    pub fn with_accounting(self) -> ModelDraft<DraftAccounting> {
+        ModelDraft {
+            staged: self.staged,
+            insertion_index: self.insertion_index,
+            accounting: DraftAccounting::default(),
+        }
+    }
+
+    /// Validate and append one decoded draft under the decode session.
+    pub fn commit_model(
+        self,
+        base: &mut CadIr,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Result<(), DraftError>, CodecError> {
+        CommitSession::new(base, ctx, None)?.commit_model(self)
+    }
+}
+
+impl<A> ModelDraft<A> {
+    /// Admit the entity's arena storage and check its identity before insertion.
+    pub fn insert<T: ArenaEntity>(&mut self, entity: T) -> Result<(), DraftError> {
+        let identity = entity.identity();
+        let index = match self.insertion_index.take() {
+            Some(index) => index,
+            None => match index_model_identities(&self.staged) {
+                Ok(index) => index,
+                Err(identity) => return Err(DraftError::IdentityCollision(identity.to_owned())),
+            },
+        };
+        let index = self.insertion_index.insert(index);
+        let hash = identity_hash(identity);
+        if identity_index_contains(&self.staged, index, hash, identity) {
+            return Err(DraftError::IdentityCollision(identity.to_owned()));
+        }
+
+        let slot = IdentitySlot {
+            kind: T::KIND,
+            index: T::arena(&self.staged).len(),
+        };
+
+        index.insert(hash, slot);
+        T::arena_mut(&mut self.staged).push(entity);
+        Ok(())
+    }
+
+    /// Removes the staged entities of arena `T` that `keep` rejects. The
+    /// insertion index stays current, so commit does not rebuild it.
+    pub fn retain<T: ArenaEntity>(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        let mut moved = Vec::new();
+        let mut position = 0_usize;
+        let mut kept = 0_usize;
+        T::arena_mut(&mut self.staged).retain(|entity| {
+            let retained = keep(entity);
+            if !retained || kept != position {
+                moved.push((
+                    identity_hash(entity.identity()),
+                    position,
+                    retained.then_some(kept),
+                ));
+            }
+            position += 1;
+            kept += usize::from(retained);
+            retained
+        });
+        let Some(index) = &mut self.insertion_index else {
+            return;
+        };
+        for (hash, old, new) in moved {
+            let at_old = |slot: &IdentitySlot| slot.kind == T::KIND && slot.index == old;
+            match new {
+                Some(new) => {
+                    if let Some(slot) = index.get_mut(hash).find(|slot| at_old(slot)) {
+                        slot.index = new;
+                    }
+                }
+                None => index.retain(hash, |slot| !at_old(slot)),
+            }
+        }
+    }
+
+    /// Returns the staged geometry for coordinated multi-arena construction.
+    pub fn geometry(&self) -> &Topology {
+        &self.staged.geometry
+    }
+
+    /// Returns the staged geometry for coordinated multi-arena construction.
+    ///
+    /// Commit still checks all identities and references, including entities inserted
+    /// through this lower-level surface.
+    pub fn geometry_mut(&mut self) -> &mut Topology {
+        self.insertion_index = None;
+        &mut self.staged.geometry
+    }
+
+    /// Returns the staged model for coordinated multi-arena construction.
+    pub fn model(&self) -> &Model {
+        &self.staged.model
+    }
+
+    /// Returns the staged model for coordinated multi-arena construction.
+    ///
+    /// Commit still checks all identities and references, including entities inserted
+    /// through this lower-level surface.
+    pub fn model_mut(&mut self) -> &mut Model {
+        self.insertion_index = None;
+        &mut self.staged.model
+    }
+
+    /// Returns the staged geometry and model together, for construction that
+    /// writes both homes at once.
+    ///
+    /// Commit still checks all identities and references, including entities inserted
+    /// through this lower-level surface.
+    pub fn homes_mut(&mut self) -> (&mut Topology, &mut Model) {
+        self.insertion_index = None;
+        (&mut self.staged.geometry, &mut self.staged.model)
+    }
+
+    /// Number of staged entities.
+    pub fn entity_count(&self) -> usize {
+        self.staged.entity_count()
+    }
+
+    fn validate_with_contains(
+        &mut self,
+        contains: impl Fn(u64, &str) -> bool,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Result<Vec<(u64, IdentitySlot)>, DraftError>, CodecError> {
+        let identity_index = match self.insertion_index.take() {
+            Some(index) => index,
+            None => match index_model_identities(&self.staged) {
+                Ok(index) => index,
+                Err(identity) => {
+                    return Ok(Err(DraftError::IdentityCollision(identity.to_owned())))
+                }
+            },
+        };
+        let mut staged = Vec::with_capacity(self.staged.entity_count());
+        macro_rules! check_external_identities {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+                $(for (index, entity) in self.staged.$home.$field.iter().enumerate() {
+                    let hash = identity_hash(entity.identity());
+                    if contains(hash, entity.identity()) {
+                        let identity = entity.identity().to_owned();
+                        return Ok(Err(DraftError::IdentityCollision(identity)));
+                    }
+                    staged.push((hash, IdentitySlot { kind: <$ty as EntitySchema>::KIND, index }));
+                })*
+            };
+        }
+        cadmpeg_ir::document::arena_registry!(check_external_identities);
+        macro_rules! validate_arenas {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+                $(for entity in &self.staged.$home.$field {
+                    let owner = entity.identity();
+                    let mut missing = None;
+                    entity.visit_references(ctx, &mut |target| {
+                        if missing.is_some() {
+                            return Ok(());
+                        }
+                        let hash = identity_hash(target);
+                        if !identity_index_contains(&self.staged, &identity_index, hash, target)
+                            && !contains(hash, target)
+                        {
+                            missing = Some(target.to_owned());
+                        }
+                        Ok(())
+                    })?;
+                    if let Some(target) = missing {
+                        let owner = owner.to_owned();
+                        return Ok(Err(DraftError::UnresolvedReference { owner, target }));
+                    }
+                })*
+            };
+        }
+        cadmpeg_ir::document::arena_registry!(validate_arenas);
+        Ok(Ok(staged))
+    }
+}
+
+impl ModelDraft<DraftAccounting> {
+    /// Record staged exactness.
+    pub fn exactness(&mut self, key: impl Into<AnnotationKey>, exactness: Exactness) {
+        let key = key.into();
+        if exactness == Exactness::ByteExact {
+            self.accounting.exactness.remove(&key);
+        } else {
+            self.accounting.exactness.insert(key, exactness);
+        }
+    }
+
+    /// Retains exactness notes selected by identity.
+    pub fn retain_exactness(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.accounting
+            .exactness
+            .retain(|key, _| keep(key.as_str()));
+    }
+
+    /// Commit decoded entities and transfer their owned exactness entries.
+    pub fn commit(
+        self,
+        base: &mut CadIr,
+        annotations: &mut Annotations,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Result<(), DraftError>, CodecError> {
+        CommitSession::new(base, ctx, None)?.commit(self, annotations)
+    }
+}
+
+#[derive(Debug)]
+enum CommittedIdentity {
+    Neutral(IdentitySlot),
+    Native {
+        namespace_hash: u64,
+        arena_hash: u64,
+        record: usize,
+    },
+    StagedUnknown(usize),
+}
+
+impl CommittedIdentity {
+    const fn entity(kind: EntityKind, index: usize) -> Self {
+        Self::Neutral(IdentitySlot { kind, index })
+    }
+}
+
+type CommittedIdentityIndex = HashIndex<CommittedIdentity>;
+
+/// A document owner or exclusive borrow with a caller-owned identity cache.
+///
+/// The cache is built on the first lookup or commit. The context stays borrowed
+/// until the session ends. Each successful commit extends the existing cache.
+///
+/// ```compile_fail
+/// use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+/// use cadmpeg_check::draft::CommitSession;
+/// use cadmpeg_ir::document::CadIr;
+/// let arena = DecodeArena::new();
+/// let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+/// let mut ir = CadIr::empty();
+/// let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+/// ir.geometry.points.clear();
+/// session.contains("test:model:point#1").unwrap();
+/// ```
+///
+/// ```compile_fail
+/// use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+/// use cadmpeg_check::draft::CommitSession;
+/// use cadmpeg_ir::document::CadIr;
+/// let arena = DecodeArena::new();
+/// let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+/// let mut ir = CadIr::empty();
+/// let session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+/// session.document().geometry.points.clear();
+/// ```
+#[derive(Debug)]
+pub struct CommitSession<'ctx, D: BorrowMut<CadIr>> {
+    state: CommitState<'ctx, D>,
+    ctx: &'ctx DecodeContext<'ctx>,
+}
+
+#[derive(Debug)]
+struct CommitState<'ctx, D: BorrowMut<CadIr>> {
+    base: D,
+    unknowns: Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
+    unknown_namespace: Option<&'ctx str>,
+    identities: Option<CommittedIdentityIndex>,
+    admission: Option<crate::validate::admit::incremental::AdmittedState>,
+    unindexed_start: Option<[usize; cadmpeg_ir::document::MODEL_ARENA_COUNT]>,
+    source_admission: Option<crate::validate::admit::NativeUnknownAdmission>,
+}
+
+impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
+    /// Hold the document and caller's context without scanning identity arenas.
+    pub fn new(
+        base: D,
+        ctx: &'ctx DecodeContext<'ctx>,
+        unknown_namespace: Option<&'ctx str>,
+    ) -> Result<Self, CodecError> {
+        Ok(Self {
+            state: CommitState {
+                base,
+                unknowns: Vec::new(),
+                unknown_namespace,
+                identities: None,
+                admission: None,
+                unindexed_start: None,
+                source_admission: None,
+            },
+            ctx,
+        })
+    }
+
+    /// Read the committed document.
+    pub fn document(&self) -> &CadIr {
+        self.state.base.borrow()
+    }
+
+    /// Invalidate cached positions before exposing the document for mutation.
+    pub fn document_mut(&mut self) -> Result<&mut CadIr, CodecError> {
+        self.state.identities = None;
+        self.state.unindexed_start = None;
+        self.state.admission = None;
+        Ok(self.state.base.borrow_mut())
+    }
+
+    /// Release the cache and transfer the document and staged source records.
+    pub fn into_parts(self) -> (D, Vec<cadmpeg_ir::native::unknown::UnknownRecord>) {
+        let Self { state, ctx: _ } = self;
+        let CommitState {
+            base,
+            unknowns,
+            unknown_namespace: _,
+            identities,
+            admission,
+            unindexed_start: _,
+            source_admission,
+        } = state;
+        drop(source_admission);
+        drop(admission);
+        drop(identities);
+        (base, unknowns)
+    }
+
+    /// Borrow staged source records without constructing native product records.
+    pub fn unknowns(&self) -> &[cadmpeg_ir::native::unknown::UnknownRecord] {
+        &self.state.unknowns
+    }
+
+    /// Mutate outgoing links while keeping cached identity positions stable.
+    pub fn unknown_links_mut(
+        &mut self,
+        index: usize,
+    ) -> Result<Option<(&str, &mut Vec<String>)>, CodecError> {
+        if self.state.unknowns.get(index).is_some() {
+            if let Some(admission) = &mut self.state.admission {
+                admission.dirty_unknown(index);
+            }
+        }
+        if self.state.unknowns.get(index).is_some() {
+            if let Some(source) = &mut self.state.source_admission {
+                source.dirty(index);
+            }
+        }
+        Ok(self
+            .state
+            .unknowns
+            .get_mut(index)
+            .map(cadmpeg_ir::native::unknown::UnknownRecord::id_and_links_mut))
+    }
+
+    /// Expose model arenas for append-only staging. Existing entities and native
+    /// records must remain unchanged. Candidate admission checks the new suffix.
+    pub fn append_model_mut(&mut self) -> Result<&mut Model, CodecError> {
+        self.mark_unindexed_suffix();
+        Ok(&mut self.state.base.borrow_mut().model)
+    }
+
+    /// Expose geometry arenas for append-only staging. Existing entities and
+    /// native records must remain unchanged. Candidate admission checks the
+    /// new suffix.
+    pub fn append_geometry_mut(&mut self) -> Result<&mut Topology, CodecError> {
+        self.mark_unindexed_suffix();
+        Ok(&mut self.state.base.borrow_mut().geometry)
+    }
+
+    fn mark_unindexed_suffix(&mut self) {
+        if self.state.identities.is_some() && self.state.unindexed_start.is_none() {
+            macro_rules! lengths {
+                ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {[$(self.state.base.borrow().$home.$field.len()),*]};
+            }
+            self.state.unindexed_start = Some(cadmpeg_ir::document::arena_registry!(lengths));
+        }
+    }
+
+    /// Edit only entities appended after `checkpoint`, invalidating admission
+    /// facts for that suffix. Existing prefix entities must remain unchanged.
+    pub fn edit_appended_model(
+        &mut self,
+        checkpoint: &ModelCheckpoint,
+    ) -> Result<&mut CadIr, CodecError> {
+        if let Some(admission) = &mut self.state.admission {
+            admission.rewind(self.state.base.borrow(), checkpoint)?;
+        }
+        self.state.forget_appended(checkpoint);
+        Ok(self.state.base.borrow_mut())
+    }
+
+    /// Move an owned source population into the session and invalidate cached positions.
+    pub fn replace_unknowns(
+        &mut self,
+        records: Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
+    ) -> Result<(), CodecError> {
+        self.state.identities = None;
+        self.state.unindexed_start = None;
+        self.state.admission = None;
+        self.state.source_admission = None;
+        self.state.unknowns = records;
+        Ok(())
+    }
+
+    /// Admit a moved source record and extend a previously built identity cache.
+    pub fn push_unknown(
+        &mut self,
+        record: cadmpeg_ir::native::unknown::UnknownRecord,
+    ) -> Result<(), CodecError> {
+        if let Some(index) = &mut self.state.identities {
+            index.insert(
+                identity_hash(record.id().as_str()),
+                CommittedIdentity::StagedUnknown(self.state.unknowns.len()),
+            );
+        }
+        self.state.admission = None;
+        self.state.source_admission = None;
+        self.state.unknowns.push(record);
+        Ok(())
+    }
+
+    /// Check source identity uniqueness once and recheck only edited link lists.
+    pub fn validate_source_records(
+        &mut self,
+    ) -> Result<Result<(), cadmpeg_ir::native::NativeConvertError>, CodecError> {
+        match &mut self.state.source_admission {
+            Some(admission) => admission.check(&self.state.unknowns),
+            None => {
+                match crate::validate::admit::NativeUnknownAdmission::build(&self.state.unknowns) {
+                    Ok(admission) => {
+                        self.state.source_admission = Some(admission);
+                        Ok(Ok(()))
+                    }
+                    Err(error) => Ok(Err(error)),
+                }
+            }
+        }
+    }
+
+    /// Validate and commit one model draft under this session's context.
+    pub fn commit_model(
+        &mut self,
+        draft: ModelDraft,
+    ) -> Result<Result<(), DraftError>, CodecError> {
+        self.state.commit_draft(draft, self.ctx, || ())
+    }
+
+    /// Admit an accounted draft and its annotation transfer before either is applied.
+    pub fn commit(
+        &mut self,
+        draft: ModelDraft<DraftAccounting>,
+        annotations: &mut Annotations,
+    ) -> Result<Result<(), DraftError>, CodecError> {
+        let ctx = self.ctx;
+        let mut transaction = annotations.sparse_transaction();
+        let ModelDraft {
+            staged,
+            accounting,
+            mut insertion_index,
+        } = draft;
+        let mut annotations_admitted = self
+            .state
+            .admission
+            .as_ref()
+            .is_some_and(|state| state.annotations_admitted);
+        let annotation_owners = if annotations_admitted && !accounting.exactness.is_empty() {
+            if insertion_index.is_none() {
+                insertion_index = index_model_identities(&staged).ok();
+            }
+            insertion_index.as_ref()
+        } else {
+            None
+        };
+        for (key, exactness) in accounting.exactness {
+            if let Some(owners) = annotation_owners {
+                annotations_admitted &= identity_index_contains(
+                    &staged,
+                    owners,
+                    identity_hash(key.as_str()),
+                    key.as_str(),
+                );
+            } else {
+                annotations_admitted = false;
+            }
+            transaction.exactness(key, exactness);
+        }
+        match self.state.commit_draft(
+            ModelDraft {
+                staged,
+                insertion_index,
+                accounting: (),
+            },
+            ctx,
+            || transaction.prepare(),
+        )? {
+            Ok(merged) => {
+                merged.apply(annotations);
+                if let Some(state) = &mut self.state.admission {
+                    state.annotations_admitted = annotations_admitted;
+                }
+                Ok(Ok(()))
+            }
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    /// Append a candidate under read-only admission and extend only accepted cache positions.
+    pub fn try_append<T, E>(
+        &mut self,
+        geometry: Topology,
+        model: Model,
+        native: cadmpeg_ir::native::Native,
+        admit: impl FnOnce(
+            &CadIr,
+            &[cadmpeg_ir::native::unknown::UnknownRecord],
+        ) -> Result<Result<T, E>, CodecError>,
+    ) -> Result<Result<T, E>, CodecError> {
+        self.state.ensure_identities()?;
+        let index = self
+            .state
+            .identities
+            .as_mut()
+            .ok_or_else(|| CodecError::malformed("committed identity index is absent"))?;
+        let staged = stage_committed_identities(
+            self.state.base.borrow(),
+            (&geometry, &model),
+            Some(&native),
+            self.state.unknown_namespace,
+        );
+        let unknowns = &self.state.unknowns;
+        let result =
+            self.state
+                .base
+                .borrow_mut()
+                .try_append(geometry, model, native, |combined| {
+                    admit(combined, unknowns)
+                })?;
+        if result.is_ok() {
+            for (hash, identity) in staged {
+                index.insert(hash, identity);
+            }
+        }
+        Ok(result)
+    }
+
+    /// Admit an independent candidate against reusable facts. Shared references,
+    /// arbitrary document mutation and native additions use combined validation.
+    /// Native additions leave admission facts empty. A later neutral candidate
+    /// can establish a new reusable state.
+    /// The callback runs before the append is accepted, so transfer refusal rolls
+    /// back the model and the identity cache together. Local reports contain
+    /// candidate counts and findings; fallback reports describe the combined model.
+    /// Annotation tables must change only through accepted sparse transfers or
+    /// annotations of new suffix entities while admission facts remain cached.
+    pub fn try_admit_append<'ann, T, E>(
+        &mut self,
+        mut candidate: CadIr,
+        changes: cadmpeg_ir::annotations::SparseAnnotationTransaction<'ann>,
+        allowed: &crate::validate::admit::Admission,
+        accept: impl FnOnce(
+            Result<
+                &cadmpeg_ir::report::check::ValidationReport,
+                &cadmpeg_ir::native::NativeConvertError,
+            >,
+            cadmpeg_ir::annotations::SparseAnnotationTransaction<'ann>,
+        ) -> Result<Result<T, E>, CodecError>,
+    ) -> Result<Result<T, E>, CodecError> {
+        use crate::validate::admit::incremental::{AdmittedState, CandidateScope};
+        let ctx = self.ctx;
+        let format = self
+            .state
+            .unknown_namespace
+            .ok_or_else(|| CodecError::malformed("candidate admission needs a source namespace"))?;
+        let annotations = changes.base();
+        let reuse =
+            allowed == crate::validate::admit::ANNOTATED_DRAFT && candidate.native.is_empty();
+        let (mut state, unused) = match self.state.admission.take() {
+            Some(state) if reuse && state.annotations_admitted => (Some(state), None),
+            other => (None, other),
+        };
+        if let Some(admitted) = &mut state {
+            let mut suffix_annotations = annotations.sparse_transaction();
+            macro_rules! select_suffix_annotations {
+                ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
+                    for entity in self.state.base.borrow().$home.$field.get(admitted.lengths[<$ty as EntitySchema>::KIND.index()]..).ok_or_else(|| CodecError::malformed("admitted prefix was removed"))? {
+                        suffix_annotations.select(entity.identity());
+                    }
+                )*};
+            }
+            cadmpeg_ir::document::arena_registry!(select_suffix_annotations);
+            let starts = admitted.lengths;
+            let report = admitted.probe(
+                ctx,
+                self.state.base.borrow_mut(),
+                (format, &self.state.unknowns),
+                suffix_annotations.annotations(),
+                allowed,
+                (starts, CandidateScope::Appended),
+            )?;
+            if report.as_ref().is_some_and(|result| {
+                result
+                    .as_ref()
+                    .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
+            }) {
+                admitted.accept(self.state.base.borrow())?;
+            } else {
+                state = None;
+            }
+        }
+        let local = match &mut state {
+            Some(admitted) => admitted.probe(
+                ctx,
+                &mut candidate,
+                (format, &self.state.unknowns),
+                changes.annotations(),
+                allowed,
+                (
+                    [0; cadmpeg_ir::document::MODEL_ARENA_COUNT],
+                    CandidateScope::Detached,
+                ),
+            )?,
+            None => None,
+        };
+        let local = local.filter(|result| {
+            result
+                .as_ref()
+                .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
+        });
+        let is_local = local.is_some();
+        let result = self.try_append(
+            candidate.geometry,
+            candidate.model,
+            candidate.native,
+            |combined, unknowns| {
+                let report = match local {
+                    Some(report) => report,
+                    None => crate::validate::admit::admit_annotation_delta(
+                        ctx,
+                        combined,
+                        (format, unknowns),
+                        &changes,
+                        allowed,
+                    )?,
+                };
+                let accepted = accept(report.as_ref(), changes)?;
+                if accepted.is_ok()
+                    && reuse
+                    && report
+                        .as_ref()
+                        .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
+                {
+                    match &mut state {
+                        Some(admitted) if is_local => admitted.accept(combined)?,
+                        _ => state = Some(AdmittedState::build(combined, format, unknowns)),
+                    }
+                }
+                Ok(accepted)
+            },
+        );
+        match &result {
+            Ok(Ok(_)) => self.state.admission = state,
+            Ok(Err(_)) => self.state.admission = state.or(unused),
+            Err(_) => {}
+        }
+        result
+    }
+
+    /// Admit staged model appends after in-place editing of their new suffix.
+    /// `ANNOTATED_DRAFT` and `DRAFT_CORE` retain the shared core. Other check
+    /// sets rebuild facts.
+    pub fn admit_appended(
+        &mut self,
+        annotations: &Annotations,
+        allowed: &crate::validate::admit::Admission,
+    ) -> Result<
+        Result<cadmpeg_ir::report::check::ValidationReport, cadmpeg_ir::native::NativeConvertError>,
+        CodecError,
+    > {
+        use crate::validate::admit::{
+            admit_with_native_unknowns,
+            incremental::{AdmittedState, CandidateScope},
+        };
+        let ctx = self.ctx;
+        let format = self
+            .state
+            .unknown_namespace
+            .ok_or_else(|| CodecError::malformed("candidate admission needs a source namespace"))?;
+        let reuse = allowed == crate::validate::admit::ANNOTATED_DRAFT
+            || allowed == crate::validate::admit::DRAFT_CORE;
+        let mut state = self.state.admission.take().filter(|state| {
+            reuse
+                && (allowed != crate::validate::admit::ANNOTATED_DRAFT
+                    || state.annotations_admitted)
+        });
+        let local = if let Some(admitted) = &mut state {
+            let mut suffix = annotations.sparse_transaction();
+            macro_rules! select_annotations {
+                ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
+                    for entity in self.state.base.borrow().$home.$field.get(admitted.lengths[<$ty as EntitySchema>::KIND.index()]..).ok_or_else(|| CodecError::malformed("admitted prefix was removed"))? { suffix.select(entity.identity()); }
+                )*};
+            }
+            if allowed.annotations() {
+                cadmpeg_ir::document::arena_registry!(select_annotations);
+            }
+            let starts = admitted.lengths;
+            admitted.probe(
+                ctx,
+                self.state.base.borrow_mut(),
+                (format, &self.state.unknowns),
+                suffix.annotations(),
+                allowed,
+                (starts, CandidateScope::Appended),
+            )?
+        } else {
+            None
+        };
+        let local = local.filter(|report| {
+            report
+                .as_ref()
+                .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
+        });
+        let is_local = local.is_some();
+        let report = match local {
+            Some(report) => report,
+            None => admit_with_native_unknowns(
+                ctx,
+                self.state.base.borrow(),
+                (format, &self.state.unknowns),
+                allowed.annotations().then_some(annotations),
+                allowed,
+            )?,
+        };
+        if reuse
+            && report
+                .as_ref()
+                .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
+        {
+            match &mut state {
+                Some(admitted) if is_local => admitted.accept(self.state.base.borrow())?,
+                _ => {
+                    state = Some(AdmittedState::build(
+                        self.state.base.borrow(),
+                        format,
+                        &self.state.unknowns,
+                    ));
+                }
+            }
+            if let Some(admitted) = &mut state {
+                admitted.annotations_admitted = allowed == crate::validate::admit::ANNOTATED_DRAFT
+                    || (admitted.annotation_owners_resolve(annotations)
+                        && annotations
+                            .exactness()
+                            .values()
+                            .all(|note| note.fields().is_empty()));
+            }
+            self.state.admission = state;
+        }
+        Ok(report)
+    }
+
+    /// Look up an identity through the live caller-accounted cache.
+    pub fn contains(&mut self, identity: &str) -> Result<bool, CodecError> {
+        self.state.lookup(identity)
+    }
+}
+
+fn index_committed_identities(
+    base: &CadIr,
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
+    unknown_namespace: Option<&str>,
+) -> CommittedIdentityIndex {
+    let mut identities =
+        CommittedIdentityIndex::with_capacity(base.entity_count() + unknowns.len());
+    macro_rules! collect_model_identities {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+            $(for (index, entity) in base.$home.$field.iter().enumerate() {
+                identities.insert(identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index));
+            })*
+        };
+    }
+    cadmpeg_ir::document::arena_registry!(collect_model_identities);
+    for (format, records) in base.native.iter_any() {
+        let replaces_unknowns = match unknown_namespace {
+            Some(replacement) => format == replacement,
+            None => false,
+        };
+
+        let namespace = identity_hash(format);
+        for (arena, records) in records.arenas() {
+            if replaces_unknowns && arena == "unknowns" {
+                continue;
+            }
+
+            let arena = identity_hash(arena.as_str());
+            for (record, value) in records.iter().enumerate() {
+                identities.insert(
+                    identity_hash(value.id()),
+                    CommittedIdentity::Native {
+                        namespace_hash: namespace,
+                        arena_hash: arena,
+                        record,
+                    },
+                );
+            }
+        }
+    }
+    for (index, record) in unknowns.iter().enumerate() {
+        identities.insert(
+            identity_hash(record.id().as_str()),
+            CommittedIdentity::StagedUnknown(index),
+        );
+    }
+    identities
+}
+
+fn committed_identity_contains(
+    base: &CadIr,
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
+    identities: &CommittedIdentityIndex,
+    identity: &str,
+) -> bool {
+    committed_hash_contains(
+        base,
+        unknowns,
+        identities,
+        identity_hash(identity),
+        identity,
+    )
+}
+
+fn committed_hash_contains(
+    base: &CadIr,
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
+    identities: &CommittedIdentityIndex,
+    hash: u64,
+    identity: &str,
+) -> bool {
+    for owner in identities.get(hash) {
+        let candidate = match owner {
+            CommittedIdentity::Neutral(slot) => base.arenas().identity_at(slot.kind, slot.index),
+            CommittedIdentity::StagedUnknown(index) => {
+                unknowns.get(*index).map(|record| record.id().as_str())
+            }
+            CommittedIdentity::Native {
+                namespace_hash,
+                arena_hash,
+                record,
+            } => {
+                for (format, native) in base.native.iter_any() {
+                    if identity_hash(format) != *namespace_hash {
+                        continue;
+                    }
+                    for (name, records) in native.arenas() {
+                        if identity_hash(name.as_str()) != *arena_hash {
+                            continue;
+                        }
+
+                        if let Some(candidate) = records.get(*record) {
+                            if candidate.id() == identity {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                None
+            }
+        };
+        if let Some(candidate) = candidate {
+            if candidate == identity {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn stage_committed_identities(
+    base: &CadIr,
+    (geometry, model): (&Topology, &Model),
+    native: Option<&cadmpeg_ir::native::Native>,
+    unknown_namespace: Option<&str>,
+) -> Vec<(u64, CommittedIdentity)> {
+    let mut staged = Vec::new();
+    let candidate = cadmpeg_ir::document::Arenas {
+        geometry,
+        model,
+        design: &base.design,
+        process: &base.process,
+    };
+    macro_rules! stage_model {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
+            for (offset, entity) in candidate.$home.$field.iter().enumerate() {
+                let index = base.$home.$field.len() + offset;
+                staged.push((identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index)));
+            }
+        )*};
+    }
+    cadmpeg_ir::document::arena_registry!(stage_model);
+    if let Some(native) = native {
+        for (format, namespace) in native.iter_any() {
+            let namespace_hash = identity_hash(format);
+            let replaces_unknowns = match unknown_namespace {
+                Some(replacement) => format == replacement,
+                None => false,
+            };
+            for (arena, records) in namespace.arenas() {
+                if replaces_unknowns && (arena == "unknowns") {
+                    continue;
+                }
+
+                let arena_hash = identity_hash(arena.as_str());
+                let start = base
+                    .native
+                    .namespace_any(format)
+                    .and_then(|namespace| namespace.arenas().get(arena))
+                    .map_or(0, Vec::len);
+                for (offset, record) in records.iter().enumerate() {
+                    let record_position = start + offset;
+                    staged.push((
+                        identity_hash(record.id()),
+                        CommittedIdentity::Native {
+                            namespace_hash,
+                            arena_hash,
+                            record: record_position,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    staged
+}
+
+impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
+    fn forget_appended(&mut self, checkpoint: &ModelCheckpoint) {
+        let Some(identities) = self.identities.as_mut() else {
+            self.unindexed_start = None;
+            return;
+        };
+        let document = self.base.borrow();
+        let pending = self.unindexed_start.take();
+        let mut starts = checkpoint.lengths;
+        macro_rules! forget_arenas {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
+                {
+                    let kind = <$ty as EntitySchema>::KIND;
+                    let arena = &document.$home.$field;
+                    let from = checkpoint.lengths[kind.index()];
+                    let indexed_end = pending.map_or(arena.len(), |p| p[kind.index()]).min(arena.len());
+                    for index in from..indexed_end {
+                        let hash = identity_hash(arena[index].identity());
+                        identities.retain(hash, |owner| !matches!(owner, CommittedIdentity::Neutral(slot) if slot.kind == kind && slot.index == index));
+                    }
+                    if let Some(p) = pending {
+                        starts[kind.index()] = from.min(p[kind.index()]);
+                    }
+                }
+            )*};
+        }
+        cadmpeg_ir::document::arena_registry!(forget_arenas);
+        self.unindexed_start = Some(starts);
+    }
+
+    fn lookup(&mut self, identity: &str) -> Result<bool, CodecError> {
+        self.ensure_identities()?;
+        match &self.identities {
+            Some(index) => Ok(committed_identity_contains(
+                self.base.borrow(),
+                &self.unknowns,
+                index,
+                identity,
+            )),
+            None => Err(CodecError::malformed("committed identity index is absent")),
+        }
+    }
+
+    fn ensure_identities(&mut self) -> Result<(), CodecError> {
+        if self.identities.is_none() {
+            self.identities = Some(index_committed_identities(
+                self.base.borrow(),
+                &self.unknowns,
+                self.unknown_namespace,
+            ));
+        }
+        if let Some(starts) = self.unindexed_start.take() {
+            let identities = self
+                .identities
+                .as_mut()
+                .ok_or_else(|| CodecError::malformed("committed identity index is absent"))?;
+            macro_rules! index_appended {
+                ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
+                    let start = starts[<$ty as EntitySchema>::KIND.index()];
+                    for (offset, entity) in self.base.borrow().$home.$field.get(start..).ok_or_else(|| CodecError::malformed("append-only staging removed an arena prefix"))?.iter().enumerate() {
+                        identities.insert(identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, start + offset));
+                    }
+                )*};
+            }
+            cadmpeg_ir::document::arena_registry!(index_appended);
+        }
+        Ok(())
+    }
+
+    fn commit_draft<T>(
+        &mut self,
+        mut draft: ModelDraft,
+        ctx: &DecodeContext<'_>,
+        before_apply: impl FnOnce() -> T,
+    ) -> Result<Result<T, DraftError>, CodecError> {
+        self.ensure_identities()?;
+        let base = self.base.borrow_mut();
+        let identities = self
+            .identities
+            .as_mut()
+            .ok_or_else(|| CodecError::Malformed("committed identity index is absent".into()))?;
+        let staged = match draft.validate_with_contains(
+            |hash, identity| {
+                committed_hash_contains(base, &self.unknowns, identities, hash, identity)
+            },
+            ctx,
+        )? {
+            Ok(staged) => staged,
+            Err(error) => return Ok(Err(error)),
+        };
+        let lengths = ModelCheckpoint::capture(base).lengths;
+        let transferred = before_apply();
+        for (hash, slot) in staged {
+            identities.insert(
+                hash,
+                CommittedIdentity::entity(slot.kind, lengths[slot.kind.index()] + slot.index),
+            );
+        }
+        base.geometry.append(draft.staged.geometry);
+        base.model.append(draft.staged.model);
+        Ok(Ok(transferred))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    mod accounting;
+    mod native_identity_slots;
+    mod owned_session;
+    mod scaling;
+
+    use super::{CommitSession, DraftError, ModelDraft};
+    use crate::checkpoint::ModelCheckpoint;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::ids::PointId;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::native::NativeRecord;
+    use cadmpeg_ir::topology::{Point, Vertex};
+
+    fn point(id: &str) -> Point {
+        Point::new(
+            PointId::mint(id).expect("valid identity"),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                .expect("a finite position is a point"),
+            None,
+        )
+    }
+
+    fn point_draft(id: &str) -> ModelDraft {
+        let mut draft = ModelDraft::new();
+        draft.insert(point(id)).expect("insert point into draft");
+        draft
+    }
+
+    fn vertex_draft(id: &str, point: &str) -> ModelDraft {
+        let mut draft = ModelDraft::new();
+        draft
+            .insert(Vertex::new(
+                id.try_into().expect("valid identity"),
+                point.try_into().expect("valid identity"),
+            ))
+            .expect("insert vertex into draft");
+        draft
+    }
+
+    #[test]
+    fn large_draft_insertion_fits_a_linear_work_budget() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut draft = ModelDraft::new();
+        for index in 0..4096 {
+            draft
+                .insert(point(&format!("test:model:point#{index}")))
+                .unwrap();
+        }
+        assert_eq!(draft.entity_count(), 4096);
+        assert!(matches!(
+            draft.insert(point("test:model:point#4095")),
+            Err(DraftError::IdentityCollision(_))
+        ));
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn hash_index_keeps_values_sharing_a_hash_in_insertion_order() {
+        let mut index = super::HashIndex::default();
+        for value in [1, 2, 3] {
+            index.insert(7, value);
+        }
+        index.insert(9, 4);
+        assert_eq!(index.get(7).copied().collect::<Vec<_>>(), [1, 2, 3]);
+        index.retain(7, |value| *value != 1);
+        assert_eq!(index.get(7).copied().collect::<Vec<_>>(), [2, 3]);
+        index.retain(7, |value| *value == 3);
+        assert_eq!(index.get(7).copied().collect::<Vec<_>>(), [3]);
+        index.retain(7, |_| false);
+        assert_eq!(index.get(7).count(), 0);
+        assert_eq!(index.get(9).copied().collect::<Vec<_>>(), [4]);
+    }
+
+    #[test]
+    fn retained_draft_entities_keep_their_insertion_identity_slots() {
+        let mut draft = ModelDraft::new();
+        for index in 0..6 {
+            draft
+                .insert(point(&format!("test:model:point#{index}")))
+                .unwrap();
+        }
+        draft.retain::<Point>(|point| {
+            !matches!(
+                point.id.as_str(),
+                "test:model:point#1" | "test:model:point#4"
+            )
+        });
+        assert!(draft.insertion_index.is_some());
+        draft.insert(point("test:model:point#1")).unwrap();
+        for kept in [0, 2, 3, 5] {
+            assert!(matches!(
+                draft.insert(point(&format!("test:model:point#{kept}"))),
+                Err(DraftError::IdentityCollision(_))
+            ));
+        }
+        let mut ir = CadIr::empty();
+        draft
+            .commit_model(
+                &mut ir,
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+            )
+            .unwrap()
+            .unwrap();
+        let ids: Vec<&str> = ir
+            .geometry
+            .points
+            .iter()
+            .map(|point| point.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "test:model:point#0",
+                "test:model:point#2",
+                "test:model:point#3",
+                "test:model:point#5",
+                "test:model:point#1",
+            ]
+        );
+    }
+
+    #[test]
+    fn direct_draft_edits_invalidate_insertion_identity_slots() {
+        let mut draft = ModelDraft::new();
+        draft.insert(point("test:model:point#old")).unwrap();
+        draft.geometry_mut().points.clear();
+        draft.insert(point("test:model:point#old")).unwrap();
+        draft
+            .geometry_mut()
+            .points
+            .push(point("test:model:point#direct"));
+        assert!(matches!(
+            draft.insert(point("test:model:point#direct")),
+            Err(DraftError::IdentityCollision(_))
+        ));
+        assert_eq!(draft.entity_count(), 2);
+    }
+
+    #[test]
+    fn checkpoint_discards_appends_outside_the_geometry_arenas() {
+        use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
+
+        let mut ir = CadIr::empty();
+        ir.geometry
+            .points
+            .push(point("test:checkpoint:point#existing"));
+        let original = ir.clone();
+        let checkpoint = ModelCheckpoint::capture(&ir);
+        ir.model.assets.push(Asset::new(
+            "test:checkpoint:asset#new".try_into().unwrap(),
+            AssetContent::Embedded {
+                data: AssetData::new(vec![9]).unwrap(),
+            },
+        ));
+        checkpoint.discard_appended(&mut ir).unwrap();
+        assert_eq!(ir, original);
+    }
+
+    #[test]
+    fn direct_model_staging_rebuilds_identity_cache_before_commit() {
+        let identity = "test:model:point#direct-duplicate";
+        let mut draft = ModelDraft::new();
+        draft.geometry_mut().points.push(point(identity));
+        draft.geometry_mut().points.push(point(identity));
+        let mut ir = CadIr::empty();
+
+        assert_eq!(
+            draft
+                .commit_model(
+                    &mut ir,
+                    &cadmpeg_core::decode::test_support::service_decode_context()
+                )
+                .unwrap(),
+            Err(DraftError::IdentityCollision(identity.into()))
+        );
+        assert!(ir.geometry.points.is_empty());
+    }
+
+    #[test]
+    fn direct_model_staging_revalidates_references_before_commit() {
+        let owner = "test:model:vertex#direct-missing";
+        let target = "test:model:point#direct-missing";
+        let mut draft = ModelDraft::new();
+        draft.geometry_mut().vertices.push(Vertex::new(
+            owner.try_into().expect("valid identity"),
+            target.try_into().expect("valid identity"),
+        ));
+        let mut ir = CadIr::empty();
+
+        assert_eq!(
+            draft
+                .commit_model(
+                    &mut ir,
+                    &cadmpeg_core::decode::test_support::service_decode_context()
+                )
+                .unwrap(),
+            Err(DraftError::UnresolvedReference {
+                owner: owner.into(),
+                target: target.into(),
+            })
+        );
+        assert!(ir.geometry.vertices.is_empty());
+    }
+
+    #[test]
+    fn editing_the_appended_suffix_keeps_the_prefix_index() {
+        let (prefix, suffix) = ("test:model:point#prefix", "test:model:point#suffix");
+        let mut ir = CadIr::empty();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+        session
+            .commit_model(point_draft(prefix))
+            .unwrap()
+            .expect("prefix commit");
+        assert!(session.contains(prefix).unwrap());
+        let checkpoint = ModelCheckpoint::capture(session.document());
+        session
+            .commit_model(point_draft(suffix))
+            .unwrap()
+            .expect("suffix commit");
+
+        let document = session.edit_appended_model(&checkpoint).unwrap();
+        checkpoint.discard_appended(document).unwrap();
+        assert!(session.contains(prefix).unwrap());
+        assert!(!session.contains(suffix).unwrap());
+        assert_eq!(
+            session.commit_model(point_draft(prefix)).unwrap(),
+            Err(DraftError::IdentityCollision(prefix.into()))
+        );
+        session
+            .commit_model(point_draft(suffix))
+            .unwrap()
+            .expect("the discarded suffix identity is free again");
+        assert!(session.contains(suffix).unwrap());
+        drop(session);
+        assert_eq!(ir.geometry.points.len(), 2);
+    }
+
+    #[test]
+    fn commit_session_rejects_cross_draft_identity_collision() {
+        let mut ir = CadIr::empty();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+        let identity = "test:model:point#cross-draft";
+        session
+            .commit_model(point_draft(identity))
+            .unwrap()
+            .expect("first session commit");
+
+        assert_eq!(
+            session.commit_model(point_draft(identity)).unwrap(),
+            Err(DraftError::IdentityCollision(identity.into()))
+        );
+        drop(session);
+        assert_eq!(ir.geometry.points.len(), 1);
+    }
+
+    #[test]
+    fn commit_session_rejects_pre_existing_neutral_identity() {
+        let identity = "test:model:point#existing";
+        let mut ir = CadIr::empty();
+        ir.geometry.points.push(point(identity));
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+
+        assert_eq!(
+            session.commit_model(point_draft(identity)).unwrap(),
+            Err(DraftError::IdentityCollision(identity.into()))
+        );
+        drop(session);
+        assert_eq!(ir.geometry.points.len(), 1);
+    }
+
+    #[test]
+    fn commit_session_rejects_native_identity() {
+        let identity = "test:native:record#1";
+        let mut ir = CadIr::empty();
+        ir.native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("test"))
+            .arenas_mut()
+            .insert(
+                cadmpeg_core::nonblank_literal!("records"),
+                vec![NativeRecord::new(
+                    cadmpeg_ir::ids::Identity::new(identity).expect("valid identity"),
+                    serde_json::Map::new(),
+                )
+                .expect("valid native identity")],
+            );
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+
+        assert_eq!(
+            session.commit_model(point_draft(identity)).unwrap(),
+            Err(DraftError::IdentityCollision(identity.into()))
+        );
+        drop(session);
+        assert!(ir.geometry.points.is_empty());
+    }
+
+    #[test]
+    fn commit_session_resolves_reference_into_earlier_draft() {
+        let point_id = "test:model:point#earlier";
+        let mut ir = CadIr::empty();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+        session
+            .commit_model(point_draft(point_id))
+            .unwrap()
+            .expect("point commit");
+        session
+            .commit_model(vertex_draft("test:model:vertex#later", point_id))
+            .unwrap()
+            .expect("reference into committed draft resolves");
+
+        drop(session);
+        assert_eq!(ir.geometry.points.len(), 1);
+        assert_eq!(ir.geometry.vertices.len(), 1);
+    }
+
+    #[test]
+    fn rejected_session_commit_leaves_session_and_base_usable() {
+        let rejected_identity = "test:model:vertex#rejected";
+        let mut ir = CadIr::empty();
+        let before = ir.clone();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+
+        assert!(session
+            .commit_model(vertex_draft(
+                rejected_identity,
+                "test:model:point#never-committed",
+            ))
+            .unwrap()
+            .is_err());
+        assert_eq!(session.document(), &before);
+
+        session
+            .commit_model(point_draft(rejected_identity))
+            .unwrap()
+            .expect("rejected identity was not absorbed into the session");
+        drop(session);
+        assert_eq!(ir.geometry.points.len(), 1);
+    }
+}

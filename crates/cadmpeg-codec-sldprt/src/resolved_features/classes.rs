@@ -47,11 +47,20 @@ fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) ->
             .all(|pair| pair[1].ordinal == pair[0].ordinal + 1)
 }
 
+/// Bind the class of each record, and give the records whose class is an
+/// assumption ([`HistoryClasses::assumed`]).
 pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     histories: &mut [FeatureHistory],
     lanes: &[L],
-) {
-    let classes = history_classes(histories, lanes)
+) -> HashSet<String> {
+    let HistoryClasses { classes, assumed } = history_classes(histories, lanes);
+    let features = histories.iter().flat_map(|history| &history.features);
+    let assumed = features
+        .zip(assumed)
+        .filter(|(_, assumed)| *assumed)
+        .map(|(feature, _)| feature.id.clone())
+        .collect();
+    let classes = classes
         .into_iter()
         .map(|class| class.map(str::to_owned))
         .collect::<Vec<_>>();
@@ -62,6 +71,7 @@ pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     {
         feature.input_class = class;
     }
+    assumed
 }
 
 /// The classes that the lanes declare at the objects with a number, each with the name of its
@@ -160,10 +170,17 @@ pub(crate) fn walked_object_classes<'a>(
     WalkedClasses { by_object, shared }
 }
 
+pub(crate) struct HistoryClasses<'a> {
+    pub(crate) classes: Vec<Option<&'a str>>,
+    /// Whether the class of the record is that of other records of its kind,
+    /// or the one that the form of its dimensions suggests.
+    assumed: Vec<bool>,
+}
+
 pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     histories: &[FeatureHistory],
     lanes: &'a [L],
-) -> Vec<Option<&'a str>> {
+) -> HistoryClasses<'a> {
     let lanes = lanes.iter().map(Borrow::borrow).collect::<Vec<_>>();
     let lanes = lanes.as_slice();
     let features = histories
@@ -356,7 +373,8 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         classes.sort_by(Ord::cmp);
         classes.dedup();
     }
-    for (feature, bound) in features.iter().zip(&mut bound) {
+    let mut assumed = vec![false; features.len()];
+    for ((feature, bound), assumed) in features.iter().zip(&mut bound).zip(&mut assumed) {
         if bound.is_some() {
             continue;
         }
@@ -365,6 +383,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
             .map(Vec::as_slice)
         {
             *bound = Some(*class);
+            *assumed = true;
         }
     }
 
@@ -374,7 +393,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         let Some(class) = bound else {
             continue;
         };
-        for &key in name_tokens.of(feature, &unique_names) {
+        for key in name_tokens.of(feature, &unique_names) {
             classes_by_token.entry(key).or_default().push(class);
         }
     }
@@ -410,16 +429,24 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         }
     }
 
-    for (feature, bound) in features.iter().zip(&mut bound) {
+    for ((feature, bound), assumed) in features.iter().zip(&mut bound).zip(&mut assumed) {
         if bound.is_none() {
             *bound = classless_dimension_schema_class(feature);
+            *assumed = bound.is_some();
         }
     }
-    bound
+    HistoryClasses {
+        classes: bound,
+        assumed,
+    }
 }
 
+/// The tokens of the objects with one name, each with its lane.
+type NameTokens<'a> = Vec<(&'a str, u16)>;
+
 struct IndirectNameTokens<'a> {
-    by_object: HashMap<u32, Vec<(&'a str, u16)>>,
+    /// The tokens of the objects with a number, by the number and the name.
+    by_object: HashMap<u32, HashMap<&'a str, NameTokens<'a>>>,
     by_value: HashMap<&'a str, Vec<(&'a str, u16)>>,
     identified_by_value: HashMap<&'a str, Option<()>>,
 }
@@ -445,7 +472,9 @@ impl<'a> IndirectNameTokens<'a> {
         for lane in lanes {
             for name in &lane.names {
                 let object_id = name.object_id.and_then(ObjectId::value);
-                if object_id.is_some() {
+                if let Some(object) = object_id {
+                    let by_name = tokens.by_object.entry(object).or_default();
+                    by_name.entry(name.value.as_str()).or_default();
                     let identified = &mut tokens.identified_by_value;
                     cadmpeg_core::decode::insert_unique(identified, name.value.as_str(), ());
                 }
@@ -460,7 +489,8 @@ impl<'a> IndirectNameTokens<'a> {
                 };
                 let key = (lane.id.as_str(), token);
                 if let Some(object_id) = object_id {
-                    tokens.by_object.entry(object_id).or_default().push(key);
+                    let by_name = tokens.by_object.entry(object_id).or_default();
+                    by_name.entry(name.value.as_str()).or_default().push(key);
                 }
                 tokens
                     .by_value
@@ -472,17 +502,21 @@ impl<'a> IndirectNameTokens<'a> {
         tokens
     }
 
-    fn of(&self, feature: &Feature, unique_names: &HashSet<&str>) -> &[(&'a str, u16)] {
-        let tokens = match feature.source_value() {
-            Some(object_id) => self.by_object.get(&object_id),
-            None if unique_names.contains(feature.name.as_str())
-                && self.identified_by_value.get(feature.name.as_str()) == Some(&Some(())) =>
-            {
-                self.by_value.get(feature.name.as_str())
-            }
-            None => None,
+    /// The tokens of the object of `feature`: those of the object with its number and its name,
+    /// or, where no object has both, those of all objects with its number.
+    fn of(&self, feature: &Feature, unique_names: &HashSet<&str>) -> NameTokens<'a> {
+        let name = feature.name.as_str();
+        let Some(object) = feature.source_value() else {
+            let tokens = self.by_value.get(name).filter(|_| {
+                unique_names.contains(name) && self.identified_by_value.get(name) == Some(&Some(()))
+            });
+            return tokens.cloned().unwrap_or_default();
         };
-        tokens.map_or(&[], Vec::as_slice)
+        let Some(by_name) = self.by_object.get(&object) else {
+            return Vec::new();
+        };
+        let own = by_name.get(name).cloned();
+        own.unwrap_or_else(|| by_name.values().flatten().copied().collect())
     }
 }
 
@@ -726,12 +760,16 @@ mod idless_history_binding_tests {
         if object_id.is_none() && !unique_idless_name {
             return Vec::new();
         }
+        let has_number =
+            |name: &FeatureInputName| name.object_id.and_then(ObjectId::value) == object_id;
+        let mut names = lanes.iter().flat_map(|lane| &lane.names);
+        let own = names.any(|name| has_number(name) && name.value == feature.name);
         let mut tokens = Vec::new();
         for lane in lanes {
             for name in lane.names.iter().filter(|name| {
-                object_id.map_or(name.value == feature.name, |object_id| {
-                    name.object_id.and_then(ObjectId::value) == Some(object_id)
-                }) && !direct_name_offsets.contains(&(lane.id.as_str(), name.offset))
+                (object_id.is_none() || has_number(name))
+                    && ((object_id.is_some() && !own) || name.value == feature.name)
+                    && !direct_name_offsets.contains(&(lane.id.as_str(), name.offset))
             }) {
                 let Ok(offset) = usize::try_from(name.offset) else {
                     continue;
@@ -807,7 +845,7 @@ mod idless_history_binding_tests {
                 cadmpeg_core::decode::unique_keys(names.filter(|name| !name.is_empty()));
             let tokens = IndirectNameTokens::new(&lanes);
             for feature in &features {
-                let mut indexed = tokens.of(feature, &unique_names).to_vec();
+                let mut indexed = tokens.of(feature, &unique_names);
                 let mut scanned = scanned_name_tokens(&lanes, feature, &unique_names);
                 indexed.sort_unstable();
                 scanned.sort_unstable();
@@ -842,7 +880,7 @@ mod idless_history_binding_tests {
             record
         });
         let histories = [history(records.to_vec())];
-        let classes = super::history_classes(&histories, &lanes);
+        let classes = super::history_classes(&histories, &lanes).classes;
         assert_eq!(classes, [Some(class), None, Some(class)]);
     }
 

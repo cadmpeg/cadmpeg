@@ -12,8 +12,8 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointConstruction;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInput;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRule;
-
-pub(in crate::design) const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PointDataVersion(u32);
@@ -46,6 +46,11 @@ impl PointDataVersion {
             Member::Parameters | Member::Position | Member::ReferenceType => true,
         })
     }
+
+    /// Whether the bytes after the input run have a settled frame.
+    pub(super) fn has_settled_tail(self) -> bool {
+        self.0 == 3
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +69,61 @@ pub(super) enum PointDataMember {
     Tangent,
 }
 
+/// The places of the members of a point-data record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct PointDataPlaces {
+    pub(super) parameters: usize,
+    pub(super) position: usize,
+    pub(super) reference_type: usize,
+    /// Absent before version 3.
+    pub(super) tangent: Option<usize>,
+    /// The input count. The inputs follow it.
+    pub(super) input_count: usize,
+}
+
+/// The places in the point-data record at `start`, whose paired header is at `end`.
+pub(super) fn point_data_places(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    version: PointDataVersion,
+) -> Option<PointDataPlaces> {
+    let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
+    let (_, payload_at) =
+        lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)?;
+    let mut places = PointDataPlaces::default();
+    let mut cursor = payload_prologue(bytes, payload_at, end)?;
+    for member in version.members() {
+        let at = cursor;
+        let width = match member {
+            PointDataMember::BoundingBoxIndex => 4,
+            PointDataMember::Parameters => {
+                places.parameters = at;
+                16
+            }
+            PointDataMember::PickPointParameter => {
+                take_reference(bytes.get(..end)?, &mut cursor)?;
+                continue;
+            }
+            PointDataMember::Position => {
+                places.position = at;
+                24
+            }
+            PointDataMember::ReferenceType => {
+                places.reference_type = at;
+                4
+            }
+            PointDataMember::Tangent => {
+                places.tangent = Some(at);
+                24
+            }
+        };
+        cursor = at.checked_add(width)?;
+    }
+    places.input_count = cursor;
+    Some(places)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PointDataLevel {
     parameters_at: usize,
@@ -71,6 +131,18 @@ struct PointDataLevel {
     reference_type: u32,
     reference_type_at: usize,
     inputs: Vec<DesignWorkPointInput>,
+    /// Byte offset of the end of the input run.
+    inputs_end: usize,
+}
+
+/// A point-data record and the places of its members that the construction
+/// does not hold.
+pub(super) struct ExactPointData {
+    pub(super) construction: DesignWorkPointConstruction,
+    /// Byte offset of the two point parameters.
+    pub(super) parameters_at: usize,
+    /// The bytes after the input run.
+    pub(super) tail: Range<usize>,
 }
 
 fn point_data_level(
@@ -80,32 +152,9 @@ fn point_data_level(
     version: PointDataVersion,
 ) -> Option<PointDataLevel> {
     let body = bytes.get(..end)?;
-    let mut cursor = payload_prologue(bytes, start, end)?;
-    let (mut parameters_at, mut position_at, mut reference_type_at) = (cursor, cursor, cursor);
-    for member in version.members() {
-        let at = cursor;
-        cursor = match member {
-            PointDataMember::BoundingBoxIndex => at.checked_add(4)?,
-            PointDataMember::Parameters => {
-                parameters_at = at;
-                at.checked_add(16)?
-            }
-            PointDataMember::PickPointParameter => {
-                take_reference(body, &mut cursor)?;
-                cursor
-            }
-            PointDataMember::Position => {
-                position_at = at;
-                at.checked_add(24)?
-            }
-            PointDataMember::ReferenceType => {
-                reference_type_at = at;
-                at.checked_add(4)?
-            }
-            PointDataMember::Tangent => at.checked_add(24)?,
-        };
-    }
-    let reference_type = View::u32_le_at(body, reference_type_at)?;
+    let places = point_data_places(bytes, start, end, version)?;
+    let mut cursor = places.input_count;
+    let reference_type = View::u32_le_at(body, places.reference_type)?;
     let arity = usize::try_from(View::u32_le_at(body, cursor)?).ok()?;
     cursor = cursor.checked_add(4)?;
     if arity == 0 || arity > end.checked_sub(cursor)? {
@@ -126,11 +175,12 @@ fn point_data_level(
         );
     }
     Some(PointDataLevel {
-        parameters_at,
-        position_at,
+        parameters_at: places.parameters,
+        position_at: places.position,
         reference_type,
-        reference_type_at,
+        reference_type_at: places.reference_type,
         inputs,
+        inputs_end: cursor,
     })
 }
 
@@ -167,15 +217,16 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignWorkPointConstruction> {
     exact_point_data(bytes, records, point_record_indices, stream_types)
-        .map(|(construction, _)| construction)
+        .map(|point| point.construction)
 }
 
+/// The one point-data record among `point_record_indices`.
 pub(super) fn exact_point_data<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     point_record_indices: impl IntoIterator<Item = &'a u32>,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Option<(DesignWorkPointConstruction, usize)> {
+) -> Option<ExactPointData> {
     let mut candidate = None;
     for record_index in point_record_indices {
         for (start, paired) in records.frames(*record_index) {
@@ -194,11 +245,6 @@ pub(super) fn exact_point_data<'a>(
             if stored.is_some_and(|(type_guid, _)| type_guid != POINT_DATA_TYPE_GUID) {
                 continue;
             }
-            let Some((_, payload_at)) =
-                lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)
-            else {
-                continue;
-            };
             let registered = stored.map(|(_, version)| PointDataVersion::new(version));
             let versions = match &registered {
                 Some(version) => version.as_slice(),
@@ -207,7 +253,7 @@ pub(super) fn exact_point_data<'a>(
             let mut unique_level = None;
             let mut ambiguous_level = false;
             for &version in versions {
-                if let Some(level) = point_data_level(bytes, payload_at, paired, version) {
+                if let Some(level) = point_data_level(bytes, start, paired, version) {
                     match &unique_level {
                         Some(previous) if previous != &level => {
                             ambiguous_level = true;
@@ -231,7 +277,11 @@ pub(super) fn exact_point_data<'a>(
                         .ok()?,
                     reference_type_offset: u64::try_from(level.reference_type_at).ok()?,
                 };
-                let located = (construction, level.parameters_at);
+                let located = ExactPointData {
+                    construction,
+                    parameters_at: level.parameters_at,
+                    tail: level.inputs_end..paired,
+                };
                 if candidate.replace(located).is_some() {
                     return None;
                 }

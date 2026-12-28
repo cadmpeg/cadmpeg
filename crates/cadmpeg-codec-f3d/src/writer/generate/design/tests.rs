@@ -25,12 +25,12 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
 };
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::pmi::{FitZone, LimitsAndFits};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::report::Severity;
@@ -304,8 +304,7 @@ fn fusion_arithmetic_keeps_its_source_spelling_and_recomputes_after_an_edit() {
             .and_then(|note| note.fields().get("definition.value")),
         Some(&cadmpeg_ir::Exactness::Derived)
     );
-    target
-        .edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut target, &Strictness::default())
         .unwrap()
         .set_parameter_expression(
             &id,
@@ -878,7 +877,7 @@ fn every_base_feature_face_is_named_by_its_token() {
 #[test]
 fn a_document_with_no_body_writes_the_timeline_with_no_item() {
     let mut ir = scoped_cube();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.design.scopes[0].current[0].bodies.clear();
     let (report, decoded_ir) = write(&ir);
     assert!(decoded_ir.geometry.bodies.is_empty());

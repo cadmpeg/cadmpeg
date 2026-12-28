@@ -45,8 +45,8 @@ fn decode_reports_a_doubling_relation_string_at_the_text_cap() {
     assert_eq!(
         capped,
         [
-            "1 curve-equation relation condition(s) or assignment(s) have no value: their \
-             string text exceeded MAX_RELATION_EXPRESSION_TEXT_BYTES."
+            "Relation conditions or assignments of these curve equations have no value because \
+             their string text exceeded MAX_RELATION_EXPRESSION_TEXT_BYTES: 7"
         ]
     );
 }
@@ -86,13 +86,21 @@ fn decode_names_no_cap_for_a_solve_block_another_seed_solved() {
         y=2\0SOLVE\0y*y-4=0\0FOR y\0"
             .to_vec(),
     );
-    assert_eq!(
-        losses,
-        [
-            "1 active curve-equation simultaneous-solve block(s) retain their ordered equations \
-          and unknowns without solved values or derived curves."
-        ]
-    );
+    let [loss] = losses.as_slice() else {
+        panic!("one loss names the unsolved block: {losses:?}");
+    };
+    assert!(loss.ends_with(": 7 (byte 178)"), "{loss}");
+}
+
+#[test]
+fn a_solve_block_without_its_unknowns_is_reported() {
+    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
+        \xe0\x0aexpression\0\xf8\x03x=1\0SOLVE\0x*x-4=0\0"
+        .to_vec();
+    let result = decode_section("DEPDB_DATA", payload);
+    let code = crate::loss::CreoLossCode::CurveExpressionSolveControlUnresolved.kind();
+    let losses = result.report().losses.iter();
+    assert_eq!(losses.filter(|loss| loss.code == code).count(), 1);
 }
 
 #[test]
@@ -124,7 +132,8 @@ fn decode_binds_curve_expression_dependencies_to_unique_dimensions() {
         design::value(relation),
         Some(Value::Angle(1.0 + 1.0f64.to_radians()))
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -156,29 +165,23 @@ fn decode_retains_prohibited_curve_expression_strings_without_values() {
         ),
         1
     );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(
-                "1 active curve-equation record(s) containing prohibited datum-curve constructs \
-                 were not evaluated",
-            )
-    }));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(
-                "1 prohibited datum-curve construct(s) across active curve-equation records were \
-                 not evaluated",
-            )
-    }));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains(
-            "1 active curve-equation record(s) containing prohibited datum-curve constructs"
-        )));
+    for code in [
+        crate::loss::CreoLossCode::CurveExpressionProhibited,
+        crate::loss::CreoLossCode::CurveExpressionKindProhibited,
+    ] {
+        let losses = result.report().losses.iter();
+        let [loss] = losses
+            .filter(|loss| loss.code == code.kind())
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one loss under {code:?}");
+        };
+        assert_eq!(
+            loss.code.category(),
+            cadmpeg_ir::report::loss::LossCategory::DesignIntent
+        );
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+    }
     assert_eq!(
         native.fields().unwrap()["assignments"][4]["expression"],
         "rtos(123.456,2)"
@@ -187,7 +190,8 @@ fn decode_retains_prohibited_curve_expression_strings_without_values() {
     assert_eq!(design::text(&parameters[4]), "rtos(123.456,2)");
     assert_eq!(design::text(&parameters[5]), "rel_model_type()");
     assert_eq!(design::value(&parameters[5]), None);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -205,7 +209,8 @@ fn decode_retains_cyclic_curve_expression_dependencies_without_invalid_edges() {
     assert_eq!(design::text(r), "a");
     assert!(design::inputs(a).is_empty());
     assert_eq!(design::text(a), "r");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -242,7 +247,8 @@ fn decode_transfers_reassigned_curve_expression_names_without_identity_collision
             .len(),
         4
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -269,4 +275,26 @@ fn decode_places_helix_from_complete_curve_expression_frame() {
     assert_eq!(*pitch, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 10.0));
     assert_eq!(apex_factor.get(), 0.0);
     assert_eq!(*axis, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0));
+}
+
+#[test]
+fn rel_model_type_in_assembly_is_not_part() {
+    let expr = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
+        \xe0\x0aexpression\0\xf8\x01kind=rel_model_type()\0"
+        .to_vec();
+    let data = crate::test_support::build_asm_sections(&[("FullMData", expr)]);
+    let scan = crate::container::scan_bytes_ok(data);
+    let kind = scan
+        .curves
+        .expressions
+        .iter()
+        .flat_map(|record| record.assignments.iter())
+        .find(|assignment| assignment.parameter_target().map(|(n, _)| n) == Some("kind"))
+        .and_then(|assignment| assignment.value.as_ref());
+    assert_eq!(
+        kind,
+        Some(&crate::curve::CurveExpressionValue::String(
+            "assembly".to_owned()
+        ))
+    );
 }

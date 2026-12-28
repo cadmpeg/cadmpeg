@@ -47,7 +47,7 @@ fn consumed_boundary_carriers_keep_their_source_intervals() {
         .curves
         .iter()
         .all(|curve| curve.parameter_range
-            == cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 4.0])));
+            == cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 4.0])));
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn logical_group_members_keep_their_physical_wire_geometry() {
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.edges.len(), 1);
     assert_eq!(decoded.ir().geometry.vertices.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("wire validation")
         .is_ok());
 }

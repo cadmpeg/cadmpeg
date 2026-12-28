@@ -1812,24 +1812,24 @@ class RecordLiteralTest(unittest.TestCase):
 }
 """
 
-    def scan(self, crate: str, source: str) -> list:
-        path = policy.ROOT / "crates" / crate / "src/example.rs"
+    def scan(self, source: str) -> list:
+        path = policy.ROOT / "crates/cadmpeg-codec-step/src/example.rs"
         return policy.scan_record_literals({path: source})
 
     def test_a_literal_that_names_every_field_fails(self) -> None:
-        (finding,) = self.scan("cadmpeg-codec-step", self.FULL)
+        (finding,) = self.scan(self.FULL)
         self.assertEqual((finding.rule, finding.line), ("record_literals", 2))
         self.assertIn("names every field of Vertex", finding.message)
 
     def test_a_literal_over_its_constructor_passes(self) -> None:
         source = "fn f() -> Vertex { Vertex { tolerance, ..Vertex::new(id, point) } }"
-        self.assertEqual(self.scan("cadmpeg-codec-step", source), [])
+        self.assertEqual(self.scan(source), [])
 
-    def test_an_unfinished_crate_is_left_alone(self) -> None:
-        literals = policy._RECORD_LITERALS
-        crate = min(literals.UNFINISHED, default=None)
-        if crate is not None:
-            self.assertEqual(self.scan(crate, self.FULL), [])
+    def test_a_literal_that_carries_every_field_over_passes(self) -> None:
+        source = ("fn f(&self) -> Vertex { Vertex { id: self.id.clone(), point: self.point.clone(), "
+                  "tolerance: self.tolerance.map(|held| held.get()) } }")
+        self.assertEqual(self.scan(source), [])
+        self.assertEqual(len(self.scan(source.replace("self.point", "other.point"))), 1)
 
 
 if __name__ == "__main__":

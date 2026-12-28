@@ -319,14 +319,14 @@ fn an_assembly_places_its_body_once_per_instance() {
             && !(loss.code == XtLossCode::GeometryFamilyNotTransferred.kind()
                 && (loss.message.contains("ASSEMBLY") || loss.message.contains("INSTANCE")))
     }));
-    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
     assert!(!report
         .findings
         .iter()
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
-fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
+fn wire_ends(model: &cadmpeg_ir::brep::Topology) -> [[f64; 3]; 2] {
     let [edge] = model.edges.as_slice() else {
         panic!("{} edges", model.edges.len());
     };
@@ -427,7 +427,7 @@ fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
 }
 
 fn edge_ranges(
-    model: &cadmpeg_ir::document::Topology,
+    model: &cadmpeg_ir::brep::Topology,
 ) -> Vec<(
     cadmpeg_ir::math::Point3,
     cadmpeg_ir::math::Point3,
@@ -450,7 +450,8 @@ fn edge_ranges(
             (
                 position(edge.start().unwrap()),
                 position(edge.end().unwrap()),
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             )
         })
         .collect()
@@ -513,7 +514,7 @@ fn an_intersection_edge_range_within_the_cache_fit_decodes_unchanged() {
         .expect("the intersection fixture");
     let range = [0.000_1, 0.01];
     ir.geometry.edges[0].set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+        cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
     ));
     let written = edge_ranges(&ir.geometry);
     let decoded = decode(&written_file(&ir)).unwrap();
@@ -535,7 +536,7 @@ fn a_blend_supported_edge_range_past_the_cache_decodes_on_a_curve_that_spans_it(
     .expect("the blend fixture");
     let range = [0.0, 0.0101];
     ir.geometry.edges[0].set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+        cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
     ));
     let written = edge_ranges(&ir.geometry);
     let decoded = decode(&written_file(&ir)).unwrap();
@@ -555,8 +556,8 @@ fn a_blend_supported_edge_range_past_the_cache_decodes_on_a_curve_that_spans_it(
     else {
         panic!("a solved B-curve")
     };
-    let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(cache)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(cache)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         .expect("a knot domain");
     assert!(domain[0] <= range[0] && range[1] <= domain[1]);
 }
@@ -602,7 +603,7 @@ fn the_edges_of_a_revolution_stay_on_its_written_spline() {
     use cadmpeg_test_support::swept::RevolvedSheet;
 
     for sheet in [RevolvedSheet::CYLINDER, RevolvedSheet::CONE] {
-        let decoded = decode(&written_file(&sheet.model())).unwrap();
+        let decoded = decode(&written_file(&writer::with_tolerant_edges(sheet.model()))).unwrap();
         let gap = sheet.boundary_gap(decoded.ir());
         assert!(gap < ON_EDGE, "{sheet:?}: {gap}");
     }
@@ -618,7 +619,7 @@ fn a_spun_profile_is_copied_only_where_an_edge_uses_the_curve() {
     };
     use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     use std::f64::consts::FRAC_PI_2;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -737,7 +738,8 @@ fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
             .expect("free vertex point");
         assert!(point.position().get().distance(expected) < 1.0e-9);
     }
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate neutral");
     assert!(
         validation.is_ok(),
         "unexpected validation findings: {:?}",
@@ -757,7 +759,8 @@ fn free_vertex_referenced_by_edge_is_still_refused() {
             &finish_transmit_stream(general_acorn_and_wire_stream(case)),
         );
         let decoded = decode(&file).expect("decode returns IR for validation");
-        let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+        let validation =
+            cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate neutral");
         assert!(
             !validation.is_ok()
                 && validation.findings.iter().any(|finding| {
@@ -785,7 +788,8 @@ fn null_owner_free_vertex_chain_is_kept() {
     assert_eq!(model.shells.len(), 2);
     assert_eq!(model.shells[0].free_vertices().count(), 2);
     assert_eq!(model.shells[1].wire_edges().count(), 1);
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate neutral");
     assert!(
         validation.is_ok(),
         "unexpected validation findings: {:?}",
@@ -795,6 +799,8 @@ fn null_owner_free_vertex_chain_is_kept() {
 
 mod fin_curve_direction;
 mod mesh_body;
+mod ring_trims;
+mod unresolved_carriers;
 mod writer;
 
 #[test]

@@ -117,14 +117,16 @@ fn decode_retains_repeated_sketch_snapshots_with_offset_identities() {
         loss.code == CreoLossCode::SectionSegmentGeometryUnresolved.kind()
             && loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
             && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(
-                "4 decoded section segment(s) retain source-native geometry because their exact \
-                 neutral construction remains unresolved",
-            )
+            && design
+                .sketches
+                .iter()
+                .all(|sketch| loss.message.contains(&format!("{} (2)", sketch.id)))
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .expect("validate the model and fidelity");
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .expect("validate the model and fidelity");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -227,9 +229,30 @@ fn decode_reports_missing_declared_solver_variable_rows() {
         loss.code == CreoLossCode::SectionSolverVariableMissing.kind()
             && loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
             && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(
-                "1 declared section solver variable row(s) did not decode; stored and \
-                 equation-derived coordinates are withheld",
-            )
+            && loss.message.ends_with(" (1 of 2)")
+    }));
+}
+
+#[test]
+fn decode_handles_solver_variable_rows_exceeding_declared_count() {
+    let payload = b"feat_defs_40\0var_arr\0\xf8\x00\xf7\x01\xfb\xe2\
+        \xe0\x05type\0\x01\xe0\x08key\0\x07\xe0\x02value\0\xe4\
+        \xe0\x02guess\0\x0f\xe0\x06known\0\x01\
+        \xe0\x0chomogeneity\0\x02\xe0\x08uvar_id\0\x03\xf1\xf7\x01\xe2"
+        .to_vec();
+    let data = build_prt("c", &[("FeatDefs", payload)]);
+
+    let result = CreoCodec
+        .decode(&mut Cursor::new(data), &DecodeOptions::default())
+        .expect("decode variable table whose prototype exceeds declared count 0");
+    assert_eq!(
+        wire::coverage_count(
+            result.report(),
+            crate::coverage::DECODED_FEATURE_SOLVER_VARIABLE_COUNT.as_str()
+        ),
+        1
+    );
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::CreoLossCode::SectionSolverVariableCountExceeded.kind()
     }));
 }

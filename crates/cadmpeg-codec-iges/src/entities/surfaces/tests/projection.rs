@@ -74,7 +74,8 @@ fn decode_retains_nurbs_surface_parameter_subranges() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -493,7 +494,8 @@ fn transformed_line_revolution_and_extrusion_keep_placed_nurbs_parameter_bounds(
         "losses={:#?}",
         rev.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(rev.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(rev.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     // Transformed Type 122 with a Line directrix of length 7.75 and Type 144 pcurve on u in [0, 1]
@@ -534,6 +536,38 @@ fn transformed_line_revolution_and_extrusion_keep_placed_nurbs_parameter_bounds(
         "losses={:#?}",
         ext.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(ext.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ext.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn ruled_surface_joins_reversed_composite_rail_within_file_resolution() {
+    let build = |gap: &str| {
+        owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(110, 0, "A1", "00010000", "110,0,0,0,1,0,0;"),
+                OwnedTestEntity::new(110, 0, "A2", "00010000", format!("110,2,{gap},0,1,{gap},0;")),
+                OwnedTestEntity::new(102, 0, "RAIL1", "00010000", "102,2,1,3;"),
+                OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,0,0,1,2,0,1;"),
+                OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,5,7,0,0;"),
+            ],
+            b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.0001,1000.0,6Hauthor,3Horg,11,0;",
+        )
+    };
+    let exact = decode(build("0"));
+    assert_eq!(
+        exact.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        exact.report().losses
+    );
+
+    let within = decode(build("0.000001"));
+    assert_eq!(
+        within.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        within.report().losses
+    );
 }

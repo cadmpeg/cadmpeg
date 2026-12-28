@@ -4,17 +4,22 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 use crate::feature::edge_selection::historical;
+use crate::feature::face_selection::SelectorTargets;
 use crate::feature::history_states::{Closed, History, Read};
 use crate::kernel::ActiveCarrierState;
 use crate::rse::SegmentKind;
 
+pub(super) fn before_state(first_output: Option<u32>) -> Option<u32> {
+    first_output?.checked_sub(1)
+}
+
 pub(super) struct OpenHistory<'h, 'a> {
-    pub(super) selectors: HashMap<&'h str, Vec<historical::StoredSelector>>,
+    pub(super) selectors: &'h HashMap<String, Vec<historical::StoredSelector>>,
     pub(super) schema: u32,
     pub(super) chain: &'h Closed<'a>,
 }
@@ -30,7 +35,7 @@ pub(super) fn read<'h, 'a>(
     if !historical::supported_schema(carrier.schema) {
         return Ok(None);
     }
-    let selectors = selectors_by_token(ctx, document)?;
+    let selectors = history.selectors_or_init(|| selectors_by_token(ctx, document))?;
     if selectors.len() != 1 {
         return Ok(None);
     }
@@ -44,39 +49,13 @@ pub(super) fn read<'h, 'a>(
     }))
 }
 
-fn selectors_by_token<'a>(
+fn selectors_by_token(
     ctx: &DecodeContext<'_>,
-    document: &'a crate::rse::RseInventory<'_>,
-) -> Result<HashMap<&'a str, Vec<historical::StoredSelector>>, CodecError> {
+    document: &crate::rse::RseInventory<'_>,
+) -> Result<HashMap<String, Vec<historical::StoredSelector>>, CodecError> {
     let mut selectors = HashMap::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        let types = unique_index(
-            table
-                .records
-                .iter()
-                .map(|record| (record.ordinal, record.type_id)),
-        );
-        let bodies = unique_index(
-            table
-                .records
-                .iter()
-                .filter(|record| record.type_id == super::super::face_selection::BODY_TYPE)
-                .filter_map(|record| {
-                    Some((
-                        record.ordinal,
-                        crate::pmdc::state_source_index(record.payload, version).ok()?,
-                    ))
-                }),
-        );
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
+        let targets = SelectorTargets::of(table, version);
         let mut parsed = Vec::new();
         for record in &table.records {
             if record.type_id != crate::sketch::projection::SELECTOR_TYPE {
@@ -89,13 +68,13 @@ fn selectors_by_token<'a>(
             };
             if historical::links(
                 &selector,
-                |ordinal| types.get(&ordinal).copied().flatten(),
-                |ordinal| bodies.get(&ordinal).copied().flatten(),
+                |ordinal| targets.type_at(ordinal),
+                |ordinal| targets.body_source_at(ordinal),
             ) {
                 parsed.push(selector);
             }
         }
-        selectors.insert(segment.pair.token.key().as_str(), parsed);
+        selectors.insert(segment.pair.token.key().as_str().to_owned(), parsed);
     }
     Ok(selectors)
 }

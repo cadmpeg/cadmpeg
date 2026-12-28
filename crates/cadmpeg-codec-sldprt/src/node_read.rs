@@ -20,7 +20,7 @@ use crate::resolved_features::terminations::sweep_reference_paths;
 use crate::sole::sole;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::units::OrthogonalPlaneFrame;
+use cadmpeg_ir::scalar::OrthogonalPlaneFrame;
 use std::collections::HashMap;
 
 pub(crate) fn read(
@@ -161,10 +161,7 @@ impl Lookup<'_> {
                 feature
                     .properties
                     .get("Profile")
-                    .and_then(|source| self.natives.get(source))
-                    .map_or(Profile::Unread, |record| {
-                        Profile::Record((*record).to_owned())
-                    }),
+                    .map_or(Profile::Unread, |source| self.record(source)),
             ),
             Some(FeatureClass::Sweep) => Role::Sweep {
                 profile: feature
@@ -249,3 +246,6 @@ impl Lookup<'_> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

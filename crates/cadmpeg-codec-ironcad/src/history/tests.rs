@@ -5,6 +5,7 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{
     ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View,
 };
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase};
@@ -14,7 +15,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
@@ -307,6 +308,8 @@ fn verified() -> Verified {
 #[test]
 fn a_first_shape_that_removes_material_is_not_confirmed() {
     let topology = Topology::default();
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     let result = PartResult {
         faces: &BodyFaces::new(&topology),
         bodies: &[],
@@ -314,7 +317,7 @@ fn a_first_shape_that_removes_material_is_not_confirmed() {
     for (removes, kept) in [(true, false), (false, true)] {
         let part = part(vec![disk(1, removes), disk(2, true)]);
         let mut shapes = [Some(verified()), Some(verified())];
-        confirm_whole_part(&part, &mut shapes, &result);
+        confirm_whole_part(&ctx, &part, &mut shapes, &result).unwrap();
         assert_eq!(shapes[0].is_some(), kept, "{removes}");
         assert!(shapes[1].is_some());
     }

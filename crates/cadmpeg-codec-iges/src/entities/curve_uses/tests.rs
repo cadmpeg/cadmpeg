@@ -6,7 +6,7 @@ use crate::test_support::with_service_context;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::f64::consts::TAU;
 
 fn on_axis(ends: [f64; 2]) -> [Point3; 2] {

@@ -5,9 +5,10 @@
 //! The transmit writer plans its records from these forms, and the carrier
 //! reduction leaves out the topology on a carrier that has none.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::surface_payloads::{
@@ -51,11 +52,10 @@ pub(super) fn surface_has_record(geometry: &SolvedSurfaceGeometry) -> bool {
         | SolvedSurfaceGeometry::Cylinder(_)
         | SolvedSurfaceGeometry::Sphere(_)
         | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Nurbs(_) => true,
+        | SolvedSurfaceGeometry::Nurbs(_)
+        | SolvedSurfaceGeometry::Polygonal(_) => true,
         SolvedSurfaceGeometry::Cone(cone) => NoConeRecord::of(cone).is_none(),
-        SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => false,
+        SolvedSurfaceGeometry::Transformed(_) | SolvedSurfaceGeometry::Unknown { .. } => false,
     }
 }
 
@@ -100,16 +100,7 @@ impl<'a> NamedCarriers<'a> {
     /// The named carriers of `model`.
     #[must_use]
     pub fn new(model: &'a Topology) -> Self {
-        let surfaces: BTreeMap<_, _> = model
-            .procedural_surfaces
-            .iter()
-            .map(|procedural| (&procedural.id, procedural.definition()))
-            .collect();
-        let curves: BTreeMap<_, _> = model
-            .procedural_curves
-            .iter()
-            .map(|procedural| (&procedural.id, procedural.definition()))
-            .collect();
+        let records = TopologyRecords::new(model);
         let of_surfaces = model.surfaces.iter().filter_map(|surface| {
             let SurfaceGeometry::Procedural {
                 construction,
@@ -118,7 +109,12 @@ impl<'a> NamedCarriers<'a> {
             else {
                 return None;
             };
-            let record = SurfaceRecord::of(surfaces.get(construction)?).ok()?;
+            let record = SurfaceRecord::of(
+                records
+                    .procedural_surfaces(construction.as_str())
+                    .map(cadmpeg_ir::geometry::ProceduralSurface::definition)?,
+            )
+            .ok()?;
             Some((CarrierId::Surface(&surface.id), record.names().collect()))
         });
         let of_curves = model.curves.iter().filter_map(|curve| {
@@ -129,7 +125,11 @@ impl<'a> NamedCarriers<'a> {
             else {
                 return None;
             };
-            let record = SurfaceCurveRecord::of(curves.get(construction)?)?;
+            let record = SurfaceCurveRecord::of(
+                records
+                    .procedural_curves(construction.as_str())
+                    .map(cadmpeg_ir::geometry::ProceduralCurve::definition)?,
+            )?;
             let names = vec![CarrierId::Surface(record.surface)];
             Some((CarrierId::Curve(&curve.id), names))
         });

@@ -8,19 +8,20 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{parallel, Curve, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::Edge;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{ReadLinePick, ReadSelection};
 use super::sketch_curve::SketchCurve;
 use super::{DesignReferenceGraph, PropertyRecord};
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::native::ObjectRecord;
 use crate::product::ParentMap;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const LINE_CARRIERS: [&str; 7] = [
     "Axis",
@@ -84,8 +85,7 @@ pub(super) struct Shapes<'a> {
     parents: &'a ParentMap<'a>,
     edges: HashMap<(&'a str, usize), Option<&'a str>>,
     placements: HashMap<&'a str, Option<Transform>>,
-    edge_records: HashMap<&'a str, &'a Edge>,
-    curve_records: HashMap<&'a str, &'a Curve>,
+    records: TopologyRecords<'a>,
 }
 
 impl<'a> Shapes<'a> {
@@ -103,8 +103,7 @@ impl<'a> Shapes<'a> {
             parents,
             edges: HashMap::new(),
             placements: HashMap::new(),
-            edge_records: HashMap::new(),
-            curve_records: HashMap::new(),
+            records: TopologyRecords::new(&ir.geometry),
         };
         let used = properties.iter().any(|property| {
             LINE_CARRIERS.contains(&property.name.as_str()) && selects_line(property)
@@ -142,9 +141,6 @@ impl<'a> Shapes<'a> {
             let placement = body.transform.unwrap_or_else(Transform::identity);
             insert_consistent(&mut shapes.placements, *property, placement);
         }
-        let geometry = &ir.geometry;
-        shapes.edge_records = by_id(&geometry.edges, |edge| edge.id.as_str());
-        shapes.curve_records = by_id(&geometry.curves, |curve| curve.id.as_str());
         shapes
     }
 
@@ -165,9 +161,9 @@ impl<'a> Shapes<'a> {
 
     fn edge(&self, property: &str, number: usize, edges: Edges) -> Option<EdgeLine> {
         let edge = self
-            .edge_records
-            .get((*self.edges.get(&(property, number))?)?)?;
-        let curve = self.curve_records.get(edge.curve()?.as_str())?;
+            .records
+            .edges((*self.edges.get(&(property, number))?)?)?;
+        let curve = self.records.curves(edge.curve()?.as_str())?;
         let (origin, direction, circle) = match curve.geometry.solved()?.flattened()?.as_ref() {
             SolvedCurveGeometry::Line(line) => {
                 (line.origin().get(), *line.direction().as_raw(), false)
@@ -190,10 +186,6 @@ struct EdgeLine {
     origin: Point3,
     direction: UnitVector3,
     circle: bool,
-}
-
-fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> HashMap<&'a str, &'a T> {
-    records.iter().map(|record| (id(record), record)).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,7 +246,7 @@ fn selected(
         return Ok(None);
     }
     let owned = required!(properties_by_owner.get(target).map(Vec::as_slice));
-    let sketch = if super::is_sketch(&object.type_name) {
+    let sketch = if crate::type_names::is_sketch(&object.type_name) {
         Some(required!(sketch_lines(ctx, object, owned)?))
     } else {
         None
@@ -321,8 +313,20 @@ pub(super) fn stored_pick(
         Some(Selector::Axis(_)) => ReadLinePick::Unread,
         _ => ReadLinePick::None,
     };
-    let Some(axis) = selected_axis(ctx, property, references, Edges::Lines)? else {
-        return Ok(unread);
+    let axis = match super::linked_frame_axis(property, references) {
+        Some((origin, direction, super::FrameAxis::Axis)) => ReadAxis {
+            origin,
+            direction,
+            pick: ReadLinePick::Read {
+                entity: None,
+                opposite: false,
+            },
+        },
+        Some((_, _, super::FrameAxis::PlaneNormal)) => return Ok(ReadLinePick::None),
+        None => match selected_axis(ctx, property, references, Edges::Lines)? {
+            Some(axis) => axis,
+            None => return Ok(unread),
+        },
     };
     if !collinear((origin, direction), (axis.origin, axis.direction)) {
         return Ok(ReadLinePick::Unread);

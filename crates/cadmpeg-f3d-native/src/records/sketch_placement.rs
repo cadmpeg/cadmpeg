@@ -2,7 +2,9 @@
 //! Sketch visibility, placement and the frame a sketch is placed on.
 
 use super::feature::scope_layout::sole;
-use super::identity::{DesignAffineTransform, DesignEntityId, IDENTITY_MATRIX};
+use super::identity::{
+    require_identity_rows, DesignAffineTransform, DesignEntityId, Located, IDENTITY_MATRIX,
+};
 use super::references::DesignClassTag;
 use crate::ids::native_stream;
 use crate::layout::sketch_explicit_member_head as marked_head;
@@ -11,8 +13,8 @@ use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -139,6 +141,18 @@ pub struct DesignSketchPlacement {
     pub frame: DesignSketchFrame,
 }
 
+/// Whether two matrices in centimetres are stored copies of one placement:
+/// they differ by no more than the rounding of their entries.
+pub fn placements_agree(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> bool {
+    const EPS_ENTRY_REL: f64 = 1.0e-10;
+    Transform::from_matrix(left)
+        .zip(Transform::from_matrix(right))
+        .is_some_and(|(left, right)| {
+            let size = left.translation().norm().max(1.0);
+            left.agrees_with(right, EPS_ENTRY_REL * size, EPS_ENTRY_REL)
+        })
+}
+
 /// A finite affine placement with orthonormal basis columns.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -149,11 +163,26 @@ impl SketchPlacementMatrix {
     pub fn rows(self) -> [[f64; 4]; 4] {
         self.0.rows()
     }
+    /// The stored matrix at `offset`, or `None` for the encoded identity form,
+    /// which has no offset.
+    pub(super) fn stored_at(self, offset: Option<u64>) -> Result<Option<Located<Self>>, String> {
+        match offset {
+            Some(offset) => Ok(Some(Located {
+                value: self,
+                offset,
+            })),
+            None => require_identity_rows(&self.0).map(|()| None),
+        }
+    }
     /// Whether the basis columns form a right-handed frame.
     pub fn is_right_handed(&self) -> bool {
         Transform::from_matrix(self.rows())
             .and_then(Transform::orientation)
             .is_some_and(|sign| sign > 0.0)
+    }
+    /// Whether [`placements_agree`] holds for `self` and `other`.
+    pub fn agrees_with(self, other: Self) -> bool {
+        placements_agree(self.rows(), other.rows())
     }
     pub fn iter(&self) -> std::slice::Iter<'_, [f64; 4]> {
         self.0.iter()
@@ -192,10 +221,10 @@ impl TryFrom<[[f64; 4]; 4]> for SketchPlacementMatrix {
     type Error = String;
     fn try_from(value: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
         const EPS_ORTHONORMAL: f64 = 1.0e-10;
-        Transform::from_matrix(value)
-            .filter(|transform| transform.rigid_deviation() <= EPS_ORTHONORMAL)
-            .ok_or("transform must be a finite affine matrix with orthonormal columns")?;
-        Ok(Self(DesignAffineTransform::try_from(value)?))
+        let (placement, map) = DesignAffineTransform::with_map(value)?;
+        (map.rigid_deviation() <= EPS_ORTHONORMAL)
+            .then_some(Self(placement))
+            .ok_or_else(|| "transform must have orthonormal columns".into())
     }
 }
 
@@ -334,14 +363,26 @@ impl DesignSketchFrame {
 }
 
 impl DesignSketchPlacement {
+    fn sole_in_stream<'a>(
+        placements: &'a [Self],
+        stream: &str,
+        mut matches: impl FnMut(&Self) -> bool,
+    ) -> Option<&'a Self> {
+        sole(
+            placements.iter().filter(|placement| {
+                native_stream(&placement.id) == Some(stream) && matches(placement)
+            }),
+        )
+    }
+
     pub fn sole_of_sketch<'a>(
         placements: &'a [Self],
         stream: &str,
         entity: &DesignEntityId,
     ) -> Option<&'a Self> {
-        sole(placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream) && placement.entity_id == *entity
-        }))
+        Self::sole_in_stream(placements, stream, |placement| {
+            placement.entity_id == *entity
+        })
     }
 
     /// The stream and the entity suffix by which the records of the Sketch name
@@ -358,9 +399,9 @@ impl DesignSketchPlacement {
         stream: &str,
         suffix: u64,
     ) -> Option<&'a Self> {
-        sole(placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream) && placement.entity_id.suffix() == suffix
-        }))
+        Self::sole_in_stream(placements, stream, |placement| {
+            placement.entity_id.suffix() == suffix
+        })
     }
 
     pub fn byte_offset(&self) -> u64 {
@@ -500,11 +541,7 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
         use DesignSketchFrameForm as Form;
         let entity_id = DesignEntityId::try_from(wire.entity_id)?;
         if let Some(name) = wire.display_name.as_deref() {
-            let units = name.encode_utf16().count();
-            if name.trim().is_empty()
-                || !(1..=256).contains(&units)
-                || name.chars().any(char::is_control)
-            {
+            if !super::identity::validate_display_name(name) {
                 return Err(
                     "display_name must be a non-blank 1..=256 UTF-16 string without control characters"
                         .into(),
@@ -548,14 +585,8 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
             _ => return Err("frame_length is invalid for member_run_head".into()),
         };
         let frame = DesignSketchFrame::new(wire.byte_offset, form)?;
-        if frame
-            .transform()
-            .iter()
-            .flatten()
-            .zip(wire.transform.iter().flatten())
-            .any(|(left, right)| left.to_bits() != right.to_bits())
-        {
-            return Err("transform disagrees with the compact frame identity".into());
+        if frame.transform_offset().is_none() {
+            require_identity_rows(&wire.transform)?;
         }
         if wire.transform_offset != frame.transform_offset() {
             return Err("transform_offset disagrees with the sketch frame layout".into());

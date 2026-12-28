@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Deterministic identities for `Shapr3D` sketches, entities, constraints, and datums.
+//! Keys of `Shapr3D` sketch rows and identities of sketch entities and constraints.
 
-use cadmpeg_ir::codec::FormatId;
-use cadmpeg_ir::design::ids::{
-    ContainerId, FeatureId, SketchConstraintId, SketchEntityId, SketchId,
-};
-use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace};
-use cadmpeg_ir::{identity_component, identity_key};
+use cadmpeg_core::text::lower_hex;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::identity_component;
+use cadmpeg_ir::ids::IdentityKey;
 
+use crate::ids::design_namespace;
 use crate::sqlite::SqliteValue;
-
-const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
-const SCOPE_DESIGN: IdentityComponent = identity_component!("design");
 
 pub(super) fn raw_value_key(value: &SqliteValue<'_>) -> Option<String> {
     match value {
@@ -22,11 +18,9 @@ pub(super) fn raw_value_key(value: &SqliteValue<'_>) -> Option<String> {
                 return None;
             }
             if let Ok(text) = std::str::from_utf8(bytes.as_ref()) {
-                if let Some(key) = non_empty_key(text) {
-                    return Some(key);
-                }
+                return Some(text.to_owned());
             }
-            Some(hex_encode(bytes.as_ref()))
+            Some(lower_hex(bytes.as_ref()))
         }
         SqliteValue::Float(_) | SqliteValue::Null => None,
     }
@@ -43,106 +37,144 @@ pub(super) fn json_id_key(value: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// The id that the field `field` of a JSON object holds.
+pub(super) fn field_id_key(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    field: &str,
+) -> Option<String> {
+    obj.get(field).and_then(json_id_key)
+}
+
 fn non_empty_key(text: &str) -> Option<String> {
-    if text.is_empty() {
-        return None;
-    }
-    if text
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    {
-        return Some(text.to_owned());
-    }
-    Some(format!("x{}", hex_encode(text.as_bytes())))
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let cap = bytes.len().checked_mul(2).unwrap_or(bytes.len());
-    let mut out = String::with_capacity(cap);
-    for &byte in bytes {
-        out.push(char::from(HEX[usize::from(byte >> 4)]));
-        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    out
+fn tagged_key(controller_key: &str, tag: &str, key: &str) -> IdentityKey {
+    IdentityKey::encode_key_text(&format!("{controller_key}-{tag}-{key}"))
 }
 
-fn safe_identity_key(raw: &str) -> IdentityKey {
-    if let Ok(key) = IdentityKey::try_new(raw) {
-        return key;
-    }
-    let encoded = format!("x{}", hex_encode(raw.as_bytes()));
-    IdentityKey::try_new(encoded).unwrap_or_else(|_| identity_key!("item"))
-}
-
-pub(super) fn sketches_container_id() -> ContainerId {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_DESIGN,
-        &identity_component!("container"),
-    );
-    ContainerId::from(Identity::compose(&ns, identity_key!("sketches")))
-}
-
-pub(super) fn datums_container_id() -> ContainerId {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_DESIGN,
-        &identity_component!("container"),
-    );
-    ContainerId::from(Identity::compose(&ns, identity_key!("datums")))
-}
-
-pub(super) fn sketch_id(controller_key: &str) -> SketchId {
-    let ns =
-        IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, &identity_component!("sketch"));
-    SketchId::compose(&ns, safe_identity_key(controller_key))
-}
-
-pub(super) fn sketch_feature_id(controller_key: &str) -> FeatureId {
-    let ns =
-        IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, &identity_component!("feature"));
-    FeatureId::compose(&ns, safe_identity_key(&format!("sketch-{controller_key}")))
-}
-
-pub(super) fn datum_feature_id(kind: &str, geom_key: &str) -> FeatureId {
-    let ns =
-        IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, &identity_component!("feature"));
-    FeatureId::compose(&ns, safe_identity_key(&format!("{kind}-{geom_key}")))
-}
-
-pub(super) fn curve_entity_id(controller_key: &str, curve_key: &str) -> SketchEntityId {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_DESIGN,
-        &identity_component!("sketch-entity"),
-    );
-    SketchEntityId::compose(
-        &ns,
-        safe_identity_key(&format!("{controller_key}-c-{curve_key}")),
-    )
-}
-
-pub(super) fn point_entity_id(controller_key: &str, tag: &str, point_key: &str) -> SketchEntityId {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_DESIGN,
-        &identity_component!("sketch-entity"),
-    );
-    SketchEntityId::compose(
-        &ns,
-        safe_identity_key(&format!("{controller_key}-{tag}-{point_key}")),
-    )
+pub(super) fn entity_id(controller_key: &str, tag: &str, key: &str) -> SketchEntityId {
+    let ns = design_namespace(&identity_component!("sketch-entity"));
+    SketchEntityId::compose(&ns, tagged_key(controller_key, tag, key))
 }
 
 pub(super) fn constraint_id(controller_key: &str, tag: &str, key: &str) -> SketchConstraintId {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_DESIGN,
-        &identity_component!("sketch-constraint"),
-    );
-    SketchConstraintId::compose(
-        &ns,
-        safe_identity_key(&format!("{controller_key}-{tag}-{key}")),
-    )
+    let ns = design_namespace(&identity_component!("sketch-constraint"));
+    SketchConstraintId::compose(&ns, tagged_key(controller_key, tag, key))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use cadmpeg_check::validate::validate_neutral;
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+    use cadmpeg_ir::report::Severity;
+
+    use crate::loss::Shapr3dLossCode;
+    use crate::test_support::{sqlite_db_with_tables, zip_archive, Field, TableData};
+    use crate::Shapr3dCodec;
+
+    #[test]
+    fn escaped_sketch_and_curve_keys_do_not_collide_with_literal_hex_or_percent() {
+        let row = |id: u64, key: &'static str, name: &'static str, z: f64| {
+            (
+                id,
+                vec![
+                    Field::Text(key),
+                    Field::Text(name),
+                    Field::Int(0),
+                    Field::Int(0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(z),
+                    Field::Float(0.0),
+                    Field::Float(1.0),
+                    Field::Float(0.0),
+                    Field::Float(1.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                ],
+            )
+        };
+        let line_json = r#"{"type":0,"start":{"id":"p 1","x":0.0,"y":0.0},"end":{"id":"x702031","x":0.01,"y":0.0}}"#;
+        let db = sqlite_db_with_tables(&[
+            TableData {
+                name: "SketchControllers",
+                sql: "CREATE TABLE SketchControllers(SketchID BLOB PRIMARY KEY, Name BLOB, IsHidden INT, OrderInList INT, PlaneCenterX DOUBLE, PlaneCenterY DOUBLE, PlaneCenterZ DOUBLE, PlaneNormX DOUBLE, PlaneNormY DOUBLE, PlaneNormZ DOUBLE, PlaneUDirX DOUBLE, PlaneUDirY DOUBLE, PlaneUDirZ DOUBLE)",
+                without_rowid: false,
+                rows: vec![
+                    row(1, "a b", "Space", 0.0),
+                    row(2, "x612062", "HexSpace", 0.01),
+                    row(3, "a%20b", "Percent", 0.02),
+                    row(4, "a#b", "Hash", 0.03),
+                    row(5, "x612362", "HexHash", 0.04),
+                ],
+            },
+            TableData {
+                name: "SketchCurves",
+                sql: "CREATE TABLE SketchCurves(CurveID BLOB PRIMARY KEY, SketchID BLOB, Data BLOB, IsMissingReference INT)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Text("a b"), Field::Text("a b"), Field::Text(line_json), Field::Int(0)]),
+                    (2, vec![Field::Text("x612062"), Field::Text("a b"), Field::Text(line_json), Field::Int(0)]),
+                ],
+            },
+        ]);
+        let archive = zip_archive(&[("workspace", &db)], true);
+        let options = DecodeOptions {
+            demand: DecodeDepth::Design.into(),
+            ..DecodeOptions::default()
+        };
+        let decoded = Shapr3dCodec
+            .decode(&mut Cursor::new(&archive), &options)
+            .unwrap();
+        let findings = validate_neutral(decoded.ir()).unwrap();
+        assert!(
+            !findings
+                .findings
+                .iter()
+                .any(|f| f.severity == Severity::Error),
+            "unexpected validation errors: {:?}",
+            findings.findings
+        );
+        assert!(
+            !decoded
+                .report()
+                .losses
+                .iter()
+                .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)),
+            "unexpected unreadable losses: {:?}",
+            decoded.report().losses
+        );
+        let mut sketch_keys: Vec<_> = decoded
+            .ir()
+            .design
+            .sketches
+            .iter()
+            .map(|s| s.id.as_str().rsplit('#').next().unwrap())
+            .collect();
+        sketch_keys.sort_unstable();
+        assert_eq!(
+            sketch_keys,
+            vec!["a%20b", "a%23b", "a%2520b", "x612062", "x612362"]
+        );
+        let mut entity_keys: Vec<_> = decoded
+            .ir()
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.definition,
+                    EntityDefinition::Free(PlanarCurve::Line { .. })
+                )
+            })
+            .map(|e| e.id.as_str().rsplit('#').next().unwrap())
+            .collect();
+        entity_keys.sort_unstable();
+        assert_eq!(entity_keys, vec!["a%20b-c-a%20b", "a%20b-c-x612062"]);
+    }
 }

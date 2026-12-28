@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 use cadmpeg_ir::physics::PhysicsScene;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::schema::physx::{Dim, Freedom, Holder, Read};
 use crate::stage::Prim;
@@ -38,7 +38,9 @@ impl super::Builder<'_, '_, '_, '_> {
         freedom: Option<Freedom>,
     ) {
         let authored = prim.api_schemas();
-        for schema in crate::schema::physx::applied(prim) {
+        let applied = crate::schema::physx::applied(prim);
+        let carried = crate::schema::physx::Carried::by(&applied);
+        for schema in applied {
             let (base, _) = crate::schema::physx::split(schema);
             if !crate::schema::physx::holder(base).is_some_and(|holder| holders.contains(&holder)) {
                 continue;
@@ -51,7 +53,7 @@ impl super::Builder<'_, '_, '_, '_> {
             if values.is_empty() && !authored.contains(schema) {
                 continue;
             }
-            for name in crate::schema::physx::uncarried(prim, schema) {
+            for name in crate::schema::physx::uncarried(prim, schema, &carried) {
                 self.tallies
                     .solver_properties
                     .push(format!("{}.{name}", prim.path));

@@ -31,7 +31,7 @@ fn decoded(bytes: &[u8]) -> Value {
 }
 
 fn validated_wire(ir: &cadmpeg_ir::CadIr) -> Value {
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(ir)
 }
@@ -513,7 +513,7 @@ fn body_box(ir: &cadmpeg_ir::CadIr) -> ([f64; 3], [f64; 3]) {
         .as_ref()
         .and_then(|vertices| vertices.measured())
         .expect("a measured vertex box");
-    let corner = |at: cadmpeg_ir::units::FinitePoint3| {
+    let corner = |at: cadmpeg_ir::scalar::FinitePoint3| {
         let at = at.get();
         [at.x, at.y, at.z]
     };

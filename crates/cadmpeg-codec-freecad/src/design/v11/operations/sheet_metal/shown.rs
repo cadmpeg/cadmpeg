@@ -6,14 +6,15 @@ use std::collections::HashSet;
 
 use cadmpeg_ir::design::ops::sheet_metal::{BendLineFace, BendZone, LineSide, RadiusSide};
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 const POSITION_TOLERANCE: f64 = 1.0e-5;
 const DIRECTION_TOLERANCE: f64 = 1.0e-6;

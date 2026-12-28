@@ -117,7 +117,7 @@ fn assert_relative(label: &str, computed: f64, expected: f64, relative: f64) {
 }
 
 fn assert_solid(label: &str, ir: &CadIr, volume: f64, area: f64, centroid: [f64; 3]) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate");
+    let validation = cadmpeg_check::validate::validate_neutral(ir).expect("validate");
     let errors: Vec<_> = validation
         .findings
         .iter()
@@ -597,7 +597,7 @@ fn a_cone_feature_frame_lies_at_its_base() {
         .expect("a resolved frame");
     let origin = frame.origin.get();
     assert_eq!([origin.x, origin.y, origin.z], [2.0, 1.0, 2.0]);
-    assert_eq!(frame.z_axis, cadmpeg_ir::units::UnitVector3::X_AXIS);
+    assert_eq!(frame.z_axis, cadmpeg_ir::scalar::UnitVector3::X_AXIS);
 }
 
 fn assert_refused(label: &str, geometry: &str) {
@@ -720,7 +720,7 @@ fn a_plant_item_orientation_places_its_csg_items() {
         .expect("a resolved frame");
     let origin = frame.origin.get();
     assert_eq!([origin.x, origin.y, origin.z], [10.0, 21.0, 30.0]);
-    assert_eq!(frame.x_axis, cadmpeg_ir::units::UnitVector3::Y_AXIS);
+    assert_eq!(frame.x_axis, cadmpeg_ir::scalar::UnitVector3::Y_AXIS);
 }
 
 #[test]

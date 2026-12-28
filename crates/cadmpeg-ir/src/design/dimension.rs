@@ -14,7 +14,7 @@ use super::ids::ProcessParameterId;
 use super::selection::OccurrencePath;
 use crate::design::ids::ParameterId;
 use crate::design::options::Hand;
-use crate::design::units::{PositiveArea, Quantity, ValueKind};
+use crate::design::units::{Area, PositiveArea, Quantity, ValueKind};
 use crate::ids::ProductDefinitionId;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, InteriorAngle, Length, NonNegativeLength, NonZeroLength,
@@ -45,7 +45,8 @@ pub enum Dimension<T, P = ParameterId> {
 }
 
 impl<T: Copy, P> Dimension<T, P> {
-    pub(crate) fn literal(&self) -> Option<T> {
+    #[doc(hidden)]
+    pub fn literal(&self) -> Option<T> {
         match self {
             Self::Literal(value) => Some(*value),
             Self::Parameter(_) | Self::Negated(_) => None,
@@ -102,6 +103,7 @@ bound! {
     NonZeroReal => "nonzero real", true, ValueKind::Quantity(Quantity::REAL);
     PositiveReal => "positive real", true, ValueKind::Quantity(Quantity::REAL);
     Fraction => "fraction", true, ValueKind::Quantity(Quantity::REAL);
+    Area => "area", true, ValueKind::Quantity(Quantity::AREA);
     PositiveArea => "positive area", true, ValueKind::Quantity(Quantity::AREA);
     bool => "Boolean", true, ValueKind::Boolean;
     i64 => "integer", true, ValueKind::Integer;
@@ -136,14 +138,22 @@ pub enum DimensionSchema<T, P> {
 impl<T: JsonSchema, P: JsonSchema> JsonSchema for Dimension<T, P> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let value = T::schema_name();
-        let quantity = match value.as_ref() {
-            "boolean" => "Boolean",
-            "int64" => "Integer",
-            "uint32" => "Count",
-            "NonBlankString" => "Text",
-            other => other,
-        };
-        format!("Dimension_{quantity}_{}", P::schema_name()).into()
+        let parameter = P::schema_name();
+        crate::schema_name_mapped(
+            "Dimension",
+            &[
+                (
+                    value.as_ref(),
+                    &[
+                        ("boolean", "Boolean"),
+                        ("int64", "Integer"),
+                        ("uint32", "Count"),
+                        ("NonBlankString", "Text"),
+                    ],
+                ),
+                (parameter.as_ref(), &[]),
+            ],
+        )
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {

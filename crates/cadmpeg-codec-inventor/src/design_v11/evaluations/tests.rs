@@ -7,9 +7,9 @@ use crate::feature::operation::{Operation, SplitTool};
 use crate::test_support::design_node;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use cadmpeg_ir::design::refs::RecordRef;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::topology::Body;
 
@@ -540,7 +540,7 @@ fn a_state_reports_an_unavailable_byte_image_without_claiming_a_difference() {
 }
 
 fn unclosed(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()

@@ -17,10 +17,10 @@ use crate::design::ops::sketch::{Sketch, SketchLoop};
 use crate::design::options::{LoopNesting, ProfileRef};
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
 use crate::disjoint_set::{roots, union_to_least};
-use crate::math::planar::{merged_bounds, point_in_box};
 use crate::math::point_grid::PointGrid;
 use crate::math::portable::Portable;
 use crate::math::Point2;
+use crate::numeric::planar::{merged_bounds, point_in_box};
 
 // resource-cap: MAX_SKETCH_PIECES = 4
 const MAX_SKETCH_PIECES: usize = 4096;
@@ -696,10 +696,12 @@ impl<'a> Graph<'a> {
             .map(|half| {
                 let edge = &self.edges[half / 2];
                 FaceUse {
-                    entity: self.arrangement.entities[edge.curve].clone(),
                     fragment: edge.fragment,
-                    reversed: half % 2 == 1,
-                    doubled: edge.doubled,
+                    ..FaceUse::new(
+                        self.arrangement.entities[edge.curve].clone(),
+                        half % 2 == 1,
+                        edge.doubled,
+                    )
                 }
             })
             .collect()
@@ -741,6 +743,7 @@ impl Sketch {
                 .copied()
                 .map(boundary)
                 .collect::<Projected<_>>()?,
+            ..SketchRegion::new()
         })
     }
 }
@@ -802,10 +805,7 @@ impl Arrangement {
         }
         let mut loops = faces
             .iter()
-            .map(|face| WholeLoop {
-                uses: &face.outer,
-                parent: None,
-            })
+            .map(|face| WholeLoop::new(&face.outer))
             .collect::<Vec<_>>();
         for (at, face) in faces.iter().enumerate() {
             for usage in face.holes.iter().flatten() {
@@ -838,9 +838,7 @@ impl Arrangement {
             .iter()
             .map(|walk| Face {
                 outer: graph.ring(walk),
-                holes: Vec::new(),
-                pinched: graph.pinched(walk),
-                open: BTreeSet::new(),
+                ..Face::new(graph.pinched(walk))
             })
             .collect::<Vec<_>>();
         let mut side = vec![[None; 2]; graph.edges.len()];

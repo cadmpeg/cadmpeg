@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::design::ids::SketchId;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::units::Quantity;
-use crate::drawings::DrawingId;
+use crate::ids::DrawingId;
 use crate::ids::{
     AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PmiId, PointId,
     ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
@@ -64,7 +64,7 @@ pub enum AttributeTarget {
     /// Attribute is owned by an occurrence.
     Occurrence(OccurrenceId),
     /// Attribute is owned by a tessellation, by its id.
-    Tessellation(crate::tessellation::TessellationId),
+    Tessellation(crate::ids::TessellationId),
     /// Attribute is owned by a PMI annotation.
     Pmi(PmiId),
     /// Attribute is owned by a drawing record.
@@ -274,42 +274,6 @@ mod tests {
         assert_eq!(
             AttributeValue::quantity(f64::INFINITY, Quantity::LENGTH),
             None
-        );
-    }
-
-    #[test]
-    fn a_configuration_target_and_a_parameter_value_name_design_records() {
-        use crate::report::check::Check;
-
-        let mut ir = crate::document::CadIr::empty();
-        ir.model.attributes.push(super::SourceAttribute {
-            id: crate::ids::AttributeId::mint("test:model:attribute#part-number").unwrap(),
-            target: AttributeTarget::Configuration(
-                crate::design::ids::ConfigurationId::mint("test:design:configuration#large")
-                    .unwrap(),
-            )
-            .into(),
-            name: "Part Number".into(),
-            values: vec![Some(super::AttributeValue::Parameter(
-                crate::design::ids::ParameterId::mint("test:design:parameter#mass").unwrap(),
-            ))],
-        });
-        let report = crate::validate::validate_neutral(&ir).unwrap();
-        let missing = report
-            .findings
-            .iter()
-            .filter(|finding| finding.check == Check::ReferentialIntegrity)
-            .map(|finding| finding.message.as_str())
-            .collect::<Vec<_>>();
-        assert!(
-            missing
-                .iter()
-                .any(|message| message.contains("configuration")),
-            "{missing:?}"
-        );
-        assert!(
-            missing.iter().any(|message| message.contains("parameter")),
-            "{missing:?}"
         );
     }
 }

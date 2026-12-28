@@ -9,7 +9,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
@@ -23,7 +23,7 @@ fn a_revolve_places_its_profile_and_its_axis_as_at_the_cut() {
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
         .expect("decode the corpus file");
     let ir = result.ir();
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 
     let revolves = ir

@@ -15,19 +15,21 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, TrimmedPcurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
+use crate::analytic::charts::CylinderChart;
 use crate::boundary_roles;
 use crate::families::a5a8::records::{
     a39_guide_and_limits, a5_extended_rolling_curve, a5_owned_rolling_curves,
     a5_rolling_curve_on_construction_radius,
 };
 use crate::families::b2::records::{
-    b2_circles_from_records, b2_cone_charts, b2_spheres_from_records, owned_edge_nodes,
-    owned_torus_charts,
+    b2_circles_from_records, b2_cones_from_records, b2_spheres_from_records, b2_torus_charts,
+    owned_edge_nodes,
 };
+use crate::families::b5::graph::surface_copy::CopyTail;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::families::chart_curve::LineRecord;
 use crate::families::offset_record::OffsetRecord;
@@ -50,8 +52,8 @@ use super::curve_gauge::CurveGauge;
 use super::extrusion::{self, Extrusion};
 use super::ruled::{self, Ruled};
 use super::sheet_carrier::{
-    analytic_bridge, carrier_bridge, offset_cache, Carrier, RevolvedArc, SpatialCylinder,
-    SpatialPlane, SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
+    analytic_bridge, carrier_bridge, offset_cache, Carrier, RevolvedArc, SpatialPlane,
+    SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
 };
 use super::stations;
 use super::trim_curves;
@@ -71,7 +73,6 @@ const ROLLING_TRANSVERSE_CHART_SLACK: f64 = 5.0e-5;
 const TRIM_STEPS: u32 = 64;
 // resource-cap: MAX_CARRIER_DEPTH = 2
 const MAX_CARRIER_DEPTH: usize = 32;
-const ORTHOGONALITY_TOLERANCE: f64 = 1.0e-9;
 
 struct CarrierState<'s> {
     carriers: &'s BTreeMap<usize, usize>,
@@ -399,14 +400,16 @@ where
                 }
                 self.stored_analytic(carrier)
                     .filter(|carrier| match carrier {
-                        Carrier::Torus(torus, _) => super::near(torus.minor_radius.get(), radius),
+                        Carrier::Torus(torus) => super::near(torus.minor_radius.get(), radius),
                         Carrier::Sphere(sphere) => {
                             let expected = sphere.construction_radius.get();
                             (expected - radius).abs()
                                 <= SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE
                                     * expected.abs().max(radius.abs())
                         }
-                        Carrier::Cylinder(cylinder) => cylinder.matches_radius(radius),
+                        Carrier::Cylinder(cylinder) => {
+                            super::near(cylinder.surface.radius().get(), radius)
+                        }
                         _ => false,
                     })
             }
@@ -540,10 +543,8 @@ where
         let directrix_rec = self.records.get(directrix_idx)?;
         let (curve_idx, curve_rec, wrapper_range) = if matches!(directrix_rec.class(), 0x23..=0x25)
         {
-            let (pcurve_ref, range) = extrusion::DirectExtrusion::wrapper_curve_ref(
-                directrix_rec.family(),
-                payload(self.bytes, directrix_rec)?,
-            )?;
+            let (pcurve_ref, range) =
+                extrusion::DirectExtrusion::wrapper_curve_ref(payload(self.bytes, directrix_rec)?)?;
             let pcurve_idx = (self.resolve)(directrix_idx, pcurve_ref)?;
             let pcurve_rec = self.records.get(pcurve_idx)?;
             (pcurve_idx, pcurve_rec, range)
@@ -689,7 +690,8 @@ where
                     });
             Ok::<_, std::convert::Infallible>(point.map(<[f64; 3]>::from))
         };
-        let Ok(fitted) = fit_profile(range, evaluate, PROFILE_FIT_TOLERANCE_MM);
+        let seeds = crate::families::freeform::rolling_ball_patch::pcurve_seed_knots(&pcurve);
+        let Ok(fitted) = fit_profile(range, seeds, evaluate, PROFILE_FIT_TOLERANCE_MM);
         let (curve, max_err_mm) = fitted?;
         let kind = match &support_carrier {
             Carrier::Plane(_) => "plane",
@@ -725,48 +727,11 @@ where
     ) -> Option<Carrier<'a>> {
         let mut at = 0;
         let base_ref = allocation_reference(bytes, &mut at)?;
-        let mut view = View::over_retained(bytes.get(at..)?);
-        let u0 = view.f64_le()?;
-        let v0 = view.f64_le()?;
-        let u1 = view.f64_le()?;
-        let v1 = view.f64_le()?;
-        let ords = [
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-        ];
-        let mut read_vec = || -> Option<[f64; 3]> {
-            let v = [view.f64_le()?, view.f64_le()?, view.f64_le()?];
-            v.iter().all(|c| c.is_finite()).then_some(v)
-        };
-        let img0 = read_vec()?;
-        let img1 = read_vec()?;
-        let img2 = read_vec()?;
-        let tr = read_vec()?;
-        if !view.is_empty()
-            || !u0.is_finite()
-            || !v0.is_finite()
-            || !u1.is_finite()
-            || !v1.is_finite()
-            || u0 >= u1
-            || v0 >= v1
-            || ords.contains(&0)
-        {
-            return None;
-        }
-        let [Some(u0_vec), Some(u1_vec), Some(u2_vec)] = [img0, img1, img2].map(|v| {
-            cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::from(v))
-                .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
-        }) else {
-            return None;
-        };
-        cadmpeg_ir::transform::Transform::from_columns([u0_vec, u1_vec, u2_vec])?
-            .rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
-        let transform = cadmpeg_ir::transform::Transform::from_columns(
-            [img0, img1, img2].map(cadmpeg_ir::math::Vector3::from),
-        )?
-        .with_translation(cadmpeg_ir::units::FiniteVector3::new(tr.into())?);
+        let map = CopyTail::read_rigid_3d(bytes.get(at..)?, |bytes, at| {
+            let value = View::u32_le_at(bytes, *at)?;
+            *at += size_of::<u32>();
+            Some(value)
+        })?;
         let base_idx = (self.resolve)(support, base_ref)?;
         let base_rec = self.records.get(base_idx)?;
         if base_idx == support || base_rec.class() == 0x3d {
@@ -774,7 +739,7 @@ where
         }
         let base = self.carrier_inner(ir, base_idx, carriers, refusal, visiting)?;
         let position = self.records[support].byte_offset();
-        let Some(moved) = base.moved(&transform) else {
+        let Some(moved) = base.moved(&map) else {
             refusal.push_surface_copy_unresolved(position);
             return None;
         };
@@ -1132,16 +1097,14 @@ where
         let one = std::slice::from_ref(record);
         match record.class() {
             0x27 => SpatialPlane::from_record(self.bytes, record).map(Carrier::Plane),
-            0x28 => SpatialCylinder::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
-            0x29 => b2_cone_charts(self.bytes, one)
+            0x28 => CylinderChart::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
+            0x29 => b2_cones_from_records(self.bytes, one)
                 .next()
-                .map(|(cone, reversed)| Carrier::Cone(cone, reversed)),
+                .map(Carrier::Cone),
             0x2a => b2_spheres_from_records(self.bytes, one)
                 .next()
                 .map(Carrier::Sphere),
-            0x2b => owned_torus_charts(self.bytes, one)
-                .next()
-                .map(|(torus, reversed)| Carrier::Torus(torus, reversed)),
+            0x2b => b2_torus_charts(self.bytes, one).next().map(Carrier::Torus),
             _ => None,
         }
     }
@@ -2010,8 +1973,12 @@ impl DecodedFace<'_> {
         Some(patch)
     }
 
-    pub(super) fn recover_from_shell_edges(&self, edges: &BTreeMap<usize, &Use>) -> Option<Patch> {
-        shell_edges::recover(self, edges)
+    pub(super) fn recover_from_shell_edges(
+        &self,
+        edges: &BTreeMap<usize, &Use>,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Option<Patch> {
+        shell_edges::recover(self, edges, refusal)
     }
 
     fn trims(&self) -> impl Iterator<Item = &Trim> {
@@ -2313,7 +2280,7 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
 fn polygon(sides: &[Use]) -> Option<Vec<[f64; 2]>> {
     let mut points = Vec::new();
     for side in sides {
-        let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+        let [lo, hi] = side.curve.full_knot_endpoints();
         for i in 0..TRIM_STEPS {
             let fraction =
                 f64::from(if side.forward { i } else { TRIM_STEPS - i }) / f64::from(TRIM_STEPS);
@@ -2831,9 +2798,9 @@ fn same_patch_boundary(first: &Patch, second: &Patch) -> bool {
             let gauges = [&a.curve, &b.curve].map(CurveGauge::new);
             (0..=TRIM_STEPS).all(|step| {
                 let fraction = f64::from(step) / f64::from(TRIM_STEPS);
-                let at = interval_parameter(a.curve.full_knot_endpoints().endpoints(), fraction);
+                let at = interval_parameter(a.curve.full_knot_endpoints(), fraction);
                 let other = interval_parameter(
-                    b.curve.full_knot_endpoints().endpoints(),
+                    b.curve.full_knot_endpoints(),
                     if same { fraction } else { 1.0 - fraction },
                 );
                 gauges[0].meets(at, &gauges[1], other, GAP_MM)
@@ -3004,22 +2971,19 @@ fn fit_ring(
                         }) {
                             return None;
                         }
-                        joint_recovery::world_join(sides, stations, site)
+                        joint_recovery::world_join(sides, stations, site, false)
                     })
                     .or_else(|| join(&trims[i], &trims[j], ends[i], ends[j]))
                     .or_else(|| pole_join(carrier, [ends[i], ends[j]], [&trims[i], &trims[j]]))
                     .or_else(|| joint_recovery::anchored([&trims[i], &trims[j]], stations))
                     .or_else(|| joint_recovery::crossing([&trims[i], &trims[j]], stations))
                     .or_else(|| {
-                        if carrier.has_cropped_rolling_result() {
-                            joint_recovery::bounded_world_join(
-                                [&trims[i], &trims[j]],
-                                stations,
-                                site,
-                            )
-                        } else {
-                            joint_recovery::world_join([&trims[i], &trims[j]], stations, site)
-                        }
+                        joint_recovery::world_join(
+                            [&trims[i], &trims[j]],
+                            stations,
+                            site,
+                            carrier.has_cropped_rolling_result(),
+                        )
                     })
                     .or_else(|| {
                         let pair = joint_recovery::extended_join(
@@ -3144,15 +3108,8 @@ fn fit_ring(
             points.push([u, v]);
         }
     }
-    let center = points[0];
-    let area = points
-        .iter()
-        .zip(points.iter().cycle().skip(1))
-        .map(|(a, b)| {
-            (a[0] - center[0]) * (b[1] - center[1]) - (a[1] - center[1]) * (b[0] - center[0])
-        })
-        .sum::<f64>();
-    if area.abs() <= UV_AREA || !area.is_finite() || u_min >= u_max {
+    let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&points)?.get();
+    if area.abs() <= UV_AREA || u_min >= u_max {
         return None;
     }
     let [[u_lo, u_hi], [v_lo, v_hi]] = carrier.bounds()?;
@@ -3184,10 +3141,9 @@ fn fit_ring(
     for (index, trim) in trims.iter().enumerate() {
         let evaluate = |t| {
             let [u, v] = chart(trim.uv(t)?)?;
-            let p =
-                eval::decode::surface_point_solved(EvaluationAdmission::Standard, &solved, u, v)
-                    .ok()?
-                    .get();
+            let p = eval::decode::surface_point(EvaluationAdmission::Standard, &solved, u, v)
+                .ok()?
+                .get();
             Some([p.x, p.y, p.z])
         };
         let curve_within_gap = |curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {

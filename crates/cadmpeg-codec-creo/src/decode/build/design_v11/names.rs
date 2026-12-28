@@ -8,9 +8,10 @@
 //! allocation and stays in the native name (§5.7).
 
 use cadmpeg_ir::geometry::InlineCurve;
-use std::collections::{BTreeMap, HashMap};
+use cadmpeg_ir::index::records::TopologyRecords;
+use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{unique_entries, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
@@ -21,6 +22,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::document::CadIr;
 
 use crate::container::ContainerScan;
+use crate::decode::producer_index::ProducerIndex;
 
 pub(in crate::decode) const FACE: &str = "creo:visibgeom:face#";
 pub(in crate::decode) const SURFACE: &str = "creo:visibgeom:surface#";
@@ -35,8 +37,7 @@ pub(super) fn native(id: u32) -> NativeName {
 }
 
 pub(in crate::decode) struct Names {
-    surfaces: HashMap<u32, u32>,
-    edges: HashMap<u32, u32>,
+    producers: ProducerIndex,
     order: BTreeMap<FeatureId, usize>,
     witnesses: BTreeMap<(NameKind, u32), Witness>,
 }
@@ -48,18 +49,7 @@ impl Names {
     ) -> Self {
         Self {
             witnesses: BTreeMap::new(),
-            surfaces: unique_entries(
-                scan.surfaces
-                    .rows
-                    .iter()
-                    .map(|row| (row.id, row.feature_id)),
-            ),
-            edges: unique_entries(
-                scan.curves
-                    .topology_rows
-                    .iter()
-                    .map(|row| (row.id, row.feature_id)),
-            ),
+            producers: ProducerIndex::new(scan),
             order: order
                 .into_iter()
                 .enumerate()
@@ -85,17 +75,15 @@ impl Names {
                 );
             }
         }
-        let surfaces: HashMap<_, _> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, &surface.geometry))
-            .collect();
+        let records = TopologyRecords::new(&ir.geometry);
         for face in &ir.geometry.faces {
             let Some(id) = crate::identity::numbered_identity(face.id.as_str(), FACE) else {
                 continue;
             };
-            let Some(surface) = surfaces.get(&face.surface) else {
+            let Some(surface) = records
+                .surfaces(face.surface.as_str())
+                .map(|surface| &surface.geometry)
+            else {
                 continue;
             };
             // The stored carrier does not establish a point of the face.
@@ -121,11 +109,7 @@ impl Names {
     }
 
     pub(in crate::decode) fn producer(&self, kind: NameKind, id: u32) -> Option<FeatureId> {
-        let owner = match kind {
-            NameKind::Face | NameKind::Surface => self.surfaces.get(&id),
-            NameKind::Edge => self.edges.get(&id),
-            _ => None,
-        }?;
+        let owner = self.producers.producer(kind, id)?;
         FeatureId::mint(format!("{FEATURE}{owner}"))
             .ok()
             .filter(|feature| self.order.contains_key(feature))

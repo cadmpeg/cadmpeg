@@ -16,6 +16,7 @@ use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_w
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
 use crate::design::extrusions::Extrusion;
+use crate::design::scope_members::ScopeGroups;
 use crate::layout::{
     assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
     assembly_root_operand_path as root_path,
@@ -32,6 +33,7 @@ use cadmpeg_f3d_native::records::feature::geometric_relationship::{LOCATOR_TYPE,
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -119,13 +121,10 @@ pub(crate) fn bind_extrude_profiles(
     if profiles.is_empty() {
         return;
     }
+    let groups = ScopeGroups::of(groups);
     for extrusion in extrusions {
-        let mut own = groups.iter().filter(|group| {
-            group.scope_record_index == extrusion.scope.record_index
-                && selects_profile(group)
-                && native_stream(&group.id) == native_stream(&extrusion.scope.id)
-        });
-        let (Some(group), None) = (own.next(), own.next()) else {
+        let own = groups.of_scope(extrusion.scope).iter();
+        let Some(group) = sole(own.filter(|group| selects_profile(group))) else {
             continue;
         };
         extrusion.profile_places = profiles
@@ -352,7 +351,7 @@ impl<'a> Reader<'a> {
         let mut at = start + root_path::ROOT_KEY;
         let mut keys = Vec::new();
         for _ in 0..count {
-            let (key, next) = occurrence_key_text(bytes, at).ok()??;
+            let (key, next) = occurrence_key_text(bytes, at)?;
             keys.push(key);
             at = next;
         }
@@ -381,7 +380,7 @@ impl<'a> Reader<'a> {
 }
 
 fn guid(bytes: &[u8], at: usize) -> Option<(DesignRelaxedGuidText, usize)> {
-    fixed_relaxed_guid_text(bytes, at).ok()?
+    fixed_relaxed_guid_text(bytes, at)
 }
 
 #[cfg(test)]

@@ -12,24 +12,27 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::design::configuration::{Arrangement, Overrides};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::{native_record_id, NativeToken};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
 use crate::native::operation::{Definition, History};
+use crate::om::operation_state::OperationState;
 use operation::Operands;
 
 mod native_values;
@@ -124,6 +127,10 @@ fn state(
         features.push(Feature {
             unstated: (stated.operands == Operands::PartlyRead).then_some(Unstated::Members),
             name: Some(operation.label.clone()),
+            suppressed: operation
+                .state
+                .and_then(OperationState::suppressed)
+                .map(Dimension::Literal),
             native_ref: native_record_id(operation.native_ref.clone()),
             ..Feature::new(
                 operation.id.clone(),
@@ -212,12 +219,12 @@ fn initial_unproduced(
     let streams = bindings
         .iter()
         .filter(|binding| !written.contains(&binding.id))
-        .map(|binding| binding.stream_ordinal.to_string())
+        .map(|binding| cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
         .collect::<BTreeSet<_>>();
     let written_streams = bindings
         .iter()
         .filter(|binding| written.contains(&binding.id))
-        .map(|binding| binding.stream_ordinal.to_string())
+        .map(|binding| cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
         .collect::<BTreeSet<_>>();
     let used = history
         .operations
@@ -237,14 +244,9 @@ fn initial_unproduced(
         .bodies
         .iter()
         .filter(|body| {
-            body.id
-                .as_str()
-                .strip_prefix("nx:s")
-                .and_then(|rest| rest.split_once(':'))
-                .is_some_and(|(stream, _)| {
-                    streams.contains(stream) && !written_streams.contains(stream)
-                })
-                && !used.contains(&body.id)
+            crate::parasolid::body_stream_index(&body.id).is_some_and(|stream| {
+                streams.contains(&stream) && !written_streams.contains(&stream)
+            }) && !used.contains(&body.id)
         })
         .map(|body| body.id.clone())
         .collect())

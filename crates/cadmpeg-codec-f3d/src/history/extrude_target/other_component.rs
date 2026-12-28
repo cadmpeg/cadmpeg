@@ -13,6 +13,7 @@ use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_fr
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
+use crate::design::face_resolve::effective_faces;
 use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketches::Sketch;
 use crate::history::body_closures::stable_ref;
@@ -21,7 +22,6 @@ use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::{faces_with_full_name, named_faces};
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
-use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
 use cadmpeg_f3d_native::history_records::states::unique_history_state;
@@ -32,13 +32,14 @@ use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 pub(crate) mod profile;
+pub(crate) mod vertex;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) sketches: &'a [Sketch],
@@ -186,14 +187,9 @@ pub(crate) fn bind(
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
-    for (id, face) in faces {
-        let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
-            continue;
-        };
-        if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
-            extrude.extrude_limit_faces.push(face);
-        }
-    }
+    super::apply_extrude_state(scopes, faces, |extrude, face| {
+        extrude.extrude_limit_faces.push(face);
+    });
 }
 
 impl Inputs<'_> {

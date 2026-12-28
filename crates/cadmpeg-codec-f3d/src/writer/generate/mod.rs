@@ -29,6 +29,7 @@ mod metastream;
 mod native_bytes;
 pub(crate) mod native_geometry;
 mod ownership;
+mod pcurve_domains;
 pub(in crate::writer) mod pcurve_supports;
 mod preconditions;
 mod presentation;
@@ -36,15 +37,14 @@ mod records;
 mod reduce;
 mod renames;
 mod smbh;
+mod type_table;
 use preconditions::{
     body_members_naming, replaced_by_stamp, shadowing_record_headers, shared_body_visibilities,
     sketch_curve_links_naming, sketch_records_naming, typed_sketch_indices, unowned_sketch_records,
     unreachable_record_headers, unwritable_link_records, unwritable_sketch_records,
-    unwritable_tolerant_coedges, unwritable_tolerant_tails,
-    validate_source_less_auxiliary_geometry, validate_source_less_design_links,
+    unwritable_tolerant_coedges, unwritable_tolerant_tails, unwritable_topology_metadata,
     validate_source_less_design_ownership, validate_source_less_history_graph,
-    validate_source_less_procedural_carriers, validate_source_less_recipes,
-    validate_source_less_topology_tolerances, StampMark,
+    validate_source_less_recipes, StampMark,
 };
 use presentation::{BodySelection, GeneratedDesignRegistry};
 use records::{encode_design_bulkstream, encode_design_metastream};
@@ -174,7 +174,7 @@ fn writes_alone(
     match stage {
         Stage::Brep => {
             let attributes = attributes::AttributeIndex::new(&target, &native);
-            encode_brep(&target, &native, &attributes).is_ok()
+            encode_smbh(&target, &native, &attributes).is_ok()
         }
         Stage::Design | Stage::NeutralDesign | Stage::Terminal => attempt(
             ctx,
@@ -193,17 +193,6 @@ fn writes_alone(
         )
         .is_ok(),
     }
-}
-
-fn encode_brep(
-    target: &CadIr,
-    native: &cadmpeg_f3d_native::native::F3dNative,
-    attributes: &attributes::AttributeIndex<'_>,
-) -> Result<Vec<u8>, CodecError> {
-    validate_source_less_procedural_carriers(target)?;
-    validate_source_less_topology_tolerances(target, native)?;
-    validate_source_less_auxiliary_geometry(target)?;
-    encode_smbh(target, native, attributes)
 }
 
 struct AttemptForm<'a> {
@@ -255,6 +244,7 @@ fn attempt(
     let loaded_native = f3d_native(ctx, token, target).map_err(Failure::design)?;
     let has_native = loaded_native.is_some();
     let mut native = loaded_native.unwrap_or_default();
+    type_table::unite(&mut native).map_err(Failure::design)?;
     let held = typed_sketch_indices(&native);
     let gone = dropped
         .sketch_records
@@ -297,6 +287,7 @@ fn attempt(
     };
     if has_native {
         if let Some(unwritable) = unwritable_link_records(target, &native)
+            .or_else(|| unwritable_topology_metadata(target, &native))
             .or_else(|| shared_body_visibilities(&native))
             .or_else(|| body_members_naming(&native, &dropped.body_entities))
             .or_else(|| {
@@ -307,7 +298,6 @@ fn attempt(
         {
             return Err(Failure::unwritable(Stage::Design, unwritable));
         }
-        validate_source_less_design_links(target, &native).map_err(Failure::design)?;
     }
     let brep = if body_less {
         Ok(Vec::new())
@@ -317,7 +307,7 @@ fn attempt(
         {
             return Err(Failure::unwritable(Stage::Brep, unwritable));
         }
-        encode_brep(target, &native, &attributes)
+        encode_smbh(target, &native, &attributes)
     };
     let smbh = match brep {
         Ok(smbh) => smbh,
@@ -362,7 +352,7 @@ fn attempt(
     };
     let mut design_registry = GeneratedDesignRegistry::new(target, &native, &attributes, selection)
         .map_err(design_failure)?;
-    let unstated_visibility = cadmpeg_ir::codec::write::value_unwritable(
+    let unstated_visibility = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these bodies as visible: the source did not record their visibility",
         std::mem::take(&mut design_registry.guessed_visible),
@@ -424,7 +414,7 @@ fn attempt(
             });
         }
         losses.extend(unstated_visibility);
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        losses.extend(cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these bodies as visible: the written Design records hold no body visibility",
             target
@@ -558,7 +548,11 @@ fn attempt(
     }
     let mut configuration_losses = table_losses;
     configuration_losses.extend(renamed.into_iter().filter_map(|(fault, entries)| {
-        cadmpeg_ir::codec::write::value_unwritable("F3D", &fault.reason(), entries)
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "F3D",
+            &fault.reason(),
+            entries,
+        )
     }));
     let mut design_bulk = encode_design_bulkstream(
         target,
@@ -669,7 +663,7 @@ fn snapshot_stream(
     });
     let attributes =
         attributes::AttributeIndex::new(target, &unnamed).with_body_keys(target, |_| -1);
-    design::history::snapshot(&encode_brep(target, &unnamed, &attributes)?)
+    design::history::snapshot(&encode_smbh(target, &unnamed, &attributes)?)
 }
 
 fn appearance_losses(target: &CadIr) -> Vec<LossNote> {

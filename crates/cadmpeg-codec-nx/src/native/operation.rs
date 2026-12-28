@@ -13,15 +13,16 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
 use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 
 use super::features::FeatureBooleanKind;
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimits, ResolvedHole, ResolvedPattern,
     ResolvedThicken,
 };
+use crate::om::operation_state::OperationState;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Operation {
@@ -29,6 +30,8 @@ pub(crate) struct Operation {
     pub(crate) label: String,
     pub(crate) native_ref: String,
     pub(crate) definition: Definition,
+    /// `None` where the operation has no single state frame.
+    pub(crate) state: Option<OperationState>,
     pub(crate) outputs: Vec<BodyId>,
     pub(crate) parents: Vec<FeatureId>,
     pub(crate) uses: Vec<ParameterUse>,
@@ -228,11 +231,22 @@ pub(crate) struct TubeSection {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct EdgeBlend {
     pub(crate) radius_expression: Option<String>,
+    pub(crate) edges: Option<Vec<PickedEdge>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct ChamferRecord {
     pub(crate) size: Option<ResolvedChamfer>,
+    pub(crate) edges: Option<Vec<PickedEdge>>,
+}
+
+/// An edge that an operation picks, by the two faces beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickedEdge {
+    /// The feature that made each face, and the label of the face in it.
+    pub(crate) faces: [(FeatureId, u32); 2],
+    /// The number of the edge among the edges of the same two faces.
+    pub(crate) number: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -366,13 +380,21 @@ pub(crate) enum BodyOperand {
 }
 
 impl BodyOperand {
-    pub(crate) fn local(bodies: Vec<String>, native: String) -> Self {
+    fn is_distinct_nonempty<'a, T, K: Ord>(
+        bodies: &'a [T],
+        key: impl Fn(&'a T) -> Option<K>,
+    ) -> bool {
         let mut seen = BTreeSet::new();
-        let named = !bodies.is_empty()
+        !bodies.is_empty()
             && bodies
                 .iter()
-                .all(|body| !body.trim().is_empty() && seen.insert(body.as_str()));
-        if named {
+                .all(|body| key(body).is_some_and(|k| seen.insert(k)))
+    }
+
+    pub(crate) fn local(bodies: Vec<String>, native: String) -> Self {
+        if Self::is_distinct_nonempty(&bodies, |body| {
+            (!body.trim().is_empty()).then_some(body.as_str())
+        }) {
             Self::Local { bodies, native }
         } else {
             Self::Native(native)
@@ -380,8 +402,7 @@ impl BodyOperand {
     }
 
     pub(crate) fn resolved(bodies: Vec<(String, BodyId)>, native: String) -> Self {
-        let mut seen = BTreeSet::new();
-        if !bodies.is_empty() && bodies.iter().all(|(_, body)| seen.insert(body)) {
+        if Self::is_distinct_nonempty(&bodies, |(_, body)| Some(body)) {
             Self::Resolved { bodies, native }
         } else {
             Self::Native(native)

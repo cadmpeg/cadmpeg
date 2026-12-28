@@ -5,11 +5,9 @@
 
 use cadmpeg_ir::math::portable::Portable;
 
+use crate::schema::shading::{source, Source, MAX_CONNECTION_HOPS};
 use crate::schema::{attribute, Issues};
 use crate::stage::{Prim, Stage};
-
-// resource-cap: MAX_NETWORK_HOPS = 4
-const MAX_NETWORK_HOPS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlotKind {
@@ -73,19 +71,14 @@ impl Transform2d {
             )
         } else {
             let (sin, cos) = inner.rotation.to_radians().portable_sin_cos();
-            let first = [outer[0] * cos, outer[1] * sin];
-            let stretch = first[0].portable_hypot(first[1]);
-            let area = outer[0] * outer[1];
+            let ([stretch, perp], angle, _) = cadmpeg_ir::appearance::decompose_uv_linear(
+                [outer[0] * cos, outer[1] * sin],
+                [-outer[0] * sin, outer[1] * cos],
+                0.0,
+            );
             (
-                self.rotation + first[1].portable_atan2(first[0]).to_degrees(),
-                [
-                    stretch * scale[0],
-                    if stretch == 0.0 {
-                        0.0
-                    } else {
-                        area / stretch * scale[1]
-                    },
-                ],
+                self.rotation + angle.to_degrees(),
+                [stretch * scale[0], perp * scale[1]],
                 false,
             )
         };
@@ -175,21 +168,16 @@ fn shader_id(prim: &Prim<'_>, issues: &mut Issues) -> Option<String> {
     crate::schema::token(prim, "info:id", issues)
 }
 
-fn source<'s, 'l>(
+/// The `Shader` prim and its output that drive property `name` of `prim`.
+fn driver<'s, 'l>(
     stage: &'s Stage<'l>,
     prim: &'s Prim<'l>,
     name: &str,
 ) -> Option<(&'s Prim<'l>, String)> {
-    let (mut owner, mut property) = (prim, name.to_owned());
-    for _ in 0..MAX_NETWORK_HOPS {
-        let target = owner.connections(&property).into_iter().next()?;
-        let (next, next_property) = stage.find_property(&target)?;
-        if next_property.starts_with("outputs:") && next.type_name() == Some("Shader") {
-            return Some((next, next_property.to_owned()));
-        }
-        (owner, property) = (next, next_property.to_owned());
+    match source(stage, prim, name) {
+        Source::Output { shader, output, .. } => Some((shader, output)),
+        _ => None,
     }
-    None
 }
 
 fn value(
@@ -198,20 +186,13 @@ fn value(
     name: &str,
     issues: &mut Issues,
 ) -> Option<(crate::text::value::Typed, Option<usize>)> {
-    let (mut owner, mut property) = (prim, name.to_owned());
-    for _ in 0..MAX_NETWORK_HOPS {
-        match owner.connections(&property).into_iter().next() {
-            None => {
-                let value = attribute(owner, &property, issues)?;
-                return Some((value, owner.attribute_layer(&property)));
-            }
-            Some(target) => {
-                let (next, next_property) = stage.find_property(&target)?;
-                (owner, property) = (next, next_property.to_owned());
-            }
-        }
-    }
-    None
+    let (owner, property) = match source(stage, prim, name) {
+        Source::Property(owner, property) => (owner, property),
+        Source::Output { shader, output, .. } => (shader, output),
+        Source::Missing | Source::Endless => return None,
+    };
+    let value = attribute(owner, &property, issues)?;
+    Some((value, owner.attribute_layer(&property)))
 }
 
 fn text(stage: &Stage<'_>, prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
@@ -256,19 +237,19 @@ pub(crate) fn connected(
     name: &str,
     issues: &mut Issues,
 ) -> Option<Texture> {
-    let (mut node, mut output) = source(stage, shader, name)?;
+    let (mut node, mut output) = driver(stage, shader, name)?;
     let mut extracted = None;
-    for _ in 0..MAX_NETWORK_HOPS {
+    for _ in 0..MAX_CONNECTION_HOPS {
         let id = shader_id(node, issues)?;
         if id.starts_with("ND_normalmap") {
-            (node, output) = source(stage, node, "inputs:in")?;
+            (node, output) = driver(stage, node, "inputs:in")?;
         } else if id.starts_with("ND_extract_") {
             let index = reals::<1>(stage, node, "inputs:index", issues).map_or(0.0, |[i]| i);
             extracted = ['r', 'g', 'b', 'a']
                 .into_iter()
                 .zip([0.0, 1.0, 2.0, 3.0])
                 .find_map(|(channel, at)| (at == index).then_some(channel));
-            (node, output) = source(stage, node, "inputs:in")?;
+            (node, output) = driver(stage, node, "inputs:in")?;
         } else {
             break;
         }
@@ -319,7 +300,7 @@ fn operand(
     unauthored: f64,
     issues: &mut Issues,
 ) -> Option<(&'static str, [f64; 2])> {
-    let (connected, stated) = if source(stage, node, "inputs:in1").is_some() {
+    let (connected, stated) = if driver(stage, node, "inputs:in1").is_some() {
         ("inputs:in1", "inputs:in2")
     } else {
         ("inputs:in2", "inputs:in1")
@@ -423,10 +404,10 @@ fn coordinates(
     texture: &mut Texture,
     issues: &mut Issues,
 ) {
-    let Some((mut reader, _)) = source(stage, node, name) else {
+    let Some((mut reader, _)) = driver(stage, node, name) else {
         return;
     };
-    for _ in 0..MAX_NETWORK_HOPS {
+    for _ in 0..MAX_CONNECTION_HOPS {
         let Some(id) = shader_id(reader, issues) else {
             return;
         };
@@ -455,7 +436,7 @@ fn coordinates(
                 let (transform, exact) = texture.transform.after(&inner);
                 texture.transform = transform;
                 texture.mapped &= exact && stated;
-                let Some((next, _)) = source(stage, reader, input) else {
+                let Some((next, _)) = driver(stage, reader, input) else {
                     return;
                 };
                 reader = next;

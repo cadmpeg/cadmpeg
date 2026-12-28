@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic planar curves and midpoint controls.
 
-use crate::pmdc::PmDcReference;
+use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
-use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityPayload};
+use crate::sketch::{
+    PmDcSketch, PmDcSketchEntity, PmDcSketchEntityPayload, PmDcSketchPayload, SKETCH_TYPE,
+};
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::serde_erase::json;
+
+fn list(bytes: &mut Vec<u8>, values: &[u32]) {
+    crate::test_support::reference_list::push_list(bytes, 2, &[2, 0], values);
+}
 
 fn word(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
@@ -13,18 +19,6 @@ fn word(bytes: &mut Vec<u8>, value: u32) {
 
 fn real(bytes: &mut Vec<u8>, value: f64) {
     bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn list(bytes: &mut Vec<u8>, values: &[u32]) {
-    word(bytes, 0x3000_0002);
-    word(bytes, u32::try_from(values.len()).expect("synthetic count"));
-    if !values.is_empty() {
-        word(bytes, 2);
-        word(bytes, 0);
-        for value in values {
-            word(bytes, *value);
-        }
-    }
 }
 
 fn cubic(bytes: &mut Vec<u8>, pole_count: u32, t0: f64) {
@@ -179,6 +173,31 @@ fn located(payload: PmDcSketchEntityPayload, ordinal: u32) -> PmDcSketchEntity {
     )
 }
 
+/// A planar sketch without members that names a transform and a direction record.
+pub(crate) fn empty_sketch(
+    save_version_major: u8,
+    ordinal: u32,
+    [transform, direction]: [u32; 2],
+) -> PmDcSketch {
+    use crate::feature::tests::{reference, segment, test_header};
+    Located::new(
+        PmDcSketchPayload {
+            save_version_major,
+            header: test_header(),
+            state: 0,
+            count_value: 0,
+            entities: PmDcReferenceList::new(8, None, Vec::new()).expect("empty entity list"),
+            transform: reference(transform),
+            direction: reference(direction),
+            values: [0; 2],
+            auxiliary: None,
+        },
+        RecordTypeId::from_bytes(SKETCH_TYPE),
+        segment(),
+        ordinal,
+    )
+}
+
 pub(crate) fn open_cubic_entities() -> Vec<PmDcSketchEntity> {
     open_cubic_entities_with(4, 0.0)
 }
@@ -302,15 +321,7 @@ pub(crate) fn closed_spline_profile(
         entities: spline_entities,
         transforms: vec![transform.clone()],
         directions: directions.to_vec(),
-        constraints: Vec::new(),
-        projection_links: Vec::new(),
-        edge_items: Vec::new(),
-        selector_sources: Vec::new(),
-        text_members: Vec::new(),
-        patterns: Vec::new(),
-        block_definitions: Vec::new(),
-        block_folders: Vec::new(),
-        issues: Vec::new(),
+        ..crate::sketch::SketchInventory::default()
     };
     let spline_arena = DecodeArena::new();
     let (spline_ctx, _) =

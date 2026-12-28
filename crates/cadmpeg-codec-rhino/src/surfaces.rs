@@ -13,9 +13,9 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 use crate::chunks::{chunk_at, warn_checksum, warn_direct_checksum, ArchiveVersion, BoundedReader};
 use crate::decoded_curve::DecodedCurve;
@@ -61,13 +61,6 @@ pub(crate) const SUM_SURFACE: Uuid = Uuid::from_canonical([
 pub(crate) const SUM_SURFACE_LEGACY: Uuid = Uuid::from_canonical([
     0x66, 0x5f, 0x63, 0x31, 0x2a, 0x66, 0x4c, 0xce, 0x81, 0xd0, 0xb5, 0xee, 0xbd, 0x9b, 0x54, 0x17,
 ]);
-
-pub(crate) fn is_procedural_class(uuid: Uuid) -> bool {
-    matches!(
-        uuid,
-        REV_SURFACE | REV_SURFACE_LEGACY | SUM_SURFACE | SUM_SURFACE_LEGACY
-    )
-}
 
 #[derive(Debug, Clone)]
 pub(crate) enum TypedSurface {
@@ -626,21 +619,6 @@ fn revolution_nurbs(
     Ok(surface)
 }
 
-pub(crate) fn extrusion_nurbs(
-    start: &NurbsCurve,
-    end: &NurbsCurve,
-    path_domain: FiniteVector<2>,
-    transposed: bool,
-    offset: usize,
-) -> Result<NurbsSurface, GeometryError> {
-    let mut surface = NurbsSurface::ruled(start, end, path_domain.get())
-        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    if transposed {
-        surface.transpose_parameter_axes();
-    }
-    Ok(surface)
-}
-
 pub(crate) fn read_nurbs_curve(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
@@ -683,16 +661,7 @@ fn read_nurbs_curve_inner(
     {
         return Err(error(reader.position(), "invalid NURBS curve header"));
     }
-    let stored_knot_count = crate::wire::element_count(reader, 8)?;
-    let expected_knot_count = order
-        .checked_add(cv_count)
-        .and_then(|value| value.checked_sub(2))
-        .ok_or_else(|| error(reader.position(), "NURBS knot count overflow"))?;
-    if stored_knot_count != expected_knot_count {
-        return Err(error(reader.position(), "NURBS curve knot count mismatch"));
-    }
-    let knots = read_knots(reader, stored_knot_count)?;
-    validate_stored_domain(&knots, order, cv_count, reader.position())?;
+    let knots = read_checked_knots(reader, order, cv_count, "NURBS curve")?;
     let stored_cv_count = crate::wire::element_count(
         reader,
         usize::try_from(dimension + rational)
@@ -767,26 +736,8 @@ pub(crate) fn read_nurbs_surface_prefix(
     {
         return Err(error(reader.position(), "invalid NURBS surface header"));
     }
-    let u_knot_count = crate::wire::element_count(reader, 8)?;
-    let expected_u = u_order
-        .checked_add(u_count)
-        .and_then(|value| value.checked_sub(2))
-        .ok_or_else(|| error(reader.position(), "surface U knot count overflow"))?;
-    if u_knot_count != expected_u {
-        return Err(error(reader.position(), "surface U knot count mismatch"));
-    }
-    let u_knots = read_knots(reader, u_knot_count)?;
-    validate_stored_domain(&u_knots, u_order, u_count, reader.position())?;
-    let v_knot_count = crate::wire::element_count(reader, 8)?;
-    let expected_v = v_order
-        .checked_add(v_count)
-        .and_then(|value| value.checked_sub(2))
-        .ok_or_else(|| error(reader.position(), "surface V knot count overflow"))?;
-    if v_knot_count != expected_v {
-        return Err(error(reader.position(), "surface V knot count mismatch"));
-    }
-    let v_knots = read_knots(reader, v_knot_count)?;
-    validate_stored_domain(&v_knots, v_order, v_count, reader.position())?;
+    let u_knots = read_checked_knots(reader, u_order, u_count, "surface U")?;
+    let v_knots = read_checked_knots(reader, v_order, v_count, "surface V")?;
     let stored_cv_count = crate::wire::element_count(
         reader,
         usize::try_from(dimension + rational)
@@ -922,8 +873,8 @@ fn map_parameter(value: f64, domain: [f64; 2], extents: [f64; 2]) -> f64 {
             return fallback;
         }
         if let (Some(source), Some(target), Some(parameter)) = (
-            cadmpeg_ir::topology::IncreasingParameterInterval::new(domain),
-            cadmpeg_ir::topology::IncreasingParameterInterval::new(extents),
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new(domain),
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new(extents),
             FiniteReal::new(value),
         ) {
             if let Ok(mapped) = target.map_from(source, parameter, false) {
@@ -1000,7 +951,7 @@ fn unweighted_pole(
     scale: MillimeterScale,
 ) -> Option<FinitePoint3> {
     let weight = weight.map_or(FiniteReal::ONE, FiniteReal::from);
-    let coordinate = |value| cadmpeg_ir::math::multiply_divide(value, scale.real(), weight);
+    let coordinate = |value| cadmpeg_ir::scalar::multiply_divide(value, scale.real(), weight);
     Some(FinitePoint3::from_coordinates(
         coordinate(pole[0])?,
         coordinate(pole[1])?,
@@ -1161,6 +1112,28 @@ fn periodic_knots_by<T>(
         paired -= 1;
     }
     true
+}
+
+fn read_checked_knots(
+    reader: &mut BoundedReader<'_>,
+    order: usize,
+    cv_count: usize,
+    label: &str,
+) -> Result<Vec<FiniteReal>, GeometryError> {
+    let stored_count = crate::wire::element_count(reader, 8)?;
+    let expected_count = order
+        .checked_add(cv_count)
+        .and_then(|value| value.checked_sub(2))
+        .ok_or_else(|| error(reader.position(), format!("{label} knot count overflow")))?;
+    if stored_count != expected_count {
+        return Err(error(
+            reader.position(),
+            format!("{label} knot count mismatch"),
+        ));
+    }
+    let knots = read_knots(reader, stored_count)?;
+    validate_stored_domain(&knots, order, cv_count, reader.position())?;
+    Ok(knots)
 }
 
 pub(crate) fn validate_stored_domain(

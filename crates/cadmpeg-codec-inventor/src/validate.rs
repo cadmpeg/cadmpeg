@@ -564,19 +564,7 @@ fn validate_sketches(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
 }
 
 fn validate_point_tails(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
-    let entities = data
-        .pm_dc_sketch_entities
-        .iter()
-        .map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let entities = crate::record_identity::record_index(&data.pm_dc_sketch_entities);
     for entity in &data.pm_dc_sketch_entities {
         if !entity.tail_matches_version() {
             findings.push(finding(
@@ -596,7 +584,7 @@ fn validate_point_tails(data: &NativeData, stored: &StoredTypes<'_>, findings: &
         let resolves = paired.operands().iter().all(|reference| {
             reference
                 .record_ordinal()
-                .and_then(|ordinal| entities.get(&(token, ordinal)))
+                .and_then(|ordinal| *entities.get(&(token, ordinal))?)
                 .is_some_and(|operand| {
                     operand.identity.type_id.as_str()
                         == crate::pmdc::type_id_string(operand.kind.record_type_id())
@@ -717,30 +705,9 @@ fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
         },
         |_| true,
     );
-    let properties_by_record = data
-        .pm_dc_feature_properties
-        .iter()
-        .map(|property| {
-            (
-                (
-                    property.identity.segment_token.as_str(),
-                    property.identity.record_ordinal,
-                ),
-                property,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let properties_by_record = crate::record_identity::record_index(&data.pm_dc_feature_properties);
     let selection_list_type = crate::pmdc::type_id_string(crate::feature::SELECTION_LIST_TYPE);
-    let kernel_links =
-        cadmpeg_core::decode::unique_index(data.pm_dc_kernel_entity_links.iter().map(|link| {
-            (
-                (
-                    link.identity.segment_token.as_str(),
-                    link.identity.record_ordinal,
-                ),
-                link,
-            )
-        }));
+    let kernel_links = crate::record_identity::record_index(&data.pm_dc_kernel_entity_links);
     let dimension_type = crate::pmdc::type_id_string(crate::feature::revolve::DIMENSION_TYPE);
     check_records(
         findings,
@@ -768,9 +735,7 @@ fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
     for property in &data.pm_dc_feature_properties {
         let type_at = |ordinal| stored.type_at(property.identity.segment_token.as_str(), ordinal);
         if !face_property_is_admitted(property, |ordinal| {
-            properties_by_record
-                .get(&(property.identity.segment_token.as_str(), ordinal))
-                .copied()
+            *properties_by_record.get(&(property.identity.segment_token.as_str(), ordinal))?
         }) {
             findings.push(finding(
                 Check::NativeLinks,
@@ -996,6 +961,19 @@ fn add_property_references(
         } => {
             references.extend([*entity_link, *condition, *option]);
             references.extend(parameters);
+        }
+        PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+            face_item,
+            edge_items,
+            group,
+            ..
+        } => {
+            references.extend([*face_item, *group]);
+            references.extend(edge_items.references());
+        }
+        PmDcFeaturePropertyKind::LoftFaceLoopGroup { items, owner, .. } => {
+            references.extend(items.references());
+            references.push(*owner);
         }
         PmDcFeaturePropertyKind::MappedPoint { curve, .. } => references.push(*curve),
         PmDcFeaturePropertyKind::Placement {
@@ -1727,7 +1705,7 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
                     != Some(section.long_references.len())
                 || metadata_by_token
                     .get(section.token.as_str())
-                    .is_none_or(|meta| meta.header_values[5] & 0xff != 10))
+                    .is_none_or(|meta| crate::rse::meta_version_major(&meta.header_values) != 10))
         {
             findings.push(finding(Check::NativeLinks,
                 "Long metadata references require section 7, segment major 10, and the declared entry count".into(),
@@ -2133,7 +2111,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .map(|occurrence| occurrence.occurrence_id)
         .collect::<HashSet<_>>();
-    let mut actual_counts = HashMap::new();
+    let actual_counts = joined_occurrence_counts(data);
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let assembly_document = is_assembly_document(ir);
     for occurrence in data
@@ -2142,11 +2120,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .filter(|occurrence| !occurrence.is_document_entry())
     {
-        let reference = resolve(occurrence);
-        if let Some(reference) = reference {
-            *actual_counts.entry(reference.reference_id).or_insert(0_u64) += 1;
-        }
-        if reference.is_none()
+        if resolve(occurrence).is_none()
             || (assembly_document && !assembly_ids.contains(&occurrence.occurrence_id))
         {
             findings.push(finding(
@@ -2331,8 +2305,6 @@ fn validate_assembly(
     Ok(())
 }
 
-const META_HEADER_REGISTRY_MAJOR: usize = 5;
-
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
     let unique_segments = cadmpeg_core::decode::unique_keys(
         data.registry.iter().map(|entry| entry.segment_id.as_str()),
@@ -2341,8 +2313,10 @@ fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
         .iter()
         .filter(|meta| unique_segments.contains(meta.segment_id.as_str()))
         .map(|meta| {
-            let [major, _] = meta.header_values[META_HEADER_REGISTRY_MAJOR].to_le_bytes();
-            (meta.token.as_str(), major)
+            (
+                meta.token.as_str(),
+                crate::rse::meta_version_major(&meta.header_values),
+            )
         })
         .collect()
 }

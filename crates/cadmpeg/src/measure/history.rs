@@ -5,18 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
 use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
 use cadmpeg_ir::design::names::NameTable;
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
-use cadmpeg_ir::design::timeline::Timelines;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{relist, NestedOverride};
+use cadmpeg_ir::products::relist;
 use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
+use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::transform::Transform;
@@ -29,6 +30,7 @@ use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalSt
 use crate::design_projection::{
     position_text, select_configuration, select_evaluation, select_scope,
 };
+use cadmpeg_check::edit::Editor;
 
 /// The state `measure` reports under `measure.state`.
 #[derive(Debug, Serialize)]
@@ -234,9 +236,7 @@ fn configuration_state(
         let exchanged = content_positions(&loaded.ir, &scope, &config, &view.positions);
         let status_only = take_status_only(&mut loaded.ir, &scope, &config, &view.positions);
         no_match_at_current = exchanged.is_empty() && status_only.is_empty();
-        loaded
-            .ir
-            .edit(&Strictness::default())
+        Editor::new(&mut loaded.ir, &Strictness::default())
             .map_err(edit_error)?
             .set_active_configuration(&scope, &config)
             .map_err(edit_error)?;

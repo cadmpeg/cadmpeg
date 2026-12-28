@@ -3,8 +3,9 @@
 use cadmpeg_ir::topology::FaceLoops;
 
 use super::{import, pcurve_geometry, unit};
-use crate::brep::primitive::{plane, sphere, Axis};
+use crate::brep::primitive::{plane, sphere};
 use crate::brep::{AnalyticPcurve, Brep, Catalog, PcurveKind};
+use crate::schema::intrinsic::Axis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::Point2;
 
@@ -51,6 +52,35 @@ fn a_direction_of_any_finite_length_is_a_direction() {
     }
     assert_eq!(unit([0.0; 3]), None);
     assert_eq!(unit([f64::NAN, 0.0, 1.0]), None);
+}
+
+#[test]
+fn issues_of_a_probed_only_brep_array_are_flushed() {
+    let text =
+        b"#usda 1.0\ndef BrepArray \"B\"\n{\n    double[] brep:intersectTol3d = \"bad\"\n}\n";
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(text, &arena, &policy)
+        .expect("context");
+    let layer = crate::test_support::parse_layer(&ctx, text).expect("layer");
+    let layers = crate::layers::Layers::single(layer);
+    let stage = crate::stage::compose(&ctx, &layers).expect("stage");
+    let prim = stage.find("/B").expect("prim");
+    let mut cache = std::collections::BTreeMap::new();
+    assert!(!super::has_breps(&mut cache, prim));
+    let mut issues = crate::schema::Issues::default();
+    for entry in cache.into_values() {
+        super::merge_issues(&mut issues, entry.issues);
+    }
+    assert!(
+        issues
+            .malformed
+            .iter()
+            .any(|(path, _)| path == "/B.brep:intersectTol3d"),
+        "{:?}",
+        issues.malformed
+    );
+    ctx.finish_session().expect("session");
 }
 
 #[test]

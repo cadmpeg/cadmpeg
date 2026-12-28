@@ -22,6 +22,7 @@ mod design;
 mod dialect;
 mod drawing;
 mod drawing_content;
+mod drawing_formats;
 mod drawing_roles;
 mod element_map;
 mod enumeration;
@@ -38,6 +39,7 @@ mod persistence;
 mod placement;
 mod process;
 mod product;
+mod property_type;
 mod real_list;
 mod type_names;
 mod visibility;
@@ -48,14 +50,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
 use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
@@ -64,8 +68,8 @@ use cadmpeg_ir::report::{
 };
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use native::EntryFacts as _;
 
@@ -83,6 +87,8 @@ pub struct FcstdCodec;
 pub use builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 #[doc(hidden)]
 pub use mutation::FcstdPropertyOwner;
+#[doc(hidden)]
+pub use writer::plan_brep_file;
 
 impl FcstdCodec {
     /// The carrier census of each exact-shape payload that the retained
@@ -691,7 +697,13 @@ fn native_findings(
             ));
         }
     }
-    validate_span_chain("physical archive", &physical, &mut findings);
+    if !container::is_exact_chain(physical.iter().map(|span| span.span), None) {
+        findings.push(finding(
+            Check::PayloadIntegrity,
+            "physical archive ledger has a gap, overlap, or invalid boundary",
+            None,
+        ));
+    }
     let string_table_ids = string_tables
         .iter()
         .map(native::StringTableRecord::id)
@@ -737,10 +749,17 @@ fn native_findings(
             ));
         }
     }
-    for (name, mut spans) in logical_by_entry {
-        spans.sort_by_key(|left| left.span.start());
-        let expected = entry_lengths.get(name).copied();
-        validate_logical_chain(name, &spans, expected, &mut findings);
+    for (name, spans) in logical_by_entry {
+        let exact = entry_lengths.get(name).is_some_and(|len| {
+            container::is_exact_chain(spans.iter().map(|span| span.span), Some(*len))
+        });
+        if !exact {
+            findings.push(finding(
+                Check::PayloadIntegrity,
+                format!("logical ledger for {name} has a gap, overlap, or invalid boundary"),
+                None,
+            ));
+        }
     }
     let expected_coverage = container::byte_coverage(
         &physical,
@@ -771,43 +790,6 @@ fn finding(check: Check, message: impl Into<String>, entity: Option<String>) -> 
             FindingSeverity::Error,
             message.into(),
         )
-    }
-}
-
-fn validate_span_chain(label: &str, spans: &[native::ArchiveSpan], findings: &mut Vec<Finding>) {
-    let mut ordered = spans.iter().collect::<Vec<_>>();
-    ordered.sort_by_key(|left| left.span.start());
-    let valid = ordered.first().is_some_and(|span| span.span.start() == 0)
-        && ordered
-            .windows(2)
-            .all(|pair| pair[0].span.end() == pair[1].span.start());
-    if !valid {
-        findings.push(finding(
-            Check::PayloadIntegrity,
-            format!("{label} ledger has a gap, overlap, or invalid boundary"),
-            None,
-        ));
-    }
-}
-
-fn validate_logical_chain(
-    name: &str,
-    spans: &[&native::LogicalSpan],
-    expected_end: Option<u64>,
-    findings: &mut Vec<Finding>,
-) {
-    let valid = expected_end.is_some()
-        && spans.first().is_some_and(|span| span.span.start() == 0)
-        && spans
-            .windows(2)
-            .all(|pair| pair[0].span.end() == pair[1].span.start())
-        && expected_end.is_some_and(|end| spans.last().is_some_and(|span| span.span.end() == end));
-    if !valid {
-        findings.push(finding(
-            Check::PayloadIntegrity,
-            format!("logical ledger for {name} has a gap, overlap, or invalid boundary"),
-            None,
-        ));
     }
 }
 
@@ -943,6 +925,7 @@ impl CodecBackend for FcstdCodec {
                 &scan.unreadable_names,
                 &mut scan.losses,
             )?;
+            drawing::give_up_malformed(&graph.objects, &mut graph.properties, &mut scan.losses)?;
             let gui = scan.data.get("GuiDocument.xml").map(|view| view.window());
             let escaped = gui.is_some_and(|xml| cadmpeg_core::bytes::contains(xml, b"&#"));
             let mut shapes = std::mem::take(&mut scan.shapes);
@@ -990,7 +973,7 @@ impl CodecBackend for FcstdCodec {
             )?;
             let deferred = std::mem::take(&mut product_layer.deferred);
             let joint_records =
-                joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
+                joint::transfer(&graph.objects, &graph.properties, &mut transfer_losses)?;
             let coordinate_systems = graph
                 .objects
                 .iter()
@@ -1048,7 +1031,7 @@ impl CodecBackend for FcstdCodec {
                 namespace.set_arena(ctx, "joints", &joint_records)?;
             }
             let drawings = drawing::transfer(&graph.objects, &graph.properties)?;
-            let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
+            let annotations = annotation::transfer(&graph.objects, &graph.properties);
             let link_targets = drawing_roles::LinkTargets::new(&drawings)?;
             let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);
             transfer_losses.extend(drawing::transfer_neutral(
@@ -1085,7 +1068,7 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
-            shapes_read.install_tables(&mut ir)?;
+            shapes_read.install_tables(&mut ir);
             geometry_transferred =
                 !ir.geometry.curves.is_empty() || !ir.geometry.surfaces.is_empty();
             geometry_transferred |= application_geometry::transfer(
@@ -1210,11 +1193,7 @@ impl CodecBackend for FcstdCodec {
                     product::Products::default()
                 }
             };
-            product::localize_definition_bodies(
-                &products.definitions,
-                &products.occurrences,
-                &mut ir.geometry.bodies,
-            );
+            product::localize_definition_bodies(&products, &mut ir.geometry.bodies);
             ir.model.product_definitions = products.definitions;
             ir.model.occurrences = products.occurrences;
             application_geometry::mesh_placement::project(
@@ -1358,6 +1337,7 @@ impl CodecBackend for FcstdCodec {
                 source_fidelity.annotations = builder.build();
                 let read = process::project(
                     &mut ir,
+                    graph.schema,
                     &graph.objects,
                     &graph.properties,
                     &entry_records,
@@ -1395,6 +1375,7 @@ impl CodecBackend for FcstdCodec {
                     &mut ir,
                     &intermediate,
                     &design::v11::states::NameSources {
+                        schema: graph.schema,
                         objects: &graph.objects,
                         properties: &graph.properties,
                         element_maps: &element_maps,
@@ -1429,18 +1410,20 @@ impl CodecBackend for FcstdCodec {
                 );
             }
             drop(topology_occurrences);
-            scan.losses.extend(GivenUpPart::commit_all(
+            GivenUpPart::commit_all(
                 element_maps_given_up,
                 ctx,
                 &mut ir,
                 &mut source_fidelity,
-            )?);
-            gui_graph.losses.extend(GivenUpPart::commit_all(
+                &mut scan.losses,
+            )?;
+            GivenUpPart::commit_all(
                 gui_graph.given_up.take(),
                 ctx,
                 &mut ir,
                 &mut source_fidelity,
-            )?);
+                &mut gui_graph.losses,
+            )?;
             gui_losses = std::mem::take(&mut gui_graph.losses);
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
@@ -1596,7 +1579,7 @@ impl CodecBackend for FcstdCodec {
         ir.state_root_definition(
             ctx,
             native::document_definition_id()?,
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);
         let mut body = {

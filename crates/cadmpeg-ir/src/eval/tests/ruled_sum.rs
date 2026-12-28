@@ -29,10 +29,9 @@ fn direct_surface_fixture(
         SurfaceId::mint(format!("test:model:surface#{surface_name}")).expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:entity#first").expect("valid identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        Curve::new(
+            CurveId::mint("test:model:entity#first").expect("valid identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 crate::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -42,12 +41,10 @@ fn direct_surface_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:entity#second").expect("valid identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ),
+        Curve::new(
+            CurveId::mint("test:model:entity#second").expect("valid identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 crate::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -57,17 +54,15 @@ fn direct_surface_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ];
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction_id,
         definition: definition,
@@ -106,7 +101,7 @@ fn cacheless_ruled_surface_interpolates_profiles_and_partials() {
             0.25,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(point)
     );
     let partials = model_surface_second_partials_by_id(
@@ -175,7 +170,7 @@ fn a_ruled_surface_whose_point_overflows_reports_the_point_it_reached() {
     );
     let index = crate::index::ModelIndex::build(&ir);
     let reached =
-        |point: Result<crate::units::FinitePoint3, crate::eval::EvaluationFailure<Point3>>| {
+        |point: Result<crate::scalar::FinitePoint3, crate::eval::EvaluationFailure<Point3>>| {
             matches!(point, Err(crate::eval::EvaluationFailure::NonFinite(point))
             if point.x.is_nan() && point.y.is_nan() && point.z.is_nan())
         };

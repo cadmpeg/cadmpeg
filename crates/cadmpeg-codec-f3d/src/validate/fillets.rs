@@ -246,10 +246,7 @@ pub(super) fn validate_fillet_sets<'a>(
                                 .map(|owner| (owner, "TangencyWeight")),
                         )
                         .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|member| *member == set.group_record_index)
+                    && scope.names_record(set.group_record_index)
             })
             && design::design_feature_family(&scope.kind())
                 == Some(design::DesignFeatureFamily::Fillet);
@@ -339,6 +336,8 @@ pub(super) fn validate_fillet_operand_groups<'a>(
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
     let edges = design::decode::operands::fillets::edge_operand_keys(&native.design_edge_operands);
+    let groups_of_scope =
+        design::scope_members::ScopeGroups::of(&native.design_construction_operand_groups);
     let owners = native
         .design_parameter_owners
         .iter()
@@ -510,34 +509,35 @@ pub(super) fn validate_fillet_operand_groups<'a>(
         let has_fixed_assignment = scope
             .and_then(|scope| scope.fixed_fillet_parameters().map(|fixed| (scope, fixed)))
             .is_some_and(|(scope, fixed)| {
-                native.design_parameter_owners.iter().all(|owner| {
-                    design_stream(owner.id()) != native_stream
-                        || owner.scope_record_index() != scope.record_index
-                }) && fixed
-                    .groups
-                    .iter()
-                    .flat_map(|group| {
-                        group
-                            .tangency_weight()
-                            .into_iter()
-                            .map(|tangency| tangency.record_index)
-                            .chain(group.law().radii().map(|scalar| scalar.record_index))
-                            .chain(
-                                group
-                                    .law()
-                                    .intermediate()
-                                    .iter()
-                                    .map(|row| row.parameter.record_index),
-                            )
-                    })
-                    .all(|record_index| {
-                        scope
-                            .reference_members()
-                            .values()
-                            .filter(|member| **member == record_index)
-                            .count()
-                            == 1
-                    })
+                scope
+                    .owners_among(&native.design_parameter_owners)
+                    .next()
+                    .is_none()
+                    && fixed
+                        .groups
+                        .iter()
+                        .flat_map(|group| {
+                            group
+                                .tangency_weight()
+                                .into_iter()
+                                .map(|tangency| tangency.record_index)
+                                .chain(group.law().radii().map(|scalar| scalar.record_index))
+                                .chain(
+                                    group
+                                        .law()
+                                        .intermediate()
+                                        .iter()
+                                        .map(|row| row.parameter.record_index),
+                                )
+                        })
+                        .all(|record_index| {
+                            scope
+                                .reference_members()
+                                .values()
+                                .filter(|member| **member == record_index)
+                                .count()
+                                == 1
+                        })
                     && ((fixed_edge_group_count == fixed.groups.len() && is_fixed_edge_group)
                         || (fixed.groups.len() == 1
                             && (sole_compact_group_shape || in_selection_pair)))
@@ -546,14 +546,14 @@ pub(super) fn validate_fillet_operand_groups<'a>(
             && scope.is_some_and(|scope| {
                 design::decode::operands::fillets::fixed_fillet_assignment_is_unresolved(
                     scope,
-                    &native.design_construction_operand_groups,
+                    &groups_of_scope,
                     &edges,
                 )
             });
         let retained_set_list = scope.is_some_and(|scope| {
             design::decode::operands::fillets::fillet_set_list_is_unadmitted(
                 scope,
-                &native.design_construction_operand_groups,
+                &groups_of_scope,
                 &native.design_fillet_radius_groups,
                 &native.design_parameter_owners,
             )

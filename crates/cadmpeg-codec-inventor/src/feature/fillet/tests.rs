@@ -262,33 +262,14 @@ pub(crate) fn project_inventory_fixture(
     ));
     let design = crate::design::DesignInventory {
         parameters: raw_parameters,
-        expressions: Vec::new(),
-        units: Vec::new(),
-        parameter_tables: Vec::new(),
         model_roots: vec![root],
         brep_segments: vec![crate::design::scope::BrepSegmentName {
             display_name: "PmBRepSegment".into(),
             role: crate::design::scope::BrepSegmentRole::Document,
         }],
-        issues: Vec::new(),
-        opaque_base_units: std::collections::HashMap::default(),
-        display_units: crate::design::DocumentDisplayUnits::default(),
+        ..crate::design::DesignInventory::default()
     };
-    let sketch = crate::sketch::SketchInventory {
-        projection_links: Vec::new(),
-        edge_items: Vec::new(),
-        selector_sources: Vec::new(),
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        patterns: Vec::new(),
-        block_definitions: Vec::new(),
-        block_folders: Vec::new(),
-        issues: Vec::new(),
-    };
+    let sketch = crate::sketch::SketchInventory::default();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &[],
@@ -427,5 +408,45 @@ fn a_segment_major_10_fillet_requires_ten_slots_and_null_slots_1_and_9() {
     assert_eq!(
         read(&source, &properties, 2.5, false).err(),
         Some(NativeReason::Continuity)
+    );
+}
+
+#[test]
+fn corner_round_native_loss_emits_only_corner_round_code() {
+    let corner_note = native_loss(NativeReason::Radius, true).expect("corner round loss");
+    assert_eq!(
+        corner_note.code.local_code(),
+        "feature.sheet-metal-corner-round-operands-native"
+    );
+    assert!(native_loss(NativeReason::EmptyItems, true).is_some());
+    assert!(native_loss(NativeReason::EmptyItems, false).is_none());
+
+    let fillet_note = native_loss(NativeReason::Radius, false).expect("fillet loss");
+    assert_eq!(
+        fillet_note.code.local_code(),
+        "feature.fillet-operands-native"
+    );
+
+    let source = crate::feature::tests::test_feature(100, 16, &[]);
+    let label =
+        crate::feature::tests::test_label(100, 1, crate::feature::CORNER_ROUND_CLASS_ID, &[42]);
+    let inventory = crate::feature::FeatureInventory {
+        features: vec![source.clone()],
+        labels: vec![label.clone()],
+        ..crate::feature::FeatureInventory::default()
+    };
+    let node = crate::feature::node::Node::feature(&source.identity, source.id(), 0, Some(&label))
+        .expect("node");
+    let nodes = [node];
+    let nodes = crate::feature::node::Nodes {
+        nodes: &nodes,
+        operations: &crate::feature::operation::NO_OPERATIONS,
+    };
+    let kinds = crate::feature::sheet_metal::native_kind_losses(&inventory, nodes);
+    assert!(
+        kinds.iter().all(|loss| {
+            loss.code.local_code() != "feature.sheet-metal-corner-round-operands-native"
+        }),
+        "native_kind_losses must not double-count corner rounds: {kinds:?}"
     );
 }

@@ -57,7 +57,7 @@ fn nist_ftc_07_states_no_extrude_profile(decoded: &EditableDecodeResult) {
 }
 
 fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate::validate_neutral_with_annotations(
+    let validation = cadmpeg_check::validate::validate_neutral_with_annotations(
         decoded.ir(),
         &decoded.source_fidelity().annotations,
     )
@@ -139,7 +139,7 @@ fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult
 }
 
 fn face_curve<'a>(
-    geometry: &'a cadmpeg_ir::document::Topology,
+    geometry: &'a cadmpeg_ir::brep::Topology,
     edge: &cadmpeg_ir::topology::Edge,
     surface: &str,
 ) -> &'a cadmpeg_ir::geometry::pcurve::Pcurve {

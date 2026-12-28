@@ -3,7 +3,7 @@
 use super::*;
 use cadmpeg_test_support::ids::mint;
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
@@ -156,7 +156,7 @@ fn rational_patch_support_projection_measures_normal_offset() {
 
 #[test]
 fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
-    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::legacy_cache::{FitTolerance, LegacyCache};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -236,7 +236,7 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     });
 
     let mut counts = ApproximationCounts::default();
-    counts.boundary_pcurves(&model);
+    counts.boundary_pcurves(&cadmpeg_ir::index::records::TopologyRecords::new(&model));
     let notes = counts.take_notes();
     assert_eq!(notes.len(), 1);
     assert_eq!(

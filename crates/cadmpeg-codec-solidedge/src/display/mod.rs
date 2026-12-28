@@ -10,12 +10,13 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::{decimal_number, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::{
-    Meshed, Strips, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
+    Meshed, Strips, Tessellation, TessellationMesh, TessellationTriangleGroup,
     TextureCoordinateAddressing, TextureCoordinates,
 };
 use cadmpeg_ir::topology::Color;
@@ -1080,7 +1081,7 @@ mod tests {
             l.code == SolidEdgeLossCode::DisplayStreamUnread.note("").code
                 && l.message.contains("omits texture coordinates")
         }));
-        let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
         assert!(report.is_ok(), "{:?}", report.findings);
     }
 

@@ -24,7 +24,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::constraints::{
     Attribute, Constraint, Element, ElementName, Geometry, Pair, PairKind, Relation,
@@ -288,13 +288,10 @@ fn connector(element: &Element) -> JointConnector {
 
 fn picked(element: &Element) -> OrderedSelection {
     let pick = (!element.path.is_empty()).then(|| Picked {
-        target: PickTarget::Native { within: None },
         context: Some(PickContext::Occurrence(occurrence_path(&element.path))),
         native: element.name.as_ref().map(native_name),
-        domain: None,
         witness: witness(element),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     });
     selection(pick)
 }

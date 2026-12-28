@@ -60,7 +60,7 @@ fn pick() -> Picked {
             surface: Some(InlineSurface::Cylinder(witness)),
             ..Default::default()
         }),
-        ..super::super::selections::picked(PickTarget::Native { within: None })
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 
@@ -354,7 +354,7 @@ mod validated {
         crate::test_support::with_decode_context(|ctx| {
             resolve(ctx, &mut ir, &scope, &mut marks, &mut losses).unwrap();
         });
-        let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+        let findings = cadmpeg_check::validate::validate_neutral(&ir)
             .unwrap()
             .findings
             .iter()
@@ -461,4 +461,64 @@ mod validated {
         );
         assert!(losses.is_empty());
     }
+}
+
+#[test]
+fn transformed_plane_surface_retains_flattened_witness() {
+    let (mut input, body) = state(1);
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let placed = SolvedSurfaceGeometry::Transformed(
+        cadmpeg_ir::geometry::PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Plane(plane)),
+            cadmpeg_ir::transform::Transform::from_matrix([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 4.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    input.surfaces[0].geometry = SurfaceGeometry::Solved(placed);
+    let mut pick = super::super::read::named(PickTarget::Native { within: None }, 8);
+    pick.resolved = Some(vec![EntityRef::Face(input.faces[0].id.clone())]);
+    retain_resolved_witness(&mut pick, &input, std::slice::from_ref(&body));
+    assert_eq!(
+        pick.witness.as_ref().and_then(|w| w.surface.as_ref()),
+        Some(&InlineSurface::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 5.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap()
+        ))
+    );
+
+    let expected_plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 5.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let mut unresolved = Picked {
+        witness: Some(cadmpeg_ir::design::selection::Witness {
+            surface: Some(InlineSurface::Plane(expected_plane)),
+            ..Default::default()
+        }),
+        ..Picked::new(PickTarget::Native { within: None })
+    };
+    let mut losses = Vec::new();
+    resolve_in_state(&mut unresolved, &input, body, &mut losses);
+    assert_eq!(
+        unresolved.resolved,
+        Some(vec![EntityRef::Face(input.faces[0].id.clone())])
+    );
+    assert!(losses.is_empty());
 }

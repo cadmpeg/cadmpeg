@@ -14,8 +14,8 @@ use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
 use cadmpeg_test_support::design::millimetres;
 
@@ -180,10 +180,13 @@ fn d1(bytes: &[u8]) -> Option<ParameterValue> {
 fn with_d1_edited(decoded: &DecodeResult) -> CadIr {
     let id = parameter(decoded.ir(), "d1");
     let mut read = saved(decoded.ir());
-    read.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .expect("editor")
-        .set_dimension(&id, millimetres(3.0))
-        .expect("edit");
+    cadmpeg_check::edit::Editor::new(
+        &mut read,
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+    )
+    .expect("editor")
+    .set_dimension(&id, millimetres(3.0))
+    .expect("edit");
     read
 }
 
@@ -447,7 +450,7 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
             rec.id()
         );
     }
-    let neutral = cadmpeg_ir::validate_neutral(&ir).expect("validate neutral");
+    let neutral = cadmpeg_check::validate::validate_neutral(&ir).expect("validate neutral");
     assert!(neutral.is_ok(), "{neutral:#?}");
     crate::test_support::with_decode_context(|ctx| {
         let findings = crate::validate::validate_native_with_source(
@@ -529,7 +532,7 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
 
     let orig = restored_ir.geometry.points[0].position().get();
     restored_ir.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             orig.x + 1.0,
             orig.y,
             orig.z,
@@ -572,7 +575,7 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
         redecoded_native.body_native_keys,
         full_native.body_native_keys
     );
-    assert!(cadmpeg_ir::validate_neutral(redecoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(redecoded.ir())
         .unwrap()
         .is_ok());
 }

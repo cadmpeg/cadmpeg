@@ -7,6 +7,8 @@ use crate::layout::{
     assembly_class_307_264_joint_origin_scope as class_307_joint_origin,
     assembly_class_363_264_frame_363_carrier as class_363_carrier,
     assembly_class_363_264_frame_388_identity as class_363_identity,
+    assembly_class_383_258_frame_359_identity as class_383_identity,
+    assembly_class_383_258_frame_378_carrier as class_383_carrier,
     assembly_operand_path_locator as path_locator,
     assembly_variable_reference_operand_path_locator as variable_path_locator,
     combine_operand_list_operation_prefix as combine_lists,
@@ -263,14 +265,11 @@ pub(super) fn valid_assembly_operand_path_link(
         return false;
     };
     let compact_as_built = design::assembly::compact_placement_as_built_scope(scope);
-    let variable_reference = !compact_as_built
-        && !design::assembly::rigid_as_built_scope(scope)
-        && design::assembly::variable_reference_assembly_generation(
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
-        );
-    let wide = design::assembly::AssemblyScopeGeneration::for_scope(scope)
-        .operand_frame_variant()
+    let operand_frame_variant =
+        design::assembly::AssemblyScopeGeneration::for_scope(scope).operand_frame_variant();
+    let variable_reference = operand_frame_variant
+        == Some(design::assembly::AssemblyOperandFrameVariant::VariableReference);
+    let wide = operand_frame_variant
         .is_some_and(design::assembly::AssemblyOperandFrameVariant::is_wide_family)
         || design::assembly::wide_as_built_scope(scope);
     let (locator_length, scope_backlink, wrapper_reference) = if compact_as_built
@@ -394,19 +393,52 @@ pub(super) fn valid_class_363_operand_path_link(
     frame: &records::feature::assembly::DesignAssemblyOperandFrame,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
 ) -> bool {
+    valid_fixed_operand_path_link(
+        scope,
+        frame,
+        path,
+        ("363", "388", "386"),
+        class_363_carrier::SCOPE_REFERENCE,
+        class_363_identity::OCCURRENCE_GUID,
+    )
+}
+
+pub(super) fn valid_class_383_operand_path_link(
+    scope: &records::feature::scope::DesignParameterScope,
+    frame: &records::feature::assembly::DesignAssemblyOperandFrame,
+    path: &records::feature::assembly::DesignAssemblyOperandPath,
+) -> bool {
+    valid_fixed_operand_path_link(
+        scope,
+        frame,
+        path,
+        ("378", "359", "359"),
+        class_383_carrier::SCOPE_REFERENCE,
+        class_383_identity::OCCURRENCE_GUID,
+    )
+}
+
+fn valid_fixed_operand_path_link(
+    scope: &records::feature::scope::DesignParameterScope,
+    frame: &records::feature::assembly::DesignAssemblyOperandFrame,
+    path: &records::feature::assembly::DesignAssemblyOperandPath,
+    (locator_class, wrapper_class, path_class): (&str, &str, &str),
+    scope_reference: usize,
+    occurrence_guid: usize,
+) -> bool {
     let link = &path.link();
-    link.locator_class_tag.as_str() == "363"
-        && link.wrapper_class_tag.as_str() == "388"
-        && path.class_tag().as_str() == "386"
+    link.locator_class_tag.as_str() == locator_class
+        && link.wrapper_class_tag.as_str() == wrapper_class
+        && path.class_tag().as_str() == path_class
         && link.locator_record_index == frame.reference_record_index
         && link.locator_reference_offset == frame.reference_offset
         && link
             .locator_byte_offset
-            .checked_add(u64_from_index(class_363_carrier::SCOPE_REFERENCE + 1))
+            .checked_add(u64_from_index(scope_reference + 1))
             == Some(link.locator_scope_reference_offset)
         && link
             .wrapper_byte_offset
-            .checked_add(u64_from_index(class_363_identity::OCCURRENCE_GUID + 4))
+            .checked_add(u64_from_index(occurrence_guid + 4))
             == Some(link.path_reference_offset)
         && link.wrapper_reference_offset < link.wrapper_byte_offset
         && link.locator_scope_reference_offset > link.locator_byte_offset
@@ -459,7 +491,9 @@ pub(super) fn valid_class_307_joint_origin_qualifier(
                     && target_scope.paired_class_tag == *paired_class_tag
                     && target_scope.paired_byte_offset() == *paired_byte_offset
                     && target_scope.frame_length() == u64_from_index(class_307_joint_origin::LEN)
-                    && target_scope.joint_origin_transform() == Some(frame.transform)
+                    && target_scope
+                        .joint_origin_transform()
+                        .is_some_and(|stored| stored.agrees_with(frame.transform))
             })
             .count()
             == 1
@@ -486,62 +520,18 @@ pub(super) fn valid_axial_selector_identity(
     selector: &records::feature::assembly::DesignAssemblyAxialSelectorIdentity,
     limit: u64,
 ) -> bool {
-    let utf16_len = |value: &str| u64::try_from(value.encode_utf16().count()).ok();
-    let utf16_end =
-        |offset: u64, value: &str| utf16_len(value)?.checked_mul(2)?.checked_add(offset);
-    let Some(selector_asset_end) = utf16_end(
-        selector.selector_asset_id_offset,
-        selector.selector_asset_id.as_str(),
-    ) else {
+    let Ok(external_end) = selector.reference_end() else {
         return false;
     };
-    let Some(selector_context_end) = utf16_end(
-        selector.selector_context_id_offset,
-        selector.selector_context_id.as_str(),
-    ) else {
-        return false;
-    };
-    let Some(external_asset_end) = utf16_end(
-        selector.external_asset_id_offset,
-        selector.external_asset_id.as_str(),
-    ) else {
-        return false;
-    };
-    let Some(external_link_end) = utf16_end(
-        selector.external_link_name_offset,
-        &selector.external_link_name,
-    ) else {
-        return false;
-    };
-    let Some(external_link_len) = utf16_len(&selector.external_link_name) else {
-        return false;
-    };
-    let external_end = match &selector.external_version {
-        None => external_link_end.checked_add(1),
-        Some(version) => {
-            let property_key = version.property_key.value.as_str();
-            let property_key_offset = version.property_key.offset;
-            let version_urn = version.version_urn.value.as_str();
-            let version_urn_offset = version.version_urn.offset;
-            let version_len = utf16_len(version_urn);
-            if external_link_end.checked_add(5) != Some(property_key_offset)
-                || !version_len.is_some_and(|length| (1..=256).contains(&length))
-                || utf16_end(property_key_offset, property_key).and_then(|end| end.checked_add(4))
-                    != Some(version_urn_offset)
-            {
-                None
-            } else {
-                utf16_end(version_urn_offset, version_urn)
-            }
-        }
-    };
-    let Some(external_end) = external_end else {
-        return false;
-    };
-    let Some(occurrence_role_end) = utf16_end(
-        selector.occurrence_role_offset,
-        selector.occurrence_role.as_str(),
-    ) else {
+    let Some(occurrence_role_end) =
+        u64::try_from(selector.occurrence_role.as_str().encode_utf16().count())
+            .ok()
+            .and_then(|units| {
+                units
+                    .checked_mul(2)?
+                    .checked_add(selector.occurrence_role_offset)
+            })
+    else {
         return false;
     };
     let selector_pair_is_referenced = scope
@@ -587,24 +577,9 @@ pub(super) fn valid_axial_selector_identity(
         && occurrence_role_end <= limit
         && selector.selector_byte_offset.checked_add(23)
             == Some(selector.nested_record_index_offset)
-        && selector.selector_byte_offset.checked_add(41) == Some(selector.selector_asset_id_offset)
-        && selector_asset_end.checked_add(4) == Some(selector.selector_context_id_offset)
-        && selector_context_end.checked_add(13) == Some(selector.occurrence_reference_offset)
-        && selector.occurrence_reference_offset.checked_add(15)
-            == Some(selector.external_object_reference_offset)
-        && selector.external_object_reference_offset.checked_add(9)
-            == Some(selector.external_segment_offset)
-        && selector.external_segment_offset.checked_add(8)
-            == Some(selector.external_asset_id_offset)
-        && external_asset_end.checked_add(5) == Some(selector.external_link_name_offset)
+        && selector.selector_byte_offset.checked_add(41)
+            == Some(selector.selector.selector_asset_id_offset)
         && selector.role_byte_offset.checked_add(29) == Some(selector.occurrence_role_offset)
-        && selector
-            .external_asset_id
-            .as_str()
-            .eq_ignore_ascii_case(selector.selector_asset_id.as_str())
-        && selector.occurrence_reference != 0
-        && selector.external_object_reference != 0
-        && (1..=256).contains(&external_link_len)
         && selector_pair_is_referenced
         && selector_records_are_unique
 }
@@ -714,7 +689,9 @@ pub(super) fn valid_axial_assembly_targets(
                                 && target_scope.kind()
                                     == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                                 && target_scope.record_index == *scope_record_index
-                                && target_scope.joint_origin_transform() == Some(frame.transform)
+                                && target_scope
+                        .joint_origin_transform()
+                        .is_some_and(|stored| stored.agrees_with(frame.transform))
                         })
                         .count()
                         == 1

@@ -8,9 +8,10 @@ use std::io::{Cursor, Write};
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, RepresentationRef, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::Severity;
 use serde_json::Value;
 
@@ -105,7 +106,7 @@ fn decode_with_validation(bytes: &[u8]) -> DecodeResult {
         &cadmpeg_core::decode::DecodePolicy::default(),
     )
     .unwrap();
-    let report = cadmpeg_ir::validate::validate_neutral_for_decode(&ctx, result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral_for_decode(&ctx, result.ir()).unwrap();
     assert!(
         !report
             .findings
@@ -114,9 +115,11 @@ fn decode_with_validation(bytes: &[u8]) -> DecodeResult {
         "{:#?}",
         report.findings
     );
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }

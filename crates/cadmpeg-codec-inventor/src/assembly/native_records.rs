@@ -5,40 +5,24 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::constraints::GeometryCopy;
 use crate::native::{
-    AssemblyConstraintGeometryRecord, AssemblyConstraintHolderRecord, AssemblyConstraintRecord,
-    AssemblyConstraintSideRecord, AssemblyGroundingRecord, AssemblyOccurrenceRecord,
-    AssemblyPlacementRecordWire, ComponentInstanceRecord, DesignViewRepresentationRecord,
-    DesignViewVisibilityOffRecord,
+    AssemblyConstraintHolderRecord, AssemblyConstraintRecord, AssemblyConstraintSideRecord,
+    AssemblyGroundingRecord, AssemblyOccurrenceRecord, AssemblyPlacementRecordWire,
+    ComponentInstanceRecord, DesignViewRepresentationRecord, DesignViewVisibilityOffRecord,
 };
 
 impl AssemblyOccurrenceRecord {
     pub(crate) fn from_occurrence(
         ctx: &DecodeContext<'_>,
-        occurrence: &super::AssemblyOccurrence,
+        occurrence: &crate::native::AssemblyOccurrence,
     ) -> Result<Self, CodecError> {
         ctx.charge_entities(1, "admit Inventor native assembly occurrence")?;
-        let id = format!(
-            "inventor:assembly:occurrence#{}-{}",
-            occurrence.segment_token, occurrence.record_ordinal
-        );
-        let segment_token = occurrence.segment_token.clone();
         Ok(Self {
-            id,
-            segment_token,
-            record_ordinal: occurrence.record_ordinal,
-            header_value: occurrence.header_value,
-            header_id: occurrence.header_id,
-            next_reference: occurrence.next_reference,
-            flags: occurrence.flags,
-            owner_reference: occurrence.owner_reference,
-            node_index: occurrence.node_index,
-            state: occurrence.state,
-            ordinal_key: occurrence.ordinal_key,
-            related_references: occurrence.related_references.clone(),
-            child_reference: occurrence.child_reference,
-            occurrence_id: occurrence.occurrence_id,
+            id: format!(
+                "inventor:assembly:occurrence#{}-{}",
+                occurrence.segment_token, occurrence.record_ordinal
+            ),
+            occurrence: occurrence.clone(),
         })
     }
 }
@@ -59,6 +43,7 @@ impl ComponentInstanceRecord {
             header_id: instance.header_id,
             component_reference: instance.component_reference,
             reference_index: instance.reference_index,
+            transform: instance.transform,
             occurrence_id: instance.occurrence_id,
             occurrence_key: instance.occurrence_key,
             instance_number: instance.instance_number,
@@ -115,7 +100,7 @@ impl AssemblyConstraintRecord {
             ),
             copy_payload_sha256: cadmpeg_ir::hash::sha256_hex(side.copy_payload.window()),
             path: side.path.clone(),
-            geometry: Self::from_geometry(&side.geometry),
+            geometry: side.geometry.clone(),
             suffix_len: cadmpeg_core::decode::u64_from_index(side.suffix.window().len()),
             suffix_sha256: cadmpeg_ir::hash::sha256_hex(side.suffix.window()),
         }
@@ -129,60 +114,6 @@ impl AssemblyConstraintRecord {
             value: holder.parameter.value,
             unit_reference: holder.parameter.unit_reference,
             formula_reference: holder.parameter.formula_reference,
-        }
-    }
-
-    fn from_geometry(
-        geometry: &super::constraints::GeometryCopy,
-    ) -> AssemblyConstraintGeometryRecord {
-        match geometry {
-            GeometryCopy::Plane { origin, u, v } => AssemblyConstraintGeometryRecord::Plane {
-                origin: *origin,
-                u: *u,
-                v: *v,
-            },
-            GeometryCopy::Line { point, direction } => AssemblyConstraintGeometryRecord::Line {
-                point: *point,
-                direction: *direction,
-            },
-            GeometryCopy::Direction { direction } => AssemblyConstraintGeometryRecord::Direction {
-                direction: *direction,
-            },
-            GeometryCopy::Point { point } => {
-                AssemblyConstraintGeometryRecord::Point { point: *point }
-            }
-            GeometryCopy::Circle {
-                centre,
-                normal,
-                major,
-                radius,
-            } => AssemblyConstraintGeometryRecord::Circle {
-                centre: *centre,
-                normal: *normal,
-                major: *major,
-                radius: *radius,
-            },
-            GeometryCopy::Cylinder {
-                radius,
-                point,
-                axis,
-            } => AssemblyConstraintGeometryRecord::Cylinder {
-                radius: *radius,
-                point: *point,
-                axis: *axis,
-            },
-            GeometryCopy::Frame {
-                origin,
-                x_axis,
-                y_axis,
-                z_axis,
-            } => AssemblyConstraintGeometryRecord::Frame {
-                origin: *origin,
-                x_axis: *x_axis,
-                y_axis: *y_axis,
-                z_axis: *z_axis,
-            },
-            GeometryCopy::Unread => AssemblyConstraintGeometryRecord::Unread,
         }
     }
 }

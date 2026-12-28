@@ -16,14 +16,12 @@ use super::super::dimensions::transfer_feature_dimensions;
 fn features(ids: &[&str]) -> SourceUnitCarriers {
     let mut carriers = SourceUnitCarriers::default();
     for id in ids {
-        carriers
-            .admit_feature(FeatureRecord::new(
-                FeatureId::mint((*id).to_owned()).expect("feature ID"),
-                Operation::Native {
-                    kind: "test".to_owned(),
-                },
-            ))
-            .expect("feature");
+        carriers.admit_feature(FeatureRecord::new(
+            FeatureId::mint((*id).to_owned()).expect("feature ID"),
+            Operation::Native {
+                kind: "test".to_owned(),
+            },
+        ));
     }
     carriers
 }
@@ -101,7 +99,7 @@ fn diameter_parameter_doubles_the_native_radius() {
         ))
     );
     assert_eq!(native_value(&scan), Some(7.0));
-    assert!(super::diameter_projection_loss(&scan).is_none());
+    assert!(super::diameter_projection_losses(&scan).is_empty());
 }
 
 #[test]
@@ -109,10 +107,11 @@ fn diameter_overflow_retains_a_native_value_and_reports_loss() {
     let (scan, carriers) = diameter_transfer(f64::MAX);
     assert_eq!(carriers.parameters()[0].reading, None);
     assert_eq!(native_value(&scan), Some(f64::MAX));
+    let [loss] = super::diameter_projection_losses(&scan)
+        .try_into()
+        .expect("one projection loss");
     assert_eq!(
-        super::diameter_projection_loss(&scan)
-            .expect("projection loss")
-            .code,
+        loss.code,
         crate::loss::CreoLossCode::SectionDiameterValueUnresolved.kind()
     );
 }

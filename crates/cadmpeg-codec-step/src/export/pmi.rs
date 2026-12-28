@@ -3,15 +3,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_check::validate::PmiContexts;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
 };
+use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::NonzeroVector;
-use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
 use super::charges::{Charged, Charges};
@@ -20,12 +20,14 @@ use super::Builder;
 use crate::geometry;
 use crate::loss::{told, StepLossCode};
 use crate::pmi_words;
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::writer::{refs, string, Ref};
 
 mod aspects;
 mod dimensions;
+mod general_tolerance;
 mod measures;
 mod notes;
+mod presentation_check;
 mod presentations;
 mod tolerances;
 
@@ -63,12 +65,15 @@ struct Writer<'b, 'a> {
     options: HashSet<(&'a str, &'static str)>,
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
+    dimensions: HashMap<&'a str, presentation_check::WrittenDimension>,
     surfaces: HashMap<&'a str, Vec<FaceId>>,
     /// The parameters that a nominal can bind.
     parameters: HashMap<&'a str, &'a DesignParameter>,
     assumed: HashSet<&'a str>,
     systems: HashSet<(Ref, String)>,
     text_property: Option<Ref>,
+    general_property: Option<Ref>,
+    general_written: HashSet<&'a str>,
     drawn: Vec<DrawingPlacement<'a>>,
 }
 
@@ -79,10 +84,18 @@ impl<'a> Builder<'a> {
         drawings: &Plan<'a>,
     ) -> Vec<DrawingPlacement<'a>> {
         let ir = self.ir;
-        if ir.model.pmi.is_empty() {
+        let has_general_tolerance = ir
+            .model
+            .product_definitions
+            .iter()
+            .any(|definition| definition.general_tolerance.is_some());
+        if ir.model.pmi.is_empty() && !has_general_tolerance {
             return Vec::new();
         }
         if !self.schema.supports_semantic_pmi() {
+            if ir.model.pmi.is_empty() {
+                return Vec::new();
+            }
             let schema = self.schema.file_schema();
             let (notes, others) = ir.model.pmi.iter().partition::<Vec<_>, _>(|annotation| {
                 matches!(annotation.definition, PmiDefinition::Note { .. })
@@ -105,6 +118,11 @@ impl<'a> Builder<'a> {
                     ),
                 );
             }
+            return Vec::new();
+        }
+        if ir.model.pmi.is_empty()
+            && !general_tolerance::supports_general_tolerance_rule(self.schema)
+        {
             return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
@@ -152,13 +170,17 @@ impl<'a> Builder<'a> {
             options: HashSet::new(),
             formats: HashMap::new(),
             formatted: HashMap::new(),
+            dimensions: HashMap::new(),
             surfaces,
             parameters,
             assumed: HashSet::new(),
             systems: HashSet::new(),
             text_property: None,
+            general_property: None,
+            general_written: HashSet::new(),
             drawn: Vec::new(),
         };
+        writer.emit_general_tolerances();
         writer.annotations(ir, drawings);
         writer.usages();
         let Writer {
@@ -173,7 +195,8 @@ impl<'a> Builder<'a> {
         }
         self.charge(&charges);
         for (why, ids) in restated {
-            let restated = cadmpeg_ir::codec::write::fit_restated("STEP", why, ids);
+            let restated =
+                cadmpeg_ir::codec::write::ListedExportLoss::FitRestated.note("STEP", why, ids);
             self.losses.extend(restated);
         }
         drawn
@@ -276,7 +299,7 @@ impl<'a> Writer<'_, 'a> {
 
     fn target_aspect(&mut self, annotation: &'a PmiAnnotation, side: &Side) -> Ref {
         self.charge_side(annotation, side);
-        self.semantic_aspect(side)
+        self.aspect(side, &[DATUM_FEATURE, SHAPE_ASPECT])
     }
 
     fn charge_side(&mut self, annotation: &'a PmiAnnotation, side: &Side) {
@@ -422,7 +445,7 @@ impl<'a> Writer<'_, 'a> {
         self.record(annotation, target, shape);
         self.charge_lost(annotation, &side);
         if !side.parts.is_empty() {
-            let feature = self.semantic_aspect(&side);
+            let feature = self.aspect(&side, &[DATUM_FEATURE, SHAPE_ASPECT]);
             self.b.emitter.emit(
                 "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP",
                 &format!("'','',{feature},{target}"),
@@ -494,17 +517,9 @@ impl<'a> Writer<'_, 'a> {
     }
 
     fn direction(&mut self, name: &str, direction: &NonzeroVector<3>) -> Ref {
-        let [x, y, z] = *direction.as_raw();
-        self.b.emitter.emit(
-            "DIRECTION",
-            &format!(
-                "{},({},{},{})",
-                string(name),
-                Emitter::real(x),
-                Emitter::real(y),
-                Emitter::real(z)
-            ),
-        )
+        self.b
+            .emitter
+            .named_coordinates("DIRECTION", name, *direction.as_raw())
     }
 
     fn datum_system(&mut self, annotation: &'a PmiAnnotation, references: &'a [DatumReference]) {

@@ -4,15 +4,15 @@
 //! no sample, area or bounding box decides coverage.
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::numeric::planar::encloses;
 use serde_json::Value;
 
 use super::super::intersection::{coordinate_roundoff, ROUNDOFF};
 use super::super::selection::{Picked, Profile as Selected};
 use super::super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
 use super::super::{features, rows, text, Mapping};
-use super::{cross, sub, unit, vector, State};
+use super::{cross, dot, sub, unit, vector, State};
 
 const WORK_LIMIT: usize = 1_000_000;
 
@@ -29,10 +29,6 @@ fn charge(work: &mut usize, cost: Option<usize>) -> Mapping<()> {
 
 fn profile_cost(corners: usize) -> Option<usize> {
     corners.checked_mul(corners)?.checked_mul(2)
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
 fn along([x, y, z]: [f64; 3], amount: f64, [dx, dy, dz]: [f64; 3]) -> [f64; 3] {
@@ -272,7 +268,13 @@ impl Outline {
 
     fn covers(&self, profile: &Ring) -> Mapping<bool> {
         let tolerance = self.outer.tolerance().max(profile.tolerance());
-        let extent = |normal: Point, offset: f64| ring_extent(profile, normal, offset);
+        let extent = |axis: Point, offset: f64| {
+            Affine {
+                constant: -offset,
+                axis,
+            }
+            .range(profile)
+        };
         match self.convex_cover(tolerance, extent) {
             Some(false) => return Ok(false),
             Some(true) => {}
@@ -306,10 +308,13 @@ impl Outline {
 
     fn covers_disk(&self, center: Point, radius: f64) -> bool {
         let tolerance = self.outer.tolerance().max(disk_tolerance(center, radius));
-        let extent = |normal: Point, offset: f64| {
-            let side = dot2(center, normal) - offset;
-            let spread = radius * normal[0].hypot(normal[1]);
-            [side - spread, side + spread]
+        let disk = Shape::Disk { center, radius };
+        let extent = |axis: Point, offset: f64| {
+            Affine {
+                constant: -offset,
+                axis,
+            }
+            .range_over(&disk)
         };
         let clear = |ring: &Ring| {
             ring.edges()
@@ -328,15 +333,6 @@ impl Outline {
             .iter()
             .all(|hole| clear(hole) && !hole.contains(center))
     }
-}
-
-fn ring_extent(ring: &Ring, normal: Point, offset: f64) -> [f64; 2] {
-    ring.0
-        .iter()
-        .map(|point| dot2(*point, normal) - offset)
-        .fold([f64::INFINITY, f64::NEG_INFINITY], |[l, h], v| {
-            [l.min(v), h.max(v)]
-        })
 }
 
 fn disk_tolerance([x, y]: Point, radius: f64) -> f64 {
@@ -649,7 +645,7 @@ fn read_face(
         axis: signed.axis.map(|a| a / denominator),
     });
     let normal_unit =
-        cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(normal))
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(normal))
             .ok_or("a face plane normal has zero length")?;
     let [face_x, face_y]: [[f64; 3]; 2] = normal_unit.derived_basis().map(|v| (*v.as_raw()).into());
     let chart = |point: [f64; 3]| {

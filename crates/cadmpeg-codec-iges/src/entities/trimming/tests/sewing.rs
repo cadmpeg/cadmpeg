@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Type 144 trimmed-surface relaxation and solid sewing tests.
 
+use cadmpeg_check::validate::validate_neutral_for_decode;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{BodyKind, Face, Sense};
-use cadmpeg_ir::validate::validate_neutral_for_decode;
 use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -885,4 +885,31 @@ FACE2 144,13,1,0,23;",
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);
     assert_eq!(geometry.edges.len(), 4);
+}
+
+#[test]
+fn two_boxes_touching_along_one_edge_form_two_solids() {
+    let mut entities = Vec::new();
+    for origin in [[0.0, 0.0, 0.0], [10.0, 10.0, 0.0]] {
+        push_box_144(
+            &mut entities,
+            BoxTestSpec {
+                origin,
+                size: [10.0, 10.0, 10.0],
+                child_status: "00000000",
+                pcurve_status: "00000000",
+                use_126_curves: false,
+                pcurve_only_face_zero: false,
+                omit_top_face: false,
+            },
+        );
+    }
+    let result = decode(owned_test_file(&entities));
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert!(result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| body.kind == BodyKind::Solid));
 }

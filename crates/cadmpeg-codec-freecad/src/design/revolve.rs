@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
 use super::operand::{
     allow_multi, face_maker_class, Links, ReadBoolean, ReadMultiFace, ReadProfile, ReadSelection,
@@ -104,7 +104,7 @@ pub(super) fn read(
             .filter(|angle| angle.get() > 0.0)
             .and_then(|angle| PositiveAngle::new(angle.get().to_radians())))
     };
-    let mode = required!(super::enumeration_selector(ctx, properties, "Type", 0)?);
+    let mode = required!(super::enumeration_selector(properties, "Type", 0));
     let midplane = if kind.starts_with("PartDesign::") {
         let midplane = required!(super::bool_selector(ctx, properties, "Midplane", false)?);
         if mode != 0 && midplane {

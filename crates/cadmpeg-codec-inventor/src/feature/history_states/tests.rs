@@ -436,7 +436,7 @@ fn extrude_record() -> crate::feature::operation::Operation {
     crate::feature::operation::Operation::Extrude {
         profile_normal: None,
         profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
-        direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        direction: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
         origin: ExtrudeOrigin::ProfilePlane,
         extent: Box::new(Extent::One(Side {
             termination: Termination::Blind(
@@ -657,4 +657,26 @@ fn result_wrapper_link_supplies_a_non_base_feature_body_key() {
     );
     assert_eq!(records[0].binding, Binding::Bound);
     assert_eq!(records[0].body_key, Some(7));
+}
+
+#[test]
+fn each_reader_that_a_work_limit_cut_charges_one_loss() {
+    let projection = Projection {
+        cut: vec![
+            (StateReader::TreatmentEdges, 2),
+            (StateReader::StepEffects, 1),
+        ],
+        ..Projection::without_records(None)
+    };
+    let codes = losses(&projection)
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [
+            crate::loss::InventorLossCode::FeatureInputStateBounded.kind(),
+            crate::loss::InventorLossCode::FeatureInputStateBounded.kind(),
+        ]
+    );
 }

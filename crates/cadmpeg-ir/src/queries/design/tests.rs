@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use super::DesignRecords;
 use crate::document::CadIr;
 use crate::ids::BodyId;
-use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
-use crate::validate::design::fixture::{document, id};
+use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
+use crate::test_support::design::{document, id};
 
 #[test]
 fn a_file_spans_its_unplaced_embedded_definitions_by_file_key() {

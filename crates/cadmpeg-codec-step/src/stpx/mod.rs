@@ -14,16 +14,16 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::UnitSystem;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{ContainerKind, ContainerSummary, SourceFidelity};
 use roxmltree::{Document, Node, ParsingOptions};
 
@@ -33,9 +33,17 @@ use crate::ids::{self, key_word, kind};
 use crate::loss::StepLossCode;
 use crate::reader::product::{document_definition_id, MAX_OCCURRENCES};
 
+mod pmi;
+mod write;
 mod xml;
 
+pub(crate) use write::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
+
 const DEFAULT_XML_NODES_LIMIT: u32 = 2_000_000;
+
+fn is_supported_or_benign_root(name: &str) -> bool {
+    SUPPORTED_OR_BENIGN_ROOTS.contains(&name) || pmi::SUPPORTED_PMI_ROOTS.contains(&name)
+}
 
 /// Metadata-only or benign structural root element names inside
 /// `AP242DataContainer` that do not carry geometry or PMI dropped by this
@@ -166,7 +174,7 @@ pub(crate) fn inspect(
             match name {
                 "Part" => part_count += 1,
                 "File" => file_count += 1,
-                _ if !SUPPORTED_OR_BENIGN_ROOTS.contains(&name) => {
+                _ if !is_supported_or_benign_root(name) => {
                     *unknown_counts.entry(name).or_default() += 1;
                 }
                 _ => {}
@@ -218,7 +226,7 @@ pub(crate) fn inspect(
             notes.insert(0, format!("root {}", zip.root_name));
             losses.extend(archive::recovery::losses(&zip.archive));
             losses.extend(archive::excluded_root_losses(zip));
-            return Ok(ContainerSummary::classified(
+            return Ok(ContainerSummary::new(
                 DialectLayers::of(matched),
                 ContainerKind::Zip,
                 zip_entries,
@@ -228,7 +236,7 @@ pub(crate) fn inspect(
         }
     };
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(matched),
         kind,
         entries,
@@ -303,6 +311,7 @@ pub(crate) fn decode(
     extract_header_attributes(root_el, &mut source_attributes, &mut body.losses);
 
     let mut index = XmlIndex::default();
+    let mut pmi_collector = pmi::PmiCollector::default();
     let mut parts: Vec<Node<'_, '_>> = Vec::new();
     let mut unsupported_counts: BTreeMap<&str, usize> = BTreeMap::new();
 
@@ -326,12 +335,16 @@ pub(crate) fn decode(
                 "RepresentationContext" => index.add_representation_context(el),
                 "ComponentPlacement" => index.add_component_placement(el),
                 "Part" => parts.push(el),
+                _ if pmi::SUPPORTED_PMI_ROOTS.contains(&name) => {
+                    pmi_collector.visit_container_child(el);
+                }
                 _ if !SUPPORTED_OR_BENIGN_ROOTS.contains(&name) => {
                     *unsupported_counts.entry(name).or_default() += 1;
                 }
                 _ => {}
             }
         }
+        pmi_collector.scan_nested_pmi(container);
     }
 
     let (default_units, default_scale_to_mm, unit_stated) = index.default_length_unit();
@@ -706,7 +719,7 @@ pub(crate) fn decode(
         source_attributes,
     ));
 
-    resolve_external_part21_members(
+    let target_registry = resolve_external_part21_members(
         ctx,
         token,
         &opened.package,
@@ -715,6 +728,21 @@ pub(crate) fn decode(
         &mut body.losses,
         &mut body.notes,
     )?;
+
+    let view_def_by_uid: HashMap<&str, ProductDefinitionId> = views
+        .iter()
+        .filter_map(|v| v.uid.map(|u| (u, v.def_id.clone())))
+        .collect();
+    let pmi_ctx = pmi::PmiDecodeContext {
+        collector: &pmi_collector,
+        index: &index,
+        package: &opened.package,
+        targets: &target_registry,
+        view_def_by_uid: &view_def_by_uid,
+        default_scale_to_mm,
+        default_unit_stated: unit_stated,
+    };
+    pmi::decode_pmi(ctx, &pmi_ctx, &mut ir, &mut body.losses);
 
     let mut decoded = Decoded {
         ir,
@@ -1445,9 +1473,10 @@ fn resolve_external_part21_members(
     source_fidelity: &mut SourceFidelity,
     losses: &mut Vec<LossNote>,
     notes: &mut Vec<String>,
-) -> Result<(), CodecError> {
+) -> Result<pmi::Part21TargetRegistry, CodecError> {
     let initial_def_count = ir.model.product_definitions.len();
     let mut resolved_members: HashMap<String, ResolvedMember> = HashMap::new();
+    let mut target_registry = pmi::Part21TargetRegistry::default();
 
     for def_idx in 0..initial_def_count {
         let doc = match &ir.model.product_definitions[def_idx].storage {
@@ -1530,6 +1559,7 @@ fn resolve_external_part21_members(
                 continue;
             }
         };
+        let member_hints = pmi::Part21MemberHints::from_exchange(&exchange);
         let mut part_decoded = match crate::reader::decode_exchange(
             member_bytes,
             exchange,
@@ -1647,6 +1677,14 @@ fn resolve_external_part21_members(
             None => Storage::Embedded,
         };
 
+        let member_target_index = pmi::Part21TargetIndex::build(
+            entry_name.to_owned(),
+            view_def_id.clone(),
+            member_hints,
+            &part_decoded.ir,
+        );
+        target_registry.insert(member_target_index);
+
         let part_body = part_decoded.append_to(ir, source_fidelity, part_file_key)?;
         losses.extend(part_body.losses);
         notes.push(format!(
@@ -1655,8 +1693,12 @@ fn resolve_external_part21_members(
         resolved_members.insert(entry_name.to_owned(), ResolvedMember::Attached(view_def_id));
     }
 
-    Ok(())
+    Ok(target_registry)
 }
 
 #[cfg(test)]
+mod pmi_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod write_tests;

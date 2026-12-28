@@ -22,12 +22,15 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::transform::Transform;
 
+use super::segment_records::{SegmentRecords, StoredRecord};
 use crate::compact_matrix::CompactMatrix;
+use crate::native::AssemblyConstraintGeometryRecord as GeometryCopy;
 use crate::reader::Cursor;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
-use crate::rse::{DatabaseState, RecordReferenceTargets, RseInventory, SegmentKind};
+use crate::rse::{DatabaseState, RseInventory, SegmentKind};
 
 pub(crate) const CONSTRAINT_NODE_TYPE: [u8; 16] = [
     0x47, 0xf0, 0x86, 0x4e, 0xd1, 0x11, 0xc3, 0x6c, 0x00, 0x08, 0x5c, 0xbb, 0x0f, 0xed, 0xdc, 0x09,
@@ -219,44 +222,6 @@ pub(crate) struct ConstraintSide<'a> {
     pub(crate) suffix: View<'a>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum GeometryCopy {
-    Plane {
-        origin: [f64; 3],
-        u: [f64; 3],
-        v: [f64; 3],
-    },
-    Line {
-        point: [f64; 3],
-        direction: [f64; 3],
-    },
-    Direction {
-        direction: [f64; 3],
-    },
-    Point {
-        point: [f64; 3],
-    },
-    Circle {
-        centre: [f64; 3],
-        normal: [f64; 3],
-        major: [f64; 3],
-        radius: f64,
-    },
-    Cylinder {
-        radius: f64,
-        point: [f64; 3],
-        axis: [f64; 3],
-    },
-    /// A right-handed frame: origin and the x, y, and z axes.
-    Frame {
-        origin: [f64; 3],
-        x_axis: [f64; 3],
-        y_axis: [f64; 3],
-        z_axis: [f64; 3],
-    },
-    Unread,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct ParameterHolder {
     pub(crate) role: u16,
@@ -281,18 +246,12 @@ pub(crate) fn inventory<'a>(
     let Some(epoch) = Epoch::of(save_major) else {
         return Ok(inventory);
     };
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::AmDc {
-            continue;
-        }
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.record_tables(&[SegmentKind::AmDc]) {
         read_segment(
             ctx,
             segment.pair.token.as_str(),
             segment.pair.token.key(),
-            segment.version_major(),
+            version,
             table,
             epoch,
             &mut inventory,
@@ -311,7 +270,7 @@ pub(crate) fn save_major(document: &RseInventory<'_>) -> Option<u8> {
 }
 
 struct PartialNode<'a> {
-    record: RecordRef<'a>,
+    record: StoredRecord<'a>,
     header_value: u32,
     header_id: u16,
     label_reference: u32,
@@ -329,70 +288,19 @@ struct PartialNode<'a> {
     suffix: View<'a>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct RecordRef<'a> {
-    ordinal: u32,
-    type_id: [u8; 16],
-    payload: View<'a>,
-}
-
-struct Segment<'a> {
-    token: String,
-    targets: RecordReferenceTargets,
-    by_ordinal: HashMap<u32, RecordRef<'a>>,
-}
-
-impl<'a> Segment<'a> {
-    fn new(token: &str, version: Option<u8>, records: Vec<RecordRef<'a>>) -> Self {
-        let mut targets = RecordReferenceTargets::default();
-        if let Some(version) = version {
-            targets.add_segment(token, version, records.iter().map(|record| record.ordinal));
-        }
-        let by_ordinal = records
-            .into_iter()
-            .map(|record| (record.ordinal, record))
-            .collect();
-        Self {
-            token: token.to_owned(),
-            targets,
-            by_ordinal,
-        }
-    }
-
-    fn resolve(&self, reference: u32) -> Option<u32> {
-        self.targets.resolve(&self.token, reference)
-    }
-}
-
 fn read_segment<'a>(
     ctx: &DecodeContext<'a>,
     token: &str,
     token_key: &cadmpeg_ir::ids::IdentityKey,
-    version: Option<u8>,
+    version: u8,
     table: &RseRecordTable<'a>,
     epoch: Epoch,
     inventory: &mut ConstraintInventory<'a>,
 ) -> Result<(), CodecError> {
-    let segment = Segment::new(
-        token,
-        version,
-        table
-            .records
-            .iter()
-            .map(|record| RecordRef {
-                ordinal: record.ordinal,
-                type_id: record.type_id,
-                payload: record.payload,
-            })
-            .collect(),
-    );
+    let segment = SegmentRecords::new(token, version, &table.records);
     let mut partials = Vec::new();
     for record in &table.records {
-        let frame = RecordRef {
-            ordinal: record.ordinal,
-            type_id: record.type_id,
-            payload: record.payload,
-        };
+        let frame = StoredRecord::from(record);
         if !is_node_type(frame.type_id) {
             continue;
         }
@@ -474,7 +382,7 @@ fn cursor_at<'a>(
 }
 
 fn resolve_typed(
-    segment: &Segment<'_>,
+    segment: &SegmentRecords<'_>,
     reference: u32,
     type_id: [u8; 16],
     field: &'static str,
@@ -501,8 +409,8 @@ fn resolve_typed(
 }
 
 fn parse_node_header<'a>(
-    segment: &Segment<'a>,
-    record: RecordRef<'a>,
+    segment: &SegmentRecords<'a>,
+    record: StoredRecord<'a>,
     epoch: Epoch,
 ) -> Result<PartialNode<'a>, CodecError> {
     let mut cursor = Cursor::scoped("Inventor", record.payload);
@@ -593,7 +501,7 @@ fn parse_node_header<'a>(
 
 fn join_node<'a>(
     ctx: &DecodeContext<'a>,
-    segment: &Segment<'a>,
+    segment: &SegmentRecords<'a>,
     partial: &PartialNode<'a>,
     epoch: Epoch,
     sides: &mut HashMap<u32, ConstraintSide<'a>>,
@@ -682,8 +590,8 @@ fn join_node<'a>(
 
 fn parse_side<'a>(
     ctx: &DecodeContext<'a>,
-    segment: &Segment<'a>,
-    record: RecordRef<'a>,
+    segment: &SegmentRecords<'a>,
+    record: StoredRecord<'a>,
     epoch: Epoch,
 ) -> Result<ConstraintSide<'a>, CodecError> {
     let payload = record.payload;
@@ -832,7 +740,7 @@ fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatri
     if list_count == expected {
         return Some(matrices);
     }
-    if steps == 1 && matrices.len() == 1 && is_identity(&matrices[0]) {
+    if steps == 1 && matrices.len() == 1 && matrices[0].rows() == Transform::identity().rows() {
         return Some(Vec::new());
     }
     None
@@ -843,20 +751,10 @@ fn level_matrix(cursor: &mut Cursor<'_>) -> Option<CompactMatrix> {
     (matrix.rows()[3] == [0.0, 0.0, 0.0, 1.0]).then_some(matrix)
 }
 
-fn is_identity(matrix: &CompactMatrix) -> bool {
-    matrix.rows()
-        == [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-}
-
 fn parse_holder<'a>(
     ctx: &DecodeContext<'a>,
-    segment: &Segment<'a>,
-    record: RecordRef<'a>,
+    segment: &SegmentRecords<'a>,
+    record: StoredRecord<'a>,
     epoch: Epoch,
 ) -> Result<ParameterHolder, CodecError> {
     let payload = record.payload;
@@ -890,8 +788,8 @@ fn parse_holder<'a>(
 
 fn parse_parameter(
     ctx: &DecodeContext<'_>,
-    segment: &Segment<'_>,
-    record: RecordRef<'_>,
+    segment: &SegmentRecords<'_>,
+    record: StoredRecord<'_>,
     epoch: Epoch,
 ) -> Result<AssemblyParameter, CodecError> {
     let mut cursor = cursor_at(
@@ -1154,29 +1052,17 @@ mod tests {
             bytes.push(3);
             bytes
         }));
-        let by_ordinal: HashMap<u32, RecordRef<'_>> = records
-            .iter()
-            .enumerate()
-            .map(|(ordinal, (type_id, payload))| {
-                let ordinal = u32::try_from(ordinal).expect("record ordinal fits u32");
-                (
+        let segment = SegmentRecords::new(
+            "t",
+            19,
+            (0..)
+                .zip(&records)
+                .map(|(ordinal, (type_id, payload))| StoredRecord {
                     ordinal,
-                    RecordRef {
-                        ordinal,
-                        type_id: *type_id,
-                        payload: View::over_retained(payload),
-                    },
-                )
-            })
-            .collect();
-        let mut targets = RecordReferenceTargets::default();
-        let count = u32::try_from(records.len()).expect("record count fits u32");
-        targets.count_segment("t", (0..count).collect::<Vec<_>>());
-        let segment = Segment {
-            token: "t".to_owned(),
-            targets,
-            by_ordinal,
-        };
+                    type_id: *type_id,
+                    payload: View::over_retained(payload),
+                }),
+        );
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -1231,17 +1117,15 @@ mod tests {
     }
 
     #[test]
-    fn a_segment_without_a_registry_join_resolves_references_as_current() {
-        let records = [2u32, 5, 9]
-            .map(|ordinal| RecordRef {
-                ordinal,
-                type_id: CONSTRAINT_SIDE_TYPE,
-                payload: View::over_retained(&[]),
-            })
-            .to_vec();
-        let segment = Segment::new("t", None, records.clone());
+    fn an_old_segment_counts_its_stored_records() {
+        let records = [2u32, 5, 9].map(|ordinal| StoredRecord {
+            ordinal,
+            type_id: CONSTRAINT_SIDE_TYPE,
+            payload: View::over_retained(&[]),
+        });
+        let segment = SegmentRecords::new("t", 19, records);
         assert_eq!(segment.resolve(0x8000_0003), Some(2));
-        let counted = Segment::new("t", Some(15), records);
+        let counted = SegmentRecords::new("t", 15, records);
         assert_eq!(counted.resolve(0x8000_0003), Some(9));
     }
 }

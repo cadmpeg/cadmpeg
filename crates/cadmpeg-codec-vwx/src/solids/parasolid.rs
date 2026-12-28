@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -24,13 +25,15 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, PcurveId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream;
@@ -420,11 +423,7 @@ pub(crate) fn decode_xt_stream(
         &stream_name,
         &mut Admission(ctx),
     )?;
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut decoded.ir,
-        &decoded.completed_rail_orders,
-    )?;
+    decoded.state_rail_orders(ctx, None)?;
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decoded.ir,
         &decoded.unknowns,
@@ -446,7 +445,6 @@ pub(crate) fn decode_xt_stream(
         .iter()
         .chain(&facts.native)
         .chain(&facts.transfer)
-        .filter(|fact| fact.states_loss())
     {
         losses.push(VwxLossCode::SolidBodyPartial.note(format!("{label}: {fact}")));
     }
@@ -652,7 +650,7 @@ fn scale_topology(
                     return Ok(Err("non-finite scaled curve parameter range".to_owned()));
                 };
                 let Some(next) =
-                    cadmpeg_ir::topology::IncreasingParameterInterval::from_finite_endpoints(
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::from_finite_endpoints(
                         [new_lo, new_hi].into(),
                     )
                 else {
@@ -671,21 +669,12 @@ fn scale_topology(
     }
 
     // Map each pcurve to its owning face surface's parameter scales.
-    let shell_surface_by_face: BTreeMap<_, _> = geometry
-        .faces
-        .iter()
-        .map(|f| (f.id.clone(), f.surface.clone()))
-        .collect();
-    let face_by_loop: BTreeMap<_, _> = geometry
-        .loops
-        .iter()
-        .map(|l| (l.id.clone(), l.face.clone()))
-        .collect();
+    let records = TopologyRecords::new(geometry);
     let mut pcurve_scales: BTreeMap<PcurveId, [f64; 2]> = BTreeMap::new();
     for loop_ in &geometry.loops {
         if let cadmpeg_ir::topology::LoopBoundary::Vertex { pcurves, .. } = &loop_.boundary {
-            if let Some(surface_id) = shell_surface_by_face.get(&loop_.face) {
-                if let Some(&scales) = surface_scales.get(surface_id) {
+            if let Some(face) = records.faces(loop_.face.as_str()) {
+                if let Some(&scales) = surface_scales.get(&face.surface) {
                     for puse in pcurves {
                         if let Err(msg) =
                             record_pcurve_scale(&mut pcurve_scales, &puse.pcurve, scales)
@@ -698,13 +687,10 @@ fn scale_topology(
         }
     }
     for coedge in &geometry.coedges {
-        let Some(face_id) = face_by_loop.get(&coedge.owner_loop) else {
+        let Some(surface) = records.coedge_surface(coedge) else {
             continue;
         };
-        let Some(surface_id) = shell_surface_by_face.get(face_id) else {
-            continue;
-        };
-        let Some(&scales) = surface_scales.get(surface_id) else {
+        let Some(&scales) = surface_scales.get(&surface.id) else {
             continue;
         };
         for puse in &coedge.pcurves {
@@ -742,7 +728,7 @@ fn scale_topology(
                 ) else {
                     return Ok(Err("non-finite scaled edge interval".to_owned()));
                 };
-                let next = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                let next = cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(
                     [new_lo, new_hi].into(),
                 )
                 .map_err(|_| ())
@@ -767,7 +753,7 @@ fn scale_topology(
                 ) else {
                     return Ok(Err("non-finite scaled coedge curve range".to_owned()));
                 };
-                let Ok(next) = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                let Ok(next) = cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(
                     [new_lo, new_hi].into(),
                 ) else {
                     return Ok(Err("invalid scaled coedge curve range".to_owned()));

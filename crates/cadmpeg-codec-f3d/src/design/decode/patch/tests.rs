@@ -23,7 +23,7 @@ fn source_normal_prefixes_require_the_semantic_version_and_bounded_boolean() {
         .try_edit(|draft| {
             draft.byte_offset = 17;
             draft.reference_count_offset = 26;
-            draft.paired_byte_offset = 145;
+            draft.paired_byte_offset = 147;
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })
@@ -41,7 +41,7 @@ fn source_normal_prefixes_require_the_semantic_version_and_bounded_boolean() {
         let raw: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>> =
             json::from_value(cadmpeg_core::json!(hex)).unwrap();
         assert_eq!(raw.len(), 36);
-        let mut bytes = vec![0; 145];
+        let mut bytes = vec![0; 147];
         bytes[17..53].copy_from_slice(&raw);
         let normal = surface_patch_normal(&bytes, &scope, Some((PATCH_GUID, 7)));
         assert_eq!(

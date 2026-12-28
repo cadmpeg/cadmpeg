@@ -9,16 +9,17 @@ use std::fmt;
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::{CodecError, ContainerEntry};
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::archive::{self, Package};
 use crate::encodings::{
-    is_ap242_bo_model_xml, is_ap242_domain_model_xml, is_part26_hdf5, is_part28_xml,
-    starts_with_step_magic,
+    has_ifc_file_schema, is_ap242_bo_model_xml, is_ap242_domain_model_xml, is_part26_hdf5,
+    is_part28_xml, starts_with_step_magic,
 };
 use crate::options::StepWriteOptions;
 use crate::parse;
@@ -153,7 +154,7 @@ impl StepCodec {
             Package::Gzip => cadmpeg_ir::ContainerKind::Iso10303Gzip,
             Package::Zip(zip) => return Ok(summarize_zip(&zip, inspected, references)),
         };
-        Ok(ContainerSummary::classified(
+        Ok(ContainerSummary::new(
             DialectLayers::of(inspected.matched),
             kind,
             inspected.entries,
@@ -175,7 +176,7 @@ impl StepCodec {
         decoded.ir.state_root_definition(
             ctx,
             reader::product::document_definition_id(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }
@@ -194,7 +195,7 @@ impl StepCodec {
         })?;
         drop(arena);
         CodecBackend::record_codec_digests(self, ctx, token, &mut decoded)?;
-        cadmpeg_ir::codec::DecodeResult::from_decoded_with(
+        cadmpeg_ir::codec::DecodeResult::from_decoded(
             ctx,
             decoded,
             <Self as CodecBackend>::FORMAT,
@@ -215,13 +216,21 @@ impl CodecBackend for StepCodec {
         let prefix = prefix.window();
 
         if starts_with_step_magic(prefix) {
-            return Ok(Confidence::High);
+            return Ok(if has_ifc_file_schema(prefix) {
+                Confidence::No
+            } else {
+                Confidence::High
+            });
         }
         let gzip_head = compression::gzip_start(prefix);
-        if starts_with_step_magic(&gzip_head)
-            || is_ap242_bo_model_xml(&gzip_head)
-            || is_ap242_domain_model_xml(&gzip_head)
-        {
+        if starts_with_step_magic(&gzip_head) {
+            return Ok(if has_ifc_file_schema(&gzip_head) {
+                Confidence::No
+            } else {
+                Confidence::Medium
+            });
+        }
+        if is_ap242_bo_model_xml(&gzip_head) || is_ap242_domain_model_xml(&gzip_head) {
             return Ok(Confidence::Medium);
         }
         if is_part26_hdf5(prefix) {
@@ -453,7 +462,8 @@ fn inspect_parsed_exchange(
         });
     }
     let external_dependencies = decoded.body.notes.iter().filter(|note| {
-        note.starts_with("external document ") || note.starts_with("external source ")
+        note.starts_with(reader::dependencies::EXTERNAL_DOCUMENT_NOTE_PREFIX)
+            || note.starts_with(reader::dependencies::EXTERNAL_SOURCE_NOTE_PREFIX)
     });
     let dependency_count = external_dependencies.clone().count();
     if dependency_count > 0 {
@@ -542,7 +552,7 @@ fn summarize_zip(
     losses.extend(archive::excluded_root_losses(zip));
     losses.extend(references.losses);
     notes.extend(references.notes);
-    ContainerSummary::classified(
+    ContainerSummary::new(
         DialectLayers::of(inspected.matched),
         cadmpeg_ir::ContainerKind::Iso10303Zip,
         entries,
@@ -637,5 +647,25 @@ mod tests {
             .classify_dialects(&mut Cursor::new(&zip_bytes), &InspectOptions::default())
             .expect("classify zip");
         assert_eq!(zip_dialects.as_ref(), zip_summary.dialects());
+    }
+
+    #[test]
+    fn yields_detection_for_ifc_schemas() {
+        let codec = StepCodec::default();
+        let comment = "/* ".to_owned() + &"c".repeat(1200) + " */\n";
+        for schema in ["IFC2X3", "IFC4", "IFC4X3_ADD2"] {
+            let source = format!(
+                "ISO-10303-21;\nHEADER;\n{comment}FILE_DESCRIPTION(('View'),'2;1');\nFILE_NAME('','','','','','','');\nFILE_SCHEMA (('{schema}'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+            );
+            assert_eq!(
+                cadmpeg_test_support::detection::confidence(&codec, source.as_bytes()),
+                Confidence::No,
+                "{schema}"
+            );
+            assert!(!crate::archive::is_exchange_member(
+                "model.ifc",
+                Some(source.as_bytes())
+            ));
+        }
     }
 }

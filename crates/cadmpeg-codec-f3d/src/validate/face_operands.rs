@@ -104,8 +104,10 @@ pub(super) fn validate_face_operands<'a>(
             operand.recipe_prefix_offset(),
         );
         let recipe_design_reference = recipe
-            .and_then(|recipe| recipe.record_index)
-            .map(|record_index| i64::from(record_index.value))
+            .and_then(|recipe| {
+                design::decode::own_reference::joining_faces(recipe, &operand.recipe_prefix_bytes)
+            })
+            .map(i64::from)
             .filter(|value| *value >= 0);
         let recipe_tags =
             ctx.recipe_tags
@@ -539,13 +541,7 @@ pub(super) fn validate_face_operands<'a>(
                                 records::recipes::ConstructionRecipeKind::Face
                                 | records::recipes::ConstructionRecipeKind::BoundedFace),
                             Some(design::DesignFeatureFamily::Assemble)
-                                if scope.kind()
-                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-                                    && design::assembly::legacy_as_built_421_generation(
-                                        scope.frame_length(),
-                                        scope.class_tag.as_str(),
-                                        scope.paired_class_tag.as_str(),
-                                    )
+                                if design::assembly::LegacyAsBuilt421Generation::for_scope(scope)
                                     .is_some() =>
                             {
                                 matches!(

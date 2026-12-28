@@ -1,15 +1,18 @@
 //! Reference-plane, reference-axis, reference-point, and coordinate-system geometry.
 
+use super::curve_cells::{identity, is_identity};
 use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
     parallel_plane_offset, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFrame,
 };
+use super::names::name_end;
 use super::scalars::FeatureObjects;
 use super::selections::{
     compact_component_path_end_at, component_face_reference_in_record, component_vector_markers,
 };
-use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
+use super::{is_class_token, CLASS_MARKER};
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::history::literals::parse_point3_mm;
 use crate::history::literals::{
     parse_dimension_display_length, valid_direction, valid_plane_frame, DisplayNumber,
@@ -27,8 +30,8 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -458,7 +461,7 @@ fn plane_data_head(lane: &FeatureInputLane, start: usize, end: usize) -> Option<
                 .checked_add(CLASS_MARKER.len() + 2 + class.name.len())
         })
         .collect::<HashSet<_>>();
-    (plane_name_end(payload, start)?..end.min(payload.len()))
+    (name_end(payload, start)?..end.min(payload.len()))
         .filter(|at| declared.contains(at) || behind_class_token(payload, *at))
         .find_map(|at| plane_data_head_at(payload, at))
 }
@@ -477,7 +480,7 @@ fn tagged_plane_data_frame(
     let payload = lane
         .native_payload
         .get(..end.min(lane.native_payload.len()))?;
-    let at = (plane_name_end(payload, start)?..payload.len()).find(|at| {
+    let at = (name_end(payload, start)?..payload.len()).find(|at| {
         at.checked_sub(PLANE_DATA_TOKEN_ZEROS + 2)
             .is_some_and(|zeros| zeros >= start)
             && behind_class_token(payload, *at)
@@ -510,13 +513,6 @@ fn tagged_plane_data_frame(
             reference_plane_frame_key(&minimal) == reference_plane_frame_key(&matrix)
         })
         .then_some((matrix, PlaneDataForm::MatrixAssumed))
-}
-
-fn plane_name_end(payload: &[u8], start: usize) -> Option<usize> {
-    let units = usize::from(*payload.get(start.checked_add(NAME_MARKER.len())?)?);
-    start
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)
 }
 
 /// Whether the bytes before `at` are six zero bytes and a class token.
@@ -605,10 +601,7 @@ fn resolved_reference_point(
     const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
 
     let object_id = name.object_id.and_then(ObjectId::value)?;
-    let name_start = usize::try_from(name.offset).ok()?;
-    let name_end = name_start
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
+    let name_end = name.end()?;
     let header = payload.get(name_end..name_end.checked_add(16)?)?;
     if header[..HEADER_ZEROS.len()] != HEADER_ZEROS
         || !SCHEMA_BYTES.contains(&header[HEADER_ZEROS.len()])
@@ -773,13 +766,7 @@ fn coordinate_system_numerical_frame(
     let Some(object_id) = name.object_id.and_then(ObjectId::value) else {
         return NumericalFrame::Absent;
     };
-    let Some(name_start) = usize::try_from(name.offset).ok() else {
-        return NumericalFrame::Absent;
-    };
-    let Some(name_end) = name_start
-        .checked_add(NAME_MARKER.len() + 1)
-        .and_then(|at| at.checked_add(name.value.encode_utf16().count().checked_mul(2)?))
-    else {
+    let Some(name_end) = name.end() else {
         return NumericalFrame::Absent;
     };
     let Some(end) = name_end.checked_add(cs_num::LEN) else {
@@ -961,11 +948,8 @@ fn coordinate_system_endpoint_origins(
         {
             return None;
         }
-        let selector = View::u32_le_at(record, prefix + ep_path_pre::SELECTOR)?;
-        let token = View::u32_le_at(record, prefix + ep_path_pre::TOKEN)?;
-        if matches!(selector, 0 | u32::MAX) || matches!(token, 0 | u32::MAX) {
-            return None;
-        }
+        identity(record, prefix + ep_path_pre::SELECTOR)?;
+        identity(record, prefix + ep_path_pre::TOKEN)?;
         let path_end = compact_component_path_end_at(record, marker)?;
         if record.get(path_end..path_end + 8)? != NULL_SLOT {
             return None;
@@ -983,10 +967,9 @@ fn coordinate_system_endpoint_origins(
         {
             return None;
         }
-        let object = View::u32_le_at(record, trailer + ep_path_suf::OBJECT_ID)?;
+        identity(record, trailer + ep_path_suf::OBJECT_ID)?;
         let handles = trailer.checked_add(ep_path_suf::HANDLES)?;
-        if matches!(object, 0 | u32::MAX)
-            || record.get(handles..handles + 8)? != HANDLES
+        if record.get(handles..handles + 8)? != HANDLES
             || record.get(
                 trailer + ep_path_suf::ZERO_BEFORE_GENERATION..trailer + ep_path_suf::GENERATION,
             )? != [0; 4]
@@ -996,10 +979,7 @@ fn coordinate_system_endpoint_origins(
         {
             return None;
         }
-        let generation = View::u32_le_at(record, trailer + ep_path_suf::GENERATION)?;
-        if matches!(generation, 0 | u32::MAX) {
-            return None;
-        }
+        let generation = identity(record, trailer + ep_path_suf::GENERATION)?;
         Some(CoordinateSystemOrigin {
             point: stored::point(record, trailer + ep_path_suf::ORIGIN)?,
             generation,
@@ -1041,10 +1021,7 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
                     extended: false,
                 });
             }
-            let stamp = View::u32_le_at(record, prefix + cs_pt::SOURCE_STAMP)?;
-            if stamp == 0 || stamp == u32::MAX {
-                return None;
-            }
+            identity(record, prefix + cs_pt::SOURCE_STAMP)?;
             let (object, generation, origin_offset, record_len, extended) = if record
                 .get(prefix + cs_pt::ZERO_SELECTOR..prefix + cs_pt::ONE_SELECTOR)
                 == Some(&[0; 2])
@@ -1085,11 +1062,8 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
                 && record.get(prefix + cs_ext::ZERO_BEFORE_ORIGIN..prefix + cs_ext::ORIGIN)
                     == Some(&[0; 8])
             {
-                let reference = View::u32_le_at(record, prefix + cs_ext::REFERENCE_ID)?;
-                let count = View::u32_le_at(record, prefix + cs_ext::REFERENCE_COUNT)?;
-                if matches!(reference, 0 | u32::MAX) || matches!(count, 0 | u32::MAX) {
-                    return None;
-                }
+                identity(record, prefix + cs_ext::REFERENCE_ID)?;
+                identity(record, prefix + cs_ext::REFERENCE_COUNT)?;
                 (
                     View::u32_le_at(record, prefix + cs_ext::OBJECT_ID)?,
                     View::u32_le_at(record, prefix + cs_ext::GENERATION)?,
@@ -1100,7 +1074,7 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
             } else {
                 return None;
             };
-            if object == 0 || generation == 0 || generation == u32::MAX {
+            if object == 0 || !is_identity(generation) {
                 return None;
             }
             Some(CoordinateSystemOrigin {
@@ -1194,10 +1168,9 @@ fn coordinate_system_component_path_origin(
     {
         return None;
     }
-    let object = View::u32_le_at(record, trailer + cs_path_suf::OBJECT_ID)?;
+    identity(record, trailer + cs_path_suf::OBJECT_ID)?;
     let handles = trailer.checked_add(cs_path_suf::HANDLES)?;
-    if matches!(object, 0 | u32::MAX)
-        || record.get(handles..handles + 8)? != HANDLES
+    if record.get(handles..handles + 8)? != HANDLES
         || record
             .get(trailer + cs_path_suf::ZERO_BEFORE_GENERATION..trailer + cs_path_suf::GENERATION)?
             != [0; 4]
@@ -1206,10 +1179,7 @@ fn coordinate_system_component_path_origin(
     {
         return None;
     }
-    let generation = View::u32_le_at(record, trailer + cs_path_suf::GENERATION)?;
-    if matches!(generation, 0 | u32::MAX) {
-        return None;
-    }
+    let generation = identity(record, trailer + cs_path_suf::GENERATION)?;
     Some((
         stored::point(record, trailer + cs_path_suf::ORIGIN)?,
         generation,
@@ -1511,10 +1481,7 @@ pub(crate) fn enrich_history_sketch_block_references(
 }
 
 fn sketch_block_definition_index(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
-    let name_end = usize::try_from(name.offset)
-        .ok()?
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
+    let name_end = name.end()?;
     View::u16_le_at(payload, name_end.checked_add(instance_tail::DEFINITION)?)
         .filter(|index| (1..0x7fff).contains(index))
 }
@@ -1722,9 +1689,7 @@ fn sketch_block_compact_local_id(
     record_end: usize,
 ) -> Option<u16> {
     let name_start = usize::try_from(name.offset).ok()?;
-    let name_end = name_start
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
+    let name_end = name.end()?;
     let header_start = name_end.checked_add(instance_tail::DEFINITION)?;
     let header = View::u16_le_at(payload, header_start)?;
     (sketch_block_record_local_id(payload, name_start, record_end)? == header).then_some(header)
@@ -2332,9 +2297,7 @@ fn legacy_offset_plane_face_alias(payload: &[u8]) -> Option<(usize, u32, u32)> {
             {
                 return None;
             }
-            let identity = View::u32_le_at(body, 73)?;
-            let owner = View::u32_le_at(body, 91)?;
-            (owner != 0 && owner != u32::MAX).then_some((offset, identity, owner))
+            Some((offset, View::u32_le_at(body, 73)?, identity(body, 91)?))
         })();
         let Some(alias) = alias else {
             continue;
@@ -2607,18 +2570,15 @@ fn frame_origin_contains_string(bytes: &[u8]) -> bool {
     let Some(origin) = bytes.get(..matrix_plane::NORMAL) else {
         return false;
     };
-    memchr::memmem::find_iter(origin, b"\xff\xfe\xff").any(|offset| {
-        let Some(&count) = origin.get(offset + 3) else {
-            return false;
-        };
-        let start = offset + 4;
-        count > 0
-            && origin
-                .get(start..start + usize::from(count) * 2)
-                .is_some_and(|text| {
-                    text.chunks_exact(2)
+    memchr::memmem::find_iter(origin, &STRING_MARKER).any(|offset| {
+        text_range(origin, offset)
+            .and_then(|text| origin.get(text))
+            .is_some_and(|text| {
+                !text.is_empty()
+                    && text
+                        .chunks_exact(2)
                         .all(|unit| unit[1] == 0 && (b' '..=b'~').contains(&unit[0]))
-                })
+            })
     })
 }
 

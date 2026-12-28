@@ -3,16 +3,44 @@
 //!
 //! The record modules describe data and do not see the document that holds
 //! it. What needs the document belongs here, above both.
+//!
+//! The resolvers read a value through the configuration that applies:
+//! [`dimension_value`](crate::CadIr::dimension_value) resolves a bound
+//! dimension from its parameter's cache,
+//! [`is_stateless`](crate::CadIr::is_stateless) decides which features have
+//! evaluations, and
+//! [`effective_transform`](crate::CadIr::effective_transform),
+//! [`effective_visibility`](crate::CadIr::effective_visibility),
+//! [`effective_suppression`](crate::CadIr::effective_suppression), and
+//! [`effective_display_color`](crate::CadIr::effective_display_color)
+//! resolve an instance's placement, visibility, and colour. They read any
+//! document.
+//!
+//! [`CadIr::design_dependencies`](crate::CadIr::design_dependencies) indexes
+//! the history, dependency edges, and states for read-only queries.
 
+pub mod body_placement;
+pub mod body_reach;
 pub mod carrier_display;
 pub mod carrier_use;
-pub(crate) mod design;
+pub mod configured;
+pub mod design;
 pub(crate) mod effective;
-pub(crate) mod entities;
-pub(crate) mod listed;
-pub(crate) mod process;
+#[doc(hidden)]
+pub mod entities;
+pub mod formulas;
+pub mod history;
+pub mod listed;
+pub mod outputs;
+pub mod placed;
+pub mod presence;
+pub mod process;
+pub(crate) mod resolve;
 pub mod state_view;
-pub(crate) mod states;
+pub mod states;
+pub mod symmetric;
+pub mod timeline;
+pub(crate) mod wire;
 
 use crate::design::dimension::ParameterRef;
 use crate::design::ids::{
@@ -22,7 +50,7 @@ use crate::design::refs::Member;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::report::check::{Finding, ValidationReport};
 
-pub use effective::ResolvedOccurrence;
+pub use effective::{DisplayQueries, ResolvedOccurrence};
 pub use entities::{ExtentIndex, GlobalRowHandle, TopologyArena};
 
 /// What drives a parameter whose value cannot be set.

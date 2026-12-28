@@ -95,7 +95,7 @@ pub(super) fn synthesis_and_dispositions(
 ) -> Result<(super::Synthesis, NativeDispositions), CodecError> {
     let displayed = with_own_display(document);
     let document = displayed.as_ref().unwrap_or(document);
-    let mut synthesis = super::degrade::synthesize_dropping(ctx, token, document, version)?;
+    let mut synthesis = super::assemblies::synthesize(ctx, token, document, version)?;
     let native = super::dispositions::native_dispositions(token, document, &synthesis, version);
     let appearances = AppearanceDrops::of(document, &synthesis);
     let presentation =

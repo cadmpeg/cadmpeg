@@ -4,9 +4,8 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
-};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceId, IdentityKey, OccurrenceId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -28,14 +27,7 @@ pub(crate) fn project(
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
         .collect::<HashMap<_, _>>();
-    let mut properties = HashMap::<&str, HashMap<&str, &GuiPropertyRecord>>::new();
-    for property in &gui.properties {
-        properties
-            .entry(property.owner.as_str())
-            .or_default()
-            .entry(property.name.as_str())
-            .or_insert(property);
-    }
+    let properties = gui.properties_by_name();
     let mut losses = Vec::new();
     for provider in &gui.providers {
         let Some(link) = provider

@@ -174,6 +174,25 @@ fn a_spline_whose_interior_fit_point_lies_off_the_curve_conflicts() {
     assert!(spline_conflict(&payload, record).contains("passes off a fit point"));
 }
 
+/// `docs/formats/sldprt.md` §2.3 gives the words that can stand before the knots of a spline.
+#[test]
+fn a_spline_reads_with_each_word_that_the_layout_admits_before_its_knots() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let ends = [(-1000.0_f64).to_le_bytes(); 2].concat();
+    let ends = memchr::memmem::find(&payload, &ends).unwrap();
+    let word = ends + 16 + 8;
+    assert_eq!(payload[word..word + 4], 9_u32.to_le_bytes());
+    for admitted in [9_u32, 11, 13, 15] {
+        payload[word..word + 4].copy_from_slice(&admitted.to_le_bytes());
+        let spline = read(&payload, record, &millimetres);
+        assert!(matches!(spline, Some(Ok(_))), "{admitted}");
+    }
+    for other in [0_u32, 7] {
+        payload[word..word + 4].copy_from_slice(&other.to_le_bytes());
+        assert!(spline_conflict(&payload, record).contains("9, 11, 13 or 15"));
+    }
+}
+
 fn head_word(payload: &mut [u8], at: usize, word: u16) {
     payload[at + head::SCHEMA..at + head::SCHEMA + 2].copy_from_slice(&word.to_le_bytes());
 }
@@ -321,6 +340,23 @@ fn a_helper_line_of_value_zero_joins_points_where_curves_end() {
     );
 }
 
+#[test]
+fn a_curve_record_of_a_deleted_entity_is_a_helper() {
+    let Sample {
+        mut payload, line, ..
+    } = sample();
+    let mut helper = |selector: u16| {
+        payload[line + SELECTOR..line + SELECTOR + 2].copy_from_slice(&selector.to_le_bytes());
+        helper_record(&payload, &SketchRecordLists::new(&payload), line, None)
+    };
+    for selector in [1, 5, 9, 13, 69, 133, 261, 325] {
+        assert_eq!(helper(selector), Some(Helper::Stated), "{selector}");
+    }
+    for selector in [4, 12, 65, 68, 132, 260] {
+        assert_eq!(helper(selector), None, "{selector}");
+    }
+}
+
 /// The u32 after a 48-byte head is `0` for a line that names its points otherwise.
 #[test]
 fn a_line_with_a_short_head_is_no_helper_line() {
@@ -332,7 +368,7 @@ fn a_line_with_a_short_head_is_no_helper_line() {
         head48::ATTRIBUTE_WORD,
         &head48::ATTRIBUTE_WORD_VALUE.to_le_bytes(),
     );
-    put(head48::LOCUS, &PROFILE_LOCUS);
+    put(head48::LOCUS, &[0x04, 0x00, 0x02, 0x00]);
     put(head48::SELECTOR, &5_u16.to_le_bytes());
     put(head48::UNIT, &head48::UNIT_VALUE.to_le_bytes());
     let starts = field_starts(&payload, 0)
@@ -378,6 +414,64 @@ fn a_fit_point_that_a_spline_passes_fast_is_on_the_spline() {
     let payload = spline_through(&[[a, b], [0.0, 0.0], [c, d]], &[0, 1, 2], &knots, &poles);
     let entity = read(&payload, last_curve(&payload), &millimetres);
     assert!(matches!(entity, Some(Ok(_))), "{entity:?}");
+}
+
+/// `docs/formats/sldprt.md` §2.3: the ends of a spline can trim a longer curve. The curve
+/// (t, t (1 - t)) / 10 m passes (0.025, 0.018 75) at t = 1/4 and (0.05, 0.025) at t = 1/2.
+#[test]
+fn the_endpoints_of_a_spline_trim_a_longer_curve() {
+    let poles = [[0.0, 0.0, 0.0], [0.05, 0.05, 0.0], [0.1, 0.0, 0.0]];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let ends = [[0.025, 0.018_75], [0.05, 0.025]];
+    let read = |places: &[[f64; 2]]| {
+        let payload = spline_through(places, &[0, 1], &knots, &poles);
+        read(&payload, last_curve(&payload), &millimetres)
+    };
+    let Some(Ok(entity)) = read(&ends) else {
+        panic!("a trimmed spline");
+    };
+    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+        panic!("a spline");
+    };
+    let PcurveNurbsPoles::Polynomial { points } = curve.pole_rows() else {
+        panic!("no weights");
+    };
+    let expected = [[25.0, 18.75], [37.5, 25.0], [50.0, 25.0]];
+    assert_eq!(points.len(), expected.len());
+    for (point, [u, v]) in points.iter().zip(expected) {
+        let point = point.get();
+        assert!((point.u - u).hypot(point.v - v) < 1e-5, "{points:?}");
+    }
+    let [start, end] = ends;
+    let off = [[start, [0.05, 0.026]], [end, start]];
+    for places in off {
+        let Some(Err(ChordConflict::SplineUnread(reason))) = read(&places) else {
+            panic!("no part of the curve");
+        };
+        assert!(reason.contains("ends off"));
+    }
+}
+
+/// A closed spline whose one endpoint point record stands away from its seam stays whole.
+#[test]
+fn a_closed_spline_with_one_endpoint_is_whole() {
+    let poles = [
+        [0.0, 0.0, 0.0],
+        [0.03, 0.0, 0.0],
+        [0.0, 0.03, 0.0],
+        [0.0; 3],
+    ];
+    let knots = [0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0];
+    let at = [0.011_25, 0.011_25];
+    let payload = spline_through(&[at], &[0, 0], &knots, &poles);
+    let entity = read(&payload, last_curve(&payload), &millimetres);
+    let Some(Ok(entity)) = entity else {
+        panic!("a closed spline: {entity:?}");
+    };
+    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+        panic!("a spline");
+    };
+    assert_eq!(curve.knots().to_vec(), knots);
 }
 
 #[test]
@@ -580,4 +674,30 @@ fn an_ellipse_record_names_its_center_and_the_ends_of_its_axes() {
     let (payload, _, record) = ellipse_sample(1, [0.01, 0.003]);
     let off = read(&payload, record, &millimetres);
     assert_eq!(off, Some(Err(ChordConflict::Ellipse)));
+}
+
+/// A line handle counts the projected lines too. The arcs after the lines are no part of the run.
+#[test]
+fn the_line_records_of_a_sketch_include_the_projected_ones() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let points = [
+        point(&mut payload, 0.0, 0.0),
+        point(&mut payload, 0.01, 0.0),
+        point(&mut payload, 0.0, 0.01),
+    ];
+    header(&mut payload, 3);
+    let first = curve(&mut payload, 1, 2, 0, None);
+    payload.extend([0; 14]);
+    let projected = point(&mut payload, 0.0, 0.0);
+    payload[projected + 35..projected + 37].copy_from_slice(&[0x41, 0x9d]);
+    let last = curve(&mut payload, 0, 2, 0, None);
+    let arc = curve(&mut payload, 1, 2, 1, Some(0));
+    let lines = Some(vec![first, projected, last]);
+    assert_eq!(line_records(&payload, points[0]), lines);
+    assert_eq!(line_records(&payload, arc), lines);
+    assert_eq!(line_records(&payload, 3), None);
+    // The count takes in the arc, so the run is not one of lines.
+    payload[first - 14..first - 10].copy_from_slice(&4_u32.to_le_bytes());
+    assert_eq!(line_records(&payload, points[0]), None);
 }

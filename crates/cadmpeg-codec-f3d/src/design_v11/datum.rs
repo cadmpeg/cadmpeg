@@ -260,7 +260,7 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
         offset_parent_witness(&work_plane(source.scope, &source.read.tolerances)?, value)?;
     let mut pick = match offset_recipe_parent_record(source) {
         Some(record) => read::named(PickTarget::Native { within: None }, record),
-        None => selections::picked(PickTarget::Native { within: None }),
+        None => Picked::new(PickTarget::Native { within: None }),
     };
     pick.witness = Some(witness);
     source.mark(
@@ -360,12 +360,7 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
                         .work_plane_for_identity(source.scope, selection.primary_identity)
                         .filter(|parent| parent.record_index != source.scope.record_index)?;
                     let parent_id = crate::record_ids::neutral_feature_id(parent_scope);
-                    if source
-                        .read
-                        .order
-                        .as_ref()
-                        .is_some_and(|order| !order.precedes(&parent_id, source.feature))
-                    {
+                    if !source.read.precedes_if_ordered(&parent_id, source.feature) {
                         return None;
                     }
                     let parent_frame = work_plane(parent_scope, &tolerances)?;
@@ -401,11 +396,9 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
             let (sketch, sketch_feature, sketch_frame) = source
                 .read
                 .sketch_for_scope(source.scope, profile.sketch_record_index)?;
-            if source
+            if !source
                 .read
-                .order
-                .as_ref()
-                .is_some_and(|order| !order.precedes(&sketch_feature, source.feature))
+                .precedes_if_ordered(&sketch_feature, source.feature)
             {
                 return None;
             }
@@ -759,7 +752,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
         };
         let parent = match parent {
             Some(witness) => {
-                let mut pick = selections::picked(PickTarget::Native { within: None });
+                let mut pick = Picked::new(PickTarget::Native { within: None });
                 pick.witness = Some(witness);
                 source.mark(
                     "value.element.value.inputs.1.reference.value.picks.value.0.witness",
@@ -1132,9 +1125,6 @@ fn path_rule_inputs(
                 return Err("its input is not a recipe selection with one registered type");
             };
             if cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe(design_type) {
-                if !has_extra && path_records.len() != 1 {
-                    return Err(TABLE);
-                }
                 resolved_paths.push(PathInput::Recipe(path));
                 continue;
             }
@@ -1326,6 +1316,10 @@ pub(super) fn axis(
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
     }
+    source.assume_frames(
+        axis::frames(source.scope),
+        "the line of the axis or a point of its inputs",
+    );
     for input in &mut axis.inputs {
         name_sketch_point(input, source);
     }
@@ -1431,7 +1425,7 @@ pub(super) fn point(
 
 fn point_reference(
     reference: &DesignWorkPointInput,
-    position: cadmpeg_ir::units::FinitePoint3,
+    position: cadmpeg_ir::scalar::FinitePoint3,
     source: &mut Source<'_>,
 ) -> OrderedSelection {
     let record = reference.record_index();

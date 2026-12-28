@@ -14,13 +14,14 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
+use crate::analytic::charts::{ConeChart, SphereChart, TorusChart};
 use crate::families::a5a8::records::{a5_surfaces_from_records, FreeformSurface};
 use crate::families::b2::records::{
     b2_adjacent_face_counted_owners_from_records, b2_circles_from_records,
@@ -29,10 +30,11 @@ use crate::families::b2::records::{
     b2_edge_nodes_from_records, b2_edge_parameters_from_records, b2_face_nodes_5f_from_records,
     b2_owner_identity_targets_from_records, b2_owner_packets_from_records,
     b2_plane_carriers_from_records, b2_plane_geometry, b2_sphere_geometry, b2_spheres_from_records,
-    b2_tori_from_records, b2_torus_geometry, b2_use_metadata_from_records, B2Circle,
-    B2Class25Descriptor, B2Cone, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
-    B2PlaneCarrier, B2Sphere, B2Torus, B2UseMetadata, B2_SINGLE_CHILD_ALLOCATION_PAYLOAD,
+    b2_tori_from_records, b2_torus_geometry, b2_use_metadata_from_records, ends_allocation_group,
+    B2Circle, B2Class25Descriptor, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
+    B2PlaneCarrier, B2UseMetadata, B2UseSense,
 };
+use crate::families::parameter_map::AffineMap;
 use crate::wire::bytes::{
     compact_int, persistent_ref, read_f64_array, AllocationReferenceEncoding,
 };
@@ -311,14 +313,15 @@ fn class23_affine_map_payload(payload: &[u8]) -> Option<ConsolidatedEdgeDefiniti
     {
         return None;
     }
-    if !source_range
-        .endpoints()
-        .into_iter()
-        .zip(target_range.endpoints())
-        .all(|(source, target)| {
-            (scale.get() * source + offset.get() - target).abs() <= tolerance.get()
-        })
-    {
+    let map = AffineMap {
+        scale: NonZeroReal::new(scale.get())?,
+        offset,
+    };
+    if !map.maps_interval(
+        source_range.endpoints(),
+        target_range.endpoints(),
+        |image, end| (image - end).abs() <= tolerance.get(),
+    ) {
         return None;
     }
     Some(ConsolidatedEdgeDefinitionData::Affine23 {
@@ -387,9 +390,9 @@ pub(crate) struct ResolvedConsolidatedEdgeBlock {
 struct ConsolidatedCarriers<'a> {
     cylinders: &'a [B2Cylinder],
     circles: &'a [B2Circle],
-    cones: &'a [B2Cone],
-    spheres: &'a [B2Sphere],
-    tori: &'a [B2Torus],
+    cones: &'a [ConeChart],
+    spheres: &'a [SphereChart],
+    tori: &'a [TorusChart],
     planes: &'a [B2PlaneCarrier],
     nurbs_surfaces: &'a [FreeformSurface],
     cylinder_by_pos: HashMap<usize, usize>,
@@ -409,9 +412,9 @@ impl<'a> ConsolidatedCarriers<'a> {
     fn new(
         cylinders: &'a [B2Cylinder],
         circles: &'a [B2Circle],
-        cones: &'a [B2Cone],
-        spheres: &'a [B2Sphere],
-        tori: &'a [B2Torus],
+        cones: &'a [ConeChart],
+        spheres: &'a [SphereChart],
+        tori: &'a [TorusChart],
         planes: &'a [B2PlaneCarrier],
         nurbs_surfaces: &'a [FreeformSurface],
     ) -> Self {
@@ -570,20 +573,13 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
     }
     let mut runs = Vec::new();
     for window in records.windows(6) {
-        let [pcurve0, pcurve1, parameters, use0, use1, node] = window else {
+        let [pcurve0, pcurve1, _, use0, _, _] = window else {
             continue;
         };
         if pcurve0.class() == 0x20
             && pcurve1.class() == 0x20
             && pcurve0.family() == pcurve1.family()
-            && parameters.family() == ConsolidatedFamily::B
-            && parameters.class() == 0x23
-            && use0.family() == ConsolidatedFamily::B
-            && use0.class() == 0x06
-            && use1.family() == ConsolidatedFamily::B
-            && use1.class() == 0x06
-            && node.family() == ConsolidatedFamily::B
-            && node.class() == 0x5e
+            && b_run(&window[2..], [0x23, 0x06, 0x06, 0x5e]).is_some()
             && records_are_contiguous(window)
         {
             if let (Some(edge), Some(use_run)) = (
@@ -625,25 +621,8 @@ pub(crate) fn consolidated_analytic_circle_edge_runs_from_records(
     let mut runs = Vec::new();
     for window in records.windows(6) {
         let candidate = (|| {
-            let [parameter, circle, definition, use0, use1, node] = window else {
-                return None;
-            };
-            if parameter.family() != ConsolidatedFamily::B
-                || parameter.class() != 0x18
-                || circle.family() != ConsolidatedFamily::B
-                || circle.class() != 0x19
-                || definition.family() != ConsolidatedFamily::B
-                || definition.class() != 0x23
-                || use0.family() != ConsolidatedFamily::B
-                || use0.class() != 0x06
-                || use1.family() != ConsolidatedFamily::B
-                || use1.class() != 0x06
-                || node.family() != ConsolidatedFamily::B
-                || node.class() != 0x5e
-                || !records_are_contiguous(window)
-            {
-                return None;
-            }
+            let [parameter, circle, _, use0, _, _] =
+                b_run(window, [0x18, 0x19, 0x23, 0x06, 0x06, 0x5e])?;
             let use_run = use_runs.get(&use0.byte_offset())?;
             let definition = use_run.definition.as_ref()?;
             let ConsolidatedEdgeDefinitionData::Affine23 {
@@ -713,23 +692,7 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
     let mut runs = Vec::new();
     for window in records.windows(5) {
         let candidate = (|| {
-            let [descriptor, definition, use0, use1, node] = window else {
-                return None;
-            };
-            if descriptor.family() != ConsolidatedFamily::B
-                || descriptor.class() != 0x18
-                || definition.family() != ConsolidatedFamily::B
-                || definition.class() != 0x25
-                || use0.family() != ConsolidatedFamily::B
-                || use0.class() != 0x06
-                || use1.family() != ConsolidatedFamily::B
-                || use1.class() != 0x06
-                || node.family() != ConsolidatedFamily::B
-                || node.class() != 0x5e
-                || !records_are_contiguous(window)
-            {
-                return None;
-            }
+            let [descriptor, _, use0, _, _] = b_run(window, [0x18, 0x25, 0x06, 0x06, 0x5e])?;
             let use_run = use_runs.get(&use0.byte_offset())?;
             let definition = use_run.definition.as_ref()?;
             if definition.frame.flag != crate::wire::records::ConsolidatedFrameFlag::Flag03
@@ -755,165 +718,128 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
     Ok(runs)
 }
 
+/// The records of `window` where they are contiguous B-family records of
+/// `classes`.
+fn b_run<const N: usize>(
+    window: &[ConsolidatedRecord],
+    classes: [u8; N],
+) -> Option<&[ConsolidatedRecord; N]> {
+    let run = <&[ConsolidatedRecord; N]>::try_from(window).ok()?;
+    (run.iter()
+        .zip(classes)
+        .all(|(record, class)| record.family() == ConsolidatedFamily::B && record.class() == class)
+        && records_are_contiguous(run))
+    .then_some(run)
+}
+
+/// The two uses and the node of an edge, where `chained` accepts the references
+/// that they store.
+fn edge_use_run(
+    data: &[u8],
+    uses: &[ConsolidatedRecord],
+    node: &ConsolidatedRecord,
+    definition: Option<&ConsolidatedRecord>,
+    chained: impl Fn(&[B2UseMetadata; 2], &B2EdgeNode) -> bool,
+) -> Result<Option<ConsolidatedEdgeUseRun>, CodecError> {
+    let Some(node) = b2_edge_nodes_from_records(data, std::slice::from_ref(node)).next() else {
+        return Ok(None);
+    };
+    let Ok(uses) = <[B2UseMetadata; 2]>::try_from(b2_use_metadata_from_records(data, uses)) else {
+        return Ok(None);
+    };
+    if !chained(&uses, &node) {
+        return Ok(None);
+    }
+    let definition = definition
+        .and_then(|record| {
+            let class = ConsolidatedEdgeDefinitionClass::try_from(record.class()).ok()?;
+            Some((record, record.payload()?, class))
+        })
+        .map(|(record, payload, class)| {
+            Ok::<_, CodecError>(ConsolidatedEdgeDefinition {
+                frame: ConsolidatedRawFrame::from_record(record, data[payload].to_vec())?,
+                class,
+            })
+        })
+        .transpose()?;
+    Ok(Some(ConsolidatedEdgeUseRun {
+        definition,
+        uses,
+        node,
+    }))
+}
+
+/// Whether the uses name the parameters 1 and 2 and the two children of the
+/// compact class-`0x24` definition with `operand`.
+fn uses_name_children(uses: &[B2UseMetadata; 2], operand: u32) -> bool {
+    let [Some(first), Some(second)] = [1, 2].map(|child| operand.checked_add(child)) else {
+        return false;
+    };
+    uses[0].references() == Some(&[1, first][..])
+        && uses[1].references() == Some(&[2, second][..])
+        && uses[0].sense() == Some(B2UseSense::Sense88)
+        && uses[1].sense() == Some(B2UseSense::Sense84)
+}
+
 pub(crate) fn consolidated_edge_use_runs_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<ConsolidatedEdgeUseRun>, CodecError> {
+    let compact_operand = |record: &ConsolidatedRecord| {
+        (record.class() == 0x24)
+            .then(|| class24_compact_operand(&data[record.payload()?]))
+            .flatten()
+    };
     let mut runs = Vec::new();
     for (index, window) in records.windows(3).enumerate() {
-        let [use0, use1, node_record] = window else {
+        let Some([_, _, node]) = b_run(window, [0x06, 0x06, 0x5e]) else {
             continue;
         };
-        if use0.family() != ConsolidatedFamily::B
-            || use0.class() != 0x06
-            || use1.family() != ConsolidatedFamily::B
-            || use1.class() != 0x06
-            || node_record.family() != ConsolidatedFamily::B
-            || node_record.class() != 0x5e
-            || !records_are_contiguous(window)
-        {
-            continue;
-        }
-
-        let Some(node_value) =
-            b2_edge_nodes_from_records(data, std::slice::from_ref(node_record)).next()
-        else {
-            continue;
-        };
-        let parsed_uses = b2_use_metadata_from_records(data, &window[..2]);
-        let candidate = (|| {
-            let node = node_value;
-            let [first, second] = parsed_uses.as_slice() else {
-                return None;
-            };
-            let uses = [first, second];
-            let identity_chain_consistent = node
-                .curve_ref
-                .checked_sub(2)
-                .zip(node.curve_ref.checked_sub(1))
-                .is_some_and(|(first, second)| {
-                    uses[0].references() == Some(&[first, second][..])
-                        && uses[1].references() == Some(&[second, node.curve_ref][..])
-                })
-                && [node.start_parameter_ref, node.end_parameter_ref] == [2, 1];
-            let definition = index
-                .checked_sub(1)
-                .and_then(|preceding| records.get(preceding))
-                .filter(|record| {
-                    record.source_index() == use0.source_index()
-                        && record.source_range().end == use0.source_range().start
-                        && record.family() == ConsolidatedFamily::B
-                        && matches!(record.class(), 0x23..=0x25)
-                });
-            if let Some(operand) = definition
-                .filter(|record| record.class() == 0x24)
-                .and_then(ConsolidatedRecord::payload)
-                .and_then(|payload| class24_compact_operand(&data[payload]))
-            {
-                let first = operand.checked_add(1)?;
-                let second = operand.checked_add(2)?;
-                if uses[0].references() != Some(&[1, first][..])
-                    || uses[1].references() != Some(&[2, second][..])
-                    || uses[0].sense() != Some(crate::families::b2::records::B2UseSense::Sense88)
-                    || uses[1].sense() != Some(crate::families::b2::records::B2UseSense::Sense84)
-                {
-                    return None;
-                }
-            }
-            identity_chain_consistent.then_some((definition, node))
-        })();
-        let Some((definition_record, node)) = candidate else {
-            continue;
-        };
-        let definition = match definition_record.and_then(|record| {
-            Some((
-                record,
-                record.payload()?,
-                ConsolidatedEdgeDefinitionClass::try_from(record.class()).ok()?,
-            ))
-        }) {
-            Some((record, payload, class)) => Some(ConsolidatedEdgeDefinition {
-                frame: ConsolidatedRawFrame::from_record(record, data[payload].to_vec())?,
-                class,
-            }),
-            None => None,
-        };
-        let uses = parsed_uses
-            .try_into()
-            .map_err(|_| CodecError::malformed("edge use chain must contain two uses"))?;
-        runs.push(ConsolidatedEdgeUseRun {
-            definition,
-            uses,
+        let definition = index
+            .checked_sub(1)
+            .and_then(|preceding| records.get(preceding))
+            .filter(|record| {
+                records_are_contiguous(&records[index - 1..=index])
+                    && record.family() == ConsolidatedFamily::B
+                    && matches!(record.class(), 0x23..=0x25)
+            });
+        runs.extend(edge_use_run(
+            data,
+            &window[..2],
             node,
-        });
+            definition,
+            |uses, node| {
+                node.curve_ref
+                    .checked_sub(2)
+                    .zip(node.curve_ref.checked_sub(1))
+                    .is_some_and(|(first, second)| {
+                        uses[0].references() == Some(&[first, second][..])
+                            && uses[1].references() == Some(&[second, node.curve_ref][..])
+                    })
+                    && [node.start_parameter_ref, node.end_parameter_ref] == [2, 1]
+                    && definition
+                        .and_then(compact_operand)
+                        .is_none_or(|operand| uses_name_children(uses, operand))
+            },
+        )?);
     }
     for window in records.windows(4) {
-        let [node_record, definition_record, use0, use1] = window else {
+        let Some([node, definition, _, _]) = b_run(window, [0x5e, 0x24, 0x06, 0x06]) else {
             continue;
         };
-        if node_record.family() != ConsolidatedFamily::B
-            || node_record.class() != 0x5e
-            || definition_record.family() != ConsolidatedFamily::B
-            || definition_record.class() != 0x24
-            || use0.family() != ConsolidatedFamily::B
-            || use0.class() != 0x06
-            || use1.family() != ConsolidatedFamily::B
-            || use1.class() != 0x06
-            || !records_are_contiguous(window)
-        {
-            continue;
-        }
-
-        let Some(node_value) =
-            b2_edge_nodes_from_records(data, std::slice::from_ref(node_record)).next()
-        else {
+        let Some(operand) = compact_operand(definition) else {
             continue;
         };
-        let parsed_uses = b2_use_metadata_from_records(data, &window[2..]);
-        let candidate = (|| {
-            let node = node_value;
-            let [first, second] = parsed_uses.as_slice() else {
-                return None;
-            };
-            let uses = [first, second];
-            let payload = &data[definition_record.payload()?];
-            let operand = class24_compact_operand(payload)?;
-            let identity_chain_consistent = operand
-                .checked_add(1)
-                .zip(operand.checked_add(2))
-                .is_some_and(|(first, second)| {
-                    uses[0].references() == Some(&[node.start_parameter_ref, first][..])
-                        && uses[1].references() == Some(&[node.end_parameter_ref, second][..])
-                })
-                && [node.start_parameter_ref, node.end_parameter_ref] == [1, 2]
-                && uses[0].sense() == Some(crate::families::b2::records::B2UseSense::Sense88)
-                && uses[1].sense() == Some(crate::families::b2::records::B2UseSense::Sense84);
-            if !identity_chain_consistent {
-                return None;
-            }
-            Some((definition_record, node))
-        })();
-        let Some((definition_record, node)) = candidate else {
-            continue;
-        };
-        let Some(payload) = definition_record.payload() else {
-            continue;
-        };
-        let Ok(class) = ConsolidatedEdgeDefinitionClass::try_from(definition_record.class()) else {
-            continue;
-        };
-        let definition = Some(ConsolidatedEdgeDefinition {
-            frame: ConsolidatedRawFrame::from_record(definition_record, data[payload].to_vec())?,
-            class,
-        });
-        let uses = parsed_uses
-            .try_into()
-            .map_err(|_| CodecError::malformed("edge use chain must contain two uses"))?;
-        runs.push(ConsolidatedEdgeUseRun {
-            definition,
-            uses,
+        runs.extend(edge_use_run(
+            data,
+            &window[2..],
             node,
-        });
+            Some(definition),
+            |uses, node| {
+                [node.start_parameter_ref, node.end_parameter_ref] == [1, 2]
+                    && uses_name_children(uses, operand)
+            },
+        )?);
     }
     Ok(runs)
 }
@@ -1116,10 +1042,7 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
     allocation_scopes.push(Vec::new());
     let mut allocation_locations = HashMap::new();
     for (index, record) in records.iter().enumerate() {
-        if index > 0
-            && (records[index - 1].source_index() != record.source_index()
-                || records[index - 1].source_range().end != record.source_range().start)
-        {
+        if index > 0 && !records_are_contiguous(&records[index - 1..=index]) {
             allocation_scopes.push(Vec::new());
         }
         if record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5d | 0x5e) {
@@ -1220,15 +1143,8 @@ struct CountedOwnerEndpointResolution {
 }
 
 fn counted_owner_allocation_reset(data: &[u8], record: &ConsolidatedRecord) -> bool {
-    record.family() == ConsolidatedFamily::B
-        && (matches!(record.class(), 0x5f | 0x62)
-            || (record.class() == 0x65
-                && record
-                    .payload()
-                    .and_then(|payload| data.get(payload))
-                    .is_none_or(|payload| {
-                        payload == B2_SINGLE_CHILD_ALLOCATION_PAYLOAD.as_slice()
-                    })))
+    ends_allocation_group(data, record)
+        || (record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5f | 0x62))
 }
 
 fn counted_owner_endpoint_cycles(
@@ -2022,7 +1938,7 @@ fn support_points_at(
                 .iter()
                 .map(|site| {
                     let [u, v] = site.point.get();
-                    let partials = match nurbs_surface_partials(ctx, surface, u, v) {
+                    let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
                         Ok(partials) => partials,
                         Err(failure) => return failure.non_finite(),
                     };
@@ -2079,7 +1995,7 @@ fn nurbs_carrier_offset_surface(
     }
     let mut first = None::<FiniteReal>;
     for (&[u, v], &anchor) in parameters.iter().zip(anchors) {
-        let partials = match nurbs_surface_partials(ctx, surface, u, v) {
+        let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
             Ok(partials) => partials,
             Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
             Err(_) => return Ok(None),
@@ -2319,7 +2235,7 @@ mod tests {
             frame_token: 0,
             center_pair: crate::test_support::test_b5::finite_vector([0.0; 2]),
             radius: cadmpeg_ir::scalar::PositiveLength::new(span).expect("positive span"),
-            range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, span])
+            range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, span])
                 .expect("increasing span"),
             chart_shift: cadmpeg_ir::scalar::FiniteReal::ZERO,
         };
@@ -2372,7 +2288,7 @@ mod tests {
             header_token: 0,
             payload: crate::families::b2::records::B2PlaneCarrierPayload::Plane {
                 layout: crate::families::b2::records::B2PlaneCarrierLayout::ImplicitX,
-                point: cadmpeg_ir::units::FiniteVector::new([f64::MAX, 0.0])
+                point: cadmpeg_ir::scalar::FiniteVector::new([f64::MAX, 0.0])
                     .expect("finite origin"),
                 direction: crate::checked::ExactHypotUnitVector3::new([1.0, 0.0, 0.0])
                     .expect("unit direction"),

@@ -3,9 +3,8 @@
 //! with the guide purpose (spec §16.3).
 
 use cadmpeg_ir::physics::ColliderShape;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::text::{floats, real};
 
@@ -18,7 +17,7 @@ pub(in crate::writer) struct PrimitivePrim {
 }
 
 fn along(axis: UnitVector3, origin: [f64; 3]) -> Option<Transform> {
-    let first = *ReferenceRule::USD_COLLIDER.direction(axis).as_raw();
+    let first = *axis.derived_reference().as_raw();
     let axis = *axis.as_raw();
     let second = axis.cross(first);
     Transform::affine([

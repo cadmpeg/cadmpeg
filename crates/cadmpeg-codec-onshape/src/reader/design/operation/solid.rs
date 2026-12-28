@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
 use super::{
-    axis_construction, boolean, bound, features, picks, signed, Angle, Cause, Construction,
+    axis_construction, boolean, bound, features, picks, signed_angle, Cause, Construction,
     ConstructionInput, Context, Dimension, FeatureOperation, Length, OnshapeLossCode, Reading,
     Refusal, Source,
 };
@@ -14,8 +14,7 @@ use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 pub(super) fn loss(kind: Option<&str>) -> Option<OnshapeLossCode> {
     Some(match kind? {
@@ -78,15 +77,10 @@ pub(super) fn transform(
                 .axis(source.record, "transformAxis")?;
             source.usage.account(&["transformAxis"]);
             let reverse = source.required_flag("oppositeDirection")?;
-            let angle = signed(
+            let angle = signed_angle(
                 source,
                 "angle",
                 context.owned(source, "AlongAngle"),
-                || {
-                    source.quantity_value("angle", |value| {
-                        Angle::new(if reverse { -value } else { value })
-                    })
-                },
                 reverse,
             )?;
             TransformStep::Rotate {
@@ -239,9 +233,9 @@ fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super
                 .load(source.ordinal, source.record)?
                 .face_frame(id)?;
             let normal = crate::reader::topology::vector(&frame["normal"], 1.0)?;
-            let axis = ReferenceRule::ONSHAPE_MIRROR.direction(
-                UnitVector3::normalized(normal.into()).ok_or("geometry has no finite direction")?,
-            );
+            let axis = UnitVector3::normalized(normal.into())
+                .ok_or("geometry has no finite direction")?
+                .derived_reference();
             Ok(crate::reader::sketch::SketchFrame {
                 origin: crate::reader::topology::vector(&frame["origin"], 1.0)?,
                 normal,
@@ -273,7 +267,8 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             "keeping the source sheets has no typed thicken disposition",
         ));
     }
-    let thickness = if source.required_flag("midplane")? {
+    source.required_flag("midplane")?;
+    let thickness = if source.quantity_active("thickness") {
         source
             .usage
             .account(&["thickness1", "thickness2", "oppositeDirection"]);

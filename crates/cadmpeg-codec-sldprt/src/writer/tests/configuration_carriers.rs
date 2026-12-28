@@ -2,7 +2,7 @@
 //! Semantic writer tests.
 
 use crate::test_support::write_with_moved_point;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -35,7 +35,7 @@ const EPS_COORD: f64 = 1.0e-9;
 
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
 
-fn strip_names(topology: &mut cadmpeg_ir::document::Topology) {
+fn strip_names(topology: &mut cadmpeg_ir::brep::Topology) {
     topology.bodies.iter_mut().for_each(|body| body.name = None);
     topology.faces.iter_mut().for_each(|face| face.name = None);
 }
@@ -132,11 +132,12 @@ fn retained_utf16_document_envelope_uses_the_shared_recognizer_and_patcher() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let read = |bytes: &[u8]| container::first_solidworks_envelope(&ctx, [bytes]).unwrap();
     assert!(read(&payload).is_some());
-    let patched =
+    let (patched, dropped) =
         with_ctx(|ctx| super::super::patch_active_configuration_xml(ctx, &payload, "New"))
             .unwrap()
             .unwrap()
             .expect("the UTF-16 envelope is recognized");
+    assert!(!dropped);
     let envelope = read(&patched).expect("the rewritten envelope remains recognizable");
     assert_eq!(envelope.sw_version.as_deref(), Some("34000"));
     assert_eq!(envelope.configuration_name.as_deref(), Some("New"));
@@ -161,8 +162,16 @@ fn a_changed_active_configuration_keeps_the_lead_byte_and_the_encoding() {
             with_ctx(|ctx| super::super::patch_active_configuration_xml(ctx, &stored, "New"))
                 .unwrap()
                 .unwrap();
-        assert_eq!(patched, Some(expected));
+        assert_eq!(patched, Some((expected, false)));
     }
+    let (patched, dropped) = with_ctx(|ctx| {
+        super::super::patch_active_configuration_xml(ctx, &utf8(&xml("Old")), "A\u{000b}B")
+    })
+    .unwrap()
+    .unwrap()
+    .expect("patched");
+    assert!(dropped);
+    assert_eq!(patched, utf8(&xml("AB")));
 }
 
 #[test]
@@ -206,12 +215,13 @@ fn round_trip_active_configuration(stored: &str, name: &str, attribute: &str) {
     );
     let configuration = configurations[1].id.clone();
     let scope = decoded.ir().design.scopes[0].definition.clone();
-    decoded
-        .ir_mut()
-        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .unwrap()
-        .set_active_configuration(&scope, &configuration)
-        .unwrap();
+    cadmpeg_check::edit::Editor::new(
+        &mut decoded.ir_mut(),
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+    )
+    .unwrap()
+    .set_active_configuration(&scope, &configuration)
+    .unwrap();
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     assert_eq!(
         regenerated.ir().design.scopes[0]
@@ -362,8 +372,8 @@ fn semantic_writer_preserves_sheet_body_classification() {
         ))
         .expect("a finite position is a point"),
     );
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 
     let mut encoded = Vec::new();
@@ -603,8 +613,8 @@ fn semantic_writer_preserves_unbound_material_definition() {
         ))
         .expect("a finite position is a point"),
     );
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 
     let mut encoded = Vec::new();

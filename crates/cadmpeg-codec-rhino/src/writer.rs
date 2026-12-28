@@ -4,6 +4,7 @@
 use crate::mesh::{
     FaceIndexWidth, CHANNEL_COLOR, CHANNEL_CURVATURE, CHANNEL_SURFACE_PARAMETERS, CHANNEL_UV,
 };
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
@@ -25,17 +26,17 @@ use model::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{record_invalid, value_unwritable};
+use cadmpeg_ir::codec::write::{record_invalid, ListedExportLoss};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::tessellation::MeshProperty;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
@@ -363,7 +364,7 @@ fn brep_scopes(
 /// are named as left out: the vertex and pcurves of a loop without edges, the
 /// curve of a coedge use, the segments of a composite curve and the support of
 /// a pcurve.
-fn retain_stored(geometry: &mut cadmpeg_ir::document::Topology) {
+fn retain_stored(geometry: &mut cadmpeg_ir::brep::Topology) {
     let stored = (geometry.faces.iter().map(|face| face.surface.as_str()))
         .chain(
             (geometry.coedges.iter())
@@ -473,8 +474,13 @@ fn range_edges<'ir>(
     };
 
     let directed = edges_with_directed_uses(&ir.geometry);
-    let Some(mut plan) =
-        unstated_edge_ranges(ctx, model, &ir.geometry, |edge| directed.contains(&edge.id))?
+    let Some(mut plan) = unstated_edge_ranges(
+        ctx,
+        model,
+        &ir.geometry,
+        |_| true,
+        |edge| directed.contains(&edge.id),
+    )?
     else {
         return Ok((Cow::Borrowed(source), EdgeRangePlan::default()));
     };
@@ -635,18 +641,17 @@ fn faces_on_ranged_edges(source: &CadIr, ranged: &CadIr) -> BTreeSet<String> {
         .filter(|edge| edge.param_range().is_none() && stated.contains(edge.id.as_str()))
         .map(|edge| edge.id.as_str())
         .collect::<BTreeSet<_>>();
-    let loop_faces = source
-        .geometry
-        .loops
-        .iter()
-        .map(|loop_| (loop_.id.as_str(), loop_.face.as_str()))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(&source.geometry);
     source
         .geometry
         .coedges
         .iter()
         .filter(|coedge| edges.contains(coedge.edge.as_str()))
-        .filter_map(|coedge| loop_faces.get(coedge.owner_loop.as_str()))
+        .filter_map(|coedge| {
+            records
+                .loops(coedge.owner_loop.as_str())
+                .map(|loop_| loop_.face.as_str())
+        })
         .map(|face| (*face).to_owned())
         .collect()
 }
@@ -821,17 +826,13 @@ fn edges_only_of(ir: &CadIr, faces: &BTreeSet<String>) -> BTreeSet<String> {
     if faces.is_empty() {
         return BTreeSet::new();
     }
-    let loop_faces = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|loop_| (loop_.id.as_str(), loop_.face.as_str()))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut only = BTreeMap::<&str, bool>::new();
     for coedge in &ir.geometry.coedges {
-        let on_refused = loop_faces
-            .get(coedge.owner_loop.as_str())
-            .is_some_and(|face| faces.contains(*face));
+        let on_refused = records
+            .loops(coedge.owner_loop.as_str())
+            .map(|loop_| loop_.face.as_str())
+            .is_some_and(|face| faces.contains(face));
         *only.entry(coedge.edge.as_str()).or_insert(true) &= on_refused;
     }
     only.into_iter()
@@ -860,6 +861,14 @@ fn brep_record(
         None => &scope.ir,
     };
     let mut model = WritableModel::try_new(ctx, ir, trims, archive_version.uses_face_array_v2())?;
+    if !model.trim_misses.is_empty() {
+        return Ok((
+            Vec::new(),
+            model.losses,
+            model.trim_misses,
+            product::BBox::empty(),
+        ));
+    }
     model.losses.extend(dropped_tolerances);
     let bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
     let payload = brep_payload(ctx, &model, archive_version, face_styles)?;
@@ -883,7 +892,7 @@ fn placed_brep(
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
-    use cadmpeg_ir::topology::body_placement::stretch_tolerances;
+    use cadmpeg_ir::queries::body_placement::stretch_tolerances;
 
     let orientation = transform
         .orientation()
@@ -896,7 +905,7 @@ fn placed_brep(
     let rigid = transform.is_proper_rigid();
     let unplaceable =
         || CodecError::NotImplemented("the placed body leaves the finite range".into());
-    let point = |point: cadmpeg_ir::units::FinitePoint3| {
+    let point = |point: cadmpeg_ir::scalar::FinitePoint3| {
         transform.apply_point(point.get()).ok_or_else(unplaceable)
     };
     let mut placed = ir.clone();
@@ -936,7 +945,7 @@ fn placed_brep(
             let along = *line.direction().as_raw();
             let at = |parameter: f64| {
                 point(
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         origin.x + along.x * parameter,
                         origin.y + along.y * parameter,
                         origin.z + along.z * parameter,
@@ -1018,7 +1027,7 @@ fn placed_brep(
         }
         reverse_loops(geometry);
     }
-    let loss = value_unwritable(
+    let loss = ListedExportLoss::ValueUnwritable.note(
         "Rhino",
         "writes these records without their tolerance, which the body placement scales past \
          the finite range",
@@ -1027,7 +1036,7 @@ fn placed_brep(
     Ok((placed, loss))
 }
 
-fn reverse_loops(geometry: &mut cadmpeg_ir::document::Topology) {
+fn reverse_loops(geometry: &mut cadmpeg_ir::brep::Topology) {
     let edge_ranges = geometry
         .edges
         .iter()
@@ -1389,18 +1398,7 @@ fn prepare_write(
         }
     }
     let mut tolerant_vertices = Vec::new();
-    let points_by_id = ir
-        .geometry
-        .points
-        .iter()
-        .rev()
-        .take(if point_bodies.is_empty() {
-            0
-        } else {
-            usize::MAX
-        })
-        .map(|p| (&p.id, p))
-        .collect::<std::collections::HashMap<_, _>>();
+    let topology = TopologyRecords::new(&ir.geometry);
     for scope in &point_bodies {
         let body = scope.body;
         let mut style = materials.object_style(
@@ -1409,7 +1407,7 @@ fn prepare_write(
             body.visible,
         );
         style.idef_member = product_plan.is_idef_body(body.id.as_str());
-        let built = point_group(&points_by_id, scope).and_then(|group| {
+        let built = point_group(&topology, scope).and_then(|group| {
             let name = written_name(body.name.as_deref());
             let bbox = product::BBox::from_points(group.points.iter().copied());
             let record = if let [point] = group.points.as_slice() {
@@ -2497,7 +2495,7 @@ fn generated_projected_brep_c2_curve(
                     let mut point = point.get();
                     let uv = plane_uv(point, origin, normal, u_axis);
                     point = cadmpeg_ir::math::Point3::new(uv[0], uv[1], 0.0);
-                    cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+                    cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                         cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                             "control_points contains a non-finite point".into(),
                         )
@@ -2567,7 +2565,7 @@ fn admit_pcurve(
     };
     let domain = pcurve
         .parameter_range()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
         .or(knot_domain)
         .or(edge_domain)
         .ok_or_else(|| unsupported("states no parameter interval"))?;
@@ -2983,14 +2981,14 @@ struct PointGroup {
 }
 
 fn point_group(
-    by_id: &std::collections::HashMap<&cadmpeg_ir::ids::PointId, &cadmpeg_ir::topology::Point>,
+    records: &TopologyRecords<'_>,
     scope: &PointScope<'_>,
 ) -> Result<PointGroup, CodecError> {
     let body = scope.body;
     let mut points = Vec::new();
     for vertex in &scope.vertices {
-        let point = by_id
-            .get(&vertex.point)
+        let point = records
+            .points(vertex.point.as_str())
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("point {} is missing", vertex.point.as_str()))
             })?
@@ -3028,7 +3026,7 @@ fn point_group(
 
 fn check_frame(
     id: &str,
-    frame: cadmpeg_ir::units::OrthonormalFrame3,
+    frame: cadmpeg_ir::scalar::OrthonormalFrame3,
     family: &str,
 ) -> Result<(), CodecError> {
     let [normal, x] = [*frame.axis().as_raw(), *frame.reference().as_raw()];
@@ -3442,9 +3440,9 @@ fn nurbs_surface_payload(
 }
 
 struct MeshRows<'a> {
-    vertices: Vec<cadmpeg_ir::units::FinitePoint3>,
+    vertices: Vec<cadmpeg_ir::scalar::FinitePoint3>,
     faces: Vec<[u32; 4]>,
-    normals: Vec<cadmpeg_ir::units::FiniteVector3>,
+    normals: Vec<cadmpeg_ir::scalar::FiniteVector3>,
     channels: [&'a [u8]; 4],
 }
 
@@ -3478,7 +3476,7 @@ impl<'a> MeshRows<'a> {
     }
 }
 
-fn quantizes(vertices: &[cadmpeg_ir::units::FinitePoint3]) -> bool {
+fn quantizes(vertices: &[cadmpeg_ir::scalar::FinitePoint3]) -> bool {
     vertices.iter().any(|point| {
         [point.x, point.y, point.z]
             .into_iter()

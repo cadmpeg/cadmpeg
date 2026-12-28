@@ -4,11 +4,12 @@
 //! can leave out pcurves, write a zero with the other sign, and hold one curve
 //! record for each edge where the `Tip`'s shape shares one.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::unique_entries;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use serde::Serialize;
 
 use super::key::Key;
@@ -109,16 +110,14 @@ fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecEr
         .iter()
         .map(|(id, signature)| (*id, signature.as_slice()))
         .collect::<HashMap<_, _>>();
-    let loops = records
-        .loops
-        .iter()
-        .map(|face_loop| (face_loop.id.as_str(), face_loop.face.as_str()))
-        .collect::<HashMap<_, _>>();
+    let topology_records = TopologyRecords::new(records);
     let mut bounds = HashMap::<&str, Vec<&[u8]>>::new();
     for coedge in &records.coedges {
-        let face = loops.get(coedge.owner_loop.as_str());
+        let face = topology_records
+            .loops(coedge.owner_loop.as_str())
+            .map(|face_loop| face_loop.face.as_str());
         let edge = by_id.get(coedge.edge.as_str());
-        if let (Some(&face), Some(&edge)) = (face, edge) {
+        if let (Some(face), Some(&edge)) = (face, edge) {
             bounds.entry(face).or_default().push(edge);
         }
     }

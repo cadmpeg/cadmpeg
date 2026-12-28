@@ -510,7 +510,7 @@ fn assert_spline_geometry(
     middle: [f64; 3],
     direction: [f64; 3],
 ) {
-    let millimetres = |p: [f64; 3]| p.map(|v| v * CM_TO_MM);
+    let millimetres = |p: [f64; 3]| p.map(|v| v * MM_PER_CM);
     let [x, y, z] = millimetres(start);
     assert!(same_point(value.start.as_raw(), x, y, z));
     let [x, y, z] = millimetres(end);
@@ -623,13 +623,45 @@ fn spline_revision_refuses_unproven_carriers() {
     refuses(&|spec| spec.construction = "off_int_cur");
     refuses(&|spec| spec.fit = Some(1.0e-4));
     refuses(&|spec| spec.fit = None);
-    refuses(&|spec| spec.closure = 2);
     refuses(&|spec| {
         spec.end = spec.start;
     });
     refuses(&|spec| {
         spec.poles.pop();
     });
+}
+
+#[test]
+fn periodic_spline_revisions_sample_only_strict_subintervals_of_their_domain() {
+    let mut spec = quadratic([0.5, 1.5]);
+    spec.closure = 2;
+    let value = revision_of(&spline_records(&spec)).expect("periodic subinterval");
+    assert_spline_geometry(
+        &value,
+        quadratic_point(0.5),
+        quadratic_point(1.5),
+        quadratic_point(1.0),
+        quadratic_derivative(1.0),
+    );
+    let mut reversed = quadratic([-1.5, -0.5]);
+    reversed.closure = 2;
+    reversed.edge_reversed = true;
+    reversed.start = quadratic_point(1.5);
+    reversed.end = quadratic_point(0.5);
+    let rev_value = revision_of(&spline_records(&reversed)).expect("reversed periodic subinterval");
+    assert_spline_geometry(
+        &rev_value,
+        quadratic_point(1.5),
+        quadratic_point(0.5),
+        quadratic_point(1.0),
+        quadratic_derivative(1.0).map(|v| -v),
+    );
+    let mut full = quadratic([0.0, 2.0]);
+    full.closure = 2;
+    assert!(revision_of(&spline_records(&full)).is_none());
+    let mut outside = quadratic([0.5, 2.5]);
+    outside.closure = 2;
+    assert!(revision_of(&spline_records(&outside)).is_none());
 }
 
 #[test]

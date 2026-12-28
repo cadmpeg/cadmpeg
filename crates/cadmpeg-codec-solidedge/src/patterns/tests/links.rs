@@ -300,30 +300,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
         put_words(&mut group, 325 + shift, &[20]);
         group
     };
-    let mirror_copy_list = |entries: &[(u32, u32)]| {
-        let mut object = vec![0_u8; 48];
-        object[32..36].copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
-        for word in [36, 40, 44] {
-            object[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
-        }
-        for (index, &(seed_id, _)) in entries.iter().enumerate() {
-            counted(&mut object, format!("OccFor{seed_id}\0").as_bytes());
-            object.extend_from_slice(&1_u32.to_le_bytes());
-            if index + 1 < entries.len() {
-                object.extend_from_slice(&1_u32.to_le_bytes());
-            }
-        }
-        object.push(3);
-        object.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
-        object.resize(object.len() + entries.len().div_ceil(8), 0);
-        for &(_, copy_id) in entries {
-            object.extend_from_slice(&copy_id.to_le_bytes());
-            object.push(4);
-            object.push(0);
-        }
-        object
-    };
-    let copy_list = mirror_copy_list(&[(10, 30)]);
+    let copy_list = mirror_copy_list_body(&[(10, 30)]);
     let listed_nested = [
         Listed {
             object: 10,
@@ -343,7 +320,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     ];
     for (copy_fn, expect_instance) in [("JMProtrusionFunction", true), ("JMCutoutFunction", false)]
     {
-        let second_copy_list = mirror_copy_list(&[(30, 31)]);
+        let second_copy_list = mirror_copy_list_body(&[(30, 31)]);
         let objects = vec![
             Object {
                 id: 10,
@@ -462,7 +439,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
             id: 15,
             form: 2,
             flags: 0,
-            body: mirror_copy_list(&[(999, 30)]),
+            body: mirror_copy_list_body(&[(999, 30)]),
         },
         Object {
             id: 20,
@@ -531,13 +508,13 @@ fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguou
                 id: 30,
                 form: 2,
                 flags: 0,
-                body: smart_result_group_body(&[40]),
+                body: mirror_copy_list_body(&[(0, 40)]),
             },
             Object {
                 id: 31,
                 form: 2,
                 flags: 0,
-                body: smart_result_group_body(&[41]),
+                body: mirror_copy_list_body(&[(0, 41)]),
             },
             Object {
                 id: 40,
@@ -942,4 +919,177 @@ fn mirror_copy_list_without_result_group_header_is_rejected() {
     assert!(losses
         .iter()
         .any(|loss| loss.code.local_code() == "feature.pattern-unread"));
+}
+
+#[test]
+fn pattern_tables_producer_links_use_active_occurrence_positions() {
+    use crate::face_names::ProducerLink;
+    use crate::feature_list::{Kind, Listed};
+    use crate::test_support::pattern_tables as tables;
+    use crate::test_support::{Member2d, PatternSpec};
+    use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
+
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    for (direction, instance) in [(1, 2), (0, 1)] {
+        let arc = [Member2d::DirectedArc([0.0, 0.0, 0.01, 0.0, TAU], direction)];
+        let spec = PatternSpec {
+            frame: &XY,
+            seed: 13,
+            kind: 2,
+            counts: [3, 1],
+            steps: [TAU / 3.0, 0.0],
+            geometry: &arc,
+            guid: true,
+        };
+        for with_table in [false, true] {
+            let entries = [[0, 0, 0, 0], [1, 0, 1, 1], [2, 0, 0, 0]];
+            let mut objects =
+                tables::table_objects(&spec, with_table.then_some(entries.as_slice()));
+            objects.retain(|object| object.id != 12);
+            objects
+                .iter_mut()
+                .find(|object| object.id == 11)
+                .unwrap()
+                .body = tables::smart_body([3, 1], &[0, 0, 1], &[10, 13], &[(30, 2)]);
+            objects.push(tables::object(30, 2, tables::smart_results(&[40, 41])));
+            objects.push(tables::object(
+                40,
+                1,
+                tables::chained("JMProtrusionFunction", 13),
+            ));
+            objects.push(tables::object(
+                41,
+                1,
+                tables::chained("JMProtrusionFunction", 40),
+            ));
+            objects.sort_by_key(|object| object.id);
+            let links = project_links(
+                &dressup_pattern_classes("CLSID_JMPattern3dCurve"),
+                &objects,
+                &listed,
+            );
+            for (copy, seed) in [(40, 10), (41, 13)] {
+                assert_eq!(
+                    links.get(copy),
+                    Some(&ProducerLink::Instance {
+                        group: feature_id(11),
+                        instance: InstanceIndex(vec![instance]),
+                        of: Box::new(TopoName::Generated {
+                            kind: NameKind::Face,
+                            feature: feature_id(seed),
+                            role: None,
+                            generator: None,
+                            index: None
+                        }),
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pattern_tables_repeated_copy_names_keep_stored_order_and_seed_ownership() {
+    use crate::face_names::ProducerLink;
+    use crate::feature_list::{Kind, Listed};
+    use crate::test_support::pattern_tables as tables;
+    use crate::test_support::{Member2d, PatternSpec};
+    use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
+
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    let geometry = [
+        Member2d::Line([0.0, 0.0, 0.03, 0.0]),
+        Member2d::Line([0.03, 0.0, 0.03, 0.02]),
+    ];
+    let spec = PatternSpec {
+        frame: &XY,
+        seed: 13,
+        kind: 1,
+        counts: [3, 1],
+        steps: [0.015, 0.0],
+        geometry: &geometry,
+        guid: true,
+    };
+    let entries = [[0, 0, 0, 0], [1, 0, 0, 0], [2, 0, 0, 0]];
+    let mut objects = tables::table_objects(&spec, Some(&entries));
+    objects.retain(|object| object.id != 12);
+    objects
+        .iter_mut()
+        .find(|object| object.id == 11)
+        .unwrap()
+        .body = tables::smart_body([3, 1], &[0, 1, 1], &[13, 10], &[(31, 1), (30, 1)]);
+    for (id, parts, previous) in [(31, [43, 42], 13), (30, [41, 40], 42)] {
+        objects.push(tables::object(id, 2, tables::smart_results(&parts)));
+        objects.push(tables::object(
+            parts[0],
+            1,
+            tables::chained("JMProtrusionFunction", previous),
+        ));
+        objects.push(tables::object(
+            parts[1],
+            1,
+            tables::chained("JMProtrusionFunction", parts[0]),
+        ));
+    }
+    objects.sort_by_key(|object| object.id);
+    let (ir, links, losses) = project_with_losses(
+        &dressup_pattern_classes("CLSID_JMPattern3dCurve"),
+        &objects,
+        &listed,
+    );
+    assert!(losses.is_empty());
+    assert_eq!(
+        pattern_seed_ids(&ir, 11),
+        Some(vec![feature_id(13), feature_id(10)])
+    );
+    assert_eq!(links.get(13), None);
+    assert_eq!(links.get(10), None);
+    for (copy, seed, position) in [(43, 13, 1), (42, 10, 1), (41, 13, 2), (40, 10, 2)] {
+        assert_eq!(
+            links.get(copy),
+            Some(&ProducerLink::Instance {
+                group: feature_id(11),
+                instance: InstanceIndex(vec![position]),
+                of: Box::new(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature_id(seed),
+                    role: None,
+                    generator: None,
+                    index: None,
+                }),
+            })
+        );
+    }
 }

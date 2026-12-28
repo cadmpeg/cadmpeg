@@ -6,17 +6,15 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Members, Picked, Picks, SetSelection};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::body::Source;
 use super::super::read::{record, LimitReach, Read};
 use super::Group;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
-
-pub(super) const POSE_TRANSLATION_MM: f64 = 1.0e-4;
-pub(super) const POSE_ROTATION: f64 = 1.0e-9;
+use crate::xref::operation_pose::agree;
 
 /// The limit of an Extrude that a face of another occurrence states.
 #[derive(Clone, Copy, PartialEq)]
@@ -52,7 +50,10 @@ pub(super) fn state(
         context,
         placement,
         own_confirmed,
-    }) = source.read.limit_reach(limit, source.component)
+        own_stated,
+    }) = source
+        .read
+        .limit_reach(limit, source.component, source.home())
     else {
         return;
     };
@@ -92,12 +93,11 @@ pub(super) fn state(
     let Some(picked) = limit.target.placement_in(&limit.own) else {
         return;
     };
-    let stands = placement
-        .is_some_and(|placement| placement.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION));
-    if stands && own_confirmed {
+    let stands = placement.is_some_and(|placement| agree(placement, picked));
+    if stands && own_stated && own_confirmed == Some(true) {
         return;
     }
-    let stated = own_confirmed && picked.is_proper_rigid();
+    let stated = own_confirmed != Some(false) && picked.is_proper_rigid();
     let frame = stated.then(|| frame(picked)).flatten();
     if let Some(frame) = frame {
         native_options.insert(limited.placement_option(), NativeOption::Frame(frame));
@@ -106,6 +106,12 @@ pub(super) fn state(
         FaceLimit::Start => "the stored placement of the component of the start face",
         FaceLimit::Side(_) => "the stored placement of the component of a target of the extent",
     });
+    if own_confirmed.is_none() {
+        source.unread.push(match limited {
+            FaceLimit::Start => "the component that holds the start face",
+            FaceLimit::Side(_) => "the component that holds a target of the extent",
+        });
+    }
 }
 
 pub(super) fn is_placed_by_name(group: &Group, source: &Source<'_>) -> bool {

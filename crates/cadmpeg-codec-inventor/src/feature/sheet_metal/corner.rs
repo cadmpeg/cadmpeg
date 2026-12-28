@@ -9,7 +9,9 @@ use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 
-use super::{operands, projection, SheetMetalProperty};
+use super::operands::{self, boolean, enumeration};
+use super::{projection, SheetMetalProperty};
+use crate::feature::edge_selection::historical::EdgeKey;
 use crate::{
     feature::{
         length_reference,
@@ -36,21 +38,7 @@ pub(crate) struct Operands {
     pub(crate) secondary_form: (i16, u16),
     pub(crate) corner_form: (i16, u16),
     pub(crate) raw_value: u32,
-    pub(crate) selection_sources: Vec<u32>,
-}
-
-fn boolean(property: &PmDcFeatureProperty) -> Option<bool> {
-    match property.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    }
-}
-
-fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> {
-    match operands::sheet(property)? {
-        SheetMetalProperty::Enumeration { type_value, value } => Some((*type_value, *value)),
-        _ => None,
-    }
+    pub(crate) selection_sources: Vec<EdgeKey>,
 }
 
 pub(crate) fn read<'a>(
@@ -363,7 +351,7 @@ pub(in crate::feature) fn project(
                 values
                     .selection_sources
                     .iter()
-                    .map(u32::to_string)
+                    .map(|key| key.source.to_string())
                     .collect::<Vec<_>>()
                     .join(","),
             ),

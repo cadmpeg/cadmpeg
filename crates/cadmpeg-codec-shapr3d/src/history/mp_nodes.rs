@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::msgpack::{self, MsgPackValue};
 
-use super::tree::HistoryNode;
+use super::tree::{node_ids, HistoryNode};
 use super::value::{RawFrame, TypedValue};
 
 // resource-cap: MAX_MP_LITERAL_DEPTH = 2
@@ -29,7 +29,7 @@ pub(crate) fn decode_node(node_type: i64, bytes: &[u8]) -> Result<HistoryNode, S
                 .and_then(MsgPackValue::as_array)
                 .ok_or_else(|| "MessagePack list node missing child array".to_owned())?;
             Ok(HistoryNode::List {
-                children: parse_id_slice(child_arr)?,
+                children: node_ids(child_arr.iter().map(MsgPackValue::as_i64))?,
             })
         }
         2 => decode_step_node(arr),
@@ -88,16 +88,16 @@ pub(crate) fn decode_node(node_type: i64, bytes: &[u8]) -> Result<HistoryNode, S
 
 fn decode_root_children(arr: &[MsgPackValue]) -> Result<Vec<i64>, String> {
     if let Some(first_arr) = arr.first().and_then(MsgPackValue::as_array) {
-        return parse_id_slice(first_arr);
+        return node_ids(first_arr.iter().map(MsgPackValue::as_i64));
     }
     if arr.first().and_then(MsgPackValue::as_str).is_some() {
         if let Some(second_arr) = arr.get(1).and_then(MsgPackValue::as_array) {
-            return parse_id_slice(second_arr);
+            return node_ids(second_arr.iter().map(MsgPackValue::as_i64));
         }
     }
     for item in arr {
         if let Some(child_arr) = item.as_array() {
-            return parse_id_slice(child_arr);
+            return node_ids(child_arr.iter().map(MsgPackValue::as_i64));
         }
     }
     Err("MessagePack root node contains no child array".to_owned())
@@ -131,7 +131,7 @@ fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
         secondary_version,
         step_name,
         op_name,
-        params: parse_id_slice(params_arr)?,
+        params: node_ids(params_arr.iter().map(MsgPackValue::as_i64))?,
     })
 }
 
@@ -141,7 +141,7 @@ fn decode_group_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
     let mut children = None;
     for item in arr {
         if let Some(child_arr) = item.as_array() {
-            if let Ok(ids) = parse_id_slice(child_arr) {
+            if let Ok(ids) = node_ids(child_arr.iter().map(MsgPackValue::as_i64)) {
                 if !ids.is_empty() {
                     children = Some(ids);
                     break;
@@ -156,17 +156,6 @@ fn decode_group_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
         .or(fallback)
         .ok_or_else(|| "MessagePack group node missing child array".to_owned())?;
     Ok(HistoryNode::Group { name, children })
-}
-
-fn parse_id_slice(items: &[MsgPackValue]) -> Result<Vec<i64>, String> {
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        let id = item
-            .as_i64()
-            .ok_or_else(|| "node identifier array contains non-integer entry".to_owned())?;
-        out.push(id);
-    }
-    Ok(out)
 }
 
 fn decode_wrapped_literal(value: &MsgPackValue, depth: usize) -> Result<TypedValue, String> {

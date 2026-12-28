@@ -4,13 +4,14 @@
 //! These records carry parsed geometry and record extents only. The host keeps
 //! carrier collection, identity, and refinement policy.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 /// The native linear resolution in millimetres.
 pub const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
@@ -19,7 +20,7 @@ pub const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
 /// One exact curve carrier and its record extent.
 pub struct CurveCarrier {
     pub(crate) geometry: CurveGeometry,
-    pub(crate) parameter_range: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) parameter_range: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
 }
 
 fn chart_point(nodes: &[(f64, Point3)], parameter: f64) -> Option<Point3> {
@@ -222,15 +223,18 @@ pub(crate) fn polyline_chart(nodes: &[(f64, Point3)]) -> Option<NurbsCurve> {
 /// construction. The parameters of the chart, and with them its edges and
 /// pcurves, stay as they are.
 pub(crate) fn run_charts_through_vertices(model: &mut Topology) {
-    let points: BTreeMap<_, _> = model
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect();
+    let records = TopologyRecords::new(model);
     let vertices: BTreeMap<_, _> = model
         .vertices
         .iter()
-        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
+        .filter_map(|vertex| {
+            Some((
+                &vertex.id,
+                records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?,
+            ))
+        })
         .collect();
     let mut ends = BTreeMap::<&CurveId, Vec<(f64, Point3)>>::new();
     for edge in &model.edges {
@@ -361,7 +365,7 @@ impl IntersectionCarrier {
         Some(Self {
             carrier: CurveCarrier {
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                parameter_range: Some(cadmpeg_ir::units::FiniteVector::new(range)?),
+                parameter_range: Some(cadmpeg_ir::scalar::FiniteVector::new(range)?),
             },
             support_data: IntersectionSupportData {
                 supports: self.support_data.supports,
@@ -382,6 +386,11 @@ pub struct IntersectionCarrier {
 #[derive(Clone, Copy)]
 pub(crate) enum Support<'a> {
     Surface(&'a SurfaceGeometry),
+    /// The surface `directrix(u) + v * direction`.
+    LinearSweep {
+        directrix: &'a SolvedCurveGeometry,
+        direction: Vector3,
+    },
 }
 
 #[cfg(test)]

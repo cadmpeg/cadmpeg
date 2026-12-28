@@ -17,30 +17,32 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
-    Clip, Drawing, DrawingDefinition, DrawingId, EdgeClass, HiddenLineMethod, Placed,
-    ProjectionAngle, ProjectionGroup, ScaleFrom, Sheet, SheetSize, Template, View, ViewDerivation,
+    Clip, Drawing, DrawingDefinition, EdgeClass, HiddenLineMethod, Placed, ProjectionAngle,
+    ProjectionGroup, ScaleFrom, Sheet, SheetSize, Template, View, ViewDerivation,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{Identity, OccurrenceId};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
-use super::{scalar_property, source_links, vector_property};
+use super::source_links;
 use crate::annotation::hosts::Hosts;
 use crate::annotation::optional_scalar_property;
 use crate::design::{draft, is_design_object};
-use crate::drawing_roles::neutral_drawing_id;
-use crate::drawing_roles::{role_of, LinkTargets, Role};
-use crate::facts::{attribute, link_targets, link_text, point, Facts};
-use crate::facts::{bool_property, enumeration_entry, enumeration_property};
+use crate::drawing_roles::{neutral_drawing_id, role_of, LinkTargets, Role};
+use crate::enumeration::Enumeration;
+use crate::facts::{
+    attribute, bool_property, link_targets, link_text, optional_vector_property, point, Facts,
+};
 use crate::loss::FreecadLossCode;
-use crate::native::{id_key, sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord};
+use crate::native::{id_key, stored_property, DrawingRecord, ObjectRecord, PropertyRecord};
 
 const SETTINGS: &[&str] = &[
     "AutoDistribute",
@@ -72,19 +74,16 @@ pub(crate) fn transfer(
     targets: &LinkTargets,
     hosts: &Hosts,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        by_owner.entry(&property.owner).or_default().push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     let owned = |object: &str| by_owner.get(object).map_or(&[][..], Vec::as_slice);
     let mut placements = HashMap::new();
     for record in records {
         let owned = owned(&record.object);
         if super::read_properties(record.kind.as_str(), owned).len() == owned.len() {
-            placements.insert(record.object.as_str(), placement(record, owned)?);
+            placements.insert(record.object.as_str(), placement(record, owned));
         }
     }
-    let graph = Graph::new(ctx, records, targets, owned)?;
+    let graph = Graph::new(records, targets, owned)?;
     let mut losses = Vec::new();
     let mut assets = BTreeMap::new();
     for record in records {
@@ -99,13 +98,13 @@ pub(crate) fn transfer(
         let id = neutral_drawing_id(&record.object)?;
         let definition = match role {
             Role::Sheet => {
-                DrawingDefinition::Sheet(reader.sheet(targets, hosts, &graph, &placements)?)
+                DrawingDefinition::Sheet(reader.sheet(targets, hosts, &graph, &placements))
             }
-            Role::Template => DrawingDefinition::Template(reader.template()?),
+            Role::Template => DrawingDefinition::Template(reader.template()),
             Role::Group => {
-                DrawingDefinition::ProjectionGroup(reader.group(targets, hosts, &placements)?)
+                DrawingDefinition::ProjectionGroup(reader.group(targets, hosts, &placements))
             }
-            Role::Clip => DrawingDefinition::Clip(reader.clip(targets, hosts, &placements)?),
+            Role::Clip => DrawingDefinition::Clip(reader.clip(targets, hosts, &placements)),
             Role::View => {
                 if let Some(code) = geometry_loss(record.kind.as_str()) {
                     losses.push(code.note(format!(
@@ -114,21 +113,23 @@ pub(crate) fn transfer(
                         record.object
                     )));
                 }
-                DrawingDefinition::View(Box::new(reader.view(&id, targets, &graph, &mut losses)?))
+                DrawingDefinition::View(Box::new(reader.view(&id, targets, &graph, &mut losses)))
             }
             Role::Native => DrawingDefinition::Native {
                 native_type: NonBlankString::new(record.kind.as_str().to_owned()),
             },
         };
         if graph.listed.contains(record.object.as_str()) {
-            reader.facts.consumed.extend(["X", "Y"]);
+            if placements[record.object.as_str()].position.is_some() {
+                reader.facts.consumed.mark_all(["X", "Y"]);
+            }
             if role != Role::Group {
-                reader.facts.consumed.insert("Rotation");
+                reader.facts.consumed.mark("Rotation");
             }
         }
         let mut drawing = Drawing::new(id, definition);
-        drawing.name = reader.facts.text("Label")?.map(NonBlankString::into_string);
-        drawing.visible = reader.facts.flag("Visibility")?;
+        drawing.name = reader.facts.text("Label").map(NonBlankString::into_string);
+        drawing.visible = reader.facts.flag("Visibility");
         drawing.assets = reader.facts.assets(entries, &mut assets)?;
         drawing.native_ref =
             Some(Identity::try_from(record.object.as_str()).map_err(CodecError::malformed)?);
@@ -382,54 +383,36 @@ struct Placement {
     rotation: Option<Angle>,
 }
 
-fn placement(record: &DrawingRecord, owned: &[&PropertyRecord]) -> Result<Placement, CodecError> {
-    let position = match (scalar_property(owned, "X")?, scalar_property(owned, "Y")?) {
-        (Some(x), Some(y)) => Some(FiniteVector::from([x, y])),
-        (None, None) => None,
-        _ => {
-            return Err(CodecError::malformed(format_args!(
-                "drawing {} position requires both X and Y",
-                record.id
-            )));
-        }
-    };
-    let rotation = scalar_property(owned, "Rotation")?
-        .map(|degrees| {
-            Angle::new(degrees.get().to_radians())
-                .ok_or_else(|| CodecError::malformed("drawing rotation must be finite"))
-        })
-        .transpose()?
-        .filter(|_| role_of(record.kind.as_str()) != Some(Role::Group));
-    scale(owned)?;
-    if let Some(direction) = vector_property(owned, "Direction")? {
-        NonzeroVector::from_finite(direction)
-            .ok_or_else(|| CodecError::malformed("drawing direction must be finite and nonzero"))?;
-    }
-    Ok(Placement { position, rotation })
-}
-
-fn scale(owned: &[&PropertyRecord]) -> Result<Option<PositiveReal>, CodecError> {
-    scalar_property(owned, "Scale")?
-        .map(|value| {
-            PositiveReal::from_finite(value)
-                .ok_or_else(|| CodecError::malformed("drawing scale must be positive and finite"))
-        })
-        .transpose()
-}
-
-fn scale_from(
-    ctx: &DecodeContext<'_>,
-    owned: &[&PropertyRecord],
-) -> Result<Option<ScaleFrom>, CodecError> {
-    let selected = enumeration_property(ctx, owned, "ScaleType")?;
-    Ok(
-        match enumeration_entry(selected.as_ref(), &["Page", "Automatic", "Custom"]) {
-            Some("Page") => Some(ScaleFrom::Sheet),
-            Some("Automatic") => Some(ScaleFrom::Fit),
-            Some("Custom") => Some(ScaleFrom::Own),
-            _ => None,
-        },
+fn real(owned: &[&PropertyRecord], name: &str) -> Option<FiniteReal> {
+    FiniteReal::new(
+        attribute(stored_property(owned, name)?, "Float")?
+            .parse()
+            .ok()?,
     )
+}
+
+fn placement(record: &DrawingRecord, owned: &[&PropertyRecord]) -> Placement {
+    let position = real(owned, "X").zip(real(owned, "Y"));
+    let rotation = real(owned, "Rotation")
+        .and_then(|degrees| Angle::new(degrees.get().to_radians()))
+        .filter(|_| role_of(record.kind.as_str()) != Some(Role::Group));
+    Placement {
+        position: position.map(|(x, y)| FiniteVector::from([x, y])),
+        rotation,
+    }
+}
+
+fn scale(owned: &[&PropertyRecord]) -> Option<PositiveReal> {
+    PositiveReal::from_finite(real(owned, "Scale")?)
+}
+
+fn scale_from(owned: &[&PropertyRecord]) -> Option<ScaleFrom> {
+    match Enumeration::named(owned, "ScaleType")?.entry(&["Page", "Automatic", "Custom"])? {
+        "Page" => Some(ScaleFrom::Sheet),
+        "Automatic" => Some(ScaleFrom::Fit),
+        "Custom" => Some(ScaleFrom::Own),
+        _ => None,
+    }
 }
 
 struct Graph<'a> {
@@ -443,7 +426,6 @@ struct Graph<'a> {
 
 impl<'a> Graph<'a> {
     fn new<'p>(
-        ctx: &DecodeContext<'_>,
         records: &'a [DrawingRecord],
         targets: &LinkTargets,
         owned: impl Fn(&str) -> &'p [&'p PropertyRecord],
@@ -458,34 +440,46 @@ impl<'a> Graph<'a> {
         };
         let mut sheets = BTreeMap::new();
         let mut listers = BTreeMap::new();
+        for (object, (owner, role)) in
+            crate::drawing_roles::listers(records, targets, |role, link| {
+                targets
+                    .drawing(link)
+                    .is_some_and(|(_, target)| role.lists(*target))
+            })
+        {
+            if let Some(id) = targets.id(&object) {
+                if role == Role::Sheet {
+                    sheets.insert(id.clone(), owner);
+                } else {
+                    graph.inside.insert(id.clone());
+                    listers.insert(id.clone(), owner);
+                }
+            }
+        }
         for record in records {
             let role = role_of(record.kind.as_str());
             let owned = owned(&record.object);
             let own = neutral_drawing_id(&record.object)?;
             if matches!(role, Some(Role::Sheet | Role::Group | Role::View)) {
-                let scales = (scale(owned)?, scale_from(ctx, owned)?);
+                let scales = (scale(owned), scale_from(owned));
                 graph.scales.insert(own.clone(), scales);
             }
             let views = record.relationships.get("Views").into_iter().flatten();
             for link in views.flatten() {
-                let Some((id, listed)) = targets.drawing(link) else {
+                let Some((id, item_role)) = targets.drawing(link) else {
                     continue;
                 };
-                if !role.is_some_and(|role| role.lists(*listed)) {
+                if !role.is_some_and(|role| role.lists(*item_role)) {
                     continue;
                 }
                 graph.listed.extend(link.object());
-                if matches!(role, Some(Role::Group | Role::Clip)) {
-                    graph.inside.insert(id.clone());
-                    listers.entry(id.clone()).or_insert_with(|| own.clone());
-                } else {
-                    sheets.entry(id.clone()).or_insert_with(|| own.clone());
-                }
                 if role == Some(Role::Group) {
                     let anchor = one_link(record, "Anchor", targets, Role::View);
                     graph.anchors.insert(id.clone(), anchor);
-                    let group = graph.groups.entry(id.clone());
-                    group.or_insert_with(|| own.clone());
+                    graph
+                        .groups
+                        .entry(id.clone())
+                        .or_insert_with(|| own.clone());
                 }
             }
         }
@@ -558,22 +552,22 @@ impl Reader<'_, '_> {
         hosts: &Hosts,
         graph: &Graph<'_>,
         placements: &HashMap<&str, Placement>,
-    ) -> Result<Sheet, CodecError> {
-        Ok(Sheet {
+    ) -> Sheet {
+        Sheet {
             template: self.link("Template", targets, Role::Template),
             items: self.items(Role::Sheet, targets, hosts, &graph.inside, placements),
-            scale: self.scale(None)?,
-            projection: self.projection(&["First angle", "Third angle"])?,
+            scale: self.scale(None),
+            projection: self.projection(&["First angle", "Third angle"]),
             ..Sheet::new()
-        })
+        }
     }
 
-    fn template(&mut self) -> Result<Template, CodecError> {
-        self.facts.consumed.insert("EditableTexts");
-        Ok(Template {
-            size: self.size()?,
+    fn template(&mut self) -> Template {
+        self.facts.consumed.mark("EditableTexts");
+        Template {
+            size: self.size(),
             ..Template::default()
-        })
+        }
     }
 
     fn group(
@@ -581,7 +575,7 @@ impl Reader<'_, '_> {
         targets: &LinkTargets,
         hosts: &Hosts,
         placements: &HashMap<&str, Placement>,
-    ) -> Result<ProjectionGroup, CodecError> {
+    ) -> ProjectionGroup {
         let items = self.items(Role::Group, targets, hosts, &BTreeSet::new(), placements);
         let mut anchor = self.link("Anchor", targets, Role::View);
         if let Some(named) = &anchor {
@@ -590,16 +584,16 @@ impl Reader<'_, '_> {
                 anchor = None;
             }
         }
-        let scale_from = self.scale_from()?;
-        Ok(ProjectionGroup {
+        let scale_from = self.scale_from();
+        ProjectionGroup {
             items,
             anchor,
-            shows: self.shows()?,
-            scale: self.scale(scale_from)?,
+            shows: self.shows(),
+            scale: self.scale(scale_from),
             scale_from,
-            projection: self.projection(&["Default", "First angle", "Third angle"])?,
+            projection: self.projection(&["Default", "First angle", "Third angle"]),
             ..ProjectionGroup::new()
-        })
+        }
     }
 
     fn clip(
@@ -607,12 +601,12 @@ impl Reader<'_, '_> {
         targets: &LinkTargets,
         hosts: &Hosts,
         placements: &HashMap<&str, Placement>,
-    ) -> Result<Clip, CodecError> {
-        Ok(Clip {
+    ) -> Clip {
+        Clip {
             items: self.items(Role::Clip, targets, hosts, &BTreeSet::new(), placements),
-            size: self.size()?,
+            size: self.size(),
             ..Clip::new()
-        })
+        }
     }
 
     fn view(
@@ -621,24 +615,22 @@ impl Reader<'_, '_> {
         targets: &LinkTargets,
         graph: &Graph<'_>,
         losses: &mut Vec<LossNote>,
-    ) -> Result<View, CodecError> {
-        self.facts.consumed.extend(
+    ) -> View {
+        self.facts.consumed.mark_all(
             self.facts
                 .owned
                 .iter()
                 .filter(|property| super::content::is_curve_list(property))
                 .map(|property| property.name.as_str()),
         );
-        let direction =
-            vector_property(self.facts.owned, "Direction")?.and_then(NonzeroVector::from_finite);
+        let direction = optional_vector_property(self.facts.owned, "Direction")
+            .and_then(NonzeroVector::from_finite);
         if direction.is_some() {
-            self.facts.consumed.insert("Direction");
+            self.facts.consumed.mark("Direction");
         }
-        let x_direction = self.normal("XDirection")?;
-        if x_direction.is_none()
-            && sole_named_property("drawing", self.facts.owned, "XDirection")?.is_some()
-        {
-            self.facts.consumed.insert("XDirection");
+        let x_direction = self.normal("XDirection");
+        if x_direction.is_none() && self.facts.stored("XDirection").is_some() {
+            self.facts.consumed.mark("XDirection");
             losses.push(FreecadLossCode::DrawingViewAxisNotTransferred.note(format!(
                 "{}: XDirection has no admitted finite nonzero model axis",
                 self.record.object
@@ -654,36 +646,36 @@ impl Reader<'_, '_> {
             ("SeamHidden", EdgeClass::HiddenSeam),
             ("IsoHidden", EdgeClass::HiddenIso),
         ] {
-            if let Some(drawn) = self.facts.flag(name)? {
+            if let Some(drawn) = self.facts.flag(name) {
                 edge_classes.insert(class, drawn);
             }
         }
         let iso_count = self
             .facts
-            .stored("IsoCount")?
+            .stored("IsoCount")
             .and_then(|property| attribute(property, "Integer"))
             .and_then(|text| text.parse().ok());
         if iso_count.is_some() {
-            self.facts.consumed.insert("IsoCount");
+            self.facts.consumed.mark("IsoCount");
         }
         let (scale, scale_from) = if graph.group_of(self.record, id).is_some() {
             (None, None)
         } else if self.record.kind.as_str() == "TechDraw::DrawProjGroupItem" {
-            (self.scale(None)?, None)
+            (self.scale(None), None)
         } else {
-            let scale_from = self.scale_from()?;
-            (self.scale(scale_from)?, scale_from)
+            let scale_from = self.scale_from();
+            (self.scale(scale_from), scale_from)
         };
         let mut view = View {
-            derivation: self.derivation(id, targets, graph)?,
-            shows: self.shows()?,
+            derivation: self.derivation(id, targets, graph),
+            shows: self.shows(),
             scale,
             scale_from,
             direction,
             x_direction,
             origin: None,
-            perspective: self.perspective(graph.scale(self.record, id))?,
-            hidden_line: self.facts.flag("CoarseView")?.map(|coarse| {
+            perspective: self.perspective(graph.scale(self.record, id)),
+            hidden_line: self.facts.flag("CoarseView").map(|coarse| {
                 if coarse {
                     HiddenLineMethod::Polygonal
                 } else {
@@ -692,18 +684,18 @@ impl Reader<'_, '_> {
             }),
             edge_classes,
             iso_count,
-            caption: self.facts.text("Caption")?,
+            caption: self.facts.text("Caption"),
             curves: Vec::new(),
         };
         if view.has_parallel_axes() {
             view.x_direction = None;
-            self.facts.consumed.remove("XDirection");
+            self.facts.consumed.unmark("XDirection");
             losses.push(FreecadLossCode::DrawingViewAxisNotTransferred.note(format!(
                 "{}: XDirection is parallel to Direction",
                 self.record.object
             )));
         }
-        Ok(view)
+        view
     }
 
     fn derivation(
@@ -711,8 +703,8 @@ impl Reader<'_, '_> {
         id: &DrawingId,
         targets: &LinkTargets,
         graph: &Graph<'_>,
-    ) -> Result<Option<ViewDerivation>, CodecError> {
-        Ok(match self.record.kind.as_str() {
+    ) -> Option<ViewDerivation> {
+        match self.record.kind.as_str() {
             "TechDraw::DrawProjGroupItem" => match graph.anchors.get(id) {
                 Some(Some(anchor)) if anchor == id => None,
                 Some(anchor) => Some(ViewDerivation::Projected { of: anchor.clone() }),
@@ -721,37 +713,37 @@ impl Reader<'_, '_> {
             "TechDraw::DrawViewSection" | "TechDraw::DrawViewSectionPython" => {
                 Some(ViewDerivation::Section {
                     of: self.link("BaseView", targets, Role::View),
-                    mark: self.facts.text("SectionSymbol")?,
-                    origin: self.facts.vector("SectionOrigin")?.and_then(point),
-                    normal: self.normal("SectionNormal")?,
+                    mark: self.facts.text("SectionSymbol"),
+                    origin: self.facts.vector("SectionOrigin").and_then(point),
+                    normal: self.normal("SectionNormal"),
                 })
             }
             "TechDraw::DrawComplexSection" | "TechDraw::DrawComplexSectionPython" => {
                 Some(ViewDerivation::Section {
                     of: self.link("BaseView", targets, Role::View),
-                    mark: self.facts.text("SectionSymbol")?,
+                    mark: self.facts.text("SectionSymbol"),
                     origin: None,
                     normal: None,
                 })
             }
             "TechDraw::DrawViewDetail" | "TechDraw::DrawViewDetailPython" => {
-                let center = match self.facts.vector("AnchorPoint")?.map(FiniteVector::get) {
+                let center = match self.facts.vector("AnchorPoint").map(FiniteVector::get) {
                     Some([x, y, 0.0]) => FiniteVector::new([x, y]),
                     Some(_) => {
-                        self.facts.consumed.remove("AnchorPoint");
+                        self.facts.consumed.unmark("AnchorPoint");
                         None
                     }
                     None => None,
                 };
                 Some(ViewDerivation::Detail {
                     of: self.link("BaseView", targets, Role::View),
-                    mark: self.facts.text("Reference")?,
+                    mark: self.facts.text("Reference"),
                     center,
-                    radius: self.facts.length("Radius")?,
+                    radius: self.facts.length("Radius"),
                 })
             }
             _ => None,
-        })
+        }
     }
 
     fn items(
@@ -784,7 +776,7 @@ impl Reader<'_, '_> {
             }
         }
         if links.is_some() {
-            self.facts.consumed.insert("Views");
+            self.facts.consumed.mark("Views");
         }
         if !left_out.is_empty() {
             self.leave_out(format!("the listed {}", left_out.join(", ")));
@@ -794,7 +786,7 @@ impl Reader<'_, '_> {
 
     fn link(&mut self, name: &'static str, targets: &LinkTargets, role: Role) -> Option<DrawingId> {
         let links = self.record.relationships.get(name)?;
-        self.facts.consumed.insert(name);
+        self.facts.consumed.mark(name);
         let named = one_link(self.record, name, targets, role);
         if named.is_none() {
             let texts = links.iter().flatten().map(link_text).collect::<Vec<_>>();
@@ -810,60 +802,47 @@ impl Reader<'_, '_> {
         self.facts.unstated.push(what);
     }
 
-    fn shows(&mut self) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
+    fn shows(&mut self) -> Vec<InstanceTarget<PmiTarget>> {
         let mut shows = Vec::new();
         for name in ["Source", "XSource", "Sources"] {
-            for link in source_links(self.facts.owned, name)?.iter().flatten() {
+            for link in source_links(self.facts.owned, name).iter().flatten() {
                 match link_targets(link) {
                     Some(targets) => shows.extend(targets.into_iter().map(InstanceTarget::new)),
                     None => self.leave_out(format!("{name} {}", link_text(link))),
                 }
             }
-            if self.facts.stored(name)?.is_some() {
-                self.facts.consumed.insert(name);
+            if self.facts.stored(name).is_some() {
+                self.facts.consumed.mark(name);
             }
         }
-        Ok(shows)
+        shows
     }
 
-    fn scale(&mut self, from: Option<ScaleFrom>) -> Result<Option<PositiveReal>, CodecError> {
-        if from == Some(ScaleFrom::Sheet) {
-            return Ok(None);
-        }
-        let scale = scale(self.facts.owned)?;
-        if scale.is_some() {
-            self.facts.consumed.insert("Scale");
-        }
-        Ok(scale)
+    fn scale(&mut self, from: Option<ScaleFrom>) -> Option<PositiveReal> {
+        let scale = scale(self.facts.owned).filter(|_| from != Some(ScaleFrom::Sheet));
+        self.facts.consume("Scale", scale)
     }
 
-    fn scale_from(&mut self) -> Result<Option<ScaleFrom>, CodecError> {
-        let from = scale_from(self.facts.ctx, self.facts.owned)?;
-        if from.is_some() {
-            self.facts.consumed.insert("ScaleType");
-        }
-        Ok(from)
+    fn scale_from(&mut self) -> Option<ScaleFrom> {
+        self.facts
+            .consume("ScaleType", scale_from(self.facts.owned))
     }
 
-    fn projection(&mut self, built_in: &[&str]) -> Result<Option<ProjectionAngle>, CodecError> {
-        let selected = enumeration_property(self.facts.ctx, self.facts.owned, "ProjectionType")?;
-        let angle = match enumeration_entry(selected.as_ref(), built_in) {
+    fn projection(&mut self, built_in: &[&str]) -> Option<ProjectionAngle> {
+        let selected = Enumeration::named(self.facts.owned, "ProjectionType");
+        let angle = match selected.and_then(|selected| selected.entry(built_in)) {
             Some("First angle") => Some(ProjectionAngle::First),
             Some("Third angle") => Some(ProjectionAngle::Third),
             Some("Default") => None,
-            _ => return Ok(None),
+            _ => return None,
         };
-        self.facts.consumed.insert("ProjectionType");
-        Ok(angle)
+        self.facts.consumed.mark("ProjectionType");
+        angle
     }
 
-    fn perspective(
-        &mut self,
-        scale: Option<PositiveReal>,
-    ) -> Result<Option<PositiveLength>, CodecError> {
-        let perspective = bool_property(self.facts.ctx, self.facts.owned, "Perspective")?;
+    fn perspective(&mut self, scale: Option<PositiveReal>) -> Option<PositiveLength> {
+        let perspective = bool_property(self.facts.owned, "Perspective");
         let focus = optional_scalar_property(
-            self.facts.ctx,
             self.facts.owned,
             "Focus",
             &[
@@ -871,42 +850,42 @@ impl Reader<'_, '_> {
                 "App::PropertyLength",
                 "App::PropertyFloat",
             ],
-        )?;
+        );
         let distance = focus
             .zip(scale)
-            .and_then(|(focus, scale)| PositiveLength::new(focus / scale.get()));
+            .and_then(|(focus, scale)| PositiveLength::new(focus.get() / scale.get()));
         match (perspective, distance) {
             (Some(true), Some(distance)) => {
-                self.facts.consumed.extend(["Perspective", "Focus"]);
-                Ok(Some(distance))
+                self.facts.consumed.mark_all(["Perspective", "Focus"]);
+                Some(distance)
             }
             (Some(false), _) => {
-                self.facts.consumed.insert("Perspective");
-                Ok(None)
+                self.facts.consumed.mark("Perspective");
+                None
             }
-            _ => Ok(None),
+            _ => None,
         }
     }
 
-    fn size(&mut self) -> Result<Option<SheetSize>, CodecError> {
+    fn size(&mut self) -> Option<SheetSize> {
         let size = self
             .facts
-            .peek_length("Width")?
-            .zip(self.facts.peek_length("Height")?)
+            .peek_length("Width")
+            .zip(self.facts.peek_length("Height"))
             .map(|(width, height)| SheetSize { width, height });
         if size.is_some() {
-            self.facts.consumed.extend(["Width", "Height"]);
+            self.facts.consumed.mark_all(["Width", "Height"]);
         }
-        Ok(size)
+        size
     }
 
-    fn normal(&mut self, name: &'static str) -> Result<Option<NonzeroVector<3>>, CodecError> {
-        let vector = self.facts.vector(name)?;
+    fn normal(&mut self, name: &'static str) -> Option<NonzeroVector<3>> {
+        let vector = self.facts.vector(name);
         let nonzero = vector.and_then(NonzeroVector::from_finite);
         if nonzero.is_none() {
-            self.facts.consumed.remove(name);
+            self.facts.consumed.unmark(name);
         }
-        Ok(nonzero)
+        nonzero
     }
 }
 

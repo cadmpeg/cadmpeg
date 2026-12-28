@@ -24,11 +24,11 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::layout::type24_first_coordinate_bounded_round as type24_round;
 use crate::layout::type24_segmented_first_coordinate_bounded_round as type24_seg;
@@ -729,19 +729,19 @@ pub(crate) fn unique_surface_parameter(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TabulatedCylinderFrame {
-    values: cadmpeg_ir::units::FiniteVector<6>,
+    values: cadmpeg_ir::scalar::FiniteVector<6>,
     prefixes: [u8; 6],
 }
 
 impl TabulatedCylinderFrame {
     pub(crate) fn new(values: [f64; 6], prefixes: [u8; 6]) -> Option<Self> {
         Some(Self {
-            values: cadmpeg_ir::units::FiniteVector::new(values)?,
+            values: cadmpeg_ir::scalar::FiniteVector::new(values)?,
             prefixes,
         })
     }
 
-    pub(crate) fn values(&self) -> cadmpeg_ir::units::FiniteVector<6> {
+    pub(crate) fn values(&self) -> cadmpeg_ir::scalar::FiniteVector<6> {
         self.values
     }
 
@@ -3449,22 +3449,20 @@ fn parsed_named_surface_value(
         return None;
     }
     if body.first() == Some(&psb::token::ARRAY_OPEN) {
+        if let Some((count, Some((start_id, _)), next)) = psb::array_count_and_entity_ref(body, 0) {
+            if body.get(next) == Some(&psb::token::ARRAY_CLOSE) {
+                if let Some(end_id) = start_id.checked_add(count) {
+                    let mut references = Vec::new();
+                    references.extend(start_id..end_id);
+                    return Some(Ok(SurfaceNamedValue::ContiguousEntityReferences(
+                        references,
+                    )));
+                }
+            }
+        }
         let (count, mut cursor) = compact_int(body, 1);
         if cursor > 1 {
             let values_start = cursor;
-            if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-                if let Ok((start_id, next)) = psb::reference_id(body, cursor + 1) {
-                    if body.get(next) == Some(&psb::token::ARRAY_CLOSE) {
-                        if let Some(end_id) = start_id.checked_add(count) {
-                            let mut references = Vec::new();
-                            references.extend(start_id..end_id);
-                            return Some(Ok(SurfaceNamedValue::ContiguousEntityReferences(
-                                references,
-                            )));
-                        }
-                    }
-                }
-            }
             if matches!(name, "u_params" | "v_params") {
                 let remaining = body.get(values_start..)?;
                 bounded_len(u64::from(count), 1, remaining.len())?;
@@ -3868,9 +3866,7 @@ fn named_prototype_frames_cached<'a>(
                         field.get(*length..).is_some_and(|remaining| {
                             remaining.is_empty()
                                 || remaining.first() == Some(&psb::token::COMPOUND_CLOSE)
-                                || prototype_block_close(remaining) == Some(0)
-                                || (family == SurfacePrototypeFamily::Cylinder
-                                    && starts_with_prototype_block_close(remaining))
+                                || starts_with_prototype_block_close(remaining)
                         })
                     };
                     if let Some(length) = bounded_local_system_body_len(field, cache)
@@ -3891,7 +3887,13 @@ fn named_prototype_frames_cached<'a>(
                         bounded = true;
                     }
                 }
-                if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
+                let body = &payload[value_offset..value_end];
+                let close = prototype_block_close(body).or_else(|| {
+                    (!bounded && position + 1 == named.len())
+                        .then(|| first_prototype_block_close(body))
+                        .flatten()
+                });
+                if let Some(close) = close {
                     value_end = value_offset + close;
                 } else if !bounded && named_vector_length.is_none() {
                     if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
@@ -3942,11 +3944,26 @@ fn prototype_block_close(body: &[u8]) -> Option<usize> {
     })
 }
 
-fn starts_with_prototype_block_close(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[0xf1, psb::token::ENTITY_REF])
-        && psb::reference_id(bytes, 2).is_ok_and(|(reference, end)| {
-            reference != 0 && bytes.get(end) == Some(&psb::token::COMPOUND_CLOSE)
+/// Whether `body` starts with an `f1 f7 <nonzero reference> e3` prototype block
+/// close. The bytes after it belong to the row that owns the prototype and to
+/// the rows after that one. The searched range can end before the `e3`.
+fn starts_with_prototype_block_close(body: &[u8]) -> bool {
+    body.starts_with(&[0xf1, psb::token::ENTITY_REF])
+        && psb::reference_id(body, 2).is_ok_and(|(reference, end)| {
+            reference != 0
+                && body
+                    .get(end)
+                    .is_none_or(|byte| *byte == psb::token::COMPOUND_CLOSE)
         })
+}
+
+/// The start of the first prototype block close in the last field of a
+/// prototype.
+fn first_prototype_block_close(body: &[u8]) -> Option<usize> {
+    (0..body.len()).find(|&start| {
+        body.get(start..)
+            .is_some_and(starts_with_prototype_block_close)
+    })
 }
 
 fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
@@ -4589,7 +4606,7 @@ fn inline_readings(
             let mut values = directions;
             values[9..12].copy_from_slice(&origin);
             Some(scalar::InlineLocalSystemFrame {
-                values: cadmpeg_ir::units::FiniteVector::new(values)?,
+                values: cadmpeg_ir::scalar::FiniteVector::new(values)?,
                 cursor,
             })
         }));
@@ -4952,60 +4969,19 @@ fn inline_suffix_witness(
     let prefix_end = local_start.checked_sub(1)?;
     let prefix = body.get(..prefix_end)?;
     match kind {
-        SurfaceKind::Cylinder => decode_11_10_13_cylinder_witness(prefix, cache)
-            .or_else(|| cylinder_frame_readers::decode_held_axis_cylinder_frame(prefix, cache))
-            .map(|frame| InlineSurfaceCarrier::Cylinder {
-                frame,
-                split_bounds: None,
-            }),
+        SurfaceKind::Cylinder => {
+            cylinder_frame_readers::decode_11_10_13_cylinder_witness(prefix, cache)
+                .or_else(|| cylinder_frame_readers::decode_held_axis_cylinder_frame(prefix, cache))
+                .map(|frame| InlineSurfaceCarrier::Cylinder {
+                    frame,
+                    split_bounds: None,
+                })
+        }
         SurfaceKind::Cone => {
             decode_planar_envelope_cone_frame(prefix, cache).map(InlineSurfaceCarrier::Cone)
         }
         _ => None,
     }
-}
-
-fn decode_11_10_13_cylinder_witness(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<PositionalCylinderFrame> {
-    body.starts_with(&[0x11, 0x10, 0x13]).then_some(())?;
-    let decode = |cursor| {
-        let (value, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
-        value.is_finite().then_some((value, next))
-    };
-    let (auxiliary, mut cursor) = decode(3)?;
-    (auxiliary == 0.0).then_some(())?;
-    let (first_bound, next) = decode(cursor)?;
-    cursor = next;
-    (body.get(cursor) == Some(&0x10)).then_some(())?;
-    cursor += 1;
-    let (center, next) = decode(cursor)?;
-    cursor = next;
-    let (second_bound, next) = decode(cursor)?;
-    cursor = next;
-    matches!(body.get(cursor), Some(0x19 | 0x32)).then_some(())?;
-    let (_, next) = scalar::decode_model_reference_coordinate(body, cursor, cache)?;
-    cursor = next;
-    (body.get(cursor) == Some(&0x0e)).then_some(())?;
-    cursor += 1;
-    (body.get(cursor) == Some(&0xf7)).then_some(())?;
-    let (_, cursor) = psb::reference_id(body, cursor + 1).ok()?;
-    (cursor == body.len()).then_some(())?;
-
-    let scale = [first_bound, second_bound, center]
-        .into_iter()
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let radius = 0.5 * (first_bound - second_bound).abs();
-    (radius > EPS_INLINE_WITNESS * scale).then_some(())?;
-    PositionalCylinderFrame::new(
-        [f64::midpoint(first_bound, second_bound), 0.0, center],
-        [0.0, 0.0, 1.0],
-        [(first_bound - second_bound).signum(), 0.0, 0.0],
-        radius,
-        None,
-    )
 }
 
 fn inline_suffix_witness_agrees(
@@ -5643,7 +5619,13 @@ pub(crate) fn parameter_records_for_rows_cached(
                 cache,
             )?
         };
-        let inline = if fillet_body_end.is_none() && positional_spline_close.is_none() {
+        let named_envelope = payload.get(*body_start..next_row).and_then(|body| {
+            revolution::complete_rows::envelope_len_before_prototype(row.kind, body)
+        });
+        let inline = if fillet_body_end.is_none()
+            && positional_spline_close.is_none()
+            && named_envelope.is_none()
+        {
             inline_surface_body(ctx, row, &payload[*body_start..body_end], cache, losses)?
         } else {
             None
@@ -5680,14 +5662,15 @@ pub(crate) fn parameter_records_for_rows_cached(
                     boundary = SurfaceBodyBoundary::NamedRecord;
                 }
             }
-        } else if let Some(length) = (row.kind == SurfaceKind::Cylinder)
-            .then(|| {
-                cylinder_frame_readers::complete_rows::envelope_len_before_prototype(
-                    payload.get(*body_start..next_row)?,
-                )
-            })
-            .flatten()
-        {
+        } else if let Some(length) = named_envelope.or_else(|| {
+            (row.kind == SurfaceKind::Cylinder)
+                .then(|| {
+                    cylinder_frame_readers::complete_rows::envelope_len_before_prototype(
+                        payload.get(*body_start..next_row)?,
+                    )
+                })
+                .flatten()
+        }) {
             body_end = body_start + length;
             boundary = SurfaceBodyBoundary::NamedRecord;
         } else {
@@ -5785,11 +5768,26 @@ pub(crate) fn parameter_records_for_rows_cached(
                     {
                         None
                     }
-                    _ => cylinder_frame_readers::decode_positional_cylinder_frame(
-                        &record.body,
-                        cache,
-                    )
-                    .or_else(|| record.type24_round_frame(cache)),
+                    _ => {
+                        match cylinder_frame_readers::decode_positional_cylinder_frame(
+                            &record.body,
+                            cache,
+                        ) {
+                            cylinder_frame_readers::PositionalCylinderRead::Resolved(frame) => {
+                                Some(frame)
+                            }
+                            cylinder_frame_readers::PositionalCylinderRead::Ambiguous => {
+                                losses.push(crate::loss::CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
+                                    "Cylinder {} at byte {} matches disagreeing positional cylinder layouts; its source remains native",
+                                    row.id, row.offset
+                                )));
+                                None
+                            }
+                            cylinder_frame_readers::PositionalCylinderRead::Unresolved => {
+                                record.type24_round_frame(cache)
+                            }
+                        }
+                    }
                 };
                 let split_bounds = if refused {
                     None
@@ -5807,7 +5805,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             }
             SurfaceKind::Cone => match inline_carrier {
                 Some(InlineSurfaceCarrier::Cone(frame)) => Some(InlineSurfaceCarrier::Cone(frame)),
-                _ if inline.is_some() => None,
+                _ if inline.is_some() || named_envelope.is_some() => None,
                 _ => decode_positional_cone_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Cone),
             },
@@ -5815,6 +5813,7 @@ pub(crate) fn parameter_records_for_rows_cached(
                 Some(InlineSurfaceCarrier::Torus(frame)) => {
                     Some(InlineSurfaceCarrier::Torus(frame))
                 }
+                _ if named_envelope.is_some() => None,
                 _ => decode_positional_torus_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Torus),
             },
@@ -7467,6 +7466,14 @@ fn sequential_named_local_system_prefix(
             cursor += 1;
             continue;
         }
+        if slots.len() == 5 && body.get(cursor..cursor + 3) == Some(&[0x18, 0xe5, 0x0f]) {
+            if slots.len() + 4 > count {
+                return None;
+            }
+            slots.extend([Some(0.0), Some(0.0), Some(0.0), Some(1.0)]);
+            cursor += 3;
+            continue;
+        }
         if body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) {
             if slots.len() + 3 > count {
                 return None;
@@ -7687,7 +7694,7 @@ fn plane_triple_frame(slots: &[Option<f64>], axes: [[usize; 3]; 3]) -> PlaneFram
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlaneLocalSystemReading {
     Frame(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     ),
     Refused(&'static str),
@@ -7698,7 +7705,7 @@ impl PlaneLocalSystemReading {
     fn frame(
         self,
     ) -> Option<(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     )> {
         match self {
@@ -7715,7 +7722,7 @@ pub(crate) fn complete_plane_local_system(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
     Option<(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     )>,
     CodecError,
@@ -8062,12 +8069,12 @@ fn complete_row_envelope(
 }
 
 type PlaneFrameReading = Option<(
-    cadmpeg_ir::units::FiniteVector<12>,
+    cadmpeg_ir::scalar::FiniteVector<12>,
     scalar::PlaneSupportFrameLayout,
 )>;
 
 fn plane_reading_chart(
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     layout: scalar::PlaneSupportFrameLayout,
 ) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     let frame = PlaneLocalSystem {

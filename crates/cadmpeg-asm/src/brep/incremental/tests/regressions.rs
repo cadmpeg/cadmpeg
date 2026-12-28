@@ -3,7 +3,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// T21 / T22 / T24: Pure ASM wave execution, InputSource::PriorStepInWave,
+// T21 / T22 / T24: Pure ASM wave execution, prior-step forwarding,
 //                  same-step subphase ordering, and cross-step 3b/4b/4c fold
 // ---------------------------------------------------------------------------
 
@@ -60,8 +60,7 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
     state1.push(s0_body100.clone());
 
     // Wave Step 1 (s_1):
-    // - Modifies Edge 11 adjacent to Face 4 (reading s_0's updated plane 15 via
-    //   `InputSource::PriorStepInWave { step: 0, subphase: Subphase1LeavesAndRawCarriers }`!) [T21]
+    // - Modifies Edge 11 adjacent to Face 4 (reading s_0's updated plane 15) [T21]
     // - Edits Face 4's attribute chain (B31 -> new ref 12) [T24 4b]
     // - Restores coedge 9 sense Sheet -> Solid [T24 4c]
     let s1_edge11 = edge_rec(11, 16, 0.0, 17, 100.0, 13, false, -1);
@@ -160,18 +159,6 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
             .apply_wave(&ctx, &wave_inputs, workers)
             .expect("apply_wave");
         assert_eq!(wave_out.steps.len(), 2);
-
-        // Verify T21 explicit `InputSource::PriorStepInWave` forwarding on step 1!
-        assert_eq!(
-            wave_out.steps[1]
-                .output
-                .dirty_manifest()
-                .input_source(SubphaseId::Subphase2CurvesAndSavedEdges, 15),
-            Some(InputSource::PriorStepInWave {
-                step: 0,
-                subphase: SubphaseId::Subphase1LeavesAndRawCarriers
-            })
-        );
 
         assert_asm_brep_eq(
             &wave_out.steps[0].output.to_asm_brep(),
@@ -920,17 +907,6 @@ fn regression_parallel_wave_multi_worker_scoped_parity_and_full_provenance() {
 
     assert_eq!(wave_1t.steps.len(), 3);
     assert_eq!(wave_4t.steps.len(), 3);
-    // Step 1's Subphase 2 must observe plane #15 produced by Step 0's Subphase 1!
-    assert_eq!(
-        wave_4t.steps[1]
-            .output
-            .dirty_manifest()
-            .input_source(SubphaseId::Subphase2CurvesAndSavedEdges, 15),
-        Some(InputSource::PriorStepInWave {
-            step: 0,
-            subphase: SubphaseId::Subphase1LeavesAndRawCarriers,
-        })
-    );
     // 1T wave == 4T wave bit-for-bit across all 3 steps!
     for i in 0..3 {
         assert_asm_brep_eq(
@@ -1200,14 +1176,14 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
     let bytes = [0_u8; 16];
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
-    let whole = decode_whole_unit_local(
+    let whole = decode_whole_local(
         &ctx,
         &records,
-        &bytes,
         (None, &table),
         None,
         "unit_slim",
         FORMAT,
+        WholeDecodeMode::Unit(&bytes),
     )
     .unwrap();
     let mut engine = AsmIncrementalEngine::new(FORMAT, None);
@@ -1233,7 +1209,7 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
     assert_asm_brep_eq(
         &inc,
         whole.as_brep(),
-        "Purpose::Unit slimming: engine vs decode_whole_unit_local",
+        "Purpose::Unit slimming: engine vs decode_whole_local",
     );
     for g in [whole.as_brep(), &inc] {
         assert_eq!(g.bodies.len(), 1);
@@ -1251,4 +1227,231 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
         assert!(g.wire_topologies.is_empty());
         assert!(g.transform_hints.is_empty());
     }
+}
+
+/// The identity walk of a scoped step nests in the context of the step.
+#[test]
+fn a_scoped_step_charges_its_identity_walk_to_the_running_decode() {
+    let bytes = vec![b'W'; 2048];
+    let base = two_face_records(true);
+    let table = SubtypeTable::from_records(&base);
+    let input = AsmStepInput {
+        changes: upserts(&base),
+        bulletin_duplicates: Vec::new(),
+        bytes: &bytes,
+        header: None,
+        token_table: &table,
+        shared: None,
+        stream: "scoped",
+        subtype_defs_mutated: false,
+        force_whole_decode: None,
+    };
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_recursion_depth = 1;
+    let step = |scope: Option<BrepIdScope>| {
+        let arena = DecodeArena::new();
+        let ctx = limited_ctx(&arena, &policy);
+        AsmIncrementalEngine::new(FORMAT, scope)
+            .apply_step(&ctx, &input, 1)
+            .map(|_| ())
+    };
+    step(None).expect("an unscoped step does not walk its identities");
+    let scope = BrepIdScope::try_new(FORMAT, Some("body-7")).expect("valid scope");
+    let refused = step(Some(scope)).expect_err("the walk needs more than one level");
+    let AsmStepError::Codec(cadmpeg_core::CodecError::ResourceLimit(limit)) = refused else {
+        panic!("another refusal: {refused:?}");
+    };
+    assert_eq!(
+        limit.dimension,
+        cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    );
+}
+
+#[test]
+fn incremental_pcurve_reports_interval_fallback_and_dropped_tail_flags() {
+    let record = |index: usize, name: &str, tokens: Vec<Token>| Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let mut pcurve_tokens = vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::Long(0),
+        Token::False,
+        Token::SubtypeOpen,
+        Token::Ident("exp_par_cur".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Double(2.0),
+        Token::Long(1),
+        Token::Double(3.0),
+        Token::Long(1),
+    ];
+    pcurve_tokens.extend([0.0, 0.0, 1.0, 0.0].map(Token::Double));
+    pcurve_tokens.push(Token::SubtypeClose);
+    pcurve_tokens.extend([
+        Token::True,
+        Token::True,
+        Token::False,
+        Token::True,
+        Token::False,
+        Token::Long(0),
+        Token::Long(0),
+    ]);
+    let records = vec![
+        record(
+            0,
+            "face",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Ref(6),
+                Token::Ref(-1),
+                Token::Ref(5),
+                Token::False,
+                Token::False,
+            ],
+        ),
+        record(
+            5,
+            "plane",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([1.0, 0.0, 0.0]),
+                Token::False,
+                Token::False,
+                Token::False,
+                Token::False,
+                Token::False,
+            ],
+        ),
+        record(
+            1,
+            "loop",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(0),
+            ],
+        ),
+        record(
+            2,
+            "coedge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::Ref(3),
+                Token::False,
+                Token::Ref(1),
+                Token::Ref(4),
+            ],
+        ),
+        record(
+            3,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Double(12.0),
+                Token::Ref(-1),
+                Token::Double(14.0),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::False,
+            ],
+        ),
+        record(4, "pcurve", pcurve_tokens),
+        record(
+            6,
+            "shell",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(0),
+                Token::Ref(-1),
+                Token::Ref(7),
+            ],
+        ),
+        record(
+            7,
+            "lump",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(6),
+                Token::Ref(8),
+            ],
+        ),
+        record(
+            8,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(7),
+            ],
+        ),
+    ];
+    let table = SubtypeTable::from_records(&records);
+    let arena = DecodeArena::new();
+    let bytes = [0_u8; 16];
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let brep = engine
+        .apply_step(
+            &ctx,
+            &AsmStepInput {
+                changes: upserts(&records),
+                bulletin_duplicates: Vec::new(),
+                bytes: &bytes,
+                header: None,
+                token_table: &table,
+                shared: None,
+                stream: "inc_pcurve_losses",
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            },
+            1,
+        )
+        .unwrap()
+        .to_asm_brep();
+    assert_eq!(brep.stats.pcurve_interval_fallbacks, 1);
+    assert_eq!(brep.stats.pcurve_tail_flags_dropped, 1);
+    assert!(brep.losses().iter().any(|loss| matches!(
+        loss,
+        crate::brep::loss::AsmLoss::PcurveIntervalFallback { coedges: 1 }
+    )));
+    assert!(brep.losses().iter().any(|loss| matches!(
+        loss,
+        crate::brep::loss::AsmLoss::PcurveTailFlagsDropped { pcurves: 1 }
+    )));
 }

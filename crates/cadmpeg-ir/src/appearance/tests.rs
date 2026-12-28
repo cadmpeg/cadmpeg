@@ -1,95 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::examples::unit_cube;
-use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
-
-#[test]
-fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
-    use crate::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-    use crate::ids::AppearanceId;
-    use crate::math::Point3;
-    use crate::report::check::Check;
-    use crate::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
-    use crate::validate::validate_neutral;
-
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let mesh = Tessellation::new(
-        "synthetic:test:tessellation#0"
-            .try_into()
-            .expect("valid identity"),
-        TessellationMesh::List {
-            vertices: vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-                Point3::new(0.0, 1.0, 0.0),
-            ],
-            triangles: vec![[0, 1, 2], [0, 2, 3]],
-        },
-        Vec::new(),
-    )
-    .unwrap()
-    .with_triangle_groups(vec![
-        TessellationTriangleGroup::new(Some("/Mesh/Front".into()), vec![0]),
-        TessellationTriangleGroup::new(None, vec![1]),
-    ])
-    .unwrap();
-    let tessellation = mesh.id.clone();
-    ir.model.tessellations.push(mesh);
-    let appearance = AppearanceId::mint("synthetic:test:appearance#paint").expect("valid identity");
-    ir.model.appearances.push(Appearance {
-        id: appearance.clone(),
-        name: Some("Paint".into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    });
-    let binding = |group: &str| AppearanceBinding {
-        id: "synthetic:test:appearance-binding#group"
-            .try_into()
-            .expect("valid identity"),
-        target: AppearanceTarget::TriangleGroup {
-            tessellation: tessellation.clone(),
-            group: group.to_owned(),
-        }
-        .into(),
-        appearance: appearance.clone(),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::new(),
-        native_ref: None,
-    };
-    ir.model.appearance_bindings.push(binding("/Mesh/Front"));
-    let json = ir.to_canonical_json().unwrap();
-    let decoded = CadIr::from_json(&json).unwrap();
-    assert_eq!(
-        decoded.model.appearance_bindings,
-        ir.model.appearance_bindings
-    );
-    let report = validate_neutral(&ir).expect("validate");
-    assert!(
-        !report
-            .findings
-            .iter()
-            .any(|finding| finding.check == Check::ReferentialIntegrity),
-        "{:?}",
-        report.findings
-    );
-    ir.model.appearance_bindings[0] = binding("/Mesh/Back");
-    let report = validate_neutral(&ir).expect("validate");
-    assert!(report
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::ReferentialIntegrity));
-}
 
 #[test]
 fn occurrence_and_record_targets_and_a_bindings_native_ref_read_back() {
@@ -136,7 +47,8 @@ fn occurrence_and_record_targets_and_a_bindings_native_ref_read_back() {
 
 #[test]
 fn a_binding_states_its_precedence_and_a_definition_target_by_name() {
-    use super::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
+    use super::{AppearanceBinding, AppearanceTarget};
+    use crate::design::configuration::AppearancePrecedence;
     let wire = cadmpeg_core::json!({
         "id": "test:model:appearance-binding#1",
         "target": {"entity": {"kind": "definition", "value": "test:model:product#assembly"}},
@@ -183,7 +95,7 @@ fn an_arrangement_appearance_states_its_precedence_with_its_appearance() {
         read.appearance
             .as_ref()
             .map(|appearance| appearance.precedence),
-        Some(super::AppearancePrecedence::Outer)
+        Some(crate::design::configuration::AppearancePrecedence::Outer)
     );
     assert_eq!(json::to_value(&read).unwrap(), wire);
 
@@ -231,4 +143,25 @@ fn unstated_texture_controls_are_omitted_and_null_is_refused() {
         invalid[key] = serde_json::Value::Null;
         assert!(json::from_value::<BumpMap>(invalid).is_err(), "{key}");
     }
+}
+
+#[test]
+fn decompose_uv_linear_preserves_first_column_and_signed_area() {
+    use super::decompose_uv_linear;
+    let (scale, rotation, exact) = decompose_uv_linear([3.0, 4.0], [-8.0, 6.0], 1e-12);
+    assert!(exact);
+    assert!((scale[0] - 5.0).abs() <= 1e-12);
+    assert!((scale[1] - 10.0).abs() <= 1e-12);
+    assert!((rotation - 4.0_f64.atan2(3.0)).abs() <= 1e-12);
+
+    let (scale, rotation, exact) = decompose_uv_linear([2.0, 0.0], [1.0, 3.0], 1e-12);
+    assert!(!exact);
+    assert!((scale[0] - 2.0).abs() <= 1e-12);
+    assert!((scale[1] - 3.0).abs() <= 1e-12);
+    assert!((scale[0] * scale[1] - 6.0).abs() <= 1e-12);
+    assert!(rotation.abs() <= 1e-12);
+
+    let (scale, _, exact) = decompose_uv_linear([1.0, 0.0], [0.0, -2.0], 1e-12);
+    assert!(exact);
+    assert!((scale[1] + 2.0).abs() <= 1e-12);
 }

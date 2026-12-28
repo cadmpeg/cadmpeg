@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit};
 
 use super::evaluation::{Evaluation, StateBase, StateContent};
 use super::read;
-use crate::process::state::{ProcessBase, ProcessContent, ProcessState};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum StateLink {
@@ -104,13 +103,13 @@ pub(crate) enum Cycles {
 }
 
 #[derive(Debug)]
-pub(crate) struct ArenaChains<'a> {
-    by_id: BTreeMap<&'a str, usize>,
-    chains: Vec<(&'a str, Chain)>,
+pub struct ArenaChains<'a> {
+    pub(crate) by_id: BTreeMap<&'a str, usize>,
+    pub(crate) chains: Vec<(&'a str, Chain)>,
 }
 
 impl<'a> ArenaChains<'a> {
-    fn new<T>(
+    pub(crate) fn new<T>(
         states: &'a [T],
         id: impl Fn(&'a T) -> &'a str,
         link: impl Fn(&'a T, &BTreeMap<&'a str, usize>) -> StateLink,
@@ -131,7 +130,7 @@ impl<'a> ArenaChains<'a> {
         Self { by_id, chains }
     }
 
-    pub(crate) fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
+    pub fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
         Self::new(
             evaluations,
             |evaluation| evaluation.id.as_str(),
@@ -142,36 +141,6 @@ impl<'a> ArenaChains<'a> {
                     ..
                 }) => within(by_id, base.as_str()),
                 Some(_) => StateLink::Below(0),
-            },
-        )
-    }
-
-    pub(crate) fn of_process_states(
-        states: &'a [ProcessState],
-        evaluations: &ArenaChains<'_>,
-    ) -> Self {
-        Self::new(
-            states,
-            |state| state.id.as_str(),
-            |state, by_id| match &state.content {
-                None => StateLink::Unstored,
-                Some(ProcessContent {
-                    base: ProcessBase::State(base),
-                    ..
-                }) => within(by_id, base.as_str()),
-                Some(ProcessContent {
-                    base: ProcessBase::Design(StateBase::Evaluation(base)),
-                    ..
-                }) => StateLink::Below(
-                    evaluations
-                        .by_id
-                        .get(base.as_str())
-                        .map_or(0, |&at| evaluations.chains[at].1.depth),
-                ),
-                Some(ProcessContent {
-                    base: ProcessBase::Design(StateBase::Empty | StateBase::Current(_)),
-                    ..
-                }) => StateLink::Below(0),
             },
         )
     }
@@ -220,7 +189,7 @@ impl<'a> ArenaChains<'a> {
         Ok(())
     }
 
-    pub(crate) fn refusal(&self, limit: u64) -> Option<ResourceLimit> {
+    pub fn refusal(&self, limit: u64) -> Option<ResourceLimit> {
         let deepest = self.chains.iter().map(|(_, chain)| chain.depth).max()?;
         let additional = deepest
             .checked_sub(limit)
@@ -228,14 +197,14 @@ impl<'a> ArenaChains<'a> {
         Some(refusal(limit, additional))
     }
 
-    pub(crate) fn is_own_ancestor(&self, id: &str) -> bool {
+    pub fn is_own_ancestor(&self, id: &str) -> bool {
         self.by_id.get(id).is_some_and(|&at| {
             let (_, chain) = &self.chains[at];
             chain.returns && chain.last == at
         })
     }
 
-    pub(crate) fn own_ancestors(&self) -> impl Iterator<Item = &'a str> + '_ {
+    pub fn own_ancestors(&self) -> impl Iterator<Item = &'a str> + '_ {
         self.by_id
             .keys()
             .copied()
@@ -243,7 +212,7 @@ impl<'a> ArenaChains<'a> {
     }
 }
 
-fn within(by_id: &BTreeMap<&str, usize>, base: &str) -> StateLink {
+pub(crate) fn within(by_id: &BTreeMap<&str, usize>, base: &str) -> StateLink {
     by_id
         .get(base)
         .map_or(StateLink::Below(0), |&index| StateLink::Within(index))

@@ -15,16 +15,16 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
-use cadmpeg_ir::math::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 use super::datums::parallel_plane_offset;
 use super::sketch_projection::is_profile_stream_sketch;
 use crate::loss::SldprtLossCode;
-use crate::sole::sole;
+use crate::sole::{same_ends, sole};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 pub(super) struct EntityIndex<'a>(HashMap<&'a SketchEntityId, &'a SketchEntity>);
@@ -521,11 +521,8 @@ enum Trace {
 impl Trace {
     fn coincides(&self, other: &Self) -> bool {
         let near = |left: Point3, right: Point3| left.distance(right) <= LINEAR_RESOLUTION_MM;
-        let same_ends = |[a, b]: [Point3; 2], [c, d]: [Point3; 2]| {
-            (near(a, c) && near(b, d)) || (near(a, d) && near(b, c))
-        };
         match (*self, *other) {
-            (Self::Line(left), Self::Line(right)) => same_ends(left, right),
+            (Self::Line(left), Self::Line(right)) => same_ends(left, right, near),
             (
                 Self::Circle { center, radius },
                 Self::Circle {
@@ -547,7 +544,7 @@ impl Trace {
                     radius: other_radius,
                 },
             ) => {
-                same_ends(ends, other_ends)
+                same_ends(ends, other_ends, near)
                     && near(middle, other_middle)
                     && (radius - other_radius).abs() <= LINEAR_RESOLUTION_MM
             }

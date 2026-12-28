@@ -15,17 +15,18 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::topology::{BodyKind, IncreasingParameterInterval, Sense};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::graph::body_groups::B5BodyGroup;
 use super::graph::{
     bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_parameter_domain,
     B5ExtrusionDirectrix, B5ExtrusionSurface, B5Graph, B5OffsetSurface, B5Pcurve,
-    B5PcurveParameterization, B5SupportedSurface, B5Surface,
+    B5PcurveParameterization, B5SupportedSurface, B5Surface, POINT_TOLERANCE,
 };
 
 mod edges;
@@ -45,8 +46,6 @@ use pcurves::{
     sphere_great_circle_geometry, sphere_great_circle_pcurve,
 };
 use vertices::{endpoint_gate_residuals, stations_reach_vertices};
-
-const POINT_TOLERANCE: f64 = 1e-3;
 
 fn endpoint_gate_radius(residual: Option<PositiveReal>) -> f64 {
     match residual.map(PositiveReal::get) {
@@ -370,18 +369,41 @@ fn emit(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    if let Err(error) = vertices::emit_vertices(ir, annotations, graph, &plan, admission) {
-        return semantic_fallthrough_or_resource(error);
+    match crate::families::pass_or_limit(vertices::emit_vertices(
+        ir,
+        annotations,
+        graph,
+        &plan,
+        admission,
+    )) {
+        Some(Ok(())) => {}
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     }
-    let surface_ids = match surfaces::emit_surfaces(ir, annotations, graph, &mut plan, admission) {
-        Ok(ids) => ids,
-        Err(error) => return semantic_fallthrough_or_resource(error),
+    let surface_ids = match crate::families::pass_or_limit(surfaces::emit_surfaces(
+        ir,
+        annotations,
+        graph,
+        &mut plan,
+        refusal,
+        admission,
+    )) {
+        Some(Ok(ids)) => ids,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     };
-    let pcurve_uses = match pcurves::emit_pcurves(ir, annotations, graph, &plan, admission) {
-        Ok(uses) => uses,
-        Err(error) => return semantic_fallthrough_or_resource(error),
+    let pcurve_uses = match crate::families::pass_or_limit(pcurves::emit_pcurves(
+        ir,
+        annotations,
+        graph,
+        &plan,
+        admission,
+    )) {
+        Some(Ok(uses)) => uses,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     };
-    let edge_id_map = match edges::emit_edges(
+    let edge_id_map = match crate::families::pass_or_limit(edges::emit_edges(
         ir,
         annotations,
         graph,
@@ -389,9 +411,10 @@ fn emit(
         &mut plan,
         &surface_ids,
         admission,
-    ) {
-        Ok(ids) => ids,
-        Err(error) => return semantic_fallthrough_or_resource(error),
+    )) {
+        Some(Ok(ids)) => ids,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     };
     if !faces::emit_faces(
         ir,
@@ -409,15 +432,6 @@ fn emit(
         return Ok(false);
     }
     Ok(true)
-}
-
-fn semantic_fallthrough_or_resource(
-    error: cadmpeg_core::CodecError,
-) -> Result<bool, cadmpeg_core::CodecError> {
-    match error {
-        cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-        _ => Ok(false),
-    }
 }
 
 fn add_referenced_surface(referenced: &mut BTreeSet<u32>, pending: &mut Vec<u32>, surface_id: u32) {
@@ -593,14 +607,16 @@ fn build_plan(
                 {
                     return None;
                 }
-                let Some(parameter_range) = pcurve_parameter_domain(pcurve) else {
+                let surface = graph.surfaces.get(&loop_.surface)?;
+                let width = graph.rolling_ball_width(loop_.surface);
+                let Some(parameter_range) = pcurve_parameter_domain(pcurve).filter(|_| {
+                    width.is_some() || !matches!(surface, B5Surface::RollingBall { .. })
+                }) else {
                     unspanned_pcurves.insert(pcurve_id);
                     edge_ids.insert(edge_id);
                     continue;
                 };
-                let surface = graph.surfaces.get(&loop_.surface)?;
                 let cylinder_reparameterized = matches!(surface, B5Surface::Cylinder { .. });
-                let width = graph.rolling_ball_width(loop_.surface);
                 let nurbs = crate::nurbs::note_refusal(
                     pcurves::record_spline(pcurve, |uv| neutral_pcurve_point(uv, surface, width))?,
                     refusal,
@@ -800,19 +816,9 @@ fn build_plan(
                 Some(sense) => face_senses[index] = sense,
                 None if matches!(
                     graph.surfaces.get(&face.surface),
-                    Some(
-                        B5Surface::Plane { .. }
-                            | B5Surface::Cylinder { .. }
-                            | B5Surface::Cone { .. }
-                            | B5Surface::Torus { .. }
-                            | B5Surface::Nurbs(_)
-                            | B5Surface::Revolution { .. }
-                    )
-                ) =>
-                {
-                    withheld_faces.push(face.object_id);
-                }
-                None => {}
+                    Some(B5Surface::UnresolvedNurbs { .. } | B5Surface::Unknown { .. })
+                ) => {}
+                None => withheld_faces.push(face.object_id),
             }
         }
         if !withheld_faces.is_empty() {
@@ -988,83 +994,52 @@ pub(in crate::families) enum ResolvedPcurveSurface {
     },
 }
 
-pub(in crate::families) fn resolved_surface_carrier(
-    surface: &B5Surface,
-) -> Result<Option<ResolvedPcurveSurface>, cadmpeg_core::CodecError> {
-    Ok(match surfaces::surface_carrier(surface) {
-        surfaces::B5SurfaceCarrier::Analytic(geometry) => {
-            Some(ResolvedPcurveSurface::Geometry(geometry))
-        }
-        surfaces::B5SurfaceCarrier::Procedural(surfaces::B5ProceduralSurface::RollingBall {
-            carrier_object_id,
-            definition,
-        }) => Some(ResolvedPcurveSurface::RollingBall {
-            carrier_object_id,
-            definition: {
-                let copy = surfaces::copy_rolling_ball_definition(definition)?;
-
-                Box::new(copy)
-            },
-        }),
-        surfaces::B5SurfaceCarrier::Procedural(
-            surfaces::B5ProceduralSurface::Unresolved
-            | surfaces::B5ProceduralSurface::Revolution { .. },
-        ) => None,
-    })
-}
-
-pub(in crate::families) fn resolved_surface_carrier_in_graph(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    graph: &B5Graph,
-    surface_object_id: u32,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<(ResolvedPcurveSurface, NativeArcs)>, cadmpeg_core::CodecError> {
-    let Some(surface) = graph.surfaces.get(&surface_object_id) else {
-        return Ok(None);
-    };
-    if let Some(carrier) = resolved_surface_carrier(surface)? {
-        return Ok(Some((carrier, NativeArcs::default())));
-    }
-    Ok(
-        resolved_neutral_surface(ctx, graph, surface_object_id, refusal)?.and_then(|plan| {
-            let arcs = plan.arcs();
-            let geometry = plan.known_geometry()?;
-            Some((ResolvedPcurveSurface::Geometry(geometry), arcs))
-        }),
-    )
-}
-
 pub(in crate::families) fn resolved_object_stream_pcurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &crate::families::a5a8::records::A8Pcurve,
-    surface: &B5Surface,
-    graph: Option<&B5Graph>,
+    graph: &B5Graph,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<ResolvedObjectStreamPcurve>, cadmpeg_core::CodecError> {
-    let graph_carrier = match graph {
-        Some(graph) => resolved_surface_carrier_in_graph(ctx, graph, pcurve.support_id, refusal)?,
-        None => None,
-    };
-    let Some((carrier, arcs)) = (match graph_carrier {
-        Some(resolved) => Some(resolved),
-        None => resolved_surface_carrier(surface)?.map(|carrier| (carrier, NativeArcs::default())),
-    }) else {
+    let (Some(surface), Some(plan)) = (
+        graph.surfaces.get(&pcurve.support_id),
+        resolved_neutral_surface(ctx, graph, pcurve.support_id, refusal)?,
+    ) else {
         return Ok(None);
+    };
+    let arcs = plan.arcs();
+    let carrier = match plan {
+        SurfacePlan {
+            procedure:
+                Some(SurfaceProcedure::RollingBall {
+                    carrier_object_id,
+                    definition,
+                }),
+            ..
+        } => ResolvedPcurveSurface::RollingBall {
+            carrier_object_id,
+            definition,
+        },
+        plan => match plan.known_geometry() {
+            Some(geometry) => ResolvedPcurveSurface::Geometry(geometry),
+            None => return Ok(None),
+        },
     };
     let Some((knots, control_points)) = pcurve.bspline() else {
         return Ok(None);
     };
-    let rolling_ball_width = graph.and_then(|graph| graph.rolling_ball_width(pcurve.support_id));
+    let rolling_ball_width = graph.rolling_ball_width(pcurve.support_id);
+    let Some(control_points) = control_points
+        .into_iter()
+        .map(|point| pcurves::neutral_pcurve_point(point.get(), surface, rolling_ball_width))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
     let Some(nurbs) = crate::nurbs::note_refusal(
         PcurveNurbs::from_lanes(
             crate::families::a5a8::records::A8Pcurve::DEGREE,
             knots,
-            control_points
-                .into_iter()
-                .map(|point| {
-                    pcurves::neutral_pcurve_point(point.get(), surface, rolling_ball_width)
-                })
-                .collect::<Vec<_>>(),
+            control_points,
             None,
             false,
         ),
@@ -1146,50 +1121,6 @@ impl ResolvedExtrusionSurface {
             | ResolvedExtrusionDirectrix::Offset { support, .. } => support,
         }
     }
-}
-
-fn copy_resolved_extrusion_support(support: &ResolvedExtrusionSupport) -> ResolvedExtrusionSupport {
-    let surface = support.surface.clone();
-    ResolvedExtrusionSupport {
-        surface_object_id: support.surface_object_id,
-        surface,
-    }
-}
-
-pub(in crate::families) fn copy_resolved_extrusion_surface(
-    value: &ResolvedExtrusionSurface,
-) -> Result<ResolvedExtrusionSurface, cadmpeg_core::CodecError> {
-    let directrix = match &value.directrix {
-        ResolvedExtrusionDirectrix::SurfaceCurve { support, curve } => {
-            ResolvedExtrusionDirectrix::SurfaceCurve {
-                support: copy_resolved_extrusion_support(support),
-                curve: copy_lifted_curve(curve)?,
-            }
-        }
-        ResolvedExtrusionDirectrix::Offset {
-            source_object_id,
-            support,
-            source_curve,
-            source_parameter_range,
-            distance,
-            direction,
-        } => ResolvedExtrusionDirectrix::Offset {
-            source_object_id: *source_object_id,
-            support: copy_resolved_extrusion_support(support),
-            source_curve: copy_lifted_curve(source_curve)?,
-            source_parameter_range: *source_parameter_range,
-            distance: *distance,
-            direction: *direction,
-        },
-    };
-    Ok(ResolvedExtrusionSurface {
-        surface_object_id: value.surface_object_id,
-        directrix_object_id: value.directrix_object_id,
-        directrix_parameter_range: value.directrix_parameter_range,
-        direction: value.direction,
-        parameter_bounds: value.parameter_bounds,
-        directrix,
-    })
 }
 
 #[derive(Clone, PartialEq)]
@@ -1276,25 +1207,6 @@ pub(in crate::families) fn resolved_extrusion_surface(
     .transpose()
 }
 
-fn copy_lifted_curve(curve: &CurveGeometry) -> Result<CurveGeometry, cadmpeg_core::CodecError> {
-    Ok(match curve {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.clone()))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(*line))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle))
-        }
-        _ => {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "B5 lifted extrusion curve has unsupported geometry",
-            ))
-        }
-    })
-}
-
 fn resolved_directrix_side(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
@@ -1339,7 +1251,7 @@ fn curve_covers(curve: &CurveGeometry, range: IncreasingParameterInterval) -> bo
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => nurbs_curve_domain(curve)
             .is_some_and(|domain| {
                 range.endpoints().into_iter().all(|value| {
-                    cadmpeg_ir::math::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
+                    cadmpeg_ir::scalar::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
                 })
             }),
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)) => {
@@ -1383,7 +1295,7 @@ fn resolved_revolution_profile(
     Ok(nurbs_curve_domain(&curve)
         .is_some_and(|domain| {
             domain.into_iter().all(|value| {
-                cadmpeg_ir::math::parameter_in_domain(
+                cadmpeg_ir::scalar::parameter_in_domain(
                     value,
                     interval.endpoints(),
                     64.0 * f64::EPSILON,
@@ -1393,21 +1305,31 @@ fn resolved_revolution_profile(
         .then_some(curve))
 }
 
+/// The class-`30` construction of a surface and its record id. The chart of a
+/// cone carrier does not state the offset, so that construction is reported.
+fn transferred_offset<'a>(
+    graph: &'a B5Graph,
+    surface_id: u32,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Option<(u32, &'a B5OffsetSurface)> {
+    let construction_id = graph.canonical_surface_id(surface_id)?;
+    let offset = graph.offset_surfaces.get(&construction_id)?;
+    if offset.carrier_kind == super::graph::B5OffsetCarrierKind::Cone {
+        refusal.push_b5_cone_offset(construction_id);
+        return None;
+    }
+    Some((construction_id, offset))
+}
+
 pub(in crate::families) fn resolved_offset_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
     surface_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<ResolvedOffsetSurface>, cadmpeg_core::CodecError> {
-    let Some(construction_id) = graph.canonical_surface_id(surface_id) else {
+    let Some((construction_id, offset)) = transferred_offset(graph, surface_id, refusal) else {
         return Ok(None);
     };
-    let Some(offset) = graph.offset_surfaces.get(&construction_id) else {
-        return Ok(None);
-    };
-    if offset.carrier_kind == super::graph::B5OffsetCarrierKind::Cone {
-        return Ok(None);
-    }
     let mut layer = offset;
     let mut layers = BTreeSet::from([construction_id]);
     let mut distance = offset.distance;
@@ -1419,11 +1341,7 @@ pub(in crate::families) fn resolved_offset_surface(
         if let Some(extrusion) = resolved_extrusion_surface(ctx, graph, source, refusal)? {
             break ResolvedOffsetSupport::Extrusion(Box::new(extrusion));
         }
-        let Some((id, inner)) = graph
-            .canonical_surface_id(source)
-            .and_then(|id| Some((id, graph.offset_surfaces.get(&id)?)))
-            .filter(|(_, inner)| inner.carrier_kind != super::graph::B5OffsetCarrierKind::Cone)
-        else {
+        let Some((id, inner)) = transferred_offset(graph, source, refusal) else {
             return Ok(None);
         };
         let Some(sum) = FiniteReal::new(distance.get() + inner.distance.get()) else {

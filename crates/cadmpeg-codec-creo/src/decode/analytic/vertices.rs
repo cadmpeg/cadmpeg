@@ -9,7 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::container::ContainerScan;
 use crate::decode::quadratic::{real_roots, Coefficient};
@@ -685,8 +685,10 @@ pub(in crate::decode) fn solve_topological_vertices(
         else {
             continue;
         };
-        let (curve_namespace, _) = scan.curves.curve_namespace(row.id);
-        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+        let id = crate::identity::compose_checked::<CurveId>(
+            scan.curves.visibility(row.id).curve,
+            row.id,
+        )?;
         if !nurbs_endpoint_witnesses.contains(&id) {
             continue;
         }
@@ -782,25 +784,6 @@ pub(in crate::decode) fn solve_topological_vertices(
         endpoint_evidence,
         diagnostics,
     })
-}
-
-pub(in crate::decode) fn solved_topological_vertices(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &CadIr,
-    carriers: &BTreeMap<u32, CarrierEquation>,
-    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<BTreeMap<u32, [f64; 3]>, cadmpeg_core::CodecError> {
-    Ok(solve_topological_vertices(
-        ctx,
-        scan,
-        ir,
-        carriers,
-        nurbs_endpoint_witnesses,
-        source_carriers,
-    )?
-    .points)
 }
 
 #[cfg(test)]
@@ -996,6 +979,23 @@ mod tests {
             2
         );
         assert_on_conics(&parameters, &[circle, hyperbola]);
+    }
+
+    #[test]
+    fn endpoint_gates_use_the_precision_of_the_stored_samples() {
+        for (distance, one_point) in [(1.0e-6, true), (1.0e-4, false)] {
+            let points = [[1.0, 0.0, 0.0], [1.0 + distance, 0.0, 0.0]];
+            assert_eq!(super::pcurve_endpoint_is_ambiguous(&points), !one_point);
+            assert_eq!(
+                super::pcurve_candidate_agrees_with_fixed_points(
+                    [1, 2],
+                    [points[1], [5.0, 0.0, 0.0]],
+                    [0x01, 0xf6],
+                    &std::collections::BTreeMap::from([(1, points[0]), (2, [5.0, 0.0, 0.0])]),
+                ),
+                one_point
+            );
+        }
     }
 
     #[test]

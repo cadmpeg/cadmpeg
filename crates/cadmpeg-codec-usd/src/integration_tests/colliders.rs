@@ -76,7 +76,7 @@ fn close(found: f64, expected: f64) -> bool {
     (found - expected).abs() <= TOLERANCE * expected.abs().max(1.0)
 }
 
-fn point(point: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
+fn point(point: cadmpeg_ir::scalar::FinitePoint3) -> [f64; 3] {
     let point = point.get();
     [point.x, point.y, point.z]
 }
@@ -180,7 +180,7 @@ fn guide_collision_primitives_decode_as_primitive_colliders() {
     let rows = placement.affine_rows();
     assert!(close(rows[1][0], 1.0), "{rows:?}");
     assert_eq!(ir.geometry.bodies.len(), 1, "{:#?}", ir.geometry.bodies);
-    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validate");
+    let report = cadmpeg_check::validate::validate_neutral(ir).expect("validate");
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{interval, InPlaneSketch};
 use crate::design::extrusions::Extrusion;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
-    ProfileGeometryWork, SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+    ExtrudeProfileResolution, ProfileGeometryWork, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
@@ -14,7 +15,7 @@ use crate::loss::F3dLossCode;
 use crate::test_support::region_selection::sketch_placement;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_f3d_native::ids::{native_stream, neutral_spatial_sketch_curve_id};
+use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
@@ -23,7 +24,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOp
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 const TOLERANCE: f64 = 1.0e-6;
 const EPS_PARAMETER: f64 = 1.0e-9;
@@ -202,7 +203,7 @@ fn with_extrude<T>(
         .iter()
         .map(|(primary, geometry)| {
             SpatialSketchEntity::new(
-                neutral_spatial_sketch_curve_id(&id, u64::from(*primary), 0),
+                neutral_sketch_curve_id(&id, u64::from(*primary), 0),
                 id.clone(),
                 placed(geometry),
             )
@@ -243,14 +244,16 @@ fn with_extrude<T>(
                 sketches: &[],
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &placements,
-                    curve_identities: &identities,
-                    sketches: &[],
-                    sketch_entities: &[],
-                    spatial_sketches: &spatial_sketches,
-                    spatial_sketch_entities: &entities,
+                    paths: EntitySelectionPathResolution {
+                        operands: Operands::held(&[]),
+                        profile_curves: &[],
+                        placements: &placements,
+                        curve_identities: &identities,
+                        sketches: &[],
+                        sketch_entities: &[],
+                        spatial_sketches: &spatial_sketches,
+                        spatial_sketch_entities: &entities,
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &[],
@@ -279,12 +282,17 @@ fn names_in_plane_curves(ring: &[Member]) -> bool {
     let (.., held) = with_extrude(&[&[ring]], |extrusion, inputs| {
         let operand = extrusion.scope.extrude_profile().unwrap();
         let stream = native_stream(&extrusion.scope.id).unwrap();
-        let sketch =
-            crate::record_ids::neutral_spatial_sketch_id(&inputs.curve_resolution.placements[0]);
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(
+            &inputs.curve_resolution.paths.placements[0],
+        );
         InPlaneSketch::read(stream, operand, &sketch, inputs)
             .unwrap()
             .unwrap()
-            .holds_every_member(stream, operand, inputs.curve_resolution.curve_identities)
+            .holds_every_member(
+                stream,
+                operand,
+                inputs.curve_resolution.paths.curve_identities,
+            )
     });
     held
 }
@@ -298,7 +306,7 @@ fn assert_pieces(profile: &ProfileRef, expected: &[(u32, Option<[f64; 2]>)]) {
     };
     assert_eq!(pieces.len(), expected.len(), "{pieces:?}");
     for (primary, interval) in expected {
-        let entity = neutral_spatial_sketch_curve_id(sketch, u64::from(*primary), 0);
+        let entity = neutral_sketch_curve_id(sketch, u64::from(*primary), 0);
         let piece = pieces
             .iter()
             .find(|piece| piece.entity == entity)

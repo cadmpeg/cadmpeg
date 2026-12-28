@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 use super::nurbs::NurbsSurface;
 use super::revolved::RevolvedForm;
 use super::SolvedSurfaceGeometry;
-use crate::eval::nurbs_domain_knots;
+use crate::geometry::nurbs::nurbs_domain_knots;
 use crate::math::period::{nearest_lift, whole_periods};
 use crate::math::Point2;
 
@@ -234,6 +234,15 @@ pub enum RingBand {
     SameSide,
     /// The side of neither loop is known, and the loops are at two heights.
     Undecided,
+}
+
+/// Whether a face lies above a loop of it that turns around parameter `axis`,
+/// `forward` where the parameter rises. The face is on the left of its loop
+/// about the normal of its surface, or on the right where the face is
+/// `reversed` against that normal.
+#[must_use]
+pub const fn band_above(axis: usize, forward: bool, reversed: bool) -> bool {
+    (forward == (axis == 0)) != reversed
 }
 
 /// The band between two loops at `heights` along an axis with `period`, where

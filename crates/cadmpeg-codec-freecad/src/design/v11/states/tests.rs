@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body states as evaluations, with full-snapshot ids (§5.4).
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::curve_offsets::OffsetSide;
 use cadmpeg_ir::geometry::curve_payloads::OffsetCurveConstruction;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -17,7 +19,7 @@ use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{ProceduralCurve, ProceduralSurface};
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{Owners, Resolved, Restate, Rows, Snapshot};
@@ -661,7 +663,7 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
         roots: Vec::default(),
         active_configuration: None,
         active_arrangements: std::collections::BTreeSet::default(),
-        occurrences: std::collections::BTreeMap::default(),
+        occurrences: BTreeMap::default(),
         unproduced: std::collections::BTreeSet::default(),
         unstated: None,
     });
@@ -765,4 +767,336 @@ fn parallel_restate_matches_serial_restate_and_its_refusals() {
     let parallel = restate(4, rows, &base, &colliding).unwrap_err();
     assert_eq!(format!("{parallel:?}"), format!("{serial:?}"));
     assert!(format!("{serial:?}").contains("collides"));
+}
+
+#[test]
+fn matching_uniform_tip_bindings_are_not_counted_outside_current_geometry() {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::design::evaluation::CurrentState;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::refs::{Member, Position};
+    use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId};
+    use cadmpeg_ir::topology::Color;
+
+    let body_key = "Body:Shape:Body.brp";
+    let tip_key = "Tip:Shape:Tip.brp";
+    let red = Color::from_rgba8(0xcc, 0x00, 0x00, 0xff);
+    let blue = Color::from_rgba8(0x00, 0x00, 0xcc, 0xff);
+    let body_id = BodyId::mint(format!("fcstd:model:body#{body_key}:1")).unwrap();
+    let tip_id = BodyId::mint(format!("fcstd:model:body#{tip_key}:1")).unwrap();
+    let body_face1 = FaceId::mint(format!("fcstd:model:face#{body_key}:1")).unwrap();
+    let body_face2 = FaceId::mint(format!("fcstd:model:face#{body_key}:2")).unwrap();
+    let tip_face = FaceId::mint(format!("fcstd:model:face#{tip_key}:1")).unwrap();
+    let tip_feature = FeatureId::mint("fcstd:design:feature#Tip").unwrap();
+    let red_app = AppearanceId::mint("fcstd:appearance:object#red").unwrap();
+    let tip_red_app = AppearanceId::mint("fcstd:appearance:object#tip-red").unwrap();
+    let blue_app = AppearanceId::mint("fcstd:appearance:object#blue").unwrap();
+
+    let scope_id =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:product_definition#doc").unwrap();
+    let payload_meta = crate::brep::ShapePayloadMeta {
+        id: "fcstd:native:shape-payload#Tip:Shape:Tip.brp".to_owned(),
+        property: "fcstd:native:property#Tip:Shape".to_owned(),
+        entry: "Tip.brp".to_owned(),
+        root_count: Some(1),
+    };
+    let run = |tip_face_color: &AppearanceId, second_body_face_color: &AppearanceId| {
+        let mut ir = CadIr::empty();
+        ir.model.appearances = vec![
+            Appearance::of_color(red_app.clone(), "FCStd ShapeColor", red),
+            Appearance::of_color(tip_red_app.clone(), "FCStd ShapeColor", red),
+            Appearance::of_color(blue_app.clone(), "FCStd ShapeColor", blue),
+        ];
+        ir.model.appearance_bindings = vec![
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#b-body").unwrap(),
+                AppearanceTarget::Body(body_id.clone()),
+                red_app.clone(),
+            ),
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#b-f1").unwrap(),
+                AppearanceTarget::Face(body_face1.clone()),
+                red_app.clone(),
+            ),
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#b-f2").unwrap(),
+                AppearanceTarget::Face(body_face2.clone()),
+                second_body_face_color.clone(),
+            ),
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#t-body").unwrap(),
+                AppearanceTarget::Body(tip_id.clone()),
+                tip_red_app.clone(),
+            ),
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#t-face").unwrap(),
+                AppearanceTarget::Face(tip_face.clone()),
+                tip_face_color.clone(),
+            ),
+        ];
+        ir.design
+            .scopes
+            .push(cadmpeg_ir::design::scope::DesignScope::new(
+                scope_id.clone(),
+            ));
+        ir.design.scopes[0].current.push(CurrentState {
+            bodies: vec![body_id.clone()],
+            ..CurrentState::new(
+                Position::After(Member::Feature(tip_feature.clone())),
+                cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            )
+        });
+        let design = super::Design {
+            scope: scope_id.clone(),
+            bodies: vec![super::BodyStates {
+                members: vec![tip_feature.clone()],
+                current: Some(0),
+                tip: Some(0),
+            }],
+            member_of: [(tip_feature.clone(), (0, 0))].into_iter().collect(),
+            no_tool_body: super::HashSet::default(),
+            feature_of: [("fcstd:native:object#Tip".to_owned(), tip_feature.clone())]
+                .into_iter()
+                .collect(),
+        };
+        let payload = super::IntermediatePayload {
+            payload: &payload_meta,
+            owner: "fcstd:native:object#Tip",
+            property: "Shape",
+        };
+        let homes = [(tip_key.to_owned(), (super::Home::Native, &payload))]
+            .into_iter()
+            .collect();
+        let native = [tip_key.to_owned()].into_iter().collect();
+        let mut losses = Vec::new();
+        super::restate_references(
+            &mut ir,
+            &super::HashMap::default(),
+            &super::HashSet::default(),
+            &native,
+            Some(&design),
+            &homes,
+            &mut losses,
+        )
+        .unwrap();
+        assert_eq!(ir.model.appearance_bindings.len(), 3);
+        losses
+    };
+
+    // Matching uniform Body + Tip bindings produce no outside-geometry loss.
+    assert!(run(&tip_red_app, &red_app).is_empty());
+
+    // Differing Tip face color is still reported.
+    let differing = run(&blue_app, &red_app);
+    assert_eq!(differing.len(), 1);
+    assert!(differing[0].message.starts_with("1 appearance binding(s)"));
+
+    // Non-uniform Body face colors keep the Tip face binding reported.
+    let nonuniform = run(&tip_red_app, &blue_app);
+    assert_eq!(nonuniform.len(), 1);
+    assert!(nonuniform[0].message.starts_with("1 appearance binding(s)"));
+}
+
+#[test]
+fn tip_stored_feature_with_two_bodies_does_not_repeat_them() {
+    use cadmpeg_ir::design::evaluation::CurrentState;
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
+    use cadmpeg_ir::ids::BodyId;
+
+    let body_key = "Body:Shape:Body.brp";
+    let tip_key = "Tip:Shape:Tip.brp";
+    let c1 = BodyId::mint(format!("fcstd:model:body#{body_key}:1")).unwrap();
+    let c2 = BodyId::mint(format!("fcstd:model:body#{body_key}:2")).unwrap();
+    let tip1 = BodyId::mint(format!("fcstd:model:body#{tip_key}:1")).unwrap();
+    let tip2 = BodyId::mint(format!("fcstd:model:body#{tip_key}:2")).unwrap();
+    let tip_feature = FeatureId::mint("fcstd:design:feature#Tip").unwrap();
+    let scope_id =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:product_definition#doc").unwrap();
+    let payload_meta = crate::brep::ShapePayloadMeta {
+        id: "fcstd:native:shape-payload#Tip:Shape:Tip.brp".to_owned(),
+        property: "fcstd:native:property#Tip:Shape".to_owned(),
+        entry: "Tip.brp".to_owned(),
+        root_count: Some(2),
+    };
+    let mut ir = CadIr::empty();
+    ir.design.features.push(Feature::new(
+        tip_feature.clone(),
+        FeatureDefinition::new(FeatureOperation::Stored {
+            bodies: Some(vec![tip1, tip2]),
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+        }),
+    ));
+    ir.design
+        .scopes
+        .push(cadmpeg_ir::design::scope::DesignScope::new(
+            scope_id.clone(),
+        ));
+    ir.design.scopes[0].current.push(CurrentState {
+        bodies: vec![c1.clone(), c2.clone()],
+        ..CurrentState::new(
+            Position::After(Member::Feature(tip_feature.clone())),
+            cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+        )
+    });
+    let design = super::Design {
+        scope: scope_id,
+        bodies: vec![super::BodyStates {
+            members: vec![tip_feature.clone()],
+            current: Some(0),
+            tip: Some(0),
+        }],
+        member_of: [(tip_feature.clone(), (0, 0))].into_iter().collect(),
+        no_tool_body: super::HashSet::default(),
+        feature_of: [("fcstd:native:object#Tip".to_owned(), tip_feature)]
+            .into_iter()
+            .collect(),
+    };
+    let payload = super::IntermediatePayload {
+        payload: &payload_meta,
+        owner: "fcstd:native:object#Tip",
+        property: "Shape",
+    };
+    let homes = [(tip_key.to_owned(), (super::Home::Native, &payload))]
+        .into_iter()
+        .collect();
+    let native = [tip_key.to_owned()].into_iter().collect();
+    let mut losses = Vec::new();
+    super::restate_references(
+        &mut ir,
+        &super::HashMap::default(),
+        &super::HashSet::default(),
+        &native,
+        Some(&design),
+        &homes,
+        &mut losses,
+    )
+    .unwrap();
+    let FeatureOperation::Stored {
+        bodies: Some(bodies),
+        ..
+    } = &ir.design.features[0].definition.operation
+    else {
+        panic!("expected Stored");
+    };
+    assert_eq!(bodies, &[c1, c2], "Tip bodies must not duplicate");
+}
+
+#[test]
+fn touched_member_with_empty_shape_emits_stale_empty_evaluation() {
+    use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let pocket_feature = FeatureId::mint("fcstd:design:feature#Pocket").unwrap();
+    let fillet_feature = FeatureId::mint("fcstd:design:feature#Fillet").unwrap();
+    let body_container =
+        cadmpeg_ir::design::ids::ContainerId::mint("fcstd:design:container#Body").unwrap();
+    let scope_id =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:product_definition#doc").unwrap();
+    let mut ir = CadIr::empty();
+    ir.design
+        .containers
+        .push(cadmpeg_ir::design::container::Container::Ordered {
+            id: body_container.clone(),
+            name: None,
+            kind: cadmpeg_ir::design::container::OrderedKind::Body,
+            members: vec![
+                Member::Feature(pocket_feature.clone()),
+                Member::Feature(fillet_feature.clone()),
+            ],
+            folders: Vec::new(),
+            rollback: None,
+            placement: None,
+        });
+    for (id, obj) in [
+        (&pocket_feature, "fcstd:native:object#Pocket"),
+        (&fillet_feature, "fcstd:native:object#Fillet"),
+    ] {
+        let mut f = cadmpeg_ir::design::feature::Feature::new(
+            id.clone(),
+            cadmpeg_ir::design::feature::FeatureDefinition::new(
+                cadmpeg_ir::design::feature::FeatureOperation::native(cadmpeg_ir::codec_name!(
+                    "fcstd:PartDesign::Feature"
+                )),
+            ),
+        );
+        f.native_ref = cadmpeg_ir::native::native_record_id(obj.to_owned());
+        ir.design.features.push(f);
+    }
+    ir.design
+        .scopes
+        .push(cadmpeg_ir::design::scope::DesignScope::new(
+            scope_id.clone(),
+        ));
+    ir.design.scopes[0].current.push(CurrentState::new(
+        Position::After(Member::Feature(fillet_feature)),
+        EvaluationStatus::Current,
+    ));
+    let mut pocket_attrs = BTreeMap::new();
+    pocket_attrs.insert("Touched".to_owned(), "1".to_owned());
+    let objects = vec![crate::native::ObjectRecord {
+        identity: crate::native::object_identity::ObjectIdentity::from_name("Pocket".to_owned()),
+        type_name: "PartDesign::Pocket".to_owned(),
+        persistent_id: None,
+        view_type: None,
+        attributes: pocket_attrs,
+        dependencies: Vec::new(),
+        dependency_allow_partial: None,
+        order: 0,
+        data: None,
+    }];
+    let base_prop = crate::native::PropertyRecord {
+        id: "fcstd:native:property#Pocket:BaseFeature".to_owned(),
+        owner: "fcstd:native:object#Pocket".to_owned(),
+        name: "BaseFeature".to_owned(),
+        type_name: "App::PropertyLink".to_owned(),
+        family: crate::native::PropertyFamily::Unknown,
+        status: None,
+        order: 0,
+        body: crate::native::PropertyBody::Persisted {
+            values: Vec::new(),
+            links: Vec::new(),
+            side_entries: Vec::new(),
+            dynamic: None,
+        },
+        xml: crate::native::RetainedXml::from_text("<Property/>".to_owned(), 0).unwrap(),
+    };
+    let shape_meta = crate::brep::ShapePayloadMeta {
+        id: "fcstd:native:shape-payload#Pocket:Shape:Pocket.brp".to_owned(),
+        property: "fcstd:native:property#Pocket:Shape".to_owned(),
+        entry: "Pocket.brp".to_owned(),
+        root_count: None,
+    };
+    let intermediate = [super::IntermediatePayload {
+        payload: &shape_meta,
+        owner: "fcstd:native:object#Pocket",
+        property: "Shape",
+    }];
+    let properties = vec![base_prop];
+    let mut losses = Vec::new();
+    let mut state_ids = std::collections::HashMap::new();
+    super::state(
+        &ctx,
+        &mut ir,
+        &intermediate,
+        &super::NameSources {
+            schema: crate::persistence::Vocabulary::Objects,
+            objects: &objects,
+            properties: &properties,
+            element_maps: &[],
+            occurrences: &[],
+        },
+        &mut losses,
+        &mut state_ids,
+    )
+    .unwrap();
+    let found = ir.design.evaluations.iter().find(|eval| {
+        eval.of == Evaluated::State(Position::After(Member::Feature(pocket_feature.clone())))
+    });
+    let eval = found.expect("touched empty shape must emit evaluation");
+    assert!(eval.content.is_none());
+    assert_eq!(eval.status, EvaluationStatus::Stale);
 }

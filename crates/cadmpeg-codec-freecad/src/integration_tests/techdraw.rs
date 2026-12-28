@@ -342,7 +342,7 @@ fn assert_authored_dimension(
         shown.placement,
         Some(Placement::Drawing {
             on: host.id.clone(),
-            at: cadmpeg_ir::units::FiniteVector::new(position),
+            at: cadmpeg_ir::scalar::FiniteVector::new(position),
             rotation: None,
         }),
         "{name}"
@@ -1090,7 +1090,8 @@ fn custom_dimension_labels_keep_precedence_during_exact_evaluation() {
         let result = decode_edited_techdraw(|source| {
             let selected = "<Property name=\"Type\" type=\"App::PropertyEnumeration\">\n                    <Integer value=\"1\"/>";
             assert!(source.contains(selected));
-            source.replace(selected, &format!("{selected}<CustomEnumList count=\"2\"><Enum value=\"DistanceY\"/><Enum value=\"{label}\"/></CustomEnumList>"))
+            let marked = selected.replace("/>", " CustomEnum=\"true\"/>");
+            source.replace(selected, &format!("{marked}<CustomEnumList count=\"2\"><Enum value=\"DistanceY\"/><Enum value=\"{label}\"/></CustomEnumList>"))
         });
         let name = "Length";
         assert_eq!(value_and_anchors(result.ir(), name).0, expected);
@@ -1122,7 +1123,8 @@ fn custom_measurement_modes_cannot_reuse_the_builtin_numeric_gate() {
     let result = decode_edited_techdraw(|source| {
         let selected = "<Property name=\"MeasureType\" type=\"App::PropertyEnumeration\">\n                    <Integer value=\"1\"/>";
         assert!(source.contains(selected));
-        source.replace(selected, &format!("{selected}<CustomEnumList count=\"2\"><Enum value=\"Projected\"/><Enum value=\"True\"/></CustomEnumList>"))
+        let marked = selected.replace("/>", " CustomEnum=\"true\"/>");
+        source.replace(selected, &format!("{marked}<CustomEnumList count=\"2\"><Enum value=\"Projected\"/><Enum value=\"True\"/></CustomEnumList>"))
     });
     assert_eq!(value_and_anchors(result.ir(), "Length"), (None, Vec::new()));
     assert_eq!(
@@ -1195,7 +1197,7 @@ fn dimension_text_position_survives_without_a_view_reference() {
                     Some(Placement::Drawing {
                         on: host.id.clone(),
                         at: if positioned {
-                            cadmpeg_ir::units::FiniteVector::new([17.0, -9.0])
+                            cadmpeg_ir::scalar::FiniteVector::new([17.0, -9.0])
                         } else {
                             None
                         },
@@ -1283,7 +1285,7 @@ fn a_dimension_with_no_resolved_view_reads_x_y_in_the_listing_frame() {
             shown.placement,
             Some(Placement::Drawing {
                 on: drawing(ir, expected).id.clone(),
-                at: cadmpeg_ir::units::FiniteVector::new([17.0, -9.0]),
+                at: cadmpeg_ir::scalar::FiniteVector::new([17.0, -9.0]),
                 rotation: None,
             }),
             "{case}"

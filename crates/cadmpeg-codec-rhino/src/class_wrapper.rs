@@ -9,8 +9,9 @@ use crate::chunks::{
     FramingError,
 };
 use crate::layout::class_uuid_chunk_body as class_uuid_body;
-use crate::loss::Diagnostics;
+use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::wire::{uuid, Uuid, ANONYMOUS};
+use cadmpeg_ir::report::loss::LossNote;
 
 const OPENNURBS_CLASS: u32 = 0x0002_7ffa;
 pub(crate) const CLASS_USERDATA: u32 = 0x0002_7ffd;
@@ -164,21 +165,48 @@ pub(crate) fn userdata_records<D: Userdata>(
         .map(|(record, _, _)| record)
 }
 
+/// The loss of an object that holds more than one user-data record of a class,
+/// of which the reader uses the one that `winner` names.
+pub(crate) fn repeated_userdata(
+    descriptors: &[UserdataDescriptor],
+    class_uuid: Uuid,
+    object: impl std::fmt::Display,
+    winner: &str,
+) -> Option<LossNote> {
+    let count = userdata_records(descriptors, class_uuid, class_uuid, UserdataSource::Any).count();
+    (count > 1).then(|| {
+        RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+            "{object} has {count} matching userdata records; {winner}"
+        ))
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClassDescriptor {
     pub(crate) class_uuid: Uuid,
     pub(crate) class_data_range: Range<usize>,
 }
 
-pub(crate) fn require_long(
+#[derive(Clone, Copy)]
+enum ChunkForm {
+    Long,
+    ShortZero,
+}
+
+fn require_chunk(
     chunk: &crate::chunks::Chunk,
     typecode: u32,
+    form: ChunkForm,
 ) -> Result<(), FramingError> {
-    if chunk.typecode != typecode || chunk.short() {
+    let (valid, expected) = match form {
+        ChunkForm::Long => (!chunk.short(), "long"),
+        ChunkForm::ShortZero => (chunk.short() && chunk.value()? == 0, "short zero"),
+    };
+    if chunk.typecode != typecode || !valid {
         return Err(FramingError::structural(
             chunk.header_start,
             format!(
-                "expected long chunk {typecode:#x}, got {:#x}",
+                "expected {expected} chunk {typecode:#x}, got {:#x}",
                 chunk.typecode
             ),
         ));
@@ -186,20 +214,18 @@ pub(crate) fn require_long(
     Ok(())
 }
 
+pub(crate) fn require_long(
+    chunk: &crate::chunks::Chunk,
+    typecode: u32,
+) -> Result<(), FramingError> {
+    require_chunk(chunk, typecode, ChunkForm::Long)
+}
+
 pub(crate) fn require_short_zero(
     chunk: &crate::chunks::Chunk,
     typecode: u32,
 ) -> Result<(), FramingError> {
-    if chunk.typecode != typecode || !chunk.short() || chunk.value()? != 0 {
-        return Err(FramingError::structural(
-            chunk.header_start,
-            format!(
-                "expected short zero chunk {typecode:#x}, got {:#x}",
-                chunk.typecode
-            ),
-        ));
-    }
-    Ok(())
+    require_chunk(chunk, typecode, ChunkForm::ShortZero)
 }
 
 pub(crate) fn parse_class_wrapper(
@@ -279,11 +305,16 @@ fn scan_class_wrapper(
     while offset < wrapper.body().end {
         let item = chunk_at(bytes, offset, wrapper.body().end, archive, false)?;
         if item.typecode == CLASS_USERDATA {
-            require_long(&item, CLASS_USERDATA)?;
-            if let Some(values) = retained.as_mut() {
-                values.push(parse_userdata(bytes, &item, archive, warnings)?);
-            } else {
-                parse_userdata(bytes, &item, archive, warnings)?;
+            let parsed = require_long(&item, CLASS_USERDATA)
+                .and_then(|()| parse_userdata(bytes, &item, archive, warnings));
+            if let Some(descriptor) = warnings.optional(
+                parsed,
+                None,
+                format_args!("class userdata at {} degraded", item.header_start),
+            )? {
+                if let Some(values) = retained.as_mut() {
+                    values.push(descriptor);
+                }
             }
             offset = item.next_offset();
         } else {

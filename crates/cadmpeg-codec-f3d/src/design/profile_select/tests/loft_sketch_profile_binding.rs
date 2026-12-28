@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{bind_loft_and_revolve_sketch_selections, SketchProfileResolution};
+use super::super::{
+    bind_loft_and_revolve_sketch_selections, EntitySelectionPathResolution, SketchProfileResolution,
+};
 use super::group;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
+use crate::design::scope_members::Operands;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
 use crate::record_ids::neutral_sketch_id;
@@ -123,19 +126,21 @@ fn binding_with_regions(
     });
     assert_eq!(profile_curves.len(), curve_selection_count);
     let resolution = SketchProfileResolution {
-        profile_curves: &profile_curves,
         entities: &entities,
-        entity_selection_operands: &[],
-        placements: &placements,
-        curve_identities: &curves,
-        sketches: &sketches,
-        sketch_entities: &sketch_entities,
-        spatial_sketches: &[],
-        spatial_sketch_entities: &[],
         histories: &[],
         scope_histories: &std::collections::HashMap::new(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &profile_curves,
+            operands: Operands::held(&[]),
+            placements: &placements,
+            curve_identities: &curves,
+            sketches: &sketches,
+            sketch_entities: &sketch_entities,
+            spatial_sketches: &[],
+            spatial_sketch_entities: &[],
+        },
     };
     let scopes = [
         DesignParameterScope::try_empty(
@@ -162,6 +167,7 @@ fn binding_with_regions(
         group: profile_group.id.clone(),
         profile: None,
         inferred: false,
+        axis_stored: false,
         axis: None,
         axis_sense: None,
         face_against: None,
@@ -179,7 +185,10 @@ fn binding_with_regions(
         .unwrap()
         .losses
     });
-    let profile = revolutions[0].profile.clone();
+    let profile = revolutions[0]
+        .profile
+        .as_ref()
+        .and_then(|profile| profile.planar().cloned());
     (losses, profile_group, sketch_id, profile, profile_curves)
 }
 

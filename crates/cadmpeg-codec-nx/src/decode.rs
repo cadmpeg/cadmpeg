@@ -17,10 +17,10 @@ use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::{self, EntryContent};
@@ -54,6 +54,7 @@ pub(crate) fn decode<'a>(
         .body
         .losses
         .extend(scan.container.deviation_losses());
+    decoded.body.losses.extend(scan.losses.iter().cloned());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
     Ok(decoded)
 }
@@ -203,7 +204,7 @@ fn decoded(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::mint(design_v11::PART_ROOT)
             .map_err(CodecError::malformed)?,
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )? {
         let root = root.id.clone();
         ir.display_unresolved_meshes(&root);
@@ -211,12 +212,13 @@ fn decoded(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::with_annotations(annotations, decode_digest);
     source_fidelity.attach_native_unknown_records(&mut ir, "nx", unknowns, ctx)?;
-    body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,
@@ -243,6 +245,9 @@ fn give_up_bounded_om_entries(
                 .push(NxLossCode::SourceScanBounded.note(why));
             continue;
         };
+        let end = offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(bytes.len()))
+            .ok_or_else(|| CodecError::malformed("NX bounded OM entry span overflows"))?;
         let part = Part::at(
             "nx",
             "om-entry",
@@ -252,11 +257,13 @@ fn give_up_bounded_om_entries(
         )
         .named(entry.name.clone())
         .in_stream(cadmpeg_ir::stream_name!("nx:container"));
-        let part = ctx.give_up_part(
-            container::within_retained_ceiling(ctx, part, bytes.len()),
-            Cause::Undecoded,
-            CodecError::NotImplemented(why),
-        )?;
+        let part =
+            if container::is_span_retained(&decoded.source_fidelity, "nx:container", offset, end) {
+                part.digest_only()
+            } else {
+                container::within_retained_ceiling(ctx, part, bytes.len())
+            };
+        let part = ctx.give_up_part(part, Cause::Undecoded, CodecError::NotImplemented(why))?;
         let loss = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
         decoded.body.losses.push(loss);
     }
@@ -343,6 +350,7 @@ fn build_metadata_ir(
             scan,
             &mut annotations,
             &mut unknowns,
+            &mut losses,
             TypedNative::ContainerOnly,
         )?;
     } else {

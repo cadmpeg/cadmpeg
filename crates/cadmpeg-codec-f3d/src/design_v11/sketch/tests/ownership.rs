@@ -202,15 +202,9 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
         Selection::new(
             Anchor::Input,
             Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Sketch(SketchId::mint(SKETCH).unwrap()),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
+                Members::new(vec![Picked::new(PickTarget::Sketch(
+                    SketchId::mint(SKETCH).unwrap(),
+                ))])
                 .unwrap(),
             ),
         ),
@@ -268,7 +262,7 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     });
     unordered.design.scopes[0].roots.push(group);
     let findings_of = |ir: &cadmpeg_ir::CadIr| {
-        cadmpeg_ir::validate::validate_neutral(ir)
+        cadmpeg_check::validate::validate_neutral(ir)
             .unwrap()
             .findings
             .iter()
@@ -394,7 +388,8 @@ fn entities_and_relations_of_absent_sketches_are_charged_once() {
             model.planar.clear();
         }
         let mut losses = Vec::new();
-        let records = super::super::Records::new(&model, &[], &mut losses);
+        let places = HashMap::new();
+        let records = super::super::Records::new(&model, &[], &places, &mut losses);
         assert!(records.planar.is_empty());
         assert!(records.spatial.is_empty());
         assert_eq!(

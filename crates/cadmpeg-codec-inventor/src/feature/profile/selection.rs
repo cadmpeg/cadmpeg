@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use crate::sketch::read::ReadSketch;
 
@@ -18,7 +18,6 @@ use crate::feature::PmDcKernelEntityLink;
 pub(crate) struct SelectedPath {
     pub(crate) reference: PathRead,
     pub(crate) names: Vec<i64>,
-    pub(crate) curves: Vec<PathCurve>,
     pub(crate) endpoints: [Point3; 2],
     pub(crate) spans: Vec<PathSpan>,
     pub(crate) tangent: bool,
@@ -53,13 +52,23 @@ pub(crate) enum SweepCurve {
 
 const EPS_PATH_TANGENT: f64 = 1.0e-6;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum PathCurve {
-    Line { start: Point3, end: Point3 },
-    Arc { center: Point3, radius: f64 },
-}
-
 impl ProfileIndex<'_> {
+    pub(in crate::feature) fn curve_entity_id(
+        &self,
+        token: &str,
+        sketch_ordinal: u32,
+        sketch: &ReadSketch,
+        associative_id: i64,
+    ) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
+        let id = self
+            .curves
+            .get(&(token, sketch_ordinal, associative_id))?
+            .as_deref()?;
+        let entity = self.by_id.get(id)?;
+        (entity.sketch == sketch.id && !entity.is_construction() && !entity.is_point())
+            .then(|| entity.id.clone())
+    }
+
     pub(in crate::feature) fn whole_sketch(
         &self,
         token: &str,
@@ -76,14 +85,14 @@ impl ProfileIndex<'_> {
             .iter()
             .map(|use_| {
                 let entity = *self.by_id.get(use_.entity.as_str())?;
-                (entity.sketch == sketch.id && !entity.construction).then_some(entity)
+                (entity.sketch == sketch.id && !entity.is_construction()).then_some(entity)
             })
             .collect::<Option<Vec<_>>>()?;
         let count = self
             .by_id
             .values()
             .filter(|entity| {
-                entity.sketch == sketch.id && !entity.construction && !entity.is_point()
+                entity.sketch == sketch.id && !entity.is_construction() && !entity.is_point()
             })
             .count();
         if count != curves.len() {
@@ -100,7 +109,7 @@ impl ProfileIndex<'_> {
     }
 
     fn wire(&self, token: &str, ordinal: u32) -> Option<(&PmDcKernelEntityLink, &ProfileWire)> {
-        let link = *self.kernel_links.get(&(token, ordinal))?;
+        let link = (*self.kernel_links.get(&(token, ordinal))?)?;
         let body = self
             .bodies
             .get(&(token, link.body.record_ordinal()?))?
@@ -200,7 +209,7 @@ impl ProfileIndex<'_> {
         edge: &ProfileEdge,
     ) -> Option<Piece<'p>> {
         let mut matches = self.by_id.values().filter_map(|entity| {
-            (entity.sketch == sketch.id && !entity.construction && !entity.is_point())
+            (entity.sketch == sketch.id && !entity.is_construction() && !entity.is_point())
                 .then(|| Piece::new(frame, entity, edge))
                 .flatten()
                 .filter(|piece| piece.whole)
@@ -243,7 +252,7 @@ impl ProfileIndex<'_> {
                     .get(&(token, sketch_ordinal, *name))?
                     .as_deref()?;
                 let entity = *self.by_id.get(id)?;
-                (entity.sketch == sketch.id && !entity.construction).then_some(entity)
+                (entity.sketch == sketch.id && !entity.is_construction()).then_some(entity)
             })
             .collect::<Option<Vec<_>>>()?;
         let distinct = curves
@@ -276,7 +285,6 @@ impl ProfileIndex<'_> {
         let endpoints = [run.first()?[0], run.last()?[1]];
         let mut reference = PathRead::Native(native);
         let mut resolved = false;
-        let mut spans = Vec::new();
         let mut oriented_frames = Vec::new();
         for (sketch_ordinal, sketch) in sketches {
             let frame = SketchFrame::new(sketch);
@@ -290,11 +298,7 @@ impl ProfileIndex<'_> {
                 .map(|(edge, name)| {
                     if !named {
                         let piece = self.whole_piece(&frame, sketch, edge)?;
-                        return Some((
-                            piece.entity.id.clone(),
-                            path_curve(&frame, &piece, edge),
-                            sweep_curve(&frame, &piece, edge),
-                        ));
+                        return Some((piece.entity.id.clone(), sweep_curve(&frame, &piece, edge)));
                     }
                     let id = self
                         .curves
@@ -302,31 +306,17 @@ impl ProfileIndex<'_> {
                         .as_deref()?;
                     let entity = self.by_id.get(id)?;
                     let piece = Piece::new(&frame, entity, edge)?;
-                    (entity.sketch == sketch.id && !entity.construction && piece.whole).then(|| {
-                        (
-                            entity.id.clone(),
-                            path_curve(&frame, &piece, edge),
-                            sweep_curve(&frame, &piece, edge),
-                        )
-                    })
+                    (entity.sketch == sketch.id && !entity.is_construction() && piece.whole)
+                        .then(|| (entity.id.clone(), sweep_curve(&frame, &piece, edge)))
                 })
                 .collect::<Option<Vec<_>>>();
             if let Some(found) = curves {
                 if resolved {
                     return None;
                 }
-                let (ids, geometry, frames): (Vec<_>, Vec<_>, Vec<_>) =
-                    found
-                        .into_iter()
-                        .fold(Default::default(), |mut acc, (a, b, c)| {
-                            acc.0.push(a);
-                            acc.1.push(b);
-                            acc.2.push(c);
-                            acc
-                        });
+                let (ids, frames): (Vec<_>, Vec<_>) = found.into_iter().unzip();
                 oriented_frames = frames;
                 reference = PathRead::Curves { curves: ids };
-                spans = geometry;
                 resolved = true;
             }
         }
@@ -357,7 +347,6 @@ impl ProfileIndex<'_> {
         Some(SelectedPath {
             reference,
             names,
-            curves: spans,
             endpoints,
             spans: path_spans,
             tangent,
@@ -399,7 +388,7 @@ impl ProfileIndex<'_> {
                 .as_deref()?;
             let piece = Piece::new(&frame, self.by_id.get(id)?, edge)?;
             let entity = piece.entity;
-            if entity.sketch != sketch.id || entity.construction {
+            if entity.sketch != sketch.id || entity.is_construction() {
                 return None;
             }
             match owners.iter().find(|(seen, _)| seen == name) {
@@ -440,7 +429,7 @@ impl ProfileIndex<'_> {
         let mut curves = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for &ordinal in links {
-            let link = *self.kernel_links.get(&(token, ordinal))?;
+            let link = (*self.kernel_links.get(&(token, ordinal))?)?;
             let body = self
                 .bodies
                 .get(&(token, link.body.record_ordinal()?))?
@@ -466,7 +455,7 @@ impl ProfileIndex<'_> {
                         .get(&(token, sketch_ordinal, name.associative_id))?
                         .as_deref()?;
                     let entity = *self.by_id.get(id)?;
-                    if entity.sketch != sketch.id || entity.construction {
+                    if entity.sketch != sketch.id || entity.is_construction() {
                         return None;
                     }
                     named.push((entity, edge));
@@ -575,23 +564,23 @@ fn tangent_continuous(edges: &[ProfileEdge], curves: &[SweepCurve]) -> bool {
         })
 }
 
-fn path_curve(frame: &SketchFrame, piece: &Piece<'_>, edge: &ProfileEdge) -> PathCurve {
-    match piece.curve {
-        LoopCurve::Line { .. } => PathCurve::Line {
-            start: edge.start,
-            end: edge.end,
-        },
-        LoopCurve::Arc { center, radius, .. } | LoopCurve::Circle { center, radius } => {
-            PathCurve::Arc {
-                center: frame.point(center),
-                radius: radius.get(),
-            }
-        }
-    }
-}
-
 fn open_run(edges: &[ProfileEdge]) -> Option<Vec<[Point3; 2]>> {
-    runs(&wire_ends(edges), near3).find(|run| !closes(run, near3))
+    runs(&wire_ends(edges), near3).find(|run| {
+        if closes(run, near3) {
+            return false;
+        }
+        let mut visited = Vec::with_capacity(run.len() + 1);
+        if let Some(first) = run.first() {
+            visited.push(first[0]);
+        }
+        for edge in run {
+            if visited.iter().any(|seen| near3(*seen, edge[1])) {
+                return false;
+            }
+            visited.push(edge[1]);
+        }
+        true
+    })
 }
 
 fn straight_wire_edges(

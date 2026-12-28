@@ -5,11 +5,12 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
-use crate::families::standard::fbb::{boundary_cycles, FbbPopulationLayout};
+use crate::families::standard::fbb::FbbPopulationLayout;
 use crate::families::standard::records::{
     StandardCurveGeometry, StandardSurfacePopulation, StandardSurfaceRecord, SurfaceChain,
 };
 use crate::families::standard::tests::{trim_record_at, Spine};
+use crate::mesh_boundary::boundary_cycles;
 use crate::test_support::test_a5a8::{a8_freeform_curve_stream, a8_surface_stream};
 use crate::test_support::test_b5::{append_b5_record, b5_closed_triangle_stream};
 use crate::test_support::test_bytes::{le_f32, le_f64};
@@ -407,7 +408,7 @@ fn the_edge_tables_give_the_handle_width_of_the_frame_vectors() {
     assert_eq!(
         vectors
             .into_iter()
-            .map(|vector| vector.map(cadmpeg_ir::units::FiniteVector::get))
+            .map(|vector| vector.map(cadmpeg_ir::scalar::FiniteVector::get))
             .collect::<Vec<_>>(),
         [Some([0.0, 1.0, 0.0])]
     );
@@ -434,7 +435,7 @@ fn fbb_topology_reads_u8_mesh_and_edge_handles() {
         })
         .expect("compute the standard face frame vectors")
         .into_iter()
-        .map(|vector| vector.map(cadmpeg_ir::units::FiniteVector::get))
+        .map(|vector| vector.map(cadmpeg_ir::scalar::FiniteVector::get))
         .collect::<Vec<_>>(),
         [Some([0.0, 0.0, 1.0])]
     );
@@ -463,7 +464,7 @@ fn fbb_frame_vectors_concatenate_unique_population_chains() {
         })
         .expect("compute the standard face frame vectors")
         .into_iter()
-        .map(|vector| vector.map(cadmpeg_ir::units::FiniteVector::get))
+        .map(|vector| vector.map(cadmpeg_ir::scalar::FiniteVector::get))
         .collect::<Vec<_>>(),
         [Some([0.0, 0.0, 1.0]), Some([0.0, 0.0, 1.0]),]
     );

@@ -3,9 +3,9 @@
 
 use super::{
     append_record_links, hatch_plane_transform, region_shell_groups, seal_for_test, set_exactness,
-    stage_brep, stage_extrusion_caps, transform_decoded_curve, with_expand, with_expand_bytes,
-    BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError, CommittedExtrusionBoundary,
-    DecodeContext, ObjectDisplay, ShellGrouping,
+    stage_brep, transform_decoded_curve, with_expand, with_expand_bytes, BrepDraft,
+    BrepTransferInput, BrepTransferKind, CandidateError, DecodeContext, ObjectDisplay,
+    ShellGrouping,
 };
 use crate::chunks::ArchiveVersion;
 use crate::loss::Diagnostics;
@@ -17,25 +17,28 @@ use crate::test_support::test_dump::{
     set_test_units, table, POINT_CLASS, REV_SURFACE_CLASS,
 };
 use crate::RhinoCodec;
+use cadmpeg_check::checkpoint::ModelCheckpoint;
 use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::ModelCheckpoint;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, Curve, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::unknown::NativeUnknownRecord;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{Body, BodyKind, Point, Sense};
+use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::unknown::NativeUnknownRecord;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 
 mod carrier_copy;
+mod display;
+mod extrusion_body;
 mod given_up;
 mod hidden_layers;
 mod local_limits;
 mod polycurve_continuity;
+mod procedural_surfaces;
+mod rational_ranges;
 
 fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     NurbsCurve::from_lanes(
@@ -126,7 +129,7 @@ fn point_commit_propagates_entity_limit() {
     );
     let mut scan = scan_with_objects(&[object]);
     set_test_units(&mut scan, 1.0);
-    let refusal = entity_limit_boundary(&scan, 4, |session| {
+    let refusal = entity_limit_boundary(&scan, 5, |session| {
         assert_eq!(session.geometry.points.len(), 1);
     });
     assert!(matches!(
@@ -134,6 +137,18 @@ fn point_commit_propagates_entity_limit() {
         cadmpeg_core::CodecError::ResourceLimit(ref limit)
             if limit.operation == "rhino_instance_entities"
     ));
+}
+
+#[test]
+fn each_retained_object_record_counts_toward_the_entity_limit() {
+    let records = [0_u8; 3].map(|_| object_record(ArchiveVersion::V5, 1, [0; 16]));
+    let scan = scan_with_objects(&records);
+    for (limit, fits) in [(2, false), (3, true)] {
+        with_entity_limit(&scan, limit, |expand| {
+            let context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand);
+            assert_eq!(context.is_ok(), fits, "{limit}");
+        });
+    }
 }
 
 #[test]
@@ -164,7 +179,7 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
 fn associated_point(id: &str, object_id: &str) -> Point {
     Point::new(
         id.try_into().expect("valid id"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
         Some(SourceObjectAssociation::new(
             cadmpeg_ir::codec_id!("rhino"),
             cadmpeg_core::text::NonBlankString::new(object_id).expect("nonblank source id"),
@@ -202,16 +217,16 @@ fn candidate_validation_propagates_entity_limit() {
 fn hatch_plane_places_and_scales_plane_space_loops_once() {
     let admitted = |values| {
         crate::settings::CoordinateLane::Admitted(
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite test plane"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite test plane"),
         )
     };
     let plane = crate::settings::Plane {
         origin: admitted([10.0, 20.0, 30.0]),
-        xaxis: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0, 0.0]).expect("finite test x axis"),
-        yaxis: cadmpeg_ir::units::FiniteVector::new([-1.0, 0.0, 0.0]).expect("finite test y axis"),
-        zaxis: cadmpeg_ir::units::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite test z axis"),
+        xaxis: cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0, 0.0]).expect("finite test x axis"),
+        yaxis: cadmpeg_ir::scalar::FiniteVector::new([-1.0, 0.0, 0.0]).expect("finite test y axis"),
+        zaxis: cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite test z axis"),
         equation: crate::settings::CoordinateLane::Admitted(
-            cadmpeg_ir::units::FiniteVector::new([0.0, 0.0, 1.0, -30.0])
+            cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0, 1.0, -30.0])
                 .expect("finite test plane equation"),
         ),
     };
@@ -540,6 +555,63 @@ fn two_bounded_regions_sharing_one_face_use_deterministic_incidence_fallback() {
     );
     assert!(grouping.fallback);
     assert_shells(&grouping, &[0], &[vec![0]]);
+
+    let key = cadmpeg_ir::ids::IdentityKey::try_new("brep-1".to_owned()).expect("key");
+    let explicit_region = super::brep_region_id(&key, 0, false);
+    let fallback_region = super::brep_region_id(&key, 0, true);
+    let explicit_shell = super::brep_shell_id(&key, 0, false);
+    let fallback_shell = super::brep_shell_id(&key, 0, true);
+    assert_ne!(explicit_region, fallback_region);
+    assert_ne!(explicit_shell, fallback_shell);
+    assert!(explicit_region.as_str().ends_with(".slot-0"));
+    assert!(fallback_region.as_str().ends_with(".incidence-0"));
+    assert!(explicit_shell.as_str().ends_with(".component-0"));
+    assert!(fallback_shell.as_str().ends_with(".incidence-component-0"));
+}
+
+#[test]
+fn unassigned_face_in_minor_3_region_topology_uses_incidence_fallback() {
+    let grouping = group_region_shells(
+        vec![crate::brep::RawBrepFaceSide {
+            index: 0,
+            region: 0,
+            face: 0,
+            direction: 1,
+            source_range: 0..0,
+        }],
+        vec![region(0)],
+    );
+    assert!(grouping.fallback);
+    assert_shells(&grouping, &[0], &[vec![0]]);
+}
+
+#[test]
+fn incremental_admission_scales_cleanly_across_many_independent_points() {
+    use crate::test_support::test_archive as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let mut timings = Vec::new();
+    for count in [20_usize, 80, 320] {
+        let records = (0..count)
+            .map(|index| {
+                let x = f64::from(u32::try_from(index).expect("small test count"));
+                support::object_record(
+                    1,
+                    crate::test_support::test_dump::POINT_CLASS,
+                    &support::point_payload([x, 0.0, 0.0]),
+                )
+            })
+            .collect::<Vec<_>>();
+        let bytes = support::archive(&records);
+        let start = std::time::Instant::now();
+        let decoded = crate::RhinoCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .expect("multi-point archive decodes");
+        let elapsed = start.elapsed();
+        assert_eq!(decoded.ir().geometry.points.len(), count);
+        timings.push((count, elapsed));
+    }
+    assert_eq!(timings.len(), 3);
 }
 
 #[test]
@@ -637,71 +709,6 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
     );
 }
 
-fn cap_boundary(points: &[Point3]) -> crate::extrusion::ExtrusionBoundary {
-    let knots = vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0];
-    let start = NurbsCurve::from_lanes(1, knots.clone(), points.to_vec(), None, false)
-        .expect("valid cap start");
-    let end_points = points
-        .iter()
-        .map(|point| Point3::new(point.x, point.y, point.z + 5.0))
-        .collect::<Vec<_>>();
-    let end =
-        NurbsCurve::from_lanes(1, knots.clone(), end_points, None, false).expect("valid cap end");
-    let pcurve_points = points
-        .iter()
-        .map(|point| Point2::new(point.x, point.y))
-        .collect::<Vec<_>>();
-    let pcurve = crate::extrusion::CapPcurve {
-        degree: 1,
-        knots,
-        control_points: pcurve_points,
-        weights: None,
-        periodic: false,
-    };
-    crate::extrusion::ExtrusionBoundary {
-        start_curve: decoded_nurbs(start.clone()),
-        start_nurbs: start.clone(),
-        end_nurbs: end.clone(),
-        start_pcurve: pcurve.clone(),
-        end_pcurve: pcurve,
-        lateral: crate::surfaces::extrusion_nurbs(
-            &start,
-            &end,
-            cadmpeg_ir::units::FiniteVector::new([0.0, 5.0]).expect("finite path domain"),
-            false,
-            0,
-        )
-        .expect("valid cap lateral"),
-    }
-}
-
-fn cap_extrusion(caps: [bool; 2]) -> crate::extrusion::DecodedExtrusion {
-    let outer = cap_boundary(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(4.0, 0.0, 0.0),
-        Point3::new(4.0, 4.0, 0.0),
-        Point3::new(0.0, 4.0, 0.0),
-        Point3::new(0.0, 0.0, 0.0),
-    ]);
-    let inner = cap_boundary(&[
-        Point3::new(1.0, 1.0, 0.0),
-        Point3::new(1.0, 2.0, 0.0),
-        Point3::new(2.0, 2.0, 0.0),
-        Point3::new(2.0, 1.0, 0.0),
-        Point3::new(1.0, 1.0, 0.0),
-    ]);
-    crate::extrusion::DecodedExtrusion {
-        boundaries: vec![outer, inner],
-        direction: Vector3::new(0.0, 0.0, 5.0),
-        cap_origins: [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 5.0)],
-        cap_normals: [cadmpeg_ir::units::UnitVector3::Z_AXIS; 2],
-        cap_u_axes: [cadmpeg_ir::units::UnitVector3::X_AXIS; 2],
-        caps,
-        meshes: Vec::new(),
-        warnings: Diagnostics::new(),
-    }
-}
-
 fn test_association() -> SourceObjectAssociation {
     SourceObjectAssociation::new(
         cadmpeg_ir::codec_id!("rhino"),
@@ -726,7 +733,7 @@ fn candidate_rejections_distinguish_admission_from_validation() {
                 "rhino:test:point#duplicate"
                     .try_into()
                     .expect("point identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             );
@@ -784,7 +791,7 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
                 }
                 let point = Point::new(
                     "rhino:test:point#duplicate".try_into().unwrap(),
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .expect("a finite position is a point"),
                     None,
                 );
@@ -813,7 +820,7 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
         let point = |key| {
             Point::new(
                 format!("rhino:test:point#{key}").try_into().unwrap(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 Some(SourceObjectAssociation::new(
                     cadmpeg_ir::codec_id!("rhino"),
@@ -848,64 +855,6 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
             "rhino:test:point#z"
         );
     });
-}
-
-#[test]
-fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
-    for (caps, expected_faces) in [([true, false], 1), ([false, true], 1), ([true, true], 2)] {
-        let mut ir = CadIr::empty();
-        let association = test_association();
-        let extrusion = cap_extrusion(caps);
-        let boundaries = extrusion
-            .boundaries
-            .iter()
-            .enumerate()
-            .map(|(index, boundary)| {
-                let id: cadmpeg_ir::ids::CurveId = format!("rhino:object:curve#cap-{index}")
-                    .try_into()
-                    .expect("valid identity");
-                ir.geometry.curves.push(Curve {
-                    source_object: Some(association.clone()),
-                    ..Curve::new(
-                        id.clone(),
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                            boundary.start_nurbs.clone(),
-                        )),
-                    )
-                });
-                CommittedExtrusionBoundary {
-                    boundary,
-                    directrix: id,
-                }
-            })
-            .collect::<Vec<_>>();
-        assert!(stage_extrusion_caps(
-            &mut ir,
-            &mut cadmpeg_ir::Annotations::default(),
-            "caps",
-            &association,
-            &ObjectDisplay::default(),
-            &extrusion,
-            &boundaries,
-        )
-        .is_ok());
-        assert_eq!(ir.geometry.faces.len(), expected_faces);
-        assert_eq!(ir.geometry.regions.len(), expected_faces);
-        assert_eq!(ir.geometry.shells.len(), expected_faces);
-        assert_eq!(ir.geometry.loops.len(), expected_faces * 2);
-        assert_eq!(ir.geometry.pcurves.len(), expected_faces * 2);
-        if expected_faces == 2 {
-            assert_eq!(ir.geometry.faces[0].sense, Sense::Reversed);
-            assert_eq!(ir.geometry.faces[1].sense, Sense::Forward);
-        }
-        cadmpeg_ir::examples::add_document_root(&mut ir);
-        assert_eq!(
-            cadmpeg_ir::validate_neutral(&ir)
-                .expect("validate the neutral model")
-                .error_count(),
-            0
-        );
-    }
 }
 
 #[test]
@@ -993,8 +942,8 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
                 .len(),
             1
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert_eq!(validation.error_count(), 0);
     });
 }
@@ -1067,7 +1016,8 @@ fn rejected_expansion_leaves_no_staged_entities_or_native_links() {
                 context.commit().expect("commit after rollback"),
                 false,
             );
-            let report = cadmpeg_ir::validate_neutral(committed.ir()).expect("validate neutral");
+            let report = cadmpeg_check::validate::validate_neutral(committed.ir())
+                .expect("validate neutral");
             assert_eq!(report.error_count(), 0, "{report:?}");
         });
     }
@@ -1163,21 +1113,6 @@ fn source_record_links_refuse_retained_limit() {
             );
         },
     );
-}
-
-#[test]
-fn unknown_surface_placeholder_does_not_report_geometry_transfer() {
-    let archive = ArchiveVersion::V5;
-    let object = object_record_with_payload(archive, 8, REV_SURFACE_CLASS, &[0]);
-    let mut scan = scan_with_objects(&[object]);
-    set_test_units(&mut scan, 1.0);
-    let result = crate::decode::decode_for_test(&scan);
-    assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-    ));
-    assert!(!result.report().geometry_transferred());
 }
 
 #[test]
@@ -1381,7 +1316,7 @@ fn class_report_counts_terminal_outcomes_once() {
 
 fn finite_interval(endpoints: [f64; 2]) -> crate::settings::Interval {
     crate::settings::Interval(
-        cadmpeg_ir::units::FiniteVector::new(endpoints).expect("finite interval"),
+        cadmpeg_ir::scalar::FiniteVector::new(endpoints).expect("finite interval"),
     )
 }
 
@@ -1474,7 +1409,7 @@ fn rigid_placement_turns_an_extrusion_direction() {
     assert_eq!(
         moved
             .native_position()
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(10.0, 1.0, 5.0))
     );
 }

@@ -12,11 +12,12 @@ use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use crate::chunks::{
     checked_count_bytes, checksum_children_through_class_end, chunk_at, direct_checksum_ranges,
@@ -147,7 +148,8 @@ pub(crate) fn commit_given_up(
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
     mut given_up: Vec<GivenUpPart>,
-) -> Result<Vec<LossNote>, CodecError> {
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let mut coverage = std::collections::BTreeMap::new();
     let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
         let spans = coverage
@@ -203,7 +205,7 @@ pub(crate) fn commit_given_up(
             cover(part.retained().stream(), start, end, true);
         }
     }
-    GivenUpPart::commit_all(given_up, ctx, ir, fidelity)
+    GivenUpPart::commit_all(given_up, ctx, ir, fidelity, losses)
 }
 
 pub(crate) fn give_up_object_record(
@@ -1095,10 +1097,7 @@ fn scan_with_record_limit<'a>(
                     &mut warnings,
                 ) {
                     Ok(descriptor) => descriptor,
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(error) => degraded_object_record(&record, &error),
+                    Err(error) => degraded_object_record(&record, &error.unless_limit()?),
                 };
                 let typecode = descriptor.framed().map_or(0, |object| object.object_type);
                 count_object_typecode(&mut object_typecodes, typecode);
@@ -1299,7 +1298,7 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     }
     let matched = dialect_match(scan);
     let ScanFindings { losses, notes } = scan_findings(scan, &matched);
-    ContainerSummary::classified(
+    ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched),
         cadmpeg_ir::ContainerKind::ThreeDmChunks,
         entries,
@@ -1449,7 +1448,7 @@ pub(crate) fn inspect(
             &mut notes,
             format_args!("archive version {}", header.archive_version.value()),
         );
-        return Ok(ContainerSummary::classified(
+        return Ok(ContainerSummary::new(
             cadmpeg_core::dialect::DialectLayers::of(matched),
             cadmpeg_ir::ContainerKind::ThreeDmChunks,
             Vec::new(),

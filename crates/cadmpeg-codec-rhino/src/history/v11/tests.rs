@@ -26,14 +26,14 @@ use super::{project, Design, ObjectBodies, Source};
 use crate::chunks::ArchiveVersion;
 use crate::settings::{MillimeterScale, Point3, Xform};
 use crate::test_support::test_dump::{
-    anonymous_chunk, class_wrapper, crc_chunk, crc_table, fixed_attributes, long_chunk,
-    minimal_document, nested_crc_chunk, point_payload, short_chunk, table, POINT_CLASS,
+    anonymous_chunk, class_wrapper, crc_chunk, crc_table, fixed_attributes, minimal_document,
+    nested_crc_chunk, point_payload, short_chunk, table, POINT_CLASS,
 };
 use crate::wire::Uuid;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3 as Position3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 const ARCHIVE: ArchiveVersion = ArchiveVersion::V5;
 
@@ -45,16 +45,8 @@ fn id(value: u8) -> Uuid {
 
 fn point_object(object: Uuid, point: [f64; 3]) -> Vec<u8> {
     let object_type = short_chunk(ARCHIVE, 0x8200_0071, 1);
-    let mut uuid_body = POINT_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&POINT_CLASS).to_le_bytes());
-    let class_uuid = long_chunk(ARCHIVE, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(ARCHIVE, 0x0002_fffc, &point_payload(point));
-    let class_end = short_chunk(ARCHIVE, 0x8002_7fff, 0);
-    let class = long_chunk(
-        ARCHIVE,
-        0x0002_7ffa,
-        &[class_uuid, class_data, class_end].concat(),
-    );
+    let class =
+        crate::test_support::test_dump::class_wrapper(ARCHIVE, POINT_CLASS, &point_payload(point));
     let mut attributes = fixed_attributes(0, 0, Some(true));
     attributes[1..17].copy_from_slice(&object.to_wire());
     let attributes = crc_chunk(ARCHIVE, 0x0200_8072, &attributes);
@@ -823,12 +815,12 @@ fn reals<const N: usize>(values: [f64; N]) -> NativeOption {
 
 fn position(x: f64, y: f64, z: f64) -> NativeOption {
     let [x, y, z] = [x, y, z].map(|value| FiniteReal::new(value).expect("finite"));
-    NativeOption::Point(cadmpeg_ir::units::FinitePoint3::from_coordinates(x, y, z))
+    NativeOption::Point(cadmpeg_ir::scalar::FinitePoint3::from_coordinates(x, y, z))
 }
 
 fn direction(x: f64, y: f64, z: f64) -> NativeOption {
     NativeOption::Vector(
-        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+        cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
             .expect("finite"),
     )
 }

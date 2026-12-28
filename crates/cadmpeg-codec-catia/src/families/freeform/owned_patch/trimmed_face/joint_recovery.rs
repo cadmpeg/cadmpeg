@@ -3,8 +3,8 @@
 
 use std::convert::Infallible;
 
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 use super::{delta, Trim, ROOT_STEPS, TRIM_STEPS};
 
@@ -64,7 +64,12 @@ pub(super) fn anchored(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<
 
 const CROSSING_STEPS: usize = 12;
 const DERIVATIVE_FRACTION: f64 = 1.0e-5;
-const PARAMETER_MERGE: f64 = 1.0e-5;
+
+/// Whether two parameters of `side` are one solution.
+fn same_parameter(side: &Trim, a: f64, b: f64) -> bool {
+    const PARAMETER_MERGE: f64 = 1.0e-5;
+    (a - b).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
+}
 
 pub(super) fn crossing(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<[f64; 2]> {
     let [a, b] = sides;
@@ -92,9 +97,7 @@ pub(super) fn crossing(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<
                 .into_iter()
                 .zip(prior)
                 .zip(sides)
-                .all(|((x, y), side)| {
-                    (x - y).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
-                })
+                .all(|((x, y), side)| same_parameter(side, x, y))
             {
                 return None;
             }
@@ -203,9 +206,7 @@ pub(super) fn extended_join(
                 continue;
             }
             if let Some(prior) = solution {
-                if !sides.iter().enumerate().all(|(i, side)| {
-                    (pair[i] - prior[i]).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
-                }) {
+                if !(0..2).all(|i| same_parameter(sides[i], pair[i], prior[i])) {
                     return None;
                 }
             } else {
@@ -445,16 +446,15 @@ pub(super) fn world_join(
     sides: [&Trim; 2],
     stations: [Option<f64>; 2],
     world: impl Fn([f64; 2]) -> Option<Point3>,
+    bounded_ranges: bool,
 ) -> Option<[f64; 2]> {
-    world_join_with_tolerance(sides, stations, &world, KNOWN_VERTEX_JOIN_MM, false)
-}
-
-pub(super) fn bounded_world_join(
-    sides: [&Trim; 2],
-    stations: [Option<f64>; 2],
-    world: impl Fn([f64; 2]) -> Option<Point3>,
-) -> Option<[f64; 2]> {
-    world_join_with_tolerance(sides, stations, &world, KNOWN_VERTEX_JOIN_MM, true)
+    world_join_with_tolerance(
+        sides,
+        stations,
+        &world,
+        KNOWN_VERTEX_JOIN_MM,
+        bounded_ranges,
+    )
 }
 
 fn world_join_with_tolerance(
@@ -487,8 +487,7 @@ fn world_join_with_tolerance(
                     }
                     if let Some(prior) = candidate {
                         if !sides.iter().enumerate().all(|(i, side)| {
-                            (pair[i] - prior[i]).abs()
-                                <= PARAMETER_MERGE * (side.range[1] - side.range[0])
+                            same_parameter(side, pair[i], prior[i])
                                 || (bounded_ranges
                                     && sides
                                         .iter()

@@ -6,17 +6,50 @@
 //! Floating-point components are rounded to the precision of the declared
 //! type, so a `float` component holds the binary32 value the text names.
 
+use super::half;
 use super::syntax::{Number, Numbers, Packed, Value};
+
+pub(crate) fn unsigned_zero<T: Copy + Default + PartialEq>(value: T) -> T {
+    let zero = T::default();
+    if value == zero {
+        zero
+    } else {
+        value
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Component {
     Bool,
-    Integer { min: i128, max: i128 },
-    Half,
-    Float,
-    Double,
-    Text,
+    U8,
+    I32,
+    U32,
+    I64,
+    U64,
+    F16,
+    F32,
+    F64,
+    String,
+    Token,
     Asset,
+}
+
+impl Component {
+    pub(crate) const fn is_real(self) -> bool {
+        matches!(self, Self::F16 | Self::F32 | Self::F64)
+    }
+
+    pub(crate) fn holds(self, value: i128) -> bool {
+        let (min, max) = match self {
+            Self::U8 => (0, i128::from(u8::MAX)),
+            Self::I32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
+            Self::U32 => (0, i128::from(u32::MAX)),
+            Self::I64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
+            Self::U64 => (0, i128::from(u64::MAX)),
+            _ => return false,
+        };
+        (min..=max).contains(&value)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,104 +72,106 @@ impl Shape {
     }
 }
 
-/// A declared value type of §7.2.
+/// A value type of §7.2 with its type number in a crate layer (§9.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ValueType {
+    pub(crate) name: &'static str,
+    pub(crate) number: u8,
     pub(crate) component: Component,
     pub(crate) shape: Shape,
 }
 
-const fn integer(min: i128, max: i128) -> Component {
-    Component::Integer { min, max }
+const fn value_type(
+    number: u8,
+    name: &'static str,
+    component: Component,
+    shape: Shape,
+) -> ValueType {
+    ValueType {
+        name,
+        number,
+        component,
+        shape,
+    }
 }
 
+const VALUE_TYPES: [ValueType; 32] = {
+    use Component as C;
+    use Shape::{Matrix, Quaternion, Scalar, Vector};
+    [
+        ValueType::BOOL,
+        value_type(2, "uchar", C::U8, Scalar),
+        value_type(3, "int", C::I32, Scalar),
+        value_type(4, "uint", C::U32, Scalar),
+        value_type(5, "int64", C::I64, Scalar),
+        value_type(6, "uint64", C::U64, Scalar),
+        value_type(7, "half", C::F16, Scalar),
+        value_type(8, "float", C::F32, Scalar),
+        value_type(9, "double", C::F64, Scalar),
+        ValueType::STRING,
+        ValueType::TOKEN,
+        value_type(12, "asset", C::Asset, Scalar),
+        value_type(13, "matrix2d", C::F64, Matrix(2)),
+        value_type(14, "matrix3d", C::F64, Matrix(3)),
+        value_type(15, "matrix4d", C::F64, Matrix(4)),
+        value_type(16, "quatd", C::F64, Quaternion),
+        value_type(17, "quatf", C::F32, Quaternion),
+        value_type(18, "quath", C::F16, Quaternion),
+        value_type(19, "double2", C::F64, Vector(2)),
+        value_type(20, "float2", C::F32, Vector(2)),
+        value_type(21, "half2", C::F16, Vector(2)),
+        value_type(22, "int2", C::I32, Vector(2)),
+        value_type(23, "double3", C::F64, Vector(3)),
+        value_type(24, "float3", C::F32, Vector(3)),
+        value_type(25, "half3", C::F16, Vector(3)),
+        value_type(26, "int3", C::I32, Vector(3)),
+        value_type(27, "double4", C::F64, Vector(4)),
+        value_type(28, "float4", C::F32, Vector(4)),
+        value_type(29, "half4", C::F16, Vector(4)),
+        value_type(30, "int4", C::I32, Vector(4)),
+        value_type(56, "timecode", C::F64, Scalar),
+        value_type(57, "pathExpression", C::String, Scalar),
+    ]
+};
+
+/// Role types: each stores the vector type of its precision suffix `h`, `f`,
+/// or `d`.
+const ROLES: [(&str, usize); 7] = [
+    ("point3", 3),
+    ("normal3", 3),
+    ("vector3", 3),
+    ("color3", 3),
+    ("color4", 4),
+    ("texCoord2", 2),
+    ("texCoord3", 3),
+];
+
 impl ValueType {
+    pub(crate) const BOOL: Self = value_type(1, "bool", Component::Bool, Shape::Scalar);
+    pub(crate) const STRING: Self = value_type(10, "string", Component::String, Shape::Scalar);
+    pub(crate) const TOKEN: Self = value_type(11, "token", Component::Token, Shape::Scalar);
+
     pub(crate) fn parse(name: &str) -> Option<Self> {
-        let scalar = |component| Self {
-            component,
-            shape: Shape::Scalar,
+        let name = if name == "frame4d" { "matrix4d" } else { name };
+        if let Some(found) = VALUE_TYPES.iter().find(|ty| ty.name == name) {
+            return Some(*found);
+        }
+        let (suffix, count) = ROLES
+            .iter()
+            .find_map(|(role, count)| Some((name.strip_prefix(role)?, *count)))?;
+        let component = match suffix {
+            "h" => Component::F16,
+            "f" => Component::F32,
+            "d" => Component::F64,
+            _ => return None,
         };
-        let simple = match name {
-            "bool" => Some(scalar(Component::Bool)),
-            "uchar" => Some(scalar(integer(0, i128::from(u8::MAX)))),
-            "int" => Some(scalar(integer(i128::from(i32::MIN), i128::from(i32::MAX)))),
-            "uint" => Some(scalar(integer(0, i128::from(u32::MAX)))),
-            "int64" => Some(scalar(integer(i128::from(i64::MIN), i128::from(i64::MAX)))),
-            "uint64" => Some(scalar(integer(0, i128::from(u64::MAX)))),
-            "half" => Some(scalar(Component::Half)),
-            "float" => Some(scalar(Component::Float)),
-            "double" | "timecode" => Some(scalar(Component::Double)),
-            "string" | "token" | "pathExpression" => Some(scalar(Component::Text)),
-            "asset" => Some(scalar(Component::Asset)),
-            "matrix2d" => Some(Self {
-                component: Component::Double,
-                shape: Shape::Matrix(2),
-            }),
-            "matrix3d" => Some(Self {
-                component: Component::Double,
-                shape: Shape::Matrix(3),
-            }),
-            "matrix4d" | "frame4d" => Some(Self {
-                component: Component::Double,
-                shape: Shape::Matrix(4),
-            }),
-            _ => None,
-        };
-        if simple.is_some() {
-            return simple;
-        }
-        let precision = |suffix: char| match suffix {
-            'h' => Some(Component::Half),
-            'f' => Some(Component::Float),
-            'd' => Some(Component::Double),
-            _ => None,
-        };
-        if let Some(rest) = name.strip_prefix("quat") {
-            let mut chars = rest.chars();
-            let component = chars.next().and_then(precision)?;
-            return chars.next().is_none().then_some(Self {
-                component,
-                shape: Shape::Quaternion,
-            });
-        }
-        for (prefix, count) in [
-            ("point3", 3),
-            ("normal3", 3),
-            ("vector3", 3),
-            ("color3", 3),
-            ("color4", 4),
-            ("texCoord2", 2),
-            ("texCoord3", 3),
-        ] {
-            if let Some(rest) = name.strip_prefix(prefix) {
-                let mut chars = rest.chars();
-                let component = chars.next().and_then(precision)?;
-                return chars.next().is_none().then_some(Self {
-                    component,
-                    shape: Shape::Vector(count),
-                });
-            }
-        }
-        for (prefix, component) in [
-            ("int", integer(i128::from(i32::MIN), i128::from(i32::MAX))),
-            ("half", Component::Half),
-            ("float", Component::Float),
-            ("double", Component::Double),
-        ] {
-            if let Some(count) = name.strip_prefix(prefix) {
-                let count = match count {
-                    "2" => 2,
-                    "3" => 3,
-                    "4" => 4,
-                    _ => continue,
-                };
-                return Some(Self {
-                    component,
-                    shape: Shape::Vector(count),
-                });
-            }
-        }
-        None
+        VALUE_TYPES
+            .into_iter()
+            .find(|ty| ty.component == component && ty.shape == Shape::Vector(count))
+    }
+
+    pub(crate) fn numbered(number: u8) -> Option<Self> {
+        VALUE_TYPES.into_iter().find(|ty| ty.number == number)
     }
 }
 
@@ -210,9 +245,11 @@ impl Builder {
     fn new(component: Component) -> Self {
         let components = match component {
             Component::Bool => Components::Bools(Vec::new()),
-            Component::Integer { .. } => Components::Integers(Vec::new()),
-            Component::Half | Component::Float | Component::Double => Components::Reals(Vec::new()),
-            Component::Text | Component::Asset => Components::Texts(Vec::new()),
+            Component::F16 | Component::F32 | Component::F64 => Components::Reals(Vec::new()),
+            Component::String | Component::Token | Component::Asset => {
+                Components::Texts(Vec::new())
+            }
+            _ => Components::Integers(Vec::new()),
         };
         Self {
             component,
@@ -223,11 +260,11 @@ impl Builder {
     fn push(&mut self, value: &Value) -> Result<(), TypeError> {
         match (&mut self.components, self.component) {
             (Components::Bools(out), Component::Bool) => out.push(bool_component(value)?),
-            (Components::Integers(out), Component::Integer { min, max }) => {
+            (Components::Integers(out), component) => {
                 let Value::Number(number) = value else {
                     return Err(TypeError::Component("an integer"));
                 };
-                out.push(integer_component(*number, min, max)?);
+                out.push(integer_component(*number, component)?);
             }
             (Components::Reals(out), precision) => {
                 let Value::Number(number) = value else {
@@ -294,9 +331,9 @@ impl Builder {
                     let float = i64::try_from(*value)
                         .ok()
                         .and_then(cadmpeg_core::convert::f64_from_i64);
-                    match (float, self.component) {
+                    match (float, &self.components) {
                         (Some(float), _) => self.push(&number(float, Some(*value)))?,
-                        (None, Component::Integer { .. }) => {
+                        (None, Components::Integers(_)) => {
                             self.push(&number(0.0, Some(*value)))?;
                         }
                         (None, _) => return Err(TypeError::Range),
@@ -354,14 +391,14 @@ fn bool_component(value: &Value) -> Result<bool, TypeError> {
     }
 }
 
-fn integer_component(number: Number, min: i128, max: i128) -> Result<i128, TypeError> {
+fn integer_component(number: Number, component: Component) -> Result<i128, TypeError> {
     let value = match number.integer {
         Some(value) => value,
         None => {
             cadmpeg_core::convert::truncate_f64_to_i128(number.float).ok_or(TypeError::Range)?
         }
     };
-    if (min..=max).contains(&value) {
+    if component.holds(value) {
         Ok(value)
     } else {
         Err(TypeError::Range)
@@ -372,8 +409,8 @@ fn integer_component(number: Number, min: i128, max: i128) -> Result<i128, TypeE
 /// through binary32, as a binary32 value converts to binary16.
 pub(crate) fn round_to(value: f64, component: Component) -> f64 {
     match component {
-        Component::Half => f64::from(half_from_f32(round_f32(value))),
-        Component::Float => f64::from(round_f32(value)),
+        Component::F16 => half::decode(half::encode(round_f32(value))),
+        Component::F32 => f64::from(round_f32(value)),
         _ => value,
     }
 }
@@ -387,46 +424,6 @@ pub(crate) fn round_f32(value: f64) -> f32 {
     } else {
         f32::INFINITY
     })
-}
-
-fn half_from_f32(value: f32) -> f32 {
-    const MANTISSA_BITS: u32 = 23;
-    const HALF_MANTISSA_BITS: u32 = 10;
-    const DROPPED: u32 = MANTISSA_BITS - HALF_MANTISSA_BITS;
-    if !value.is_finite() {
-        return value;
-    }
-    let magnitude = value.abs();
-    let sign = if value.is_sign_negative() { -1.0 } else { 1.0 };
-    let largest = 65_504.0_f32;
-    let smallest_normal = 6.103_515_6e-5_f32;
-    if magnitude >= 65_520.0 {
-        return sign * f32::INFINITY;
-    }
-    if magnitude >= smallest_normal {
-        let bits = magnitude.to_bits();
-        let keep = bits >> DROPPED;
-        let remainder = bits & ((1 << DROPPED) - 1);
-        let halfway = 1 << (DROPPED - 1);
-        let rounded = if remainder > halfway || (remainder == halfway && keep & 1 == 1) {
-            keep + 1
-        } else {
-            keep
-        };
-        let result = f32::from_bits(rounded << DROPPED);
-        return sign * result.min(largest);
-    }
-    let step = 5.960_464_5e-8_f32;
-    let quotient = magnitude / step;
-    let floor = quotient.floor();
-    let fraction = quotient - floor;
-    let even = (floor / 2.0).fract() == 0.0;
-    let count = if fraction > 0.5 || (fraction == 0.5 && !even) {
-        floor + 1.0
-    } else {
-        floor
-    };
-    sign * count * step
 }
 
 impl Typed {

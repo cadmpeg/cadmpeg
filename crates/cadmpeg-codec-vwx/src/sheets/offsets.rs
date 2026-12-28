@@ -6,7 +6,7 @@
 //! `0x48`-byte header in format versions `195`/`199` or the `0x50`-byte header
 //! in format versions `203..=232`).
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{utf16le, utf16le_units, View};
 
 /// Common payload-relative offset of the 2D plan bounding box
 /// `(top, left, bottom, right)` (`[f64; 4]` LE) on drawn records.
@@ -297,53 +297,16 @@ pub(super) fn is_orthonormal(m: [f64; 9]) -> bool {
     true
 }
 
-/// Decode a UTF-16LE byte slice (even length) into a `String`, replacing
-/// unpaired surrogates only if rejected returns `None`.
-pub(super) fn decode_utf16le_strict(bytes: &[u8]) -> Option<String> {
-    if !bytes.len().is_multiple_of(2) {
-        return None;
-    }
-    let units = (0..bytes.len() / 2).filter_map(|i| View::u16_le_at(bytes, i * 2));
-    char::decode_utf16(units)
-        .collect::<Result<String, _>>()
-        .ok()
-}
-
 /// Decode a NUL-terminated UTF-16LE string from a fixed-capacity slot,
 /// rejecting control characters below `0x20` (other than empty).
 pub(super) fn decode_utf16le_cstr_printable(bytes: &[u8]) -> Option<String> {
-    let mut out = String::new();
-    let mut units = Vec::new();
-    for i in 0..(bytes.len() / 2) {
-        let u = View::u16_le_at(bytes, i * 2)?;
-        if u == 0 {
-            break;
-        }
-        units.push(u);
-    }
-    if units.is_empty() {
+    let end = utf16le_units(bytes).take_while(|unit| *unit != 0).count() * 2;
+    let text = utf16le(bytes.get(..end)?)?;
+    if text.chars().any(|character| character < ' ') {
         return None;
     }
-    for ch in char::decode_utf16(units) {
-        let ch = ch.ok()?;
-        if ch < ' ' {
-            return None;
-        }
-        out.push(ch);
-    }
-    let trimmed = out.trim();
+    let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
-}
-
-/// Identify PNG or JPEG image bytes by magic prefix.
-pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        Some("image/jpeg")
-    } else {
-        None
-    }
 }
 
 /// Check if an optional 16-byte `dexa` metadata header sits at `start`,

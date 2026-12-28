@@ -24,8 +24,8 @@ use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, Picked, SetSelection};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::nested_override::{NestedOverride, RepresentationRef};
 use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
-use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
 
@@ -127,7 +127,10 @@ impl DesignConfiguration {
             levels.push(next);
             last = next;
         };
-        ConfigurationChain { levels, end }
+        ConfigurationChain {
+            levels,
+            ..ConfigurationChain::new(end)
+        }
     }
 }
 
@@ -166,13 +169,15 @@ impl<'a> ConfigurationChain<'a> {
 /// What the overrides that apply where a parameter is read state, beyond the
 /// parameters they state (§5.13).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Stated {
+#[doc(hidden)]
+pub struct Stated {
     pub(crate) anything: bool,
     pub(crate) occurrences: bool,
 }
 
 impl Stated {
-    pub(crate) fn of(chain: &[&DesignConfiguration]) -> Self {
+    #[doc(hidden)]
+    pub fn of(chain: &[&DesignConfiguration]) -> Self {
         Self {
             anything: !chain.iter().all(|level| level.states_nothing()),
             occurrences: chain
@@ -257,7 +262,8 @@ fn own_reads<'a>(
 /// does not resolve or print does not let the value hold.
 ///
 /// The definition of each parameter is read once.
-pub(crate) struct ParameterCaches<'a, 'f> {
+#[doc(hidden)]
+pub struct ParameterCaches<'a, 'f> {
     stated: Stated,
     stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
     parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
@@ -266,7 +272,8 @@ pub(crate) struct ParameterCaches<'a, 'f> {
 }
 
 impl<'a, 'f> ParameterCaches<'a, 'f> {
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         stated: Stated,
         stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
         parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
@@ -281,7 +288,8 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
         }
     }
 
-    pub(crate) fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
+    #[doc(hidden)]
+    pub fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
         match (self.stating)(&record.id) {
             Some(entry) => entry.value.as_ref(),
             None => record.value.as_ref().filter(|_| self.hold(&record.id)),
@@ -553,6 +561,24 @@ pub struct OccurrenceOverride {
     pub nested: Vec<NestedOverride>,
 }
 
+impl OccurrenceOverride {
+    /// Visits the representation of this override and each nested override
+    /// that states one.
+    pub fn visit_representations<'a>(
+        &'a self,
+        mut visit: impl FnMut(Option<&'a OccurrencePath>, &'a RepresentationRef),
+    ) {
+        if let Some(shown) = &self.representation {
+            visit(None, shown);
+        }
+        for nested in &self.nested {
+            if let Some(shown) = &nested.representation {
+                visit(Some(&nested.path), shown);
+            }
+        }
+    }
+}
+
 /// A material that overrides the base material in a configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -675,7 +701,8 @@ pub struct Arrangement {
 arena_record!(Arrangement, DesignArrangement, id);
 
 impl Arrangement {
-    pub(crate) fn replaces(&self, other: &Self) -> bool {
+    #[doc(hidden)]
+    pub fn replaces(&self, other: &Self) -> bool {
         self.kind.is_some() && self.kind == other.kind
     }
 }
@@ -730,6 +757,31 @@ pub struct ArrangementAppearance {
     pub transparency: Option<Fraction>,
 }
 
+/// How an appearance stated in one definition stands against what the
+/// definitions it places state for the entities under its target.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    cadmpeg_derive::DeserializeName,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
+pub enum AppearancePrecedence {
+    /// The appearance holds over everything the placed definitions state.
+    Outer,
+    /// The appearance holds over what the placed definitions state on its
+    /// own target or a farther one, and under what they state on a nearer one.
+    Nearest,
+}
+
 /// The appearance an arrangement sets on an instance, and how it stands
 /// against what the instance's prototype states (§5.11, §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -740,7 +792,7 @@ pub struct InstanceAppearance {
     /// The appearance.
     pub appearance: AppearanceId,
     /// How the appearance stands against what the prototype states.
-    pub precedence: crate::appearance::AppearancePrecedence,
+    pub precedence: crate::design::configuration::AppearancePrecedence,
 }
 
 /// A move of the instances it lists in an arrangement: a `Translate` or

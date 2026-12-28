@@ -30,7 +30,7 @@ fn planar_path_orders_the_lines_and_arc_by_their_endpoints() {
 }
 
 fn line(start: [f64; 2], end: [f64; 2]) -> SketchGeometry {
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
     SketchGeometry::from_parts(SketchGeometryDefinition::Line {
         start: point(start),
@@ -40,8 +40,8 @@ fn line(start: [f64; 2], end: [f64; 2]) -> SketchGeometry {
 }
 
 fn arc(center: [f64; 2], radius: f64, start: f64, end: f64) -> SketchGeometry {
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::FinitePoint2;
     SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
         center: FinitePoint2::new(Point2::new(center[0], center[1])).unwrap(),
         radius: PositiveLength::new(radius).unwrap(),
@@ -134,8 +134,11 @@ fn a_closed_spline_is_a_path() {
         false,
     )
     .unwrap();
-    let mut spline = placed(0, [0.0, 0.0], [0.0, 0.0]);
-    spline.geometry = SketchGeometry::nurbs(curve);
+    let spline = Curve {
+        geometry: SketchGeometry::nurbs(curve),
+        ends: Some([Point3::new(0.0, 0.0, 0.0); 2]),
+        ..placed(0, [0.0, 0.0], [1.0, 0.0])
+    };
     let read = ordered(vec![spline], |_| false).unwrap();
     assert_eq!(read.curves.len(), 1);
     assert!(read.orientation_assumed);

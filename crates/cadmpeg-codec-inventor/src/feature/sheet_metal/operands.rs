@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attached-plate dimensions and retained construction controls.
 
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::topology::parallel::directions;
+use cadmpeg_ir::topology::Sense;
 
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::{style::Style, Attachment, SheetMetalProperty};
-use crate::feature::edge_selection::{collection_items, historical};
+use crate::feature::edge_selection::{
+    collection_items,
+    historical::{self, EdgeKey},
+};
 use crate::feature::operation::operands::{BendControls, BendRelief, PlateSide};
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -153,17 +158,6 @@ pub(crate) fn plate_side(property: &PmDcFeatureProperty) -> Option<PlateSide> {
     }
 }
 
-pub(crate) fn part_operation(property: Option<&PmDcFeatureProperty>, value: u16) -> bool {
-    matches!(
-        property.map(|p| &p.kind),
-        Some(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value: stored,
-        }) if *stored == value
-    )
-}
-
 pub(crate) struct Controls<'a> {
     pub(crate) attachment: &'a Attachment,
     pub(crate) relief: BendRelief,
@@ -271,7 +265,7 @@ pub(crate) fn plate<'a>(
             PlateRefusal::ResultBody,
         )?,
         PlateForm::Collection => require(
-            part_operation(property(slots[16]), 3),
+            property(slots[16]).and_then(PmDcFeatureProperty::part_operation) == Some(3),
             PlateRefusal::PartOperation,
         )?,
     }
@@ -295,16 +289,19 @@ pub(crate) fn plate<'a>(
     let second_direction = direction(attachment.directions[1]).refuse(PlateRefusal::Direction)?;
     let v_axis = UnitVector3::normalized(normal.as_raw().cross(*u_axis.as_raw()))
         .refuse(PlateRefusal::SecondDirection)?;
+    let attach_sine = (2.0 * EPS_ATTACHMENT_DIRECTION).sqrt();
     require(
-        plate_direction.as_raw().dot(*first_direction.as_raw()) <= -1.0 + EPS_PLATE_DIRECTION,
+        directions(
+            plate_direction,
+            first_direction,
+            (2.0 * EPS_PLATE_DIRECTION).sqrt(),
+        ) == Some(Sense::Reversed),
         PlateRefusal::PlateDirection,
     )?;
     let along_u = first_direction.as_raw().dot(*u_axis.as_raw());
-    let along_v_axis = first_direction.as_raw().dot(*v_axis.as_raw());
-    let first_along_u = along_u.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
-    let first_along_v = along_v_axis.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
+    let first_along_u = directions(first_direction, u_axis, attach_sine).is_some();
+    let first_along_v = directions(first_direction, v_axis, attach_sine).is_some();
     require(first_along_u || first_along_v, PlateRefusal::FirstDirection)?;
-    let along_v = second_direction.as_raw().dot(*v_axis.as_raw());
     let first_reversed = along_u < 0.0;
     let along_in_plane = second_direction
         .as_raw()
@@ -316,8 +313,10 @@ pub(crate) fn plate<'a>(
             .abs()
             <= EPS_ATTACHMENT_DIRECTION
             && if first_along_u {
-                along_v >= EPS_OBLIQUE_SECOND_DIRECTION
-                    || (first_reversed && along_v <= -1.0 + EPS_ATTACHMENT_DIRECTION)
+                second_direction.as_raw().dot(*v_axis.as_raw()) >= EPS_OBLIQUE_SECOND_DIRECTION
+                    || (first_reversed
+                        && directions(second_direction, v_axis, attach_sine)
+                            == Some(Sense::Reversed))
             } else {
                 along_in_plane >= EPS_OBLIQUE_SECOND_DIRECTION
             },
@@ -516,6 +515,9 @@ pub(crate) fn unattached_bend<'a>(
     }
 }
 
+pub(crate) const BEND_RELIEF_SLOT: usize = 4;
+pub(crate) const BEND_TRANSITION_SLOT: usize = 7;
+
 pub(crate) fn bend_controls<'a>(
     bend: &PmDcFeature,
     style: Option<&Style>,
@@ -534,14 +536,20 @@ pub(crate) fn bend_controls<'a>(
     };
     Some(BendControls {
         relief: relief(
-            property(*slots.get(4)?),
+            property(*slots.get(BEND_RELIEF_SLOT)?),
             style,
             [*relief_width, *minimum_remnant],
             &property,
             &length,
         )
         .ok()?,
-        transition: transition(property(*slots.get(7)?), style, &property, &length).ok()?,
+        transition: transition(
+            property(*slots.get(BEND_TRANSITION_SLOT)?),
+            style,
+            &property,
+            &length,
+        )
+        .ok()?,
     })
 }
 
@@ -661,7 +669,7 @@ pub(crate) fn attachment_list<'a>(
 pub(crate) fn selection_sources<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<Vec<u32>> {
+) -> Option<Vec<EdgeKey>> {
     let slot = selection_slot(source);
     let root = property(*source.properties.references().get(slot)?)?;
     let collections = if slot == JOINED_EDGE_SLOT {
@@ -674,11 +682,12 @@ pub(crate) fn selection_sources<'a>(
         if collection_items(&collection.kind)?.is_empty() {
             continue;
         }
-        for (_, source) in historical::selection_sources(collection, &property)? {
-            if sources.contains(&source) {
+        for (item, source) in historical::selection_sources(collection, &property)? {
+            let key = EdgeKey::new(item, source)?;
+            if sources.contains(&key) {
                 return None;
             }
-            sources.push(source);
+            sources.push(key);
         }
     }
     (!sources.is_empty()).then_some(sources)

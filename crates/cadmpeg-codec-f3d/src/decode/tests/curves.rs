@@ -135,7 +135,7 @@ fn decode_retains_generated_helix_construction() {
                 point.x = 17.0;
                 point.z = -2.0;
             }
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -237,7 +237,7 @@ fn cacheless_helix_construction_is_the_exact_edge_carrier() {
         Some(CurveGeometry::Procedural { construction, .. }) if *construction == procedural.id
     ));
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:?}",

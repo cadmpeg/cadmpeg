@@ -378,7 +378,7 @@ fn an_edit_beside_a_coarser_configuration_patches_the_active_partition() {
         let point = &mut ir.geometry.points[1];
         let at = point.position().get();
         point.set_position(
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 at.x + 0.25,
                 at.y,
                 at.z,
@@ -760,9 +760,11 @@ fn demand_keeps_the_active_partition_and_global_parameters() {
         ] {
             let decoded = decode(demand);
             let ir = decoded.ir();
-            let validation =
-                cadmpeg_ir::validate_neutral_with_source_fidelity(ir, decoded.source_fidelity())
-                    .unwrap();
+            let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+                ir,
+                decoded.source_fidelity(),
+            )
+            .unwrap();
             assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
             assert_eq!(ir.geometry, original.geometry);
             assert_eq!(ir.model, original.model);

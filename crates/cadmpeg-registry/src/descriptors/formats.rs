@@ -29,6 +29,10 @@ reader!(
     &["model", "exp"],
     || Box::new(cadmpeg_codec_catiav4::CatiaV4Codec)
 );
+#[cfg(feature = "cgr")]
+reader!(CGR, cadmpeg_ir::format_id!("cgr"), &["cgr"], || Box::new(
+    cadmpeg_codec_cgr::CgrCodec
+));
 #[cfg(feature = "creo")]
 reader!(
     CREO,
@@ -40,6 +44,10 @@ reader!(
 reader!(DGN, cadmpeg_ir::format_id!("dgn"), &["dgn"], || Box::new(
     cadmpeg_codec_dgn::DgnCodec
 ));
+#[cfg(feature = "dwf")]
+reader!(DWF, cadmpeg_ir::format_id!("dwf"), &["dwf", "dwfx"], || {
+    Box::new(cadmpeg_codec_dwf::DwfCodec)
+});
 #[cfg(feature = "dwg")]
 reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || Box::new(
     cadmpeg_codec_dwg::DwgCodec
@@ -76,6 +84,13 @@ writable!(
     &["fcstd"],
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_freecad::FcstdCodec)
+);
+#[cfg(feature = "ifc")]
+reader!(
+    IFC,
+    cadmpeg_ir::format_id!("ifc"),
+    &["ifc", "ifczip"],
+    || Box::new(cadmpeg_codec_ifc::IfcCodec)
 );
 #[cfg(feature = "iges")]
 writable!(
@@ -227,14 +242,20 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &THREE_DXML,
     #[cfg(feature = "alibre")]
     &ALIBRE,
+    #[cfg(feature = "brep")]
+    &super::BREP,
     #[cfg(feature = "catia")]
     &CATIA,
     #[cfg(feature = "catiav4")]
     &CATIAV4,
+    #[cfg(feature = "cgr")]
+    &CGR,
     #[cfg(feature = "creo")]
     &CREO,
     #[cfg(feature = "dgn")]
     &DGN,
+    #[cfg(feature = "dwf")]
+    &DWF,
     #[cfg(feature = "dwg")]
     &DWG,
     #[cfg(feature = "dxf")]
@@ -245,6 +266,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &F3D,
     #[cfg(feature = "fcstd")]
     &FCSTD,
+    #[cfg(feature = "ifc")]
+    &IFC,
     #[cfg(feature = "iges")]
     &IGES,
     #[cfg(feature = "inventor")]

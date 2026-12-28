@@ -143,8 +143,13 @@ fn stale_evaluation(
 #[test]
 fn decoded_opposite_cap_retains_travel_with_a_mirrored_cap_control() {
     for side in [-1.0, 1.0] {
-        let (direction, _) = cap_pair(side, "Join", "");
-        assert_eq!(direction.is_none(), side < 0.0, "side={side}");
+        let (direction, losses) = cap_pair(side, "Join", "");
+        assert_eq!(direction, Some(normal(side < 0.0)), "side={side}");
+        assert_eq!(
+            has(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted),
+            side < 0.0,
+            "side={side}: {losses:?}"
+        );
     }
 }
 
@@ -527,8 +532,8 @@ fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
 
 #[test]
 fn a_depth_edited_off_its_stored_caps_is_written() {
+    use cadmpeg_ir::changes::Literal;
     use cadmpeg_ir::design::units::{Unit, UnitSymbol};
-    use cadmpeg_ir::edit::Literal;
 
     let travel = |ir: &cadmpeg_ir::CadIr| {
         let mut features = ir.design.features.iter();
@@ -539,7 +544,7 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
         }
     };
     let decoded = decode(cap_part(-1.0, "Join", r#" DissectableChildren="1""#));
-    assert_eq!(travel(decoded.ir()), None);
+    assert_eq!(travel(decoded.ir()), Some(normal(true)));
     let mut parameters = decoded.ir().design.parameters.iter();
     let depth = parameters.find(|parameter| {
         let name = parameter.name.as_ref();
@@ -549,10 +554,13 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
     let (written, losses) = edit_and_write(decoded, |ir| {
         let value = cadmpeg_ir::scalar::FiniteReal::new(1500.0).expect("a finite depth");
         let unit = Unit::from(UnitSymbol::Mm);
-        ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-            .expect("the design edits")
-            .set_dimension(&depth, Literal::Number { value, unit })
-            .expect("the depth is set");
+        cadmpeg_check::edit::Editor::new(
+            ir,
+            &cadmpeg_ir::report::strictness::Strictness::default(),
+        )
+        .expect("the design edits")
+        .set_dimension(&depth, Literal::Number { value, unit })
+        .expect("the depth is set");
     })
     .expect("the depth writes");
     assert!(

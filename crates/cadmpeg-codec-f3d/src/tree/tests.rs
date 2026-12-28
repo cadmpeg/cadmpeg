@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 fn occurrence_id(id: &str) -> OccurrenceId {
     OccurrenceId::mint(id).unwrap()
@@ -99,7 +100,7 @@ fn listed(definition: &ProductDefinition) -> Vec<&str> {
         .collect()
 }
 
-fn path(entry: &cadmpeg_ir::products::NestedOverride) -> Vec<&str> {
+fn path(entry: &cadmpeg_ir::design::nested_override::NestedOverride) -> Vec<&str> {
     entry
         .path
         .0
@@ -783,6 +784,8 @@ fn owners_that_hold_each_other_have_no_owner_world() {
         tree.owner_world(&occurrences, 0, None),
         Err(super::OwnerPoseError::Cycle)
     );
+    let records = tree.owner_records(&occurrences, 0, None, |owner| Some(owner.id.clone()));
+    assert_eq!(records.err(), Some(super::OwnerPoseError::Cycle));
 }
 
 #[test]
@@ -804,6 +807,7 @@ fn owner_records_end_at_the_first_owner_without_a_record() {
             let name = owner.id.as_str().rsplit('#').next()?;
             known.contains(&name).then(|| name.to_owned())
         });
+        let owners = owners.expect("the owners end at the root");
         (owners.records.join(" "), owners.complete)
     };
 

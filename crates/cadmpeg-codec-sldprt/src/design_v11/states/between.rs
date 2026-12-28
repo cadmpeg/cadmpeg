@@ -7,7 +7,6 @@
 mod caps;
 mod hole_start;
 mod join;
-mod name_order;
 mod radius_law;
 mod resolved;
 
@@ -26,6 +25,7 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase,
@@ -37,7 +37,7 @@ use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{
@@ -263,6 +263,21 @@ fn stored_inputs<'a>(
         }
     }
     stored.into_iter()
+}
+
+/// Those of `features` whose input state is in none of `evaluations`, so that no face stands in it.
+pub(in crate::design_v11) fn unstored_inputs<'a>(
+    timeline: &ContainerId,
+    features: &'a [Feature],
+    evaluations: impl Iterator<Item = &'a Evaluation>,
+) -> impl Iterator<Item = &'a FeatureId> {
+    let states = evaluations.map(|evaluation| &evaluation.of).collect();
+    let held = features.iter();
+    let held = held.map(|feature| (&feature.id, feature.is_stateless()));
+    let stored = stored_inputs(timeline, &held.collect::<Vec<_>>(), &states);
+    let stored = stored.collect::<HashSet<_>>();
+    let ids = features.iter().map(|feature| &feature.id);
+    ids.filter(move |id| !stored.contains(id))
 }
 
 pub(in crate::design_v11) fn current_faces<'a>(
@@ -505,7 +520,6 @@ pub(in crate::design_v11) fn states(
         }
     }
 
-    let timeline = name_order::Timeline::new(scope.features);
     for evaluation in latest.evaluations.iter_mut() {
         let (Some(configuration), Some(content)) = (&evaluation.configuration, &evaluation.content)
         else {
@@ -578,12 +592,8 @@ pub(in crate::design_v11) fn states(
             section,
             qualifier: Some(section.site_key()),
         };
-        let start = output.between.evaluations.len();
         let unread = reader.site(&site, stored, &end, joined, &mut output)?;
         output.losses.extend(unread.note(end.configuration));
-        output
-            .losses
-            .extend(timeline.project(evaluation, &mut output.between.evaluations[start..]));
     }
     between.prove_corners(
         latest.corner_breaks,
@@ -998,11 +1008,17 @@ impl Reader<'_, '_> {
         if available < requested {
             return std::thread::scope(|scope| {
                 for _ in 0..requested {
+                    lock(&queue.shared).pending_workers += 1;
                     if std::thread::Builder::new()
                         .name("cadmpeg-state-test".to_owned())
                         .spawn_scoped(scope, worker_task)
                         .is_err()
                     {
+                        let mut shared = lock(&queue.shared);
+                        shared.pending_workers = shared.pending_workers.saturating_sub(1);
+                        if shared.no_workers() {
+                            queue.wait_signal.notify_all();
+                        }
                         break;
                     }
                 }
@@ -1732,10 +1748,25 @@ struct Queue {
 struct Shared {
     jobs: VecDeque<Job>,
     done: BTreeMap<usize, (Outcome, usize)>,
+    #[cfg(test)]
+    pending_workers: usize,
     active_workers: usize,
     scout_done: bool,
     closed: bool,
     failed: bool,
+}
+
+impl Shared {
+    fn no_workers(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.active_workers == 0 && self.pending_workers == 0
+        }
+        #[cfg(not(test))]
+        {
+            self.active_workers == 0
+        }
+    }
 }
 
 struct ActiveWorker<'q>(&'q Queue);
@@ -1760,7 +1791,14 @@ impl Queue {
               + Sync),
         prefix: &Prefix,
     ) {
-        lock(&self.shared).active_workers += 1;
+        {
+            let mut shared = lock(&self.shared);
+            #[cfg(test)]
+            {
+                shared.pending_workers = shared.pending_workers.saturating_sub(1);
+            }
+            shared.active_workers += 1;
+        }
         let _active = ActiveWorker(self);
         let _failing = Failing(self);
         loop {
@@ -1831,13 +1869,13 @@ impl Queue {
             {
                 return WaitStep::Refill;
             }
-            if shared.active_workers == 0 {
+            if shared.no_workers() {
                 let (guard, timed_out) = self
                     .wait_signal
                     .wait_timeout(shared, std::time::Duration::from_millis(5))
                     .unwrap_or_else(PoisonError::into_inner);
                 shared = guard;
-                if timed_out.timed_out() && shared.active_workers == 0 {
+                if timed_out.timed_out() && shared.no_workers() {
                     if let Some(pos) = shared.jobs.iter().position(|job| job.index == index) {
                         if let Some(job) = shared.jobs.remove(pos) {
                             self.pending_bytes

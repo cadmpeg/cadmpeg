@@ -3,15 +3,16 @@
 
 use std::io::{Cursor, Write};
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
-use cadmpeg_ir::validate::validate_neutral;
+use cadmpeg_ir::products::{ProductDefinitionKind, Storage};
 use cadmpeg_ir::DecodeFailure;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::codec::StepCodec;
 use crate::dialect::StepSchema;
@@ -20,7 +21,7 @@ use crate::test_support::exchange::written_step;
 
 const DM_ED3_NS: &str =
     "http://standards.iso.org/iso/ts/10303/-4442/ed-3/tech/xml-schema/domain_model";
-const DM_ED5_NS: &str =
+pub(super) const DM_ED5_NS: &str =
     "https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model";
 const BOM_ED2_NS: &str =
     "http://standards.iso.org/iso/ts/10303/-3001/-ed-2/tech/xml-schema/bo_model";
@@ -50,7 +51,7 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-fn zip_of(members: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn zip_of(members: &[(&str, &[u8])]) -> Vec<u8> {
     let mut bytes = Vec::new();
     {
         let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
@@ -661,7 +662,7 @@ fn cyclic_assembly_and_malformed_xml_are_bounded() {
     );
 }
 
-fn plate_with_bore_p21() -> &'static str {
+pub(super) fn plate_with_bore_p21() -> &'static str {
     r"ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('Plate with 10mm bore'),'2;1');
@@ -947,7 +948,7 @@ fn has_bore_cylinder_radius_5(ir: &cadmpeg_ir::CadIr) -> bool {
     })
 }
 
-fn sorted_occurrence_translations(
+pub(super) fn sorted_occurrence_translations(
     ir: &cadmpeg_ir::CadIr,
     proto: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> Vec<[f64; 3]> {

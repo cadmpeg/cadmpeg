@@ -25,13 +25,11 @@ pub mod feature;
 mod identity_rewrite;
 pub mod ids;
 pub mod names;
+pub mod nested_override;
 pub mod ops;
 pub mod options;
-pub mod outputs;
 pub mod parameter;
 pub mod program;
-#[doc(hidden)]
-pub mod projection;
 pub mod read;
 pub mod refs;
 pub mod regions;
@@ -39,9 +37,9 @@ pub mod scope;
 pub mod selection;
 pub mod sketch_measure;
 pub mod spreadsheet;
-pub(crate) mod state_chain;
+#[doc(hidden)]
+pub mod state_chain;
 pub mod stated_relation;
-pub mod timeline;
 pub mod units;
 pub mod walk;
 

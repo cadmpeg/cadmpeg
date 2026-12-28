@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::vecmath::unit_direction;
 
@@ -55,10 +55,13 @@ pub(crate) struct PlaneChart {
     pub(crate) u_axis: [f64; 3],
 }
 
-#[derive(Default)]
-pub(crate) struct PlaneCandidateMemo(
-    pub(crate) Option<OnceCell<BTreeMap<u32, Vec<PlaneCandidate>>>>,
+pub(crate) type PlaneCandidateSet = (
+    BTreeMap<u32, Vec<PlaneCandidate>>,
+    std::collections::BTreeSet<u32>,
 );
+
+#[derive(Default)]
+pub(crate) struct PlaneCandidateMemo(pub(crate) Option<OnceCell<PlaneCandidateSet>>);
 
 impl PlaneCandidateMemo {
     pub(crate) fn on() -> Self {

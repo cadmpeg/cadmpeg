@@ -14,10 +14,11 @@ use crate::decode::{
     admit_assembly_placement, decode_container, project_preview_asset, Rejections,
 };
 
-use crate::assembly::{AssemblyInventory, AssemblyOccurrence, AssemblyPlacement};
+use crate::assembly::{AssemblyInventory, AssemblyPlacement};
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
 use crate::native::ufrx::UfrxRecord;
+use crate::native::AssemblyOccurrence;
 use crate::native::{AssemblyOccurrenceRecord, AssemblyPlacementRecordWire, StructuralIssueRecord};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
@@ -46,6 +47,7 @@ fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
         }],
         placements: Vec::new(),
         representations: Vec::new(),
+        visibility_unread: 0,
         visibility_off: Vec::new(),
         groundings: Vec::new(),
         issues: Vec::new(),
@@ -90,6 +92,7 @@ fn assembly_placement_native_record_refuses_entity_limit_before_creation() {
             suffix: View::over_retained(&suffix),
         }],
         representations: Vec::new(),
+        visibility_unread: 0,
         visibility_off: Vec::new(),
         groundings: Vec::new(),
         issues: Vec::new(),

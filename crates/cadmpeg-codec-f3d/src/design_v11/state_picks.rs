@@ -16,7 +16,8 @@ use super::read::{selects_together, Read};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
-use crate::history::brep_source::{entity_brep_source, historical_brep_source};
+use crate::design::scope_members::ScopeGroups;
+use crate::history::brep_source::{entity_brep_source, entity_slot, historical_brep_source};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
@@ -31,11 +32,12 @@ use cadmpeg_f3d_native::records::feature::datum_input::{
 use cadmpeg_f3d_native::records::feature::hole::StartFaceEvidence;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignComponentBody;
 use cadmpeg_f3d_native::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
-    DesignUnresolvedMember, DesignUnresolvedMemberReason,
+    DesignGroupEntity, DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
@@ -66,11 +68,12 @@ use cadmpeg_ir::design::selection::{
     Anchor, Keyed, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks,
     Selection, SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
-use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::geometry::{parallel, InlineSurface};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::{parallel, Sense};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -152,7 +155,7 @@ pub(crate) fn resolve_scopes(
                 ))
             })
             .collect(),
-        groups_by_scope: groups_by_scope(records),
+        groups_by_scope: ScopeGroups::of(&records.design_construction_operand_groups),
         occurrence_breps: if derivations.names_occurrence() {
             build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
         } else {
@@ -401,7 +404,7 @@ struct DocumentTables<'a> {
     base: Option<BaseGeometry<'a>>,
     records: &'a Records,
     scopes_by_id: FastMap<&'a str, (&'a str, u32)>,
-    groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
+    groups_by_scope: ScopeGroups<'a>,
     derivations: DerivationSources<'a>,
     occurrence_breps: OccurrenceBreps<'a>,
     linear_tolerance: f64,
@@ -538,6 +541,7 @@ fn walk_feature_in_scope(
         assumed_identity: std::cell::Cell::new(false),
         assumed_tail: std::cell::Cell::new(false),
         assumed_body: std::cell::Cell::new(false),
+        assumed_node: std::cell::Cell::new(false),
         target_bodies: Vec::new(),
         prefix: &env.prefix,
         brep_source,
@@ -546,6 +550,7 @@ fn walk_feature_in_scope(
         scope_record_index,
         asm_move_face_slots: env.inputs.bound_move_faces.contains(&feature.id),
         datum_element: false,
+        datum_face_normal: None,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
         assumed_datum_input: std::cell::Cell::new(false),
@@ -564,8 +569,12 @@ fn walk_feature_in_scope(
     };
     walker.operation(&mut feature.definition.operation);
     let losses = &mut walked.losses;
-    for (code, reason) in std::mem::take(&mut walker.unresolved) {
-        losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
+    for (code, role, reason) in std::mem::take(&mut walker.unresolved) {
+        let note = code
+            .note(format!("feature {}: {reason}.", feature.id))
+            .about(&feature.id)
+            .with_fields([role]);
+        losses.push(note);
     }
     for (code, reason) in std::mem::take(&mut walker.loft_losses) {
         losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
@@ -619,6 +628,12 @@ fn walk_feature_in_scope(
             feature.id
         )));
     }
+    if walker.assumed_node.get() {
+        losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
+            "feature {}: the recipe of a Combine tool of another component names no body of that component; the tool is assumed to be the current body that its body browser node names (DR-5449)",
+            feature.id
+        )));
+    }
     let unbound = unbound_tail_nodes(
         &feature.definition.operation,
         &env.tails,
@@ -634,8 +649,7 @@ fn walk_feature_in_scope(
         let groups = env
             .document
             .groups_by_scope
-            .get(&(stream, scope_record_index))
-            .map_or(&[][..], Vec::as_slice);
+            .at(Some(stream), scope_record_index);
         if walker.offset_parent == OffsetParentState::Resolved {
             walked.offset_parents.insert(feature.id.clone());
         }
@@ -734,6 +748,40 @@ struct DerivedSketches<'a> {
     containers: &'a [Container],
     planar: &'a mut [cadmpeg_ir::design::ops::sketch::SketchEntity<Planar>],
     spatial: &'a mut [cadmpeg_ir::design::ops::sketch::SketchEntity<Spatial>],
+}
+
+fn resolve_derived_entity<S: cadmpeg_ir::design::ops::sketch::SketchSpace>(
+    (sketch, id, owner): (&str, &str, &MarkOwner),
+    definition: &mut cadmpeg_ir::design::ops::sketch::EntityDefinition<S>,
+    owners: &FastMap<String, (FeatureId, &str, u32)>,
+    resolve_source: &mut impl FnMut(
+        &FeatureId,
+        &str,
+        u32,
+        &MarkOwner,
+        &mut cadmpeg_ir::design::selection::OrderedSelection,
+        &mut Vec<Mark>,
+    ) -> bool,
+    marks: &mut Vec<Mark>,
+    note_assumed: &mut impl FnMut(&str, &str),
+) {
+    let Some((feature_id, stream, scope_record_index)) = owners.get(sketch) else {
+        return;
+    };
+    if let cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } = definition {
+        if let cadmpeg_ir::design::ops::sketch::EntityForm::Derived(derivation) = form.as_mut() {
+            if resolve_source(
+                feature_id,
+                stream,
+                *scope_record_index,
+                owner,
+                &mut derivation.source,
+                marks,
+            ) {
+                note_assumed(sketch, id);
+            }
+        }
+    }
 }
 
 fn resolve_sketch_derivation_picks(
@@ -1042,52 +1090,32 @@ fn resolve_sketch_derivation_picks(
             .0 += 1;
     };
     for entity in design.planar {
-        let Some((feature_id, stream, scope_record_index)) =
-            planar_owners.get(entity.sketch.as_str())
-        else {
-            continue;
-        };
-        if let cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } =
-            &mut entity.definition
-        {
-            if let cadmpeg_ir::design::ops::sketch::EntityForm::Derived(derivation) = form.as_mut()
-            {
-                if resolve_source(
-                    feature_id,
-                    stream,
-                    *scope_record_index,
-                    &MarkOwner::SketchEntity((&entity.id).into()),
-                    &mut derivation.source,
-                    marks,
-                ) {
-                    note_assumed(entity.sketch.as_str(), entity.id.as_str());
-                }
-            }
-        }
+        resolve_derived_entity(
+            (
+                entity.sketch.as_str(),
+                entity.id.as_str(),
+                &MarkOwner::SketchEntity((&entity.id).into()),
+            ),
+            &mut entity.definition,
+            &planar_owners,
+            &mut resolve_source,
+            marks,
+            &mut note_assumed,
+        );
     }
     for entity in design.spatial {
-        let Some((feature_id, stream, scope_record_index)) =
-            spatial_owners.get(entity.sketch.as_str())
-        else {
-            continue;
-        };
-        if let cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } =
-            &mut entity.definition
-        {
-            if let cadmpeg_ir::design::ops::sketch::EntityForm::Derived(derivation) = form.as_mut()
-            {
-                if resolve_source(
-                    feature_id,
-                    stream,
-                    *scope_record_index,
-                    &MarkOwner::SketchEntity((&entity.id).into()),
-                    &mut derivation.source,
-                    marks,
-                ) {
-                    note_assumed(entity.sketch.as_str(), entity.id.as_str());
-                }
-            }
-        }
+        resolve_derived_entity(
+            (
+                entity.sketch.as_str(),
+                entity.id.as_str(),
+                &MarkOwner::SketchEntity((&entity.id).into()),
+            ),
+            &mut entity.definition,
+            &spatial_owners,
+            &mut resolve_source,
+            marks,
+            &mut note_assumed,
+        );
     }
     for (sketch, (count, first)) in assumed {
         losses.push(F3dLossCode::DesignSketchDerivationHistoryAssumed.note(format!(
@@ -1132,18 +1160,18 @@ fn assumed_source_losses(
     losses
 }
 
-fn groups_by_scope(
-    records: &Records,
-) -> FastMap<(&str, u32), Vec<&DesignConstructionOperandGroup>> {
-    let mut map = FastMap::<_, Vec<_>>::default();
-    for group in &records.design_construction_operand_groups {
-        if let Some(stream) = native_stream(&group.id) {
-            map.entry((stream, group.scope_record_index))
-                .or_default()
-                .push(group);
-        }
-    }
-    map
+pub(super) fn native_operand_loss(feature: &FeatureId, fields: &BTreeSet<String>) -> LossNote {
+    let joined = fields
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    F3dLossCode::FeatureDesignOperandNative
+        .note(format!(
+            "feature {feature}: the design operation states all or part of {joined} in the terms of the source alone."
+        ))
+        .about(feature)
+        .with_fields(fields)
 }
 
 pub(super) fn refresh_native_loss(
@@ -1152,32 +1180,24 @@ pub(super) fn refresh_native_loss(
     remaining: &BTreeSet<String>,
 ) {
     let kind = F3dLossCode::FeatureDesignOperandNative.kind();
-    let prefix = format!("feature {feature}: the design operation states all or part of ");
-    let suffix = " in the terms of the source alone.";
-    let mut updated = Vec::with_capacity(losses.len());
-    for loss in std::mem::take(losses) {
-        if loss.code == kind {
-            if let Some(middle) = loss
-                .message
-                .strip_prefix(&prefix)
-                .and_then(|rest| rest.strip_suffix(suffix))
-            {
-                let kept: Vec<&str> = middle
-                    .split(", ")
-                    .filter(|field| remaining.contains(*field))
-                    .collect();
-                if !kept.is_empty() {
-                    updated.push(
-                        F3dLossCode::FeatureDesignOperandNative
-                            .note(format!("{prefix}{}{suffix}", kept.join(", "))),
-                    );
-                }
-                continue;
+    let mut kept = BTreeSet::new();
+    losses.retain(|loss| {
+        if loss.code == kind && loss.is_about(feature) {
+            if let Some(fields) = loss.fields() {
+                kept.extend(
+                    fields
+                        .iter()
+                        .filter(|f| remaining.contains(f.as_ref()))
+                        .map(|f| f.as_ref().to_owned()),
+                );
+                return false;
             }
         }
-        updated.push(loss);
+        true
+    });
+    if !kept.is_empty() {
+        losses.push(native_operand_loss(feature, &kept));
     }
-    *losses = updated;
 }
 
 fn unbound_tail_nodes(
@@ -1429,7 +1449,7 @@ struct OperandSlots<'a> {
     datum_face_candidates: FastMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     disputed_bodies: FastSet<OperandKey<'a>>,
-    component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
+    component_bodies: HashMap<OperandKey<'a>, Option<&'a DesignComponentBody>>,
     component_faces: HashMap<OperandKey<'a>, (&'a str, &'a DesignInputEntity)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     partly_named_faces: FastSet<OperandKey<'a>>,
@@ -1484,7 +1504,7 @@ impl<'a> OperandSlots<'a> {
                 let body = operand.component_body.as_ref()?;
                 Some((
                     (stream, operand.scope_record_index, operand.record_index()),
-                    (body.brep_source.as_str(), body.slot),
+                    body,
                 ))
             },
         ));
@@ -2287,7 +2307,7 @@ struct EntityPool {
 
 impl EntityPool {
     fn record_slot(&mut self, kind: EntityKind, id: &str, idx: usize) {
-        if let Some(slot) = parse_entity_slot(id) {
+        if let Some(slot) = entity_slot(id) {
             self.by_slot[kind.index()]
                 .entry(slot)
                 .or_default()
@@ -2628,6 +2648,11 @@ impl<'a> ScopeStates<'a> {
             }
         }
 
+        topo.stored.push(base.geometry);
+        let contents = scope_evals.iter().filter_map(|eval| eval.content.as_ref());
+        topo.stored
+            .extend(contents.map(|content| &content.delta.records));
+
         let mut chains = cadmpeg_ir::queries::state_view::StateChains::new(
             scope_evals.iter().copied(),
             scope
@@ -2723,6 +2748,23 @@ impl<'a> ScopeStates<'a> {
         }
     }
 
+    fn slot_matching_indices<'s>(
+        &'s self,
+        prefix: &'s str,
+        brep_source: Option<&'s str>,
+        kind: EntityKind,
+        slot: i64,
+    ) -> impl Iterator<Item = usize> + 's {
+        self.pool
+            .slot_candidates(kind, slot)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |&idx| {
+                entity_matches_slot(self.pool.entity_str(kind, idx), prefix, brep_source, slot)
+            })
+    }
+
     fn slot_entities(
         &self,
         stored: &[&LiveState],
@@ -2734,16 +2776,8 @@ impl<'a> ScopeStates<'a> {
         if stored.is_empty() {
             return 0;
         }
-        let Some(candidates) = self.pool.slot_candidates(kind, slot) else {
-            return 0;
-        };
-        candidates
-            .iter()
-            .copied()
-            .filter(|&idx| {
-                entity_matches_slot(self.pool.entity_str(kind, idx), prefix, brep_source, slot)
-                    && stored.iter().any(|state| state.set(kind).contains(idx))
-            })
+        self.slot_matching_indices(prefix, brep_source, kind, slot)
+            .filter(|&idx| stored.iter().any(|state| state.set(kind).contains(idx)))
             .count()
     }
 
@@ -2755,15 +2789,8 @@ impl<'a> ScopeStates<'a> {
         kind: EntityKind,
         slot: i64,
     ) -> bool {
-        let Some(candidates) = self.pool.slot_candidates(kind, slot) else {
-            return false;
-        };
-        let matching: Vec<usize> = candidates
-            .iter()
-            .copied()
-            .filter(|&idx| {
-                entity_matches_slot(self.pool.entity_str(kind, idx), prefix, brep_source, slot)
-            })
+        let matching: Vec<usize> = self
+            .slot_matching_indices(prefix, brep_source, kind, slot)
             .collect();
         if matching.is_empty() {
             return false;
@@ -2792,12 +2819,10 @@ impl<'a> ScopeStates<'a> {
         slot: i64,
     ) -> Option<EntityRef> {
         let (&first, rest) = stored.split_first()?;
-        let candidates = self.pool.slot_candidates(kind, slot)?;
         let first_set = first.set(kind);
-        let mut matched = candidates.iter().copied().filter(|&idx| {
-            first_set.contains(idx)
-                && entity_matches_slot(self.pool.entity_str(kind, idx), prefix, brep_source, slot)
-        });
+        let mut matched = self
+            .slot_matching_indices(prefix, brep_source, kind, slot)
+            .filter(|&idx| first_set.contains(idx));
         let only = matched.next()?;
         if matched.next().is_some() {
             return None;
@@ -2818,16 +2843,10 @@ impl<'a> ScopeStates<'a> {
         let Some((&first, rest)) = stored.split_first() else {
             return Vec::new();
         };
-        let Some(candidates) = self.pool.slot_candidates(EntityKind::Edge, slot) else {
-            return Vec::new();
-        };
-        let mut out = candidates
-            .iter()
-            .copied()
+        let mut out = self
+            .slot_matching_indices(prefix, brep_source, EntityKind::Edge, slot)
             .filter(|&idx| {
-                first.edges.contains(idx)
-                    && entity_matches_slot(self.pool.edges[idx].as_str(), prefix, brep_source, slot)
-                    && rest.iter().all(|state| state.edges.contains(idx))
+                first.edges.contains(idx) && rest.iter().all(|state| state.edges.contains(idx))
             })
             .map(|idx| EntityRef::Edge(self.pool.edges[idx].clone()))
             .collect::<Vec<_>>();
@@ -2843,13 +2862,8 @@ impl<'a> ScopeStates<'a> {
         brep_source: Option<&str>,
         slot: i64,
     ) -> bool {
-        let Some(candidates) = self.pool.slot_candidates(EntityKind::Edge, slot) else {
-            return false;
-        };
-        candidates.iter().copied().any(|idx| {
-            entity_matches_slot(self.pool.edges[idx].as_str(), prefix, brep_source, slot)
-                && !stored.iter().any(|state| state.edges.contains(idx))
-        })
+        self.slot_matching_indices(prefix, brep_source, EntityKind::Edge, slot)
+            .any(|idx| !stored.iter().any(|state| state.edges.contains(idx)))
     }
 }
 
@@ -3024,11 +3038,6 @@ impl<'s> AnchoredStates<'_> for FeatureStates<'s, '_> {
     }
 }
 
-fn parse_entity_slot(id: &str) -> Option<i64> {
-    let (_, slot_text) = id.rsplit_once(":entity#")?;
-    slot_text.parse::<i64>().ok()
-}
-
 fn named_entities<O: MemberOrder>(selection: &Selection<O>) -> Vec<EntityRef> {
     let Picks::Named(members) = &selection.picks else {
         return Vec::new();
@@ -3072,7 +3081,9 @@ fn entity_matches_slot(id: &str, prefix: &str, brep_source: Option<&str>, slot: 
     else {
         return false;
     };
-    brep_source.is_none_or(|expected| source == expected)
+    brep_source.is_none_or(|expected| {
+        source == expected || cadmpeg_core::text::percent_decodes_to(expected, source)
+    })
 }
 
 fn merge_bits(target: &mut Arc<PagedBits>, source: &Arc<PagedBits>) {
@@ -3176,6 +3187,7 @@ struct FeatureWalker<'a, 'b> {
     assumed_identity: std::cell::Cell<bool>,
     assumed_tail: std::cell::Cell<bool>,
     assumed_body: std::cell::Cell<bool>,
+    assumed_node: std::cell::Cell<bool>,
     target_bodies: Vec<EntityRef>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
@@ -3184,6 +3196,9 @@ struct FeatureWalker<'a, 'b> {
     scope_record_index: u32,
     asm_move_face_slots: bool,
     datum_element: bool,
+    /// The direction of the solved axis that the face of the input is normal
+    /// to.
+    datum_face_normal: Option<UnitVector3>,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
     assumed_datum_input: std::cell::Cell<bool>,
@@ -3197,7 +3212,7 @@ struct FeatureWalker<'a, 'b> {
     marks: &'a mut Vec<Mark>,
     proven_roles: &'a mut BTreeSet<FeatureId>,
     given_up: &'a mut Vec<GivenUp>,
-    unresolved: Vec<(F3dLossCode, String)>,
+    unresolved: Vec<(F3dLossCode, String, String)>,
     loft_losses: Vec<(F3dLossCode, String)>,
 }
 
@@ -3213,7 +3228,7 @@ impl FeatureWalker<'_, '_> {
         let mut seen = FastSet::default();
         let record_pick = |pick: &Picked,
                            seen: &mut FastSet<u32>,
-                           out: &mut Vec<(F3dLossCode, String)>| {
+                           out: &mut Vec<(F3dLossCode, String, String)>| {
             if pick.resolved.is_some()
                 || pick.context.is_some()
                 || pick.target != (PickTarget::Native { within: None })
@@ -3249,10 +3264,11 @@ impl FeatureWalker<'_, '_> {
             };
             out.push((
                 code,
+                role.to_owned(),
                 format!("its {role} pick {record} keeps its native identity: {reason}"),
             ));
         };
-        let mut out = Vec::new();
+        let mut out: Vec<(F3dLossCode, String, String)> = Vec::new();
         match &selection.picks {
             Picks::Unread => {}
             Picks::Named(members) => {
@@ -3282,6 +3298,7 @@ impl FeatureWalker<'_, '_> {
                 if terms.is_empty() && unbound > 0 {
                     out.push((
                         code,
+                        role.to_owned(),
                         format!("{unbound} of the picks that its {role} group selects together name no entity of the state before the feature"),
                     ));
                 }
@@ -3336,6 +3353,7 @@ impl FeatureWalker<'_, '_> {
         self.unresolved.extend(charged.into_iter().map(|record| {
             (
                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                role.to_owned(),
                 format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
             )
         }));
@@ -3643,19 +3661,26 @@ impl FeatureWalker<'_, '_> {
                 .then(|| (vec![face], Exactness::Inferred));
         }
         if slot_resolution.is_none() {
-            if let Some(&Some((source, slot))) = tail_key
+            if let Some(&Some(component)) = tail_key
                 .filter(|_| !names_several)
                 .and_then(|key| self.slots.component_bodies.get(&key))
             {
-                let body = self.states.match_slot(
-                    stored,
-                    self.prefix,
-                    Some(source),
-                    EntityKind::Body,
-                    slot,
-                )?;
-                return (entity_brep_source(body.id()) == Some(source))
-                    .then(|| (vec![body], Exactness::Derived));
+                let source = component.brep_source.as_str();
+                let body = self
+                    .states
+                    .match_slot(
+                        stored,
+                        self.prefix,
+                        Some(source),
+                        EntityKind::Body,
+                        component.slot,
+                    )
+                    .filter(|body| entity_brep_source(body.id()) == Some(source))?;
+                if component.named_by_node {
+                    self.assumed_node.set(true);
+                    return Some((vec![body], Exactness::Inferred));
+                }
+                return Some((vec![body], Exactness::Derived));
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
@@ -3722,6 +3747,9 @@ impl FeatureWalker<'_, '_> {
             }
         }
         if resolved.is_empty() || (self.datum_element && resolved.len() != 1) {
+            return None;
+        }
+        if self.turns_from_datum(&resolved) {
             return None;
         }
         if self.datum_element {
@@ -4462,12 +4490,16 @@ impl FeatureWalker<'_, '_> {
             if let Some(InputReference::Picks(picks)) = &mut input.reference {
                 let is_datum = at == "element.value" || at.starts_with("element.value.");
                 self.datum_element = is_datum;
+                let axis = self
+                    .datum_face_normal
+                    .take_if(|_| !datum_faces::is_normal(input.role.as_ref()));
                 self.selection(
                     &format!("{at}.inputs.{index}.reference.value"),
                     picks,
                     expected,
                 );
                 self.datum_element = false;
+                self.datum_face_normal = self.datum_face_normal.or(axis);
                 if is_datum {
                     self.unresolved_picks(
                         F3dLossCode::FeatureDatumElementUnresolved,
@@ -5336,7 +5368,7 @@ impl FeatureWalker<'_, '_> {
                 match &mut datum.element {
                     DatumElement::Plane(plane) => {
                         if !self.try_resolve_offset_plane_parent(plane) {
-                            self.settle_plane_faces(plane);
+                            self.settle_faces(plane, Self::plane_fits);
                             self.construction("element.value", plane, ExpectedKind::Any);
                             if self.is_midway(plane) {
                                 self.proven_roles.insert(self.feature.clone());
@@ -5344,8 +5376,11 @@ impl FeatureWalker<'_, '_> {
                         }
                     }
                     DatumElement::Axis(axis) => {
-                        self.settle_axis_faces(axis);
+                        self.settle_faces(axis, Self::axis_fits);
+                        self.datum_face_normal =
+                            axis.resolved.as_ref().map(|solved| solved.direction);
                         self.construction("element.value", axis, ExpectedKind::Any);
+                        self.datum_face_normal = None;
                     }
                     DatumElement::Frame(frame) => {
                         self.construction("element.value", frame, ExpectedKind::Any);
@@ -5873,22 +5908,13 @@ trait NativePlaceholder {
 
 impl NativePlaceholder for Picked {
     fn native_placeholder() -> Self {
-        Self {
-            target: PickTarget::Native { within: None },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }
+        Self::new(PickTarget::Native { within: None })
     }
 }
 
 fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: &TopoIndex<'_>) {
-    let endpoints = topo.edge_endpoints(edge, forward);
+    let sampled = topo.edge_witness(edge, forward);
     let inline_curve = topo.edge_inline_curve(edge, forward);
-    let direction = topo.edge_direction(edge, forward);
     let witness = pick.witness.get_or_insert_with(Witness::default);
     if !forward {
         if let Some(existing_dir) = witness.direction {
@@ -5901,11 +5927,16 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
             .curves
             .retain_mut(|curve| curve.reverse_parameterization().is_some());
     }
-    if let Some(endpoints) = endpoints {
-        witness.endpoints = Some(endpoints);
-    }
-    if witness.direction.is_none() {
-        witness.direction = direction;
+    if let Some(sampled) = sampled {
+        if let Some(endpoints) = sampled.endpoints {
+            witness.endpoints = Some(endpoints);
+        }
+        if witness.point.is_none() {
+            witness.point = sampled.point;
+        }
+        if witness.direction.is_none() {
+            witness.direction = sampled.direction;
+        }
     }
     if witness.curves.is_empty() {
         if let Some(curve) = inline_curve {

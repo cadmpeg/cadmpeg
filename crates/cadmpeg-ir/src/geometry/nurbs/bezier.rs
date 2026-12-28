@@ -2,8 +2,8 @@
 //! Homogeneous Bezier extraction and rational boundary bounds.
 
 use super::PoleValue;
-use crate::math::sum::ExactSignedSum;
-use crate::units::FinitePoint3;
+use crate::scalar::sum::ExactSignedSum;
+use crate::scalar::FinitePoint3;
 
 /// One nonempty knot span and its homogeneous Bezier control polygon.
 #[derive(Clone, Debug, cadmpeg_derive::New)]
@@ -86,7 +86,7 @@ pub(super) fn insert_knot<const DIMENSION: usize>(
     working.controls.push([0.0; DIMENSION]);
     working.controls.copy_within(tail..=last, tail + 1);
     for index in (first + 1..=tail).rev() {
-        let alpha = crate::math::parameter_fraction(
+        let alpha = crate::scalar::parameter_fraction(
             value,
             working.knots[index],
             working.knots[index + degree],
@@ -182,8 +182,8 @@ pub fn homogeneous_spans<const DIMENSION: usize>(
         let interval = [working.knots[span], working.knots[span + 1]];
         if interval[0] < interval[1] && interval[0] >= domain[0] && interval[1] <= domain[1] {
             spans.push(HomogeneousBezierSpan {
-                domain: interval,
                 controls: working.controls[span - degree..=span].to_vec(),
+                ..HomogeneousBezierSpan::new(interval)
             });
         }
     }

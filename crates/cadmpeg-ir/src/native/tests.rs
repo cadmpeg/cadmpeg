@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::disallowed_methods)]
 
-use cadmpeg_core::serde_erase::json;
-use std::collections::BTreeMap;
-
-use serde::Serialize;
-
-use crate::diff;
-use crate::examples::unit_cube;
 use crate::native::NativeRecord;
-use crate::validate::validate_neutral;
+use cadmpeg_core::serde_erase::json;
+use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[test]
 fn a_native_namespace_is_named_by_a_codec_id() {
@@ -314,7 +309,7 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(super::MAX_NATIVE_NESTING_DEPTH + 2);
+        cadmpeg_core::decode::u64_from_index(crate::json_text::MAX_NATIVE_NESTING_DEPTH + 2);
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
 
@@ -361,7 +356,8 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
 
 #[test]
 fn a_field_nested_past_the_native_bound_never_enters_a_record() {
-    use crate::native::{NativeConvertError, MAX_NATIVE_NESTING_DEPTH};
+    use crate::json_text::MAX_NATIVE_NESTING_DEPTH;
+    use crate::native::NativeConvertError;
 
     #[derive(Debug, PartialEq, serde::Deserialize)]
     struct Record {
@@ -372,7 +368,7 @@ fn a_field_nested_past_the_native_bound_never_enters_a_record() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(super::MAX_NATIVE_NESTING_DEPTH + 2);
+        cadmpeg_core::decode::u64_from_index(crate::json_text::MAX_NATIVE_NESTING_DEPTH + 2);
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
 
@@ -503,79 +499,6 @@ fn flat_fields_build_a_record_no_reader_has_to_measure() {
         record,
         "the measured constructor admits what the flat one builds"
     );
-}
-
-#[test]
-fn native_records_use_own_ids_for_counts_diff_and_validation() {
-    let left = unit_cube().expect("valid unit cube fixture");
-    let mut right = left.clone();
-    right
-        .native
-        .namespace_any_mut(crate::codec_id!("f3d"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("act_guids"),
-            vec![NativeRecord::new(
-                crate::ids::Identity::new("f3d:test:act-guid#0").expect("valid identity"),
-                serde_json::Map::new(),
-            )
-            .expect("valid native identity")],
-        );
-    right
-        .native
-        .namespace_any_mut(crate::codec_id!("sldprt"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("configurations"),
-            vec![NativeRecord::new(
-                crate::ids::Identity::new("sldprt:test:configuration#0").expect("valid identity"),
-                serde_json::Map::new(),
-            )
-            .expect("valid native identity")],
-        );
-    right.native.finalize();
-
-    let result = diff(&left, &right);
-    assert_eq!(
-        result
-            .per_arena
-            .iter()
-            .find(|arena| arena.kind == "native.f3d.act_guids")
-            .unwrap()
-            .added,
-        ["f3d:test:act-guid#0"]
-    );
-    assert_eq!(
-        result
-            .per_arena
-            .iter()
-            .find(|arena| arena.kind == "native.sldprt.configurations")
-            .unwrap()
-            .added,
-        ["sldprt:test:configuration#0"]
-    );
-    crate::examples::add_document_root(&mut right);
-    let report = validate_neutral(&right).expect("validate the neutral model");
-    assert_eq!(report.entity_counts["native.f3d.act_guids"], 1);
-    assert_eq!(report.entity_counts["native.sldprt.configurations"], 1);
-    assert!(report.is_ok(), "{:?}", report.findings);
-
-    right
-        .native
-        .namespace_any_mut(crate::codec_id!("sldprt"))
-        .arenas_mut()
-        .get_mut("configurations")
-        .unwrap()[0] = NativeRecord::new(
-        crate::ids::Identity::new("f3d:test:act-guid#0").expect("valid identity"),
-        serde_json::Map::new(),
-    )
-    .expect("valid native identity");
-    right.native.finalize();
-    assert!(validate_neutral(&right)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.message == "entity id is not globally unique"));
 }
 
 #[test]

@@ -254,7 +254,7 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
         "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric,
         "whole_length": axis.whole_length, "count_parameter": axis.count_parameter.as_ref().map(cadmpeg_ir::design::ids::ParameterId::as_str)
     }));
-    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::NonzeroVector3::get),
+    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::scalar::NonzeroVector3::get),
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 
@@ -1087,6 +1087,116 @@ fn unread_computation_modes_keep_the_pattern_native_and_name_the_mode() {
 }
 
 #[test]
+fn cached_arc_edge_parses_valid_geometry_and_leaves_invalid_unresolved() {
+    let arc = |version: u8,
+               axis: [f64; 3],
+               ref_dir: [f64; 3],
+               radius: f64,
+               start: f64,
+               end: f64,
+               pick: [f64; 3]| {
+        let mut bytes = cached_selection_prefix(version, 2, 1, 0, ARC_CURVE_FORM_VALUE);
+        for value in [1.0_f64, 2.0, 3.0]
+            .into_iter()
+            .chain(axis)
+            .chain(ref_dir)
+            .chain([radius, start, end])
+            .chain(pick)
+        {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(1);
+        bytes.extend_from_slice(&93u32.to_le_bytes());
+        bytes.extend_from_slice(&94u32.to_le_bytes());
+        bytes
+    };
+    for version in [17, 19, 25, 28] {
+        let bytes = arc(
+            version,
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            5.0,
+            0.0,
+            std::f64::consts::FRAC_PI_2,
+            [1.0, 7.0, 3.0],
+        );
+        let operand = with_bytes(&bytes, |ctx, source| {
+            parse(ctx, EDGE_DIRECTION_TYPE, source, version)
+        })
+        .expect("valid arc operand");
+        assert!(matches!(
+            operand,
+            Operand::Arc { radius, links: [a, b], .. }
+                if radius.to_bits() == 5.0_f64.to_bits() && a.index() == 93 && b.index() == 94
+        ));
+        assert_eq!(
+            operand_length(version, EDGE_DIRECTION_TYPE, &operand),
+            Some(cadmpeg_core::decode::u64_from_index(bytes.len()))
+        );
+        assert!(operand_type(&operand, EDGE_DIRECTION_TYPE));
+        assert!(!operand_type(&operand, LINE_DIRECTION_TYPE));
+        let wire = json::to_value(&operand).expect("serializable");
+        let decoded: Operand = json::from_value(wire).expect("restorable");
+        assert!(matches!(decoded, Operand::Arc { .. }));
+    }
+    // Non-positive radius, equal angles, non-unit/non-orthogonal frame, off-circle pick stay unresolved.
+    let bad = [
+        arc(
+            17,
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            0.0,
+            0.0,
+            1.0,
+            [1.0, 2.0, 3.0],
+        ),
+        arc(
+            17,
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            5.0,
+            1.0,
+            1.0,
+            [6.0, 2.0, 3.0],
+        ),
+        arc(
+            17,
+            [0.0, 0.0, 2.0],
+            [1.0, 0.0, 0.0],
+            5.0,
+            0.0,
+            1.0,
+            [6.0, 2.0, 3.0],
+        ),
+        arc(
+            17,
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.1],
+            5.0,
+            0.0,
+            1.0,
+            [6.0, 2.0, 3.0],
+        ),
+        arc(
+            17,
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            5.0,
+            0.0,
+            1.0,
+            [8.0, 2.0, 3.0],
+        ),
+    ];
+    for bytes in bad {
+        let operand = with_bytes(&bytes, |ctx, source| {
+            parse(ctx, EDGE_DIRECTION_TYPE, source, 17)
+        })
+        .expect("framed unresolved");
+        assert!(matches!(operand, Operand::Unresolved));
+    }
+}
+
+#[test]
 fn a_circular_pattern_seeds_a_rectangular_pattern() {
     assert!(project_fixture(&pattern(19, true), |operands, _, _| {
         operands.raw.insert(
@@ -1095,6 +1205,45 @@ fn a_circular_pattern_seeds_a_rectangular_pattern() {
         );
     })
     .is_some());
+}
+
+#[test]
+fn oblique_work_axis_scaled_by_seven_matches_cached_span() {
+    let mut bytes = content_at(7, 25, &[-1, 3]);
+    for value in [0u32; 4] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:0");
+    for value in [0.0, 0.0, 0.0, 0.7, 1.4, 2.1] {
+        bytes.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    bytes.push(0);
+    let axis = with_bytes(&bytes, |ctx, source| {
+        super::super::parse_work_axis(ctx, source, 25)
+    })
+    .expect("valid synthetic pattern fixture");
+    let cached_axis = Located::new(
+        axis,
+        RecordTypeId::from_bytes(WORK_AXIS_TYPE),
+        segment(),
+        91,
+    );
+    let source = pattern(25, false);
+    let feature = project_fixture(&source, |operands, _, properties| {
+        operands
+            .raw
+            .insert(("generated".into(), 91), Some(WORK_AXIS_TYPE));
+        if let Some(Some(Operand::Line { span, .. })) =
+            operands.records.get_mut(&("generated".into(), 87))
+        {
+            *span = Vector3::new(0.1, 0.2, 0.3);
+        }
+        properties.push(cached_axis);
+    });
+    assert!(
+        feature.is_some(),
+        "oblique work axis scaled by 7 must match cached span"
+    );
 }
 
 mod body_seeds;

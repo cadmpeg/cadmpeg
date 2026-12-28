@@ -13,6 +13,8 @@ use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::topology::{Body, BodyKind};
 
+use cadmpeg_test_support::losses::charged_kind;
+
 use super::*;
 use crate::native::features::FeatureBooleanKind;
 use crate::native::operation::{
@@ -25,6 +27,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         label: label.to_owned(),
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         definition,
+        state: None,
         outputs: Vec::new(),
         parents: Vec::new(),
         uses: Vec::new(),
@@ -53,6 +56,34 @@ pub(super) fn history(operations: Vec<Operation>) -> History {
         operations,
         ..History::default()
     }
+}
+
+#[test]
+fn a_feature_states_the_suppression_of_its_operation() {
+    let mut ir = CadIr::empty();
+    let mut operations = vec![native("a", "A"), native("b", "B"), native("c", "C")];
+    operations[0].state = Some(OperationState(0x12));
+    operations[1].state = Some(OperationState(0x05));
+    let losses = project_history(&mut ir, &history(operations));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::FeatureSuppressionUnresolved.kind()));
+    assert_eq!(
+        charged_kind(&losses, &NxLossCode::FeatureStateOmitted.kind()),
+        ["1 NX feature operation(s) failed or give a warning, and 1 follow the current feature. The decoder states neither."]
+    );
+    assert_eq!(
+        ir.design
+            .features
+            .iter()
+            .map(|feature| feature.suppressed.clone())
+            .collect::<Vec<_>>(),
+        [
+            Some(Dimension::Literal(true)),
+            Some(Dimension::Literal(false)),
+            None
+        ]
+    );
 }
 
 fn stated_root(ir: &mut CadIr) -> (ProductDefinitionId, bool) {
@@ -224,7 +255,7 @@ pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Opt
 }
 
 fn design_findings(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()
@@ -655,7 +686,7 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
 fn a_hole_axis_is_a_coincidence_and_no_direction() {
     use cadmpeg_ir::design::ops::dressup::HolePositions;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
     use crate::native::operation::{Hole, HoleHead, HolePosition};
 
@@ -786,7 +817,7 @@ fn resolved_datums_state_their_cached_geometry_while_keeping_unread_inputs() {
     use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
     use cadmpeg_ir::design::ops::datum::DatumElement;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let frame = FrameValue {
@@ -835,7 +866,7 @@ fn resolved_datums_state_their_cached_geometry_while_keeping_unread_inputs() {
     ];
     let mut ir = CadIr::empty();
     let _losses = project_history(&mut ir, &history(ops));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()
@@ -868,7 +899,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
     use cadmpeg_ir::design::options::{Thickness, WallSide};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     use crate::native::operation::{
         Block, FaceOperand, Hole, HoleHead as HeadRecord, PrimitiveMode, Sphere,
@@ -1093,7 +1124,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
     ];
 
     let _losses = project_history(&mut ir, &history(ops));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()

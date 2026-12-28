@@ -9,7 +9,9 @@ use super::{
     solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points,
     ContradictedVertex,
 };
-use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
+use crate::decode::analytic::pcurve_geometry::{
+    pieces_between_poles, planar_curve_pcurve, revolved_curve_pcurve,
+};
 use crate::decode::analytic::pcurves::{
     directed_pcurve_points, linear_pcurve_carrier, mapped_pcurve_endpoints,
     unique_oriented_native_pcurve, OrientedNativePcurve,
@@ -712,6 +714,50 @@ fn projects_sphere_meridians_through_both_poles() {
 }
 
 #[test]
+fn a_sphere_meridian_through_a_pole_keeps_its_latitude_within_the_poles() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let surface = SurfaceGeometry::Solved(sphere_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        5.0,
+    ));
+    let circle = CurveGeometry::Solved(circle_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        5.0,
+    ));
+    for (range, ends) in [
+        ([-1.0, 2.0], vec![-1.0, 0.0, 2.0]),
+        ([0.0, 2.0 * PI], vec![0.0, PI, 2.0 * PI]),
+        ([0.5, 2.5], vec![0.5, 2.5]),
+        (
+            [PI - 5.0e-10, PI + 5.0e-10],
+            vec![PI - 5.0e-10, PI + 5.0e-10],
+        ),
+    ] {
+        let middle = f64::midpoint(range[0], range[1]);
+        let (pcurve, _) = revolved_curve_pcurve(&surface, &circle, middle).expect("meridian");
+        let pieces = pieces_between_poles(&surface, pcurve, Some(range));
+        assert_eq!(pieces.len(), ends.len() - 1, "{range:?}");
+        for ((pcurve, piece), ends) in pieces.iter().zip(ends.windows(2)) {
+            let piece = piece.expect("a piece has a range");
+            for (parameter, expected) in piece.iter().zip(ends) {
+                assert!((parameter - expected).abs() <= 1.0e-12);
+            }
+            let (origin, direction) = line_pcurve_frame(pcurve);
+            for parameter in piece {
+                let latitude = origin.v + parameter * direction.v;
+                assert!(latitude.abs() <= FRAC_PI_2 + 1.0e-9, "{latitude}");
+            }
+            let middle = f64::midpoint(piece[0], piece[1]);
+            assert_pcurve_matches_curve(&surface, &circle, pcurve, &[piece[0], middle, piece[1]]);
+        }
+    }
+}
+
+#[test]
 fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
     let cylinder = SurfaceGeometry::Solved(cylinder_geometry(
         [1.0, 2.0, 3.0],
@@ -825,4 +871,110 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         .expect("valid LineCurve fixture"),
     ));
     assert!(revolved_curve_pcurve(&cone, &skew, 0.0).is_none());
+}
+
+fn plane_with_one_native_pcurve() -> (crate::container::ContainerScan<'static>, CadIr) {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 7,
+        faces: [std::num::NonZeroU32::new(10), None],
+        face_0_endpoints: [[0.0, 0.0], [1.0, 0.0]],
+        face_1_endpoints: [[0.0; 2]; 2],
+        offset: 0,
+    });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        10,
+        plane_geometry([0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
+    (scan, ir)
+}
+
+/// Whether the native pcurve of plane 10 places its edge. A plane that refuses
+/// it states one loss.
+fn native_chart_is_admitted(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &CadIr,
+    carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> bool {
+    let losses = super::unresolved_pcurve_chart_losses(scan, carriers);
+    let (evidence, _) = crate::decode::with_service_context(|ctx| {
+        super::pcurve_edge_endpoint_evidence_with_carriers(
+            ctx,
+            scan,
+            ir,
+            &BTreeMap::new(),
+            carriers,
+        )
+    })
+    .expect("map the native chart");
+    let admitted = evidence.contains_key(&7);
+    assert_eq!(losses.len(), usize::from(!admitted));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code == crate::loss::CreoLossCode::PcurveChartUnresolved.kind()));
+    admitted
+}
+
+fn plane_10() -> cadmpeg_ir::ids::SurfaceId {
+    cadmpeg_ir::ids::SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 10_u32)
+}
+
+#[test]
+fn an_outline_plane_does_not_supply_a_native_parameter_chart() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    scan.planes
+        .outlines
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_complete_local_system_supplies_the_chart_that_positional_corners_do_not() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    scan.planes
+        .positional_frames
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+    scan.planes
+        .local_systems
+        .push(crate::surface::PlaneLocalSystem {
+            surface_id: 10,
+            body: Vec::new(),
+            slots: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0].map(Some),
+            layout: Some(crate::scalar::PlaneSupportFrameLayout::CompactRotation),
+            classification: crate::surface::LocalSystemClassification::Simple,
+            row_offset: 0,
+            offset: 0,
+        });
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_named_prototype_frame_supplies_the_chart_of_its_outline_plane() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    scan.planes
+        .outlines
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    carriers.mark_prototype_plane(plane_10());
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+    let mut surface = ir.geometry.surfaces[0].clone();
+    let geometry = surface.geometry.clone();
+    crate::decode::with_service_context(|ctx| {
+        carriers.replace_surface_geometry(ctx, &mut surface, geometry, "test_plane")
+    })
+    .expect("replaced plane geometry");
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_plane_placed_from_its_boundary_does_not_supply_a_native_parameter_chart() {
+    let (scan, ir) = plane_with_one_native_pcurve();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+    carriers.mark_topology_bound_plane(plane_10());
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
 }

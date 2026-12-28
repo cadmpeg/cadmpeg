@@ -18,7 +18,7 @@ use super::{
     PmDcSketchEntityKind, SketchInventory,
 };
 
-const TOLERANCE_CM: f64 = 1e-6;
+use crate::units::EPS_POINT_CM;
 
 pub(crate) struct EstablishedPolygons<'a> {
     pub(crate) entities: HashSet<(&'a str, u32)>,
@@ -32,19 +32,7 @@ pub(crate) fn classify(inventory: &SketchInventory) -> EstablishedPolygons<'_> {
         line_relations: HashSet::new(),
         point_relations: HashSet::new(),
     };
-    let entities = inventory
-        .entities
-        .iter()
-        .map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let entities = crate::record_identity::record_index(&inventory.entities);
     let unusable = inventory
         .entities
         .iter()
@@ -167,7 +155,7 @@ fn regular_sides(
     polygon: &PmDcSketchEntity,
     center: [f64; 2],
     relations: &[&PmDcSketchConstraint],
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
     unusable: &HashSet<(&str, u32)>,
 ) -> Option<Boundary> {
     let token = polygon.identity.segment_token.as_str();
@@ -193,7 +181,7 @@ fn regular_sides(
         .iter()
         .map(|vertex| distance(*vertex, center))
         .collect::<Vec<_>>();
-    if span(&radii) > TOLERANCE_CM || radii.iter().any(|radius| *radius <= TOLERANCE_CM) {
+    if span(&radii) > EPS_POINT_CM || radii.iter().any(|radius| *radius <= EPS_POINT_CM) {
         return None;
     }
     let mut order = (0..vertices.len()).collect::<Vec<_>>();
@@ -218,16 +206,16 @@ fn regular_sides(
         if step <= 0.0 {
             step += std::f64::consts::TAU;
         }
-        if (step - turn).abs() * radius > TOLERANCE_CM {
+        if (step - turn).abs() * radius > EPS_POINT_CM {
             return None;
         }
         steps.push(step);
     }
-    if span(&edges) > TOLERANCE_CM || span(&steps) * radius > TOLERANCE_CM {
+    if span(&edges) > EPS_POINT_CM || span(&steps) * radius > EPS_POINT_CM {
         return None;
     }
     let mut lines = Vec::new();
-    for entity in entities.values() {
+    for entity in entities.values().flatten() {
         if entity.identity.segment_token.as_str() != token || entity.sketch.index() != sketch {
             continue;
         }
@@ -323,10 +311,10 @@ fn operand_line(
     token: &str,
     reference: crate::pmdc::PmDcReference,
     boundary: &Boundary,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<u32> {
     let ordinal = reference.record_ordinal()?;
-    let entity = entities.get(&(token, ordinal))?;
+    let entity = (*entities.get(&(token, ordinal))?)?;
     if !matches!(entity.kind, PmDcSketchEntityKind::Line { .. })
         || !boundary.lines.contains(&ordinal)
     {
@@ -339,7 +327,7 @@ fn operand_vertex(
     token: &str,
     reference: crate::pmdc::PmDcReference,
     boundary: &Boundary,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<u32> {
     let ordinal = reference.record_ordinal()?;
     let position = point_position(token, reference, entities)?;
@@ -353,9 +341,9 @@ fn operand_vertex(
 fn finite_point(
     token: &str,
     index: u32,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<[FiniteReal; 2]> {
-    let entity = entities.get(&(token, index.checked_sub(1)?))?;
+    let entity = (*entities.get(&(token, index.checked_sub(1)?))?)?;
     let PmDcSketchEntityKind::Point { position, .. } = entity.kind else {
         return None;
     };
@@ -365,7 +353,7 @@ fn finite_point(
 fn point_position(
     token: &str,
     reference: crate::pmdc::PmDcReference,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<[f64; 2]> {
     finite_point(token, reference.index(), entities).map(|position| position.map(FiniteReal::get))
 }
@@ -377,7 +365,7 @@ fn distance(start: [f64; 2], end: [f64; 2]) -> f64 {
 }
 
 fn near(left: [f64; 2], right: [f64; 2]) -> bool {
-    distance(left, right) <= TOLERANCE_CM
+    distance(left, right) <= EPS_POINT_CM
 }
 
 fn angle(point: [f64; 2], center: [f64; 2]) -> f64 {

@@ -158,6 +158,7 @@ pub(super) struct Scope<'a> {
 #[derive(Debug, Default)]
 pub(super) struct Targets {
     features: HashMap<String, (FeatureId, bool)>,
+    bodies: HashMap<String, ContainerId>,
     origins: HashMap<String, PickTarget>,
     sketches: HashMap<String, SketchId>,
     planes: HashSet<String>,
@@ -257,6 +258,11 @@ pub(super) fn project(
             })
             .collect(),
         origins: origins(scope),
+        bodies: scope
+            .bodies
+            .iter()
+            .map(|(object, container)| ((*object).to_owned(), container.clone()))
+            .collect(),
         sketches: features
             .iter()
             .filter_map(|feature| {
@@ -997,7 +1003,7 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
                         }
                         _ => "geometry".to_owned(),
                     };
-                    model_operand(at, text)
+                    model_operand(at, &text)
                 })
         })
         .collect::<Vec<_>>();
@@ -1414,15 +1420,7 @@ fn native_source(
     }
     let picked = paths
         .into_iter()
-        .map(|path| {
-            Some(pick(
-                PickTarget::Native { within: None },
-                Some(NativeName {
-                    codec: cadmpeg_core::codec_id!("fcstd"),
-                    value: NativeNameValue::Text(NonBlankString::new(path)?),
-                }),
-            ))
-        })
+        .map(|path| crate::facts::native_pick(None, &path))
         .collect::<Option<Vec<_>>>()?;
     Selection::named(at.clone(), picked).ok()
 }
@@ -1465,7 +1463,7 @@ fn picks(
 /// reads it: an origin entity as `Principal`, a sketch as the sketch, or as
 /// a principal plane of its frame where `reading` reads a plane, a datum
 /// feature as `Datum`, another feature as its result, and a subelement as a
-/// part of its frame (`sketch_axis`, `datum_part`) or by its native name. A frame reading picks the XY plane of an origin plane
+/// part of its frame (`frame_part`) or by its native name. A frame reading picks the XY plane of an origin plane
 /// and of a datum plane, which is the plane itself, and a plane of a
 /// sketch's frame. `None` where the link names an object that no design
 /// record restates, a feature that places occurrences, which has no result
@@ -1512,7 +1510,19 @@ fn pick_link(
             _ => Some(pick(origin.clone(), None)),
         };
     }
-    let (feature, datum) = targets.features.get(object)?;
+    let Some((feature, datum)) = targets.features.get(object) else {
+        let body = targets.bodies.get(object)?;
+        return if sub.is_some() {
+            None
+        } else {
+            match reading {
+                Reading::Frame { .. } => None,
+                Reading::Plane | Reading::Shape => {
+                    Some(pick(PickTarget::ContainerResult(body.clone()), None))
+                }
+            }
+        };
+    };
     if targets.placing.contains(feature) {
         return None;
     }
@@ -1520,12 +1530,8 @@ fn pick_link(
         if matches!(reading, Reading::Frame { .. }) {
             return None;
         }
-        let part = match targets.sketches.get(object) {
-            Some(sketch) => sketch_axis(sketch, sub),
-            None if targets.frames.contains(object) => datum_part(feature, sub),
-            None => None,
-        };
-        return part
+        let frame = targets.frames.contains(object).then_some(feature);
+        return frame_part(targets.sketches.get(object), frame, sub)
             .filter(|part| matches!(reading, Reading::Shape) || targets.is_plane(part))
             .map(|part| pick(part, None))
             .or_else(|| named_pick(NativeOwner::Feature(feature.clone()), sub));
@@ -1588,35 +1594,41 @@ pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
 
 /// The sub-element `name` of the shape of `owner`.
 pub(super) fn named_pick(owner: NativeOwner, name: &str) -> Option<Picked> {
-    Some(pick(
-        PickTarget::Native {
-            within: Some(owner),
-        },
-        Some(NativeName {
-            codec: cadmpeg_core::codec_id!("fcstd"),
-            value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
-        }),
-    ))
+    crate::facts::native_pick(Some(owner), name)
 }
 
-/// The axis of the frame of `sketch` that `FreeCAD` names `name`.
-pub(super) fn sketch_axis(sketch: &SketchId, name: &str) -> Option<PickTarget> {
-    let entity = match name {
+/// The axis or plane that `FreeCAD` names `name` of `sketch`, or of `frame`, a
+/// coordinate system.
+pub(crate) fn frame_part(
+    sketch: Option<&SketchId>,
+    frame: Option<&FeatureId>,
+    name: &str,
+) -> Option<PickTarget> {
+    Some(match sketch {
+        Some(sketch) => PickTarget::SketchFrame {
+            sketch: sketch.clone(),
+            entity: sketch_axis(name)?,
+        },
+        None => PickTarget::Datum {
+            feature: frame?.clone(),
+            part: Some(DatumPart::Principal(datum_part(name)?)),
+        },
+    })
+}
+
+/// The axis that `FreeCAD` names `name` of a sketch.
+pub(crate) fn sketch_axis(name: &str) -> Option<PrincipalEntity> {
+    Some(match name {
         "H_Axis" => PrincipalEntity::XAxis,
         "V_Axis" => PrincipalEntity::YAxis,
         "N_Axis" => PrincipalEntity::ZAxis,
         _ => return None,
-    };
-    Some(PickTarget::SketchFrame {
-        sketch: sketch.clone(),
-        entity,
     })
 }
 
-/// The axis or plane that `FreeCAD` names `name` of `frame`, a datum that is a
-/// coordinate system.
-pub(super) fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
-    let entity = match name {
+/// The axis or plane that `FreeCAD` names `name` of a coordinate system.
+pub(crate) fn datum_part(name: &str) -> Option<PrincipalEntity> {
+    Some(match name {
         "X_Axis" | "XAxis" | "X" => PrincipalEntity::XAxis,
         "Y_Axis" | "YAxis" | "Y" => PrincipalEntity::YAxis,
         "Z_Axis" | "ZAxis" | "Z" => PrincipalEntity::ZAxis,
@@ -1624,10 +1636,6 @@ pub(super) fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
         "XZ_Plane" | "XZPlane" | "XZ" => PrincipalEntity::XzPlane,
         "YZ_Plane" | "YZPlane" | "YZ" => PrincipalEntity::YzPlane,
         _ => return None,
-    };
-    Some(PickTarget::Datum {
-        feature: frame.clone(),
-        part: Some(DatumPart::Principal(entity)),
     })
 }
 
@@ -1793,10 +1801,14 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
     }
 }
 
-pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {
+fn support_property<'a>(source: &Source<'a>, object: &str) -> Option<&'a PropertyRecord> {
     crate::attachment::SUPPORT_NAMES
         .iter()
         .find_map(|name| source.property(object, name))
+}
+
+pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {
+    support_property(source, object)
         .map(|support| {
             support
                 .links()
@@ -1879,11 +1891,13 @@ pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
 }
 
 fn attachment_mode<'a>(scope: &Scope<'a>, object: &str) -> Option<&'a str> {
-    scope
-        .source
-        .property(object, "MapMode")
-        .and_then(crate::attachment::map_mode_name)
-        .filter(|mode| *mode != "Deactivated")
+    match scope.source.property(object, "MapMode") {
+        Some(mode) => crate::attachment::map_mode_name(mode),
+        None => {
+            support_property(scope.source, object).and_then(crate::attachment::implied_map_mode)
+        }
+    }
+    .filter(|mode| *mode != "Deactivated")
 }
 
 /// The frame of an attached object (§6.1 Placement): no input where its
@@ -1913,6 +1927,16 @@ pub(super) fn attachment(
     let property = |name| scope.source.property(object, name);
     let links = support_links(scope.source, object);
     let Some(mode) = attachment_mode(scope, object) else {
+        if !links.is_empty() && property("MapMode").is_none() {
+            losses.push(
+                attached
+                    .code(FreecadLossCode::DesignSketchSupportUnread)
+                    .note(format!(
+                "{} names a support without a MapMode property; the attachment link is not stated",
+                attached.label
+            )),
+            );
+        }
         return construction;
     };
     if links.is_empty() {
@@ -1980,15 +2004,26 @@ pub(super) fn attachment(
     construction
 }
 
+pub(super) fn bind_flag<'a>(
+    mut candidates: impl Iterator<Item = (&'a ParameterId, bool)>,
+    value: bool,
+) -> Dimension<bool> {
+    candidates
+        .find(|(_, held)| *held == value)
+        .map_or(Dimension::Literal(value), |(id, _)| {
+            Dimension::Parameter(id.clone())
+        })
+}
+
 fn map_reversed(scope: &Scope<'_>, feature: &FeatureId, value: bool) -> Dimension<bool> {
-    match scope.parameters.get(&(feature, "MapReversed")) {
-        Some(StoredParameter {
-            id,
-            value: Some(StoredValue::Boolean(held)),
-            ..
-        }) if *held == value => Dimension::Parameter(id.clone()),
-        _ => Dimension::Literal(value),
-    }
+    let candidate = scope
+        .parameters
+        .get(&(feature, "MapReversed"))
+        .and_then(|parameter| match parameter.value {
+            Some(StoredValue::Boolean(held)) => Some((&parameter.id, held)),
+            _ => None,
+        });
+    bind_flag(candidate.into_iter(), value)
 }
 
 /// States a leading translation along Z as an `Offset` from the one plane
@@ -2463,14 +2498,8 @@ fn option(options: &mut NativeOptions, key: &str, value: NativeOption) {
     }
 }
 
-fn model_operand(at: &Anchor, text: String) -> Operand<Planar> {
-    let pick = NonBlankString::new(text).map(|text| Picked {
-        native: Some(NativeName {
-            codec: cadmpeg_core::codec_id!("fcstd"),
-            value: NativeNameValue::Text(text),
-        }),
-        ..Picked::new(PickTarget::Native { within: None })
-    });
+fn model_operand(at: &Anchor, text: &str) -> Operand<Planar> {
+    let pick = crate::facts::native_pick(None, text);
     Operand::Model(Box::new(Selection::new(
         at.clone(),
         pick.and_then(|pick| Members::new(vec![pick]).ok())

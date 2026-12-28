@@ -9,7 +9,7 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, ShellId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Shell, Vertex};
 use cadmpeg_ir::CadIr;
@@ -278,6 +278,21 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         self.edge_coedges.get(edge).map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn is_seam_edge(&self, edge: &str) -> bool {
+        let coedges = self.edge_coedges(edge);
+        let Some((first, rest)) = coedges.split_first() else {
+            return false;
+        };
+        if rest.is_empty() {
+            return false;
+        }
+        let Some(face) = self.coedge_face(first) else {
+            return false;
+        };
+        rest.iter()
+            .all(|coedge| self.coedge_face(coedge) == Some(face))
+    }
+
     pub(crate) fn edge_faces(&self, edge: &str) -> Vec<String> {
         let faces: BTreeSet<&str> = self
             .edge_coedges(edge)
@@ -289,6 +304,15 @@ impl<'a, 'ir> Owners<'a, 'ir> {
 
     pub(crate) fn edge_body(&self, edge: &str) -> Option<&'ir str> {
         self.edge_owner.get(edge).copied()
+    }
+
+    pub(crate) fn face_edges<'b>(&'b self, face: &'b Face) -> impl Iterator<Item = &'ir str> + 'b {
+        face.loops
+            .stated()
+            .filter_map(|loop_id| self.loop_(loop_id.as_str()))
+            .flat_map(cadmpeg_ir::topology::Loop::coedges)
+            .filter_map(|coedge| self.coedge(coedge.as_str()))
+            .map(|coedge| coedge.edge.as_str())
     }
 
     pub(crate) fn body_faces(&self, body: &str) -> impl Iterator<Item = &'ir str> + '_ {

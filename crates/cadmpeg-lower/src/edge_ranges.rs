@@ -14,8 +14,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::record_invalid;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{
     directed_range, forward_arc, is_full_turn, model_curve_period, seed_domain, whole_range,
@@ -24,12 +25,14 @@ use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{EdgeId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Sense};
 use cadmpeg_ir::units::binding_allowance;
 
 /// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.
@@ -176,7 +179,8 @@ pub fn state_edge_ranges<'ir>(
     losses: &mut Vec<LossNote>,
 ) -> Result<Cow<'ir, CadIr>, CodecError> {
     let index = ModelIndex::new_model_only(ir);
-    let Some(plan) = unstated_edge_ranges(ctx, &index, &ir.geometry, names_edge_uses)? else {
+    let Some(plan) = unstated_edge_ranges(ctx, &index, &ir.geometry, |_| true, names_edge_uses)?
+    else {
         return Ok(Cow::Borrowed(ir));
     };
     losses.extend(
@@ -208,11 +212,7 @@ pub fn edges_with_directed_uses(geometry: &Topology) -> HashSet<&EdgeId> {
 /// Each vertex's position and stated tolerance, by vertex id.
 #[must_use]
 pub fn vertex_positions(geometry: &Topology) -> HashMap<&str, (Point3, Option<f64>)> {
-    let points = geometry
-        .points
-        .iter()
-        .map(|point| (point.id.as_str(), point.position().get()))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     geometry
         .vertices
         .iter()
@@ -220,7 +220,9 @@ pub fn vertex_positions(geometry: &Topology) -> HashMap<&str, (Point3, Option<f6
             Some((
                 vertex.id.as_str(),
                 (
-                    *points.get(vertex.point.as_str())?,
+                    records
+                        .points(vertex.point.as_str())
+                        .map(|point| point.position().get())?,
                     vertex.tolerance.map(PositiveLength::get),
                 ),
             ))
@@ -270,6 +272,7 @@ pub fn unstated_edge_ranges(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
     geometry: &Topology,
+    asked: impl Fn(&Edge) -> bool,
     names_edge_uses: impl Fn(&Edge) -> bool,
 ) -> Result<Option<EdgeRangePlan>, CodecError> {
     let linear = index.ir().tolerances.linear;
@@ -278,7 +281,10 @@ pub fn unstated_edge_ranges(
         .iter()
         .enumerate()
         .filter(|(_, edge)| {
-            edge.param_range().is_none() && edge.curve().is_some() && edge.ends.is_some()
+            edge.param_range().is_none()
+                && edge.curve().is_some()
+                && edge.ends.is_some()
+                && asked(edge)
         })
         .map(|(index, _)| index)
         .collect::<Vec<_>>();

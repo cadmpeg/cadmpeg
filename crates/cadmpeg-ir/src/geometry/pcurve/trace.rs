@@ -7,9 +7,9 @@
 //! surface and the search for the parameters of a middle.
 
 use super::PcurveNurbs;
-use crate::math::solve::least_squares_step;
 use crate::math::{Point2, Vector3};
-use crate::units::FiniteVector3;
+use crate::numeric::solve::least_squares_step;
+use crate::scalar::FiniteVector3;
 
 const CHECKS: [f64; 3] = [0.5, 0.25, 0.75];
 
@@ -155,7 +155,7 @@ pub fn trace<E>(
 ) -> Result<Trace, E> {
     let mut out = Trace {
         nodes: Vec::with_capacity(nodes.len()),
-        off: 0.0,
+        ..Trace::new(0.0)
     };
     let mut open: Vec<(TraceNode, u32)> = nodes.iter().rev().map(|node| (*node, 0)).collect();
     let Some((mut start, _)) = open.pop() else {

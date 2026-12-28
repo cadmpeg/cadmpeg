@@ -26,10 +26,10 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
@@ -819,7 +819,7 @@ fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
         midpoint.distance(Point3::new(1.5, 0.5, 0.0)) <= EPS_LINEAR_BEZIER_RULED,
         "{midpoint:?}"
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -873,7 +873,7 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
             "{actual:?} vs {expected:?}"
         );
     }
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1016,7 +1016,7 @@ fn decode_projects_rational_circular_arc_length_ruled_surface() {
         loss.code == IgesLossCode::GeometryNotProjected.kind()
             && loss.message.contains("entity type 118")
     }));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1030,7 +1030,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    assert!(cadmpeg_ir::validate_neutral(ruled.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(ruled.ir())
         .expect("validate the neutral model")
         .is_ok());
 
@@ -1041,7 +1041,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         "{:#?}",
         tabulated.report().losses
     );
-    assert!(cadmpeg_ir::validate_neutral(tabulated.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(tabulated.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1100,7 +1100,7 @@ fn decode_solves_a_surface_of_revolution_from_a_line_with_roundoff_endpoints() {
     let directrix = definition_payload_0.directrix();
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected an exact revolution definition");
     };
@@ -1132,7 +1132,8 @@ fn decode_solves_a_surface_of_revolution_from_a_line_with_roundoff_endpoints() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1194,7 +1195,7 @@ fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
         let directrix = definition_payload_0.directrix();
         let Some(parameter_interval) = &definition_payload_0
             .parameter_interval()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             panic!("expected an exact revolution definition");
         };
@@ -1274,7 +1275,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
     };
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected bounded trimmed revolution");
     };
@@ -1286,7 +1287,8 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
         ),
         "a boundary with no closed parameter-space image keeps its source traversal with one loss"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1639,4 +1641,107 @@ fn closed_c1_type128_promotes_periodicity_while_c0_crease_does_not() {
         !crease_surface.u_periodic(),
         "C0-only crease must not promote to periodic"
     );
+}
+
+#[test]
+fn type_120_full_revolution_with_angle_roundoff_promotes_periodic_v_seam() {
+    let build = |end_angle: &str| {
+        owned_test_file(&[
+            // D1: Revolution axis along Z through origin
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+            // D3: Generatrix line at radius 1 from z=0 to z=2
+            OwnedTestEntity::new(110, 0, "GEN", "00010000", "110,1,0,0,1,0,2;"),
+            // D5: Type 120 revolution with serialized end angle
+            OwnedTestEntity::new(
+                120,
+                0,
+                "REV",
+                "00000000",
+                format!("120,1,3,0.0,{end_angle};"),
+            ),
+        ])
+    };
+
+    // 6.283185307 is 2*pi rounded to 10 digits (~1.8e-10 rad short of TAU,
+    // beyond ANGULAR_TOLERANCE but C1-closed within minimum resolution).
+    let full = decode(build("6.283185307"));
+    let full_surface = first_nurbs_surface(&full);
+    assert!(
+        full_surface.v_periodic(),
+        "rounded full revolution should promote v_periodic"
+    );
+    assert!(!full_surface.u_periodic());
+    assert_valid_model(full.ir());
+
+    // Negative case: genuinely open arc short of 2*pi stays non-periodic.
+    let partial = decode(build("6.28"));
+    let partial_surface = first_nurbs_surface(&partial);
+    assert!(
+        !partial_surface.v_periodic(),
+        "open revolution must not promote v_periodic"
+    );
+}
+
+#[test]
+fn placed_ruled_surface_applies_transform_to_both_rails() {
+    let build = |transforms: &[(u32, i64)]| {
+        let entities = [
+            OwnedTestEntity::new(
+                126,
+                0,
+                "RAIL1",
+                "00010000",
+                "126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1;",
+            ),
+            OwnedTestEntity::new(
+                126,
+                0,
+                "RAIL2",
+                "00010000",
+                "126,1,1,0,0,1,0,0,0,1,1,1,1,0,1,0,2,1,0,0,1;",
+            ),
+            OwnedTestEntity::new(
+                124,
+                0,
+                "XFORM",
+                "00000000",
+                "124,1,0,0,10,0,1,0,20,0,0,1,30;",
+            ),
+            OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,0,0;"),
+        ];
+        crate::test_support::test_owned::owned_test_file_with_fields(
+            &entities,
+            crate::test_support::test_owned::FIXTURE_GLOBAL,
+            crate::test_support::test_owned::DirectoryFields {
+                transforms,
+                ..crate::test_support::test_owned::DirectoryFields::default()
+            },
+        )
+    };
+    let unplaced = decode(build(&[]));
+    let placed = decode(build(&[(7, 5)]));
+    assert_eq!(unplaced.ir().geometry.surfaces.len(), 1);
+    assert_eq!(
+        placed.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        placed.report().losses
+    );
+    let p0 = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        first_nurbs_surface(&unplaced),
+        0.5,
+        0.5,
+    )
+    .expect("unplaced sample");
+    let p1 = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        first_nurbs_surface(&placed),
+        0.5,
+        0.5,
+    )
+    .expect("placed sample");
+    assert!((p1.x - (p0.x + 10.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
+    assert!((p1.y - (p0.y + 20.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
+    assert!((p1.z - (p0.z + 30.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
 }

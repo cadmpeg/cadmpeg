@@ -761,7 +761,7 @@ fn physics_joints_are_design_joint_features() {
         .find(|scope| scope.definition == crate::ids::stage())
         .expect("the stage's scope");
     assert_eq!(scope.roots, [crate::ids::joint_group()]);
-    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validate");
+    let report = cadmpeg_check::validate::validate_neutral(ir).expect("validate");
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 
@@ -1219,7 +1219,7 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
             target: PhysicsTarget::Body { body }.into(),
             mass: cadmpeg_ir::scalar::PositiveReal::new(2.0),
             density: None,
-            center_of_mass: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            center_of_mass: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 5.0, 10.0, 15.0,
             )),
             inertia: None,

@@ -7,12 +7,13 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity};
 use cadmpeg_parasolid::records::primary::bare;
 use cadmpeg_parasolid::records::text::{self, TextStream};
@@ -168,12 +169,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             }
             state_root(ctx, &mut ir)?;
             let mut source_fidelity = SourceFidelity::new(decode_digest);
-            losses.extend(GivenUpPart::commit_all(
+            GivenUpPart::commit_all(
                 refused.given_up,
                 ctx,
                 &mut ir,
                 &mut source_fidelity,
-            )?);
+                &mut losses,
+            )?;
             return Ok(self::decoded(ctx, ir, source_fidelity, losses, false));
         }
     };
@@ -200,12 +202,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     source_fidelity
         .annotations
         .append(std::mem::take(&mut host.attribute_annotations).build())?;
-    losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut decoded.ir,
         &mut source_fidelity,
-    )?);
+        &mut losses,
+    )?;
     losses.extend(decoded.losses.primary.iter().filter_map(xt_loss));
     losses.extend(decoded.projection_issues.iter().map(project_issue_loss));
     losses.extend(decoded.losses.native.iter().filter_map(xt_loss));
@@ -254,7 +257,7 @@ fn state_root(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError>
         .scope(XtScopeRole::Stream(0))?
         .id_from_display_kind(PROFILES.identity.kind(XtIdentityKind::Part), "root")?;
     if let Some(root) =
-        ir.state_root_definition(ctx, id, cadmpeg_ir::products::ExternalDocument::default())?
+        ir.state_root_definition(ctx, id, cadmpeg_ir::ExternalDocument::default())?
     {
         let root = root.id.clone();
         ir.display_unresolved_meshes(&root);

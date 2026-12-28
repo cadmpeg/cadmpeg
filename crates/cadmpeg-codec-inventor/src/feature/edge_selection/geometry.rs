@@ -13,20 +13,18 @@ use cadmpeg_asm::{
 };
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::eval::decode::{curve_tangent, nurbs_curve_point_at};
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_curve_parameter_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
+use super::historical::EdgeKey;
 use super::{is_edge, EdgeName, Selector};
+use crate::units::MM_PER_CM;
 
-const CM_TO_MM: f64 = 10.0;
-const EPS_EDGE_REVISION_POINT_MM: f64 = 1.0e-5;
-const EPS_ELLIPSE_FRAME: f64 = 1.0e-6;
-const EPS_ELLIPSE_RANGE: f64 = 1.0e-9;
-
-const EPS_SAME_TANGENT: f64 = 1.0e-6;
+use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EdgeGeometry {
@@ -38,16 +36,15 @@ pub(crate) struct EdgeGeometry {
 
 impl EdgeGeometry {
     pub(super) fn same_as(&self, other: &Self) -> bool {
-        let near = |a: FinitePoint3, b: FinitePoint3| {
-            a.as_raw().distance(*b.as_raw()) <= EPS_EDGE_REVISION_POINT_MM
-        };
+        let near =
+            |a: FinitePoint3, b: FinitePoint3| a.as_raw().distance(*b.as_raw()) <= EPS_POINT_MM;
         let (a, b) = (self.tangent.as_raw(), other.tangent.as_raw());
         near(self.start, other.start)
             && near(self.end, other.end)
             && near(self.interior, other.interior)
-            && (a.x - b.x).abs() <= EPS_SAME_TANGENT
-            && (a.y - b.y).abs() <= EPS_SAME_TANGENT
-            && (a.z - b.z).abs() <= EPS_SAME_TANGENT
+            && (a.x - b.x).abs() <= EPS_COARSE
+            && (a.y - b.y).abs() <= EPS_COARSE
+            && (a.z - b.z).abs() <= EPS_COARSE
     }
 }
 
@@ -58,7 +55,7 @@ fn position(record: &Record) -> Option<FinitePoint3> {
     let Token::Position([x, y, z]) = record.chunk(3)? else {
         return None;
     };
-    FinitePoint3::new(Point3::new(x * CM_TO_MM, y * CM_TO_MM, z * CM_TO_MM))
+    FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
 }
 
 fn endpoints(
@@ -87,11 +84,9 @@ fn vertex_tolerance(edge: &Record, records: &HashMap<i64, &Record>, slot: usize)
         let Token::Double(tolerance) = vertex.chunk(8)? else {
             return None;
         };
-        (tolerance.is_finite() && *tolerance > 0.0).then_some(tolerance * CM_TO_MM)
+        (tolerance.is_finite() && *tolerance > 0.0).then_some(tolerance * MM_PER_CM)
     })();
-    stored.map_or(EPS_EDGE_REVISION_POINT_MM, |tolerance| {
-        tolerance.max(EPS_EDGE_REVISION_POINT_MM)
-    })
+    stored.map_or(EPS_POINT_MM, |tolerance| tolerance.max(EPS_POINT_MM))
 }
 
 pub(super) fn revision(
@@ -153,7 +148,7 @@ fn spline(
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
     };
-    if near(start, end, EPS_EDGE_REVISION_POINT_MM) || carrier.head() != "intcurve" {
+    if near(start, end, EPS_POINT_MM) || carrier.head() != "intcurve" {
         return Ok(None);
     }
     let decoded = match procedural_curve_resolving_refs(ctx, &carrier.tokens, subtypes) {
@@ -167,9 +162,6 @@ fn spline(
         Some(fit) if !exact && fit.is_finite() && fit > 0.0 => fit,
         _ => return Ok(None),
     };
-    if decoded.curve.periodic() {
-        return Ok(None);
-    }
     let edge_reversed = match edge.chunk(9) {
         Some(Token::False) => false,
         Some(Token::True) => true,
@@ -188,13 +180,15 @@ fn spline(
         return Ok(None);
     }
     let Some([low, high]) = nurbs_curve_parameter_domain(&decoded.curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         return Ok(None);
     };
     let within = |u: f64| (low..=high).contains(&u);
     let (u_first, u_last) = (sign * first, sign * last);
-    if !(within(u_first) && within(u_last)) {
+    if !(within(u_first) && within(u_last))
+        || (decoded.curve.periodic() && last - first >= high - low)
+    {
         return Ok(None);
     }
     let at = |u: f64| finite_or_refusal(nurbs_curve_point_at(ctx, &decoded.curve, u));
@@ -255,8 +249,8 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     if !ratio.is_finite()
         || *ratio == 0.0
         || !(major_length.is_finite() && major_length > 0.0)
-        || (normal.norm() - 1.0).abs() > EPS_ELLIPSE_FRAME
-        || (normal.dot(major) / major_length).abs() > EPS_ELLIPSE_FRAME
+        || (normal.norm() - 1.0).abs() > EPS_COARSE
+        || (normal.dot(major) / major_length).abs() > EPS_COARSE
     {
         return None;
     }
@@ -272,7 +266,7 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     let span = last - first;
     if !(first.is_finite() && last.is_finite())
         || span <= 0.0
-        || span > std::f64::consts::TAU + EPS_ELLIPSE_FRAME
+        || span > std::f64::consts::TAU + EPS_COARSE
     {
         return None;
     }
@@ -281,8 +275,8 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     } else {
         (*first, *last)
     };
-    if low.is_some_and(|low| u_low < low - EPS_ELLIPSE_RANGE)
-        || high.is_some_and(|high| u_high > high + EPS_ELLIPSE_RANGE)
+    if low.is_some_and(|low| u_low < low - EPS_EXACT)
+        || high.is_some_and(|high| u_high > high + EPS_EXACT)
     {
         return None;
     }
@@ -290,9 +284,9 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
         let u = sign * t;
         let offset = major.scale(u.cos()) + minor.scale(u.sin());
         FinitePoint3::new(Point3::new(
-            (center.x + offset.x) * CM_TO_MM,
-            (center.y + offset.y) * CM_TO_MM,
-            (center.z + offset.z) * CM_TO_MM,
+            (center.x + offset.x) * MM_PER_CM,
+            (center.y + offset.y) * MM_PER_CM,
+            (center.z + offset.z) * MM_PER_CM,
         ))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
@@ -340,9 +334,9 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
     }
     let at = |t: f64| {
         FinitePoint3::new(Point3::new(
-            (x + sign * t * dx) * CM_TO_MM,
-            (y + sign * t * dy) * CM_TO_MM,
-            (z + sign * t * dz) * CM_TO_MM,
+            (x + sign * t * dx) * MM_PER_CM,
+            (y + sign * t * dy) * MM_PER_CM,
+            (z + sign * t * dz) * MM_PER_CM,
         ))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
@@ -364,19 +358,19 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
 pub(super) fn selected(
     records: &[Record],
     selectors: &[Selector],
-    names: &HashMap<u32, Option<EdgeName>>,
+    names: &HashMap<EdgeKey, Option<EdgeName>>,
     schema: u32,
-) -> HashMap<u32, EdgeGeometry> {
+) -> HashMap<EdgeKey, EdgeGeometry> {
     let by_index = super::records_by_index(records);
     let matches = super::MatchedOwners::of(records, schema, 0, |owner| {
         by_index.get(&owner).is_some_and(|record| is_edge(record))
     });
     let mut out = HashMap::new();
     for selector in selectors {
-        if !matches!(names.get(&selector.source), Some(Some(_))) {
+        if !matches!(names.get(&selector.edge), Some(Some(_))) {
             continue;
         }
-        let Some(owners) = matches.get(selector.source, selector.key) else {
+        let Some(owners) = matches.get(selector.edge.source, selector.key) else {
             continue;
         };
         let mut owners = owners.keys().copied().collect::<Vec<_>>();
@@ -390,7 +384,7 @@ pub(super) fn selected(
         };
         if let Some(first) = samples.first() {
             if samples.iter().all(|sample| first.same_as(sample)) {
-                out.insert(selector.source, first.clone());
+                out.insert(selector.edge, first.clone());
             }
         }
     }
