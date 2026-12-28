@@ -550,7 +550,7 @@ fn type_scalars_from_archive(
         ))
     }));
     losses.extend(helix_range_losses(
-        config_name,
+        &config_name,
         std::mem::take(&mut walk.helix_ranges),
     ));
     let tails = ArchiveTails {
