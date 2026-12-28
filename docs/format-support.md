@@ -104,6 +104,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Universal 3D and 3D PDF `.u3d` and `.pdf`          | L0    |
 | Quality Information Framework (`.qif`)             | L0    |
 | VDA-FS `.vda`                                      | L0    |
+| Scalable Vector Graphics `.svg`                    | L2    |
 
 <!-- /generated: ladder-table -->
 
@@ -1635,6 +1636,35 @@ Content detection separating VDA-FS ASCII framing from IGES, STEP, DXF, IDF, Ope
 - **Write:** None.
 
 See [`formats/vda.md`](formats/vda.md) and [`formats/vda-open-items.md`](formats/vda-open-items.md).
+
+## Scalable Vector Graphics `.svg`
+
+**Container and kernel:** W3C Scalable Vector Graphics 1.0, 1.1, Tiny 1.2, and 2.0 XML documents (`.svg`) carrying 2D vector and sketch geometry.
+
+<!-- generated: dialects svg -->
+
+**Ladder: L2.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `svg:1.0`     | detected               | none  |
+| `svg:1.1`     | detected               | none  |
+| `svg:1.2`     | detected               | none  |
+| `svg:2.0`     | detected               | none  |
+| `svg:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects svg -->
+
+Content detection separating `<svg>` from non-SVG XML formats, physical unit (`mm`, `cm`, `in`, `pt`, `pc`, `px` at 96 DPI) and `viewBox`/`preserveAspectRatio` scaling, nested `<g>` groups with full 2D `transform` lists, cycle- and budget-guarded `<defs>`/`<use>` expansion, basic shapes (`<line>`, `<rect>` with `rx`/`ry`, `<circle>`, `<ellipse>`, `<polyline>`, `<polygon>`), full W3C `<path>` grammar (`M/m`, `L/l`, `H/h`, `V/v`, `C/c`, `S/s`, `Q/q`, `T/t`, `A/a`, `Z/z`), and CADIR XY wire-body and planar sketch/loop lowering establish L2. 3D B-rep (L3), parametric feature history (L4), parametric design completeness (L6), and 3D assemblies (L7) are inapplicable to 2D SVG documents. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Detection and framing:** Detects `<svg>` and `<prefix:svg>` XML documents across optional UTF-8 BOM, XML declarations, comments, and `DOCTYPE` declarations while rejecting non-SVG XML formats (3DXML, QIF, IDX, STEP XML, IFC XML, HTML) and foreign namespaces. Parses XML under the decode session's bounded `roxmltree` limits.
+- **2D geometry and sketch lowering (L2):** Scales physical units (`mm`, `cm`, `in`, `pt`, `pc`, `Q`, `px` at 96 DPI) and `viewBox`/`preserveAspectRatio` into right-handed CADIR XY millimeters, composes nested `<g>` transforms (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), expands `<defs>`/`<symbol>`/`<use>` with cycle and expansion-budget guards, and lowers lines, rounded rectangles, circles, ellipses, polylines, polygons, quadratic/cubic Beziers (as exact NURBS), and elliptical arcs into `BodyKind::Wire` topology (at `Geometry` and `Design` depths) and planar `Sketch`/`SketchEntity`/`SketchLoop` records grouped by `<g>` containers (at `Design` depth).
+- **Explicit losses:** Emits typed `svg/*` losses for assumed 96 DPI pixel units, unresolved relative CSS units, malformed transforms/paths/attributes, degenerate curves, `<use>` cycles/missing/external refs/caps, CSS/presentation styling, paint servers (gradients/patterns), filters/clips/masks/markers, `<text>`, raster `<image>`/`<foreignObject>`, and `<script>`/animations.
+- **Write:** None.
+
+See [`formats/svg.md`](formats/svg.md) and [`formats/svg-open-items.md`](formats/svg-open-items.md).
 
 ## Maintaining these profiles
 

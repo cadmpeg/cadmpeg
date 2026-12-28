@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "svg", "xt", "3dxml", "jt",
   "onshape",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "cgr", "xt", "3dxml", "jt",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "brep", "qif", "xt", "3dxml", "jt",
@@ -69,6 +69,8 @@ idf = ["dep:cadmpeg-codec-idf"]
 idx = ["dep:cadmpeg-codec-idx"]
 
 openscad = ["dep:cadmpeg-codec-openscad"]
+
+svg = ["dep:cadmpeg-codec-svg"]
 cgr = ["dep:cadmpeg-codec-cgr"]
 brep = ["dep:cadmpeg-codec-brep"]
 u3d = ["dep:cadmpeg-codec-u3d"]
@@ -128,6 +130,8 @@ cadmpeg-codec-idf = { path = "../cadmpeg-codec-idf", optional = true }
 cadmpeg-codec-idx = { path = "../cadmpeg-codec-idx", optional = true }
 
 cadmpeg-codec-openscad = { path = "../cadmpeg-codec-openscad", optional = true }
+
+cadmpeg-codec-svg = { path = "../cadmpeg-codec-svg", optional = true }
 cadmpeg-codec-cgr = { path = "../cadmpeg-codec-cgr", optional = true }
 cadmpeg-codec-brep = { path = "../cadmpeg-codec-brep", optional = true }
 cadmpeg-codec-u3d = { path = "../cadmpeg-codec-u3d", optional = true }
@@ -1246,3 +1250,11 @@ path = "fuzz_targets/parasolid_native.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "svg_codec"
+path = "fuzz_targets/svg_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["svg"]

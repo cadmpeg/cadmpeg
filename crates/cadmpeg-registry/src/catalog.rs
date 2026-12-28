@@ -978,6 +978,30 @@ synthetic",
         assert_detected_as(&catalog, b"#usda 1.0\ndef Xform \"A\"\n{\n}\n", "usd");
     }
 
+    #[cfg(feature = "svg")]
+    #[test]
+    fn an_svg_document_resolves_to_the_read_only_svg_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "svg", &["svg"]);
+        assert!(crate::Format::from_name("svg")
+            .expect("embedded registry loads")
+            .is_none());
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10mm\" height=\"10mm\"/>",
+            "svg",
+        );
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\"/>",
+                None
+            )
+            .expect("qif xml must not match svg"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
     #[test]
     fn resolve_source_shares_forced_and_detected_paths() {
         let catalog = InputCatalog::with_builtins();

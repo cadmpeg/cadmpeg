@@ -3030,3 +3030,46 @@ title = "Unrecognized VDA-FS input"
 unknown_kind = "detect-unreachable"
 discriminants = { container = "unmatched" }
 witness = "code:crates/cadmpeg-codec-vda/src/detect.rs"
+
+
+# --------------------------------------------------------------------------
+# W3C Scalable Vector Graphics (.svg)
+# --------------------------------------------------------------------------
+# W3C SVG 1.0, 1.1, Tiny 1.2, and 2.0 XML documents carrying 2D vector and
+# sketch geometry. SVG 2 deprecates the `version` attribute, so versionless
+# `<svg>` documents without an SVG 1.0/1.1 DOCTYPE classify as `svg:2.0`.
+[format.svg]
+complete = false
+
+[[dialect]]
+id = "svg:1.0"
+title = "W3C SVG 1.0"
+discriminants = { root = "<svg>", version = "1.0 or SVG 1.0 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:1.1"
+title = "W3C SVG 1.1"
+discriminants = { root = "<svg>", version = "1.1 or SVG 1.1 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:1.2"
+title = "W3C SVG Tiny 1.2"
+discriminants = { root = "<svg>", version = "1.2" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:2.0"
+title = "W3C SVG 2.0"
+discriminants = { root = "<svg>", version = "2.0 or omitted without 1.0/1.1 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+# Mandatory `unknown` row. An `<svg>` root declaring an unrecognized `version`
+# attribute recovers under `svg:unknown` using the `svg:2.0` grammar.
+id = "svg:unknown"
+unknown_kind = "recovered-residual"
+title = "SVG document declaring an unrecognized specification version"
+discriminants = { root = "<svg>", version = "unrecognized attribute value" }
+witness = "code:crates/cadmpeg-codec-svg/src/dialect.rs"

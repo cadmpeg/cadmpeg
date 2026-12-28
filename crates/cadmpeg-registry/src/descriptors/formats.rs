@@ -225,6 +225,10 @@ reader!(
     &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
+#[cfg(feature = "svg")]
+reader!(SVG, cadmpeg_ir::format_id!("svg"), &["svg"], || Box::new(
+    cadmpeg_codec_svg::SvgCodec
+));
 #[cfg(feature = "u3d")]
 reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
     Box::new(cadmpeg_codec_u3d::U3dCodec)
@@ -345,6 +349,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &SOLIDEDGE,
     #[cfg(feature = "step")]
     &super::STEP,
+    #[cfg(feature = "svg")]
+    &SVG,
     #[cfg(feature = "u3d")]
     &U3D,
     #[cfg(feature = "usd")]

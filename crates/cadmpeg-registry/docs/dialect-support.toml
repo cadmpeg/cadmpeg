@@ -2674,3 +2674,48 @@ reason = """
 Detection returns Confidence::No and the decoder refuses the input with
 WrongFormat.
 """
+
+
+# --------------------------------------------------------------------------
+# svg
+# --------------------------------------------------------------------------
+
+[format.svg]
+level = 2
+inapplicable = [3, 4, 6, 7]
+scored = [
+  "svg:1.0",
+  "svg:1.1",
+  "svg:1.2",
+  "svg:2.0",
+]
+
+[[support]]
+dialect = "svg:1.0"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:1.1"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:1.2"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "An `<svg>` document declaring an unrecognized `version` attribute recovers under `svg:unknown` using the `svg:2.0` grammar with an explicit `svg/version.unknown` loss."
