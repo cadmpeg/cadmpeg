@@ -8086,8 +8086,8 @@ Parsed by:
 | 115 | 40 | `first_type_guid` | `bytes[40]` | little | spec | an LP-ASCII type GUID |
 | 155 | 76 | `first_role_guid` | `bytes[76]` | little | spec | an LP-UTF16 occurrence-role GUID |
 | 231 | 10 | `metadata_marker` | `bytes[10]` | little | spec | The class-`382` and class-`380` forms use `00 01 00 00 00 00 01 00 00 00` after the role |
-| 241 | 76 | `metadata_guid_a` | `bytes[76]` | little | spec | two LP-UTF16 GUIDs, the second of which is the occurrence key |
-| 317 | 76 | `metadata_guid_b` | `bytes[76]` | little | spec | two LP-UTF16 GUIDs, the second of which is the occurrence key |
+| 241 | 76 | `metadata_guid_a` | `bytes[76]` | little | spec | and two LP-UTF16 GUIDs. A ten-byte member |
+| 317 | 76 | `metadata_guid_b` | `bytes[76]` | little | spec | and two LP-UTF16 GUIDs. A ten-byte member |
 | 393 | 15 | `placement_marker` | `bytes[15]` | little | spec | `00 01 03 00 00 00 00 00 00 00 01 00 00 00 00` |
 | 408 | 76 | `repeated_component_guid` | `bytes[76]` | little | spec | It then repeats the component GUID |
 | 484 | 1 | `repeated_component_separator` | `u8` | little | spec | separator byte |
