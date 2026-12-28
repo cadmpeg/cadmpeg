@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `3DXML` ZIP archive and standalone `XML` detection, opening, and container
-//! summary.
+//! `3DXML` / `3DEXPERIENCE` `.3dxc` ZIP archive and standalone `XML`
+//! detection, opening, payload sniffing, and container summary.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +20,7 @@ use crate::loss::ThreeDxmlLossCode;
 use crate::xml::{self, ManifestInfo, ModelInventory};
 
 pub(crate) const MANIFEST_MEMBER: &str = "Manifest.xml";
+const THREEDXC_MANIFEST_NAMES: &[&str] = &["3dxc.xml", "3DXCManifest.xml"];
 const STANDALONE_DOCUMENT_NAME: &str = "document.3dxml";
 
 // resource-cap: MAX_MANIFEST_BYTES = 2
@@ -31,10 +32,14 @@ pub(crate) const MAX_ROOT_XML_BYTES: u64 = 32 * 1024 * 1024;
 // resource-cap: MAX_MANIFEST_PROBE_BYTES = 1
 const MAX_MANIFEST_PROBE_BYTES: usize = 64 * 1024;
 
+// resource-cap: MAX_PAYLOAD_PROBE_BYTES = 1
+const MAX_PAYLOAD_PROBE_BYTES: usize = 1024;
+
 pub(crate) enum OpenedSource<'a> {
     Archive {
         snapshot: ArchiveSnapshot<'a>,
-        manifest: Option<ManifestInfo>,
+        manifest_member: String,
+        manifest: Option<Box<ManifestInfo>>,
     },
     StandaloneXml {
         view: View<'a>,
@@ -46,16 +51,92 @@ pub(crate) struct OpenedContainer<'a> {
     pub(crate) losses: Vec<LossNote>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepPayloadKind {
+    XmlTessellated,
+    BinaryCgr,
+    BinaryCatiaV5V6,
+    BinaryUvr,
+    BinaryOpaque,
+}
+
 pub(crate) fn is_manifest_name(name: &str) -> bool {
     !name.contains('/') && name.eq_ignore_ascii_case(MANIFEST_MEMBER)
+}
+
+pub(crate) fn is_3dxc_manifest_name(name: &str) -> bool {
+    if name.contains('/') {
+        return false;
+    }
+    if THREEDXC_MANIFEST_NAMES
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
+    {
+        return true;
+    }
+    name.as_bytes()
+        .last_chunk::<9>()
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(b".3dxc.xml"))
+}
+
+pub(crate) fn is_package_manifest_name(name: &str) -> bool {
+    is_manifest_name(name) || is_3dxc_manifest_name(name)
+}
+
+/// Checks whether a ZIP member-name list proves a `3DXML` or `3DEXPERIENCE`
+/// `.3dxc` package without colliding with `DWF`/`DWFx`, `PVZ`, `SCDOC`,
+/// `F3D`, `FCStd`, or generic ZIP archives.
+pub(crate) fn is_package(members: &[&str]) -> bool {
+    let mut has_root_manifest = false;
+    let mut has_3dxml_member = false;
+    let mut has_rival_marker = false;
+
+    for &name in members {
+        if is_3dxc_manifest_name(name) || has_extension(name, "3dxc") {
+            return true;
+        }
+        if is_manifest_name(name) {
+            has_root_manifest = true;
+        }
+        if is_3dxml_family_member(name) {
+            has_3dxml_member = true;
+        }
+        if is_rival_package_member(name) {
+            has_rival_marker = true;
+        }
+    }
+
+    has_root_manifest && (has_3dxml_member || !has_rival_marker)
+}
+
+/// Checks whether a single ZIP member's name and expanded leading bytes prove
+/// a `3DXML` or `3DEXPERIENCE` `.3dxc` package.
+pub(crate) fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
+    let Some(bytes) = start else {
+        return false;
+    };
+    if is_manifest_name(name) {
+        return xml::looks_like_manifest_prefix(bytes);
+    }
+    if is_3dxc_manifest_name(name) {
+        return xml::looks_like_3dxc_manifest_prefix(bytes);
+    }
+    if has_extension(name, "3dxc") {
+        return xml::looks_like_3dxc_manifest_prefix(bytes)
+            || xml::detect_standalone_xml(bytes) != Confidence::No;
+    }
+    if has_extension(name, "3dxml") {
+        return xml::detect_standalone_xml(bytes) != Confidence::No;
+    }
+    false
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
     let evidence = PackageEvidence::read(
         ctx,
         prefix.window(),
-        is_manifest_name,
-        xml::looks_like_manifest_prefix,
+        is_package_manifest_name,
+        looks_like_package_manifest_prefix,
     )?;
     if evidence != PackageEvidence::None {
         return Ok(evidence.confidence());
@@ -109,18 +190,20 @@ pub(crate) fn open<'a>(
             });
         }
         return Err(CodecError::WrongFormat(
-            "input is neither a 3DXML ZIP archive nor a standalone Model_3dxml document".into(),
+            "input is neither a 3DXML/3DXC ZIP archive nor a standalone Model_3dxml document"
+                .into(),
         ));
     }
 
     let snapshot = ArchiveSnapshot::new(ctx, root).map_err(|error| match error {
         CodecError::ResourceLimit(limit) => CodecError::ResourceLimit(limit),
         CodecError::Io(io) => CodecError::Io(io),
-        _ => CodecError::WrongFormat("input is not a readable 3DXML ZIP archive".into()),
+        _ => CodecError::WrongFormat("input is not a readable 3DXML/3DXC ZIP archive".into()),
     })?;
     let Some(manifest_entry) = find_manifest_entry(&snapshot) else {
         return Err(CodecError::WrongFormat(
-            "3DXML archive does not contain a `Manifest.xml` member".into(),
+            "3DXML/3DXC archive does not contain a `Manifest.xml` or `.3dxc` manifest member"
+                .into(),
         ));
     };
     let manifest_name = manifest_entry.name.clone();
@@ -133,7 +216,11 @@ pub(crate) fn open<'a>(
     let manifest = read_manifest(ctx, &snapshot, &manifest_name, &mut losses)?;
 
     Ok(OpenedContainer {
-        source: OpenedSource::Archive { snapshot, manifest },
+        source: OpenedSource::Archive {
+            snapshot,
+            manifest_member: manifest_name,
+            manifest,
+        },
         losses,
     })
 }
@@ -144,27 +231,23 @@ pub(crate) fn summary(
 ) -> Result<ContainerSummary, CodecError> {
     let mut opened = open(ctx, root)?;
     match &opened.source {
-        OpenedSource::Archive { snapshot, manifest } => {
+        OpenedSource::Archive {
+            snapshot,
+            manifest_member,
+            manifest,
+        } => {
             let mut declared = Vec::new();
-            let root_member = manifest.as_ref().map(|info| info.root_member.as_str());
-            if let Some(info) = manifest {
-                declared.push((
-                    cadmpeg_core::nonblank_const!("root_member"),
-                    info.root_member.clone(),
-                ));
-                if let Some(date) = &info.date {
-                    declared.push((cadmpeg_core::nonblank_const!("manifest_date"), date.clone()));
-                }
-                if let Some(with_authoring) = &info.with_authoring_data {
-                    declared.push((
-                        cadmpeg_core::nonblank_const!("with_authoring_data"),
-                        with_authoring.clone(),
-                    ));
-                }
+            let root_member = manifest
+                .as_deref()
+                .and_then(|info| info.root_member.as_deref());
+            if let Some(info) = manifest.as_deref() {
+                collect_manifest_declared(info, &mut declared);
             }
-            let entries = snapshot.container_entries(|name| entry_role(name, root_member));
+            let dialect = classify_archive_dialect(snapshot, manifest.as_deref(), None);
+            let entries =
+                snapshot.container_entries(|name| entry_role(name, manifest_member, root_member));
             Ok(ContainerSummary::new(
-                ThreeDxmlDialect::Archive.layers(declared),
+                dialect.layers(declared),
                 ContainerKind::Zip,
                 entries,
                 opened.losses,
@@ -174,10 +257,12 @@ pub(crate) fn summary(
         OpenedSource::StandaloneXml { view } => {
             let mut declared = Vec::new();
             let size = u64_from_index(view.window().len());
+            let mut parsed_inventory = None;
             if size <= MAX_ROOT_XML_BYTES {
                 match xml::parse_model_xml(ctx, view.window()) {
                     Ok(inventory) => {
                         collect_model_declared(&inventory, &mut declared);
+                        parsed_inventory = Some(inventory);
                     }
                     Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
                         return Err(error);
@@ -196,8 +281,9 @@ pub(crate) fn summary(
                         .note("standalone `Model_3dxml` document exceeds admission size bound"),
                 );
             }
+            let dialect = classify_standalone_dialect(parsed_inventory.as_ref());
             Ok(ContainerSummary::new(
-                ThreeDxmlDialect::Xml.layers(declared),
+                dialect.layers(declared),
                 ContainerKind::Flat,
                 vec![ContainerEntry {
                     name: STANDALONE_DOCUMENT_NAME.to_owned(),
@@ -215,6 +301,81 @@ pub(crate) fn summary(
     }
 }
 
+pub(crate) fn classify_archive_dialect(
+    snapshot: &ArchiveSnapshot<'_>,
+    manifest: Option<&ManifestInfo>,
+    inventory: Option<&ModelInventory>,
+) -> ThreeDxmlDialect {
+    let has_3dxc_member = snapshot
+        .entries()
+        .iter()
+        .any(|entry| is_3dxc_manifest_name(&entry.name) || has_extension(&entry.name, "3dxc"));
+    if has_3dxc_member
+        || manifest.is_some_and(|info| info.is_3dxc_package)
+        || inventory.is_some_and(ModelInventory::has_3dxc_markers)
+    {
+        return ThreeDxmlDialect::ThreeDxc;
+    }
+
+    let has_authored_member = snapshot.entries().iter().any(|entry| {
+        is_authored_catia_member(&entry.name) || is_authoring_stream_member(&entry.name)
+    });
+    if has_authored_member
+        || manifest.is_some_and(|info| info.has_authoring_flag)
+        || inventory.is_some_and(ModelInventory::has_authored_markers)
+    {
+        return ThreeDxmlDialect::Authored;
+    }
+
+    ThreeDxmlDialect::Archive
+}
+
+pub(crate) fn classify_standalone_dialect(inventory: Option<&ModelInventory>) -> ThreeDxmlDialect {
+    if inventory.is_some_and(ModelInventory::has_3dxc_markers) {
+        return ThreeDxmlDialect::ThreeDxc;
+    }
+    if inventory.is_some_and(ModelInventory::has_authored_markers) {
+        return ThreeDxmlDialect::Authored;
+    }
+    ThreeDxmlDialect::Xml
+}
+
+pub(crate) fn collect_manifest_declared(
+    info: &ManifestInfo,
+    declared: &mut Vec<(NonBlankString, String)>,
+) {
+    if let Some(root_member) = &info.root_member {
+        declared.push((
+            cadmpeg_core::nonblank_const!("root_member"),
+            root_member.clone(),
+        ));
+    }
+    if let Some(date) = &info.date {
+        declared.push((cadmpeg_core::nonblank_const!("manifest_date"), date.clone()));
+    }
+    if let Some(with_authoring) = &info.with_authoring_data {
+        declared.push((
+            cadmpeg_core::nonblank_const!("with_authoring_data"),
+            with_authoring.clone(),
+        ));
+    }
+    if let Some(package_format) = &info.package_format {
+        declared.push((
+            cadmpeg_core::nonblank_const!("package_format"),
+            package_format.clone(),
+        ));
+    }
+    if let Some(package_version) = &info.package_version {
+        declared.push((
+            cadmpeg_core::nonblank_const!("package_version"),
+            package_version.clone(),
+        ));
+    }
+    if let Some(platform) = &info.platform {
+        declared.push((cadmpeg_core::nonblank_const!("platform"), platform.clone()));
+    }
+}
+
 pub(crate) fn collect_model_declared(
     inventory: &ModelInventory,
     declared: &mut Vec<(NonBlankString, String)>,
@@ -229,6 +390,12 @@ pub(crate) fn collect_model_declared(
         declared.push((
             cadmpeg_core::nonblank_const!("generator"),
             generator.clone(),
+        ));
+    }
+    if let Some(package_format) = &inventory.header.package_format {
+        declared.push((
+            cadmpeg_core::nonblank_const!("package_format"),
+            package_format.clone(),
         ));
     }
     if !inventory.root_sections.is_empty() {
@@ -256,8 +423,12 @@ pub(crate) fn resolve_member_name<'a>(
         .find(|entry| entry.name.eq_ignore_ascii_case(normalized))
 }
 
-pub(crate) fn entry_role(name: &str, root_member: Option<&str>) -> ContainerRole {
-    if is_manifest_name(name) {
+pub(crate) fn entry_role(
+    name: &str,
+    manifest_member: &str,
+    root_member: Option<&str>,
+) -> ContainerRole {
+    if name.eq_ignore_ascii_case(manifest_member) || is_manifest_name(name) {
         return ContainerRole::Manifest;
     }
     if root_member.is_some_and(|root| {
@@ -266,31 +437,29 @@ pub(crate) fn entry_role(name: &str, root_member: Option<&str>) -> ContainerRole
     }) {
         return ContainerRole::Document;
     }
+    if is_3dxc_manifest_name(name) {
+        return ContainerRole::Manifest;
+    }
     if name.ends_with('/') {
         return ContainerRole::Directory;
     }
-    if is_rep_member(name) {
+    if is_rep_member(name) || is_authored_catia_member(name) || is_authoring_stream_member(name) {
         return ContainerRole::ModelData;
     }
-    if has_extension(name, "3dxml") {
+    if has_extension(name, "3dxml") || has_extension(name, "3dxc") {
         return ContainerRole::Auxiliary;
     }
-    if name
-        .rsplit('/')
-        .next()
-        .is_some_and(|base| base.eq_ignore_ascii_case(".IntegrityCertificat"))
-        || has_extension(name, "sig")
-        || has_extension(name, "cert")
-    {
+    if is_signature_member(name) {
         return ContainerRole::Signature;
     }
     if is_image_member(name) {
-        if name.to_ascii_lowercase().contains("preview") {
+        let lower = name.to_ascii_lowercase();
+        if lower.contains("preview") || lower.contains("thumbnail") {
             return ContainerRole::PreviewImage;
         }
         return ContainerRole::Image;
     }
-    if has_extension(name, "xml") || has_extension(name, "xsd") {
+    if has_extension(name, "xml") || has_extension(name, "xsd") || has_extension(name, "plmxml") {
         return ContainerRole::Metadata;
     }
     ContainerRole::Other
@@ -306,6 +475,35 @@ pub(crate) fn is_rep_member(name: &str) -> bool {
     has_extension(name, "3drep") || has_extension(name, "cgr")
 }
 
+pub(crate) fn is_authored_catia_member(name: &str) -> bool {
+    has_extension(name, "catpart")
+        || has_extension(name, "catshape")
+        || has_extension(name, "catproduct")
+        || has_extension(name, "catdrawing")
+        || has_extension(name, "catmaterial")
+}
+
+pub(crate) fn is_authoring_stream_member(name: &str) -> bool {
+    if name.ends_with('/')
+        || has_extension(name, "xml")
+        || has_extension(name, "xsd")
+        || has_extension(name, "3dxml")
+        || has_extension(name, "3dxc")
+        || is_image_member(name)
+        || is_signature_member(name)
+    {
+        return false;
+    }
+    if has_extension(name, "authoring")
+        || has_extension(name, "stream")
+        || has_extension(name, "bin")
+    {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("authoring/") || lower.starts_with("streams/")
+}
+
 pub(crate) fn is_image_member(name: &str) -> bool {
     has_extension(name, "png")
         || has_extension(name, "jpg")
@@ -316,14 +514,108 @@ pub(crate) fn is_image_member(name: &str) -> bool {
         || has_extension(name, "tiff")
 }
 
+pub(crate) fn probe_rep_payload_kind(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+    entry: &EntryRecord,
+) -> Result<Option<RepPayloadKind>, CodecError> {
+    if entry.encrypted {
+        return Ok(None);
+    }
+    let Some(stored) = entry.evidence(root) else {
+        return Ok(None);
+    };
+    let head = match entry.compression {
+        ZipCompression::Stored => {
+            let slice = stored.window();
+            let len = slice.len().min(MAX_PAYLOAD_PROBE_BYTES);
+            slice.get(..len).map(ToOwned::to_owned)
+        }
+        ZipCompression::Deflate => ctx.inflate_probe(stored, MAX_PAYLOAD_PROBE_BYTES, false)?,
+        ZipCompression::Zstd | ZipCompression::Unsupported(_) => None,
+    };
+    Ok(head.as_deref().map(classify_rep_payload_bytes))
+}
+
+fn classify_rep_payload_bytes(bytes: &[u8]) -> RepPayloadKind {
+    if xml::looks_like_xml_rep_prefix(bytes) {
+        return RepPayloadKind::XmlTessellated;
+    }
+    if bytes.starts_with(b"V5_CFV2") {
+        if contains_ascii(bytes, b"CGR") || contains_ascii(bytes, b"SceneGraph") {
+            return RepPayloadKind::BinaryCgr;
+        }
+        return RepPayloadKind::BinaryCatiaV5V6;
+    }
+    if bytes.starts_with(b"UVR") || contains_ascii(bytes, b"UVR") {
+        return RepPayloadKind::BinaryUvr;
+    }
+    if contains_ascii(bytes, b"CGR") {
+        return RepPayloadKind::BinaryCgr;
+    }
+    RepPayloadKind::BinaryOpaque
+}
+
+fn is_signature_member(name: &str) -> bool {
+    name.rsplit('/')
+        .next()
+        .is_some_and(|base| base.eq_ignore_ascii_case(".IntegrityCertificat"))
+        || has_extension(name, "sig")
+        || has_extension(name, "cert")
+}
+
+fn is_3dxml_family_member(name: &str) -> bool {
+    has_extension(name, "3dxml")
+        || has_extension(name, "3dxc")
+        || has_extension(name, "3drep")
+        || has_extension(name, "cgr")
+        || is_authored_catia_member(name)
+}
+
+fn is_rival_package_member(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let basename = lower.rsplit('/').next().unwrap_or(&lower);
+    // DWF / DWFx / OPC
+    lower.starts_with("com.autodesk.dwf.")
+        || lower.starts_with("dwf/documents/")
+        || basename == "descriptor.xml"
+        || has_extension(name, "w2d")
+        || has_extension(name, "w3d")
+        || lower == "[content_types].xml"
+        || lower == "_rels/.rels"
+        // PVZ
+        || has_extension(name, "pvs")
+        || has_extension(name, "ol")
+        // SCDOC
+        || lower.starts_with("spaceclaim/")
+        // F3D
+        || lower.contains("fusionassetname")
+        || has_extension(name, "smbh")
+        || has_extension(name, "smb")
+        // FCStd
+        || lower == "document.xml"
+        || lower == "guidocument.xml"
+}
+
+fn looks_like_package_manifest_prefix(bytes: &[u8]) -> bool {
+    xml::looks_like_manifest_prefix(bytes) || xml::looks_like_3dxc_manifest_prefix(bytes)
+}
+
 fn find_manifest_entry<'a>(snapshot: &'a ArchiveSnapshot<'_>) -> Option<&'a EntryRecord> {
     if let Some(entry) = snapshot.entry(MANIFEST_MEMBER) {
+        return Some(entry);
+    }
+    if let Some(entry) = snapshot
+        .entries()
+        .iter()
+        .find(|entry| is_manifest_name(&entry.name))
+    {
         return Some(entry);
     }
     snapshot
         .entries()
         .iter()
-        .find(|entry| is_manifest_name(&entry.name))
+        .find(|entry| is_3dxc_manifest_name(&entry.name))
 }
 
 fn probe_manifest_signed(
@@ -337,11 +629,19 @@ fn probe_manifest_signed(
     let Some(stored) = entry.evidence(root) else {
         return Ok(false);
     };
+    let is_3dxc_named = is_3dxc_manifest_name(&entry.name);
+    let check = |bytes: &[u8]| {
+        if is_3dxc_named {
+            xml::looks_like_3dxc_manifest_prefix(bytes)
+        } else {
+            xml::looks_like_manifest_prefix(bytes)
+        }
+    };
     match entry.compression {
-        ZipCompression::Stored => Ok(xml::looks_like_manifest_prefix(stored.window())),
+        ZipCompression::Stored => Ok(check(stored.window())),
         ZipCompression::Deflate => Ok(ctx
             .inflate_probe(stored, MAX_MANIFEST_PROBE_BYTES, false)?
-            .is_some_and(|head| xml::looks_like_manifest_prefix(&head))),
+            .is_some_and(|head| check(&head))),
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => Ok(false),
     }
 }
@@ -351,7 +651,7 @@ fn read_manifest(
     snapshot: &ArchiveSnapshot<'_>,
     member_name: &str,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<ManifestInfo>, CodecError> {
+) -> Result<Option<Box<ManifestInfo>>, CodecError> {
     let Some(entry) = snapshot.entry(member_name) else {
         return Ok(None);
     };
@@ -362,11 +662,9 @@ fn read_manifest(
             ZipCompression::Stored | ZipCompression::Deflate | ZipCompression::Zstd
         )
     {
-        losses.push(
-            ThreeDxmlLossCode::ManifestUnreadable.note(
-                "`Manifest.xml` member exceeds admission bounds or uses an unsupported method",
-            ),
-        );
+        losses.push(ThreeDxmlLossCode::ManifestUnreadable.note(format!(
+            "`{member_name}` member exceeds admission bounds or uses an unsupported method"
+        )));
         return Ok(None);
     }
     let view = match snapshot.open(ctx, member_name) {
@@ -374,22 +672,34 @@ fn read_manifest(
         Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
         Err(error) => {
             losses.push(ThreeDxmlLossCode::ManifestUnreadable.note(format!(
-                "`Manifest.xml` member could not be expanded: {error}"
+                "`{member_name}` member could not be expanded: {error}"
             )));
             return Ok(None);
         }
     };
-    match xml::parse_manifest(ctx, view.window()) {
-        Ok(info) => Ok(Some(info)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+    let is_3dxc_named = is_3dxc_manifest_name(member_name);
+    match xml::parse_manifest(ctx, view.window(), member_name, is_3dxc_named) {
+        Ok(info) => Ok(Some(Box::new(info))),
+        Err(
+            error @ (CodecError::ResourceLimit(_) | CodecError::Io(_) | CodecError::WrongFormat(_)),
+        ) => Err(error),
         Err(error) => {
             losses.push(
                 ThreeDxmlLossCode::ManifestUnreadable
-                    .note(format!("`Manifest.xml` could not be parsed: {error}")),
+                    .note(format!("`{member_name}` could not be parsed: {error}")),
             );
             Ok(None)
         }
     }
+}
+
+fn contains_ascii(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 pub(crate) fn insert_attribute(

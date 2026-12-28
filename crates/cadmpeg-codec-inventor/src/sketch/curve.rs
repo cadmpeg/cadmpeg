@@ -179,7 +179,13 @@ fn native_loss_notes(
 pub(crate) fn member_losses(
     inventory: &SketchInventory,
     document: &RseInventory<'_>,
+    projected_text_members: &[(String, u32)],
+    projected_text_count: usize,
 ) -> Vec<LossNote> {
+    let projected_text_keys = projected_text_members
+        .iter()
+        .map(|(token, ordinal)| (token.as_str(), *ordinal))
+        .collect::<HashSet<_>>();
     let known = inventory
         .entities
         .iter()
@@ -207,9 +213,10 @@ pub(crate) fn member_losses(
                     ))
                 })
         })
-        .filter(|key| !known.contains(key))
+        .filter(|key| !known.contains(key) && !projected_text_keys.contains(key))
         .collect::<HashSet<_>>();
     let mut losses = super::box_member::role_losses(&inventory.text_members);
+    losses.extend(super::text::style_loss(projected_text_count));
     if unresolved.is_empty() {
         return losses;
     }
