@@ -13,7 +13,7 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, ProceduralCurveId, ShellId, SurfaceId,
     VertexId,
 };
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, PcurveUse, Sense};
 
 #[test]
@@ -1021,6 +1021,437 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
         assert_eq!(
             context.sides()[1].pcurve,
             Some(make_pcurve(offset + 10.0).into())
+        );
+    }
+}
+
+#[test]
+fn endpoint_contract_allows_coordinate_rounding_noise_and_rejects_real_misses() {
+    let start = Point3::new(
+        17.046_961_696_986_1,
+        -28.243_689_139_042_9,
+        -0.321_864_725_452_004,
+    );
+    let end = Point3::new(
+        17.039_903_464_994_5,
+        -28.100_107_880_987_6,
+        0.018_089_579_403_625_3,
+    );
+    let exact_tol = 0.008_702_289_521_298_921;
+
+    // A miss caused only by IEEE-754 rounding at world coordinate scale passes.
+    let ulp_start = Point3::new(start.x - (exact_tol + 1.0e-15), start.y, start.z);
+    assert!(super::pcurve_matches_edge_endpoint_contract(
+        [ulp_start, end],
+        [start, end],
+        exact_tol,
+        Some(1.0e-9),
+    ));
+
+    // Reversed endpoint ordering with sub-picometer rounding noise also passes.
+    assert!(super::pcurve_matches_edge_endpoint_contract(
+        [end, ulp_start],
+        [start, end],
+        exact_tol,
+        Some(1.0e-9),
+    ));
+
+    // A genuine mismatch well beyond coordinate rounding stays rejected.
+    let real_miss = Point3::new(start.x - (exact_tol + 2.0e-8), start.y, start.z);
+    assert!(!super::pcurve_matches_edge_endpoint_contract(
+        [real_miss, end],
+        [start, end],
+        exact_tol,
+        Some(1.0e-9),
+    ));
+}
+
+mod fin_endpoint_key_tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+    use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+        SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{
+        CoedgeId, CurveId, EdgeId, LoopId, PcurveId, PointId, ProceduralCurveId,
+        ProceduralSurfaceId, SurfaceId, VertexId,
+    };
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
+    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Sense, Vertex};
+
+    use super::super::{
+        attach_deferred_fin_pcurves_with_budget_and_workers_and_solves, DeferredFinPcurve,
+    };
+    use crate::xt::carrier::blend::rail_inputs;
+    use crate::xt::carrier::geometry_work::{
+        GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK,
+    };
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink, ReplaySolves};
+
+    fn flat_nurbs_plane_z0() -> NurbsSurface {
+        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 10.0, 10.0], false);
+        let corner = |x, y| Point3::new(x, y, 0.0);
+        NurbsSurface::new(
+            axis(),
+            axis(),
+            NurbsPoleGrid::Polynomial {
+                rows: vec![
+                    vec![corner(0.0, 0.0), corner(0.0, 10.0)],
+                    vec![corner(10.0, 0.0), corner(10.0, 10.0)],
+                ],
+            },
+            false,
+        )
+        .unwrap()
+    }
+
+    fn blend_fin_fixture(
+        spine_z: f64,
+        linear_tol: f64,
+        spine_side_offset: Option<bool>,
+    ) -> (CadIr, Vec<DeferredFinPcurve>, SurfaceId) {
+        let mut ir = CadIr::empty();
+        ir.tolerances.linear = PositiveLength::new(linear_tol).unwrap();
+
+        let radius = 2.0;
+        let base_a = SurfaceId::mint("test:fin:nurbs_base#a").unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            base_a.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(flat_nurbs_plane_z0())),
+        ));
+        let sup0_proc = ProceduralSurfaceId::mint("test:fin:proc#sup0").unwrap();
+        let sup0_surf = SurfaceId::mint("test:fin:surf#sup0").unwrap();
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            sup0_proc.clone(),
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                base_a.clone(),
+                FiniteReal::new(0.0).unwrap(),
+            )),
+            None,
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            sup0_surf.clone(),
+            SurfaceGeometry::Procedural {
+                construction: sup0_proc,
+                cache: None,
+            },
+        ));
+        let plane_y0 = SurfaceId::mint("test:fin:plane#y0").unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            plane_y0.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        ));
+
+        let spine_id = CurveId::mint("test:fin:curve#spine").unwrap();
+        let spine_line =
+            LineCurve::try_new(Point3::new(0.0, 2.0, spine_z), Vector3::new(1.0, 0.0, 0.0))
+                .unwrap();
+        if let Some(share_base) = spine_side_offset {
+            let side_base = if share_base {
+                base_a.clone()
+            } else {
+                let dup = SurfaceId::mint("test:fin:nurbs_base#b").unwrap();
+                ir.geometry.surfaces.push(Surface::new(
+                    dup.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(flat_nurbs_plane_z0())),
+                ));
+                dup
+            };
+            let off_proc = ProceduralSurfaceId::mint("test:fin:proc#offset").unwrap();
+            let off_surf = SurfaceId::mint("test:fin:surf#offset").unwrap();
+            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+                off_proc.clone(),
+                ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                    side_base,
+                    FiniteReal::new(radius).unwrap(),
+                )),
+                None,
+            ));
+            ir.geometry.surfaces.push(Surface::new(
+                off_surf.clone(),
+                SurfaceGeometry::Procedural {
+                    construction: off_proc,
+                    cache: None,
+                },
+            ));
+            let spine_proc = ProceduralCurveId::mint("test:fin:proc#spine").unwrap();
+            let side_pcurve = SupportPcurve {
+                geometry: PcurveGeometry::Line(
+                    LinePcurve::try_new(Point2::new(0.0, 2.0), Point2::new(1.0, 0.0)).unwrap(),
+                ),
+                parameter_range: None,
+            };
+            let context = IntcurveSupportContext::try_new(
+                [
+                    IntcurveSupportSide {
+                        surface: Some(off_surf),
+                        pcurve: Some(side_pcurve),
+                        ..IntcurveSupportSide::new()
+                    },
+                    IntcurveSupportSide::new(),
+                ],
+                [1.0, 5.0],
+                [Vec::new(), Vec::new(), Vec::new()],
+            )
+            .unwrap();
+            ir.geometry.procedural_curves.push(ProceduralCurve::new(
+                spine_proc.clone(),
+                ProceduralCurveDefinition::Intersection {
+                    context,
+                    asm: None,
+                    cache: None,
+                },
+            ));
+            ir.geometry.curves.push(Curve::new(
+                spine_id.clone(),
+                CurveGeometry::Procedural {
+                    construction: spine_proc,
+                    cache: Some(SolvedCurveGeometry::Line(spine_line)),
+                },
+            ));
+        } else {
+            ir.geometry.curves.push(Curve::new(
+                spine_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(spine_line)),
+            ));
+        }
+
+        let blend_proc = ProceduralSurfaceId::mint("test:fin:proc#blend").unwrap();
+        let blend_surf = SurfaceId::mint("test:fin:surf#blend").unwrap();
+        let payload = BlendSurfacePayload::try_new(
+            [
+                Some(BlendSupport {
+                    surface: sup0_surf,
+                    reversed: false,
+                }),
+                Some(BlendSupport {
+                    surface: plane_y0,
+                    reversed: false,
+                }),
+            ],
+            Some(spine_id),
+            BlendRadiusLaw::Constant {
+                signed_radius: Length::new(-radius).unwrap(),
+            },
+            BlendCrossSection::Circular,
+            CacheContract::from_form(None),
+        )
+        .unwrap();
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            blend_proc.clone(),
+            ProceduralSurfaceDefinition::Blend(payload),
+            None,
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            blend_surf.clone(),
+            SurfaceGeometry::Procedural {
+                construction: blend_proc,
+                cache: None,
+            },
+        ));
+
+        let half = 2.0 - std::f64::consts::SQRT_2;
+        let p0 = PointId::mint("test:fin:pt#0").unwrap();
+        let p1 = PointId::mint("test:fin:pt#1").unwrap();
+        ir.geometry.points.push(Point::new(
+            p0.clone(),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, half, half)).unwrap(),
+            None,
+        ));
+        ir.geometry.points.push(Point::new(
+            p1.clone(),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(5.0, half, half)).unwrap(),
+            None,
+        ));
+        let v0 = VertexId::mint("test:fin:v#0").unwrap();
+        let v1 = VertexId::mint("test:fin:v#1").unwrap();
+        ir.geometry.vertices.push(Vertex {
+            tolerance: Some(PositiveLength::new(1.0e-2).unwrap()),
+            ..Vertex::new(v0.clone(), p0)
+        });
+        ir.geometry.vertices.push(Vertex {
+            tolerance: Some(PositiveLength::new(1.0e-2).unwrap()),
+            ..Vertex::new(v1.clone(), p1)
+        });
+        let edge_id = EdgeId::mint("test:fin:edge#0").unwrap();
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds { start: v0, end: v1 }),
+            tolerance: Some(PositiveLength::new(1.0e-2).unwrap()),
+            ..Edge::new(edge_id.clone(), EdgeCarrier::Free)
+        });
+        let coedge_id = CoedgeId::mint("test:fin:coedge#0").unwrap();
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_id.clone(),
+            LoopId::mint("test:fin:loop#0").unwrap(),
+            edge_id.clone(),
+            coedge_id.clone(),
+            Sense::Forward,
+        ));
+        let pcurve_id = PcurveId::mint("test:fin:pcurve#0").unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve_id.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(1.0, 0.5), Point2::new(1.0, 0.0)).unwrap(),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        let deferred = vec![DeferredFinPcurve {
+            coedge: coedge_id,
+            edge: edge_id,
+            support: blend_surf.clone(),
+            pcurve: pcurve_id,
+            witness_range: Some([0.0, 4.0]),
+            use_range: Some([0.0, 4.0]),
+            drops_interval: false,
+            missed_before_completion: true,
+        }];
+        (ir, deferred, blend_surf)
+    }
+
+    fn fin_key(
+        ir: &CadIr,
+        deferred: &[DeferredFinPcurve],
+        blend_surf: &SurfaceId,
+    ) -> CompactInputKey {
+        let index = ModelIndex::new_model_only(ir);
+        let settled = rail_inputs::Samples::default();
+        let mut key = rail_inputs::support_compact_key(&index, &settled, blend_surf).unwrap();
+        let pcurve = index
+            .pcurves(
+                deferred[0].pcurve.as_str(),
+                cadmpeg_ir::index::StandardIndex,
+            )
+            .unwrap();
+        key.pcurve(&pcurve.geometry).unwrap();
+        key.add([1].into_iter()).unwrap();
+        key.numbers(&deferred[0].witness_range.unwrap()).unwrap();
+        key
+    }
+
+    fn run_fin(
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        deferred: &[DeferredFinPcurve],
+        solves: Option<&ReplaySolves>,
+    ) -> (usize, usize, usize) {
+        let budget = GeometryWorkBudget::from_context(ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+        let outcome = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
+            ir, deferred, &budget, 1, solves,
+        )
+        .unwrap();
+        (
+            ir.geometry.coedges[0].pcurves.len(),
+            outcome.assumed,
+            outcome.rejected,
+        )
+    }
+
+    #[test]
+    fn fin_endpoints_tolerance_straddle_separates_key_across_marks() {
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+        let (wide_ir, wide_def, wide_blend) = blend_fin_fixture(2.0005, 0.001, None);
+        let (tight_ir, tight_def, tight_blend) = blend_fin_fixture(2.0005, 0.0001, None);
+        assert_ne!(
+            fin_key(&wide_ir, &wide_def, &wide_blend),
+            fin_key(&tight_ir, &tight_def, &tight_blend),
+            "support_compact_key must include ir.tolerances.linear"
+        );
+
+        assert_eq!(
+            run_fin(&ctx, &mut wide_ir.clone(), &wide_def, None),
+            (1, 0, 0)
+        );
+        assert_eq!(
+            run_fin(&ctx, &mut tight_ir.clone(), &tight_def, None),
+            (0, 0, 1)
+        );
+
+        let solves_a = ReplaySolves::default();
+        assert_eq!(
+            run_fin(&ctx, &mut wide_ir.clone(), &wide_def, Some(&solves_a)),
+            (1, 0, 0)
+        );
+        solves_a.next_state();
+        assert_eq!(
+            run_fin(&ctx, &mut tight_ir.clone(), &tight_def, Some(&solves_a)),
+            (0, 0, 1)
+        );
+
+        let solves_b = ReplaySolves::default();
+        assert_eq!(
+            run_fin(&ctx, &mut tight_ir.clone(), &tight_def, Some(&solves_b)),
+            (0, 0, 1)
+        );
+        solves_b.next_state();
+        assert_eq!(
+            run_fin(&ctx, &mut wide_ir.clone(), &wide_def, Some(&solves_b)),
+            (1, 0, 0)
+        );
+    }
+
+    #[test]
+    fn fin_endpoints_shared_vs_duplicated_nurbs_support_bases_separate_keys() {
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+        let (shared_ir, shared_def, shared_blend) = blend_fin_fixture(2.001, 1.0e-6, Some(true));
+        let (dup_ir, dup_def, dup_blend) = blend_fin_fixture(2.001, 1.0e-6, Some(false));
+        assert_ne!(
+            fin_key(&shared_ir, &shared_def, &shared_blend),
+            fin_key(&dup_ir, &dup_def, &dup_blend),
+            "support_compact_key must distinguish shared vs duplicated NURBS base SurfaceIds"
+        );
+
+        assert_eq!(
+            run_fin(&ctx, &mut shared_ir.clone(), &shared_def, None),
+            (1, 0, 0)
+        );
+        assert_eq!(
+            run_fin(&ctx, &mut dup_ir.clone(), &dup_def, None),
+            (0, 0, 1)
+        );
+
+        let solves_a = ReplaySolves::default();
+        assert_eq!(
+            run_fin(&ctx, &mut shared_ir.clone(), &shared_def, Some(&solves_a)),
+            (1, 0, 0)
+        );
+        solves_a.next_state();
+        assert_eq!(
+            run_fin(&ctx, &mut dup_ir.clone(), &dup_def, Some(&solves_a)),
+            (0, 0, 1)
+        );
+
+        let solves_b = ReplaySolves::default();
+        assert_eq!(
+            run_fin(&ctx, &mut dup_ir.clone(), &dup_def, Some(&solves_b)),
+            (0, 0, 1)
+        );
+        solves_b.next_state();
+        assert_eq!(
+            run_fin(&ctx, &mut shared_ir.clone(), &shared_def, Some(&solves_b)),
+            (1, 0, 0)
         );
     }
 }

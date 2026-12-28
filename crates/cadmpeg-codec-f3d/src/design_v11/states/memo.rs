@@ -2,7 +2,7 @@
 //! Two-level history walk memoization, `WalkArena` ownership, deferred scope
 //! projections, and pre-captured `ReplayReceipt` spilling for owning scopes.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use cadmpeg_asm::history::{MemoryLedger, MemoryReservation};
@@ -134,7 +134,7 @@ impl StoredSourceMeta {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct StoredTargetMeta {
     pub(crate) bodies: Vec<BodyId>,
-    pub(crate) named: HashSet<String>,
+    pub(crate) named: Arc<FastSet<Arc<str>>>,
     pub(crate) source: Option<StoredSourceMeta>,
 }
 
@@ -483,30 +483,21 @@ impl WalkArena {
         self.slots.get_mut(idx)?.take()
     }
 
-    /// Materializes a [`CompactChangeDelta`] out of the arena into `out`.
-    /// Moves uniquely owned `Arc<CompactChangeDelta>` and uniquely owned
-    /// `RowEdit::Historical(Arc<Row>)` via [`Arc::try_unwrap`] with zero
-    /// cloning; clones multiply-referenced rows and `RowEdit::Current` handles
-    /// directly from `global_geometry`.
-    pub(crate) fn materialize_change_into(
+    /// Extracts and removes the `Arc<CompactChangeDelta>` at `change` so
+    /// [`DeferredScopeProjection::materialize`] can resolve and sort items in
+    /// parallel while keeping unique `Arc::try_unwrap` moves zero-clone.
+    pub(crate) fn take_change_delta(
         &mut self,
         change: ChangeRef,
-        global_geometry: &Topology,
-        out: &mut StateDelta,
-    ) {
-        let Some(walk) = self.get_mut(change.walk) else {
-            return;
-        };
+    ) -> Option<Arc<CompactChangeDelta>> {
+        let walk = self.get_mut(change.walk)?;
         let Ok(steps) = &mut walk.outcome else {
-            return;
+            return None;
         };
         if let Some(StoredChange::Stepped { delta, .. }) = steps.changes.get_mut(change.change) {
-            if let Some(arc) = delta.take() {
-                match Arc::try_unwrap(arc) {
-                    Ok(owned) => owned.materialize_into(global_geometry, out),
-                    Err(shared) => shared.as_ref().clone_into_delta(global_geometry, out),
-                }
-            }
+            delta.take()
+        } else {
+            None
         }
     }
 }
@@ -869,42 +860,122 @@ impl DeferredScopeProjection {
         arena: &mut WalkArena,
         global_geometry: &Topology,
     ) -> Result<PreparedScopeProjection, CodecError> {
-        let mut evaluations = Vec::with_capacity(self.items.len());
+        enum ExtractedItem {
+            Stepped {
+                first: EvaluationHeader,
+                rest: Vec<EvaluationHeader>,
+                deltas: Vec<Arc<CompactChangeDelta>>,
+                owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
+                names: BTreeMap<EntityRef, Option<NameEntry>>,
+                unknown_rewrites: FastMap<String, UnknownId>,
+            },
+            Empty(EvaluationHeader),
+        }
+        enum MaterializedItem {
+            One(Box<Evaluation>),
+            Many(Vec<Evaluation>),
+        }
+
+        let item_count = self.items.len();
+        let mut extracted = Vec::with_capacity(item_count);
         for item in self.items {
             match item {
                 DeferredItem::Stepped(step) => {
-                    let mut delta = StateDelta::default();
+                    let mut deltas = Vec::with_capacity(step.delta.changes.len());
                     for change_ref in step.delta.changes {
-                        arena.materialize_change_into(change_ref, global_geometry, &mut delta);
+                        if let Some(arc) = arena.take_change_delta(change_ref) {
+                            deltas.push(arc);
+                        }
                     }
-                    delta.owners = step.delta.owners;
-                    delta.names = step.delta.names;
-                    if !step.delta.unknown_rewrites.is_empty() {
-                        let lookup: FastMap<&str, UnknownId> = step
-                            .delta
-                            .unknown_rewrites
-                            .iter()
-                            .map(|(k, v)| (k.as_str(), v.clone()))
-                            .collect();
-                        rewrite_unknown_references(&mut delta.records, &lookup)?;
-                    }
-                    sort(&mut delta.records);
-                    evaluations.push(Evaluation {
-                        configuration: step.first.configuration,
-                        content: Some(StateContent {
-                            base: step.first.base,
-                            delta,
-                        }),
-                        native_ref: step.first.native_ref,
-                        ..Evaluation::new(
-                            step.first.id,
-                            step.first.scope,
-                            step.first.of,
-                            EvaluationStatus::Current,
-                        )
+                    extracted.push(ExtractedItem::Stepped {
+                        first: step.first,
+                        rest: step.rest,
+                        deltas,
+                        owners: step.delta.owners,
+                        names: step.delta.names,
+                        unknown_rewrites: step.delta.unknown_rewrites,
                     });
-                    for header in step.rest {
-                        evaluations.push(Evaluation {
+                }
+                DeferredItem::Empty(header) => {
+                    extracted.push(ExtractedItem::Empty(header));
+                }
+            }
+        }
+
+        let workers = cadmpeg_core::parallelism::parallelism();
+        let results: Vec<Result<MaterializedItem, CodecError>> =
+            cadmpeg_core::parallelism::Schedule::at_once(workers)
+                .when(item_count >= 2 && workers > 1)
+                .map_owned(extracted, |item| match item {
+                    ExtractedItem::Stepped {
+                        first,
+                        rest,
+                        deltas,
+                        owners,
+                        names,
+                        unknown_rewrites,
+                    } => {
+                        let mut delta = StateDelta::default();
+                        for arc in deltas {
+                            match Arc::try_unwrap(arc) {
+                                Ok(owned) => owned.materialize_into(global_geometry, &mut delta),
+                                Err(shared) => {
+                                    shared
+                                        .as_ref()
+                                        .clone_into_delta(global_geometry, &mut delta);
+                                }
+                            }
+                        }
+                        delta.owners = owners;
+                        delta.names = names;
+                        if !unknown_rewrites.is_empty() {
+                            let lookup: FastMap<&str, UnknownId> = unknown_rewrites
+                                .iter()
+                                .map(|(k, v)| (k.as_str(), v.clone()))
+                                .collect();
+                            rewrite_unknown_references(&mut delta.records, &lookup)?;
+                        }
+                        sort(&mut delta.records);
+                        let first_eval = Evaluation {
+                            configuration: first.configuration,
+                            content: Some(StateContent {
+                                base: first.base,
+                                delta,
+                            }),
+                            native_ref: first.native_ref,
+                            ..Evaluation::new(
+                                first.id,
+                                first.scope,
+                                first.of,
+                                EvaluationStatus::Current,
+                            )
+                        };
+                        if rest.is_empty() {
+                            Ok(MaterializedItem::One(Box::new(first_eval)))
+                        } else {
+                            let mut group = Vec::with_capacity(1 + rest.len());
+                            group.push(first_eval);
+                            for header in rest {
+                                group.push(Evaluation {
+                                    configuration: header.configuration,
+                                    content: Some(StateContent {
+                                        base: header.base,
+                                        delta: StateDelta::default(),
+                                    }),
+                                    native_ref: header.native_ref,
+                                    ..Evaluation::new(
+                                        header.id,
+                                        header.scope,
+                                        header.of,
+                                        EvaluationStatus::Current,
+                                    )
+                                });
+                            }
+                            Ok(MaterializedItem::Many(group))
+                        }
+                    }
+                    ExtractedItem::Empty(header) => {
+                        Ok(MaterializedItem::One(Box::new(Evaluation {
                             configuration: header.configuration,
                             content: Some(StateContent {
                                 base: header.base,
@@ -917,25 +988,15 @@ impl DeferredScopeProjection {
                                 header.of,
                                 EvaluationStatus::Current,
                             )
-                        });
+                        })))
                     }
-                }
-                DeferredItem::Empty(header) => {
-                    evaluations.push(Evaluation {
-                        configuration: header.configuration,
-                        content: Some(StateContent {
-                            base: header.base,
-                            delta: StateDelta::default(),
-                        }),
-                        native_ref: header.native_ref,
-                        ..Evaluation::new(
-                            header.id,
-                            header.scope,
-                            header.of,
-                            EvaluationStatus::Current,
-                        )
-                    });
-                }
+                });
+
+        let mut evaluations = Vec::with_capacity(item_count);
+        for res in results {
+            match res? {
+                MaterializedItem::One(eval) => evaluations.push(*eval),
+                MaterializedItem::Many(group) => evaluations.extend(group),
             }
         }
         Ok(PreparedScopeProjection {
@@ -1288,6 +1349,12 @@ pub(crate) fn estimate_delta_bytes(delta: &CompactChangeDelta) -> u64 {
             u64_from_index(std::mem::size_of::<cadmpeg_ir::design::refs::RecordRef>()) + 32,
         ),
     );
+    if let Some(referenced) = &delta.referenced {
+        for id in referenced {
+            add_bytes(&mut total, u64_from_index(id.len()));
+            add_bytes(&mut total, 24);
+        }
+    }
     total
 }
 
@@ -1300,7 +1367,7 @@ pub(crate) fn estimate_target_bytes(target: &StoredTargetMeta) -> u64 {
             u64_from_index(std::mem::size_of::<BodyId>()) + 32,
         ),
     );
-    for name in &target.named {
+    for name in target.named.iter() {
         add_bytes(&mut total, u64_from_index(name.len()));
         add_bytes(&mut total, 24);
     }

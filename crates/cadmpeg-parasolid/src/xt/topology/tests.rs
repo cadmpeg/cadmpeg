@@ -1062,11 +1062,11 @@ fn a_missing_next_loop_leaves_the_chain_unresolved_and_the_prefix_readable() {
         Err(FaceLoopFailure::InvalidLoopChain { loop_xmt: 99 })
     );
     assert_eq!(
-        graph.face_loop_rings_before(
+        graph.face_loop_rings_until(
             4,
-            99,
             &std::collections::BTreeSet::new(),
-            UnpairedFinLink::Refused
+            UnpairedFinLink::Refused,
+            Some(99),
         ),
         Ok(rings)
     );
@@ -1558,4 +1558,126 @@ fn a_reciprocal_ring_has_no_unpaired_forward_link() {
     let rings = graph.face_loop_rings(4).expect("the ring closes");
     assert_eq!(rings, vec![(5, vec![30, 31, 32])]);
     assert!(!graph.ring_forward_link_unpaired(5, &rings[0].1));
+}
+
+#[test]
+fn body_node_ids_ignores_detached_fin_pointing_to_valid_loop() {
+    let mut stream = topology_partition_stream();
+    // Append an unlinked FIN whose loop back-pointer names the valid loop 5,
+    // with null edge (1) and null vertex (1), not reachable from loop 5's ring.
+    let mut detached = record(17, 23);
+    put_ref(&mut detached, 2, 99);
+    put_ref(&mut detached, 6, 5);
+    put_ref(&mut detached, 8, 99);
+    put_ref(&mut detached, 10, 99);
+    put_ref(&mut detached, 12, 1);
+    put_ref(&mut detached, 14, 1);
+    put_ref(&mut detached, 16, 1);
+    put_ref(&mut detached, 18, 1);
+    detached[22] = b'+';
+    stream.extend_from_slice(&detached);
+
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    assert_eq!(graph.face_loop_rings(4), Ok(vec![(5, vec![7])]));
+    let scope = XtIdScope::new("test", "s0").expect("scope");
+    let body_id: BodyId = scope.id_from_display_kind("body", 2).expect("body id");
+    let ids = body_node_ids(&graph, &scope, "body").expect("body node ids");
+    assert!(
+        ids.contains_key(&body_id),
+        "valid body {body_id} should not be dropped by a detached FIN: {ids:?}"
+    );
+}
+
+#[test]
+fn declared_composite_curve_accepts_chart_with_null_end_terms() {
+    // Type-38 INTERSECTION with chart = 14 (>1), start term = 15 (>1), end term = 1 (null).
+    let mut stream = TYPE_38_SCHEMA_HEADER.to_vec();
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&12u16.to_be_bytes());
+    payload.extend_from_slice(&100u32.to_be_bytes());
+    for value in [1u16, 1, 1, 1, 1] {
+        payload.extend_from_slice(&value.to_be_bytes());
+    }
+    payload.push(b'+');
+    for value in [10u16, 11, 14, 15, 1, 1] {
+        payload.extend_from_slice(&value.to_be_bytes());
+    }
+    stream.extend_from_slice(&payload);
+
+    let declared = declared_composite_curves(&stream, &FixtureLayout, XtKind::Partition);
+    assert_eq!(
+        declared.len(),
+        1,
+        "expected chart with null end term to decode"
+    );
+    assert_eq!(declared[0].xmt, 12);
+    assert_eq!(declared[0].references[2].map(u32::from), Some(14));
+    assert_eq!(declared[0].references[3].map(u32::from), Some(15));
+    assert_eq!(declared[0].references[4], None);
+}
+
+fn pre11004_fin_record(xmt: u16, loop_xmt: u16, edge_xmt: u16, vertex_xmt: u16) -> Vec<u8> {
+    let mut fin = record(17, 21);
+    put_ref(&mut fin, 2, xmt);
+    put_ref(&mut fin, 4, loop_xmt);
+    put_ref(&mut fin, 6, xmt);
+    put_ref(&mut fin, 8, xmt);
+    put_ref(&mut fin, 10, vertex_xmt);
+    put_ref(&mut fin, 12, 1);
+    put_ref(&mut fin, 14, edge_xmt);
+    put_ref(&mut fin, 16, 1);
+    put_ref(&mut fin, 18, 1);
+    fin[20] = b'+';
+    fin
+}
+
+#[test]
+fn pre11004_nine_field_fin_frames_only_when_schema_framed_and_has_no_attributes() {
+    let fin = pre11004_fin_record(30, 5, 20, 40);
+    assert!(super::candidate_has_valid_family_framing(
+        &fin,
+        0,
+        (NodeKind::Fin, 30),
+        0,
+        fin.len(),
+        true,
+        true,
+    )
+    .is_some());
+    assert!(super::candidate_has_valid_family_framing(
+        &fin,
+        0,
+        (NodeKind::Fin, 30),
+        0,
+        fin.len(),
+        true,
+        false,
+    )
+    .is_none());
+    assert!(super::candidate_has_valid_family_framing(
+        &fin,
+        0,
+        (NodeKind::Fin, 30),
+        0,
+        fin.len() - 1,
+        true,
+        true,
+    )
+    .is_none());
+
+    let node = Node {
+        kind: NodeKind::Fin,
+        xmt: NonNullXmt::try_from(30).unwrap(),
+        pos: 0,
+        shift: 0,
+        end: fin.len(),
+        bytes: fin,
+    };
+    assert_eq!(node.attribute_field_offset(), None);
+    let fields = node.fin_fields().expect("nine-field FIN decodes");
+    assert_eq!(fields.attributes, None);
+    assert_eq!(fields.loop_xmt.map(u32::from), Some(5));
+    assert_eq!(fields.vertex.map(u32::from), Some(40));
+    assert_eq!(fields.edge.map(u32::from), Some(20));
+    assert_eq!(fields.sense, cadmpeg_ir::topology::Sense::Forward);
 }

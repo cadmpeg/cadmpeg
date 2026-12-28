@@ -67,7 +67,7 @@ fn token(view: &mut View<'_>) -> Option<Token> {
             scalar::be_f64([a, b, c, d, 0, 0, 0, 0])
         }
         0xee => return None,
-        0x19..=0x4a if head.checked_sub(if head < 0x32 { 0x19 } else { 0x32 })? % 5 == 3 => {
+        0x19..=0x4a if scalar::grouped_ieee_variant(head)?.1 == 3 => {
             return None;
         }
         _ => match constant(head) {

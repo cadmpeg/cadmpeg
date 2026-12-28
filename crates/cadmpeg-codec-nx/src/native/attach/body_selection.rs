@@ -7,10 +7,7 @@ pub(super) enum FeatureBodyIdentity {
 }
 
 pub(super) fn offset_store_identity(data_block: &str) -> Option<&str> {
-    data_block
-        .strip_prefix("nx:om-data-blocks-")
-        .and_then(|data_block| data_block.split_once(":block#"))
-        .map(|(store, _)| store)
+    crate::container::OffsetBlockId::split_section(data_block).map(|(store, _)| store)
 }
 
 pub(super) enum FeatureBodySelection {
