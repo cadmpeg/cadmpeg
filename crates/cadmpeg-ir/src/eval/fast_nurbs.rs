@@ -1254,18 +1254,30 @@ fn contract_from_patch_fixed<
         return None;
     }
     let [u_basis, v_basis] = bases;
-    let pole_at = |a, b| {
-        let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
-        (patch.poles[a][b], weight)
-    };
     // A const-generic argument has to be one parameter, not an expression of several.
+    // Each arm builds its own closure: one closure passed to two monomorphizations
+    // does not infer.
     if !RATIONAL && S == 6 && L == 3 {
         contract_kernel::<false, false, true, RATIONAL, S, L, CUBIC_SUPPORT, M, V_SUP>(
-            u_basis, v_basis, U_SUP, V_SUP, pole_at,
+            u_basis,
+            v_basis,
+            U_SUP,
+            V_SUP,
+            |a, b| {
+                let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
+                (patch.poles[a][b], weight)
+            },
         )
     } else {
         contract_kernel::<false, false, false, RATIONAL, S, L, CUBIC_SUPPORT, M, V_SUP>(
-            u_basis, v_basis, U_SUP, V_SUP, pole_at,
+            u_basis,
+            v_basis,
+            U_SUP,
+            V_SUP,
+            |a, b| {
+                let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
+                (patch.poles[a][b], weight)
+            },
         )
     }
 }
