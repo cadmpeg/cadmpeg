@@ -20,6 +20,7 @@ use serde_json::Value as Json;
 
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::{StateBase, StateContent, StateDelta};
+use crate::design::feature::FeatureOperation;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::TopoName;

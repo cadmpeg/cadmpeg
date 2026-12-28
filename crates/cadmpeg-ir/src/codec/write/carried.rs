@@ -12,7 +12,7 @@ use crate::native::view::NativeView;
 use crate::report::check::{Finding, ValidationReport};
 use crate::report::loss::LossNote;
 use crate::report::Severity;
-use crate::schema::EntityKind;
+use crate::schema::{ArenaRecord, EntityKind};
 
 pub(super) fn invalid_records(
     ir: &CadIr,

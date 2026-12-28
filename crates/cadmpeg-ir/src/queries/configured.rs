@@ -95,10 +95,10 @@ struct Held<'a> {
     occurrences: BTreeSet<&'a OccurrenceId>,
 }
 
-pub(super) fn occurrence_overrides<'a>(
-    arrangements: &'a [&'a Arrangement],
-    chain: &'a [&'a DesignConfiguration],
-) -> impl Iterator<Item = &'a Overrides> {
+pub(super) fn occurrence_overrides<'a, 'b>(
+    arrangements: &'b [&'a Arrangement],
+    chain: &'b [&'a DesignConfiguration],
+) -> impl Iterator<Item = &'a Overrides> + 'b {
     arrangements
         .iter()
         .map(|level| &level.overrides)

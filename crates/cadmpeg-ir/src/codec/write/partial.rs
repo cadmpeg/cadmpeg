@@ -396,22 +396,26 @@ impl NamedOutside {
                 }
             }
         }
-        let visit_wcs = |wcs: &Wcs, picks: &mut PickEntityRefs<'_>| -> Result<(), CodecError> {
+        fn visit_wcs(
+            ctx: &DecodeContext<'_>,
+            wcs: &Wcs,
+            picks: &mut PickEntityRefs<'_>,
+        ) -> Result<(), CodecError> {
             match &wcs.orientation {
-                WcsOrientation::Frame(frame) => frame.value.walk(ctx, picks)?,
+                WcsOrientation::Frame(frame) => frame.construction.walk(ctx, picks)?,
                 WcsOrientation::Axes {
                     primary, secondary, ..
                 } => {
-                    primary.direction.value.walk(ctx, picks)?;
-                    secondary.direction.value.walk(ctx, picks)?;
+                    primary.direction.construction.walk(ctx, picks)?;
+                    secondary.direction.construction.walk(ctx, picks)?;
                 }
                 WcsOrientation::Model | WcsOrientation::Native(_) => {}
             }
             if let WcsOrigin::Point(point) = &wcs.origin {
-                point.value.walk(ctx, picks)?;
+                point.construction.walk(ctx, picks)?;
             }
             Ok(())
-        };
+        }
         for setup in &ir.process.setups {
             if let Some(fixtures) = &setup.fixtures {
                 picks.selection(fixtures)?;
@@ -424,13 +428,13 @@ impl NamedOutside {
                     Some(StockRule::Solid { selection, .. }) => picks.selection(selection)?,
                     Some(StockRule::RelativeCylinder(cyl)) => {
                         if let Some(axis) = &cyl.axis {
-                            axis.value.walk(ctx, &mut picks)?;
+                            axis.construction.walk(ctx, &mut picks)?;
                         }
                     }
                     _ => {}
                 }
             }
-            visit_wcs(&setup.wcs, &mut picks)?;
+            visit_wcs(ctx, &setup.wcs, &mut picks)?;
         }
         for operation in &ir.process.operations {
             for geometry in &operation.geometry {
@@ -442,15 +446,15 @@ impl NamedOutside {
                     }
                     GeometrySource::Points(points) => {
                         for point in points {
-                            point.value.walk(ctx, &mut picks)?;
+                            point.construction.walk(ctx, &mut picks)?;
                         }
                     }
                     GeometrySource::Direction(direction) => {
-                        direction.value.walk(ctx, &mut picks)?;
+                        direction.construction.walk(ctx, &mut picks)?;
                     }
-                    GeometrySource::Axis(axis) => axis.value.walk(ctx, &mut picks)?,
+                    GeometrySource::Axis(axis) => axis.construction.walk(ctx, &mut picks)?,
                     GeometrySource::Profile(profile) => {
-                        profile.plane.value.walk(ctx, &mut picks)?;
+                        profile.plane.walk(ctx, &mut picks)?;
                         for curve in &profile.curves {
                             if let Some(source) = &curve.source {
                                 picks.selection(source)?;
@@ -460,7 +464,7 @@ impl NamedOutside {
                 }
             }
             if let Some(tool_frame) = &operation.tool_frame {
-                visit_wcs(tool_frame, &mut picks)?;
+                visit_wcs(ctx, tool_frame, &mut picks)?;
             }
             match &operation.tool_axis {
                 Some(ToolAxisControl::InPlane { plane }) => picks.selection(&plane.selection)?,
@@ -474,7 +478,7 @@ impl NamedOutside {
             if let Some(tabs) = &operation.technology.tabs {
                 if let TabPlacement::AtPoints(points) = &tabs.placement {
                     for point in points {
-                        point.value.walk(ctx, &mut picks)?;
+                        point.construction.walk(ctx, &mut picks)?;
                     }
                 }
             }
@@ -482,7 +486,7 @@ impl NamedOutside {
         for codec in ir.native.0.keys() {
             if let Ok(stubs) = ir.native_unknowns(codec.as_str()) {
                 for stub in stubs {
-                    for link in stub.links() {
+                    for link in &stub.links {
                         insert(link);
                     }
                 }

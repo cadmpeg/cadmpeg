@@ -254,11 +254,17 @@ impl<E: EncoderBackend> Encoder for E {
                 plan_output(self, session, unchecked).map(
                     |(report, coverage, payload, annotations)| {
                         let census = report.census.clone();
-                        (report, coverage, vec![(payload, census)], annotations)
+                        (
+                            report,
+                            coverage,
+                            outputs,
+                            vec![(payload, census)],
+                            annotations,
+                        )
                     },
                 )
             } else {
-                plan_encode_set(self, session, unchecked, outputs.to_vec())
+                plan_encode_set(self, session, unchecked, outputs)
             }?;
             Ok((planned, ()))
         })
@@ -272,19 +278,8 @@ fn run_export_plan<'a, E: EncoderBackend, Extra>(
     build: impl FnOnce(
         &DecodeContext<'_>,
         EncodeInput<'a>,
-        &[Option<ProductDefinitionId>],
-    ) -> Result<
-        (
-            (
-                ExportReport,
-                ArenaCoverage,
-                Vec<(PlannedPayload, EntityCensus)>,
-                PlanAnnotations,
-            ),
-            Extra,
-        ),
-        EncodeError,
-    >,
+        Vec<PlannedOutput>,
+    ) -> Result<(PlannedSet, Extra), EncodeError>,
 ) -> Result<(ExportPlan, Extra), EncodeError> {
     crate::document::check_state_chain_limit(input.ir, &input.limits)
         .map_err(EncodeError::from_backend)?;
@@ -306,11 +301,11 @@ fn run_export_plan<'a, E: EncoderBackend, Extra>(
         limits: input.limits,
     };
     let session = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let built = build(&session, unchecked, &outputs);
+    let built = build(&session, unchecked, outputs);
     if let Some(limit) = session.resource_refusal() {
         return Err(EncodeError::from_backend(CodecError::ResourceLimit(limit)));
     }
-    let ((report, coverage, payloads, annotations), extra) = built?;
+    let ((report, coverage, outputs, payloads, annotations), extra) = built?;
     let (payloads, censuses) = payloads.into_iter().unzip();
     let (annotations, annotations_unchanged) = annotations.into_parts();
     let mut plan = ExportPlan {
@@ -1901,7 +1896,7 @@ impl CadirEncoder {
         &self,
         input: EncodeInput<'a>,
     ) -> Result<CadirStreamPlan<'a>, EncodeError> {
-        run_export_plan::<Self, StreamIr<'a>>(input, true, |session, unchecked, _| {
+        run_export_plan::<Self, StreamIr<'a>>(input, true, |session, unchecked, outputs| {
             <Self as EncoderBackend>::TARGET
                 .resolve(unchecked.ir, unchecked.target, Self::FORMAT)
                 .map_err(EncodeError::from_backend)?;
@@ -1910,7 +1905,16 @@ impl CadirEncoder {
             let (report, coverage, payload, annotations) =
                 finish_plan_output::<Self>(unchecked, &(), body);
             let census = report.census.clone();
-            Ok(((report, coverage, vec![(payload, census)], annotations), ir))
+            Ok((
+                (
+                    report,
+                    coverage,
+                    outputs,
+                    vec![(payload, census)],
+                    annotations,
+                ),
+                ir,
+            ))
         })
         .map(|(plan, ir)| CadirStreamPlan { ir, plan })
     }
