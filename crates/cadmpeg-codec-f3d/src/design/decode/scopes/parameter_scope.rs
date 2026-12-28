@@ -87,7 +87,7 @@ use super::work_geometry::{
 };
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
-use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
+use crate::design::decode::body_consumers::{removals_of_moved_bodies, EXTRUDE_TYPE_GUID};
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::item_tail::{self, ClosingForm as ItemClosingForm};
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -527,8 +527,23 @@ fn read_streams(
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            let unread =
-                records_without_scope(bytes, &records, &stream_types, &out[stream_scope_start..]);
+            let moves_to_components = body_owners.values().flatten().any(|owner| !owner.pastes());
+            let removals = moves_to_components
+                .then(|| {
+                    crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)
+                        .ok()
+                        .flatten()
+                })
+                .flatten()
+                .and_then(|metadata| removals_of_moved_bodies(stream_view, &metadata).ok())
+                .unwrap_or_default();
+            let unread = records_without_scope(
+                bytes,
+                &records,
+                &stream_types,
+                &out[stream_scope_start..],
+                &removals,
+            );
             losses.extend(
                 unread.iter().filter_map(|(family, records)| {
                     unread_records_loss(family, records, &entry.name)
@@ -548,21 +563,33 @@ fn read_streams(
 /// of the stream gives the type, because tables inside other records store
 /// class tags in the form of a record header. A rigid-group frame that is kept
 /// as undecoded is reported there. A paste object whose owned scope is read is
-/// read with that scope.
+/// read with that scope. So is each scope of `removals`, which gives the
+/// body-to-component object that names it.
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
+    removals: &HashMap<u64, u64>,
 ) -> BTreeMap<String, BTreeSet<u32>> {
+    let objects = scopes
+        .iter()
+        .filter_map(|scope| {
+            scope
+                .base_feature_construction()
+                .and_then(DesignBaseFeatureConstruction::timeline_owner)
+        })
+        .collect::<HashSet<_>>();
+    let is_read = |object: u64| u32::try_from(object).is_ok_and(|object| objects.contains(&object));
+    let removed = removals
+        .iter()
+        .filter(|(_, object)| is_read(**object))
+        .filter_map(|(removal, _)| u32::try_from(*removal).ok());
     let admitted = scopes
         .iter()
-        .flat_map(|scope| {
-            let owner = scope
-                .base_feature_construction()
-                .and_then(DesignBaseFeatureConstruction::timeline_owner);
-            std::iter::once(scope.record_index).chain(owner)
-        })
+        .map(|scope| scope.record_index)
+        .chain(objects.iter().copied())
+        .chain(removed)
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
     for (entity, (guid, _)) in types {
