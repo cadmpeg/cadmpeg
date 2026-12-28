@@ -5035,7 +5035,7 @@ impl UnitPoly {
                 self.len += 1;
                 return Some(());
             }
-            self.heap.try_reserve(self.len.saturating_add(1)).ok()?;
+            self.heap.try_reserve(self.len.checked_add(1)?).ok()?;
             self.heap.extend_from_slice(&self.stack[..self.len]);
         } else {
             self.heap.try_reserve(1).ok()?;
@@ -5143,7 +5143,7 @@ fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
     }
     partitions.push(1.0)?;
     let partition_count = partitions.as_slice().len();
-    for index in 0..partition_count.saturating_sub(1) {
+    for index in 0..partition_count.checked_sub(1).unwrap_or(0) {
         let mut lower = partitions.as_slice()[index];
         let mut upper = partitions.as_slice()[index + 1];
         let mut lower_value = value(lower);
