@@ -12,7 +12,7 @@ reader!(
 reader!(
     ALIBRE,
     cadmpeg_ir::format_id!("alibre"),
-    &["ad_prt", "ad_asm"],
+    &["ad_prt", "ad_asm", "ad_drw"],
     || Box::new(cadmpeg_codec_alibre::AlibreCodec)
 );
 #[cfg(feature = "catia")]

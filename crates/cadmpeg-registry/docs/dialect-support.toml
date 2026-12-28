@@ -980,6 +980,16 @@ specimens and their part files; the format has no recorded evaluation, so the
 row stays at the snapshot-domain floor"""
 
 [[support]]
+dialect = "alibre:ad-drw"
+read = "detected"
+write = "none"
+reason = """
+decoded for container summary, document metadata, sheet and template records,
+and external model references with explicit losses for unmodeled 2D drawing
+sheets, views, dimensions, and annotations; no committed `.AD_DRW` corpus
+specimen exists yet, so the row stays at the snapshot-domain floor"""
+
+[[support]]
 dialect = "alibre:unknown"
 read = "refused"
 refusal = "no-framing-grammar"

@@ -1249,9 +1249,14 @@ witness = "code:crates/cadmpeg-codec-sat/src/detect.rs:43"
 # An `.AD_ASM` is the same kind of compound file with the streams `CONSTITUENTS`,
 # `GLOBAL_PARAMETER_DATA_CACHE`, `LIGHT_CONFIGURATION_DATA`, `PROP_DATA`,
 # `STEP_DATA`, and `VERSION`, and no `SAB_DATA`. It selects `alibre:cfb-assembly`.
+#
+# An `.AD_DRW` is a compound file without `SAB_DATA` that carries Alibre drawing
+# workspace evidence (a dedicated Alibre drawing stream such as `DRAWING_DATA`,
+# a `VERSION` stream with kind `3`, `PROP_DATA` with `subType = 3`, or
+# `STEP_DATA` drawing workspace entities). It selects `alibre:ad-drw`.
 [format.alibre]
 complete = false
-aliases = ["adprt"]
+aliases = ["adprt", "addrw"]
 
 [[dialect]]
 id = "alibre:cfb-acis-binary"
@@ -1266,6 +1271,13 @@ title = "Alibre Design assembly, compound file with a STEP_DATA feature model an
 discriminants = { cfb_streams = "CONSTITUENTS and STEP_DATA without SAB_DATA" }
 seam = "the host row is Admitted when the compound file holds CONSTITUENTS and STEP_DATA and no SAB_DATA. There is no kernel layer: an assembly holds no ACIS body, and its parts are read from their own files"
 witness = "corpus:corpus/alibre/asm_two.AD_ASM"
+
+[[dialect]]
+id = "alibre:ad-drw"
+title = "Alibre Design drawing, compound file without an ACIS body stream"
+discriminants = { cfb_streams = "Alibre drawing stream or STEP_DATA/PROP_DATA/VERSION drawing workspace markers without SAB_DATA" }
+seam = "the host row is Admitted when the compound file carries Alibre drawing workspace evidence and no SAB_DATA stream. There is no kernel layer: a drawing holds 2D sheets, views, dimensions, and annotations rather than a 3D ACIS body, and referenced 3D parts or assemblies remain external documents"
+witness = "spec:docs/formats/alibre.md section 6"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A `SAB_DATA` stream whose leading bytes are not
