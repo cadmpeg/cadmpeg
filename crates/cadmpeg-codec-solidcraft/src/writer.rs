@@ -225,3 +225,48 @@ fn retained_body(
     )?);
     Ok(body)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use cadmpeg_ir::codec::write::target::{
+        target_loss_kind, TargetRequest, SOURCE_DIALECT_DISPLACED,
+    };
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+    use cadmpeg_ir::codec::{Codec, DecodeDepth, DecodeOptions};
+
+    #[test]
+    fn an_off_catalog_source_with_a_dropped_edit_synthesizes_and_charges_displacement() {
+        let source = crate::test_support::container(
+            &crate::test_support::box_document("solidcraft/57"),
+            &[],
+        );
+        let (mut ir, _, fidelity) = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(&source),
+                &DecodeOptions {
+                    demand: DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap()
+            .into_parts();
+        ir.design.features[0].name = Some("RenamedBox".to_owned());
+        let plan = crate::test_support::encoder()
+            .plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(TargetRequest::Inherit))
+            .expect("off-catalog dropped edit synthesizes to default target");
+        let displaced = target_loss_kind(
+            cadmpeg_ir::loss_namespace!("solidcraft"),
+            SOURCE_DIALECT_DISPLACED,
+        );
+        assert!(
+            plan.report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == displaced),
+            "{:?}",
+            plan.report().losses
+        );
+    }
+}

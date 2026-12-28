@@ -553,3 +553,70 @@ pub(super) fn emit(
     });
     Ok(Some(body))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use cadmpeg_ir::annotations::AnnotationBuilder;
+    use cadmpeg_ir::brep::Topology;
+    use cadmpeg_ir::ids::IdentityKey;
+
+    use super::{emit, Brep, Sink, Tally};
+
+    #[test]
+    fn a_stated_edge_use_with_a_missing_loop_does_not_break_the_ring() {
+        let brep: Brep = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "version": 5,
+            "tolerance": 1.0e-6,
+            "regions": [{"shells": [], "void": true}],
+            "shells": [{"kind": "faces", "faces": [{"face": 0, "forward": true}], "wires": []}],
+            "faces": [{
+                "surface": {"kind": "plane", "origin": [0.0, 0.0, 0.0],
+                            "u_axis": [1.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0]},
+                "domain": [[0.0, 1.0], [0.0, 1.0]],
+                "loops": [{"kind": "edges", "edges": [{
+                    "edge": 0,
+                    "forward": true,
+                    "pcurve": {"kind": "spline", "knots": [0.0, 0.0, 1.0, 1.0],
+                               "points": [[0.0, 0.0], [1.0, 0.0]]}
+                }]}]
+            }],
+            "edges": [{
+                "curve": {"kind": "line", "start": [0.0, 0.0, 0.0], "end": [1.0, 0.0, 0.0]},
+                "interval": [0.0, 1.0],
+                "vertices": [0, 1],
+                "tolerance": 1.0e-6,
+                "uses": [
+                    {"face": 0, "loop": 0, "position": 0, "upper": true},
+                    {"face": 0, "loop": 9, "position": 0, "upper": false}
+                ]
+            }],
+            "vertices": [
+                {"point": [0.0, 0.0, 0.0], "tolerance": 1.0e-6},
+                {"point": [1.0, 0.0, 0.0], "tolerance": 1.0e-6}
+            ]
+        }))
+        .unwrap();
+        let mut geometry = Topology::default();
+        let mut annotations = AnnotationBuilder::default();
+        let mut tally = Tally::default();
+        crate::test_support::with_context(|ctx| {
+            let mut sink = Sink {
+                geometry: &mut geometry,
+                annotations: &mut annotations,
+                tally: &mut tally,
+            };
+            emit(ctx, &brep, &IdentityKey::from(0_usize), None, &mut sink).unwrap();
+        });
+        let ids: HashSet<_> = geometry.coedges.iter().map(|c| &c.id).collect();
+        for coedge in &geometry.coedges {
+            assert!(
+                ids.contains(&coedge.radial_next),
+                "broken radial ring: {} -> {}",
+                coedge.id,
+                coedge.radial_next
+            );
+        }
+    }
+}

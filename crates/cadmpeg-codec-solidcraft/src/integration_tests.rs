@@ -1240,6 +1240,28 @@ fn a_sweep_carries_its_orientation_twist_and_scale_and_keeps_rails_native() {
 }
 
 #[test]
+fn a_sweep_without_orientation_leaves_it_unstated() {
+    let path = json!({"id": 1, "name": "Path", "suppressed": false, "type": "sketch",
+        "plane": {"type": "origin", "name": "XZ"},
+        "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                              {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [0.0, 30.0]}],
+                   "curves": [{"id": "l1", "type": "line", "a": 1, "b": 2}], "constraints": []}});
+    let section = json!({"id": 2, "name": "Section", "suppressed": false, "type": "sketch",
+        "plane": {"type": "origin", "name": "XY"},
+        "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                              {"id": "c", "pos": [0.0, 0.0]}],
+                   "curves": [{"id": "c1", "type": "circle", "c": 1, "r": 2.0}], "constraints": []}});
+    let document = json!({"format": "solidcraft/57", "name": "Sweeps", "units": "mm", "params": [],
+        "features": [path, section,
+            {"id": 3, "name": "Sweep3", "suppressed": false,
+             "type": "sweep", "sketch": 2, "profiles": {"type": "all"}, "path_sketch": 1,
+             "path": ["l1"], "operation": "new_body"}]});
+    let features = features(&serde_json::to_vec(&document).unwrap());
+    let controls = &features[2]["definition"]["operation"]["value"]["controls"];
+    assert!(controls["orientation"].is_null(), "{controls}");
+}
+
+#[test]
 fn a_loft_carries_its_rails() {
     let line = |id: u64, name: &str, plane: &str, top: f64| {
         json!({"id": id, "name": name,

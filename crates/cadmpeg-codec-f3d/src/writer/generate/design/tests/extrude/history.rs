@@ -875,6 +875,35 @@ fn a_history_true_write_decodes_each_stored_state_and_a_base_feature_rewrite_cha
 }
 
 #[test]
+fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
+    use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimits};
+    use cadmpeg_ir::codec::write::{EncodeError, EncodeInput, Encoder};
+    let (ir, _) = with_a_second_extrude(Boolean::NewBody);
+    let (_, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
+    let extrudes = built_extrudes(&decoded);
+    let mut partial = decoded;
+    partial
+        .design
+        .features
+        .iter_mut()
+        .filter(|feature| extrudes.contains(&feature.id))
+        .for_each(|feature| feature.unstated = Some(Unstated::Members));
+    let refused = crate::F3dCodec.plan(
+        EncodeInput::new(&partial, None)
+            .with_missing_states(MissingStateForm::HistoryTrue)
+            .with_limits(ResourceLimits {
+                max_state_chain_depth: 0,
+                ..ResourceLimits::desktop()
+            }),
+    );
+    let Err(EncodeError::ResourceLimit(limit)) = &refused else {
+        panic!("a restated evaluation chain past the ceiling refuses the write: {refused:?}");
+    };
+    assert_eq!(limit.scope, LimitScope::Session);
+    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+}
+
+#[test]
 fn a_design_whose_stored_states_overrun_the_retained_allowance_decodes_without_them() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let (ir, _) = with_a_second_extrude(Boolean::NewBody);
