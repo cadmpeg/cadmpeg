@@ -352,65 +352,47 @@ pub(super) fn section_relation_length_dimension<'a>(
     matches!(dimension.dimension_type, 1..=5).then_some(dimension)
 }
 
-fn section_type5_radius_arc<'a>(
-    definition: &'a crate::feature::definitions::FeatureDefinition,
-    relation: &crate::feature::definitions::FeatureRelation,
-) -> Option<&'a crate::feature::definitions::FeatureSegment> {
-    (relation.relation_type == 5 && relation.sign == 1).then_some(())?;
-    section_relation_length_dimension(definition, relation)?;
-    let vectors = relation.operand_vectors?;
-    let [Some(first_point), Some(0), Some(second_point), Some(0)] = vectors[0] else {
-        return None;
-    };
-    let [Some(center), Some(10), Some(0), Some(1)] = vectors[1] else {
-        return None;
-    };
-    if vectors[2] != [Some(16), Some(15), Some(0), Some(0)] {
-        return None;
-    }
-    unique_section_radius_arc(
-        definition,
-        relation.dimension_id,
-        first_point,
-        second_point,
-        center,
-    )
-}
-
-fn section_type6_radius_arc<'a>(
-    definition: &'a crate::feature::definitions::FeatureDefinition,
-    relation: &crate::feature::definitions::FeatureRelation,
-) -> Option<&'a crate::feature::definitions::FeatureSegment> {
-    (relation.relation_type == 6 && relation.sign == 1).then_some(())?;
-    section_relation_length_dimension(definition, relation)?;
-    let vectors = relation.operand_vectors?;
-    let [Some(first_point), Some(second_point), Some(0), Some(1)] = vectors[0] else {
-        return None;
-    };
-    let [Some(center), Some(0), Some(0), Some(0)] = vectors[1] else {
-        return None;
-    };
-    if !vectors[2].iter().all(Option::is_some) {
-        return None;
-    }
-    unique_section_radius_arc(
-        definition,
-        relation.dimension_id,
-        first_point,
-        second_point,
-        center,
-    )
-}
-
 pub(in crate::decode) fn section_radius_relation_arc<'a>(
     definition: &'a crate::feature::definitions::FeatureDefinition,
     relation: &crate::feature::definitions::FeatureRelation,
 ) -> Option<&'a crate::feature::definitions::FeatureSegment> {
-    match relation.relation_type {
-        5 => section_type5_radius_arc(definition, relation),
-        6 => section_type6_radius_arc(definition, relation),
-        _ => None,
-    }
+    (relation.sign == 1).then_some(())?;
+    section_relation_length_dimension(definition, relation)?;
+    let vectors = relation.operand_vectors?;
+    let (first_point, second_point, center) = match relation.relation_type {
+        5 => {
+            let [Some(first_point), Some(0), Some(second_point), Some(0)] = vectors[0] else {
+                return None;
+            };
+            let [Some(center), Some(10), Some(0), Some(1)] = vectors[1] else {
+                return None;
+            };
+            if vectors[2] != [Some(16), Some(15), Some(0), Some(0)] {
+                return None;
+            }
+            (first_point, second_point, center)
+        }
+        6 => {
+            let [Some(first_point), Some(second_point), Some(0), Some(1)] = vectors[0] else {
+                return None;
+            };
+            let [Some(center), Some(0), Some(0), Some(0)] = vectors[1] else {
+                return None;
+            };
+            if !vectors[2].iter().all(Option::is_some) {
+                return None;
+            }
+            (first_point, second_point, center)
+        }
+        _ => return None,
+    };
+    unique_section_radius_arc(
+        definition,
+        relation.dimension_id,
+        first_point,
+        second_point,
+        center,
+    )
 }
 
 fn unique_section_radius_arc(
