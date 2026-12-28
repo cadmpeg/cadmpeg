@@ -42,6 +42,7 @@ pub(super) struct FaceDeltaSummary {
     pub(super) inserted: BTreeSet<i64>,
 }
 
+#[cfg(test)]
 impl FaceDeltaSummary {
     pub(super) fn updated(updated: &BTreeSet<i64>) -> Self {
         Self {
