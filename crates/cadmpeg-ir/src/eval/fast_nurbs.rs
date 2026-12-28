@@ -915,13 +915,14 @@ fn contract_kernel<
     v_sup: usize,
     pole_at: impl Fn(usize, usize) -> ([f64; 3], f64),
 ) -> Option<([Lanes; S], [f64; 3])> {
-    const POINT_FAST: bool = !ABS && S == 1 && L == 1;
+    // A nested `const` item cannot see the const parameters of this function.
+    let point_fast: bool = !ABS && S == 1 && L == 1;
     let (reference, _) = pole_at(u_basis.largest(), v_basis.largest());
     let mut v_lv = [[0.0_f64; CAP_V]; L];
     let mut v_ab = [[0.0_f64; CAP_V]; L];
     for level in 0..L {
         v_lv[level][..v_sup].copy_from_slice(&v_basis.levels[level][..v_sup]);
-        if !POINT_FAST {
+        if !point_fast {
             for (dst, src) in v_ab[level][..v_sup].iter_mut().zip(&v_lv[level][..v_sup]) {
                 *dst = src.abs();
             }
@@ -945,7 +946,7 @@ fn contract_kernel<
                 let sz = (point[2] - reference[2]) * weight;
                 let s = [sx, sy, sz, weight];
                 let m = [sx.abs(), sy.abs(), sz.abs(), weight];
-                if POINT_FAST {
+                if point_fast {
                     let blend = v_lv[0][b];
                     for (dst, &val) in along[0].sum.iter_mut().zip(&s) {
                         *dst += blend * val;
@@ -969,7 +970,7 @@ fn contract_kernel<
                     }
                 }
             }
-            if POINT_FAST {
+            if point_fast {
                 let blend = u_basis.levels[0][a];
                 for (dst, &val) in sums[0].sum.iter_mut().zip(&along[0].sum) {
                     *dst += blend * val;
@@ -1006,7 +1007,7 @@ fn contract_kernel<
                 }
             }
         }
-        if POINT_FAST {
+        if point_fast {
             sums[0].magnitude[3] = sums[0].sum[3];
         }
     } else {
@@ -1017,12 +1018,12 @@ fn contract_kernel<
             let mut m = 0.0_f64;
             for (&val, &ab) in v_lv[level][..v_sup].iter().zip(&v_ab[level][..v_sup]) {
                 s += val;
-                if !POINT_FAST {
+                if !point_fast {
                     m += ab;
                 }
             }
             unit_sum[level] = s;
-            unit_mag[level] = if POINT_FAST { s } else { m };
+            unit_mag[level] = if point_fast { s } else { m };
         }
         for a in 0..u_sup {
             let mut along_sum = [[0.0_f64; 3]; L];
@@ -1040,7 +1041,7 @@ fn contract_kernel<
                 let adx = dx.abs();
                 let ady = dy.abs();
                 let adz = dz.abs();
-                if POINT_FAST {
+                if point_fast {
                     let blend = v_lv[0][b];
                     along_sum[0][0] += blend * dx;
                     along_sum[0][1] += blend * dy;
@@ -1061,7 +1062,7 @@ fn contract_kernel<
                     }
                 }
             }
-            if POINT_FAST {
+            if point_fast {
                 let blend = u_basis.levels[0][a];
                 sums[0].sum[0] += blend * along_sum[0][0];
                 sums[0].sum[1] += blend * along_sum[0][1];
@@ -1114,7 +1115,7 @@ fn contract_kernel<
                 }
             }
         }
-        if POINT_FAST {
+        if point_fast {
             sums[0].magnitude[3] = sums[0].sum[3];
         }
     }
@@ -1253,20 +1254,20 @@ fn contract_from_patch_fixed<
         return None;
     }
     let [u_basis, v_basis] = bases;
-    contract_kernel::<
-        false,
-        false,
-        { !RATIONAL && S == 6 && L == 3 },
-        RATIONAL,
-        S,
-        L,
-        CUBIC_SUPPORT,
-        M,
-        V_SUP,
-    >(u_basis, v_basis, U_SUP, V_SUP, |a, b| {
+    let pole_at = |a, b| {
         let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
         (patch.poles[a][b], weight)
-    })
+    };
+    // A const-generic argument has to be one parameter, not an expression of several.
+    if !RATIONAL && S == 6 && L == 3 {
+        contract_kernel::<false, false, true, RATIONAL, S, L, CUBIC_SUPPORT, M, V_SUP>(
+            u_basis, v_basis, U_SUP, V_SUP, pole_at,
+        )
+    } else {
+        contract_kernel::<false, false, false, RATIONAL, S, L, CUBIC_SUPPORT, M, V_SUP>(
+            u_basis, v_basis, U_SUP, V_SUP, pole_at,
+        )
+    }
 }
 
 #[inline]
