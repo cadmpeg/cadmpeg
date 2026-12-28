@@ -253,6 +253,12 @@ macro_rules! store {
     ($name:ident table) => {
         |native, ctx, namespace, name| ArenaTable::store(&native.$name, ctx, namespace, name)
     };
+    ($name:ident optional) => {
+        |native, ctx, namespace, name| match native.$name.as_slice() {
+            [] => Ok(()),
+            rows => store_rows(ctx, namespace, name, rows),
+        }
+    };
     ($name:ident $kind:ident($store:expr)) => {
         $store
     };
@@ -287,6 +293,9 @@ macro_rules! merge {
     ($name:ident linked($id:expr); $($kind:tt)+) => {
         |target, source| merge_by_id(&mut target.$name, &source.$name, $id)
     };
+    ($name:ident source_only; optional) => {
+        |target, source| adopt(&mut target.$name, &source.$name)
+    };
     ($name:ident source_only; table) => {
         |target, source| adopt(&mut target.$name, &source.$name)
     };
@@ -315,7 +324,8 @@ macro_rules! arenas {
     };
 }
 
-// `table`: a field of `F3dNative` holds the records. `stored_by`: the field has
+// `table`: a field of `F3dNative` holds the records. `optional`: a table that
+// writes no arena without records. `stored_by`: the field has
 // its own writer. `apart`: the records are inside `asm_histories`.
 arenas! {
     act_component_links: table, source_only;
@@ -331,14 +341,14 @@ arenas! {
     asm_history_records: apart(store_history_records), source_only;
     body_native_keys: table, kept;
     body_visibilities: table, source_only, RootOnly, UntilStandalone;
-    cam_operation_definitions: table, source_only;
-    cam_operations: table, linked(|r| r.id.as_str());
-    cam_parameters: table, source_only;
-    cam_setup_definitions: table, source_only;
-    cam_setups: table, linked(|r| r.id.as_str());
-    cam_tool_definitions: table, source_only;
-    cam_tool_documents: table, source_only;
-    cam_tools: table, linked(|r| r.id.as_str());
+    cam_operation_definitions: optional, source_only;
+    cam_operations: optional, linked(|r| r.id.as_str());
+    cam_parameters: optional, source_only;
+    cam_setup_definitions: optional, source_only;
+    cam_setups: optional, linked(|r| r.id.as_str());
+    cam_tool_definitions: optional, source_only;
+    cam_tool_documents: optional, source_only;
+    cam_tools: optional, linked(|r| r.id.as_str());
     construction_recipes: table, kept, Validated;
     creation_timestamps: table, source_only, RootOnly;
     derived_references: table, source_only;

@@ -49,6 +49,21 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
     let names = cadmpeg_f3d_native::native::F3D_ARENA_NAMES;
     assert_eq!(names.len(), 101);
     assert!(names.is_sorted_by(|a, b| a < b));
+    for name in [
+        "design_inline_meshes",
+        "design_derived_contexts",
+        "cam_tool_documents",
+        "sketch_derivations",
+        "asm_face_boundaries",
+        "display_poses",
+        "design_intent_failures",
+        "design_hidden_occurrences",
+        "design_body_reference_tails",
+        "design_placement_constructions",
+        "design_sheet_metal_settings",
+    ] {
+        assert!(names.contains(&name), "{name}");
+    }
     let decoded = crate::test_support::native_fixture::decode_full_with_options(
         &f3d_with_smbh_and_protein(&synthetic_geometry_smbh()),
         &DecodeOptions::default(),
@@ -88,7 +103,11 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
             .keys()
             .map(cadmpeg_core::text::NonBlankString::as_str)
             .collect::<Vec<_>>(),
-        cadmpeg_f3d_native::native::F3D_ARENA_NAMES.to_vec()
+        cadmpeg_f3d_native::native::F3D_ARENA_NAMES
+            .iter()
+            .copied()
+            .filter(|name| !name.starts_with("cam_"))
+            .collect::<Vec<_>>()
     );
     for records in round_trip.arenas().values() {
         for record in records {
