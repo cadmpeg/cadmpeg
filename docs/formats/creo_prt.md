@@ -3463,7 +3463,8 @@ lane for `crv_id` and `feat_id`. `R0` and `R1` replay the named prototype fields
 `ref_geom[0]` and `ref_geom[1]` through the generic compact-integer lane, which
 likewise accepts the packed tier for values at least `0x4000`. The
 common `R0 = R1 = 0` form is the exact tail `00 00 e3`; nonzero reference
-geometry values replace the corresponding zero compact integer. These fields
+geometry values replace the corresponding zero compact integer, and the
+null token `f6` replaces it when the row states no reference. These fields
 are references, not curve parameters.
 
 After `e3`, a row can carry array-item linkage before its row terminator. The

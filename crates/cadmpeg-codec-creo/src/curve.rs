@@ -442,7 +442,7 @@ pub(crate) struct CurveParameterRecord {
     pub(crate) scalar_tokens: Vec<CurveParameterScalar>,
     pub(crate) references: Vec<CurveParameterReference>,
     pub(crate) opaque_spans: Vec<CurveParameterOpaqueSpan>,
-    pub(crate) reference_geometry: [u32; 2],
+    pub(crate) reference_geometry: [Option<u32>; 2],
     pub(crate) offset: usize,
     pub(crate) body_offset: usize,
     pub(crate) suffix_offset: usize,
@@ -6269,7 +6269,7 @@ struct FramedRow {
     end: usize,
     suffix_start: usize,
     suffix: [u32; 4],
-    reference_geometry: [u32; 2],
+    reference_geometry: [Option<u32>; 2],
     counted_body: bool,
     bare_matrix_body: bool,
 }
@@ -6279,7 +6279,7 @@ struct TopologySuffixCandidate {
     start: usize,
     faces: [Option<NonZeroU32>; 2],
     next_edges: [u32; 2],
-    reference_geometry: [u32; 2],
+    reference_geometry: [Option<u32>; 2],
 }
 
 impl TopologySuffixCandidate {
@@ -8508,20 +8508,24 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
     (fields.end <= suffix_start).then_some(fields)
 }
 
-fn curve_row_int(
+fn curve_row_int<T: From<u32>>(
     row: &[u8],
     offset: usize,
-    fallback: impl FnOnce(&[u8], usize) -> Option<(u32, usize)>,
-) -> Option<(u32, usize)> {
+    fallback: impl FnOnce(&[u8], usize) -> Option<(T, usize)>,
+) -> Option<(T, usize)> {
     if matches!(row.get(offset), Some(0xc0..=0xdf)) {
         let (value, end) = psb::packed_compact_int(row, offset)?;
-        return (value >= 0x4000).then_some((value, end));
+        return (value >= 0x4000).then_some((value.into(), end));
     }
     fallback(row, offset)
 }
 
 fn curve_row_packed_compact_int(row: &[u8], offset: usize) -> Option<(u32, usize)> {
     curve_row_int(row, offset, psb::compact_int)
+}
+
+fn curve_row_nullable_int(row: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
+    curve_row_int(row, offset, psb::nullable_compact_int)
 }
 
 fn curve_row_reference_id(row: &[u8], offset: usize) -> Option<(u32, usize)> {
@@ -8656,16 +8660,16 @@ fn topology_suffix_candidates(row: &[u8]) -> Option<[Option<TopologySuffixCandid
     (row.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let mut reference_geometry_candidates = Vec::new();
     if close.checked_sub(2).and_then(|start| row.get(start..close)) == Some(&[0, 0]) {
-        reference_geometry_candidates.push((close - 2, [0, 0]));
+        reference_geometry_candidates.push((close - 2, [Some(0); 2]));
     } else {
         for length in 2..=6 {
             let Some(start) = close.checked_sub(length) else {
                 continue;
             };
-            let Some((first, next)) = curve_row_packed_compact_int(row, start) else {
+            let Some((first, next)) = curve_row_nullable_int(row, start) else {
                 continue;
             };
-            let Some((second, end)) = curve_row_packed_compact_int(row, next) else {
+            let Some((second, end)) = curve_row_nullable_int(row, next) else {
                 continue;
             };
             if end == close {
