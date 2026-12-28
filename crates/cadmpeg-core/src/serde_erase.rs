@@ -759,7 +759,8 @@ impl<S: Serializer> ConcreteSerializer<'_, S> {
         &mut self,
         open: impl FnOnce(S) -> Result<C, S::Error>,
     ) -> Result<Box<CompoundOf<'_, C, S>>, SerError> {
-        let inner = self.outcome.check(open(self.take()?))?;
+        let result = open(self.take()?);
+        let inner = self.outcome.check(result)?;
         Ok(Box::new(ConcreteCompound {
             inner: Some(inner),
             outcome: self.outcome.reborrow(),
@@ -1905,12 +1906,15 @@ impl<'a, 'de, A, E: fmt::Display> ConcreteAccess<'a, 'de, A, E> {
         }
     }
 
-    fn check<T>(&mut self, result: Result<T, E>) -> Result<T, DeError> {
-        keep_error(self.error, result, DeError::inner)
+    fn check<T>(&mut self, call: impl FnOnce(&mut A) -> Result<T, E>) -> Result<T, DeError> {
+        keep_error(self.error, call(&mut self.inner), DeError::inner)
     }
 
-    fn check_some<T>(&mut self, result: Result<Option<T>, E>) -> Result<bool, DeError> {
-        Ok(self.check(result)?.is_some())
+    fn check_some<T>(
+        &mut self,
+        call: impl FnOnce(&mut A) -> Result<Option<T>, E>,
+    ) -> Result<bool, DeError> {
+        Ok(self.check(call)?.is_some())
     }
 
     fn into_check<T>(self, call: impl FnOnce(A) -> Result<T, E>) -> Result<T, DeError> {
@@ -1924,7 +1928,7 @@ impl<'de, A: SeqAccess<'de>> ErasedSeqAccess<'de> for ConcreteAccess<'_, 'de, A,
         &mut self,
         seed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<bool, DeError> {
-        self.check_some(self.inner.next_element_seed(WrapSeed(seed)))
+        self.check_some(|inner| inner.next_element_seed(WrapSeed(seed)))
     }
 
     fn erased_size_hint(&self) -> Option<usize> {
@@ -1937,14 +1941,14 @@ impl<'de, A: MapAccess<'de>> ErasedMapAccess<'de> for ConcreteAccess<'_, 'de, A,
         &mut self,
         seed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<bool, DeError> {
-        self.check_some(self.inner.next_key_seed(WrapSeed(seed)))
+        self.check_some(|inner| inner.next_key_seed(WrapSeed(seed)))
     }
 
     fn erased_next_value_seed(
         &mut self,
         seed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<(), DeError> {
-        self.check(self.inner.next_value_seed(WrapSeed(seed)))
+        self.check(|inner| inner.next_value_seed(WrapSeed(seed)))
     }
 
     fn erased_next_entry_seed(
@@ -1952,7 +1956,7 @@ impl<'de, A: MapAccess<'de>> ErasedMapAccess<'de> for ConcreteAccess<'_, 'de, A,
         kseed: &mut dyn ErasedDeserializeSeed<'de>,
         vseed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<bool, DeError> {
-        self.check_some(self.inner.next_entry_seed(WrapSeed(kseed), WrapSeed(vseed)))
+        self.check_some(|inner| inner.next_entry_seed(WrapSeed(kseed), WrapSeed(vseed)))
     }
 
     fn erased_size_hint(&self) -> Option<usize> {
@@ -2169,11 +2173,11 @@ impl<'de> Visitor<'de> for WrapVisitor<'_, 'de> {
     }
 
     fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        self.visit_de(deserializer, VisitEvent::Some)
+        self.visit_de(deserializer, |d| VisitEvent::Some(d))
     }
 
     fn visit_newtype_struct<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        self.visit_de(deserializer, VisitEvent::NewtypeStruct)
+        self.visit_de(deserializer, |d| VisitEvent::NewtypeStruct(d))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<(), A::Error> {

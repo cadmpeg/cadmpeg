@@ -543,6 +543,7 @@ enum Field {
 
 /// Reads a key with `deserialize_identifier`, as serde does. `None` is a key
 /// that the reader skips.
+#[derive(Clone, Copy)]
 struct FieldKey<'f>(&'f Adjacent);
 
 impl<'de> DeserializeSeed<'de> for FieldKey<'_> {
