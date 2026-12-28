@@ -239,7 +239,8 @@ fn nearest_distance_finds_a_narrow_dip_on_a_many_span_spline() {
     knots.push(f64::from(spans));
     let count = usize::try_from(spans).unwrap() + 1;
     let mut weighted = vec![[0.0, 1.0, 0.0]; count];
-    weighted[50] = [50.0, 0.0, 0.0];
+    // Span 47 (t = 47 / 100 = 0.47) sits strictly between 16-sample points 0.4375 and 0.5.
+    weighted[47] = [47.0, 0.0, 0.0];
     let curve = CurveGeometry::Bspline(BsplineCurve {
         rational: false,
         order: degree + 1,
@@ -248,7 +249,7 @@ fn nearest_distance_finds_a_narrow_dip_on_a_many_span_spline() {
         weights: vec![1.0; count],
         range: None,
     });
-    let d = nearest_distance(&curve, [0.0, f64::from(spans)], [50.0, 0.0, 0.0])
+    let d = nearest_distance(&curve, [0.0, f64::from(spans)], [47.0, 0.0, 0.0])
         .expect("nearest distance");
     assert!(d < 1.0e-6, "d = {d}");
 }
