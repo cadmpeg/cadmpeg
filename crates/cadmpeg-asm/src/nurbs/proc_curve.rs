@@ -2657,6 +2657,98 @@ fn skip_cone_bound(cur: &mut Cur<'_>) -> Option<()> {
     Some(())
 }
 
+/// Decode the ordered fields of an analytic surface `kind` from its origin
+/// through its last geometric scalar (and sense logical when `with_chart` is
+/// set) ([spec §6.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#62-analytic-surface-byte-layouts)).
+pub(crate) fn parse_analytic_surface(
+    kind: &str,
+    cur: &mut Cur<'_>,
+    with_chart: bool,
+) -> Option<(
+    cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    bool,
+    Option<SupportChart>,
+)> {
+    let origin = cur.take_position()?;
+    Some(match kind {
+        "plane" => {
+            let normal = cur.take_vector3()?;
+            let reference = cur.take_vector3()?;
+            let scale = Vector3::from(reference).norm();
+            let surface = analytic::plane(origin, normal, reference)?;
+            let chart = with_chart
+                .then(|| SupportChart::plane(cur.take_bool()?, scale))
+                .map(|c| c.ok_or(()))
+                .transpose()
+                .ok()?;
+            (surface, false, chart)
+        }
+        "cone" => {
+            let axis = cur.take_vector3()?;
+            let major = cur.take_vector3()?;
+            let (ratio, sine, cosine, u_scale) = if with_chart {
+                let ratio = cur.take_f64()?;
+                skip_cone_bound(cur)?;
+                skip_cone_bound(cur)?;
+                let sine = cur.take_f64()?;
+                let cosine = cur.take_f64()?;
+                let u_scale = cur.take_f64()?;
+                (ratio, sine, cosine, Some(u_scale))
+            } else {
+                let ratio = cur.take_f64().unwrap_or(1.0);
+                // Short/legacy cone records omit optional bound flags and `u_scale`.
+                for _ in 0..2 {
+                    if cur.take_bool() == Some(true) {
+                        cur.take_f64()?;
+                    }
+                }
+                let sine = cur.take_f64().unwrap_or(0.0);
+                let cosine = cur.take_f64().unwrap_or(1.0);
+                (ratio, sine, cosine, None)
+            };
+            let surface = analytic::cone(origin, axis, major, ratio, [sine, cosine])?;
+            let chart = with_chart
+                .then(|| SupportChart::cone(sine, cosine, ratio, u_scale?, cur.take_bool()?))
+                .map(|c| c.ok_or(()))
+                .transpose()
+                .ok()?;
+            (surface, cosine < 0.0, chart)
+        }
+        "sphere" => {
+            let radius = cur.take_f64()?;
+            let reference = cur.take_vector3()?;
+            let axis = cur.take_vector3()?;
+            let surface = analytic::sphere(origin, axis, reference, radius)?;
+            let chart = if with_chart {
+                Some(SupportChart::sphere(radius, cur.take_bool()?))
+            } else {
+                None
+            };
+            (surface, false, chart)
+        }
+        "torus" => {
+            let axis = cur.take_vector3()?;
+            let major_radius = cur.take_f64()?;
+            let minor_radius = cur.take_f64()?;
+            let reference = cur.take_vector3()?;
+            let surface = analytic::torus(origin, axis, reference, major_radius, minor_radius)?;
+            let chart = if with_chart {
+                Some(SupportChart::torus(
+                    major_radius,
+                    minor_radius,
+                    cur.take_bool()?,
+                ))
+            } else {
+                None
+            };
+            let inward = (minor_radius < 0.0)
+                != (major_radius < 0.0 && major_radius.abs() < minor_radius.abs());
+            (surface, inward, chart)
+        }
+        _ => return None,
+    })
+}
+
 /// Decode the fields of an analytic support `kind` from its origin through its
 /// sense logical into the neutral surface and the native chart of the pcurves
 /// on it ([spec §6.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#62-analytic-surface-byte-layouts)).
@@ -2665,53 +2757,8 @@ pub(crate) fn analytic_support(
     kind: &str,
     cur: &mut Cur<'_>,
 ) -> Option<(SurfaceGeometry, SupportChart)> {
-    let origin = cur.take_position()?;
-    let (surface, chart) = match kind {
-        "plane" => {
-            let normal = cur.take_vector3()?;
-            let reference = cur.take_vector3()?;
-            let scale = Vector3::from(reference).norm();
-            (
-                analytic::plane(origin, normal, reference)?,
-                SupportChart::plane(cur.take_bool()?, scale)?,
-            )
-        }
-        "cone" => {
-            let axis = cur.take_vector3()?;
-            let major = cur.take_vector3()?;
-            let ratio = cur.take_f64()?;
-            skip_cone_bound(cur)?;
-            skip_cone_bound(cur)?;
-            let sine = cur.take_f64()?;
-            let cosine = cur.take_f64()?;
-            let u_scale = cur.take_f64()?;
-            (
-                analytic::cone(origin, axis, major, ratio, [sine, cosine])?,
-                SupportChart::cone(sine, cosine, ratio, u_scale, cur.take_bool()?)?,
-            )
-        }
-        "sphere" => {
-            let radius = cur.take_f64()?;
-            let reference = cur.take_vector3()?;
-            let axis = cur.take_vector3()?;
-            (
-                analytic::sphere(origin, axis, reference, radius)?,
-                SupportChart::sphere(radius, cur.take_bool()?),
-            )
-        }
-        "torus" => {
-            let axis = cur.take_vector3()?;
-            let major_radius = cur.take_f64()?;
-            let minor_radius = cur.take_f64()?;
-            let reference = cur.take_vector3()?;
-            (
-                analytic::torus(origin, axis, reference, major_radius, minor_radius)?,
-                SupportChart::torus(major_radius, minor_radius, cur.take_bool()?),
-            )
-        }
-        _ => return None,
-    };
-    Some((SurfaceGeometry::Solved(surface), chart))
+    let (surface, _, chart) = parse_analytic_surface(kind, cur, true)?;
+    Some((SurfaceGeometry::Solved(surface), chart?))
 }
 
 #[derive(Clone)]

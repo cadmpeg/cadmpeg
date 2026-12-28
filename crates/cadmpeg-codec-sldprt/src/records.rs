@@ -2202,12 +2202,7 @@ pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
     {
         return None;
     }
-    match feature.source_value()? {
-        2 => Some(PrincipalPlane::Front),
-        3 => Some(PrincipalPlane::Top),
-        4 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
+    PrincipalPlane::from_ordinal(feature.source_value()?)
 }
 
 pub(crate) fn principal_plane_with_siblings(
@@ -2226,22 +2221,15 @@ pub(crate) fn principal_plane_with_siblings(
             })
         })
     };
-    let start = if complete_triplet(2) {
-        2
-    } else if complete_triplet(3) {
-        return None;
-    } else {
-        return principal_plane(feature);
-    };
+    if !complete_triplet(2) {
+        return (!complete_triplet(3))
+            .then(|| principal_plane(feature))
+            .flatten();
+    }
     if !is_builtin_plane(feature) {
         return None;
     }
-    match feature.source_value()?.checked_sub(start)? {
-        0 => Some(PrincipalPlane::Front),
-        1 => Some(PrincipalPlane::Top),
-        2 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
+    PrincipalPlane::from_ordinal(feature.source_value()?)
 }
 
 pub(crate) fn makes_curve(record: &Feature) -> bool {

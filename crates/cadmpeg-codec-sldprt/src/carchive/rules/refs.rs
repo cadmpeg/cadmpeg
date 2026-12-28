@@ -456,7 +456,7 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
 }
 
 /// The bytes of a handle-only reference before its back-reference.
-const HANDLE_ONLY_LEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+pub(crate) const HANDLE_ONLY_LEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
 /// The zero bytes between that back-reference and the handle run.
 const HANDLE_ONLY_ZEROS: usize = 14;
 /// The bytes from the start of a handle-only reference to its handle run.

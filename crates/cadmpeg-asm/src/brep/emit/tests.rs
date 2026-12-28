@@ -427,8 +427,8 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
         let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
         let records = [
             record(0, "face", refs(&[-1, -1, -1, -1, 1])),
-            record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
-            record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
+            record(1, "loop", refs(&[-1, -1, -1, -1, 2, 0])),
+            record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3, -1, 1])),
             record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
             record(4, "intcurve", curve_tokens),
         ];
@@ -551,8 +551,8 @@ fn decode_one_edge(curve_tokens: Vec<Token>) -> Result<AsmBrep, cadmpeg_core::Co
     let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
     let records = [
         record(0, "face", refs(&[-1, -1, -1, -1, 1, 6, -1, 5])),
-        record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
-        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
+        record(1, "loop", refs(&[-1, -1, -1, -1, 2, 0])),
+        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3, -1, 1])),
         record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
         record(4, "intcurve", curve_tokens),
         record(5, "unknown-surface", vec![]),
@@ -1789,6 +1789,101 @@ fn a_refused_blend_is_not_counted_as_partial() {
     };
     assert_eq!(emit(f64::INFINITY), None);
     assert_eq!(emit(2.0), Some(1));
+}
+
+#[test]
+fn partial_inline_pcurve_metadata_reports_dropped_tail_flags() {
+    use crate::brep::dense::{IdCache, ReachableBits, RecordTableView, R_PCURVE};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+
+    let pcurve = Record {
+        index: 1,
+        name: "pcurve".into(),
+        tokens: vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Long(0),
+            Token::True,
+            Token::True,
+            Token::False,
+            Token::True,
+            Token::False,
+            Token::Long(0),
+            Token::Long(0),
+        ]
+        .into(),
+        offset: 0,
+        len: 0,
+    };
+    let records = [pcurve];
+    let view = RecordTableView::new(None, &records).unwrap();
+    let mut reach = ReachableBits::new(&view, false);
+    reach.insert(0, R_PCURVE);
+    let mut carriers = Carriers::default();
+    carriers.pcurve_geo.insert(
+        crate::brep::PcurveRecordIndex(1),
+        PcurveGeometry::Line(LinePcurve::U_AXIS),
+    );
+    let mut id_cache = IdCache::new(crate::asm_format!("f3d"), &view);
+    let mut out = AsmBrep::default();
+    super::emit_pcurves_dense(
+        &mut out,
+        &records,
+        &view,
+        &mut carriers,
+        &mut reach,
+        &mut id_cache,
+    )
+    .unwrap();
+    assert_eq!(out.pcurves.len(), 1);
+    let losses = out.losses();
+    assert!(
+        !losses.is_empty(),
+        "four inline pcurve tail flags were dropped without a loss: {:?}",
+        out.pcurves[0].metadata
+    );
+}
+
+#[test]
+fn body_with_undecodable_transform_reports_a_loss() {
+    let source = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
+        .unwrap()
+        .replace(
+            "body $-1 -1 $-1 $1 $-1 $-1 #",
+            "body $-1 -1 $-1 $1 $-1 $20 #",
+        )
+        .replace(
+            "End-of-ASM-data \n",
+            "transform $-1 -1 1 0 0 0 1 0 0 0 1 0 0 0 0 no_rotate no_reflect no_shear #\nEnd-of-ASM-data \n",
+        );
+    let bytes = source.as_bytes();
+    let brep = crate::test_support::with_service_context(bytes, |ctx| {
+        let parsed = crate::sat::parse(ctx, bytes).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        crate::brep::decode_with_header(
+            ctx,
+            &parsed.records,
+            bytes,
+            Some(&header),
+            "stream",
+            crate::asm_format!("f3d"),
+            crate::brep::DecodePurpose::Model,
+        )
+        .expect("decode succeeds")
+    })
+    .expect("service context");
+    assert_eq!(brep.bodies.len(), 1);
+    assert!(brep.bodies[0].transform.is_none());
+    assert!(
+        brep.transform_hints.is_empty(),
+        "undecodable body transform must not emit transform_hints: {:?}",
+        brep.transform_hints
+    );
+    assert!(
+        !brep.losses().is_empty() || !brep.unknowns.is_empty(),
+        "undecodable body transform (scale=0) was silently dropped with no loss or retained record"
+    );
 }
 
 mod cached_blends;

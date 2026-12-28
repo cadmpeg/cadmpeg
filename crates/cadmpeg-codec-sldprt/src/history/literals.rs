@@ -273,6 +273,12 @@ pub(crate) struct DisplayNumber {
     pub(crate) rounding: f64,
 }
 
+/// Half a unit in the last place of a number shown with `places` decimal places.
+pub(crate) fn half_unit(places: u32) -> Option<f64> {
+    let places = i32::try_from(places).ok()?;
+    Some(0.5 * 10f64.powi(-places))
+}
+
 impl DisplayNumber {
     pub(crate) fn of(text: &str) -> Option<Self> {
         let body = DimensionText::of(text).number;
@@ -284,7 +290,7 @@ impl DisplayNumber {
             0.0
         } else {
             let places = body.split_once('.').map_or(0, |(_, places)| places.len());
-            0.5 * 10f64.powi(-i32::try_from(places).ok()?)
+            half_unit(u32::try_from(places).ok()?)?
         };
         Some(Self { number, rounding })
     }
@@ -298,7 +304,7 @@ impl DisplayNumber {
         let Some(places) = places else {
             return self;
         };
-        let rounding = i32::try_from(places).map_or(0.0, |places| 0.5 * 10f64.powi(-places));
+        let rounding = half_unit(places).unwrap_or(0.0);
         Self {
             rounding: self.rounding.min(rounding),
             ..self
