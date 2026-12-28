@@ -710,6 +710,27 @@ fn distribution_block(
     })
 }
 
+/// The distribution blocks that the bytes after the body references can state.
+/// The references end at `at` plus the offset of the zero run. The run has
+/// eight bytes, or four in the short form; the sentinel after the seed kind
+/// admits at most one of the two. The older payload form has no run.
+fn distribution_blocks(
+    bytes: &[u8],
+    at: usize,
+    form: PayloadForm,
+) -> impl Iterator<Item = DistributionBlock> + '_ {
+    const FOUR_ZERO_SHIFT: usize = 4;
+
+    let shifts: &[usize] = if form.older {
+        &[0]
+    } else {
+        &[0, FOUR_ZERO_SHIFT]
+    };
+    shifts
+        .iter()
+        .filter_map(move |&shift| distribution_block(bytes, at.checked_sub(shift)?, shift, form))
+}
+
 /// The keys of the suppressed instances in the payload suffix at `tail`. The
 /// suffix names the owner of the instance count, `scope`, and a seed group of
 /// `scope`, and its keys end at `end`.
@@ -947,7 +968,6 @@ fn exact_rectangular_pattern_distribution(
 ) -> Option<patterns::DesignRectangularPatternDistribution> {
     use crate::layout::rectangular_pattern_payload_distribution as layout;
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
-    const FOUR_ZERO_SHIFT: usize = 4;
 
     let first = directions.first().map(|direction| direction.record_index);
     let v_direction = first.filter(|_| {
@@ -982,10 +1002,7 @@ fn exact_rectangular_pattern_distribution(
     };
     let (bodies, bodies_end) =
         located_references_at(bytes.get(..end)?, head + layout::BODY_COUNT, form.typed)?;
-    let eight_zero_at = bodies_end.checked_sub(layout::ZERO_RUN)?;
-    if eight_zero_at.checked_add(form.block(layout::LEN))? > end {
-        return None;
-    }
+    let block_at = bodies_end.checked_sub(layout::ZERO_RUN)?;
     let mut untyped_body_references = 0_u32;
     for body in &bodies {
         let is_browser_node =
@@ -1000,17 +1017,7 @@ fn exact_rectangular_pattern_distribution(
             untyped_body_references = untyped_body_references.checked_add(1)?;
         }
     }
-    let zero_runs: &[usize] = if !form.older && head == after_prefix + 1 && bodies.len() == 1 {
-        &[0, FOUR_ZERO_SHIFT]
-    } else {
-        &[0]
-    };
-    let block = zero_runs
-        .iter()
-        .find_map(|&shift| {
-            distribution_block(bytes, eight_zero_at.checked_sub(shift)?, shift, form)
-        })
-        .filter(|block| block.tail == tail)?;
+    let block = distribution_blocks(bytes, block_at, form).find(|block| block.tail == tail)?;
     let counts = [construction.u_count(), construction.v_count()];
     if u64::from(block.instances) != u64::from(counts[0]) * u64::from(counts[1]) {
         let references = (block.instances_at..tail)
@@ -1771,11 +1778,13 @@ fn exact_circular_pattern_payload(
                 }
                 let (block, suppressed) = [false, true].into_iter().find_map(|older| {
                     let form = PayloadForm { older, ..form };
-                    let block = distribution_block(bytes, at, 0, form)
-                        .filter(|block| block.total_extent.value && block.instances == count)?;
-                    let suppressed =
-                        payload_suffix(bytes, block.tail, end, form, scope, count_owner)?;
-                    Some((block, suppressed))
+                    distribution_blocks(bytes, at, form)
+                        .filter(|block| block.total_extent.value && block.instances == count)
+                        .find_map(|block| {
+                            let suppressed =
+                                payload_suffix(bytes, block.tail, end, form, scope, count_owner)?;
+                            Some((block, suppressed))
+                        })
                 })?;
                 let keys = &suppressed.value;
                 if keys
