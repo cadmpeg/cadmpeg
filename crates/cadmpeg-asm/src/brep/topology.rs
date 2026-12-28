@@ -852,8 +852,8 @@ pub(super) fn classify_edge_curve_senses_dense(
             continue;
         }
         let flag = match sense_at(edge, 9) {
-            Sense::Reversed => R_CURVE_REVERSED_USE,
-            Sense::Forward => R_CURVE_FORWARD_USE,
+            cadmpeg_ir::topology::Sense::Reversed => R_CURVE_REVERSED_USE,
+            cadmpeg_ir::topology::Sense::Forward => R_CURVE_FORWARD_USE,
         };
         reach.insert(c_pos, flag);
     }

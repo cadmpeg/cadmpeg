@@ -1480,6 +1480,8 @@ mod tests {
 
     #[test]
     fn decode_surface_reads_short_cone_record_without_u_scale_or_bounds() {
+        use crate::sab::{Record, Token};
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
         let short_cone = Record {
             index: 1,
             name: "cone-surface".into(),
