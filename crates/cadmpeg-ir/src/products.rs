@@ -620,7 +620,7 @@ impl crate::document::CadIr {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         document_id: ProductDefinitionId,
         roots: &[ProductDefinitionId],
-        placement: RootPlacement<'_>,
+        placement: &mut RootPlacement<'_>,
         mut occurrence_id: impl FnMut(usize) -> OccurrenceId,
     ) -> Result<Option<usize>, cadmpeg_core::CodecError> {
         let mut document = ProductDefinition::root(document_id, ExternalDocument::default());
