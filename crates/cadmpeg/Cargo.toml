@@ -44,6 +44,7 @@ default = [
   "inventor",
   "ironcad",
   "jt",
+  "nwd",
   "nx",
   "onshape",
   "openscad",
@@ -51,6 +52,7 @@ default = [
   "pln",
   "prc",
   "pvz",
+  "qif",
   "rhino",
   "rvt",
   "sat",
@@ -62,8 +64,10 @@ default = [
   "solidcraft",
   "solidedge",
   "step",
+  "svg",
   "u3d",
   "usd",
+  "vda",
   "vwx",
   "wire",
   "xt",
@@ -96,6 +100,7 @@ iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
+nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 openscad = ["cadmpeg-registry/openscad"]
@@ -103,6 +108,7 @@ plasticity = ["cadmpeg-registry/plasticity"]
 pln = ["cadmpeg-registry/pln"]
 prc = ["cadmpeg-registry/prc"]
 pvz = ["cadmpeg-registry/pvz"]
+qif = ["cadmpeg-registry/qif"]
 rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]
 rvt = ["cadmpeg-registry/rvt"]
 sat = ["cadmpeg-registry/sat"]
@@ -114,8 +120,10 @@ slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
+svg = ["cadmpeg-registry/svg"]
 u3d = ["cadmpeg-registry/u3d"]
 usd = ["cadmpeg-registry/usd"]
+vda = ["cadmpeg-registry/vda"]
 vwx = ["cadmpeg-registry/vwx"]
 wire = ["cadmpeg-registry/wire"]
 xt = ["cadmpeg-registry/xt"]

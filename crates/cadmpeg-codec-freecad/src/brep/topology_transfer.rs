@@ -77,6 +77,29 @@ pub(crate) fn transfer(
     cadmpeg_brep::topology_transfer::transfer(ctx, ir, payload_ref, source_object, &profile, losses)
 }
 
+pub(crate) fn transfer_selection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: &ShapePayloadRecord,
+    source_object: &str,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    let profile = freecad_profile();
+    let payload_ref = BrepPayloadRef {
+        id: &payload.id,
+        property: &payload.property,
+        payload: &payload.payload,
+    };
+    cadmpeg_brep::topology_transfer::transfer_selection(
+        ctx,
+        ir,
+        payload_ref,
+        source_object,
+        &profile,
+        losses,
+    )
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
 
