@@ -597,3 +597,21 @@ fn ref_plane_origin_proxies_resolve_for_every_variant_with_the_high_bit() {
         );
     }
 }
+
+#[test]
+fn source_slots_are_found_at_each_tail_length() {
+    let whole = [vec![0_u8; 8], slotted_ref_plane_proxy(536, false, 20)].concat();
+    for (tail, source) in [
+        (176, Some(20)),
+        (172, Some(20)),
+        (164, Some(20)),
+        (160, Some(20)),
+        (150, None),
+    ] {
+        let bytes = &whole[..whole.len() - (176 - tail)];
+        assert_eq!(super::ref_plane_source_id(bytes), source, "tail {tail}");
+    }
+    let mut unequal = whole;
+    unequal[536 - 148 + 8] = 21;
+    assert_eq!(super::ref_plane_source_id(&unequal), None);
+}

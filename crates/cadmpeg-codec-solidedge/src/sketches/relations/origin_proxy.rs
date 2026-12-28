@@ -5,13 +5,13 @@
 //! - a `CLSID_JMCoordinateSystem` (`0x06 vv C0 02` header, selector `0x40`)
 //!   whose world origin projects onto the sketch frame origin `(0, 0)`,
 //! - a `CLSID_JMCoordinateSystem` (`0x02 vv 43 02` header, selector `0x1`,
-//!   standard or extended header with duplicated source slots at `len - 176`
-//!   and `len - 148` matching `hdr + 5`) whose world origin projects onto
+//!   standard or extended header with duplicated source slots near its end
+//!   matching `hdr + 5`) whose world origin projects onto
 //!   `(0, 0)` of the sketch frame or, for an unlisted coordinate system at the
 //!   world origin, onto the projected principal origin, or
 //! - a `ReferencePlaneObject` (`0x04 vv 48 00` header, selector `0x20`,
 //!   legacy offsets `368`/`396` or standard/extended header with duplicated
-//!   source slots at `len - 176` and `len - 148`) perpendicular to the sketch
+//!   source slots near its end) perpendicular to the sketch
 //!   plane whose stored origin projects onto the sketch frame origin `(0, 0)`.
 
 use cadmpeg_core::decode::View;
@@ -76,11 +76,11 @@ const CSYS_SOURCE_FIRST: usize = 384;
 const CSYS_SOURCE_SECOND: usize = 412;
 const REF_PLANE_SOURCE_FIRST: usize = 368;
 const REF_PLANE_SOURCE_SECOND: usize = 396;
-/// Distances from the end of a slotted `ReferencePlaneObject` or
-/// `CLSID_JMCoordinateSystem` proxy to its duplicated `0x10 0x8000_0000`
-/// source-object slot headers.
-const REF_PLANE_SLOT_FIRST_FROM_END: usize = 176;
-const REF_PLANE_SLOT_SECOND_FROM_END: usize = 148;
+/// Distances from the first of the duplicated source slots of a
+/// `ReferencePlaneObject` or `CLSID_JMCoordinateSystem` proxy to its end
+/// (§5.5).
+const SOURCE_SLOT_FROM_END: [usize; 4] = [176, 172, 164, 160];
+const SOURCE_SLOT_STRIDE: usize = 28;
 
 /// Distance from the end of a `CLSID_JMCoordinateSystem` object (base or user)
 /// to its 13-`f64` world transform (`9 R + 3 t + 1.0`) (§8.2).
@@ -141,18 +141,12 @@ fn slotted_source_id(bytes: &[u8], expected_header: ProxyHeader) -> Option<(usiz
     if proxy_header(bytes, hdr_off)? != expected_header {
         return None;
     }
-    if bytes.len() >= REF_PLANE_SLOT_FIRST_FROM_END {
-        let slot1 = bytes.len() - REF_PLANE_SLOT_FIRST_FROM_END;
-        let slot2 = bytes.len() - REF_PLANE_SLOT_SECOND_FROM_END;
-        if let (Some(first), Some(second)) =
-            (typed_one_slot(bytes, slot1), typed_one_slot(bytes, slot2))
-        {
-            if first != 0 && first == second {
-                return Some((hdr_off, first));
-            }
-        }
-    }
-    None
+    SOURCE_SLOT_FROM_END.iter().find_map(|&from_end| {
+        let slot = bytes.len().checked_sub(from_end)?;
+        let first = typed_one_slot(bytes, slot)?;
+        let second = typed_one_slot(bytes, slot + SOURCE_SLOT_STRIDE)?;
+        (first != 0 && first == second).then_some((hdr_off, first))
+    })
 }
 
 fn ref_plane_source_id(bytes: &[u8]) -> Option<u32> {

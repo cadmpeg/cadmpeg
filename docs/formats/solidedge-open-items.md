@@ -733,7 +733,7 @@ relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
 profile points), and `0x0e vv 20 00` headers; `CLSID_JOffsetCns2d` pairs proxy
 sources with projected or offset sketch curves. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
-`16` or `20` with duplicated source slots at `len - 176` and `len - 148`
+`16` or `20` with duplicated source slots near its end
 matching the identifier after the tag), and perpendicular reference-plane
 proxies (`0x04 vv 48 00`, selector `0x20`, legacy offsets `368`/`396` or
 slotted header at offset `16` or `20`) whose origins project onto `(0, 0)` of
@@ -742,8 +742,8 @@ the sketch frame resolve to `Operand::Frame(PrincipalEntity::Origin)` in
 geometrically confirmed; an unlisted slotted `0x02 vv 43 02` coordinate system
 at the world origin projects as `Operand::Model(PrincipalEntity::Origin)` when
 off the sketch frame origin. Perpendicular reference-plane proxies (`C8 04 vv 48 00`
-at offset `16` or `20` with duplicated source-plane slots at `len - 176` and
-`len - 148`) referencing a principal plane or earlier listed datum plane also
+at offset `16` or `20` with duplicated source-plane slots near
+its end) referencing a principal plane or earlier listed datum plane also
 resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 `CLSID_JColinear2d`, `CLSID_JPointOn2d`, `CLSID_JTangent2d`, and linear
 `CLSID_JDim` when geometrically confirmed. The neutral IR `Operand::Model` carries

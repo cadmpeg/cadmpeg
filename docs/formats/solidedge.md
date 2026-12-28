@@ -1225,14 +1225,14 @@ of a sketch curve. In the tags below, `vv` is the variant byte of §7.6:
   (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
   selector `0x20` and equal source object identifiers either at offsets 368
   and 396 (non-extended header) or in duplicated `0x10 0x80000000` typed
-  slots at 176 and 148 bytes before the end of the proxy, naming a
+  slots near the end of the proxy, naming a
   `ReferencePlaneObject` perpendicular to the sketch plane whose stored origin
   projects onto `(0, 0)` of the sketch frame.
 - A proxy carrying the five-byte tag `0xC8 0x02 0xvv 0x43 0x02` at offset 16
   (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
   selector `0x1` and equal source object identifiers in duplicated
-  `0x10 0x80000000` typed slots at 176 and 148 bytes before the end of the
-  proxy matching the `u32` immediately after the five-byte tag, naming a
+  `0x10 0x80000000` typed slots near the end of the proxy, matching the `u32`
+  immediately after the five-byte tag, naming a
   `CLSID_JMCoordinateSystem`. When the coordinate-system origin projects onto
   `(0, 0)` of the sketch frame, the proxy projects as
   `Operand::Frame(PrincipalEntity::Origin)`. When the coordinate system is
@@ -1379,8 +1379,10 @@ one set project as ordinary constraints in that sketch. A
 `CLSID_JMTopologyProxy` referencing a `ReferencePlaneObject` stores header
 `C8 04 vv 48 00` at offset `16` (or offset `20` when bit 31 of the `u32` flags
 at offset `8` is set) and duplicated `0x10 0x80000000` source-plane slot
-headers at `len - 176` and `len - 148`. When the referenced plane is a
-principal plane or an earlier listed datum plane perpendicular to the sketch
+headers. The first starts 176, 172, 164 or 160 bytes before the end of the
+proxy, and the second starts 28 bytes after the first. A coordinate-system
+proxy with typed slots stores them in the same places. When the referenced
+plane is a principal plane or an earlier listed datum plane perpendicular to the sketch
 plane, its intersection line resolves to `Operand::Frame(XAxis / YAxis)` when
 coincident with a sketch axis and to `Operand::Model` otherwise, projecting
 geometrically verified `CLSID_JColinear2d`, `CLSID_JPointOn2d`,
