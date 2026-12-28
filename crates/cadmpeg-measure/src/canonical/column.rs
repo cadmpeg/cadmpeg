@@ -29,7 +29,7 @@ enum ColumnCarrier<'a> {
     None,
     AnalyticTrig(f64, f64),
     Isoline(Box<Isoline<'a>>),
-    Canal(CanalColumn),
+    Canal(Box<CanalColumn>),
 }
 
 pub(crate) struct Column<'a, 'ir> {
@@ -212,7 +212,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
                     None => ColumnCarrier::None,
                 }
             }
-            Chart::Canal(c) => ColumnCarrier::Canal(c.column(eval, u)?),
+            Chart::Canal(c) => ColumnCarrier::Canal(Box::new(c.column(eval, u)?)),
             Chart::Cylinder(_) | Chart::Cone(_) | Chart::Sphere(_) => {
                 let (s, c) = u.sin_cos();
                 ColumnCarrier::AnalyticTrig(s, c)
