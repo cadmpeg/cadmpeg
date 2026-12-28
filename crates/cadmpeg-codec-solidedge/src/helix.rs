@@ -27,8 +27,8 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::{
-    axis_at, axis_length_at, output, positive_length, profile_of_selection, slot, FeatureSlots,
-    Profile, KIND_FINITE, KIND_FROM_TO,
+    axis_at, axis_length_at, finite_kind, output, positive_length, profile_of_selection, slot,
+    FeatureSlots, Profile, KIND_FROM_TO,
 };
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
@@ -155,11 +155,7 @@ fn helix(
     if is(kind, KIND_FROM_TO) {
         return Err(HelixError::FromTo("From/To limits remain native: the reverse-side parallel plane sets the extent; turns follow the extent at the stored pitch. The normal-side plane gives no body".to_owned()));
     }
-    if !is(kind, KIND_FINITE) {
-        return Err(HelixError::Unread(format!(
-            "the extent kind {kind} of a helix is not 13"
-        )));
-    }
+    finite_kind(kind).map_err(HelixError::Unread)?;
     let from = slots.scalar(helix_options::START_END, "start end", Double)?;
     let reversed = if is(from, FROM_START) {
         false

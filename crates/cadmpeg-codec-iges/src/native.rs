@@ -4990,7 +4990,12 @@ pub(crate) fn store(
         &mut overdeclared_counts,
         global.global_table(),
     )?;
-    let fem_entities = fem::build(directory, &by_directory, &parameter_resolver)?;
+    let fem_entities = fem::build(
+        directory,
+        &by_directory,
+        &parameter_resolver,
+        &mut overdeclared_counts,
+    )?;
     let occurrence_matrices = global
         .length_context()
         .map(|context| context.matrix_context());
