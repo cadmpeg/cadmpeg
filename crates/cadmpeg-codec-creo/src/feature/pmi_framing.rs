@@ -456,7 +456,7 @@ fn point(mut view: View<'_>) -> Option<View<'_>> {
             0xe4..=0xe6 if coordinates > 0 => {
                 let at = view.read_len().checked_sub(1)?;
                 let (count, _) = crate::psb::repeat_run(view.window(), at, |_, _| None)?;
-                u8::try_from(count)?
+                u8::try_from(count).ok()?
             }
             _ => {
                 crate::scalar::frame_scalar(head, &mut view)?;
