@@ -1074,7 +1074,7 @@ fn omitted_text_excludes_properties_removed_by_without_unresolved() {
 }
 
 #[test]
-fn export_reports_writer_record_omitted_when_xml_drops_control_chars() {
+fn export_holds_source_and_reports_edit_dropped_when_xml_drops_control_chars() {
     let xml = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="Part::Box" name="Box"/></Objects><ObjectData Count="1"><Object name="Box"><Properties Count="1"><Property name="Label" type="App::PropertyString"><String value="old"/></Property></Properties></Object></ObjectData></Document>"#;
     let decoded = FcstdCodec
         .decode(
@@ -1103,15 +1103,23 @@ fn export_reports_writer_record_omitted_when_xml_drops_control_chars() {
         .plan(EncodeInput::new(&ir, None))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("write control char edit");
-    let code = crate::loss::FreecadLossCode::WriterRecordOmitted
+    let dropped = export_messages(&report, "edit.dropped");
+    assert!(
+        dropped
+            .iter()
+            .any(|message| message.contains(property_id.as_str())),
+        "expected edit.dropped for {property_id}: {:?}",
+        report.losses
+    );
+    let omitted_code = crate::loss::FreecadLossCode::WriterRecordOmitted
         .note("")
         .code;
     assert!(
-        report.losses.iter().any(|loss| loss.code == code),
-        "expected WriterRecordOmitted for dropped control char in {property_id}: {:?}",
+        !report.losses.iter().any(|loss| loss.code == omitted_code),
+        "must not emit WriterRecordOmitted when source value is kept: {:?}",
         report.losses
     );
     let document = String::from_utf8(entry_payloads(&bytes)["Document.xml"].clone())
         .expect("UTF-8 Document.xml");
-    assert!(document.contains(r#"value="ab""#), "{document}");
+    assert!(document.contains(r#"value="old""#), "{document}");
 }
