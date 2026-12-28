@@ -382,4 +382,10 @@ fn sweep_options_guard_scale_thin_and_zero_lead() {
     zero_lead.native_payload = payload.into();
     let read = read::path(&zero_lead, 0..zero_lead.native_payload.len());
     assert_eq!(read.operand().and_then(|op| op.radius_mm), Some(4.0));
+
+    // Six non-zero bytes between the 8x 0xff suffix and sweep_options must be rejected.
+    let mut garbage_lead = input.lane.clone();
+    garbage_lead.native_payload[opt - 1] = 1;
+    let read = read::path(&garbage_lead, 0..garbage_lead.native_payload.len());
+    assert_eq!(read.operand().and_then(|op| op.radius_mm), None);
 }

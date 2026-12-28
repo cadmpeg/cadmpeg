@@ -1090,6 +1090,7 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests {
     use super::refplndata;
+    use crate::carchive::reader::Stop;
     use crate::test_support::carchive::reader_over;
 
     #[test]
@@ -1116,7 +1117,11 @@ mod tests {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut reader = reader_over(&ctx, &bytes);
         reader.open.push(("moRefAtAngleData_c".into(), 0));
-        assert!(refplndata(&mut reader).is_err());
+        let err = refplndata(&mut reader).expect_err("truncated handle run must error");
+        assert!(
+            matches!(err, Stop::Bad(ref msg) if msg.contains("handle run")),
+            "unexpected error: {err:?}"
+        );
         assert!(!reader.st.sk.byref());
     }
 }

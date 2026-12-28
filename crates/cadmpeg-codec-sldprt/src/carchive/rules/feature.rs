@@ -227,7 +227,9 @@ fn head_end_len(r: &Reader<'_>) -> Option<usize> {
 /// is below [`NAMED_STRING_VERSION`]. A later file writes 66.
 const RADIUS_ZEROS_BEFORE_10000: usize = 62;
 
-/// `moBlend_c` delegates to `loft::loft` in dispatch.
+/// Reads a mesh body or mesh container feature: its feature header, an optional
+/// head skip, its ten-f64 extent, its trailing word, and an optional zero u32,
+/// and notes the feature as holding an imported mesh.
 pub(crate) fn mesh_feature(
     r: &mut Reader<'_>,
     class: &str,
@@ -3240,7 +3242,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         }
         r.p = j;
         let prefer_262 = pc != "moScalerParameter_c" && pc != "moIntegerParameter_c";
-        let object = dimension::placement_with(r, prefer_262, true, true)?;
+        let object = dimension::placement_with(r, prefer_262, true)?;
         record(r, entry.as_ref(), &name, &val, value_at, oid);
         if let Some(object) = object {
             return Ok(V::map([
@@ -5254,12 +5256,14 @@ pub(crate) fn skip_counted_ptrs(r: &mut Reader<'_>, max: u16, what: &str) -> Res
     Ok(count)
 }
 
+const READ_VALUES_PREALLOC_CAP: usize = 1024;
+
 pub(crate) fn read_values<'a, T: Into<V>>(
     r: &mut Reader<'a>,
     n: usize,
     mut read: impl FnMut(&mut Reader<'a>) -> Res<T>,
 ) -> Res<Vec<V>> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(n.min(READ_VALUES_PREALLOC_CAP));
     for _ in 0..n {
         out.push(read(r)?.into());
     }
@@ -6814,7 +6818,7 @@ pub(crate) fn framed_data(r: &mut Reader<'_>) -> Res<V> {
 const FRAMED_FEATURE_DATA: &[&str] = &["moPMarkRecord_c", "moDeleteBodyData_c", "moBendingData_c"];
 
 const TOOLBOX_DATA: &[&str] = &["moToolboxPartSpecArray_c", "moSmartPartData_c"];
-pub(crate) const TOOLBOX_SPECS: u16 = 4096;
+pub(crate) const COUNTED_PTR_LIMIT: u16 = 4096;
 /// The zero bytes in a smart part's data between its name and its i32 `-1`.
 const SMART_PART_ZEROS: usize = 20;
 
@@ -6832,7 +6836,8 @@ fn toolbox_data_at(r: &Reader<'_>, q: usize) -> bool {
     if isclass(r, q, &["moSmartPartData_c"]).unwrap_or(false) {
         return r.eq(body, &STRING_MARKER);
     }
-    r.pu16(body).is_ok_and(|n| (1..=TOOLBOX_SPECS).contains(&n))
+    r.pu16(body)
+        .is_ok_and(|n| (1..=COUNTED_PTR_LIMIT).contains(&n))
         && isclass(r, body + 2, &["moToolboxPartSpec_c"]).unwrap_or(false)
 }
 
@@ -7213,12 +7218,17 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     let plane = r.ptr(None);
     r.st.sk.set_mirror(false);
     let plane = plane?;
-    if let (V::Str(name), Some(plane)) = (n.get("name"), r.entity_from(plane_at)) {
+    let mirror_index = if let (V::Str(name), Some(plane)) = (n.get("name"), r.entity_from(plane_at))
+    {
         r.mirrors.push(WalkedMirror {
             name: name.clone(),
             plane,
+            stored_plane: None,
         });
-    }
+        Some(r.mirrors.len() - 1)
+    } else {
+        None
+    };
     if plane.obj_class() == Some("moSingleFaceRef_w")
         && !isclass(r, r.p, &["moMatrixIndexHelper_c"])?
     {
@@ -7286,12 +7296,28 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
             ("slots", V::from(slots)),
         ]));
     }
+    let mut stored_plane = None;
     match r.u32()? {
         0 => {}
         1 => {
-            f64s(r, 6)?;
+            let point = [r.f64()?, r.f64()?, r.f64()?];
+            let normal = [r.f64()?, r.f64()?, r.f64()?];
+            stored_plane = Some((point, normal));
         }
         _ => return Err(bad("mirror body plane flag")),
+    }
+    if let Some((point, normal)) = stored_plane {
+        if let Some(index) = mirror_index {
+            r.mirrors[index].stored_plane = Some((point, normal));
+        }
+        n.set(
+            "plane_point",
+            list(point.into_iter().map(V::from).collect()),
+        );
+        n.set(
+            "plane_normal",
+            list(normal.into_iter().map(V::from).collect()),
+        );
     }
     Ok(V::map([
         ("n", n),
@@ -7748,8 +7774,7 @@ pub(crate) fn framed_tail_from(
             reader.p = end;
             continue;
         }
-        let first_next = next_object_within(reader, reader.p, reach)?;
-        if let Some(end) = named_frame_end(reader, reach, first_next) {
+        if let Some(end) = named_frame_end(reader, reach) {
             // A name, a u32, byte `1`, a frame of twelve f64 and f64 `1`: no objects among them.
             reader.p = end;
             continue;
@@ -7780,6 +7805,7 @@ pub(crate) fn framed_tail_from(
             reader.p = end;
             continue;
         }
+        let first_next = next_object_within(reader, reader.p, reach)?;
         if let Some(at) = blob_around_next(reader, reach, first_next) {
             reader.p = at;
             super::sketch::blob(reader)?;
@@ -7879,7 +7905,7 @@ const ID_LISTS_GAP: usize = 6;
 
 /// The end of a named frame within `reach` bytes with no object before it: a
 /// `CString`, a u32, byte `1`, twelve f64 and f64 `1`.
-fn named_frame_end(r: &Reader<'_>, reach: usize, first_next: Option<usize>) -> Option<usize> {
+fn named_frame_end(r: &Reader<'_>, reach: usize) -> Option<usize> {
     let mut from = r.p;
     while let Some(at) = r.find(&STRING_MARKER, from, r.p + reach) {
         from = at + 1;
@@ -7888,7 +7914,7 @@ fn named_frame_end(r: &Reader<'_>, reach: usize, first_next: Option<usize>) -> O
         };
         let end = values + NAMED_FRAME_VALUES;
         if r.byte(values + 4).is_ok_and(|b| b == 1) && frame_end(r, values + 4) == Some(end) {
-            return first_next.is_none_or(|next| next >= at).then_some(end);
+            return (!(r.p..at).any(|q| objat(r, q))).then_some(end);
         }
     }
     None

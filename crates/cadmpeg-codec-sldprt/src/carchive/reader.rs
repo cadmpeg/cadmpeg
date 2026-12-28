@@ -986,6 +986,8 @@ impl WalkedFill {
 pub(crate) struct WalkedMirror {
     pub(crate) name: String,
     pub(crate) plane: WalkedEntity,
+    /// The mirror plane's stored point and normal when the trailing flag is `1`.
+    pub(crate) stored_plane: Option<([f64; 3], [f64; 3])>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

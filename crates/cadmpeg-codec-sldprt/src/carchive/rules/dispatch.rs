@@ -76,6 +76,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSurfaceBodyRef_w" => |r| feature::bodyref(r),
         "moDerivedFeatRef_w" => |r| refs::derivedfeatref(r),
         "moBendSketchLineData_c" => |r| feature::bendsketchline(r),
+        // moBlend_c shares loft::loft as its sole rule reader.
         "moBlend_c" => |r| {
             let value = feature::loft::loft(r)?;
             feature::loft::note_merge(r);
@@ -294,9 +295,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDelFace_c" => |r| feature::framedfeature(r),
         "moDelFaceData_c" => |r| contact::delfacedata(r),
         "moOffsetSurfData_c" => |r| contact::delfacedata(r),
-        "moCurveContact_c" => {
-            |r| feature::counted_ptrs(r, feature::TOOLBOX_SPECS, "curve contact count").map(V::from)
-        }
+        "moCurveContact_c" => |r| {
+            feature::counted_ptrs(r, feature::COUNTED_PTR_LIMIT, "curve contact count").map(V::from)
+        },
         "moCurveContactData_c" => |r| contact::curvecontactdata(r),
         "moContactData_c" => |r| contact::contactdata(r),
         "moFillRefSurface_c" => |r| feature::framedfeature(r),
@@ -433,7 +434,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moReference_c" => |r| feature::component_reference(r),
         "moReferencePattern_c" => |r| feature::component_reference(r),
         "moToolboxPartSpecArray_c" => |r| {
-            feature::counted_ptrs(r, feature::TOOLBOX_SPECS, "toolbox specification count")
+            feature::counted_ptrs(r, feature::COUNTED_PTR_LIMIT, "toolbox specification count")
                 .map(V::from)
         },
         "moToolboxPartSpec_c" => |r| feature::toolbox_spec(r),

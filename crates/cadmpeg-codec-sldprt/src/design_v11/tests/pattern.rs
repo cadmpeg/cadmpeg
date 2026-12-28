@@ -160,6 +160,7 @@ fn pattern(
     let mirrors = stored.mirror.iter().map(|plane| WalkedMirror {
         name: "Pattern1".into(),
         plane: plane.clone(),
+        stored_plane: None,
     });
     walk_of(&mut exact, &lane.id).mirrors = mirrors.collect();
     walk_of(&mut exact, &lane.id).plane_references = stored.planes;

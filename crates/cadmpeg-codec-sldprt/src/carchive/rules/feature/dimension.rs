@@ -508,56 +508,54 @@ const PLACEMENT_SHORT_MAX: usize = 200;
 
 /// The placement block a back-referenced dimension carries: four
 /// `CString`s, 234 or 262 bytes, an optional value block, a `CString`, 40, 44
-/// or 48 bytes, a `CString` (or, with `allow_object`, a trailing object).
+/// or 48 bytes, a `CString` (or, with `parameter`, a trailing object).
 pub(crate) fn placement_with(
     r: &mut Reader<'_>,
     prefer_262: bool,
-    allow_value_block: bool,
-    allow_object: bool,
+    parameter: bool,
 ) -> Res<Option<Ptr>> {
     for _ in 0..4 {
         r.cstring()?;
     }
-    if !r.eq(r.p + 234, &STRING_MARKER) && !r.eq(r.p + 262, &STRING_MARKER) {
-        if allow_value_block {
-            r.skip(if prefer_262 { 262 } else { 234 });
-        } else {
-            // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
-            // (EV-53).
-            let Some(at) = r.find(&STRING_MARKER, r.p, r.p + PLACEMENT_SHORT_MAX) else {
-                return Err(bad("feature dim placement: no short block"));
-            };
-            let end = r
-                .cstring_end(at)
-                .and_then(|first| r.cstring_end(first))
-                .and_then(|second| second.checked_add(12))
-                .and_then(|tail| r.cstring_end(tail));
-            if end.is_none_or(|end| end > r.len()) {
-                return Err(bad("feature dim placement: short block strings"));
-            }
-            r.p = at;
-            r.cstring()?;
-            r.cstring()?;
-            r.skip(12);
-            r.cstring()?;
-            return Ok(None);
+    if parameter {
+        let mut len = if prefer_262 { 262 } else { 234 };
+        if !r.eq(r.p + len, &STRING_MARKER) && r.eq(r.p + 262, &STRING_MARKER) {
+            len = 262;
         }
-    } else if prefer_262 && r.eq(r.p + 262, &STRING_MARKER) {
-        r.skip(262);
+        r.skip(len);
+        if !r.eq(r.p, &STRING_MARKER)
+            && r.eq(r.p, &[1, 0, 0, 0, 1, 0, 0, 0])
+            && r.eq(r.p + super::PLACEMENT_VALUE_BLOCK, &STRING_MARKER)
+        {
+            // u32 `1`, u32 `1` and the value again before the string.
+            r.skip(super::PLACEMENT_VALUE_BLOCK);
+        }
+    } else if !r.eq(r.p + 234, &STRING_MARKER) && !r.eq(r.p + 262, &STRING_MARKER) {
+        // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
+        // (EV-53).
+        let Some(at) = r.find(&STRING_MARKER, r.p, r.p + PLACEMENT_SHORT_MAX) else {
+            return Err(bad("feature dim placement: no short block"));
+        };
+        let end = r
+            .cstring_end(at)
+            .and_then(|first| r.cstring_end(first))
+            .and_then(|second| second.checked_add(12))
+            .and_then(|tail| r.cstring_end(tail));
+        if end.is_none_or(|end| end > r.len()) {
+            return Err(bad("feature dim placement: short block strings"));
+        }
+        r.p = at;
+        r.cstring()?;
+        r.cstring()?;
+        r.skip(12);
+        r.cstring()?;
+        return Ok(None);
     } else {
         let short = r.eq(r.p + 234, &STRING_MARKER) && !r.eq(r.p + 262, &STRING_MARKER);
         r.skip(if short { 234 } else { 262 });
     }
-    if allow_value_block
-        && !r.eq(r.p, &STRING_MARKER)
-        && r.eq(r.p, &[1, 0, 0, 0, 1, 0, 0, 0])
-        && r.eq(r.p + super::PLACEMENT_VALUE_BLOCK, &STRING_MARKER)
-    {
-        // u32 `1`, u32 `1` and the value again before the string.
-        r.skip(super::PLACEMENT_VALUE_BLOCK);
-    }
     r.cstring()?;
-    if allow_object
+    if parameter
         && objat(r, r.p)
         && !(PLACEMENT_GAPS
             .into_iter()
@@ -575,7 +573,7 @@ pub(crate) fn placement_with(
 }
 
 pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
-    placement_with(r, false, false, false).map(|_| ())
+    placement_with(r, false, false).map(|_| ())
 }
 
 pub(crate) fn featdimhandle(r: &mut Reader<'_>) -> Res<V> {
@@ -752,4 +750,39 @@ pub(crate) fn displays(r: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
         dims.push(p);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::placement_with;
+    use crate::framed_string::MARKER as STRING_MARKER;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn placement_with_preserves_234_vs_262_when_both_markers_match() {
+        let mut bytes = Vec::new();
+        for _ in 0..4 {
+            bytes.extend_from_slice(&STRING_MARKER);
+            bytes.push(0);
+        }
+        let body_start = bytes.len();
+        bytes.resize(body_start + 320, 0);
+        bytes[body_start + 234..body_start + 237].copy_from_slice(&STRING_MARKER);
+        bytes[body_start + 262..body_start + 265].copy_from_slice(&STRING_MARKER);
+        // After the 5th empty string (at +234+4=238 or +262+4=266), place a 40-byte gap and 6th empty string.
+        bytes[body_start + 238 + 40..body_start + 238 + 43].copy_from_slice(&STRING_MARKER);
+        bytes[body_start + 266 + 40..body_start + 266 + 43].copy_from_slice(&STRING_MARKER);
+
+        let end_parameter = read_with(&bytes, None, |r| {
+            assert!(placement_with(r, false, true).unwrap().is_none());
+            r.p
+        });
+        assert_eq!(end_parameter, body_start + 238 + 44);
+
+        let end_dimension = read_with(&bytes, None, |r| {
+            assert!(placement_with(r, false, false).unwrap().is_none());
+            r.p
+        });
+        assert_eq!(end_dimension, body_start + 266 + 44);
+    }
 }

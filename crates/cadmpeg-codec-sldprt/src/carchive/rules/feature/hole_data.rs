@@ -89,6 +89,9 @@ pub(super) fn read_designation(reader: &mut Reader<'_>) -> Res<()> {
 /// depth (or zero).
 pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
     let start = reader.p;
+    if start + header::LEN > reader.len() {
+        return Err(crate::carchive::reader::Stop::End(start));
+    }
     if !data_header_valid(reader.slice(start, header::LEN)) {
         return Err(bad(format!("hole data header at +{start}")));
     }

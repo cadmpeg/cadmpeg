@@ -35,10 +35,12 @@ pub(crate) fn decode(payload: &[u8], offset: usize) -> Option<WalkedSweepOptions
     Some(WalkedSweepOptions { thin, diameter_m })
 }
 
-/// Find and decode a `sweep_options` record starting at `at` or `at + 6`.
+/// Find and decode a `sweep_options` record starting at `at` or after 6 zero bytes.
 pub(crate) fn at_slice(payload: &[u8], at: usize) -> Option<(usize, WalkedSweepOptions)> {
     LEADS.into_iter().find_map(|lead| {
         let start = at.checked_add(lead)?;
+        let prefix = payload.get(at..start)?;
+        prefix.iter().all(|&byte| byte == 0).then_some(())?;
         Some((start, decode(payload, start)?))
     })
 }

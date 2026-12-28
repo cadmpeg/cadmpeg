@@ -8,11 +8,8 @@ use crate::layout::blend_options_block as options;
 const CROSS_SECTION: &[&str] = &["moGeneralCurveRef_w"];
 
 /// Reads the fixed-options-block variant of `moBlend_c` after its feature and
-/// body head. A body head with several bodies is refused.
+/// body head (`g == 0`).
 pub(super) fn read_after_head(reader: &mut Reader<'_>, count: V, head: &V) -> Res<V> {
-    if head.get("g").as_int() != Some(0) {
-        return Err(bad("moBlend_c head bodies"));
-    }
     if head.get("x").as_int() == Some(1) {
         units(reader)?;
     }

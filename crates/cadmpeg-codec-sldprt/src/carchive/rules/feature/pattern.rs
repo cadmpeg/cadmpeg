@@ -732,6 +732,7 @@ fn pattern_fields(
             reader.mirrors.push(WalkedMirror {
                 name: name.clone(),
                 plane,
+                stored_plane: None,
             });
         }
         if pl.obj_class() == Some("moCompFace_c") {
