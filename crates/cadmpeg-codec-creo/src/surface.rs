@@ -3449,22 +3449,20 @@ fn parsed_named_surface_value(
         return None;
     }
     if body.first() == Some(&psb::token::ARRAY_OPEN) {
+        if let Some((count, Some((start_id, _)), next)) = psb::array_count_and_entity_ref(body, 0) {
+            if body.get(next) == Some(&psb::token::ARRAY_CLOSE) {
+                if let Some(end_id) = start_id.checked_add(count) {
+                    let mut references = Vec::new();
+                    references.extend(start_id..end_id);
+                    return Some(Ok(SurfaceNamedValue::ContiguousEntityReferences(
+                        references,
+                    )));
+                }
+            }
+        }
         let (count, mut cursor) = compact_int(body, 1);
         if cursor > 1 {
             let values_start = cursor;
-            if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-                if let Ok((start_id, next)) = psb::reference_id(body, cursor + 1) {
-                    if body.get(next) == Some(&psb::token::ARRAY_CLOSE) {
-                        if let Some(end_id) = start_id.checked_add(count) {
-                            let mut references = Vec::new();
-                            references.extend(start_id..end_id);
-                            return Some(Ok(SurfaceNamedValue::ContiguousEntityReferences(
-                                references,
-                            )));
-                        }
-                    }
-                }
-            }
             if matches!(name, "u_params" | "v_params") {
                 let remaining = body.get(values_start..)?;
                 bounded_len(u64::from(count), 1, remaining.len())?;

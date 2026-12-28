@@ -176,6 +176,11 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             if !conflict {
                 continue;
             }
+            let tag = if existing_count == 1 {
+                "conflicting_topology_plane_carrier"
+            } else {
+                "duplicate_topology_plane_carrier"
+            };
             for &index in existing {
                 source_carriers.replace_surface_geometry(
                     ctx,
@@ -183,6 +188,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                         record: geometry_section_record(scan, row.offset)?,
                     }),
+                    tag,
                 )?;
             }
             annotate(
@@ -190,11 +196,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                 &id,
                 "VisibGeom",
                 cadmpeg_core::decode::u64_from_index(row.offset),
-                if existing_count == 1 {
-                    "conflicting_topology_plane_carrier"
-                } else {
-                    "duplicate_topology_plane_carrier"
-                },
+                tag,
                 Exactness::Unknown,
             )?;
             continue;
@@ -347,6 +349,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 ctx,
                 &mut ir.geometry.surfaces[existing_indices[0]],
                 geometry,
+                "topology_bound_cylinder",
             )?;
             row.reversed
         } else {

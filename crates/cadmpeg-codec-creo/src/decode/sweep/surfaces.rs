@@ -620,22 +620,11 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface_id,
             )?;
-            if source_carriers.holds_surface(&surface_id) {
-                continue;
-            }
             let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
                 &crate::identity::FEATURE_EXTRUSION_CONSTRUCTION,
                 format_args!("{feature_id}:{internal_id}"),
             )?;
-            annotate(
-                annotations,
-                &procedural_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "protextrude_spline_surface_construction",
-                Exactness::Derived,
-            )?;
-            source_carriers.admit_row_surface(
+            if !source_carriers.admit_row_surface(
                 ctx,
                 ir,
                 annotations,
@@ -647,6 +636,16 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                     tag: "protextrude_spline_surface",
                     object: format_args!("VisibGeom:{native_surface_id}"),
                 },
+            )? {
+                continue;
+            }
+            annotate(
+                annotations,
+                &procedural_id,
+                "FeatDefs",
+                cadmpeg_core::decode::u64_from_index(spline.offset),
+                "protextrude_spline_surface_construction",
+                Exactness::Derived,
             )?;
             let Some((lower_knot, upper_knot)) = directrix_range else {
                 push_saved_spline_loss(
@@ -889,11 +888,9 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if source_carriers.holds_surface(&id) {
-            continue;
-        }
+        let already_held = source_carriers.holds_surface(&id);
         let [(first, section)] = candidates.as_slice() else {
-            if !candidates.is_empty() {
+            if !already_held && !candidates.is_empty() {
                 losses.push(CreoLossCode::SweepEnvelopeReplayUnresolved.note(format!(
                     "Surface {} at byte {} has {} qualifying first-instance prototypes",
                     row.id,
@@ -913,15 +910,28 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             .iter()
             .find(|surface| surface.id == first_id)
         else {
-            losses.push(CreoLossCode::SweepEnvelopeReplayUnresolved.note(format!(
-                "Surface {} at byte {} has no resolved first-instance carrier for surface {}",
-                row.id, row.offset, first.id
-            )));
+            if !already_held {
+                losses.push(CreoLossCode::SweepEnvelopeReplayUnresolved.note(format!(
+                    "Surface {} at byte {} has no resolved first-instance carrier for surface {}",
+                    row.id, row.offset, first.id
+                )));
+            }
             continue;
         };
         let geometry = source_carriers.surface_geometry(first_surface).clone();
-        if !sweep_envelope_replay_matches(ctx, &record.body, &geometry, row.id, row.offset, losses)?
-        {
+        let mut ignored_losses = Vec::new();
+        if !sweep_envelope_replay_matches(
+            ctx,
+            &record.body,
+            &geometry,
+            row.id,
+            row.offset,
+            if already_held {
+                &mut ignored_losses
+            } else {
+                losses
+            },
+        )? {
             continue;
         }
         transferred += usize::from(source_carriers.admit_row_surface(
