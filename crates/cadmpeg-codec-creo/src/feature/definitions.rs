@@ -776,14 +776,20 @@ pub(crate) struct FeatureRelation {
     pub(crate) used: u32,
     pub(crate) operands: Vec<u8>,
     pub(crate) operand_vectors: Option<[[Option<u32>; 4]; 3]>,
-    pub(crate) sign: u32,
-    pub(crate) dimension_id: u32,
+    /// The stored token `f6` is minus one.
+    pub(crate) sign: i64,
+    pub(crate) dimension_id: Option<u32>,
     pub(crate) relation_type: u32,
     pub(crate) body: Vec<u8>,
     pub(crate) offset: usize,
 }
 
 impl FeatureRelation {
+    /// The index of the relation's dimension in the section's dimension table.
+    pub(crate) fn dimension_ordinal(&self) -> Option<usize> {
+        usize::try_from(self.dimension_id?).ok()
+    }
+
     pub(crate) fn bound_radius(&self) -> Option<u32> {
         if self.relation_type != 14 || self.sign != 1 {
             return None;
@@ -4828,9 +4834,10 @@ fn positional_relation_rows(
             break;
         };
         let mut suffixes = (after_used..row_end).filter_map(|start| {
-            let (sign, next) = psb::compact_int(row, start)?;
-            let (dimension_id, next) = psb::compact_int(row, next)?;
+            let (sign, next) = psb::nullable_compact_int(row, start)?;
+            let (dimension_id, next) = psb::nullable_compact_int(row, next)?;
             let (relation_type, next) = psb::compact_int(row, next)?;
+            let sign = sign.map_or(-1, i64::from);
             (next == row_end).then_some((start, sign, dimension_id, relation_type))
         });
         let (Some((suffix_start, sign, dimension_id, relation_type)), None) =

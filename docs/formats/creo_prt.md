@@ -691,7 +691,8 @@ tier for values at least `0x4000`.
 A counted surface-array frame ends at the next `srf_array`, `crv_array`,
 `lo_array`, or `qlt_array` label. Header-shaped bytes outside that frame do not
 belong to it. A byte range owned by a bounded named prototype parameter cannot
-start a sibling surface row. The count is the frame's slot extent; a slot may
+start a sibling surface row. The header of a row that starts at the frame start or
+after `e3` owns its bytes, and no other row starts in them. The count is the frame's slot extent; a slot may
 have no materialized fixed-prefix row header. Every unique validated row inside
 the frame is retained when the validated-row count does not exceed the stored
 count. More validated headers than slots makes the frame invalid and withholds
@@ -4740,6 +4741,8 @@ Within the three four-slot `relat_ptr` operand vectors, `e5` expands to two
 zero slots and `e6` expands to three zero slots. `e4` is the integer value one,
 and `f6` is a null operand. Expansion is bounded independently at four slots
 for each of `a`, `b`, and `c`.
+After the three vectors, `f6` in the `sign` slot is minus one, and `f6` in the
+dimension selector slot states that the relation has no dimension.
 For relation types `9` and `21`, the complete duplicated-point profile
 `a=[p,q,p,q]`, `b=[0,1,1,1]`, `c=[15,16,1,15]` can end with one `f5`
 wrapper after the twelve logical integer slots. The wrapper is not an operand.

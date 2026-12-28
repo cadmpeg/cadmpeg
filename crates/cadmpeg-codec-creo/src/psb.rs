@@ -310,6 +310,16 @@ pub(crate) fn compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
     }
 }
 
+/// The compact integer at `offset`, or `None` for the null token `f6`, and the
+/// offset after it.
+pub(crate) fn nullable_compact_int(data: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
+    if data.get(offset) == Some(&0xf6) {
+        return Some((None, offset + 1));
+    }
+    let (value, next) = compact_int(data, offset)?;
+    Some((Some(value), next))
+}
+
 pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
     match *payload.get(offset)? {
         head @ 0xc0..=0xdf => {

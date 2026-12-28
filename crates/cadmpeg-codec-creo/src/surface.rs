@@ -3186,6 +3186,14 @@ fn disjoint_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
     spans
 }
 
+struct RowCandidate {
+    row: SurfaceRow,
+    /// The row starts where [`row_prefix::id_anchored`] lets a row start. Its
+    /// header owns the bytes up to `header_end`.
+    anchored: bool,
+    header_end: usize,
+}
+
 fn row_candidates(
     payload: &[u8],
     reading: row_prefix::RowReading,
@@ -3226,8 +3234,8 @@ fn row_candidates(
             else {
                 continue;
             };
-            result.push((
-                SurfaceRow {
+            result.push(RowCandidate {
+                row: SurfaceRow {
                     id,
                     kind,
                     feature_id,
@@ -3236,8 +3244,9 @@ fn row_candidates(
                     next_surface,
                     offset: id_offset,
                 },
-                true,
-            ));
+                anchored: true,
+                header_end: id_offset,
+            });
         }
     }
     let RowFields { frames, labels, .. } = fields;
@@ -3266,8 +3275,8 @@ fn row_candidates(
         let Some(prefix) = row_prefix::row_prefix(payload, type_offset, limit, reading) else {
             continue;
         };
-        result.push((
-            SurfaceRow {
+        result.push(RowCandidate {
+            row: SurfaceRow {
                 id,
                 kind,
                 feature_id: prefix.feature_id,
@@ -3276,19 +3285,31 @@ fn row_candidates(
                 next_surface: prefix.next_surface,
                 offset: id_start,
             },
-            anchored(id_start),
-        ));
+            anchored: anchored(id_start),
+            header_end: prefix.end,
+        });
     }
-    result.as_mut_slice().sort_by_key(|(row, _)| row.offset);
-    result.dedup_by_key(|(row, _)| row.offset);
     result
-        .retain(|(row, _)| frame_containing(&fields.parameters, row.offset, |span| span).is_none());
-    let unique_ids = cadmpeg_core::decode::unique_keys(result.iter().map(|(row, _)| row.id));
-    let anchors = result.iter().filter(|(_, anchored)| *anchored);
-    let unique_anchors = cadmpeg_core::decode::unique_keys(anchors.map(|(row, _)| row.id));
+        .as_mut_slice()
+        .sort_by_key(|candidate| candidate.row.offset);
+    result.dedup_by_key(|candidate| candidate.row.offset);
+    result.retain(|candidate| {
+        frame_containing(&fields.parameters, candidate.row.offset, |span| span).is_none()
+    });
+    let mut owned_to = 0;
+    result.retain(|candidate| {
+        if candidate.anchored {
+            owned_to = candidate.header_end.max(owned_to);
+        }
+        candidate.anchored || candidate.row.offset >= owned_to
+    });
+    let unique_ids =
+        cadmpeg_core::decode::unique_keys(result.iter().map(|candidate| candidate.row.id));
+    let anchors = result.iter().filter(|candidate| candidate.anchored);
+    let unique_anchors = cadmpeg_core::decode::unique_keys(anchors.map(|anchor| anchor.row.id));
     let mut repeated = Vec::new();
     let mut rows = Vec::new();
-    for (row, anchored) in result {
+    for RowCandidate { row, anchored, .. } in result {
         if unique_ids.contains(&row.id) || (anchored && unique_anchors.contains(&row.id)) {
             rows.push(row);
         } else if anchored {
