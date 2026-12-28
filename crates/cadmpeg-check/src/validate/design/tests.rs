@@ -1278,7 +1278,7 @@ fn spanning_component(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefinitionId {
     for definition in &mut ir.model.product_definitions {
         if definition.id == scope {
             definition.storage = cadmpeg_ir::products::Storage::File {
-                document: cadmpeg_ir::products::ExternalDocument::default(),
+                document: cadmpeg_ir::ExternalDocument::default(),
                 source: None,
             };
         }
