@@ -36,6 +36,7 @@ use super::{
         native_smbh_header, Carriers, NativePcurveForm, MAX_GENERATED_CONIC_SPANS,
     },
     ownership::{first_positions, partial_owner, source_less_wire_count, OwnerLinks},
+    pcurve_domains::{PcurveDomain, PcurveDomains},
     pcurve_supports::PcurveSupports,
     preconditions::validate_source_less_body_kinds,
     records::{native_tolerant_coedge_extension, tolerant_coedge_range},
@@ -71,15 +72,12 @@ pub(super) fn encode_smbh(
     )
 }
 
-const PCURVE_DOMAIN_TOLERANCE: f64 = 1e-9;
-
 #[derive(Debug)]
 struct PlannedPcurve<'a> {
     geometry: &'a PcurveGeometry,
     support: &'a SurfaceGeometry,
     form: NativePcurveForm<'a>,
-    range: [f64; 2],
-    target_range: Option<[f64; 2]>,
+    domain: PcurveDomain,
 }
 
 #[derive(Debug)]
@@ -106,7 +104,7 @@ struct NativeRecordPlan<'a> {
 impl<'a> NativeRecordPlan<'a> {
     fn for_model(
         geometry: &'a cadmpeg_ir::document::Topology,
-        topology: &NativeGenerationIndex<'_>,
+        native: &F3dNative,
     ) -> Result<Self, CodecError> {
         let body_start = 1;
         let region_start = native_record_index(body_start, geometry.bodies.len())?;
@@ -122,25 +120,10 @@ impl<'a> NativeRecordPlan<'a> {
         let mut ref_pcurve_count = 0usize;
         let mut pcurves = Vec::new();
         let supports = PcurveSupports::new(geometry);
-        let descending = descending_uses(geometry);
-        let tolerant: HashMap<&str, [f64; 2]> = topology
-            .tolerant_coedges
-            .iter()
-            .map(|(id, params)| (*id, params.parameter_range.get()))
-            .collect();
-        let plans = pcurve_use_plans(geometry, &tolerant);
+        let domains = PcurveDomains::new(geometry, &supports, &native.tolerant_coedge_parameters);
         for pcurve in &geometry.pcurves {
-            let reversed = descending.get(&pcurve.id).copied();
-            let (range, target_range) =
-                plans
-                    .get(&pcurve.id)
-                    .map_or(Ok(([0.0, 1.0], None)), |entry| {
-                        entry
-                            .as_ref()
-                            .copied()
-                            .map_err(|reason| CodecError::NotImplemented(reason.clone()))
-                    })?;
-            let form = native_pcurve_form(pcurve, reversed, || {
+            let domain = domains.of(&pcurve.id)?;
+            let form = native_pcurve_form(pcurve, domain.descending(), || {
                 let companion_ref = native_record_index(ref_pcurve_start, ref_pcurve_count)?;
                 ref_pcurve_count += 1;
                 Ok(companion_ref)
@@ -149,8 +132,7 @@ impl<'a> NativeRecordPlan<'a> {
                 geometry: &pcurve.geometry,
                 support: supports.geometry(&pcurve.id)?,
                 form,
-                range,
-                target_range,
+                domain,
             });
         }
         let pcurve_record_count = geometry
@@ -197,131 +179,6 @@ impl<'a> NativeRecordPlan<'a> {
             pcurves,
         })
     }
-}
-
-fn ordered_finite_interval(range: [f64; 2]) -> Option<[f64; 2]> {
-    let [a, b] = range;
-    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-    (lo < hi && lo.is_finite() && hi.is_finite()).then_some([lo, hi])
-}
-
-fn ranges_agree(left: [f64; 2], right: [f64; 2]) -> bool {
-    let tol = PCURVE_DOMAIN_TOLERANCE * (1.0 + right[0].abs().max(right[1].abs()));
-    (left[0] - right[0]).abs() <= tol && (left[1] - right[1]).abs() <= tol
-}
-
-type PcurveUsePlan = Result<([f64; 2], Option<[f64; 2]>), String>;
-type PcurveUsePlans<'a> = HashMap<&'a cadmpeg_ir::ids::PcurveId, PcurveUsePlan>;
-
-fn pcurve_use_plans<'a>(
-    geometry: &'a cadmpeg_ir::document::Topology,
-    tolerant_coedges: &HashMap<&str, [f64; 2]>,
-) -> PcurveUsePlans<'a> {
-    let pcurves_by_id: HashMap<&cadmpeg_ir::ids::PcurveId, &cadmpeg_ir::geometry::pcurve::Pcurve> =
-        geometry
-            .pcurves
-            .iter()
-            .map(|pcurve| (&pcurve.id, pcurve))
-            .collect();
-    let edges_by_id: HashMap<&cadmpeg_ir::ids::EdgeId, &cadmpeg_ir::topology::Edge> =
-        geometry.edges.iter().map(|edge| (&edge.id, edge)).collect();
-    let curves_by_id: HashMap<&CurveId, &cadmpeg_ir::geometry::Curve> = geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect();
-    let mut plans =
-        HashMap::<&cadmpeg_ir::ids::PcurveId, Result<([f64; 2], Option<[f64; 2]>), String>>::new();
-    for coedge in &geometry.coedges {
-        let edge_target = tolerant_coedges
-            .get(coedge.id.as_str())
-            .copied()
-            .and_then(ordered_finite_interval)
-            .or_else(|| {
-                let edge = edges_by_id.get(&coedge.edge)?;
-                let range = edge.param_range()?.get();
-                let native = edge
-                    .curve()
-                    .and_then(|id| curves_by_id.get(id))
-                    .map_or(range, |curve| native_edge_range(range, &curve.geometry));
-                ordered_finite_interval(native)
-            });
-        for use_ in &coedge.pcurves {
-            let Some(interval) = use_.parameter_range else {
-                continue;
-            };
-            let Some(use_range) = ordered_finite_interval(interval.endpoints()) else {
-                continue;
-            };
-            let Some(pcurve) = pcurves_by_id.get(&use_.pcurve) else {
-                continue;
-            };
-            let target_range = match edge_target {
-                None => None,
-                Some(edge_range) if ranges_agree(use_range, edge_range) => None,
-                Some(edge_range) => {
-                    if matches!(pcurve.geometry, PcurveGeometry::Line(_)) {
-                        Some(edge_range)
-                    } else if matches!(&pcurve.geometry, PcurveGeometry::Nurbs { nurbs } if {
-                        let knots = nurbs.knots().as_slice();
-                        let tol = PCURVE_DOMAIN_TOLERANCE
-                            * (1.0 + edge_range[0].abs().max(edge_range[1].abs()));
-                        matches!(
-                            (knots.first(), knots.last()),
-                            (Some(&first), Some(&last))
-                                if first <= edge_range[0] + tol && edge_range[1] <= last + tol
-                        )
-                    }) {
-                        None
-                    } else {
-                        plans.insert(
-                            &use_.pcurve,
-                            Err(format!(
-                                "pcurve parameter range [{}, {}] disagrees with edge native range [{}, {}]",
-                                use_range[0], use_range[1], edge_range[0], edge_range[1]
-                            )),
-                        );
-                        continue;
-                    }
-                }
-            };
-            plans
-                .entry(&use_.pcurve)
-                .and_modify(|existing| {
-                    if let Ok((existing_range, existing_target)) = existing {
-                        match (target_range, *existing_target) {
-                            (None, None) => {
-                                existing_range[0] = existing_range[0].min(use_range[0]);
-                                existing_range[1] = existing_range[1].max(use_range[1]);
-                            }
-                            (Some(target), Some(prev))
-                                if ranges_agree(*existing_range, use_range)
-                                    && ranges_agree(prev, target) => {}
-                            _ => {
-                                *existing =
-                                    Err("pcurve is used over conflicting edge parameter ranges"
-                                        .to_owned());
-                            }
-                        }
-                    }
-                })
-                .or_insert(Ok((use_range, target_range)));
-        }
-    }
-    plans
-}
-
-fn descending_uses(
-    geometry: &cadmpeg_ir::document::Topology,
-) -> HashMap<&cadmpeg_ir::ids::PcurveId, bool> {
-    let mut descending = HashMap::new();
-    for use_ in geometry.coedges.iter().flat_map(|coedge| &coedge.pcurves) {
-        if let Some(interval) = use_.parameter_range {
-            let [first, last] = interval.endpoints();
-            descending.entry(&use_.pcurve).or_insert(last < first);
-        }
-    }
-    descending
 }
 
 fn native_pcurve_form(
@@ -381,45 +238,30 @@ pub(super) fn unwritable_pcurves(
     }
     let mut scratch = Vec::new();
     let supports = PcurveSupports::new(geometry);
-    let tolerant: HashMap<&str, [f64; 2]> = native
-        .into_iter()
-        .flat_map(|native| &native.tolerant_coedge_parameters)
-        .map(|row| (row.coedge.as_str(), row.parameter_range.get()))
-        .collect();
-    let plans = pcurve_use_plans(geometry, &tolerant);
+    let domains = PcurveDomains::new(
+        geometry,
+        &supports,
+        native
+            .into_iter()
+            .flat_map(|native| &native.tolerant_coedge_parameters),
+    );
     for pcurve in &geometry.pcurves {
         scratch.clear();
-        let written = plans
-            .get(&pcurve.id)
-            .map_or(Ok(([0.0, 1.0], None)), |entry| {
-                entry
-                    .as_ref()
-                    .copied()
-                    .map_err(|reason| CodecError::NotImplemented(reason.clone()))
-            })
-            .and_then(|(range, target_range)| {
-                let form = native_pcurve_form(pcurve, None, || Ok(0))?;
-                let support = supports.geometry(&pcurve.id)?;
-                native_pcurve(
+        let written = domains.of(&pcurve.id).and_then(|domain| {
+            let form = native_pcurve_form(pcurve, domain.descending(), || Ok(0))?;
+            let support = supports.geometry(&pcurve.id)?;
+            native_pcurve(&mut scratch, &pcurve.geometry, &form, support, domain)?;
+            if let NativePcurveForm::Reference { uv_offset, .. } = form {
+                native_ref_pcurve_companion(
                     &mut scratch,
                     &pcurve.geometry,
-                    &form,
+                    uv_offset,
                     support,
-                    range,
-                    target_range,
+                    domain,
                 )?;
-                if let NativePcurveForm::Reference { uv_offset, .. } = form {
-                    native_ref_pcurve_companion(
-                        &mut scratch,
-                        &pcurve.geometry,
-                        uv_offset,
-                        support,
-                        range,
-                        target_range,
-                    )?;
-                }
-                Ok(())
-            });
+            }
+            Ok(())
+        });
         if let Err(error) = written {
             unwritable.push((pcurve.id.clone(), error));
         }
@@ -900,7 +742,7 @@ fn encode_body_records(
         (topology.face_sidedness.get(face.as_str())).is_some_and(|side| side.containment.is_some())
     })?;
 
-    let plan = NativeRecordPlan::for_model(geometry, topology)?;
+    let plan = NativeRecordPlan::for_model(geometry, native)?;
     let NativeRecordPlan {
         body: body_start,
         shell: shell_start,
@@ -1132,8 +974,7 @@ fn encode_body_records(
             pcurve.geometry,
             &pcurve.form,
             pcurve.support,
-            pcurve.range,
-            pcurve.target_range,
+            pcurve.domain,
         )?;
         records.push(0x11);
     }
@@ -1144,8 +985,7 @@ fn encode_body_records(
                 pcurve.geometry,
                 uv_offset,
                 pcurve.support,
-                pcurve.range,
-                pcurve.target_range,
+                pcurve.domain,
             )?;
             records.push(0x11);
         }

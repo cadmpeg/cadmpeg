@@ -1280,100 +1280,147 @@ fn generated_source_less_subset_curve_restates_its_stored_subset_int_cur() {
     }
 }
 
-#[test]
-fn line_pcurve_reparameterizes_to_owning_edge_native_range() {
-    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+/// A model whose first edge runs from x = 2 to x = 27 on the plane z = 0. The
+/// first coedge runs in `sense` and its pcurve covers the edge over
+/// `parameter_range`, with `knots` and `along`, the shares of the coedge at
+/// which its poles lie.
+fn planar_edge_with_pcurve(
+    sense: cadmpeg_ir::topology::Sense,
+    parameter_range: [f64; 2],
+    knots: Vec<f64>,
+    along: &[f64],
+) -> cadmpeg_ir::document::CadIr {
+    use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::geometry::{Curve, SurfaceGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
     let source = f3d_with_smbh(&synthetic_geometry_with_pcurve_smbh());
     let decoded = F3dCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("generated inline pcurve decode");
-    let mut source_less = into_source_less(decoded);
-    let coedge = &mut source_less.geometry.coedges[0];
-    let edge_id = coedge.edge.clone();
-    coedge.pcurves[0].parameter_range = Some(DirectedParameterRange::new([0.0, 1.0]).unwrap());
-    let edge = source_less
-        .geometry
+    let mut model = into_source_less(decoded);
+    let geometry = &mut model.geometry;
+    let coedge = &mut geometry.coedges[0];
+    coedge.sense = sense;
+    coedge.pcurves[0].parameter_range = Some(DirectedParameterRange::new(parameter_range).unwrap());
+    let (edge, pcurve) = (coedge.edge.clone(), coedge.pcurves[0].pcurve.clone());
+    let edge = geometry
         .edges
         .iter_mut()
-        .find(|edge| edge.id == edge_id)
+        .find(|held| held.id == edge)
         .expect("owning edge");
-    let curve_id = edge.curve().cloned();
-    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(curve_id, Some([0.0, 25.0])).unwrap();
-    let pcurve = &mut source_less.geometry.pcurves[0];
-    pcurve.geometry = PcurveGeometry::Line(
-        LinePcurve::try_new(Point2::new(2.0, -1.0), Point2::new(0.5, 2.0)).unwrap(),
-    );
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "reparameterized line pcurve encode",
-        "reparameterized line pcurve round trip",
-    );
-    let PcurveGeometry::Nurbs { nurbs } = &round_trip.ir().geometry.pcurves[0].geometry else {
-        panic!("decoded line pcurve should be NURBS");
-    };
-    let expected_end = match source_less
-        .geometry
-        .curves
+    let curve = CurveId::mint("generated:test:edge-line#0").unwrap();
+    edge.carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve.clone()), Some([2.0, 27.0])).unwrap();
+    geometry.curves.push(Curve::new(
+        curve,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+    ));
+    geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let points = along
         .iter()
-        .find(|curve| Some(&curve.id) == source_less.geometry.edges[0].curve())
-        .map(|curve| &curve.geometry)
-    {
-        Some(cadmpeg_ir::geometry::CurveGeometry::Solved(
-            cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_),
-        )) => 2.5,
-        _ => 25.0,
+        .map(|share| {
+            let share = match sense {
+                cadmpeg_ir::topology::Sense::Forward => *share,
+                cadmpeg_ir::topology::Sense::Reversed => 1.0 - share,
+            };
+            Point2::new(2.0 + 25.0 * share, 0.0)
+        })
+        .collect::<Vec<_>>();
+    let degree = u32::try_from(points.len() - 1).unwrap();
+    geometry
+        .pcurves
+        .iter_mut()
+        .find(|held| held.id == pcurve)
+        .expect("pcurve record")
+        .geometry = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::new(
+            degree,
+            knots,
+            PcurveNurbsPoles::Polynomial { points },
+            false,
+        )
+        .unwrap(),
     };
-    assert_eq!(
-        nurbs.knots().as_slice(),
-        &[0.0, 0.0, expected_end, expected_end]
-    );
-    let poles = nurbs.pole_rows().raw_points();
-    let expected = [Point2::new(2.0, -1.0), Point2::new(2.5, 1.0)];
-    assert_eq!(poles.len(), expected.len());
-    for (actual, want) in poles.iter().zip(expected) {
-        assert!(
-            (actual.u - want.u).abs() <= 1.0e-12 && (actual.v - want.v).abs() <= 1.0e-12,
-            "expected {want:?}, got {actual:?}"
-        );
+    model
+}
+
+#[test]
+fn a_pcurve_with_its_own_parameter_is_written_over_the_parameter_of_its_edge() {
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+    use cadmpeg_ir::topology::Sense;
+
+    for (sense, expected) in [
+        (Sense::Forward, [0.2, 2.7]),
+        (Sense::Reversed, [-2.7, -0.2]),
+    ] {
+        let model =
+            planar_edge_with_pcurve(sense, [0.0, 1.0], vec![0.0, 0.0, 1.0, 1.0], &[0.0, 1.0]);
+        let written = round_trip::write_and_decode(&model, "encode", "round trip");
+        let geometry = &written.ir().geometry;
+        let [use_] = geometry
+            .coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("{sense:?}: the pcurve has one use");
+        };
+        let range = use_.parameter_range.expect("use range").endpoints();
+        let pcurve = geometry
+            .pcurves
+            .iter()
+            .find(|held| held.id == use_.pcurve)
+            .expect("pcurve record");
+        let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
+            panic!("a written pcurve is a spline");
+        };
+        let knots = nurbs.knots().as_slice();
+        assert_eq!(knots.len(), 4);
+        for (actual, want) in knots
+            .iter()
+            .zip([expected[0], expected[0], expected[1], expected[1]])
+            .chain(range.iter().zip(expected))
+        {
+            assert!(
+                (actual - want).abs() <= 1.0e-12,
+                "{sense:?}: {actual} is not {want}"
+            );
+        }
+        let ends = match sense {
+            Sense::Forward => [2.0, 27.0],
+            Sense::Reversed => [27.0, 2.0],
+        };
+        for (actual, want) in nurbs.pole_rows().raw_points().iter().zip(ends) {
+            assert!((actual.u - want).abs() <= 1.0e-12 && actual.v.abs() <= 1.0e-12);
+        }
     }
 }
 
 #[test]
-fn nonlinear_pcurve_with_mismatched_edge_range_is_omitted() {
-    use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-    use cadmpeg_ir::math::Point2;
+fn a_pcurve_whose_parameter_is_not_proportional_to_its_edge_is_omitted() {
+    use cadmpeg_ir::topology::Sense;
 
-    let source = f3d_with_smbh(&synthetic_geometry_with_pcurve_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated inline pcurve decode");
-    let mut source_less = into_source_less(decoded);
-    let coedge = &mut source_less.geometry.coedges[0];
-    let edge_id = coedge.edge.clone();
-    coedge.pcurves[0].parameter_range = Some(DirectedParameterRange::new([0.0, 1.0]).unwrap());
-    let edge = source_less
-        .geometry
-        .edges
-        .iter_mut()
-        .find(|edge| edge.id == edge_id)
-        .expect("owning edge");
-    let curve_id = edge.curve().cloned();
-    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(curve_id, Some([0.0, 25.0])).unwrap();
-    source_less.geometry.pcurves[0].geometry = PcurveGeometry::Circle(
-        CirclePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(0.0, 1.0),
-            1.0,
-        )
-        .unwrap(),
+    let model = planar_edge_with_pcurve(
+        Sense::Forward,
+        [0.0, 1.0],
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        &[0.0, 0.1, 1.0],
     );
-    let (report, bytes) =
-        round_trip::write_reported(&source_less, "encode with omitted mismatched pcurve");
+    let written = model.geometry.pcurves.len();
+    let (report, bytes) = round_trip::write_reported(&model, "encode");
     assert!(
         report
             .losses
@@ -1384,6 +1431,6 @@ fn nonlinear_pcurve_with_mismatched_edge_range_is_omitted() {
     );
     let decoded = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode with omitted mismatched pcurve");
-    assert!(decoded.ir().geometry.pcurves.is_empty());
+        .expect("decode");
+    assert_eq!(decoded.ir().geometry.pcurves.len(), written - 1);
 }
