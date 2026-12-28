@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::dialect::{unverified_message, KernelHeaderRef, DECLARED_CARRIER};
@@ -378,9 +378,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             IronCadLossCode::BodyExtensionsRetained
         }
-        AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
-            IronCadLossCode::BodyRecordsRetained
-        }
+        AsmLoss::RecordRetained(_)
+        | AsmLoss::RecordsUnread(_)
+        | AsmLoss::DuplicateRecordIndices { .. } => IronCadLossCode::BodyRecordsRetained,
+        AsmLoss::PcurveTailFlagsDropped { .. } => IronCadLossCode::BodyExtensionsRetained,
+        AsmLoss::PcurveIntervalFallback { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             IronCadLossCode::GeometrySupportChartUnresolved
         }
@@ -425,6 +427,7 @@ fn transfer(
     }
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
+    let mut retained_kinds = std::collections::BTreeMap::new();
     if let Some(brep) = brep {
         let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
         losses.extend(settle_losses(
@@ -435,7 +438,7 @@ fn transfer(
         let untyped = remainder
             .unknowns
             .iter()
-            .filter(|record| RetainedKind::of(record).is_none())
+            .filter(|record| !remainder.retained_kinds.contains_key(record.id()))
             .count();
         if untyped > 0 {
             losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
@@ -446,6 +449,7 @@ fn transfer(
             cadmpeg_ir::stream_name!("ironcad:").with_suffix(stream)
         })?;
         unknowns = remainder.unknowns;
+        retained_kinds = remainder.retained_kinds;
     }
     for decoded in parasolid {
         let geometry = decoded.geometry;
@@ -540,6 +544,7 @@ fn transfer(
         &mut source_fidelity,
         dialect::registry_ids::FORMAT,
         unknowns,
+        &retained_kinds,
     )?;
     if let Some(root) = ir.state_root_definition(
         ctx,

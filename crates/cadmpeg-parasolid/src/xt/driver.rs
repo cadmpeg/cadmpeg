@@ -66,7 +66,7 @@ use crate::xt::carrier::pcurves::{
     attach_deferred_fin_pcurves_with_budget_and_workers_and_solves,
     complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers,
     completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes_with_workers,
-    transfer_budget_exhausted, EndpointWitnesses, IntersectionEntityStarts,
+    transfer_budget_exhausted, CacheRaises, EndpointWitnesses, IntersectionEntityStarts,
     IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
 use crate::xt::carrier::polyline;
@@ -1129,7 +1129,7 @@ fn decode_stream(
             &carriers,
             budgets,
             topology_projection,
-            (intersection_starts, &stated_lanes),
+            (first_surface, intersection_starts, &stated_lanes),
         )?;
     }
     if let Some(primary) = parsed.primary(pass.si) {
@@ -3478,8 +3478,18 @@ fn complete_stream_lanes(
     carriers: &StreamCarriers,
     budgets: &DecodeBudgets<'_>,
     topology_projection: TopologyProjection,
-    (intersection_starts, stated_lanes): (IntersectionEntityStarts, &BTreeSet<(usize, usize)>),
+    (first_surface, intersection_starts, stated_lanes): (
+        usize,
+        IntersectionEntityStarts,
+        &BTreeSet<(usize, usize)>,
+    ),
 ) -> Result<(), CodecError> {
+    crate::xt::carrier::blend::state_solved_blend_supports_in_rail_order(
+        ctx,
+        &mut state.ir,
+        first_surface,
+        &budgets.completion_geometry_budget,
+    )?;
     let DecodeState {
         ir,
         annotations,
@@ -3585,6 +3595,12 @@ fn complete_stream_lanes(
                 },
             )?;
         drop(permit);
+        stated_lanes.retain(|&(position, side)| {
+            ir.geometry
+                .procedural_curves
+                .get(position)
+                .is_some_and(|procedural| !completion_ledger.chart_completed(&procedural.id, side))
+        });
     }
     completion_geometry_budget.clear_blend_frame_cache();
     if derive_lanes {
@@ -3830,13 +3846,17 @@ fn complete_model_lanes(
             .map_or(max_workers, |permit| 1 + permit.count());
         (permit, workers)
     };
-    let unverified = raise_cache_tolerances_for_completed_lanes_with_workers(
-        ir,
-        completion_ledger,
-        completion_geometry_budget,
-        raise_workers,
-    )?;
+    let CacheRaises { missed, unverified } =
+        raise_cache_tolerances_for_completed_lanes_with_workers(
+            ir,
+            completion_ledger,
+            completion_geometry_budget,
+            raise_workers,
+        )?;
     drop(raise_permit);
+    if missed > 0 {
+        native_facts.push(XtLoss::IntersectionCacheToleranceRaised { count: missed });
+    }
     if unverified > 0 {
         native_facts.push(XtLoss::IntersectionCacheToleranceUnverified { count: unverified });
     }

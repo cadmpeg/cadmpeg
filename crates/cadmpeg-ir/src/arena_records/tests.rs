@@ -174,9 +174,12 @@ impl Serialize for Points<'_> {
     }
 }
 
-fn measured(records: &[serde_json::Value], workers: usize) -> (Vec<u8>, crate::bounds::Measured) {
+fn measured(
+    records: &[serde_json::Value],
+    workers: usize,
+) -> (Vec<u8>, crate::past_bounds::Measured) {
     let mut out = Vec::new();
-    let mut measure = crate::bounds::Measure::new(&mut out);
+    let mut measure = crate::past_bounds::Measure::new(&mut out);
     let points = Points { records, workers };
     write_pretty_json_erased(
         None,
@@ -192,7 +195,8 @@ fn measured(records: &[serde_json::Value], workers: usize) -> (Vec<u8>, crate::b
 
 #[test]
 fn a_measure_places_the_records_written_on_workers_as_it_places_the_walks() {
-    use crate::bounds::{Bound, Place, MAX_DOCUMENT_DEPTH};
+    use crate::bounds::{Bound, MAX_DOCUMENT_DEPTH};
+    use crate::past_bounds::Place;
     let nest = |depth: usize| {
         (0..depth).fold(serde_json::Value::Null, |inner, _| {
             serde_json::Value::Array(vec![inner])
@@ -378,9 +382,9 @@ fn heavy_evaluation_intra_parallel_matches_serial_and_measure_bounds() {
             inner: &small,
         },
     ];
-    let run = |workers: usize| -> (Vec<u8>, crate::bounds::Measured) {
+    let run = |workers: usize| -> (Vec<u8>, crate::past_bounds::Measured) {
         let mut out = Vec::new();
-        let mut measure = crate::bounds::Measure::new(&mut out);
+        let mut measure = crate::past_bounds::Measure::new(&mut out);
         let root = Root(Design {
             evals: &evals,
             workers,
@@ -536,7 +540,7 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
         super::with_test_workers(workers, || {
             let spool = MemSpool::default();
             let (rendering, measured) =
-                crate::hash::spooled_canonical_json(&ir, &spool).expect("spooled");
+                crate::document_digest::spooled_canonical_json(&ir, &spool).expect("spooled");
             let bytes = spool.0.into_inner().expect("inner");
             (
                 bytes,
@@ -566,10 +570,10 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
     assert_eq!(measured_8.outside, measured_1.outside);
 
     let (vec_1, vm_1) = super::with_test_workers(1, || {
-        crate::hash::measured_canonical_json(&ir).expect("measured 1T")
+        crate::document_digest::measured_canonical_json(&ir).expect("measured 1T")
     });
     let (vec_8, vm_8) = super::with_test_workers(8, || {
-        crate::hash::measured_canonical_json(&ir).expect("measured 8T")
+        crate::document_digest::measured_canonical_json(&ir).expect("measured 8T")
     });
     assert_eq!(vec_8, vec_1);
     assert_eq!(vec_8, bytes_1);

@@ -17,10 +17,10 @@ use crate::report::loss::LossNote;
 #[serde(into = "DecodeReportWire", from = "DecodeReportWire")]
 #[serde(deny_unknown_fields)]
 pub struct DecodeReport {
-    classification: FormatIdentity<DialectLayers>,
-    transfer: DecodeTransfer,
+    pub(crate) classification: FormatIdentity<DialectLayers>,
+    pub(crate) transfer: DecodeTransfer,
     /// Decode coverage counts keyed by declared measure name.
-    coverage: Coverage,
+    pub(crate) coverage: Coverage,
     /// Explicit loss notes.
     pub losses: Vec<LossNote>,
     /// Free-form informational notes (e.g. container findings).
@@ -414,21 +414,6 @@ impl std::ops::Deref for Coverage {
 }
 
 impl DecodeReport {
-    #[must_use]
-    pub(crate) fn from_body(
-        classification: FormatIdentity<DialectLayers>,
-        body: crate::codec::DecodeBody,
-    ) -> Self {
-        Self {
-            classification,
-            transfer: body.transfer,
-            coverage: body.coverage,
-            losses: body.losses,
-            notes: body.notes,
-            transfer_ledger: body.transfer_ledger,
-        }
-    }
-
     #[must_use]
     #[cfg(test)]
     fn classified(
