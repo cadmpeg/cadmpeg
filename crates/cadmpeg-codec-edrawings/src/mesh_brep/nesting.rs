@@ -17,7 +17,7 @@ use super::{
     MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, NESTING_BBOX_SLACK_MM,
     PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
 };
-use cadmpeg_ir::math::array::sub;
+use cadmpeg_ir::math::array::{cross, dot, sub};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::shell_volume::{
     bbox_encloses, largest_triangle_center, point_containment, ShellContainment,
