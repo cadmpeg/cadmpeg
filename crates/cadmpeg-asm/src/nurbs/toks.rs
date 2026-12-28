@@ -1099,6 +1099,14 @@ pub(crate) fn definitions(
     })
 }
 
+/// Records whose payload names subtype-table entry `index`.
+pub(crate) fn records_naming_subtype(records: &[crate::sab::Record], index: usize) -> usize {
+    records
+        .iter()
+        .filter(|record| subtype_refs(record.tokens.as_slice()).any(|found| found == index))
+        .count()
+}
+
 /// Token positions of the stream's subtype definitions, in stream order.
 ///
 /// `{ref N}` references resolve to the `N`-th entry. Each entry holds the owning record's shared payload tokens and the

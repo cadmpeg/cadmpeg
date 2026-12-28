@@ -1680,6 +1680,12 @@ impl PcurvePatchCarrier {
                         _ => None,
                     }
                     .ok_or_else(|| CodecError::malformed("pcurve subtype reference is invalid"))?;
+                    if crate::nurbs::toks::records_naming_subtype(&edits.records, index) > 1 {
+                        return Err(CodecError::NotImplemented(format!(
+                            "pcurve record {} shares subtype definition {index}",
+                            record.index
+                        )));
+                    }
                     let scope = edits
                         .definitions
                         .get_or_init(|| crate::nurbs::toks::definitions(&edits.records).collect())
