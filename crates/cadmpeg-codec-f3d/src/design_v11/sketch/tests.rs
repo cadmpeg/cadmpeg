@@ -1039,6 +1039,9 @@ fn a_spatial_line_along_a_model_axis_is_parallel_to_that_axis() {
         ("x", [1.0, 0.0, 0.0]),
         ("y", [0.0, -1.0, 0.0]),
         ("z", [0.0, 0.0, 1.0]),
+        ("x-back", [-1.0, 0.0, 0.0]),
+        ("y-back", [0.0, 1.0, 0.0]),
+        ("z-back", [0.0, 0.0, -1.0]),
         ("slope", [0.0, slope, slope]),
     ]
     .into_iter()
@@ -1067,12 +1070,19 @@ fn a_spatial_line_along_a_model_axis_is_parallel_to_that_axis() {
         .iter()
         .map(|constraint| &constraint.relation)
         .collect::<Vec<_>>();
-    let [x, y, z, native] = relations.as_slice() else {
-        panic!("four relations: {relations:#?}");
+    let [axes @ .., native] = relations.as_slice() else {
+        panic!("no relations");
     };
-    assert_eq!(**x, along(PrincipalEntity::XAxis));
-    assert_eq!(**y, along(PrincipalEntity::YAxis));
-    assert_eq!(**z, along(PrincipalEntity::ZAxis));
+    let expected = [
+        PrincipalEntity::XAxis,
+        PrincipalEntity::YAxis,
+        PrincipalEntity::ZAxis,
+        PrincipalEntity::XAxis,
+        PrincipalEntity::YAxis,
+        PrincipalEntity::ZAxis,
+    ]
+    .map(along);
+    assert_eq!(axes, expected.iter().collect::<Vec<_>>());
     assert!(matches!(native, SketchRelation::Native { .. }));
     let of = |code: F3dLossCode| {
         losses

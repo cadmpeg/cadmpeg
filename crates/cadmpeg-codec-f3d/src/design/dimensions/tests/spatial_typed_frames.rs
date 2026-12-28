@@ -36,7 +36,7 @@ fn id(record: u32) -> SpatialSketchEntityId {
 }
 
 fn frame(name: &str, members: &[u32]) -> DesignDimensionAnnotationFrame {
-    frame_of(name, members, vec![7, 8])
+    frame_of(name, members, ALIGNED_KIND.to_le_bytes().to_vec())
 }
 
 /// A frame with the driving or driven text `style`, the measured value `cm` and
@@ -289,6 +289,12 @@ fn typed_frames_of_one_spatial_parameter_state_a_relation_only_where_they_agree(
     assert_eq!(conflicts.kept, [FIRST, SECOND]);
     assert!(conflicts.replaced.is_empty());
 
+    let horizontal = frame_of(SECOND, &[42, 43], HORIZONTAL_KIND.to_le_bytes().to_vec());
+    let (relation, conflicts) = square.project(&[frame(FIRST, &[40, 41]), horizontal]);
+    assert_eq!(relation, searched);
+    assert_eq!(conflicts.kept, [FIRST]);
+    assert!(conflicts.replaced.is_empty());
+
     let (relation, conflicts) =
         square.project(&[frame(FIRST, &[40, 41]), frame(SECOND, &[41, 40])]);
     assert_eq!(relation.definition, square.points([40, 41]));
@@ -388,12 +394,45 @@ fn the_kind_of_a_typed_frame_selects_the_spatial_distances_that_it_states() {
         ([40, 41], HORIZONTAL_KIND),
         ([40, 41], VERTICAL_KIND),
         ([40, 41], LINEAR_DIAMETER_KIND),
+        ([40, 41], 1),
         ([50, 51], LINEAR_DIAMETER_KIND),
     ] {
         let (relation, conflicts) = read(&members, mask);
         assert_eq!(relation, searched, "mask {mask:#x}");
         assert_eq!(conflicts, none);
     }
+}
+
+#[test]
+fn a_typed_frame_measures_its_spatial_members_within_the_linear_tolerance() {
+    let relation = |excess: f64| {
+        let size = 10.0 + excess * EPS_DIMENSION_PROJECTION_LINEAR;
+        let points = Spatial::new(
+            "Linear Dimension-2",
+            &[(40, [0.0, 0.0, 0.0]), (41, [0.0, 0.0, size])],
+        );
+        let circle = Spatial::new("Diameter Dimension-2", &[]).with_curve(
+            60,
+            SpatialSketchGeometry::Circle {
+                center: FinitePoint3::ZERO,
+                normal: UnitVector3::X_AXIS,
+                reference_direction: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+                radius: PositiveLength::new(size / 2.0).unwrap(),
+            },
+        );
+        [
+            points.project(&[frame(FIRST, &[40, 41])]).0.definition,
+            circle.project(&[frame(FIRST, &[60])]).0.definition,
+        ]
+    };
+    assert!(matches!(
+        relation(0.5),
+        [Definition::PointDistance { .. }, Definition::Radial { .. }]
+    ));
+    assert!(matches!(
+        relation(2.0),
+        [Definition::Native { .. }, Definition::Native { .. }]
+    ));
 }
 
 #[test]

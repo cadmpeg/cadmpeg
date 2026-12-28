@@ -3573,6 +3573,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                             native_kind.as_str(),
                             expected,
                             parameter,
+                            0.0,
                         )
                     });
                     let radial = parameter.as_ref().and_then(|parameter| {
@@ -3594,6 +3595,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                             native_kind.as_str(),
                             expected,
                             parameter,
+                            0.0,
                         )
                     });
                     let owner_scoped = (|| -> Option<SpatialSketchConstraintDefinition> {
@@ -3845,6 +3847,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                     kind.as_str(),
                     expected,
                     &parameter_id,
+                    linear_tolerance,
                 ),
                 _ if states_aligned_distance(frame.kind_mask(), &measured) => {
                     spatial_distance_dimension_definition(
@@ -3853,7 +3856,12 @@ pub(crate) fn project_spatial_dimension_constraints(
                         kind.as_str(),
                         expected,
                         &parameter_id,
+                        linear_tolerance,
                     )
+                }
+                [first, second] if first.sketch == *sketch && second.sketch == *sketch => {
+                    planar.other_kinds.insert(parameter_id.clone());
+                    None
                 }
                 _ => None,
             }?
@@ -3897,6 +3905,8 @@ struct PlanarRelations {
     /// The parameters with another relation of the plane of a spatial sketch,
     /// which the planar pass compares with their typed frames.
     unprojected: HashSet<ParameterId>,
+    /// The parameters with a typed frame of a kind that has no spatial relation.
+    other_kinds: HashSet<ParameterId>,
 }
 
 /// Whether a linear dimension of `kind_mask` measures the shortest distance of
@@ -3905,12 +3915,13 @@ fn states_aligned_distance(
     kind_mask: Option<u64>,
     measured: &[&crate::design::sketches::SpatialSketchEntity],
 ) -> bool {
-    match kind_mask {
-        Some(LINEAR_DIAMETER_KIND) => false,
-        Some(HORIZONTAL_KIND | VERTICAL_KIND) => !measured
-            .iter()
-            .all(|entity| matches!(entity.geometry, SpatialSketchGeometry::Point { .. })),
-        _ => true,
+    if measured
+        .iter()
+        .all(|entity| matches!(entity.geometry, SpatialSketchGeometry::Point { .. }))
+    {
+        kind_mask == Some(ALIGNED_KIND)
+    } else {
+        kind_mask != Some(LINEAR_DIAMETER_KIND)
     }
 }
 
@@ -4058,7 +4069,7 @@ fn merge_spatial_typed_frames(
         )
     };
     let mut first = HashMap::new();
-    let mut contradicted = HashSet::new();
+    let mut contradicted = planar.other_kinds;
     let mut placed = HashSet::new();
     for (parameter, frame, relation) in &added {
         let first: &SpatialSketchConstraint = first.entry(parameter).or_insert(relation);
@@ -4118,6 +4129,7 @@ fn spatial_distance_dimension_definition(
     source_kind: &str,
     expected: f64,
     parameter: &cadmpeg_ir::design::ids::ParameterId,
+    linear_tolerance: f64,
 ) -> Option<SpatialSketchConstraintDefinition> {
     let [first, second] = measured else {
         return None;
@@ -4133,7 +4145,7 @@ fn spatial_distance_dimension_definition(
     let [Some(first_shape), Some(second_shape)] = shapes else {
         return None;
     };
-    if !separated_by(first_shape, second_shape, expected, 0.0) {
+    if !separated_by(first_shape, second_shape, expected, linear_tolerance) {
         return None;
     }
     let [first, second] = [first, second].map(|entity| entity.id().clone());
@@ -4525,6 +4537,7 @@ fn spatial_radial_dimension_definition(
     source_kind: &str,
     expected: f64,
     parameter: &cadmpeg_ir::design::ids::ParameterId,
+    linear_tolerance: f64,
 ) -> Option<SpatialSketchConstraintDefinition> {
     let radius = match &entity.geometry {
         SpatialSketchGeometry::Circle { radius, .. }
@@ -4533,7 +4546,7 @@ fn spatial_radial_dimension_definition(
     };
     Some(SpatialSketchConstraintDefinition::Radial {
         entity: entity.id().clone(),
-        measure: radial_measure(source_kind, radius, expected, 0.0)?,
+        measure: radial_measure(source_kind, radius, expected, linear_tolerance)?,
         parameter: parameter.clone(),
     })
 }
