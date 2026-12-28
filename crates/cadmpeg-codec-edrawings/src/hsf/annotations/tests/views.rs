@@ -437,3 +437,44 @@ fn skips_annot_view_and_camera_in_inactive_configuration() {
         .iter()
         .any(|l| l.code == EdrawingsLossCode::SavedViewsDropped.kind()));
 }
+
+#[test]
+fn projects_root_level_annotviews_sibling_of_active_config() {
+    let mut s = Stream::new();
+    s.header(0)
+        .open("config0")
+        .close()
+        .open("annotviews")
+        .open("anvw_0")
+        .user_option(
+            "annot_view_id=199,visible=1,current=1,notesarea=0,normalx=0.0,normaly=0.0,normalz=1.0",
+        )
+        .wide_user_option("name=`Unassigned Items`")
+        .modelling_matrix(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+        .open("pzmatrix")
+        .user_option("templatewidth=0.2794,templateheight=0.2159")
+        .modelling_matrix(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+        .close()
+        .close()
+        .close()
+        .trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    let report = validate_neutral(&ir).unwrap();
+    assert!(report.is_ok(), "{:#?}", report.findings);
+    assert!(
+        !losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::SavedViewsDropped.kind()),
+        "unexpected SavedViewsDropped: {losses:#?}"
+    );
+    assert_eq!(ir.model.drawings.len(), 1);
+    let d = &ir.model.drawings[0];
+    assert_eq!(d.name.as_deref(), Some("Unassigned Items"));
+    assert_eq!(d.visible, Some(true));
+    let DrawingDefinition::View(view) = &d.definition else {
+        panic!("expected View");
+    };
+    assert_eq!(view.scale_from, Some(ScaleFrom::Own));
+    assert!((view.scale.expect("scale").get() - 1.0).abs() < 1e-6);
+}

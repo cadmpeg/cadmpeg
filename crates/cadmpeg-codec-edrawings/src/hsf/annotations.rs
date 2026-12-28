@@ -397,7 +397,11 @@ impl Projector<'_, '_> {
         if parent_name == Some("namedviews") && name.starts_with("nmvw_") {
             self.counters.named_views += 1;
         } else if parent_name == Some("annotviews") && name.starts_with("anvw_") {
-            if here_primary {
+            let root_annot_views = segment
+                .parent
+                .and_then(|pid| tree.segment(pid))
+                .is_some_and(|p| p.parent == Some(tree.root()));
+            if here_primary || root_annot_views {
                 if let Some(projected) =
                     views::project_annot_view(tree, segment, self.unit_scale, self.next_annot_view)
                 {
