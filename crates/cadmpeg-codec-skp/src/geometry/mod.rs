@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{
@@ -22,13 +23,15 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::radial_rings;
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
-use cadmpeg_ir::brep::wire_body::WireBodyIds;
-use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex};
-use cadmpeg_ir::scalar::ParameterInterval;
-use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::{
+    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
+    LoopRing, Point, Region, Sense, Shell, Vertex,
+};
 
 use self::curves::emit_support_curves;
 use self::face::{prepare_face, PreparedEdge, PreparedFace};
