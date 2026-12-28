@@ -198,6 +198,8 @@ fn binary_curve_relation_does_not_replace_point_handles_by_incident_curves() {
 fn coincident_distinct_endpoint_markers_are_rejected() {
     let mut payload = vec![0_u8; 89];
     payload[..5].copy_from_slice(crate::resolved_features::SKETCH_MARKER);
+    payload[5..13].fill(0xff);
+    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
     payload[17..21].copy_from_slice(&1_u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1_u16.to_le_bytes());

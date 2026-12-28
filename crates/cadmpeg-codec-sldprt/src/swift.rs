@@ -2865,9 +2865,6 @@ fn measure_feature<'a>(
         return Ok(Walk::Done(*known));
     }
     let _depth = ctx.enter_nested("measure SWIFT feature geometry")?;
-    if let Some(measurement) = direct_measurement(feature) {
-        return Ok(Walk::Done(Some(measurement)));
-    }
     let child_depth = match walk.depths.enter(id, depth) {
         DepthEnter::Expand(child_depth) => child_depth,
         DepthEnter::Shared => {
@@ -2881,6 +2878,12 @@ fn measure_feature<'a>(
         }
         DepthEnter::Capped => return Ok(Walk::Capped),
     };
+    if let Some(measurement) = direct_measurement(feature) {
+        if !feature_index.cyclic.contains(id) {
+            walk.known.insert((id, depth), Some(measurement));
+        }
+        return Ok(Walk::Done(Some(measurement)));
+    }
     walk.path.insert(id);
     let measured = measure_children(
         ctx,
