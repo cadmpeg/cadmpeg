@@ -40,13 +40,7 @@ impl Segment {
     pub(super) fn end(&self) -> Point3 {
         match *self {
             Self::Line { end, .. } => end,
-            Self::Arc {
-                center,
-                normal,
-                start,
-                sweep,
-                ..
-            } => rotate_about(start, center, normal, sweep),
+            Self::Arc { .. } => self.point_at(1.0),
         }
     }
 
@@ -763,6 +757,23 @@ mod tests {
         }
         .oriented(normal);
         assert!((signed_area(&profile.loops[0], normal) - 2.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn an_arc_ends_at_its_parameter_and_a_line_keeps_the_stored_end() {
+        let arc = Segment::Arc {
+            center: Point3::new(0.0, 0.0, 0.0),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+            radius: 2.0,
+            start: Point3::new(2.0, 0.0, 0.0),
+            sweep: 1.25,
+        };
+        assert_eq!(arc.end(), arc.point_at(1.0));
+        let start = Point3::new(-731271.5117751976, 0.0, 0.0);
+        let end = Point3::new(694867.4738744653, 0.0, 0.0);
+        let segment = Segment::Line { start, end };
+        assert_eq!(segment.end(), end);
+        assert_ne!(segment.point_at(1.0), end);
     }
 
     #[test]
