@@ -50,25 +50,25 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 
 <!-- generated: capability-lines -->
 
-| Design formats                                                                              | Level | Read geometry | Read design | Write geometry | Write design |
-| ------------------------------------------------------------------------------------------- | :---: | :-----------: | :---------: | :------------: | :----------: |
-| [SolidCraft](docs/format-support.md#solidcraft-sc-and-solidcraft) `.sc` `.solidcraft`       |   L5  |       ●       |      ●      |       ●        |      ◐       |
-| [FreeCAD](docs/format-support.md#freecad-fcstd) `.FCStd`                                    |   L5  |       ●       |      ●      |       ◐        |      ◐       |
-| [Fusion](docs/format-support.md#fusion-360-f3d) `.f3d` `.f3z`                               |   L5  |       ●       |      ●      |       ◐        |      ◐       |
-| [SolidWorks](docs/format-support.md#solidworks-sldprt) `.sldprt` `.sldasm` `.slddrw`        |   L4  |       ●       |      ●      |       ◐        |      ◐       |
-| [Alibre](docs/format-support.md#alibre-design-ad_prt-and-ad_asm) `.AD_PRT` `.AD_ASM`        |   L4  |       ●       |      ●      |                |              |
-| [Onshape](docs/format-support.md#onshape-bundle) `.onshape-bundle`                          |   L4  |       ●       |      ●      |                |              |
-| [Shapr3D](docs/format-support.md#shapr3d-shapr) `.shapr`                                    |   L4  |       ●       |      ●      |                |              |
-| [Rhino](docs/format-support.md#rhino-3dm) `.3dm`                                            |   L3  |       ●       |      ◐      |       ◐        |              |
-| [CATIA](docs/format-support.md#catia-v5-catpart) `.CATPart` `.catproduct` `.catdrawing`     |   L3  |       ●       |      ◐      |                |              |
-| [Inventor](docs/format-support.md#autodesk-inventor-ipt-and-iam) `.ipt` `.iam`              |   L3  |       ●       |      ◐      |                |              |
-| [IronCAD](docs/format-support.md#ironcad-ics) `.ics` `.icd`                                 |   L3  |       ●       |      ◐      |                |              |
-| [NX](docs/format-support.md#siemens-nx-prt) `.prt`                                          |   L3  |       ●       |      ◐      |                |              |
-| [SketchUp](docs/format-support.md#sketchup-skp) `.skp` `.skb`                               |   L3  |       ●       |             |                |              |
-| [Vectorworks](docs/format-support.md#vectorworks-vwx) `.vwx`                                |   L2  |       ◐       |      ◐      |                |              |
-| [Solid Edge](docs/format-support.md#solid-edge-par-psm-and-asm) `.par` `.psm` `.asm` `.dft` |   L2  |       ◐       |             |                |              |
-| [Creo](docs/format-support.md#creo-parametric-prt) `.prt` `.asm` `.drw`                     |   L1  |       ◐       |      ◐      |                |              |
-| [IDF](docs/format-support.md#intermediate-data-format-emn-and-emp) `.emn` `.emp`            |   L0  |               |      ◐      |                |              |
+| Design formats                                                                                 | Level | Read geometry | Read design | Write geometry | Write design |
+| ---------------------------------------------------------------------------------------------- | :---: | :-----------: | :---------: | :------------: | :----------: |
+| [SolidCraft](docs/format-support.md#solidcraft-sc-and-solidcraft) `.sc` `.solidcraft`          |   L5  |       ●       |      ●      |       ●        |      ◐       |
+| [FreeCAD](docs/format-support.md#freecad-fcstd) `.FCStd`                                       |   L5  |       ●       |      ●      |       ◐        |      ◐       |
+| [Fusion](docs/format-support.md#fusion-360-f3d) `.f3d` `.f3z`                                  |   L5  |       ●       |      ●      |       ◐        |      ◐       |
+| [SolidWorks](docs/format-support.md#solidworks-sldprt) `.sldprt` `.sldasm` `.slddrw`           |   L4  |       ●       |      ●      |       ◐        |      ◐       |
+| [Alibre](docs/format-support.md#alibre-design-ad_prt-and-ad_asm) `.AD_PRT` `.AD_ASM` `.ad_drw` |   L4  |       ●       |      ●      |                |              |
+| [Onshape](docs/format-support.md#onshape-bundle) `.onshape-bundle`                             |   L4  |       ●       |      ●      |                |              |
+| [Shapr3D](docs/format-support.md#shapr3d-shapr) `.shapr`                                       |   L4  |       ●       |      ●      |                |              |
+| [Rhino](docs/format-support.md#rhino-3dm) `.3dm`                                               |   L3  |       ●       |      ◐      |       ◐        |              |
+| [CATIA](docs/format-support.md#catia-v5-catpart) `.CATPart` `.catproduct` `.catdrawing`        |   L3  |       ●       |      ◐      |                |              |
+| [Inventor](docs/format-support.md#autodesk-inventor-ipt-and-iam) `.ipt` `.iam`                 |   L3  |       ●       |      ◐      |                |              |
+| [IronCAD](docs/format-support.md#ironcad-ics) `.ics` `.icd`                                    |   L3  |       ●       |      ◐      |                |              |
+| [NX](docs/format-support.md#siemens-nx-prt) `.prt`                                             |   L3  |       ●       |      ◐      |                |              |
+| [SketchUp](docs/format-support.md#sketchup-skp) `.skp` `.skb`                                  |   L3  |       ●       |             |                |              |
+| [Vectorworks](docs/format-support.md#vectorworks-vwx) `.vwx`                                   |   L2  |       ◐       |      ◐      |                |              |
+| [Solid Edge](docs/format-support.md#solid-edge-par-psm-and-asm) `.par` `.psm` `.asm` `.dft`    |   L2  |       ◐       |             |                |              |
+| [Creo](docs/format-support.md#creo-parametric-prt) `.prt` `.asm` `.drw`                        |   L1  |       ◐       |      ◐      |                |              |
+| [IDF](docs/format-support.md#intermediate-data-format-emn-and-emp) `.emn` `.emp`               |   L0  |               |      ◐      |                |              |
 
 | Geometry formats                                                                                    | Level | Read geometry | Write geometry |
 | --------------------------------------------------------------------------------------------------- | :---: | :-----------: | :------------: |
