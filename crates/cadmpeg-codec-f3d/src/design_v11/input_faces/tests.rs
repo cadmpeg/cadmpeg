@@ -404,6 +404,35 @@ mod validated {
     }
 
     #[test]
+    fn a_link_whose_result_bodies_no_state_gives_is_no_input_of_a_pick() {
+        use crate::design_v11::derived_context::{derived_origin, LinkSource};
+        use crate::design_v11::stored::consumed::{suffix_list, suffix_option};
+        for (named, charged) in [(true, false), (false, true)] {
+            let (mut ir, scope) = document(Some(true));
+            let FeatureOperation::Stored {
+                bodies,
+                origin,
+                native_options,
+                ..
+            } = &mut ir.design.features[0].definition.operation
+            else {
+                panic!("a stored base");
+            };
+            *bodies = Some(Vec::new());
+            *origin = derived_origin(LinkSource::Document(scope.definition.clone()), None, None);
+            if named {
+                native_options.insert(suffix_option(), suffix_list([7]).expect("one body"));
+            }
+            let mut losses = Vec::new();
+            crate::test_support::with_decode_context(|ctx| {
+                resolve(ctx, &mut ir, &scope, &mut Vec::new(), &mut losses).unwrap();
+            });
+            assert_eq!(losses.len(), usize::from(charged));
+            assert!(picks(&ir)[0].resolved.is_none());
+        }
+    }
+
+    #[test]
     fn a_state_without_stored_content_leaves_the_pick_unresolved() {
         let (ir, losses, findings) = resolve_and_validate(Some(false));
         assert_eq!(findings, 0);

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
-use super::{before, meets, scope_history, Entry, History, Kind, Moves, Part, Role, Tail};
+use super::{before, scope_history, Entry, History, Kind, Moves, Part, Role, Tail};
 use crate::design_v11::records::Records;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
@@ -283,8 +283,16 @@ impl<'a> Items<'a> {
         histories: &[History<'_>],
         body_states: &BTreeSet<String>,
     ) {
-        for index in 0..entries.len() {
-            let entry = &entries[index];
+        let mut after = vec![Vec::<Option<i64>>::new(); histories.len()];
+        for part in entries.iter().rev().flat_map(|entry| entry.kind.parts()) {
+            after[part.history].push(part.previous);
+        }
+        let mut before = vec![None::<i64>; histories.len()];
+        for entry in entries {
+            for part in entry.kind.parts() {
+                after[part.history].pop();
+                before[part.history] = Some(part.state);
+            }
             let without_state = entry.kind == Kind::Tailless
                 || entry.kind == Kind::NoState && entry.role == Role::Outside;
             if entry.stateless || !without_state || entry.open.is_some() {
@@ -294,9 +302,13 @@ impl<'a> Items<'a> {
                 continue;
             };
             let (parts, mut open) = self.parts(&entry.kind, owned, histories, body_states);
-            let (parts, apart) = parts.into_iter().partition::<Vec<_>, _>(|part| {
-                !self.refused.contains(&part.history) && joins(entries, index, *part)
-            });
+            let (parts, apart) = parts
+                .into_iter()
+                .filter(|part| part.previous != Some(part.state))
+                .partition::<Vec<_>, _>(|part| {
+                    !self.refused.contains(&part.history)
+                        && joins(before[part.history], *part, after[part.history].last())
+                });
             if parts.is_empty() {
                 continue;
             }
@@ -306,7 +318,9 @@ impl<'a> Items<'a> {
                     histories[part.history].blob.stream, part.state
                 )
             }));
-            let entry = &mut entries[index];
+            for part in &parts {
+                before[part.history] = Some(part.state);
+            }
             entry.kind = Kind::Owned {
                 parts,
                 open: (!open.is_empty()).then(|| joined(open)),
@@ -370,16 +384,12 @@ impl<'a> Items<'a> {
     }
 }
 
-/// Whether the items before and after `index` that lie in the history of `part`
-/// store no state that contradicts it.
-fn joins(entries: &[Entry<'_>], index: usize, part: Part) -> bool {
-    let next = entries[index + 1..]
-        .iter()
-        .flat_map(|entry| entry.kind.parts())
-        .find(|next| next.history == part.history);
+/// Whether the state `before` of the last earlier item in the history of `part`
+/// and the state before the next item in it, `after`, do not contradict `part`.
+fn joins(before: Option<i64>, part: Part, after: Option<&Option<i64>>) -> bool {
     part.previous.is_some()
-        && meets(&entries[..index], part.history, part.previous)
-        && next.is_none_or(|next| next.previous >= Some(part.state))
+        && part.previous >= before
+        && after.is_none_or(|after| *after >= Some(part.state))
 }
 
 fn joined(reasons: BTreeSet<String>) -> String {

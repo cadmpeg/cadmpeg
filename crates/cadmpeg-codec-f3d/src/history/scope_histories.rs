@@ -4,7 +4,7 @@
 use super::brep_source::{is_history_of_blob, sole_history_for_faces, FaceMatch};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{insert_scope_history_binding, StateLookup};
-use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
@@ -156,6 +156,7 @@ pub(crate) fn read_scope_histories(
             break;
         }
     }
+    let mut states = HashMap::new();
     for (scope, candidates) in assumed {
         let group = bodies.group(scope);
         let named = suffixes_history(derived_base_results(scope).into_iter(), group, candidates);
@@ -172,7 +173,7 @@ pub(crate) fn read_scope_histories(
         if let Some(history) = named.filter(|named| {
             candidates
                 .iter()
-                .any(|history| history.id == *named && commits_faces(scope, history))
+                .any(|history| history.id == *named && commits_faces(scope, history, &mut states))
         }) {
             insert_scope_history_binding(&mut resolved, &scope.id, history);
             inferred_scopes.insert(scope.id.clone());
@@ -496,11 +497,23 @@ fn bind_producers_of_consumed_states(
 }
 
 /// Whether the state that `scope` commits to `history` holds a face.
-fn commits_faces(scope: &DesignParameterScope, history: &AsmHistory) -> bool {
-    history
-        .states()
-        .iter()
-        .filter(|state| Some(state.state_id) == scope.history_state_id())
+fn commits_faces<'a>(
+    scope: &DesignParameterScope,
+    history: &'a AsmHistory,
+    states: &mut HashMap<&'a str, HashMap<i64, Vec<&'a AsmDeltaState>>>,
+) -> bool {
+    let states = states.entry(history.id.as_str()).or_insert_with(|| {
+        let mut states = HashMap::<_, Vec<_>>::new();
+        for state in history.states() {
+            states.entry(state.state_id).or_default().push(state);
+        }
+        states
+    });
+    scope
+        .history_state_id()
+        .and_then(|state| states.get(&state))
+        .into_iter()
+        .flatten()
         .any(|state| {
             history
                 .topology(state)
@@ -520,11 +533,22 @@ fn confirms_results(
     let [sole] = candidates else {
         return suffixes_history(results.into_iter(), body_bindings, candidates).is_some();
     };
-    let results = results.into_iter().collect::<FastSet<_>>();
-    body_bindings
+    results.into_iter().all(|suffix| {
+        bindings_of(body_bindings, suffix)
+            .all(|binding| is_history_of_blob(&sole.id, binding.blob_name()))
+    })
+}
+
+/// The bindings of the body `suffix` in `body_bindings`, which are in suffix order.
+fn bindings_of<'a>(
+    body_bindings: &'a [&'a DesignBodyBinding],
+    suffix: u64,
+) -> impl Iterator<Item = &'a DesignBodyBinding> {
+    let start = body_bindings.partition_point(|binding| binding.entity_suffix < suffix);
+    body_bindings[start..]
         .iter()
-        .filter(|binding| results.contains(&binding.entity_suffix))
-        .all(|binding| is_history_of_blob(&sole.id, binding.blob_name()))
+        .copied()
+        .take_while(move |binding| binding.entity_suffix == suffix)
 }
 
 fn stored_result_history<'h>(
@@ -545,10 +569,7 @@ fn unique_suffix_history<'h>(
     suffix: u64,
     candidates: &[&'h AsmHistory],
 ) -> Option<&'h str> {
-    let start = body_bindings.partition_point(|binding| binding.entity_suffix < suffix);
-    let mut bindings = body_bindings[start..]
-        .iter()
-        .take_while(|binding| binding.entity_suffix == suffix);
+    let mut bindings = bindings_of(body_bindings, suffix);
     let binding = bindings.next()?;
     if bindings.next().is_some() {
         return None;

@@ -744,6 +744,11 @@ fn a_scope_that_an_item_is_assumed_to_own_changes_no_other_state() {
                 &[((2, 3), Y), ((3, 4), Y)],
             ),
             (
+                "the scope changes no state",
+                vec![free(), tailless(), free()],
+                &[((3, 3), Y)],
+            ),
+            (
                 "the history of the scope is not known",
                 vec![free(), tailless(), free()],
                 &[((2, 3), None)],

@@ -44,7 +44,11 @@ pub(super) fn resolve(
                     bodies: Some(bodies),
                     origin: StoredOrigin::Base {} | StoredOrigin::Linked(_),
                     ..
-                } => Some(bodies.clone()),
+                } if !bodies.is_empty()
+                    || super::stored::consumed::suffixes(&found.definition.operation).is_none() =>
+                {
+                    Some(bodies.clone())
+                }
                 _ => None,
             }
         }) else {
