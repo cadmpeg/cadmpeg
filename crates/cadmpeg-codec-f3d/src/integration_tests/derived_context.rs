@@ -534,7 +534,7 @@ fn a_derive_of_components_names_the_bodies_of_the_scopes_that_name_it() {
             &component_operation_body(),
         );
         let body = derived_base_body(owner);
-        records.append_scope((TYPE_GUID, version), 460, &body, &[], FAMILY);
+        records.append_scope((TYPE_GUID, version), 460, &body, &[31, 41], FAMILY);
         let design = records.finish(&super::synthetic_geometry_smbh(), RECORD);
         let result = decode(&design, DecodeDemand::everything());
         assert_eq!(linked(&result), [NAME]);
