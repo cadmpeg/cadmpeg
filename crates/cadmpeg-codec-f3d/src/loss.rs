@@ -361,6 +361,9 @@ pub(crate) enum F3dLossCode {
     FeatureTimelineNullSlotAssumed,
     FeatureTimelineOwnerUnpaired,
     FeaturePatternFeatureSeedSubstituted,
+    /// The axis selection of a Revolve identifies no line, or an entity that does
+    /// not state the stored line, so the axis is the line that the selection stores.
+    FeatureRevolveAxisStoredLineAssumed,
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
@@ -555,6 +558,7 @@ pub(crate) enum F3dLossCode {
     HistoryStateBodyConsumerUnresolved,
     HistoricalFaceSlotIdentityAssumed,
     HistoryStateTailAssumed,
+    HistoryHoleThreadStateAssumed,
     HistoryStateOwnerAssumed,
     HistoryStateBodyInherited,
     HistoryStateMemberBodyInherited,
@@ -1422,6 +1426,7 @@ impl F3dLossCode {
             }
             Self::FeatureMirrorPlaneResultAssumed => "feature.mirror-plane-result-assumed",
             Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
+            Self::FeatureRevolveAxisStoredLineAssumed => "feature.revolve-axis-stored-line-assumed",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -1644,6 +1649,7 @@ impl F3dLossCode {
             Self::HistoryStateBodyConsumerUnresolved => "history.state-body-consumer-unresolved",
             Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
+            Self::HistoryHoleThreadStateAssumed => "history.hole-thread-state-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
             Self::HistoryStateBodyInherited => "history.state-body-inherited",
             Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
@@ -2624,6 +2630,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneStoredFrameAssumed
             | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
+            | Self::FeatureRevolveAxisStoredLineAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -2777,6 +2784,7 @@ impl F3dLossCode {
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
+            | Self::HistoryHoleThreadStateAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
             | Self::HistoryStateMemberBodyInherited
@@ -3414,6 +3422,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneStoredFrameAssumed
             | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
+            | Self::FeatureRevolveAxisStoredLineAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3569,6 +3578,7 @@ impl F3dLossCode {
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
+            | Self::HistoryHoleThreadStateAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
             | Self::HistoryStateMemberBodyInherited
@@ -4437,6 +4447,7 @@ mod tests {
                 "feature.timeline-null-slot-assumed",
                 "feature.timeline-owner-unpaired",
                 "feature.pattern-feature-seed-substituted",
+                "feature.revolve-axis-stored-line-assumed",
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
@@ -4604,6 +4615,7 @@ mod tests {
                 "history.state-body-consumer-unresolved",
                 "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",
+                "history.hole-thread-state-assumed",
                 "history.state-owner-assumed",
                 "history.state-body-inherited",
                 "history.state-member-body-inherited",

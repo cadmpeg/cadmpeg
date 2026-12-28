@@ -7,12 +7,11 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_parasolid::test_support::transmit::WireCircle;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
 use cadmpeg_test_support::assembly::part_definition;
@@ -300,9 +299,9 @@ fn a_nested_override_changes_one_placement() {
         })
         .unwrap();
     let holder = ir.model.occurrences.iter_mut().find(|row| row.id == root);
-    holder.unwrap().overrides = vec![cadmpeg_ir::products::NestedOverride {
+    holder.unwrap().overrides = vec![cadmpeg_ir::design::nested_override::NestedOverride {
         suppressed: Some(true),
-        ..cadmpeg_ir::products::NestedOverride::new([child].into_iter().collect())
+        ..cadmpeg_ir::design::nested_override::NestedOverride::new([child].into_iter().collect())
     }];
     let decoded = read(&write(&ir).unwrap().0);
     assert_eq!(depths(decoded.ir()).len(), before.len() - 1);

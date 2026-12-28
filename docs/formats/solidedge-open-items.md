@@ -415,14 +415,6 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save an older document with a user-defined pattern of two features, then a copy with a third feature in the pattern. Save a mirror of one feature, then a copy that mirrors two features, and a copy with only the mirror plane changed. Compare the group objects.
 
-### DR-4389A. Smart pattern skipped instances and remaining header words
-
-**Question.** How does a smart pattern group store a skipped occurrence, and what do the three header words at offset 44 state?
-
-**Known.** Section 8.3 states the occurrence entries, the seed count and seed list, the result groups, and the driver slot at function-name end + 68. When the driver is a `CLSID_JProfile` with one `CLSID_JPattern2d`, the decoder reads the layout and checks that its instance count equals the occurrence count `n`. When the counts disagree, the group stays unresolved with `feature.pattern-unread`.
-
-**Need.** Save a smart rectangular pattern of one cutout, then a copy with one occurrence suppressed, and a copy with only the suppression reversed. Compare the occurrence entries, header words, result list, and `CLSID_JPattern2d` counts.
-
 ### DR-4389B. Procedural features under a `PROCEDURE` part owner
 
 **Question.** Which objects held by a `CLSID_JMPartOwner` named `PROCEDURE` represent independent model features that belong in the design timeline?
@@ -946,6 +938,14 @@ suppressed intermediate feature. Compare each feature box with each body at
 its rollback position. Save the same open protrusion in older and current
 versions and compare the feature records.
 
+### DR-5495. Mirror of a fast pattern about other planes
+
+**Question.** Where does a mirror of only a fast pattern place its occurrences when the mirror plane does not contain the profile normal or the circular pattern axis?
+
+**Known.** Section 8.2 states the two readings selected by the copied carrier seed list. A second pattern of the original seeds has reflected linear directions or reversed circular pitch. This reading requires the plane to contain the profile normal and the circular axis. A mirror image of a circular pattern, or of a pattern whose profile normal is outside the plane, uses `feature.mirror-layout-assumed`.
+
+**Need.** Save a circular fast pattern and a mirror of only the pattern about a plane parallel to its axis at a distance from it. Save a rectangular fast pattern and a mirror about an oblique plane. Save each again with the original seed also selected. Compare the copy seed lists, occurrence positions, and STEP geometry.
+
 ### DR-5237. Edge sets of a chamfer with two sizes
 
 **Question.** Where does a chamfer of type `42` or `43` with several edge sets store its reference faces, its second setback and its angle?
@@ -953,6 +953,32 @@ versions and compare the feature records.
 **Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
+
+### DR-5491. Lofted flange operands
+
+**Question.** Which side and bend options do the five lofted flange slots select?
+
+**Known.** Five object slots follow the section list. They hold two positive
+lengths, a side value between the lengths, a finite factor and a whole-number
+code. Their order is read as thickness, side, inside bend radius, neutral factor
+and option code. Side 1 is read as the left of the open section walk.
+
+**Need.** Save a lofted flange between two open line chains. Use different
+thickness and radius values. Change thickness, radius, side, factor and bend
+method separately. Compare the slots and the resulting sheet surfaces.
+
+### DR-5492. Lofted construction surface end operands
+
+**Question.** What do the end values and the operand lists after them select?
+
+**Known.** End-kind slots are 112 and 140 bytes after the function name plus
+20 bytes per section. Value slots are at 168 and 236 with the same shift.
+Each value slot precedes an operand list and a one-entry value list. End kinds
+44 and 47 are read as open and closed. End values stay native real options.
+
+**Need.** Save a lofted surface between two section sketches. Change each end
+condition and its value separately. Add one guide curve, then close the loft.
+Compare the operand lists, values and resulting sheet surfaces.
 
 ### DR-5426. `Attachments` stream of a drawing
 

@@ -172,6 +172,33 @@ fn graphics_body_feature_without_brep_retains_display_meshes_and_reports_mesh_lo
     assert_valid(&result);
 }
 
+/// `docs/formats/sldprt.md` §2.3: the end tag of a graphics body folder that no other node
+/// comes before closes a folder that holds no body.
+#[test]
+fn an_empty_graphics_body_folder_reports_no_mesh_loss() {
+    use crate::test_support::history::resolved_feature_classes_with_ids;
+
+    let losses = |entries: &[(&str, &str, u32)]| {
+        let mut source = outer_header();
+        source.extend(make_block(
+            0x42,
+            "Contents/Config-0-ResolvedFeatures",
+            &resolved_feature_classes_with_ids(entries),
+        ));
+        source.extend(make_block(
+            0x43,
+            "swXmlContents/KeyWords",
+            br#"<Keywords Name="Part"><Configuration Name="Default"/></Keywords>"#,
+        ));
+        mesh_body_losses(&decode(source))
+    };
+    let opening = ("moFeatGraphicsBodyFolder_c", "Graphics1", 7);
+    let closing = ("moFtrFolder_c", "Graphics1___EndTag___", 8);
+    assert_eq!(losses(&[opening, closing]), 0);
+    let held = ("moFeature_c", "Graphics2", 9);
+    assert_eq!(losses(&[opening, held, closing]), 1);
+}
+
 #[test]
 fn native_mesh_body_feature_without_parasolid_mesh_reports_mesh_loss() {
     use crate::test_support::history::resolved_feature_classes_with_ids;

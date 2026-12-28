@@ -542,6 +542,31 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         "{}",
         losses[0].message
     );
+
+    // The end cap lies on the other side of the section plane: the caps state the
+    // direction, whichever way the cylinder's axis runs.
+    ir.geometry.surfaces[2] = cap(32, -30.0);
+    let travel = generated_extrusion_travel(
+        &scan,
+        &ir,
+        &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        7,
+        scan.features.definitions.first(),
+        SectionPlacement::Placed(&scan.features.section_transforms[0]),
+    )
+    .expect("admitted");
+    assert!(matches!(
+        travel,
+        Some(GeneratedTravel::Interval { span, normal })
+            if [span.lower(), span.upper()] == [-34.0, 0.0] && normal == [0.0, 1.0, 0.0]
+    ));
+    let losses = conflicts(&ir);
+    assert_eq!(losses.len(), 1);
+    assert!(
+        losses[0].message.contains("opposite direction"),
+        "{}",
+        losses[0].message
+    );
 }
 
 #[test]

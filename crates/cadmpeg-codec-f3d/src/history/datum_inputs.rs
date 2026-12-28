@@ -47,7 +47,7 @@ const EPS_DECAL_CENTER_MM: f64 = 1.0e-5;
 /// display mesh.
 const DECAL_CHORD_DEPTH: f64 = 1.0e-2;
 
-const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
+pub(crate) const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
 
 pub(super) struct Found {
     pick: usize,

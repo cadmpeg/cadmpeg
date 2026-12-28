@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material and visual-appearance assets plus topology bindings.
 
+use crate::design::configuration::AppearancePrecedence;
 use std::collections::BTreeMap;
 
 #[cfg(feature = "schema")]
@@ -381,11 +382,11 @@ pub enum AppearanceTarget {
     /// Standalone point geometry appearance.
     Point(crate::ids::PointId),
     /// Tessellated geometry appearance.
-    Tessellation(crate::tessellation::TessellationId),
+    Tessellation(crate::ids::TessellationId),
     /// Appearance of one triangle group of a tessellation.
     TriangleGroup {
         /// The tessellation.
-        tessellation: crate::tessellation::TessellationId,
+        tessellation: crate::ids::TessellationId,
         /// The `source_id` of the group.
         group: String,
     },
@@ -428,31 +429,6 @@ impl AppearanceTarget {
             Self::Unresolved => None,
         }
     }
-}
-
-/// How an appearance stated in one definition stands against what the
-/// definitions it places state for the entities under its target.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    cadmpeg_derive::DeserializeName,
-)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[derive(cadmpeg_derive::Identities)]
-pub enum AppearancePrecedence {
-    /// The appearance holds over everything the placed definitions state.
-    Outer,
-    /// The appearance holds over what the placed definitions state on its
-    /// own target or a farther one, and under what they state on a nearer one.
-    Nearest,
 }
 
 /// An explicit appearance assignment.

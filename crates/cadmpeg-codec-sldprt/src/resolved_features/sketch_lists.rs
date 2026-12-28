@@ -56,7 +56,7 @@ const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
 const SKETCH_HEADER_LEN: usize = 14;
 const EXTERNAL_FLAG_BEFORE: usize = 10;
 // resource-cap: MAX_SKETCH_POINTS = 2
-const MAX_SKETCH_POINTS: usize = 4096;
+const MAX_SKETCH_POINTS: usize = 1 << 16;
 /// Where a record's fields start after a head with its eight zero bytes.
 const CURRENT_FIELDS: usize = arc::START;
 /// Where a record's fields start in files before `swVersion` 11000.
@@ -115,7 +115,7 @@ const F64_MINUS_THOUSAND: [u8; 8] = [0, 0, 0, 0, 0, 0x40, 0x8f, 0xc0];
 const SPLINE_KNOT_COUNT: usize = 62;
 /// The u32 after the eight zero bytes that follow a spline's second f64
 /// `-1000`: `13` where the spline has tangency controls. Bit 1 of `15` is open item DI-5389.
-const KNOT_WORDS: [u32; 3] = [9, 13, 15];
+const KNOT_WORDS: [u32; 4] = [9, 11, 13, 15];
 const CONTROL_POINT_LEN: usize = 24;
 
 /// The head form of a sketch record (`docs/formats/sldprt.md`, "Sketch
@@ -324,7 +324,7 @@ enum RecordPlace {
 pub(crate) struct SketchRecordLists {
     lists: Vec<SketchRecordList>,
     records: BTreeMap<usize, (usize, RecordPlace)>,
-    fit_checks: RefCell<HashMap<usize, Result<[usize; 2], &'static str>>>,
+    fit_checks: RefCell<HashMap<usize, Result<SplineEnds, &'static str>>>,
     unread_heads: Vec<(usize, u16)>,
 }
 
@@ -332,8 +332,8 @@ impl SketchRecordLists {
     fn fit_checked(
         &self,
         offset: usize,
-        check: impl FnOnce() -> Result<[usize; 2], &'static str>,
-    ) -> Result<[usize; 2], &'static str> {
+        check: impl FnOnce() -> Result<SplineEnds, &'static str>,
+    ) -> Result<SplineEnds, &'static str> {
         if let Some(&known) = self.fit_checks.borrow().get(&offset) {
             return known;
         }
@@ -1360,7 +1360,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     }
     let word = View::u32_le_at(payload, add(at, 8)?).ok_or(TRUNCATED)?;
     if bytes(at, 8)? != [0; 8] || !KNOT_WORDS.contains(&word) {
-        return Err("no eight zero bytes and u32 9, 13 or 15 follow the two f64 -1000");
+        return Err("no eight zero bytes and u32 9, 11, 13 or 15 follow the two f64 -1000");
     }
     at = add(at, SPLINE_KNOT_COUNT)?;
     let knot_count = u32_at(at)?;
@@ -1439,6 +1439,9 @@ pub(crate) fn report_unread_records<'map>(
             classes(&lane.id),
         );
         for offset in lists.curves_in(0..usize::MAX) {
+            if deleted_spline(payload, offset) {
+                continue;
+            }
             if let Some(reason) = spline_failure(payload, lists, offset, classes) {
                 losses.push(SldprtLossCode::SketchSplineRecordUnread.note(format!(
                     "Sketch curve record at {offset} of lane {} states a spline that gives no sketch curve: {reason}",
@@ -1470,6 +1473,20 @@ pub(crate) fn report_unread_records<'map>(
             lane.id
         )));
     }
+}
+
+/// Whether the record at `offset` is that of a deleted spline without a fit-point list, which
+/// states no curve.
+fn deleted_spline(payload: &[u8], offset: usize) -> bool {
+    let bits = SELECTOR_OPEN_BIT | SELECTOR_MADE_BIT;
+    let deleted = record_selector(payload, offset).is_some_and(|selector| selector & bits == bits);
+    let empty = || {
+        let fields = curve_fields(payload, offset)?;
+        let list = View::u16_le_at(payload, fields.checked_add(SPLINE_POINT_LIST)?)?;
+        let sense = sense_word(payload, offset, fields)?;
+        Some(matches!(sense, SPLINE_SENSE | COUNTERCLOCKWISE) && list & CLASS_TAG_BIT == 0)
+    };
+    deleted && empty() == Some(true)
 }
 
 fn spline_failure(
@@ -1734,16 +1751,23 @@ fn read_spline_entity(
         false,
     )
     .map_err(|_| unread("the knots and control points form no NURBS curve"))?;
-    let geometry = SketchGeometry::nurbs(curve);
     if selector & SELECTOR_OPEN_BIT != 0 {
-        return Ok((geometry, None));
+        return Ok((SketchGeometry::nurbs(curve), None));
     }
-    let [start_at, end_at] = lists
+    let SplineEnds {
+        records: [start_at, end_at],
+        range,
+    } = lists
         .fit_checked(offset, || {
             let place = |at| point_coordinates(payload, at);
             fit_point_records(payload, offset, sketch, &spline, place)
         })
         .map_err(unread)?;
+    let curve = match range {
+        Some(range) => curve.restricted(range, 0.0).map_err(|_| unread(NO_PART))?,
+        None => curve,
+    };
+    let geometry = SketchGeometry::nurbs(curve);
     let endpoints = (owns(start_at) && owns(end_at)).then_some([start_at, end_at]);
     Ok((geometry, endpoints))
 }
@@ -1786,7 +1810,8 @@ pub(super) fn spatial_spline(
     let ends = [end(0)?, end(2)?];
     let read = || {
         let spline = read_spatial_spline(payload, fields)?;
-        let ends = fit_point_records(payload, offset, sketch, &spline, place)?;
+        let SplineEnds { records, range } =
+            fit_point_records(payload, offset, sketch, &spline, place)?;
         let points = spline.poles.iter().map(|pole| {
             let [x, y, z] = pole.map(|value| value * NATIVE_TO_IR);
             Point3::new(x, y, z)
@@ -1795,7 +1820,11 @@ pub(super) fn spatial_spline(
         let poles = NurbsPoles3::Polynomial { points };
         let curve = NurbsCurve::new(spline.degree, spline.knots, poles, false)
             .map_err(|_| "the knots and control points form no NURBS curve")?;
-        Ok((curve, ends))
+        let curve = match range {
+            Some(range) => curve.restricted(range, 0.0).map_err(|_| NO_PART)?,
+            None => curve,
+        };
+        Ok((curve, records))
     };
     Some(read().map_err(|reason| (reason, ends)))
 }
@@ -1806,7 +1835,7 @@ fn fit_point_records<const N: usize>(
     sketch: &SketchRecordList,
     spline: &SplineRecord<N>,
     place: impl Fn(usize) -> Option<[f64; N]>,
-) -> Result<[usize; 2], &'static str> {
+) -> Result<SplineEnds, &'static str> {
     let fields = curve_fields(payload, offset).ok_or("the record has no curve fields")?;
     let index = |at: usize| {
         fields
@@ -1841,19 +1870,35 @@ fn fit_point_records<const N: usize>(
         .try_fold(spline.fit.len(), usize::checked_mul)
         .filter(|work| *work <= MAX_FIT_POINT_WORK)
         .ok_or("it has too many fit points for a spline of its length")?;
+    let mut trimmed = false;
+    let mut places = Vec::new();
     for (at, end) in [(start_at, degree), (end_at, count)] {
         let stored = place(at).ok_or("an endpoint point record writes no coordinates")?;
+        places.push(stored);
         let knot = spline.knots.get(end).copied();
         let curve_end = knot
             .and_then(|knot| SpanBasis::at(&spline.knots, count, knot))
             .and_then(|basis| basis.blend(|index| spline.poles.get(index).copied()))
             .ok_or("the knots give the spline no end span")?;
-        let axes = curve_end.iter().zip(stored);
-        let gap = axes.fold(0.0_f64, |gap, (place, stored)| gap.hypot(place - stored));
-        if gap.is_nan() || gap > EPS_SPLINE_END_M {
-            return Err("the curve ends off its endpoint point records");
-        }
+        let gap = distance(curve_end, stored);
+        trimmed |= gap.is_nan() || gap > EPS_SPLINE_END_M;
     }
+    let range = match places[..] {
+        [point, _] if trimmed && start_at == end_at => {
+            // One point on a closed curve, which stays whole.
+            let closed = spline.poles.first().zip(spline.poles.last());
+            let closed =
+                closed.is_some_and(|(first, last)| distance(*first, *last) <= EPS_SPLINE_END_M);
+            let on = closed && passing(spline, point, UNIT[0]).is_some();
+            on.then_some(None).ok_or(ENDS_OFF)?
+        }
+        [start, end] if trimmed => {
+            let part = passing(spline, start, UNIT[0]).zip(passing(spline, end, UNIT[1]));
+            let part = part.filter(|(start, end)| start < end);
+            Some(<[f64; 2]>::from(part.ok_or(ENDS_OFF)?))
+        }
+        _ => None,
+    };
     let interior = spline
         .fit
         .split_first()
@@ -1869,7 +1914,90 @@ fn fit_point_records<const N: usize>(
             return Err("the curve passes off a fit point record");
         }
     }
-    Ok([start_at, end_at])
+    Ok(SplineEnds {
+        records: [start_at, end_at],
+        range,
+    })
+}
+
+const ENDS_OFF: &str = "the curve ends off its endpoint point records";
+/// The parameters where a spline that a longer curve extends usually starts and ends.
+const UNIT: [f64; 2] = [0.0, 1.0];
+const NO_PART: &str = "the spline has no part between its endpoint point records";
+
+/// The point records at the ends of a spline.
+#[derive(Debug, Clone, Copy)]
+struct SplineEnds {
+    records: [usize; 2],
+    /// The parameters of the ends, where they lie inside a longer curve.
+    range: Option<[f64; 2]>,
+}
+
+fn distance<const N: usize>(one: [f64; N], other: [f64; N]) -> f64 {
+    let axes = one.iter().zip(other);
+    axes.fold(0.0_f64, |gap, (one, other)| gap.hypot(one - other))
+}
+
+/// The samples of each knot span in the search for the parameter of a point.
+const SPAN_SAMPLES: u32 = 128;
+/// The steps that narrow the interval around a sample. Each keeps two thirds of it.
+const NARROWING_STEPS: u32 = 96;
+
+/// The parameter at which the spline passes within [`EPS_SPLINE_END_M`] of `point`: `usual`
+/// where it does so there.
+fn passing<const N: usize>(spline: &SplineRecord<N>, point: [f64; N], usual: f64) -> Option<f64> {
+    let count = spline.poles.len();
+    let gap = |parameter: f64| {
+        let basis = SpanBasis::at(&spline.knots, count, parameter)?;
+        let place = basis.blend(|index| spline.poles.get(index).copied())?;
+        Some(distance(place, point))
+    };
+    let on = |parameter: &f64| gap(*parameter).is_some_and(|gap| gap <= EPS_SPLINE_END_M);
+    let degree = usize::try_from(spline.degree).ok()?;
+    let domain = spline.knots.get(degree..=count)?;
+    let within = *domain.first()? <= usual && usual <= *domain.last()?;
+    if within && on(&usual) {
+        return Some(usual);
+    }
+    for span in domain.windows(2) {
+        let [low, high] = <[f64; 2]>::try_from(span).ok()?;
+        if low >= high {
+            continue;
+        }
+        let step = (high - low) / f64::from(SPAN_SAMPLES);
+        let samples = (0..=SPAN_SAMPLES).map(|sample| low + step * f64::from(sample));
+        let gaps = samples.clone().map(gap).collect::<Option<Vec<_>>>()?;
+        for (index, at) in samples.enumerate() {
+            let before = index.checked_sub(1).and_then(|index| gaps.get(index));
+            let after = gaps.get(index + 1);
+            if before
+                .into_iter()
+                .chain(after)
+                .any(|near| *near < gaps[index])
+            {
+                continue;
+            }
+            let near = narrowed([(at - step).max(low), (at + step).min(high)], gap)?;
+            if on(&near) {
+                return Some(near);
+            }
+        }
+    }
+    None
+}
+
+/// The parameter in `interval` where `gap` is least, for a gap with one minimum there.
+fn narrowed([mut low, mut high]: [f64; 2], gap: impl Fn(f64) -> Option<f64>) -> Option<f64> {
+    for _ in 0..NARROWING_STEPS {
+        let third = (high - low) / 3.0;
+        let (left, right) = (low + third, high - third);
+        if gap(left)? <= gap(right)? {
+            high = right;
+        } else {
+            low = left;
+        }
+    }
+    Some(f64::midpoint(low, high))
 }
 
 const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / NATIVE_TO_IR;
