@@ -756,12 +756,23 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     fn records(&self, record: &NamedRecord<'a>, name: &str) -> Vec<&'r NamedRecord<'a>> {
+        self.record_slots(record, name)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    fn record_slots(
+        &self,
+        record: &NamedRecord<'a>,
+        name: &str,
+    ) -> Vec<Option<&'r NamedRecord<'a>>> {
         record
             .fields()
             .entities(name)
             .iter()
             .take_while(|_| self.charge_read())
-            .filter_map(|&entity_id| self.named.record(self.graph, entity_id))
+            .map(|&entity_id| self.named.record(self.graph, entity_id))
             .collect()
     }
 

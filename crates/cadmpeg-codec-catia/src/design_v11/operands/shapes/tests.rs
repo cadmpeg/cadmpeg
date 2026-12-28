@@ -742,7 +742,7 @@ fn a_translation_along_world_components_has_no_assumed_sense() {
 #[test]
 fn a_loft_with_a_missing_section_record_keeps_no_shape() {
     let result = after_surfaces(
-        feature("GSMLoft").list("Sections", &[SURFACE, 99, OTHER]),
+        feature("GSMLoft").list("Sections", &[SURFACE, 40, OTHER]),
         Vec::new(),
     );
     let op = operation(result.ir(), USER);
@@ -756,7 +756,7 @@ fn a_line_sweep_with_a_missing_first_length_keeps_the_second_in_place() {
         vec![
             NamedEntity::new(30, "GSMSweepSegment")
                 .list("GuideCrv", &[SURFACE, OTHER])
-                .list("Length", &[99, 31])
+                .list("Length", &[40, 31])
                 .property("Mode", Property::Integer(1)),
             length(31, "Length", 12.0),
         ],
