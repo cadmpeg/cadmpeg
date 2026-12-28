@@ -166,15 +166,17 @@ pub(crate) fn controls<'a>(
                 NativeOption::Integer(Dimension::Literal(i64::from(*value))),
             );
         }
-        for (slot, key, mapping) in [
+        for (slot, key, types, mapping) in [
             (
                 0,
                 cadmpeg_ir::codec_name!("inventor:seam_option"),
+                &[8_i16][..],
                 &[(0, "no_overlap"), (3, "no_overlap"), (6, "overlap")][..],
             ),
             (
                 0,
                 cadmpeg_ir::codec_name!("inventor:gap_measure"),
+                &[8_i16][..],
                 &[
                     (0, "face_edge_distance"),
                     (3, "maximum_gap"),
@@ -184,6 +186,7 @@ pub(crate) fn controls<'a>(
             (
                 13,
                 cadmpeg_ir::codec_name!("inventor:relief_shape"),
+                &[304_i16, 501][..],
                 &[
                     (100, "round"),
                     (101, "square"),
@@ -195,12 +198,15 @@ pub(crate) fn controls<'a>(
             ),
         ] {
             if let Some(PmDcFeaturePropertyKind::SheetMetal {
-                definition: super::sheet_metal::SheetMetalProperty::Enumeration { value, .. },
+                definition:
+                    super::sheet_metal::SheetMetalProperty::Enumeration { type_value, value },
             }) = at(slot)
             {
-                if let Some((_, name)) = mapping.iter().find(|(code, _)| code == value) {
-                    if let Some(text) = NonBlankString::new(*name) {
-                        options.insert(key, NativeOption::Text(Dimension::Literal(text)));
+                if types.contains(type_value) {
+                    if let Some((_, name)) = mapping.iter().find(|(code, _)| code == value) {
+                        if let Some(text) = NonBlankString::new(*name) {
+                            options.insert(key, NativeOption::Text(Dimension::Literal(text)));
+                        }
                     }
                 }
             }
