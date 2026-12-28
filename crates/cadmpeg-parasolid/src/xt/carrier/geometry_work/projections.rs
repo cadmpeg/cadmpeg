@@ -46,6 +46,9 @@ struct Store {
     surfaces: HashMap<Arc<[u64]>, Surface, FastBuildHasher>,
     bytes: u64,
     generation: u64,
+    /// Oldest state still decoding. Zero means no state is pinned, so eviction
+    /// uses `generation` alone.
+    min_active: u64,
     exhausted: Option<u64>,
 }
 
@@ -346,6 +349,34 @@ mod tests {
         store.generation += 1;
         assert!(store.make_room(MAX_SHARED_PROJECTION_BYTES));
         assert!(store.surfaces.is_empty());
+    }
+
+    #[test]
+    fn an_older_active_generation_survives_a_full_newer_generation() {
+        let mut store = Store::default();
+        let older: Arc<[u64]> = Arc::from([1_u64]);
+        store.generation = 1;
+        store.min_active = 1;
+        store.surfaces.insert(
+            Arc::clone(&older),
+            Surface {
+                bytes: MAX_SHARED_PROJECTION_BYTES / 2,
+                used: 1,
+                ..Surface::default()
+            },
+        );
+        store.generation = 2;
+        store.surfaces.insert(
+            Arc::from([2_u64]),
+            Surface {
+                bytes: MAX_SHARED_PROJECTION_BYTES / 2,
+                used: 2,
+                ..Surface::default()
+            },
+        );
+        store.bytes = MAX_SHARED_PROJECTION_BYTES;
+        assert!(!store.make_room(1));
+        assert!(store.surfaces.contains_key(older.as_ref()));
     }
 
     #[test]
