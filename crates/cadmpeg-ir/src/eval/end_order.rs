@@ -325,7 +325,7 @@ mod tests {
             super::sense_from_arc_length(&left, 8.0, &right_fwd, 8.0, 8),
             Some(Sense::Forward)
         );
-        let sym = [point(0.0, 0.0), point(1.0, 1.0), point(0.0, 0.0)];
-        assert_eq!(super::sense_from_arc_length(&sym, 2.0, &sym, 2.0, 8), None);
+        let sym = [point(0.0, 0.0), point(4.0, 0.0), point(0.0, 0.0)];
+        assert_eq!(super::sense_from_arc_length(&sym, 8.0, &sym, 8.0, 8), None);
     }
 }
