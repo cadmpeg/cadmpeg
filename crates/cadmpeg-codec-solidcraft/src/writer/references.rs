@@ -14,8 +14,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::VertexId;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::UnitVector3;
 use serde_json::Value;
 
 use super::planes::FRAME_AGREEMENT as FACE_ALIGNMENT_TOLERANCE;
@@ -154,11 +154,11 @@ fn first_by_id<'a, K: Ord, T>(
 fn fail() -> CodecError {
     CodecError::NotImplemented("SolidCraft face reference cannot be resolved".into())
 }
-fn vec3(v: cadmpeg_ir::units::UnitVector3) -> [f64; 3] {
+fn vec3(v: cadmpeg_ir::scalar::UnitVector3) -> [f64; 3] {
     let v = cadmpeg_ir::math::Vector3::from(v);
     [v.x, v.y, v.z]
 }
-fn point(p: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
+fn point(p: cadmpeg_ir::scalar::FinitePoint3) -> [f64; 3] {
     let p = p.get();
     [p.x, p.y, p.z]
 }
@@ -596,13 +596,13 @@ mod tests {
     #[test]
     fn lineage_axes_skip_the_normal_axis() {
         let frame = FrameValue {
-            origin: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            origin: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 4.0, 2.0, 3.0,
             ))
             .unwrap(),
-            x_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            y_axis: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            z_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            x_axis: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            y_axis: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            z_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         };
         let face = ResolvedFace {
             body: "Body1".into(),
@@ -653,12 +653,12 @@ mod tests {
         let pick = Picked {
             witness: Some(Witness {
                 point: Some(
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         2.0, 3.0, 4.0,
                     ))
                     .unwrap(),
                 ),
-                direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+                direction: Some(cadmpeg_ir::scalar::UnitVector3::Z_AXIS),
                 ..Witness::default()
             }),
             ..Picked::new(PickTarget::Entity(TopoName::Generated {
@@ -679,7 +679,7 @@ mod tests {
         let mut point_only_pick = pick;
         let witness = point_only_pick.witness.as_mut().unwrap();
         witness.point = Some(
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 3.0, 8.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 3.0, 8.0))
                 .unwrap(),
         );
         witness.direction = None;
@@ -804,8 +804,8 @@ mod tests {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry, InlineCurve, SolvedCurveGeometry};
         use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
         use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
         use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-        use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
         let mut ir = CadIr::empty();
         let p0 = PointId::mint("test:model:point#0").unwrap();

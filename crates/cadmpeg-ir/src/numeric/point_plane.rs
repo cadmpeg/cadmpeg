@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The plane through points that are to be flat.
 
-use super::{Point3, Vector3};
+use crate::math::{Point3, Vector3};
 
 /// The plane that a set of points spans the widest.
 ///

@@ -40,10 +40,10 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::NonZeroReal;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::clone::ReadClone;
 use crate::design::curve::ReadCurve;

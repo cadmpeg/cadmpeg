@@ -993,7 +993,7 @@ mod tests {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::Boolean;
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design::{
         cube, feature_id, frame, line, polygon, push_extrusion, push_sketch, sketch_id,
     };

@@ -1317,7 +1317,7 @@ pub(crate) fn parse_reference(
 
 pub(crate) fn scale_translation(transform: Transform, scale: MillimeterScale) -> Option<Transform> {
     let rows = transform.affine_rows();
-    let translation = cadmpeg_ir::units::FiniteVector3::from_components(
+    let translation = cadmpeg_ir::scalar::FiniteVector3::from_components(
         crate::settings::scaled_coordinate(rows[0][3], scale).ok()?,
         crate::settings::scaled_coordinate(rows[1][3], scale).ok()?,
         crate::settings::scaled_coordinate(rows[2][3], scale).ok()?,

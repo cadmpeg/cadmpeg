@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 pub(crate) fn circle_point(circle: &CircleCurve, angle: f64) -> Point3 {
     let radius = circle.radius().get();

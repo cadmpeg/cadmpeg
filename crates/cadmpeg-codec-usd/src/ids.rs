@@ -7,12 +7,12 @@
 //! instance. Geometry keys extend the definition key, so one definition
 //! names the same entities in every decode.
 
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey,
     LoopId, OccurrenceId, PcurveId, PointId, ProceduralSurfaceId, ProductDefinitionId, RegionId,
     ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::tessellation::TessellationId;
 
 fn key(text: &str) -> IdentityKey {
     IdentityKey::encode_segment(text)

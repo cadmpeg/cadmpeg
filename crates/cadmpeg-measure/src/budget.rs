@@ -18,7 +18,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::cached_values::Placement;
 use crate::cached_values::{CanalColumn, CanalFrame, FootGrid};
@@ -757,7 +757,7 @@ mod tests {
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
         geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
         t: f64,
-    ) -> Result<cadmpeg_ir::units::FinitePoint2, cadmpeg_ir::eval::EvaluationFailure<Point2>> {
+    ) -> Result<cadmpeg_ir::scalar::FinitePoint2, cadmpeg_ir::eval::EvaluationFailure<Point2>> {
         cadmpeg_ir::eval::decode::pcurve_uv(admission, geometry, t)
     }
 

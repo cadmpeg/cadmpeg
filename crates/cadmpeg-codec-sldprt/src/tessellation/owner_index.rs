@@ -17,8 +17,8 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::{charge_product, identity_point, SurfaceCandidate};
 
@@ -1076,7 +1076,7 @@ mod tests {
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface, TorusSurface};
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::{BodyId, FaceId, Identity};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     #[test]
     fn cylinder_cluster_prunes_far_struts_and_preserves_signed_jittered_hits() {
@@ -1230,7 +1230,7 @@ mod tests {
             .expect("torus"),
         );
         let shift = Transform::identity().with_translation(
-            cadmpeg_ir::units::FiniteVector3::new(Vector3::new(20.0, -30.0, 40.0))
+            cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(20.0, -30.0, 40.0))
                 .expect("finite translation"),
         );
         let (s_min, s_max, _) = world_bounds_3d(&sphere, Some(shift)).expect("sphere bounds");
@@ -1248,7 +1248,7 @@ mod tests {
     fn mixed_surfaces_preserve_linear_scan_hits_including_large_axial_offsets() {
         use cadmpeg_ir::geometry::analytic::PlaneSurface;
         use cadmpeg_ir::geometry::PlacedSurface;
-        use cadmpeg_ir::units::FiniteVector3;
+        use cadmpeg_ir::scalar::FiniteVector3;
 
         let face_id: FaceId = Identity::new("test:bvh:mix#0").expect("face id").into();
         let body_id: BodyId = Identity::new("test:bvh:body#0").expect("body id").into();
@@ -1508,7 +1508,7 @@ mod tests {
     #[test]
     fn pre_transform_cancellation_and_extreme_scale_stay_conservative() {
         use cadmpeg_ir::geometry::PlacedSurface;
-        use cadmpeg_ir::units::FiniteVector3;
+        use cadmpeg_ir::scalar::FiniteVector3;
 
         let big_sphere = SphereSurface::try_new(
             Point3::new(1.0e12, 1.0e12, 0.0),

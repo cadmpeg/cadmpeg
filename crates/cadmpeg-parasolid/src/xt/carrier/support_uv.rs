@@ -54,7 +54,7 @@ use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 #[cfg(test)]
@@ -5616,7 +5616,7 @@ impl MatchedPcurve<'_> {
         Some(cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
             None,
             parameter_range
-                .map(|range| cadmpeg_ir::units::FiniteVector::new(range).ok_or(()))
+                .map(|range| cadmpeg_ir::scalar::FiniteVector::new(range).ok_or(()))
                 .transpose()
                 .ok()?,
             fit_tolerance

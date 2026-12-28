@@ -83,7 +83,7 @@ fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
                 entity.clone(),
                 cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap(),
                 EntityDefinition::Free(PlanarCurve::Point(
-                    cadmpeg_ir::units::FinitePoint2::new(Point2::new(10.0, 20.0)).unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(10.0, 20.0)).unwrap(),
                 )),
             )
         });
@@ -123,7 +123,7 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
         EntityDefinition, PlanarCurve, SketchEntity, SpatialCurve,
     };
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     let point_native_id = "f3d:Design/BulkStream.dat:sketch-point#7";
     let record_index = 42;
     let identity_offset = 100;
@@ -204,7 +204,7 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
                     )
                     .unwrap(),
                     EntityDefinition::Free(SpatialCurve::Point(
-                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+                        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
                     )),
                 )
             });

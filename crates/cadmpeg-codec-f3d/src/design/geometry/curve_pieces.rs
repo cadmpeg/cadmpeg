@@ -6,8 +6,8 @@ use super::{point_distance, sketch_geometry_parameter_range, sketch_geometry_spe
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
-use cadmpeg_ir::math::planar::line_projection_parameter;
-use cadmpeg_ir::math::planar::segment::{directed_angle_parameter, point_chord_distance};
+use cadmpeg_ir::numeric::planar::line_projection_parameter;
+use cadmpeg_ir::numeric::planar::segment::{directed_angle_parameter, point_chord_distance};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use std::f64::consts::TAU;

@@ -51,9 +51,9 @@ fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
     assert_eq!(
         root.storage,
         cadmpeg_ir::products::Storage::File {
-            document: cadmpeg_ir::products::ExternalDocument {
+            document: cadmpeg_ir::ExternalDocument {
                 version: cadmpeg_core::text::NonBlankString::new("222222222222222222222222"),
-                ..cadmpeg_ir::products::ExternalDocument::document_id("111111111111111111111111")
+                ..cadmpeg_ir::ExternalDocument::document_id("111111111111111111111111")
                     .with_object("studio")
             },
             source: None,

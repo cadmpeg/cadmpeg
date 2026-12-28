@@ -56,9 +56,9 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, ProceduralCurveId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,12 +87,12 @@ pub(crate) fn pcurve_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
-    cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+    cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
         nurbs.degree(),
         nurbs.knots(),
         nurbs.pole_rows().count(),
     )
-    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
 }
 
 pub(crate) fn ordered_parameter_range(mut range: [f64; 2]) -> Option<[f64; 2]> {
@@ -547,9 +547,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             let candidates = incident.entry((curve, surface)).or_default();
             let candidate = (
                 &use_.pcurve,
-                use_.parameter_range.map(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-                ),
+                use_.parameter_range
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             );
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
@@ -649,12 +648,12 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 first_use_range
                     .or(first
                         .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get))
+                        .map(cadmpeg_ir::scalar::FiniteVector::get))
                     .or_else(|| pcurve_parameter_range(&first.geometry)),
                 second_use_range
                     .or(second
                         .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get))
+                        .map(cadmpeg_ir::scalar::FiniteVector::get))
                     .or_else(|| pcurve_parameter_range(&second.geometry)),
             ];
             let [Some(first_range), Some(second_range)] = ranges else {
@@ -695,7 +694,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 supports: [&supports[0], &supports[1]],
                 carriers: [&first.geometry, &second.geometry],
                 range: first_range,
-                endpoints: (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
+                endpoints: (*endpoints).map(cadmpeg_ir::scalar::FinitePoint3::get),
                 endpoint_tolerance,
             });
         }
@@ -781,7 +780,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                     std::mem::swap(&mut ends.start, &mut ends.end);
                 }
             }
-            edge.set_param_range(Some(cadmpeg_ir::topology::ParameterInterval::from(range)));
+            edge.set_param_range(Some(cadmpeg_ir::scalar::ParameterInterval::from(range)));
             annotations
                 .derived(&edge.id, "param_range")
                 .map_err(cadmpeg_core::CodecError::from)?;
@@ -1779,7 +1778,7 @@ fn check_cache_raise_lane(
                     model_curve_point_by_id(admission, index, owner, parameter)
                 }),
         )?
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     }
     let mut reaches = true;
     for support in context.sides() {
@@ -2466,7 +2465,7 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
                 };
                 let range = edge
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .and_then(ordered_parameter_range)
                     .unwrap_or_else(|| context.parameter_range().endpoints());
                 (
@@ -2503,7 +2502,7 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
                 };
                 (
                     supports.each_ref(),
-                    (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
+                    (*endpoints).map(cadmpeg_ir::scalar::FinitePoint3::get),
                     range,
                     tolerance,
                 )
@@ -2602,7 +2601,7 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
     }
     for (edge_index, range) in bounded_tolerant_edges {
         if let Some(edge) = ir.geometry.edges.get_mut(edge_index) {
-            edge.set_param_range(Some(cadmpeg_ir::topology::ParameterInterval::from(range)));
+            edge.set_param_range(Some(cadmpeg_ir::scalar::ParameterInterval::from(range)));
             annotations
                 .derived(&edge.id, "param_range")
                 .map_err(cadmpeg_core::CodecError::from)?;
@@ -2632,9 +2631,9 @@ fn affine_pcurve_coordinate(range: [f64; 2], values: [f64; 2]) -> Option<(f64, f
     if values[0] == values[1] {
         return Some((values[0], 0.0));
     }
-    let source = cadmpeg_ir::topology::IncreasingParameterInterval::new(range)?;
+    let source = cadmpeg_ir::scalar::IncreasingParameterInterval::new(range)?;
     let reversed = values[0] > values[1];
-    let target = cadmpeg_ir::topology::IncreasingParameterInterval::new([
+    let target = cadmpeg_ir::scalar::IncreasingParameterInterval::new([
         values[0].min(values[1]),
         values[0].max(values[1]),
     ])?;
@@ -3333,12 +3332,12 @@ fn boundary_curve_affine_breaks_with_index(
                 let mut breaks = Vec::new();
                 for parameter in isocurve.knots().get(degree..=count)? {
                     let Some(fraction) =
-                        cadmpeg_ir::math::parameter_fraction(*parameter, varying[0], varying[1])
+                        cadmpeg_ir::scalar::parameter_fraction(*parameter, varying[0], varying[1])
                     else {
                         continue;
                     };
                     let Some(mapped) =
-                        cadmpeg_ir::math::interpolate(range[0], range[1], fraction.get())
+                        cadmpeg_ir::scalar::interpolate(range[0], range[1], fraction.get())
                             .map(cadmpeg_ir::scalar::FiniteReal::get)
                     else {
                         continue;
@@ -3965,7 +3964,7 @@ fn transferred_pcurve_sample_with_budget(
                     model_curve_point_by_id(admission, index, curve, parameter)
                 }),
         )?
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     }
     let Some(point) = point else {
         return Ok(None);
@@ -4472,7 +4471,7 @@ fn append_transferred_pcurve_segment_with_budget(
                             model_curve_point_by_id(admission, index, curve, parameter)
                         }),
                     )?
-                    .map(cadmpeg_ir::units::FinitePoint3::get);
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get);
                 }
                 let Some(source_point) = source_point else {
                     return Ok(false);
@@ -5559,7 +5558,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     for candidate in attached {
         let parameter_range = candidate
             .use_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::new)
             .transpose()
             .map_err(cadmpeg_core::CodecError::malformed)?;
         if let Some(uses) = coedges.get_mut(&candidate.coedge).and_then(Vec::pop) {

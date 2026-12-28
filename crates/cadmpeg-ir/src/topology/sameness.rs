@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whether two splines are one curve.
 
-use super::NurbsCurve;
+use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{Point2, Point3};
 use crate::topology::Sense;
@@ -32,15 +32,15 @@ impl Spline for NurbsCurve {
     type Pole = Point3;
 
     fn degree(&self) -> u32 {
-        self.0.degree()
+        (**self).degree()
     }
 
     fn periodic(&self) -> bool {
-        self.0.periodic()
+        (**self).periodic()
     }
 
     fn knots(&self) -> &[f64] {
-        self.0.knots().as_slice()
+        (**self).knots().as_slice()
     }
 
     fn pole_count(&self) -> usize {
@@ -58,15 +58,15 @@ impl Spline for PcurveNurbs {
     type Pole = Point2;
 
     fn degree(&self) -> u32 {
-        self.0.degree()
+        (**self).degree()
     }
 
     fn periodic(&self) -> bool {
-        self.0.periodic()
+        (**self).periodic()
     }
 
     fn knots(&self) -> &[f64] {
-        self.0.knots().as_slice()
+        (**self).knots().as_slice()
     }
 
     fn pole_count(&self) -> usize {

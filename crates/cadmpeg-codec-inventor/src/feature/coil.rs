@@ -318,7 +318,8 @@ fn axis_frame(
 > {
     use cadmpeg_ir::design::construction::Construction;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::units::{reference::ReferenceRule, FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::reference::ReferenceRule;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     let origin = origin.map(cadmpeg_ir::scalar::FiniteReal::get);
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let sign = if reversed { -1.0 } else { 1.0 };

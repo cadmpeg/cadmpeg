@@ -216,14 +216,14 @@ impl ScaledValue {
     }
 
     pub(crate) fn rescale(self, exponent: i32) -> Option<FiniteReal> {
-        super::scale_power_of_two(
+        crate::scalar::scale_power_of_two(
             self.sign * self.mantissa,
             self.exponent.0.checked_sub(exponent)?,
         )
     }
 
     pub(crate) fn scaled_by(self, scale_exponent: ScaledExponent) -> f64 {
-        super::scale_power_of_two(
+        crate::scalar::scale_power_of_two(
             self.sign * self.mantissa,
             self.exponent.difference(scale_exponent),
         )
@@ -231,14 +231,14 @@ impl ScaledValue {
     }
     #[inline]
     pub(crate) fn finite(self) -> Result<FiniteReal, f64> {
-        super::scale_power_of_two(self.sign * self.mantissa, self.exponent.0)
+        crate::scalar::scale_power_of_two(self.sign * self.mantissa, self.exponent.0)
             .ok_or(self.sign * f64::INFINITY)
     }
 
     #[inline]
     pub fn quotient(self, denominator: Self) -> Result<FiniteReal, f64> {
         let ratio = self.sign * denominator.sign * (self.mantissa / denominator.mantissa);
-        super::scale_power_of_two(ratio, self.exponent.difference(denominator.exponent))
+        crate::scalar::scale_power_of_two(ratio, self.exponent.difference(denominator.exponent))
             .ok_or(ratio.signum() * f64::INFINITY)
     }
 
@@ -263,7 +263,8 @@ impl ScaledValue {
             mantissa /= denominator.sign * denominator.mantissa;
             exponent -= denominator.exponent.0;
         }
-        super::scale_power_of_two(mantissa, exponent).ok_or(mantissa.signum() * f64::INFINITY)
+        crate::scalar::scale_power_of_two(mantissa, exponent)
+            .ok_or(mantissa.signum() * f64::INFINITY)
     }
 
     /// `self / denominator` times `2^exponent_shift`, without rounding either
@@ -275,7 +276,7 @@ impl ScaledValue {
     /// and a shift within the binary64 exponent range keeps the sum far inside
     /// `i32`.
     pub(crate) fn quotient_shifted_product(self, denominator: Self, exponent_shift: i32) -> f64 {
-        super::power_of_two_product(
+        crate::math::power_of_two_product(
             self.sign * denominator.sign * (self.mantissa / denominator.mantissa),
             self.exponent.difference(denominator.exponent) + exponent_shift,
         )
@@ -822,7 +823,7 @@ fn rounded_magnitude(
     Some(ScaledValue {
         sign: if negative { -1.0 } else { 1.0 },
         mantissa: cadmpeg_core::convert::f64_from_u64(significand)?
-            * super::normal_power_of_two(-i32::from(keep))?,
+            * crate::math::normal_power_of_two(-i32::from(keep))?,
         exponent: ScaledExponent(EXACT_PRODUCT_EXPONENT + i32::from(highest_bit) + 1),
     })
 }
@@ -864,7 +865,7 @@ fn extended_ratio_products<const N: usize>(
         let Some(factor) = scaled_finite(factor.get()) else {
             continue;
         };
-        *product = super::scale_power_of_two(
+        *product = crate::scalar::scale_power_of_two(
             ratio * factor.sign * factor.mantissa,
             exponent + factor.exponent.0,
         )?;

@@ -163,11 +163,29 @@ fn divided_by_norm(value: Vector3) -> Vector3 {
     Vector3::new(value.x / norm, value.y / norm, value.z / norm)
 }
 
+/// Derive a stable in-plane reference direction from an axis.
+///
+/// The least-aligned global basis axis is projected onto the plane normal to
+/// `axis`, then normalized. Degenerate axes fall back to global x.
+pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
+    let norm = axis.norm();
+    let axis = if norm.is_finite() && norm != 0.0 {
+        Vector3::new(axis.x / norm, axis.y / norm, axis.z / norm)
+    } else if let Some(unit) =
+        crate::scalar::FiniteVector3::new(axis).and_then(crate::scalar::FiniteVector3::unit_nonzero)
+    {
+        unit
+    } else {
+        return Vector3::new(1.0, 0.0, 0.0);
+    };
+    crate::scalar::reference::shared(axis)
+}
+
 #[cfg(test)]
 mod tests {
     use super::ReferenceRule;
     use crate::math::Vector3;
-    use crate::units::UnitVector3;
+    use crate::scalar::UnitVector3;
 
     const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 15] = [
         (

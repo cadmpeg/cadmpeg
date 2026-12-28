@@ -3,7 +3,7 @@
 
 use super::admission::{EvaluationAdmission, EvaluationRefusal};
 use super::{decode, difference_quotient, finite_or_refusal};
-use crate::math::sum::scaled_ratio_products;
+use crate::scalar::sum::scaled_ratio_products;
 use crate::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_core::convert::f64_from_index;
 

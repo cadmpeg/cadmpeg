@@ -7,17 +7,17 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{
-    finite_or_refusal, nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point,
-    nurbs_pcurve_parameter_domain, nurbs_surface_isocurve,
+    finite_or_refusal, nurbs_curve_parameter_near_point, nurbs_surface_isocurve,
 };
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::nurbs::{nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::section::{plane_cylinder, CylinderSection, CylinderSectionLimits};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::numeric::point_plane::PointPlane;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::fit::{SectionPoint, Sides, CONTACT_SINE};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
@@ -267,7 +267,7 @@ fn interior_contact(
         let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             sides.ctx, curve, parameter,
         ))?
-        .map(cadmpeg_ir::units::FinitePoint3::get) else {
+        .map(cadmpeg_ir::scalar::FinitePoint3::get) else {
             return Ok(false);
         };
         let Some(first) = side_foot(sides, 0, point, parameter, near[0], Some(owner))? else {

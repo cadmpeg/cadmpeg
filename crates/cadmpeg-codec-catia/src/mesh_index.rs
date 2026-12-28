@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::tessellation::Tessellation;
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::surface_distance::vertex_rounding;
 

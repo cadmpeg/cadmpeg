@@ -33,8 +33,8 @@ use cadmpeg_f3d_native::records::{
         extrude_selection::{DesignExtrudeSelectionMember, DesignOperandRole},
     },
 };
-use cadmpeg_ir::geometry::parallel;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -1348,8 +1348,8 @@ fn apply_mirror_plane(
         return;
     }
     let (Some(origin), Some(normal)) = (
-        cadmpeg_ir::units::FinitePoint3::new(plane.origin),
-        cadmpeg_ir::units::FiniteVector3::new(plane.normal),
+        cadmpeg_ir::scalar::FinitePoint3::new(plane.origin),
+        cadmpeg_ir::scalar::FiniteVector3::new(plane.normal),
     ) else {
         return;
     };

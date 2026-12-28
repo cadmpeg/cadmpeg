@@ -249,7 +249,7 @@ fn encode_regenerates_an_edited_point_from_neutral_ir() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#1").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -292,7 +292,7 @@ fn encode_regenerates_a_finite_line_from_neutral_ir() {
     let (mut ir, _, fidelity) = decoded.into_parts();
     let moved = ir.geometry.points[0].position().get();
     ir.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -652,7 +652,7 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
     for (index, position) in positions.into_iter().enumerate() {
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex::new(
@@ -711,7 +711,8 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 Some(
-                    cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite fixture range"),
+                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0])
+                        .expect("finite fixture range"),
                 ),
                 None,
             ),
@@ -739,7 +740,7 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     None,
                     Some(
-                        cadmpeg_ir::units::FiniteVector::new([0.0, 1.0])
+                        cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0])
                             .expect("finite fixture range"),
                     ),
                     None,
@@ -901,7 +902,7 @@ fn encode_drops_a_bounded_sheet_with_disagreeing_pcurve_endpoints() {
                 if pole_index == 0 {
                     point.u += 0.25;
                 }
-                cadmpeg_ir::units::FinitePoint2::new(point).ok_or(())
+                cadmpeg_ir::scalar::FinitePoint2::new(point).ok_or(())
             })
             .unwrap();
     }
@@ -1139,7 +1140,7 @@ fn encode_orients_a_source_less_brep_pcurve_for_a_reversed_edge_use() {
         },
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite fixture range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]).expect("finite fixture range")),
             None,
         ),
     });
@@ -1479,7 +1480,7 @@ fn faceless_document_with_unowned_pcurve_writes_free_point() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:iges:point#free").expect("id"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
         None,
     ));
     let nurbs = PcurveNurbs::from_lanes(
@@ -1495,7 +1496,7 @@ fn faceless_document_with_unowned_pcurve_writes_free_point() {
         geometry: PcurveGeometry::Nurbs { nurbs },
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]).expect("finite")),
             None,
         ),
     });
@@ -1522,7 +1523,7 @@ fn global_maximum_coordinate_survives_conic_and_spline_entities() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:iges:point#far").expect("id"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(100.0, 0.0, 0.0)).expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(100.0, 0.0, 0.0)).expect("finite"),
         None,
     ));
     let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
@@ -1533,7 +1534,7 @@ fn global_maximum_coordinate_survives_conic_and_spline_entities() {
     )
     .expect("circle");
     ir.geometry.curves.push(Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([
             0.0,
             std::f64::consts::PI,
         ]),
@@ -1551,7 +1552,7 @@ fn global_maximum_coordinate_survives_conic_and_spline_entities() {
     )
     .expect("nurbs curve");
     ir.geometry.curves.push(Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 1.0]),
         ..Curve::new(
             CurveId::mint("test:iges:curve#spline").expect("id"),
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
@@ -1595,7 +1596,7 @@ fn procedural_revolution_writes_composite_generatrix_as_type_102() {
         CompositeCurveSegment, CompositeCurveTransition, ProceduralSurface,
     };
     use cadmpeg_ir::ids::ProceduralSurfaceId;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     let mut ir = CadIr::empty();
     let line_id = CurveId::mint("test:iges:curve#line").expect("id");
@@ -1605,7 +1606,7 @@ fn procedural_revolution_writes_composite_generatrix_as_type_102() {
     let surf_id = SurfaceId::mint("test:iges:surface#rev").expect("id");
 
     ir.geometry.curves.push(Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 1.0]),
         ..Curve::new(
             line_id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
@@ -1623,7 +1624,7 @@ fn procedural_revolution_writes_composite_generatrix_as_type_102() {
     )
     .expect("hyperbola");
     ir.geometry.curves.push(Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 0.5]),
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 0.5]),
         ..Curve::new(
             hyp_id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola)),

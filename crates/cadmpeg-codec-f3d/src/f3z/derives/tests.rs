@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::design::bare_feature;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";

@@ -257,7 +257,7 @@ fn state_root(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError>
         .scope(XtScopeRole::Stream(0))?
         .id_from_display_kind(PROFILES.identity.kind(XtIdentityKind::Part), "root")?;
     if let Some(root) =
-        ir.state_root_definition(ctx, id, cadmpeg_ir::products::ExternalDocument::default())?
+        ir.state_root_definition(ctx, id, cadmpeg_ir::ExternalDocument::default())?
     {
         let root = root.id.clone();
         ir.display_unresolved_meshes(&root);
