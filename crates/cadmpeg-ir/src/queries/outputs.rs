@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 
-use super::feature::FeatureOperation;
-use super::ids::FeatureId;
-use super::names::TopoName;
-use super::refs::EntityRef;
+use crate::design::feature::FeatureOperation;
+use crate::design::ids::FeatureId;
+use crate::design::names::TopoName;
+use crate::design::refs::EntityRef;
 use crate::document::Design;
 use crate::ids::BodyId;
 

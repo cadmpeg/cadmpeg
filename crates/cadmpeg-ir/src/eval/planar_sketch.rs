@@ -5,7 +5,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
-use super::{DefiningRole, PlanarCurve};
+use crate::design::ops::sketch::{DefiningRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
 use crate::eval::sketch_offset::EndFrames;
 use crate::eval::{

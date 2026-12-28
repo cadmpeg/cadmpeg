@@ -195,7 +195,7 @@ pub enum LegacyExtensionFlags {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum OffsetAsm<R = f64> {
     /// Pre-revision record.
     Legacy {
@@ -1471,6 +1471,3 @@ cadmpeg_core::named_optional_field!(
     "record_bounds"
 );
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
-
-/// Boundary-based spindle torus sheet selection.
-pub mod torus_sheet;

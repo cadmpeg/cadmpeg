@@ -22,7 +22,7 @@ use crate::support::fixture;
 
 fn source_less() -> cadmpeg_ir::CadIr {
     let mut ir = pad();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.model.product_definitions[0].bodies.clear();
     ir.design.scopes[0].current.clear();
     ir.finalize();

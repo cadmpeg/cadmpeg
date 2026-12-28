@@ -4,7 +4,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, PI, TAU};
 
 use cadmpeg_core::decode::test_support::service_decode_context;
 
-use super::super::{DefiningRole, PlanarCurve};
+use crate::design::ops::sketch::{DefiningRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::Point2;

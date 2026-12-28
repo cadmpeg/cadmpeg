@@ -13,8 +13,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{image_media_type, Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
@@ -28,10 +29,43 @@ use crate::native::{
 };
 use crate::property_type::link_form;
 
+#[derive(Default)]
+pub(crate) struct Consumed<'a> {
+    names: BTreeSet<&'a str>,
+}
+
+impl<'a> Consumed<'a> {
+    pub(crate) fn mark(&mut self, name: &'a str) {
+        self.names.insert(name);
+    }
+
+    pub(crate) fn mark_all(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        self.names.extend(names);
+    }
+
+    pub(crate) fn unmark(&mut self, name: &str) {
+        self.names.remove(name);
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    pub(crate) fn unread<'p>(
+        &'p self,
+        owned: &'p [&'a PropertyRecord],
+    ) -> impl Iterator<Item = &'a PropertyRecord> + 'p {
+        owned
+            .iter()
+            .copied()
+            .filter(|property| !self.contains(property.name.as_str()))
+    }
+}
+
 pub(crate) struct Facts<'a, 'ctx> {
     pub(crate) ctx: &'a DecodeContext<'ctx>,
     pub(crate) owned: &'a [&'a PropertyRecord],
-    pub(crate) consumed: BTreeSet<&'a str>,
+    pub(crate) consumed: Consumed<'a>,
     pub(crate) unstated: Vec<String>,
 }
 
@@ -40,7 +74,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Self {
             ctx,
             owned,
-            consumed: BTreeSet::new(),
+            consumed: Consumed::default(),
             unstated: Vec::new(),
         }
     }
@@ -56,7 +90,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
     fn consume_where(&mut self, names: &[&'static str], admits: impl Fn(&str) -> bool) {
         for property in self.owned {
             if names.contains(&property.name.as_str()) && admits(&property.type_name) {
-                self.consumed.insert(&property.name);
+                self.consumed.mark(&property.name);
             }
         }
     }
@@ -75,7 +109,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
 
     pub(crate) fn consume<T>(&mut self, name: &'static str, value: Option<T>) -> Option<T> {
         if value.is_some() {
-            self.consumed.insert(name);
+            self.consumed.mark(name);
         }
         value
     }
@@ -106,7 +140,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         let text = self.peek(name, "String")?;
         let stated = NonBlankString::new(text.to_owned());
         if stated.is_some() || text.is_empty() {
-            self.consumed.insert(name);
+            self.consumed.mark(name);
         }
         stated
     }
@@ -153,7 +187,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
                 shown.push(id);
             }
             if !unread {
-                self.consumed.insert(property.name.as_str());
+                self.consumed.mark(property.name.as_str());
             }
         }
         Ok(shown)
@@ -191,14 +225,14 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         };
         asset.native_ref = native_record_id(property.id.clone());
         stated.insert(id.clone(), asset);
-        self.consumed.insert("Symbol");
+        self.consumed.mark("Symbol");
         Ok(Some(id))
     }
 
     pub(crate) fn rest(&mut self, mut place: impl FnMut(&str, CodecName, NativeOption)) {
-        for property in self.owned {
+        for property in self.consumed.unread(self.owned) {
             let name = property.name.as_str();
-            if self.consumed.contains(name) || property.is_transient() || states_nothing(property) {
+            if property.is_transient() || states_nothing(property) {
                 continue;
             }
             let value = option(property).filter(|_| !is_picture(property));
@@ -214,13 +248,27 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
 }
 
+pub(crate) fn native_name(value: impl Into<String>) -> Option<NativeName> {
+    Some(NativeName {
+        codec: cadmpeg_ir::codec_id!("fcstd"),
+        value: NativeNameValue::Text(NonBlankString::new(value.into())?),
+    })
+}
+
+pub(crate) fn native_pick(within: Option<NativeOwner>, name: &str) -> Option<Picked> {
+    Some(Picked {
+        native: Some(native_name(name)?),
+        ..Picked::new(PickTarget::Native { within })
+    })
+}
+
 fn is_picture(property: &PropertyRecord) -> bool {
     property.name == "Symbol"
         && property.type_name == "App::PropertyString"
         && attribute(property, "String").is_some_and(|text| text.contains('<'))
 }
 
-fn states_nothing(property: &PropertyRecord) -> bool {
+pub(crate) fn states_nothing(property: &PropertyRecord) -> bool {
     let PropertyBody::Persisted { values, .. } = &property.body else {
         return false;
     };

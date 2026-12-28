@@ -22,7 +22,6 @@ use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::swept::offset_base;
@@ -236,17 +235,16 @@ fn cluster_boundary_positions(
     tolerance: cadmpeg_ir::scalar::PositiveReal,
 ) -> Result<Vec<BoundaryVertexCluster>, BoundaryVertexCreationError> {
     let tolerance = tolerance.get();
-    let mut parents: Vec<usize> = (0..positions.len()).collect();
-    for (left_index, left) in positions.iter().enumerate() {
-        for (right_index, right) in positions.iter().enumerate().skip(left_index + 1) {
-            if close(left.get(), right.get(), tolerance) {
-                disjoint_set::union_to_least(&mut parents, left_index, right_index);
-            }
-        }
-    }
+    let roots = cadmpeg_ir::math::point_grid::PointGrid::<[f64; 3], 3>::of(
+        tolerance,
+        positions.iter().map(|point| {
+            let p = point.get();
+            [p.x, p.y, p.z]
+        }),
+    )
+    .joints();
     let mut members_by_root = BTreeMap::<usize, Vec<usize>>::new();
-    for index in 0..positions.len() {
-        let root = disjoint_set::root(&mut parents, index);
+    for (index, root) in roots.into_iter().enumerate() {
         members_by_root.entry(root).or_default().push(index);
     }
     let mut clusters = Vec::new();
@@ -2986,17 +2984,10 @@ impl TrimmingReadContext<'_, '_, '_> {
     }
 }
 
-#[derive(Clone, Copy)]
-enum PlanarBudgetCheck<'a> {
-    Live(&'a super::geometry::PlanarPairBudget),
-    Snapshot(usize),
-}
-
 struct TrimmedEntryOutcome<'entry> {
     losses: Vec<LossNote>,
     recorded_points: Vec<(PointId, crate::ids::Stem)>,
     recorded_surface: Option<(SurfaceId, u32)>,
-    ring_points_to_admit: Option<usize>,
     staged: Option<sewing::StagedTrimmedFace<'entry>>,
 }
 
@@ -3007,7 +2998,7 @@ fn stage_trimmed_entry<'entry>(
     entry: &'entry DirectoryEntry,
     shared_ctx: &TrimmingReadContext<'_, '_, 'entry>,
     shared_pcurves: &mut SharedPcurves,
-    planar_budget: PlanarBudgetCheck<'_>,
+    planar_budget: &cadmpeg_core::decode::WorkBudget,
     ctx: &DecodeContext<'_>,
 ) -> Result<TrimmedEntryOutcome<'entry>, CodecError> {
     let mut read = |agreement| {
@@ -3039,7 +3030,7 @@ fn stage_trimmed_entry_reading<'entry>(
     entry: &'entry DirectoryEntry,
     shared_ctx: &TrimmingReadContext<'_, '_, 'entry>,
     shared_pcurves: &mut SharedPcurves,
-    planar_budget: PlanarBudgetCheck<'_>,
+    planar_budget: &cadmpeg_core::decode::WorkBudget,
     reading: &mut BoundaryReading,
     ctx: &DecodeContext<'_>,
 ) -> Result<TrimmedEntryOutcome<'entry>, CodecError> {
@@ -3062,7 +3053,6 @@ fn stage_trimmed_entry_reading<'entry>(
             losses,
             recorded_points,
             recorded_surface,
-            ring_points_to_admit: None,
             staged: None,
         });
     };
@@ -3076,6 +3066,7 @@ fn stage_trimmed_entry_reading<'entry>(
         boundary_sequences,
         has_explicit_outer,
         explicit_outer_sequence,
+        mut dropped_inner,
         mut valid,
     ) = if surface_kind == BoundarySurfaceKind::Trimmed {
         let Some(surface) = pointer(record, TRIMMED_SUPPORT) else {
@@ -3089,7 +3080,6 @@ fn stage_trimmed_entry_reading<'entry>(
                 losses,
                 recorded_points,
                 recorded_surface,
-                ring_points_to_admit: None,
                 staged: None,
             });
         };
@@ -3108,7 +3098,6 @@ fn stage_trimmed_entry_reading<'entry>(
                 losses,
                 recorded_points,
                 recorded_surface,
-                ring_points_to_admit: None,
                 staged: None,
             });
         };
@@ -3123,7 +3112,6 @@ fn stage_trimmed_entry_reading<'entry>(
                 losses,
                 recorded_points,
                 recorded_surface,
-                ring_points_to_admit: None,
                 staged: None,
             });
         };
@@ -3141,7 +3129,6 @@ fn stage_trimmed_entry_reading<'entry>(
                     losses,
                     recorded_points,
                     recorded_surface,
-                    ring_points_to_admit: None,
                     staged: None,
                 });
             };
@@ -3163,7 +3150,6 @@ fn stage_trimmed_entry_reading<'entry>(
                     losses,
                     recorded_points,
                     recorded_surface,
-                    ring_points_to_admit: None,
                     staged: None,
                 });
             }
@@ -3186,11 +3172,11 @@ fn stage_trimmed_entry_reading<'entry>(
                 losses,
                 recorded_points,
                 recorded_surface,
-                ring_points_to_admit: None,
                 staged: None,
             });
         }
-        let mut valid = true;
+        let mut dropped_inner = false;
+        let valid = true;
         for index in 0..inner_count {
             let Some(sequence) = pointer(record, TRIMMED_INNER_BOUNDARIES + index) else {
                 super::push_geometry_loss(
@@ -3199,8 +3185,8 @@ fn stage_trimmed_entry_reading<'entry>(
                     Cause::Unreadable,
                     format_args!("trimmed-surface inner-boundary pointer is invalid"),
                 );
-                valid = false;
-                break;
+                dropped_inner = true;
+                continue;
             };
             if entries
                 .get(&sequence)
@@ -3216,8 +3202,8 @@ fn stage_trimmed_entry_reading<'entry>(
                      Form 0 entity"
                     ),
                 );
-                valid = false;
-                break;
+                dropped_inner = true;
+                continue;
             }
             sequences.push(sequence);
         }
@@ -3226,6 +3212,7 @@ fn stage_trimmed_entry_reading<'entry>(
             sequences,
             has_explicit_outer,
             explicit_outer_sequence,
+            dropped_inner,
             valid,
         )
     } else {
@@ -3240,7 +3227,6 @@ fn stage_trimmed_entry_reading<'entry>(
                 losses,
                 recorded_points,
                 recorded_surface,
-                ring_points_to_admit: None,
                 staged: None,
             });
         };
@@ -3255,7 +3241,6 @@ fn stage_trimmed_entry_reading<'entry>(
                 losses,
                 recorded_points,
                 recorded_surface,
-                ring_points_to_admit: None,
                 staged: None,
             });
         };
@@ -3270,7 +3255,6 @@ fn stage_trimmed_entry_reading<'entry>(
                 losses,
                 recorded_points,
                 recorded_surface,
-                ring_points_to_admit: None,
                 staged: None,
             });
         };
@@ -3329,14 +3313,13 @@ fn stage_trimmed_entry_reading<'entry>(
                 break;
             }
         }
-        (surface, sequences, false, None, valid)
+        (surface, sequences, false, None, false, valid)
     };
     if !valid {
         return Ok(TrimmedEntryOutcome {
             losses,
             recorded_points,
             recorded_surface,
-            ring_points_to_admit: None,
             staged: None,
         });
     }
@@ -3372,7 +3355,6 @@ fn stage_trimmed_entry_reading<'entry>(
             losses,
             recorded_points,
             recorded_surface,
-            ring_points_to_admit: None,
             staged: None,
         });
     };
@@ -3412,12 +3394,14 @@ fn stage_trimmed_entry_reading<'entry>(
     let base_losses_len = losses.len();
     let base_dependencies_len = face_dependencies.len();
     let base_curves_apart = reading.curves_apart;
+    let base_dropped_inner = dropped_inner;
     let mut arc_angle_shift: Option<(usize, f64)> = None;
     let mut drafts = Vec::new();
     loop {
         losses.truncate(base_losses_len);
         face_dependencies.truncate(base_dependencies_len);
         reading.curves_apart = base_curves_apart;
+        dropped_inner = base_dropped_inner;
         implicit_boundary_curves.clear();
         implicit_boundary_pcurves.clear();
         loop_ids.clear();
@@ -3428,6 +3412,11 @@ fn stage_trimmed_entry_reading<'entry>(
         valid = true;
         let mut retry_shift = None;
         for (boundary_index, sequence) in boundary_sequences.iter().copied().enumerate() {
+            let is_inner = surface_kind == BoundarySurfaceKind::Trimmed
+                && explicit_outer_sequence != Some(sequence);
+            let b_deps_len = face_dependencies.len();
+            let b_curves_apart = reading.curves_apart;
+            let mut boundary_valid = true;
             let Some(boundary) = boundaries.get(&sequence) else {
                 super::push_geometry_loss_needing(
                     &mut losses,
@@ -3436,6 +3425,10 @@ fn stage_trimmed_entry_reading<'entry>(
                     Cause::Undecoded,
                     format_args!("trimmed-surface boundary definition is missing"),
                 );
+                if is_inner {
+                    dropped_inner = true;
+                    continue;
+                }
                 valid = false;
                 break;
             };
@@ -3446,6 +3439,10 @@ fn stage_trimmed_entry_reading<'entry>(
                     Cause::Unreadable,
                     format_args!("boundary definition names a different support surface"),
                 );
+                if is_inner {
+                    dropped_inner = true;
+                    continue;
+                }
                 valid = false;
                 break;
             }
@@ -3523,7 +3520,7 @@ fn stage_trimmed_entry_reading<'entry>(
                         Cause::Undecoded,
                         format_args!("boundary parameter curve states no NURBS carrier: {error}"),
                     );
-                    valid = false;
+                    boundary_valid = false;
                     break;
                 }
                 let mut pcurves = match pcurves {
@@ -3536,10 +3533,21 @@ fn stage_trimmed_entry_reading<'entry>(
                             Cause::Undecoded,
                             format_args!("boundary parameter curve has no NURBS carrier"),
                         );
-                        valid = false;
+                        boundary_valid = false;
                         break;
                     }
-                    None => Vec::new(),
+                    None => {
+                        super::push_attributed_loss(
+                            &mut losses,
+                            entry,
+                            IgesLossCode::GeometryNotProjected,
+                            format_args!(
+                                "alternate boundary parameter curve has no readable NURBS carrier; \
+                                 model-space curve retained"
+                            ),
+                        );
+                        Vec::new()
+                    }
                 };
                 let mut parameter_curves_authoritative =
                     segment.preference.needs_parameter_curves();
@@ -3555,11 +3563,11 @@ fn stage_trimmed_entry_reading<'entry>(
                                 Cause::Undecoded,
                                 format_args!("shifted boundary parameter curve is not finite"),
                             );
-                            valid = false;
+                            boundary_valid = false;
                             break;
                         }
                     }
-                    if !valid {
+                    if !boundary_valid {
                         break;
                     }
                 }
@@ -3655,7 +3663,7 @@ fn stage_trimmed_entry_reading<'entry>(
                     Cause::Undecoded,
                     format_args!("checking the boundary parameter curve against the support parameter bounds exceeds MAX_BEZIER_BLENDS"),
                 );
-                        valid = false;
+                        boundary_valid = false;
                         break;
                     }
                     super::push_retained_geometry_loss(
@@ -3700,7 +3708,7 @@ fn stage_trimmed_entry_reading<'entry>(
                                 entry.entity_type, entry.form
                             ),
                         );
-                        valid = false;
+                        boundary_valid = false;
                         break;
                     }
                     super::push_attributed_loss(
@@ -3788,7 +3796,7 @@ fn stage_trimmed_entry_reading<'entry>(
                                     Cause::Undecoded,
                                     format_args!("{reason}"),
                                 );
-                                valid = false;
+                                boundary_valid = false;
                                 break;
                             }
                             super::push_attributed_loss(
@@ -3835,7 +3843,7 @@ fn stage_trimmed_entry_reading<'entry>(
                         "boundary parameter curve endpoints could not be evaluated on support surface"
                     ),
                 );
-                    valid = false;
+                    boundary_valid = false;
                     break;
                 };
                 if pcurve_direction == PcurveDirection::Disagrees {
@@ -3884,7 +3892,14 @@ fn stage_trimmed_entry_reading<'entry>(
             if retry_shift.is_some() {
                 break;
             }
-            if !valid {
+            if !boundary_valid {
+                if is_inner {
+                    dropped_inner = true;
+                    face_dependencies.truncate(b_deps_len);
+                    reading.curves_apart = b_curves_apart;
+                    continue;
+                }
+                valid = false;
                 break;
             }
             if implicit_outer_domain {
@@ -3923,6 +3938,12 @@ fn stage_trimmed_entry_reading<'entry>(
                     Cause::Undecoded,
                     format_args!("ordered boundary segments do not form a closed ring"),
                 );
+                if is_inner {
+                    dropped_inner = true;
+                    face_dependencies.truncate(b_deps_len);
+                    reading.curves_apart = b_curves_apart;
+                    continue;
+                }
                 valid = false;
                 break;
             }
@@ -3943,6 +3964,12 @@ fn stage_trimmed_entry_reading<'entry>(
                     Cause::Undecoded,
                     format_args!("the distance between boundary curves covers a boundary edge"),
                 );
+                if is_inner {
+                    dropped_inner = true;
+                    face_dependencies.truncate(b_deps_len);
+                    reading.curves_apart = b_curves_apart;
+                    continue;
+                }
                 valid = false;
                 break;
             }
@@ -3970,7 +3997,6 @@ fn stage_trimmed_entry_reading<'entry>(
             losses,
             recorded_points,
             recorded_surface,
-            ring_points_to_admit: None,
             staged: None,
         });
     }
@@ -4241,19 +4267,13 @@ fn stage_trimmed_entry_reading<'entry>(
             losses,
             recorded_points,
             recorded_surface,
-            ring_points_to_admit: None,
             staged: None,
         });
     }
     let ring_points =
         linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Parameter)
             + linear_boundary_ring_points(&linear_boundary_candidates, BoundarySpace::Model);
-    let admitted = match planar_budget {
-        PlanarBudgetCheck::Live(budget) => budget.admit(ring_points),
-        PlanarBudgetCheck::Snapshot(remaining) => ring_points
-            .checked_mul(ring_points)
-            .is_some_and(|pairs| pairs <= remaining),
-    };
+    let admitted = super::geometry::admit_planar_pairs(planar_budget, ring_points);
     if !admitted {
         super::push_geometry_loss(
         &mut losses,
@@ -4267,7 +4287,6 @@ fn stage_trimmed_entry_reading<'entry>(
             losses,
             recorded_points,
             recorded_surface,
-            ring_points_to_admit: None,
             staged: None,
         });
     }
@@ -4305,7 +4324,6 @@ fn stage_trimmed_entry_reading<'entry>(
             losses,
             recorded_points,
             recorded_surface,
-            ring_points_to_admit: Some(ring_points),
             staged: None,
         });
     }
@@ -4339,7 +4357,6 @@ fn stage_trimmed_entry_reading<'entry>(
                         losses,
                         recorded_points,
                         recorded_surface,
-                        ring_points_to_admit: Some(ring_points),
                         staged: None,
                     });
                 }
@@ -4373,7 +4390,6 @@ fn stage_trimmed_entry_reading<'entry>(
                     losses,
                     recorded_points,
                     recorded_surface,
-                    ring_points_to_admit: Some(ring_points),
                     staged: None,
                 });
             }
@@ -4412,7 +4428,6 @@ fn stage_trimmed_entry_reading<'entry>(
                 losses,
                 recorded_points,
                 recorded_surface,
-                ring_points_to_admit: Some(ring_points),
                 staged: None,
             });
         };
@@ -4420,12 +4435,19 @@ fn stage_trimmed_entry_reading<'entry>(
     } else {
         None
     };
-    let face_loops = match explicit_outer_loop {
-        Some(outer) => {
+    let face_loops = match (explicit_outer_loop, dropped_inner) {
+        (Some(outer), false) => {
             let inner = loop_ids.into_iter().filter(|id| *id != outer).collect();
             cadmpeg_ir::topology::FaceLoops::classified(outer, inner)
         }
-        None => {
+        (outer, true) => {
+            let inner = loop_ids
+                .into_iter()
+                .filter(|id| outer.as_ref() != Some(id))
+                .collect();
+            cadmpeg_ir::topology::FaceLoops::PartialClassified { outer, inner }
+        }
+        (None, false) => {
             let (face_loops, unbounded) =
                 cadmpeg_ir::topology::FaceLoops::unspecified_on(loop_ids, face_support.as_ref());
             if let Some(kind) = unbounded {
@@ -4474,7 +4496,6 @@ fn stage_trimmed_entry_reading<'entry>(
         losses,
         recorded_points,
         recorded_surface,
-        ring_points_to_admit: Some(ring_points),
         staged: Some(sewing::StagedTrimmedFace {
             entry,
             draft: candidate,
@@ -4543,12 +4564,10 @@ pub(super) fn project(
         let Some(count) = record.count(3) else {
             continue;
         };
-        for offset in 0..count {
-            if let Some(member) = pointer(record, 4 + offset) {
-                owner_definition_by_entity
-                    .entry(member)
-                    .or_insert(entry.sequence);
-            }
+        for member in super::structure::definition_member_pointers(record, count).flatten() {
+            owner_definition_by_entity
+                .entry(member)
+                .or_insert(entry.sequence);
         }
     }
     let mut staged = Vec::new();
@@ -4865,61 +4884,40 @@ pub(super) fn project(
                     entry,
                     &read_ctx,
                     &mut shared_pcurves,
-                    PlanarBudgetCheck::Live(&planar_pairs),
+                    planar_pairs.work(),
                     ctx,
                 )?;
                 apply_trimmed_outcome(outcome, &mut losses, sequences, &mut staged);
             }
         } else {
             let chunks: Vec<&[&DirectoryEntry]> = trimmed_entries.chunks(TRIMMED_CHUNK).collect();
-            let snapshot = planar_pairs.remaining();
-            let forks = ctx.fork_each(schedule.workers, &chunks, |fork_ctx, chunk| {
-                let mut local_pcurves = SharedPcurves::default();
-                Some(
-                    chunk
-                        .iter()
-                        .map(|entry| {
-                            stage_trimmed_entry(
-                                entry,
-                                &read_ctx,
-                                &mut local_pcurves,
-                                PlanarBudgetCheck::Snapshot(snapshot),
-                                fork_ctx,
-                            )
-                        })
-                        .collect::<Result<Vec<_>, CodecError>>(),
-                )
-            });
-            let mut committed_chunks = 0_usize;
-            for forked in forks {
-                let Ok(ref items) = forked.value else {
-                    break;
-                };
-                let mut remaining = planar_pairs.remaining();
-                let mut fits = true;
-                for item in items {
-                    if let Some(points) = item.ring_points_to_admit {
-                        match points.checked_mul(points) {
-                            Some(pairs) if pairs <= remaining => remaining -= pairs,
-                            _ => {
-                                fits = false;
-                                break;
-                            }
-                        }
-                    }
+            let committed = ctx.fork_prefix_with_work(
+                schedule.workers,
+                &chunks,
+                planar_pairs.work(),
+                |fork_ctx, shared_budget, chunk| {
+                    let mut local_pcurves = SharedPcurves::default();
+                    Some(
+                        chunk
+                            .iter()
+                            .map(|entry| {
+                                stage_trimmed_entry(
+                                    entry,
+                                    &read_ctx,
+                                    &mut local_pcurves,
+                                    shared_budget,
+                                    fork_ctx,
+                                )
+                            })
+                            .collect::<Result<Vec<_>, CodecError>>(),
+                    )
+                },
+            );
+            let committed_chunks = committed.len();
+            for items in committed {
+                for item in items? {
+                    apply_trimmed_outcome(item, &mut losses, sequences, &mut staged);
                 }
-                if !fits || !ctx.commit_fork(&forked) {
-                    break;
-                }
-                if let Ok(items) = forked.value {
-                    for item in items {
-                        if let Some(points) = item.ring_points_to_admit {
-                            let _admitted = planar_pairs.admit(points);
-                        }
-                        apply_trimmed_outcome(item, &mut losses, sequences, &mut staged);
-                    }
-                }
-                committed_chunks += 1;
             }
             for chunk in &chunks[committed_chunks..] {
                 for entry in *chunk {
@@ -4927,7 +4925,7 @@ pub(super) fn project(
                         entry,
                         &read_ctx,
                         &mut shared_pcurves,
-                        PlanarBudgetCheck::Live(&planar_pairs),
+                        planar_pairs.work(),
                         ctx,
                     )?;
                     apply_trimmed_outcome(outcome, &mut losses, sequences, &mut staged);

@@ -32,6 +32,7 @@ use cadmpeg_f3d_native::records::parameters::{DesignParameter as Record, DesignP
 pub(in crate::writer) struct Columns<'a> {
     pub(super) records: ConfigurationTargets<'a>,
     parameters: BTreeMap<&'a str, ParameterId>,
+    records_by_parameter: BTreeMap<ParameterId, &'a Record>,
     features: BTreeMap<&'a str, FeatureId>,
     pub(super) own: BTreeMap<ParameterId, OwnParameter>,
     pub(super) history: BTreeMap<FeatureId, OwnFeature>,
@@ -82,9 +83,16 @@ impl<'a> Columns<'a> {
             }),
             history.iter().map(|(id, record, _)| (id, *record)),
         );
+        let records_by_parameter = records
+            .parameters
+            .iter()
+            .rev()
+            .filter_map(|record| Some((parameters.get(record.id.as_str())?.clone(), record)))
+            .collect();
         Self {
             records,
             parameters,
+            records_by_parameter,
             features,
             own: own.into_iter().map(|(id, _, own)| (id, own)).collect(),
             history: history.into_iter().map(|(id, _, own)| (id, own)).collect(),
@@ -195,11 +203,7 @@ impl<'a> Columns<'a> {
     }
 
     pub(super) fn record(&self, id: &ParameterId) -> Option<&'a Record> {
-        self.records.parameters.iter().find(|record| {
-            self.parameters
-                .get(record.id.as_str())
-                .is_some_and(|linked| linked == id)
-        })
+        self.records_by_parameter.get(id).copied()
     }
 
     pub(super) fn feature(&self, record: u32) -> Option<&FeatureId> {

@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::{FeatureStateOverride, Overrides, ParameterOverride};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::Expression;
@@ -174,7 +174,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
                 .insert((*id).clone(), over.clone());
         }
     }
-    let losses = value_unwritable(
+    let losses = ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters with the expression and value that the active configuration of their design scope resolves, and no configuration resolves their own: the Design stream stores the state of the active row (f3d.md §1.2), which is the base",
         uncarried.iter().map(|id| format!("design.parameters[{id}]")),

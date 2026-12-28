@@ -19,7 +19,7 @@ use super::super::feature_history::draft::section_sweep_allows_linear_extrusion;
 use super::super::feature_history::round::{
     round_constant_radius, round_support_envelope_cylinder, slot_fillet_cylinder,
 };
-use super::super::feature_history::selections::agreed_feature_geometry_ids;
+use super::super::feature_history::selections::affected_geometry;
 use super::super::holes::counterbore::{
     counterbore_dimension_tuple_matches_radius, counterbore_dimensions,
     counterbore_patch_geometries,
@@ -156,11 +156,12 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
     let local_planes = placed_planes(scan)?;
     let mut transferred = 0;
     for feature_id in round_feature_ids {
-        let Some(affected) = agreed_feature_geometry_ids(
+        let Some(affected) = affected_geometry(
             &scan.features.affected_ids,
             &scan.features.replay_affected_ids,
             feature_id,
-        ) else {
+        )
+        .map(|(ids, _)| ids) else {
             continue;
         };
         let Some((cap_ids, support_ids)) = affected.split_at_checked(2) else {

@@ -8,9 +8,8 @@ use crate::test_support::assembly_fixture::{
 use cadmpeg_core::serde_erase::json;
 
 #[test]
-fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows() {
+fn placement_admission_preserves_existing_identity_with_or_without_derived_rows() {
     for (admitted, mixed) in [(false, false), (false, true), (true, false)] {
-        let merged = admitted || !mixed;
         let targets = [("child.f3d", XREF_ROLE)];
         let root = if admitted {
             f3d_with_identity_xrefs("assembly-design", "root.f3d", &targets)
@@ -39,13 +38,13 @@ fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows
         let result = decode(archive.clone());
         assert_eq!(
             result.ir().geometry.bodies.len(),
-            usize::from(merged),
-            "admitted={admitted} {:?}",
+            1,
+            "admitted={admitted} mixed={mixed} {:?}",
             result.report()
         );
-        assert_eq!(result.ir().model.occurrences.len(), 2 * usize::from(merged));
+        assert_eq!(result.ir().model.occurrences.len(), 2);
         let native = f3d_native(result.ir());
-        assert_eq!(native.xref_references.len(), 1 + usize::from(merged));
+        assert_eq!(native.xref_references.len(), 2);
         let reference = native
             .xref_references
             .iter()
@@ -53,40 +52,9 @@ fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows
             .unwrap();
         assert_eq!(reference.placement_source.is_some(), admitted);
         assert!(reference.transform.is_none());
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| { loss.code == F3dLossCode::XrefOccurrenceUnplaced.kind() })
-                .count(),
-            usize::from(mixed)
-        );
-        if merged {
-            assert!(result.ir().model.occurrences.iter().all(|occurrence| {
-                occurrence.transform == Some(cadmpeg_ir::transform::Transform::identity())
-            }));
-        } else {
-            assert_eq!(
-                result
-                    .source_fidelity()
-                    .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
-                    .and_then(|record| record.data()),
-                Some(archive.as_slice())
-            );
-            let loss = result
-                .report()
-                .losses
-                .iter()
-                .find(|loss| loss.code == F3dLossCode::XrefOccurrenceUnplaced.kind())
-                .unwrap();
-            assert!(loss.message.contains("child.f3d"));
-            assert!(result
-                .report()
-                .notes
-                .iter()
-                .all(|note| !note.contains(": merged ")));
-        }
+        assert!(result.ir().model.occurrences.iter().all(|occurrence| {
+            occurrence.transform == Some(cadmpeg_ir::transform::Transform::identity())
+        }));
         assert_eq!(native.derived_references.len(), usize::from(mixed));
         assert_eq!(
             result
@@ -95,7 +63,7 @@ fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows
                 .iter()
                 .filter(|loss| loss.code == F3dLossCode::XrefPlacementIdentityAssumed.kind())
                 .count(),
-            usize::from(!admitted && !mixed)
+            usize::from(!admitted)
         );
         assert_valid(&result);
     }

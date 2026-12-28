@@ -12,6 +12,7 @@ use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::{stored_guid_text, NonBlankString};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -23,7 +24,6 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;

@@ -43,7 +43,7 @@ use super::native_records::{
     CreoSketchSectionPoint, CreoSketchSegment, CreoSketchSkamp, CreoSketchSkampItem,
     CreoSketchTableHeader, CreoSketchTrimEntity, CreoSketchTrimVertex, CreoSketchVariable,
     CreoTabulatedCylinderFrame, CreoTorusOutlineFrame, CreoTorusRadiusOverrides,
-    CreoType26FiveCoordinateEnvelope, CreoType26SplitCoordinateEnvelope,
+    CreoType26FiveCoordinateEnvelope, CreoType26SplitCoordinateEnvelope, ProjectSeq,
 };
 use super::sketch::coordinates::resolved_section_coordinates;
 use super::sketch::equations_scalar::section_scalar_values_with_coordinates;
@@ -66,7 +66,7 @@ pub(super) struct CreoSketchRecord<'a> {
     solved_external_ids: Vec<u32>,
     variables: Vec<CreoSketchVariable>,
     equations: Vec<CreoSketchEquation>,
-    segments: Vec<CreoSketchSegment>,
+    segments: Vec<CreoSketchSegment<&'static str, [u32; 2]>>,
     circle_segments: Vec<CreoSketchCircleSegment>,
     point_segments: Vec<CreoSketchPointSegment>,
     centered_line_segments: Vec<CreoSketchCenteredLineSegment>,
@@ -392,15 +392,7 @@ pub(super) struct CreoHalfEdgeRecord<'a> {
 pub(super) struct CreoLoopRecord<'a> {
     id: String,
     face_id: u32,
-    #[serde(serialize_with = "serialize_half_edge_refs")]
-    half_edges: &'a [crate::topology::HalfEdgeId],
-}
-
-fn serialize_half_edge_refs<S: serde::Serializer>(
-    half_edges: &[crate::topology::HalfEdgeId],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(half_edges.iter().copied().map(half_edge_ref))
+    half_edges: ProjectSeq<'a, crate::topology::HalfEdgeId, CreoHalfEdgeRef>,
 }
 
 #[derive(Serialize)]
@@ -459,8 +451,7 @@ impl Serialize for CreoLoopArrayRecord<'_> {
 pub(super) struct CreoTopologicalVertexRecord<'a> {
     id: String,
     vertex_id: u32,
-    #[serde(serialize_with = "serialize_half_edge_refs")]
-    half_edges: &'a [crate::topology::HalfEdgeId],
+    half_edges: ProjectSeq<'a, crate::topology::HalfEdgeId, CreoHalfEdgeRef>,
 }
 
 #[derive(Serialize)]
@@ -1214,7 +1205,7 @@ pub(super) fn loop_records<'a>(scan: &'a ContainerScan) -> Vec<CreoLoopRecord<'a
         records.push(CreoLoopRecord {
             id,
             face_id: record.face_id().map_or(0, std::num::NonZeroU32::get),
-            half_edges: record.half_edges(),
+            half_edges: ProjectSeq(record.half_edges(), |edge| half_edge_ref(*edge)),
         });
     }
     records
@@ -1286,7 +1277,7 @@ pub(super) fn topological_vertex_records<'a>(
         records.push(CreoTopologicalVertexRecord {
             id,
             vertex_id: record.id.get(),
-            half_edges: record.half_edges(),
+            half_edges: ProjectSeq(record.half_edges(), |edge| half_edge_ref(*edge)),
         });
     }
     records
@@ -1865,16 +1856,11 @@ pub(super) struct CreoCurveParameterRecord<'a> {
     curve_id: u32,
     type_byte: u8,
     body: NativeBytes<&'a [u8]>,
-    #[serde(serialize_with = "serialize_curve_scalar_values")]
-    scalar_values: &'a [crate::curve::CurveParameterScalar],
-    #[serde(serialize_with = "serialize_curve_scalar_tokens")]
-    scalar_tokens: &'a [crate::curve::CurveParameterScalar],
-    #[serde(serialize_with = "serialize_curve_reference_ids")]
-    skipped_references: &'a [crate::curve::CurveParameterReference],
-    #[serde(serialize_with = "serialize_curve_references")]
-    references: &'a [crate::curve::CurveParameterReference],
-    #[serde(serialize_with = "serialize_curve_opaque_spans")]
-    opaque_spans: &'a [crate::curve::CurveParameterOpaqueSpan],
+    scalar_values: ProjectSeq<'a, crate::curve::CurveParameterScalar, f64>,
+    scalar_tokens: ProjectSeq<'a, crate::curve::CurveParameterScalar, CurveScalarToken<'a>>,
+    skipped_references: ProjectSeq<'a, crate::curve::CurveParameterReference, u32>,
+    references: ProjectSeq<'a, crate::curve::CurveParameterReference, CurveReference<'a>>,
+    opaque_spans: ProjectSeq<'a, crate::curve::CurveParameterOpaqueSpan, CurveOpaqueSpan<'a>>,
     reference_geometry: [u32; 2],
     suffix: &'static str,
     suffix_candidate_count: Option<usize>,
@@ -1906,14 +1892,10 @@ pub(super) struct CreoCrossSectionCurveRowRecord<'a> {
     directions: NativeBytes<[u8; 2]>,
     suffix: crate::curve::DepdbCurveSuffix,
     body: NativeBytes<&'a [u8]>,
-    #[serde(serialize_with = "serialize_curve_scalar_values")]
-    scalar_values: &'a [crate::curve::CurveParameterScalar],
-    #[serde(serialize_with = "serialize_curve_scalar_tokens")]
-    scalar_tokens: &'a [crate::curve::CurveParameterScalar],
-    #[serde(serialize_with = "serialize_curve_references")]
-    references: &'a [crate::curve::CurveParameterReference],
-    #[serde(serialize_with = "serialize_curve_opaque_spans")]
-    opaque_spans: &'a [crate::curve::CurveParameterOpaqueSpan],
+    scalar_values: ProjectSeq<'a, crate::curve::CurveParameterScalar, f64>,
+    scalar_tokens: ProjectSeq<'a, crate::curve::CurveParameterScalar, CurveScalarToken<'a>>,
+    references: ProjectSeq<'a, crate::curve::CurveParameterReference, CurveReference<'a>>,
+    opaque_spans: ProjectSeq<'a, crate::curve::CurveParameterOpaqueSpan, CurveOpaqueSpan<'a>>,
     pub(super) offset: usize,
     pub(super) source_section: &'a str,
 }
@@ -1939,13 +1921,6 @@ pub(super) struct CreoTabulatedCylinderCurveReplayRecord<'a> {
     pub(super) source_section: &'a str,
 }
 
-fn serialize_curve_scalar_values<S: serde::Serializer>(
-    tokens: &[crate::curve::CurveParameterScalar],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(tokens.iter().map(|token| token.value))
-}
-
 struct CurveScalarToken<'a>(&'a crate::curve::CurveParameterScalar);
 
 impl Serialize for CurveScalarToken<'_> {
@@ -1958,20 +1933,6 @@ impl Serialize for CurveScalarToken<'_> {
         record.serialize_field("length", &self.0.raw.len())?;
         record.end()
     }
-}
-
-fn serialize_curve_scalar_tokens<S: serde::Serializer>(
-    tokens: &[crate::curve::CurveParameterScalar],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(tokens.iter().map(CurveScalarToken))
-}
-
-fn serialize_curve_reference_ids<S: serde::Serializer>(
-    references: &[crate::curve::CurveParameterReference],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(references.iter().map(|reference| reference.entity_id))
 }
 
 struct CurveReference<'a>(&'a crate::curve::CurveParameterReference);
@@ -1987,13 +1948,6 @@ impl Serialize for CurveReference<'_> {
     }
 }
 
-fn serialize_curve_references<S: serde::Serializer>(
-    references: &[crate::curve::CurveParameterReference],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(references.iter().map(CurveReference))
-}
-
 struct CurveOpaqueSpan<'a>(&'a crate::curve::CurveParameterOpaqueSpan);
 
 impl Serialize for CurveOpaqueSpan<'_> {
@@ -2005,13 +1959,6 @@ impl Serialize for CurveOpaqueSpan<'_> {
         record.serialize_field("length", &self.0.raw.len())?;
         record.end()
     }
-}
-
-fn serialize_curve_opaque_spans<S: serde::Serializer>(
-    spans: &[crate::curve::CurveParameterOpaqueSpan],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(spans.iter().map(CurveOpaqueSpan))
 }
 
 pub(super) fn surface_row_records<'a>(
@@ -2294,11 +2241,11 @@ pub(super) fn curve_parameter_records<'a>(
             curve_id: record.curve_id,
             type_byte: record.type_byte,
             body: (&record.body).into(),
-            scalar_values: &record.scalar_tokens,
-            scalar_tokens: &record.scalar_tokens,
-            skipped_references: &record.references,
-            references: &record.references,
-            opaque_spans: &record.opaque_spans,
+            scalar_values: ProjectSeq(&record.scalar_tokens, |token| token.value),
+            scalar_tokens: ProjectSeq(&record.scalar_tokens, CurveScalarToken),
+            skipped_references: ProjectSeq(&record.references, |reference| reference.entity_id),
+            references: ProjectSeq(&record.references, CurveReference),
+            opaque_spans: ProjectSeq(&record.opaque_spans, CurveOpaqueSpan),
             reference_geometry: record.reference_geometry,
             suffix: "unique",
             suffix_candidate_count: None,
@@ -2334,10 +2281,10 @@ pub(super) fn cross_section_curve_row_records<'a>(
             directions: (row.directions).into(),
             suffix: row.suffix,
             body: (&row.body).into(),
-            scalar_values: &row.scalar_tokens,
-            scalar_tokens: &row.scalar_tokens,
-            references: &row.references,
-            opaque_spans: &row.opaque_spans,
+            scalar_values: ProjectSeq(&row.scalar_tokens, |token| token.value),
+            scalar_tokens: ProjectSeq(&row.scalar_tokens, CurveScalarToken),
+            references: ProjectSeq(&row.references, CurveReference),
+            opaque_spans: ProjectSeq(&row.opaque_spans, CurveOpaqueSpan),
             offset: row.offset,
             source_section: source_section_ref(scan, row.offset),
         });
@@ -2413,10 +2360,26 @@ pub(super) fn surface_parameter_records<'a>(
     rows: &'a [crate::surface::SurfaceRow],
     parameters: &'a [crate::surface::SurfaceParameterRecord],
     namespace: &str,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<CreoSurfaceParameterRecord<'a>> {
     let mut records = Vec::new();
     for record in parameters {
         let Some(row) = crate::surface::unique_surface_row(rows, record.surface_id) else {
+            let (code, reason) = if rows.iter().any(|row| row.id == record.surface_id) {
+                (
+                    crate::loss::CreoLossCode::SurfaceRowRepeated,
+                    "matches more than one surface row",
+                )
+            } else {
+                (
+                    crate::loss::CreoLossCode::PhysicalGeometryOwnerUnresolved,
+                    "has no matching surface row",
+                )
+            };
+            losses.push(code.note(format!(
+                "surface parameter record for surface {} in {namespace} at offset {} {reason} and is omitted from the native parameter table",
+                record.surface_id, record.offset
+            )));
             continue;
         };
         let surface_family = surface_family(row.kind);
@@ -2689,8 +2652,8 @@ pub(super) fn curve_expression_records<'a>(
             solve_blocks.push(CreoCurveExpressionSolveBlock {
                 equations,
                 assignments: block_assignments,
-                variables: &block.unknowns,
-                solutions: &block.unknowns,
+                variables: ProjectSeq(&block.unknowns, |unknown| &unknown.name),
+                solutions: ProjectSeq(&block.unknowns, |unknown| &unknown.solution),
                 offset: block.offset,
                 for_offset: block.for_offset,
             });
@@ -2724,6 +2687,7 @@ pub(super) fn curve_expression_records<'a>(
 pub(super) fn sketch_records<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &'a ContainerScan,
+    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<Vec<CreoSketchRecord<'a>>, cadmpeg_core::CodecError> {
     let mut records = Vec::new();
     for definition in &scan.features.definitions {
@@ -2763,9 +2727,16 @@ pub(super) fn sketch_records<'a>(
                 .flat_map(|table| table.solved_external_ids.iter().copied())
                 .collect::<Vec<_>>(),
             variables: {
-                let resolved_coordinates = resolved_section_coordinates(ctx, definition)?;
-                let resolved_radii =
-                    section_radii_with_coordinates(definition, &resolved_coordinates);
+                let (resolved_coordinates, resolved_radii) = match source_carriers
+                    .take_resolved_section(definition.offset, definition.identity.id())
+                {
+                    Some(cached) => cached,
+                    None => {
+                        let coordinates = resolved_section_coordinates(ctx, definition)?;
+                        let radii = section_radii_with_coordinates(definition, &coordinates);
+                        (coordinates, radii)
+                    }
+                };
                 let resolved_scalars =
                     section_scalar_values_with_coordinates(definition, &resolved_coordinates);
                 (definition.variables.iter().flat_map(|table| &table.rows))
@@ -3226,8 +3197,10 @@ pub(super) fn feature_definition_records<'a>(
                     crate::feature::definitions::OutlinePhase::PostRollback => "post_rollback",
                     crate::feature::definitions::OutlinePhase::PostRegen => "post_regen",
                 },
-                local_values: &outline.local_scalars,
-                local_value_bodies: &outline.local_scalars,
+                local_values: ProjectSeq(&outline.local_scalars, |field| field.value),
+                local_value_bodies: ProjectSeq(&outline.local_scalars, |field| {
+                    NativeBytes::from(field.body.as_slice())
+                }),
                 offset: outline.offset,
             });
         }
@@ -3363,6 +3336,38 @@ mod tests {
         assert_eq!(records[0].owner_feature_id, 2);
         assert_eq!(records[0].header, [0, 0]);
         assert_eq!(records[0].body, (&payload[3..]));
+    }
+
+    #[test]
+    fn surface_parameter_record_with_repeated_surface_row_is_not_silently_dropped() {
+        let scan = crate::test_support::empty_container_scan();
+        let rows = [
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 0),
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 10),
+        ];
+        let parameters = [crate::surface::SurfaceParameterRecord {
+            surface_id: 7,
+            body: Vec::new(),
+            scalar_tokens: Vec::new(),
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+                crate::surface::SurfaceKind::Plane,
+            ),
+            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+            offset: 20,
+            body_offset: 20,
+        }];
+        let mut losses = Vec::new();
+        let records =
+            super::surface_parameter_records(&scan, &rows, &parameters, "visibgeom", &mut losses);
+        assert_eq!(records.len(), 0);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::SurfaceRowRepeated.kind()
+        );
     }
     mod projection_admission;
 }

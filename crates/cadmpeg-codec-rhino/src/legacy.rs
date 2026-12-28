@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
@@ -31,7 +32,6 @@ use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceObjectAssociation;
 use serde::Serialize;
 

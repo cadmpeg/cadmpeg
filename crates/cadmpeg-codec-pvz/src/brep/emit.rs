@@ -54,7 +54,7 @@ const SIDE_AGREEMENT: f64 = 0.5;
 const DOMAIN_EXTENT_TOLERANCE: f64 = 1.0e-9;
 
 pub(crate) struct Sink<'s> {
-    pub(crate) geometry: &'s mut cadmpeg_ir::document::Topology,
+    pub(crate) geometry: &'s mut cadmpeg_ir::brep::Topology,
     pub(crate) annotations: &'s mut AnnotationBuilder,
     pub(crate) losses: &'s mut Vec<LossNote>,
     pub(crate) stream: &'s StreamHandle,

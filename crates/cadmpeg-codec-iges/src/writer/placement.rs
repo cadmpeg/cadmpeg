@@ -14,7 +14,7 @@ use super::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::placement::composed;
 use cadmpeg_ir::geometry::placement::image::{
@@ -24,11 +24,11 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::body_placement::{
+use cadmpeg_ir::queries::body_placement::{
     placed_records, stretch_tolerances, BodyCopies, SharedRecord,
 };
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
     Body, BodyKind, IncreasingParameterInterval, ParameterInterval, PcurveUse, Sense,
@@ -437,7 +437,7 @@ pub(super) fn placed_bodies<'ir>(
         }
     }
 
-    let mut losses = value_unwritable(
+    let mut losses = ListedExportLoss::ValueUnwritable.note(
         "IGES",
         "drops the tolerance of these records, which the body transform scales out of the finite \
          range",

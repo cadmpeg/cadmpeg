@@ -100,7 +100,7 @@ fn semantic_writer_names_an_edge_range_its_vertices_do_not_fix() {
 fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
     let mut ir = written_cube();
     let body = ir.geometry.bodies[0].clone();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.geometry.bodies.push(body);
     let losses = plan_losses(&ir);
     assert!(loss(&losses, "output.empty").is_some(), "{losses:#?}");

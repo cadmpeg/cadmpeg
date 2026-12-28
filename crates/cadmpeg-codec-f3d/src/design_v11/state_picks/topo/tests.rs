@@ -2,6 +2,7 @@
 
 use super::super::{PosKey, ScopeMeta, ScopeStates};
 use super::{BaseGeometry, TopoIndex};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -9,7 +10,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,

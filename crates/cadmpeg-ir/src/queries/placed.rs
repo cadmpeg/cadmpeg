@@ -18,13 +18,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{instance_bodies, InstanceState, Occurrence, Presence, ProductDefinition, Storage};
+use crate::design::scope::DesignScope;
+use crate::document::CadIr;
+use crate::document::Model;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::products::{instance_bodies, InstanceState, Occurrence, ProductDefinition, Storage};
+use crate::queries::presence::Presence;
 use crate::transform::Transform;
-use crate::CadIr;
 
+/// The most occurrence paths and the most placed bodies that a walk of an
+/// assembly visits. A few definitions that each place the next one twice have
+/// more paths than any walk can finish.
 // resource-cap: MAX_PLACED_INSTANCES = N
-const MAX_PLACED_INSTANCES: usize = 1 << 20;
+pub const MAX_PLACED_INSTANCES: usize = 1 << 20;
 
 /// One instance of a body.
 pub struct PlacedInstance<'ir> {
@@ -162,6 +168,7 @@ pub fn placed_instances<'ir>(
             place(body.id.as_str(), Vec::new(), Transform::identity(), None)?;
         }
     }
+    let mut walked = 0_usize;
     for root in model
         .product_definitions
         .iter()
@@ -178,6 +185,13 @@ pub fn placed_instances<'ir>(
             .collect();
         while let Some((path, above)) = pending.pop() {
             let last = path[path.len() - 1];
+            walked += 1;
+            if walked > MAX_PLACED_INSTANCES {
+                return Err(EnumerationFailure {
+                    refusal: PlacementRefusal::TooMany,
+                    entity: Some(last.id.as_str().to_owned()),
+                });
+            }
             if path[..path.len() - 1]
                 .iter()
                 .any(|earlier| earlier.id == last.id)
@@ -230,4 +244,77 @@ fn owned<'ir>(
         .iter()
         .filter_map(|id| occurrences.get(id.as_str()).copied())
         .collect()
+}
+
+pub(crate) fn placed_definitions(model: &Model) -> BTreeSet<&ProductDefinitionId> {
+    model
+        .occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect()
+}
+
+/// The definitions at the top of `model`: those of its root file, or, in a
+/// model without one, each unplaced definition that places others and a
+/// definition that is alone in the model.
+#[must_use]
+pub fn top_definitions(model: &Model) -> Vec<&ProductDefinition> {
+    let definitions = &model.product_definitions;
+    let roots: Vec<_> = definitions.iter().filter(|top| top.is_root()).collect();
+    if !roots.is_empty() {
+        return roots;
+    }
+    unplaced_definitions(model)
+        .filter(|top| !top.occurrences.is_empty() || definitions.len() == 1)
+        .collect()
+}
+
+/// The definitions other than the root that no occurrence of `model`
+/// places and that the document stores: each is a top-level definition of
+/// its output (§3.4, Encode sets).
+pub(crate) fn unplaced_definitions(model: &Model) -> impl Iterator<Item = &ProductDefinition> {
+    let placed = placed_definitions(model);
+    model.product_definitions.iter().filter(move |definition| {
+        !definition.is_root()
+            && !matches!(definition.storage, Storage::External(_))
+            && !placed.contains(&definition.id)
+    })
+}
+
+impl CadIr {
+    /// The design scope a writer writes as the design of the document: the
+    /// one scope, or of several that of a definition that no occurrence
+    /// places, a root definition ([`ProductDefinition::is_root`]) before
+    /// another, else that of a placed root definition. `None` where every
+    /// scope of several is that of a placed component.
+    ///
+    /// [`ProductDefinition::is_root`]: crate::products::ProductDefinition::is_root
+    #[must_use]
+    pub fn root_scope(&self) -> Option<&DesignScope> {
+        let scopes = match self.design.scopes.as_slice() {
+            [] => return None,
+            [only] => return Some(only),
+            scopes => scopes,
+        };
+        let placed = placed_definitions(&self.model);
+        let roots: BTreeSet<&ProductDefinitionId> = self
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| definition.is_root())
+            .map(|definition| &definition.id)
+            .collect();
+        scopes
+            .iter()
+            .map(|scope| {
+                let definition = &scope.definition;
+                (
+                    (placed.contains(definition), !roots.contains(definition)),
+                    scope,
+                )
+            })
+            .filter(|(order, _)| *order != (true, true))
+            .min_by_key(|(order, _)| *order)
+            .map(|(_, scope)| scope)
+    }
 }

@@ -662,7 +662,7 @@ fn acis_transfer_reports_unmapped_support_charts_and_all_asm_losses() {
     for id in ["ironcad:brep:tedge#1", "ironcad:brep:spline#2"] {
         graph
             .unknowns
-            .push(cadmpeg_ir::unknown::UnknownRecord::retained(
+            .push(cadmpeg_ir::native::unknown::UnknownRecord::retained(
                 cadmpeg_ir::ids::UnknownId::try_from(id).unwrap(),
                 0,
                 Vec::new(),

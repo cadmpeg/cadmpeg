@@ -50,6 +50,7 @@ pub(super) fn proxy_class(proxy: &PropertyRecord) -> Option<Class<'_>> {
 }
 
 pub(super) struct Graph<'a> {
+    pub(super) schema: crate::persistence::Vocabulary,
     pub(super) names: Names<'a>,
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
     entries: HashMap<&'a str, &'a EntryRecord<'a>>,
@@ -61,11 +62,13 @@ pub(super) struct Graph<'a> {
 impl<'a> Graph<'a> {
     pub(super) fn new(
         ir: &CadIr,
+        schema: crate::persistence::Vocabulary,
         objects: &'a [ObjectRecord],
         properties: &'a [PropertyRecord],
         entries: &'a [EntryRecord<'a>],
     ) -> Self {
         let mut graph = Self {
+            schema,
             names: Names::new(objects, properties),
             properties: crate::native::properties_by_owner(properties),
             entries: entries

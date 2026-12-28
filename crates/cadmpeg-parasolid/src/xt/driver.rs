@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::{
@@ -35,11 +35,12 @@ use cadmpeg_ir::ids::{
     SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::topology::{BodyKind, Point, Vertex};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
 
 use crate::xt::carrier::geometry_work::{
@@ -66,7 +67,7 @@ use crate::xt::carrier::pcurves::{
     attach_deferred_fin_pcurves_with_budget_and_workers_and_solves,
     complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers,
     completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes_with_workers,
-    transfer_budget_exhausted, EndpointWitnesses, IntersectionEntityStarts,
+    transfer_budget_exhausted, CacheRaises, EndpointWitnesses, IntersectionEntityStarts,
     IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
 use crate::xt::carrier::polyline;
@@ -983,7 +984,7 @@ fn decode_stream(
     let accumulated_geometry = std::mem::take(&mut state.ir.geometry);
     let accumulated_model = std::mem::take(&mut state.ir.model);
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&state.ir.geometry);
+        cadmpeg_ir::brep::procedural::ProceduralIndex::new(&state.ir.geometry);
     let mut intersection_index = IntersectionIncidenceIndex::default();
     let parsed_nurbs = match pass.host.hooks.replay_solves() {
         Some(solves) => {
@@ -1129,7 +1130,7 @@ fn decode_stream(
             &carriers,
             budgets,
             topology_projection,
-            (intersection_starts, &stated_lanes),
+            (first_surface, intersection_starts, &stated_lanes),
         )?;
     }
     if let Some(primary) = parsed.primary(pass.si) {
@@ -1551,7 +1552,7 @@ struct StreamEmitter<'a, 'h, 'p> {
     state: &'a mut DecodeState,
     pass: &'a StreamPass<'h, 'p>,
     carriers: &'a mut StreamCarriers,
-    procedural_admission: &'a mut cadmpeg_ir::document::procedural::ProceduralIndex,
+    procedural_admission: &'a mut cadmpeg_ir::brep::procedural::ProceduralIndex,
 }
 
 impl StreamEmitter<'_, '_, '_> {
@@ -2255,7 +2256,7 @@ fn emit_intersections(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
+    procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralIndex,
     intersections: StreamIntersections,
 ) -> Result<(), CodecError> {
     let StreamIntersections {
@@ -3478,8 +3479,18 @@ fn complete_stream_lanes(
     carriers: &StreamCarriers,
     budgets: &DecodeBudgets<'_>,
     topology_projection: TopologyProjection,
-    (intersection_starts, stated_lanes): (IntersectionEntityStarts, &BTreeSet<(usize, usize)>),
+    (first_surface, intersection_starts, stated_lanes): (
+        usize,
+        IntersectionEntityStarts,
+        &BTreeSet<(usize, usize)>,
+    ),
 ) -> Result<(), CodecError> {
+    crate::xt::carrier::blend::state_solved_blend_supports_in_rail_order(
+        ctx,
+        &mut state.ir,
+        first_surface,
+        &budgets.completion_geometry_budget,
+    )?;
     let DecodeState {
         ir,
         annotations,
@@ -3585,6 +3596,12 @@ fn complete_stream_lanes(
                 },
             )?;
         drop(permit);
+        stated_lanes.retain(|&(position, side)| {
+            ir.geometry
+                .procedural_curves
+                .get(position)
+                .is_some_and(|procedural| !completion_ledger.chart_completed(&procedural.id, side))
+        });
     }
     completion_geometry_budget.clear_blend_frame_cache();
     if derive_lanes {
@@ -3830,13 +3847,17 @@ fn complete_model_lanes(
             .map_or(max_workers, |permit| 1 + permit.count());
         (permit, workers)
     };
-    let unverified = raise_cache_tolerances_for_completed_lanes_with_workers(
-        ir,
-        completion_ledger,
-        completion_geometry_budget,
-        raise_workers,
-    )?;
+    let CacheRaises { missed, unverified } =
+        raise_cache_tolerances_for_completed_lanes_with_workers(
+            ir,
+            completion_ledger,
+            completion_geometry_budget,
+            raise_workers,
+        )?;
     drop(raise_permit);
+    if missed > 0 {
+        native_facts.push(XtLoss::IntersectionCacheToleranceRaised { count: missed });
+    }
     if unverified > 0 {
         native_facts.push(XtLoss::IntersectionCacheToleranceUnverified { count: unverified });
     }

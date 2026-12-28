@@ -365,7 +365,6 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "crc32fast",
  "roxmltree",
 ]
 
@@ -509,6 +508,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "zip",
  "zmij",
 ]
 

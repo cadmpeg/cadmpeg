@@ -1791,34 +1791,44 @@ pub(crate) fn surface_parameter_periods_with_index(
     surface: &SurfaceId,
 ) -> [std::option::Option<f64>; 2] {
     offset_base(index, surface).map_or([None, None], |(base, _)| {
-        base_parameter_periods(&base.geometry, |construction| {
-            index
-                .procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
-                .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
-        })
+        base_parameter_periods(index, &base.geometry)
     })
 }
 
 /// The parameter periods of a surface that is not an offset.
-fn base_parameter_periods<'a>(
+fn base_parameter_periods(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
     base: &SurfaceGeometry,
-    definition: impl FnOnce(
-        &cadmpeg_ir::ids::ProceduralSurfaceId,
-    ) -> Option<&'a ProceduralSurfaceDefinition>,
 ) -> [Option<f64>; 2] {
     match base {
         SurfaceGeometry::Solved(solved) => solved.parameter_periods(),
         SurfaceGeometry::Procedural {
             construction,
             cache,
-        } => match definition(construction) {
-            Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => {
-                [Some(std::f64::consts::TAU), None]
-            }
-            _ => cache
-                .as_ref()
-                .map_or([None, None], SolvedSurfaceGeometry::parameter_periods),
-        },
+        } => index
+            .procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
+            .and_then(|procedural| construction_periods(index, procedural.definition()))
+            .or_else(|| cache.as_ref().map(SolvedSurfaceGeometry::parameter_periods))
+            .unwrap_or([None, None]),
+    }
+}
+
+/// The parameter periods that the construction itself states: a full turn of a
+/// spun surface, and the period of the spine of a blend, whose first parameter
+/// is the parameter of its spine.
+fn construction_periods(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    definition: &ProceduralSurfaceDefinition,
+) -> Option<[Option<f64>; 2]> {
+    match definition {
+        ProceduralSurfaceDefinition::AxisRevolution(_) => Some([Some(std::f64::consts::TAU), None]),
+        ProceduralSurfaceDefinition::Blend(blend) => {
+            let [low, high] =
+                cadmpeg_ir::eval::edge_range::model_curve_period(index, blend.spine().as_ref()?)?
+                    .endpoints();
+            Some([Some(high - low), None])
+        }
+        _ => None,
     }
 }
 
@@ -2661,6 +2671,7 @@ impl SupportParameterMaps {
             Some(records.procedural_surfaces(id.as_str())?.definition())
         };
         let surface_of = |id: &SurfaceId| Some(&records.surfaces(id.as_str())?.geometry);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let mut maps = HashMap::new();
         for procedural in &ir.geometry.procedural_surfaces {
             maps.entry(procedural.id.as_str().to_owned())
@@ -2677,14 +2688,13 @@ impl SupportParameterMaps {
                             let base = surface_of(offset.support()).and_then(|support| {
                                 parameterization_support(support, &definition, &surface_of)
                             });
-                            Some(base.map_or([None, None], |base| {
-                                base_parameter_periods(base, definition)
-                            }))
+                            Some(
+                                base.map_or([None, None], |base| {
+                                    base_parameter_periods(&index, base)
+                                }),
+                            )
                         }
-                        ProceduralSurfaceDefinition::AxisRevolution(_) => {
-                            Some([Some(std::f64::consts::TAU), None])
-                        }
-                        _ => None,
+                        terminal => construction_periods(&index, terminal),
                     },
                 });
         }

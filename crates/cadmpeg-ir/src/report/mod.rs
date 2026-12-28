@@ -13,7 +13,6 @@ pub mod check;
 pub mod decode;
 pub mod export;
 pub mod loss;
-pub(crate) mod read;
 pub mod strictness;
 
 pub use census::CensusKey;

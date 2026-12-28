@@ -4,10 +4,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::{Curve, InlineCurve, InlineSurface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, VertexId};
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeEnds, Face, Loop, LoopBoundary, Point, Sense, Vertex,
 };

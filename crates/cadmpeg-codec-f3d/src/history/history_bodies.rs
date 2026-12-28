@@ -13,9 +13,9 @@ use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_core::decode::{u64_from_index, work_units, DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::topology::body_reach::{
+use cadmpeg_ir::queries::body_reach::{
     has_solved_geometry, is_self_contained, BodyIndex, UsedRecord,
 };
 use cadmpeg_ir::topology::BodyKind;

@@ -33,9 +33,9 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::document::CadIr;
 #[cfg(test)]
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -49,14 +49,14 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 #[cfg(test)]
+use cadmpeg_ir::native::unknown::UnknownRecord;
+#[cfg(test)]
 use cadmpeg_ir::schema::rewrite::typed::IdentityMap;
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, ParameterInterval, Point, Vertex,
 };
 use cadmpeg_ir::units::Tolerances;
-#[cfg(test)]
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::geometry_admission::{self, Note, Projection};
 

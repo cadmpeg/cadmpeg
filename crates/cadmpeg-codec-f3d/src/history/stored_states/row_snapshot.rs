@@ -16,11 +16,11 @@ use cadmpeg_asm::history::{
     ArchiveKey, DeltaStateView, MemoryLedger, MemoryReservation, SlotVersions,
 };
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::topology_arenas;
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::{Revisions, Slots, StateRecords};
 use crate::geometry_admission::Note;
