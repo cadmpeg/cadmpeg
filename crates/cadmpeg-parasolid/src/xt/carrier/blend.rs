@@ -5392,47 +5392,17 @@ fn settled_blend_rail_start(
         return Ok(None);
     };
     let ir = index.ir();
-    let faces: BTreeSet<&cadmpeg_ir::ids::FaceId> = ir
+    if !ir
         .geometry
         .faces
         .iter()
-        .filter(|face| face.surface == *surface)
-        .map(|face| &face.id)
-        .collect();
-    if faces.is_empty() {
+        .any(|face| face.surface == *surface)
+    {
         return Ok(None);
     }
-    let loops: BTreeSet<&cadmpeg_ir::ids::LoopId> = ir
-        .geometry
-        .loops
-        .iter()
-        .filter(|loop_| faces.contains(&loop_.face))
-        .map(|loop_| &loop_.id)
-        .collect();
-    let mut points = Vec::new();
-    for coedge in &ir.geometry.coedges {
-        if !loops.contains(&coedge.owner_loop) {
-            continue;
-        }
-        let Some(edge) = index.edges(coedge.edge.as_str(), cadmpeg_ir::index::StandardIndex) else {
-            continue;
-        };
-        for vertex in [edge.start(), edge.end()].into_iter().flatten() {
-            let Some(point) = index
-                .vertices(vertex.as_str(), cadmpeg_ir::index::StandardIndex)
-                .and_then(|vertex| {
-                    index.points(vertex.point.as_str(), cadmpeg_ir::index::StandardIndex)
-                })
-                .map(|point| point.position().get())
-            else {
-                continue;
-            };
-            if !points.contains(&point) {
-                points.push(point);
-            }
-        }
-    }
-    blend_rail_start_at_points(index, surface, spine, &points, depth, ctx)
+    let points = rail_inputs::settled_blend_points_for_surfaces(ir, index, |id| id == surface);
+    let points = points.get(surface).map_or(&[][..], Vec::as_slice);
+    blend_rail_start_at_points(index, surface, spine, points, depth, ctx)
 }
 
 /// What [`state_blend_supports_in_rail_order`] changed.
@@ -6006,87 +5976,13 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         if proc_surfaces.is_empty() {
             break 'reordered BTreeMap::new();
         }
-        let faces: Lookup<_, _> = ir
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| proc_surfaces.contains(face.surface.as_str()))
-            .map(|face| (&face.id, (&face.id, &face.surface)))
-            .collect();
-        if faces.is_empty() {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let (settled, surface_points) = rail_inputs::surface_corner_points(ir, &index, |surface| {
+            proc_surfaces.contains(surface.as_str())
+        });
+        if surface_points.is_empty() {
             break 'reordered BTreeMap::new();
         }
-        let loop_faces = loops_from_faces(&faces, &ir.geometry.loops);
-        let mut needed_edges: Membership<&str> = Membership::default();
-        for coedge in &ir.geometry.coedges {
-            if loop_faces.contains_key(&coedge.owner_loop) {
-                needed_edges.insert(coedge.edge.as_str());
-            }
-        }
-        let mut edge_ends: Lookup<&str, [Option<&str>; 2]> = Lookup::default();
-        let mut needed_vertices: Membership<&str> = Membership::default();
-        for edge in &ir.geometry.edges {
-            if needed_edges.contains(edge.id.as_str()) {
-                let ends = [
-                    edge.start().map(cadmpeg_ir::ids::VertexId::as_str),
-                    edge.end().map(cadmpeg_ir::ids::VertexId::as_str),
-                ];
-                for v in ends.into_iter().flatten() {
-                    needed_vertices.insert(v);
-                }
-                edge_ends.insert(edge.id.as_str(), ends);
-            }
-        }
-        let mut vertex_points: Lookup<&str, &str> = Lookup::default();
-        let mut needed_points: Membership<&str> = Membership::default();
-        for vertex in &ir.geometry.vertices {
-            if needed_vertices.contains(vertex.id.as_str()) {
-                vertex_points.insert(vertex.id.as_str(), vertex.point.as_str());
-                needed_points.insert(vertex.point.as_str());
-            }
-        }
-        let points_by_id: Lookup<&str, Point3> = ir
-            .geometry
-            .points
-            .iter()
-            .filter(|point| needed_points.contains(point.id.as_str()))
-            .map(|point| (point.id.as_str(), point.position().get()))
-            .collect();
-        let mut settled = rail_inputs::Samples::default();
-        let mut face_points = Lookup::<_, Vec<Point3>>::default();
-        for coedge in &ir.geometry.coedges {
-            let (Some(&(face, surface)), Some(&ends)) = (
-                loop_faces.get(&coedge.owner_loop),
-                edge_ends.get(coedge.edge.as_str()),
-            ) else {
-                continue;
-            };
-            let points = face_points.entry(face).or_default();
-            for point in ends
-                .into_iter()
-                .flatten()
-                .filter_map(|vertex| vertex_points.get(vertex).copied())
-                .filter_map(|point_id| points_by_id.get(point_id).copied())
-            {
-                points.push(point);
-                let ordered = settled.entry(surface).or_default();
-                if !ordered.contains(&point) {
-                    ordered.push(point);
-                }
-            }
-        }
-        let mut surface_points = Lookup::<&SurfaceId, Vec<Point3>>::default();
-        for face in &ir.geometry.faces {
-            if let Some(points) = face_points.get(&face.id) {
-                let known = surface_points.entry(&face.surface).or_default();
-                for point in points {
-                    if !known.contains(point) {
-                        known.push(*point);
-                    }
-                }
-            }
-        }
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         if cadmpeg_core::parallelism() > 1 {
             index.warm_procedural();
         }

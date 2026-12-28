@@ -23,25 +23,64 @@ pub(crate) type Samples<'a> = HashMap<&'a SurfaceId, Vec<Point3>, FastBuildHashe
 pub(crate) fn settled_blend_points_for_surfaces<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     index: &ModelIndex<'a>,
-    surfaces: &std::collections::HashSet<&'a SurfaceId, FastBuildHasher>,
+    want: impl Fn(&SurfaceId) -> bool,
 ) -> Samples<'a> {
+    collect_corner_points(ir, index, want, false).0
+}
+
+pub(crate) fn surface_corner_points<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    index: &ModelIndex<'a>,
+    want: impl Fn(&SurfaceId) -> bool,
+) -> (Samples<'a>, Samples<'a>) {
+    collect_corner_points(ir, index, want, true)
+}
+
+fn collect_corner_points<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    index: &ModelIndex<'a>,
+    want: impl Fn(&SurfaceId) -> bool,
+    by_face: bool,
+) -> (Samples<'a>, Samples<'a>) {
     let mut face_surface: HashMap<&'a cadmpeg_ir::ids::FaceId, &'a SurfaceId, FastBuildHasher> =
         HashMap::with_hasher(FastBuildHasher::default());
     for face in &ir.geometry.faces {
-        if surfaces.contains(&face.surface) {
+        if want(&face.surface) {
             face_surface.insert(&face.id, &face.surface);
         }
     }
-    let loop_surface = loops_from_faces(&face_surface, &ir.geometry.loops);
-    let mut out: Samples<'a> = HashMap::with_hasher(FastBuildHasher::default());
+    let mut coedge_order: Samples<'a> = HashMap::with_hasher(FastBuildHasher::default());
+    let mut face_order: Samples<'a> = HashMap::with_hasher(FastBuildHasher::default());
+    if face_surface.is_empty() {
+        return (coedge_order, face_order);
+    }
+    let loop_faces = loops_from_faces(&face_surface, &ir.geometry.loops);
+    let mut face_points: HashMap<&'a cadmpeg_ir::ids::FaceId, Vec<Point3>, FastBuildHasher> =
+        HashMap::with_hasher(FastBuildHasher::default());
+    let mut face_of_loop = HashMap::with_hasher(FastBuildHasher::default());
+    if by_face {
+        for loop_ in &ir.geometry.loops {
+            if face_surface.contains_key(&loop_.face) {
+                face_of_loop.insert(&loop_.id, &loop_.face);
+            }
+        }
+    }
     for coedge in &ir.geometry.coedges {
-        let Some(&surface) = loop_surface.get(&coedge.owner_loop) else {
+        let Some(&surface) = loop_faces.get(&coedge.owner_loop) else {
             continue;
         };
         let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
             continue;
         };
-        let points = out.entry(surface).or_default();
+        let points = coedge_order.entry(surface).or_default();
+        let face_pts = if by_face {
+            face_of_loop
+                .get(&coedge.owner_loop)
+                .map(|&face| face_points.entry(face).or_default())
+        } else {
+            None
+        };
+        let mut face_pts = face_pts;
         for vertex in [edge.start(), edge.end()].into_iter().flatten() {
             let Some(point) = index
                 .vertices(vertex.as_str(), StandardIndex)
@@ -50,12 +89,27 @@ pub(crate) fn settled_blend_points_for_surfaces<'a>(
             else {
                 continue;
             };
+            if let Some(face_pts) = face_pts.as_deref_mut() {
+                face_pts.push(point);
+            }
             if !points.contains(&point) {
                 points.push(point);
             }
         }
     }
-    out
+    if by_face {
+        for face in &ir.geometry.faces {
+            if let Some(points) = face_points.get(&face.id) {
+                let known = face_order.entry(&face.surface).or_default();
+                for point in points {
+                    if !known.contains(point) {
+                        known.push(*point);
+                    }
+                }
+            }
+        }
+    }
+    (coedge_order, face_order)
 }
 
 pub(crate) fn support_compact_key<'model>(
