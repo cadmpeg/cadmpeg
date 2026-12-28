@@ -226,7 +226,7 @@ fn offset_inverse_continues_past_a_linear_support_boundary() {
             .try_map_control_points(|_, point| {
                 let mut point = point.get();
                 point.z = -1.0;
-                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+                cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )
@@ -629,7 +629,7 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     );
     let map = maps.get(&ir, &geometry).expect("an offset of a cylinder");
     let lane = [[TAU - 0.02, 0.001], [0.03, 0.002], [0.08, 0.003]]
-        .map(|pair| cadmpeg_ir::units::FiniteVector::new(pair).expect("finite"));
+        .map(|pair| cadmpeg_ir::scalar::FiniteVector::new(pair).expect("finite"));
     let side = super::intersection_side(
         Some((&offset, Some((map, periods)))),
         Some((&lane, &[0.0, 1.0, 2.0])),

@@ -160,7 +160,7 @@ struct Turn {
 
 impl Section {
     pub(super) fn straight(origin: Point3, along: Vector3, length: f64) -> Option<Self> {
-        let unit_along = crate::units::UnitVector3::normalized(along)?;
+        let unit_along = crate::scalar::UnitVector3::normalized(along)?;
         let [first, second] = unit_along.derived_basis().map(Vector3::from);
         Some(Self {
             origin,

@@ -9,8 +9,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::conic_angle_within;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
-use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::topology::Face;
 
 use super::super::extrude::point;
@@ -120,7 +120,7 @@ impl<'a> BodyFaces<'a> {
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::math::portable::Portable;
-    use cadmpeg_ir::topology::ParameterInterval;
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_RADIUS};
 
     use super::BodyFaces;

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::test_support::unplaced_xref_reference;
 use crate::xref::lineage::LineageMembers;

@@ -26,7 +26,7 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use std::collections::{HashMap, HashSet};
 
 /// Component along the sketch normal below which an axis of an ellipse lies in
@@ -1199,7 +1199,7 @@ pub(crate) fn project_spatial_sketch_constraints(
                     }
                     Definition::ParallelToDirection {
                         entity: entity.id().clone(),
-                        direction: cadmpeg_ir::units::UnitVector3::new(direction)?,
+                        direction: cadmpeg_ir::scalar::UnitVector3::new(direction)?,
                     }
                 }
                 _ => return None,

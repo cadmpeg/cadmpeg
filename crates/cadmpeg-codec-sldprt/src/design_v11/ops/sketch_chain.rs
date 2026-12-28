@@ -3,7 +3,7 @@
 
 use crate::resolved_features::sweeps::paths;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
     let ends = curves
@@ -26,7 +26,7 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+    use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
     use super::order;
 

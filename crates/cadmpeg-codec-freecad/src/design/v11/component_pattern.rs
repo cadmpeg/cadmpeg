@@ -28,7 +28,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::super::stored::{StoredParameter, StoredValue};
 use super::super::{feature_id, parameter_id, ParameterPlace};

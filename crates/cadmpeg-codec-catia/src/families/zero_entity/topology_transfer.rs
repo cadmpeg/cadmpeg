@@ -2,7 +2,7 @@
 //! Lower complete zero-entity endpoint relations into neutral B-rep topology.
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
-use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,12 +14,12 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::admission::FamilyEntityAdmission;
@@ -578,7 +578,7 @@ pub(super) fn transfer_closed_face_topology(
                 geometry: pcurve.geometry.clone(),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     None,
-                    Some(cadmpeg_ir::units::FiniteVector::new(
+                    Some(cadmpeg_ir::scalar::FiniteVector::new(
                         pcurve.parameter_range,
                     )?),
                     None,
@@ -813,7 +813,7 @@ pub(super) fn transfer_closed_face_topology(
                     } else {
                         Some(cadmpeg_ir::topology::CoedgeUseCurve {
                             curve: copied_id!(curve.id, CurveId),
-                            parameter_range: cadmpeg_ir::topology::ParameterInterval::new(
+                            parameter_range: cadmpeg_ir::scalar::ParameterInterval::new(
                                 curve.parameter_range,
                             )
                             .ok()?,
@@ -1076,8 +1076,8 @@ mod tests {
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::BodyKind;
-    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
 
     fn support(ordinal: u32, start: Point3, end: Point3) -> ZeroEntitySupportOccurrence {

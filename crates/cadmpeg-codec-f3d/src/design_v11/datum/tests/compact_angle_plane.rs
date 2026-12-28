@@ -109,7 +109,7 @@ fn axis_target(selections: Vec<DesignWorkPlaneInput>) -> PickTarget {
             SketchEntityId::mint("f3d:model:sketch-entity#11").unwrap(),
             sketch_id,
             EntityDefinition::Free(PlanarCurve::Point(
-                cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
             )),
         )
     });

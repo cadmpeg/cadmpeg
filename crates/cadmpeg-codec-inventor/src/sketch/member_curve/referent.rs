@@ -239,7 +239,7 @@ impl MemberCurveRecord {
 
 fn ends(curve: &PcurveNurbs) -> Option<[[FiniteReal; 2]; 2]> {
     let poles = curve.control_points();
-    let at = |pole: &cadmpeg_ir::units::FinitePoint2| {
+    let at = |pole: &cadmpeg_ir::scalar::FinitePoint2| {
         let pole = pole.get();
         Some([FiniteReal::new(pole.u)?, FiniteReal::new(pole.v)?])
     };

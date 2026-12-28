@@ -7,8 +7,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{DrawingCurveGeometry, SheetSize, TemplateGeometry, TemplateText};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::FiniteVector;
 use roxmltree::{Document, Node};
 
 use crate::loss::FreecadLossCode;

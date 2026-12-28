@@ -9,7 +9,7 @@ use cadmpeg_ir::codec::write::{target::TargetDomain, EncodeInput, EncoderBackend
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::SourceMeta;
 
 use super::stored_losses;

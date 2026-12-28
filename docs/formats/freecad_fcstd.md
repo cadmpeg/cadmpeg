@@ -1422,11 +1422,20 @@ angle is the identity and a nonzero angle rotates about Z. A nonzero finite axis
 Missing or non-finite components in the selected representation, duplicate values, invalid
 rotation norms, and zero quaternions are malformed.
 A nested scalar link selects the first linked object with its own shape or container content;
-its content chain also supplies each enabled placement and scale, in link order. A link in the
+its content chain also supplies each enabled placement and each scale, in link order. With
+`LinkTransform` false, a link leaves out the placement of its immediate linked object only. The
+scale of that object, the placement and scale of each array element, and the placements further
+along the chain still apply. A link in the
 chain that has its own shape supplies the root location of that shape as its placement, and the
-chain ends there. CADIR decision: a link to an array link or to a link that selects
-subelements, without its own shape, keeps the definition of that link, which states no content, and
-emits `feature.link-content-unresolved`.
+chain ends there. CADIR decision: the content of an array link is a definition with one occurrence
+per element. A link to that array places the definition once, with the array's scale, and with the
+array's placement when the link follows it. In `corpus/freecad_fcstd/fixtures/link_arrays.FCStd`,
+`ArrayLists` has placement (10, 0, 0) and scale 2, its third element has placement (7, 6, 0) and
+scale 3, and the prototype has placement (5, 0, 0). FreeCAD 1.1.4 places that element at (54, 12, 0)
+in the array, at (54, 32, 0) in `FollowsLists`, and at (44, 32, 0) in `OverridesLists`, whose
+`LinkTransform` is false. `ArrayObjects` states the same elements as objects. CADIR decision: a link
+to numbered subelements uses a definition that holds the selected shape only. The numbering is
+recorded in [AP-5233A](freecad_fcstd-open-items.md#ap-5233a-numbered-link-subelements).
 For nested links, `prototype_transform` records the linked placement chain selected by
 `LinkTransform`; the evaluated occurrence is container × local × prototype, each exactly once.
 The chain resolves each local product target through its unique product record. A local target with
@@ -1440,7 +1449,9 @@ CADIR decision: a scalar link whose `LinkTransform` is true and whose linked obj
 occurrence in the document's scope emits `feature.link-placement-unresolved`; its v11 `Place`
 states no placement. The occurrence's transform holds the link's placement and scale composed
 after the linked object's placement where the document holds that object, and the link's
-placement and scale alone where the object is in a document that was not read.
+placement and scale alone where the object is in a document that was not read. A scalar link whose
+`LinkTransform` is false emits the same loss, and its `Place` states no placement, when the scale or
+the content placement of the link it targets is part of the occurrence's transform.
 
 Component identity keeps the stable source object name separately from its user-visible label,
 description, part number, and additional named BOM fields. Generated BOM spreadsheets remain

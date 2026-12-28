@@ -756,7 +756,7 @@ fn source_pcurve_offset_and_fit_tolerance_are_reported() {
     let PcurveMetadata::General { form } = &mut pcurve.metadata else {
         panic!("expected general metadata");
     };
-    form.uv_offset = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
+    form.uv_offset = cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0]);
     let (losses, output) = written_and_read(&ir);
     assert_eq!(output.geometry.faces.len(), 6);
     assert!(

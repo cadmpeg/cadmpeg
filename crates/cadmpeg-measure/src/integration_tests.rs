@@ -16,6 +16,7 @@ mod cones;
 mod cube;
 mod cylinders;
 mod declared;
+mod e3_ahead;
 mod empty_scope;
 mod extrusion;
 mod findings;

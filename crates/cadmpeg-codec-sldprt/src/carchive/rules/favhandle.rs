@@ -21,8 +21,9 @@ pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
         return None;
     }
     let end = frame_end(reader, pos + 84)?;
-    let tail = [0, 1, 0, 0, 0];
-    reader.eq(end, &tail).then_some(end + tail.len() - pos)
+    let tails = [[0, 1, 0, 0, 0], [0; 5]];
+    let tail = tails.iter().find(|tail| reader.eq(end, *tail))?;
+    Some(end + tail.len() - pos)
 }
 
 const FAV_FLAG_BYTES: usize = 4;
@@ -492,4 +493,37 @@ pub(crate) fn view_frames_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         q = frame_end(r, q)?;
     }
     Some(q)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::favblock;
+    use crate::test_support::carchive::read_with;
+    use cadmpeg_test_support::bytes::push_fields;
+
+    /// `docs/formats/sldprt.md`, "Dimension display objects": a view block ends with a zero byte
+    /// and u32 `1` or `0`.
+    #[test]
+    fn a_view_block_ends_with_a_word_of_one_or_zero() {
+        let block = |word: u32| {
+            let mut bytes = Vec::new();
+            push_fields(&mut bytes, "00*4");
+            for _ in 0..9 {
+                push_fields(&mut bytes, "f64:-1");
+            }
+            push_fields(&mut bytes, "00*8 01");
+            for _ in 0..12 {
+                push_fields(&mut bytes, "f64:0.5");
+            }
+            push_fields(&mut bytes, &format!("f64:1 00 u32:{word} 00*8"));
+            let len = bytes.len() - 8;
+            let read = read_with(&bytes, Some(12_000), |reader| favblock(reader, 0));
+            (read, len)
+        };
+        for word in [0, 1] {
+            let (read, len) = block(word);
+            assert_eq!(read, Some(len), "{word}");
+        }
+        assert_eq!(block(2).0, None);
+    }
 }

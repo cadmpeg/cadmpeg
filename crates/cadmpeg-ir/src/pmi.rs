@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product-manufacturing information independent of design history.
 
+use crate::design::options::NativeOption;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
@@ -16,17 +17,18 @@ use crate::design::ids::FeatureId;
 use crate::design::names::NativeName;
 use crate::design::options::NativeOptions;
 use crate::design::parameter::Tolerance;
-use crate::drawings::DrawingId;
+use crate::design::units::Area;
+use crate::ids::DrawingId;
+use crate::ids::TessellationId;
 use crate::ids::{
     BodyId, CurveId, EdgeId, FaceId, Identity, OccurrenceId, PmiId, PointId, ProductDefinitionId,
     SubdId, SurfaceId, VertexId,
 };
 use crate::references::InstanceTarget;
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
-use crate::tessellation::TessellationId;
+use crate::scalar::{FiniteVector, NonzeroVector};
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::units::{FiniteVector, NonzeroVector};
 
 pub mod display;
 pub mod modifiers;
@@ -347,9 +349,9 @@ pub enum MeasuredIn {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Model,
     /// Geometry projected in this view.
-    View(crate::drawings::DrawingId),
+    View(crate::ids::DrawingId),
     /// Lengths on this sheet.
-    Sheet(crate::drawings::DrawingId),
+    Sheet(crate::ids::DrawingId),
 }
 
 /// The direction along which a dimension measures.
@@ -623,67 +625,6 @@ pub struct DatumReference {
     pub precedence: NonZeroU32,
     /// The modifiers of the reference, in source order.
     pub modifiers: Vec<DatumModifier>,
-}
-
-/// A limits-and-fits designation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
-pub struct LimitsAndFits {
-    /// The fundamental deviation's letter, stored in capitals.
-    pub form_variance: cadmpeg_core::text::NonBlankString,
-    /// The feature the designation applies to.
-    pub zone: FitZone,
-    /// The tolerance grade.
-    pub grade: cadmpeg_core::text::NonBlankString,
-    /// The standard whose table defines the designation, where the source
-    /// names one.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_fit_source"
-    )]
-    pub source: Option<FitStandard>,
-}
-
-impl LimitsAndFits {
-    /// Whether the fundamental deviation holds capital letters only.
-    #[must_use]
-    pub fn is_in_capitals(&self) -> bool {
-        self.form_variance
-            .as_str()
-            .bytes()
-            .all(|letter| letter.is_ascii_uppercase())
-    }
-}
-
-/// The feature a limits-and-fits designation applies to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
-pub enum FitZone {
-    /// A hole.
-    Hole,
-    /// A shaft.
-    Shaft,
-}
-
-/// The standard whose table defines a limits-and-fits designation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
-pub enum FitStandard {
-    /// ISO 286.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
-    Iso286,
-    /// ANSI B4.1.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
-    AnsiB41,
-    /// The source's own name of another standard.
-    Native(Box<NativeName>),
 }
 
 /// A semantic dimension: its kind, its nominal, its tolerance, the key a
@@ -1378,6 +1319,25 @@ impl PmiAnnotation {
     }
 }
 
+impl NativeOption {
+    /// The literal option of a measured value. A ratio is a real.
+    #[must_use]
+    pub fn measured(value: PmiValue) -> Self {
+        match value.quantity {
+            PmiQuantity::Length => {
+                Self::Length(Dimension::Literal(Length::from_assigned_real(value.value)))
+            }
+            PmiQuantity::Angle => {
+                Self::Angle(Dimension::Literal(Angle::from_assigned_real(value.value)))
+            }
+            PmiQuantity::Area => {
+                Self::Area(Dimension::Literal(Area::from_assigned_real(value.value)))
+            }
+            PmiQuantity::Ratio => Self::Real(Dimension::Literal(value.value)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -1455,7 +1415,6 @@ cadmpeg_core::named_optional_field!(deserialize_first_side, NonZeroU32, "first_s
 cadmpeg_core::named_optional_field!(deserialize_nominal, Dimension<PmiValue>, "nominal");
 cadmpeg_core::named_optional_field!(deserialize_tolerance, Tolerance, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_decimals, u8, "decimals");
-cadmpeg_core::named_optional_field!(deserialize_fit_source, FitStandard, "source");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_text, String, "text");
 cadmpeg_core::named_optional_field!(deserialize_placement, Placement, "placement");

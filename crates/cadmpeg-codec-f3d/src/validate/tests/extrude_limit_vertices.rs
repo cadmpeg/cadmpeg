@@ -18,8 +18,8 @@ use cadmpeg_f3d_native::records::topology::construction::{
 use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 
 fn place(key: &str) -> DesignOccurrencePlace {
     DesignOccurrencePlace {

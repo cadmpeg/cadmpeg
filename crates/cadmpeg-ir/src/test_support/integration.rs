@@ -17,7 +17,7 @@ pub fn free_carrier(object_id: &str) -> SourceObjectAssociation {
 pub fn point(id: &str) -> Point {
     Point::new(
         PointId::mint(id.to_owned()).expect("valid identity"),
-        crate::units::FinitePoint3::new(Point3 {
+        crate::scalar::FinitePoint3::new(Point3 {
             x: 0.0,
             y: 0.0,
             z: 0.0,
