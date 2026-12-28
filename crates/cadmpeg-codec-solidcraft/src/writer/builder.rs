@@ -2502,10 +2502,10 @@ fn build_document(
 /// The loss of a design with more bodies to write than the writer counts, where
 /// one of `records` or of `looks` refers to a body by its name. The target names
 /// each body that a feature makes and each piece of a body, so the name can be
-/// that of another body. The names of an import are certain where no feature
-/// can part a body and no `new_body` comes before the import. The writer counts
-/// no copy that a pattern or a move makes, so records with a live copy give no
-/// such loss.
+/// that of another body. The names of an import are certain where no other
+/// record changes a body and no `new_body` comes before the import. The writer
+/// counts no copy that a pattern or a move makes, so records with a live copy
+/// give no such loss.
 fn assumed_body_names<'a>(
     ir: &CadIr,
     assembly: &AssemblyPlan,
@@ -2529,17 +2529,18 @@ fn assumed_body_names<'a>(
         let names = record["body_names"].as_array().into_iter().flatten();
         names.filter_map(Value::as_str)
     };
-    let parts = |record: &Value| {
-        let operation = &record["operation"];
-        record["type"] == "hole" || operation == "cut" || operation == "intersect"
+    let keeps_bodies = |record: &Value| {
+        let kind = record["type"].as_str();
+        record["operation"] == "new_body"
+            || matches!(kind, Some("import" | "sketch" | "construction_plane"))
     };
     let effective = || records.iter().filter(|it| it["suppressed"] != true);
     let imported = effective().flat_map(names_of).collect::<BTreeSet<_>>();
-    let certain = if effective().any(parts) {
-        BTreeSet::new()
-    } else {
+    let certain = if effective().all(keeps_bodies) {
         let before = effective().take_while(|record| record["operation"] != "new_body");
         before.flat_map(names_of).collect()
+    } else {
+        BTreeSet::new()
     };
     let is_assumed = |name: &str| {
         let is_body = lineage.body_counter.has_made(name) || imported.contains(name);

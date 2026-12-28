@@ -252,7 +252,7 @@ fn push_import(ir: &mut CadIr, body: usize) {
 }
 
 /// An import states the names of its bodies, and they are certain where no
-/// feature before it makes a body.
+/// other feature changes a body and none before it makes one.
 #[test]
 fn the_bodies_of_an_import_have_their_names() {
     let blue = Color::new(0.0, 0.0, 1.0, 1.0);
@@ -321,30 +321,33 @@ fn the_names_of_a_suppressed_import_are_not_certain() {
     assert_eq!(assumed, 1);
 }
 
-/// A cut, an intersection, and a hole can part the body of an import.
+/// A feature on the body of an import can leave it in several pieces.
 #[test]
-fn the_name_of_an_import_that_a_feature_can_part_is_reported() {
+fn the_name_of_an_import_that_a_feature_changes_is_reported() {
     let mut ir = design::cube();
     push_import(&mut ir, 0);
     add(&mut ir.geometry, cube(30.0));
-    let on_base = |op| {
-        let mut ir = ir.clone();
-        let base = PickTarget::FeatureResult(design::feature_id("Base"));
-        push(&mut ir, "Tool", square(15.0), apply(op, base));
-        let (document, assumed) = written(&ir, ASSUMED);
-        assert_eq!(document["features"][2]["targets"], json!(["Body1"]));
-        assumed
-    };
-    assert_eq!(on_base(BooleanOp::Join), 0);
-    assert_eq!(on_base(BooleanOp::Cut), 1);
-    assert_eq!(on_base(BooleanOp::Intersect), 1);
-
     ir.geometry.bodies[0].color = Color::new(0.0, 0.0, 1.0, 1.0);
+    super::split_face_pattern::push_datum(
+        &mut ir,
+        "Datum",
+        plane_input(Relation::Coincident, xz_origin(), None, None),
+        plane_value([0.0; 3], UnitVector3::Y_AXIS, UnitVector3::Z_AXIS),
+    );
     let (document, assumed) = written(&ir, ASSUMED);
+    assert_eq!(document["features"][1]["type"], "construction_plane");
     assert!(document["appearances"]["bodies"].get("Body1").is_some());
     assert_eq!(assumed, 0);
-    let base = PickTarget::FeatureResult(design::feature_id("Base"));
-    let targets = Targets::Selected(design::picked(base));
+
+    let base = || PickTarget::FeatureResult(design::feature_id("Base"));
+    for op in [BooleanOp::Join, BooleanOp::Cut, BooleanOp::Intersect] {
+        let mut ir = ir.clone();
+        push(&mut ir, "Tool", square(15.0), apply(op, base()));
+        assert_eq!(written(&ir, ASSUMED).1, 1);
+        design::feature(&mut ir, "Tool").suppressed = Some(Dimension::Literal(true));
+        assert_eq!(written(&ir, ASSUMED).1, 0);
+    }
+    let targets = Targets::Selected(design::picked(base()));
     design::push_feature(&mut ir, "Hole", hole(None, Some(targets)));
     assert_eq!(written(&ir, ASSUMED).1, 1);
 }
