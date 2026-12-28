@@ -538,15 +538,6 @@ impl SectionCoordinateEquation {
         coordinate: SectionAxis,
         delta: f64,
     ) -> Self {
-        Self::point_difference_with_operation(first, second, coordinate, delta)
-    }
-
-    fn point_difference_with_operation(
-        first: u32,
-        second: u32,
-        coordinate: SectionAxis,
-        delta: f64,
-    ) -> Self {
         let mut equation = Self::default();
         equation.terms.insert((first, coordinate), -1.0);
         *equation.terms.entry((second, coordinate)).or_default() += 1.0;
@@ -769,9 +760,8 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
             rhs.push(equation.rhs);
         }
         for &(first, second, coordinate, magnitude) in &component_distances {
-            let equation = SectionCoordinateEquation::point_difference_with_operation(
-                first, second, coordinate, magnitude,
-            );
+            let equation =
+                SectionCoordinateEquation::point_difference(first, second, coordinate, magnitude);
             let mut coefficients = BTreeMap::new();
             for (variable, &coefficient) in &equation.terms {
                 if coefficient != 0.0 {
