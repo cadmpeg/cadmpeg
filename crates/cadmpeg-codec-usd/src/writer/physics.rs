@@ -1025,14 +1025,6 @@ impl Writer<'_, '_> {
                     continue;
                 }
                 let line = match (key.as_str(), value) {
-                    ("usd:physics:breakForce", NativeOption::Real(Dimension::Literal(value))) => {
-                        finite_float(value.get() / self.millimetres_per_unit)
-                            .map(|text| format!("float physics:breakForce = {text}"))
-                    }
-                    ("usd:physics:breakTorque", NativeOption::Real(Dimension::Literal(value))) => {
-                        finite_float(value.get() / self.millimetres_per_unit.powi(2))
-                            .map(|text| format!("float physics:breakTorque = {text}"))
-                    }
                     ("usd:physics:axis", NativeOption::Text(Dimension::Literal(value)))
                         if joint_type == "PhysicsSphericalJoint"
                             && matches!(value.as_str(), "X" | "Y" | "Z") =>
@@ -1043,13 +1035,6 @@ impl Writer<'_, '_> {
                         ))
                     }
                     (
-                        "usd:physics:coneAngle0Limit" | "usd:physics:coneAngle1Limit",
-                        NativeOption::Angle(Dimension::Literal(value)),
-                    ) if joint_type == "PhysicsSphericalJoint" => {
-                        finite_float(value.get().to_degrees())
-                            .map(|text| format!("float {} = {text}", &key.as_str()[4..]))
-                    }
-                    (
                         "usd:physics:collisionEnabled" | "usd:physics:excludeFromArticulation",
                         NativeOption::Bool(Dimension::Literal(value)),
                     ) => Some(format!(
@@ -1057,7 +1042,26 @@ impl Writer<'_, '_> {
                         &key.as_str()[4..],
                         u8::from(*value)
                     )),
-                    _ => None,
+                    (name, value) => {
+                        let scalar = match (name, value) {
+                            (
+                                "usd:physics:breakForce" | "usd:physics:breakTorque",
+                                NativeOption::Real(Dimension::Literal(v)),
+                            ) => Some(v.get()),
+                            (
+                                "usd:physics:coneAngle0Limit" | "usd:physics:coneAngle1Limit",
+                                NativeOption::Angle(Dimension::Literal(v)),
+                            ) if joint_type == "PhysicsSphericalJoint" => Some(v.get()),
+                            _ => None,
+                        };
+                        scalar.zip(name.strip_prefix("usd:")).and_then(|(v, name)| {
+                            crate::joint::real_option_factor(name, self.millimetres_per_unit, 1.0)
+                                .and_then(|factor| crate::joint::to_scene(v, factor))
+                                .map(|scene| {
+                                    format!("float {name} = {}", float(unsigned_zero(scene)))
+                                })
+                        })
+                    }
                 };
                 if let Some(line) = line {
                     self.out.line(&line);
@@ -1136,18 +1140,8 @@ impl Writer<'_, '_> {
             }
         }
         for (instance, drive) in drives {
-            let rotation = matches!(drive.axis, DriveAxis::Rotation { .. });
-            let degrees = 180.0 / std::f64::consts::PI;
-            let millimetres = self.millimetres_per_unit;
-            let (position, response, force) = if rotation {
-                (
-                    degrees,
-                    1.0 / (millimetres * millimetres * degrees),
-                    1.0 / (millimetres * millimetres),
-                )
-            } else {
-                (1.0 / millimetres, 1.0, 1.0 / millimetres)
-            };
+            let factors =
+                crate::joint::DriveFactors::for_axis(drive.axis, self.millimetres_per_unit, 1.0);
             let name = |field: &str| format!("drive:{instance}:physics:{field}");
             if drive.mode == DriveMode::Acceleration {
                 self.out.line(&format!(
@@ -1161,37 +1155,37 @@ impl Writer<'_, '_> {
                     drive
                         .target_position
                         .map(cadmpeg_ir::scalar::FiniteReal::get),
-                    position,
+                    factors.position,
                 ),
                 (
                     "targetVelocity",
                     drive
                         .target_velocity
                         .map(cadmpeg_ir::scalar::FiniteReal::get),
-                    position,
+                    factors.position,
                 ),
                 (
                     "stiffness",
                     drive
                         .stiffness
                         .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-                    response,
+                    factors.response,
                 ),
                 (
                     "damping",
                     drive.damping.map(cadmpeg_ir::scalar::NonNegativeReal::get),
-                    response,
+                    factors.response,
                 ),
                 (
                     "maxForce",
                     drive
                         .max_force
                         .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-                    force,
+                    factors.limit,
                 ),
             ] {
                 if let Some(value) = value {
-                    self.emit_joint_float(&format!("float {} = ", name(field)), value * factor);
+                    self.emit_joint_float(&format!("float {} = ", name(field)), value / factor);
                 }
             }
         }

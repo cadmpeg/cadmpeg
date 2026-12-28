@@ -522,23 +522,7 @@ pub fn write_transmit_stream(
     ir: &CadIr,
     profile: &EmitterProfile<'_>,
 ) -> Result<Vec<u8>, CodecError> {
-    write_transmit_stream_with_parts(ir, profile, &PartStructure::default())
-}
-
-/// Write the neutral-binary transmit stream of the model's B-Rep shapes under
-/// the transmit description `description`.
-///
-/// # Errors
-///
-/// Returns [`CodecError::NotImplemented`] when a model shape has no transmit
-/// record, and [`CodecError::Malformed`] when a length exceeds its field.
-pub fn write_described_transmit_stream(
-    ir: &CadIr,
-    profile: &EmitterProfile<'_>,
-    description: &str,
-) -> Result<Vec<u8>, CodecError> {
-    let parts = PartStructure::default();
-    write_stream(ir, profile, &parts, description, &FoundSteps::default())
+    write_transmit_stream_with(ir, profile, None, None)
 }
 
 /// The tessellations whose shape a transmit stream of `ir` states in the
@@ -549,15 +533,36 @@ pub fn stated_tessellations(ir: &CadIr) -> BTreeSet<cadmpeg_ir::tessellation::Te
     mesh::stated(ir).into_keys().cloned().collect()
 }
 
-/// Write the neutral-binary transmit stream of the model's B-Rep shapes and
-/// the ASSEMBLY, INSTANCE, and TRANSFORM records of `parts`.
-pub fn write_transmit_stream_with_parts(
+/// Write the neutral-binary transmit stream of the model's B-Rep shapes,
+/// optionally adding the ASSEMBLY, INSTANCE, and TRANSFORM records of `parts`
+/// and overriding the transmit description.
+///
+/// # Errors
+///
+/// Returns [`CodecError::NotImplemented`] when a model shape has no transmit
+/// record, and [`CodecError::Malformed`] when a length exceeds its field.
+pub fn write_transmit_stream_with(
     ir: &CadIr,
     profile: &EmitterProfile<'_>,
-    parts: &PartStructure,
+    parts: Option<&PartStructure>,
+    description: Option<&str>,
 ) -> Result<Vec<u8>, CodecError> {
+    let default_parts;
+    let parts = match parts {
+        Some(parts) => parts,
+        None => {
+            default_parts = PartStructure::default();
+            &default_parts
+        }
+    };
     let found = FoundSteps::default();
-    write_stream(ir, profile, parts, TRANSMIT_DESCRIPTION, &found)
+    write_stream(
+        ir,
+        profile,
+        parts,
+        description.unwrap_or(TRANSMIT_DESCRIPTION),
+        &found,
+    )
 }
 
 pub(super) fn write_stream(
@@ -806,7 +811,10 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 return Err(CodecError::NotImplemented(format!(
                     "{} cannot write the {} XT surface carrier of surface {}",
                     sources.profile.product_label,
-                    describe::surface_kind(sources.ir, &surface.geometry),
+                    describe::surface_kind(
+                        &TopologyRecords::new(&sources.ir.geometry),
+                        &surface.geometry
+                    ),
                     surface.id
                 )));
             }
@@ -858,7 +866,10 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                         CodecError::NotImplemented(format!(
                             "{} cannot write the {} XT curve carrier of curve {}",
                             sources.profile.product_label,
-                            describe::curve_kind(sources.ir, &curve.geometry),
+                            describe::curve_kind(
+                                &TopologyRecords::new(&sources.ir.geometry),
+                                &curve.geometry
+                            ),
                             curve.id
                         ))
                     })?;
@@ -885,7 +896,10 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                     return Err(CodecError::NotImplemented(format!(
                         "{} cannot write the {} XT curve carrier of curve {}",
                         sources.profile.product_label,
-                        describe::curve_kind(sources.ir, &curve.geometry),
+                        describe::curve_kind(
+                            &TopologyRecords::new(&sources.ir.geometry),
+                            &curve.geometry
+                        ),
                         curve.id
                     )));
                 }
@@ -1296,6 +1310,16 @@ fn allocate_edge_trims(
         let interval = interval.endpoints();
         let parameters = match sources.curve_plans.get(curve) {
             Some(CurvePlan::Nurbs(_) | CurvePlan::Intersection(_)) => interval,
+            Some(CurvePlan::SurfaceCurve { basis, trim, .. }) => {
+                let written = interval.map(|value| basis.parameters.written(value));
+                if trim
+                    .as_ref()
+                    .is_some_and(|(_, ends)| ends.parameters == written)
+                {
+                    continue;
+                }
+                written
+            }
             Some(CurvePlan::Analytic { kind: kind::LINE }) if sources.profile.line_edge_trims => {
                 interval.map(|endpoint| metres(endpoint, sources.profile))
             }
@@ -1433,19 +1457,23 @@ fn build_pcurve_carrier(
     let rational = match nurbs.pole_rows() {
         PcurveNurbsPoles::Polynomial { points } => {
             for point in points {
-                let uv = [point.u, point.v];
-                poles.extend(serialized_pcurve_uv(unit_class, sources.profile, uv));
+                poles.extend(serialized_pcurve_pair(
+                    unit_class,
+                    sources.profile,
+                    [point.u, point.v],
+                    None,
+                ));
             }
             false
         }
         PcurveNurbsPoles::Rational { points } => {
             for pole in points {
                 let (uv, weight) = ([pole.point.u, pole.point.v], pole.weight.get());
-                poles.extend(serialized_pcurve_pole(
+                poles.extend(serialized_pcurve_pair(
                     unit_class,
                     sources.profile,
                     uv,
-                    weight,
+                    Some(weight),
                 ));
                 poles.push(weight);
             }
@@ -1579,41 +1607,29 @@ fn support_lane_values(
         let unit_class = support_pcurve_unit_class(&sources.owners, &surface.geometry);
         Some(
             lane.iter()
-                .map(|point| serialized_pcurve_uv(unit_class, sources.profile, [point.u, point.v]))
+                .map(|point| {
+                    serialized_pcurve_pair(unit_class, sources.profile, [point.u, point.v], None)
+                })
                 .collect(),
         )
     });
     intersection::support_values(lanes)
 }
 
-fn serialized_pcurve_uv(
+fn serialized_pcurve_pair(
     unit_class: PcurveUnits,
     profile: &EmitterProfile<'_>,
     uv: [f64; 2],
+    weight: Option<f64>,
 ) -> [f64; 2] {
     let uv = [uv[0], uv[1] * unit_class.v_scale];
-    pcurve_lanes(unit_class.class).map(|(lane, in_metres)| {
-        if in_metres {
-            metres(uv[lane], profile)
-        } else {
-            uv[lane]
-        }
-    })
-}
-
-fn serialized_pcurve_pole(
-    unit_class: PcurveUnits,
-    profile: &EmitterProfile<'_>,
-    uv: [f64; 2],
-    weight: f64,
-) -> [f64; 2] {
-    let uv = [uv[0], uv[1] * unit_class.v_scale];
-    pcurve_lanes(unit_class.class).map(|(lane, in_metres)| {
-        if in_metres {
+    pcurve_lanes(unit_class.class).map(|(lane, in_metres)| match (in_metres, weight) {
+        (true, None) => metres(uv[lane], profile),
+        (false, None) => uv[lane],
+        (true, Some(weight)) => {
             super::length::weighted_metres(uv[lane], weight, profile.length_scale)
-        } else {
-            super::length::weighted(uv[lane], weight)
         }
+        (false, Some(weight)) => super::length::weighted(uv[lane], weight),
     })
 }
 
@@ -1735,13 +1751,11 @@ fn write_pcurve_families(out: &mut Sink, sources: &mut Sources<'_>) -> Result<()
 fn write_points(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for point in &sources.ir.geometry.points {
         let xmt = need(&sources.indices.points, &point.id, "point")?;
-        let owner = sources
-            .owners
-            .points
-            .get(&point.id)
-            .map(|vertex| need(&sources.indices.vertices, vertex, "vertex"))
-            .transpose()?
-            .unwrap_or(1);
+        let owner = optional_xmt(
+            &sources.indices.vertices,
+            sources.owners.points.get(&point.id).copied(),
+            "vertex",
+        )?;
         let owner = sources.links.attachment(xmt, owner);
         let position = point.position().get();
         node(out, kind::POINT, xmt, |f| {
@@ -2192,12 +2206,11 @@ fn write_regions(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecE
     for region in &sources.ir.geometry.regions {
         let xmt = need(&sources.indices.regions, &region.id, "region")?;
         let body = need(&sources.indices.bodies, &region.body, "body")?;
-        let first_shell = region
-            .stated_shells()
-            .next()
-            .map(|shell| need(&sources.indices.shells, shell, "shell"))
-            .transpose()?
-            .unwrap_or(1);
+        let first_shell = optional_xmt(
+            &sources.indices.shells,
+            region.stated_shells().next(),
+            "shell",
+        )?;
         // A sheet lies in the infinite void of its body.
         let side = if sheets.contains(&region.body) {
             VOID_REGION
@@ -2306,9 +2319,14 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
 fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for surface in &sources.ir.geometry.surfaces {
         let xmt = need(&sources.indices.surfaces, &surface.id, "surface")?;
-        let owner = sources
-            .links
-            .attachment(xmt, surface_owner(sources, &surface.id)?);
+        let owner = sources.links.attachment(
+            xmt,
+            optional_xmt(
+                &sources.indices.faces,
+                sources.owners.surfaces.get(&surface.id).copied(),
+                "face",
+            )?,
+        );
         let plan = sources
             .surface_plans
             .get(&surface.id)
@@ -2478,7 +2496,10 @@ fn procedural_surface_plan(
         Err(NoRecord::Kind) => Err(CodecError::NotImplemented(format!(
             "{} cannot write the {} XT surface carrier of surface {}",
             sources.profile.product_label,
-            describe::surface_kind(sources.ir, &surface.geometry),
+            describe::surface_kind(
+                &TopologyRecords::new(&sources.ir.geometry),
+                &surface.geometry
+            ),
             surface.id
         ))),
     }
@@ -2641,9 +2662,14 @@ fn sensed_record(
 fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for curve in &sources.ir.geometry.curves {
         let xmt = need(&sources.indices.curves, &curve.id, "curve")?;
-        let owner = sources
-            .links
-            .attachment(xmt, curve_owner(sources, &curve.id)?);
+        let owner = sources.links.attachment(
+            xmt,
+            optional_xmt(
+                &sources.indices.edges,
+                sources.owners.curves.get(&curve.id).copied(),
+                "edge",
+            )?,
+        );
         let plan = sources
             .curve_plans
             .get(&curve.id)
@@ -2754,7 +2780,9 @@ fn write_nurbs_surface(
     let v_distinct = u32::try_from(v_unique.len())
         .map_err(|_| CodecError::malformed("XT distinct v knot count does not fit u32"))?;
     let rational = nurbs.weights().is_some();
-    let poles = homogeneous_surface_poles(nurbs, sources.profile);
+    let poles =
+        super::length::grid_homogeneous_poles(nurbs.pole_grid(), sources.profile.length_scale)
+            .ok_or_else(non_finite_pole)?;
     let sense = if nurbs.normal_reversed() { b'-' } else { b'+' };
     node(out, kind::B_SURFACE, xmt, |f| {
         f.u32(xmt);
@@ -2833,7 +2861,9 @@ fn write_nurbs_curve(
     let distinct = u32::try_from(unique.len())
         .map_err(|_| CodecError::malformed("XT distinct knot count does not fit u32"))?;
     let rational = nurbs.weights().is_some();
-    let poles = homogeneous_curve_poles(nurbs, sources.profile);
+    let poles =
+        super::length::curve_homogeneous_poles(nurbs.pole_rows(), sources.profile.length_scale)
+            .ok_or_else(non_finite_pole)?;
     node(out, kind::B_CURVE, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
@@ -2870,22 +2900,12 @@ fn write_nurbs_curve(
     Ok(())
 }
 
-fn surface_owner(sources: &Sources<'_>, id: &SurfaceId) -> Result<u32, CodecError> {
-    sources
-        .owners
-        .surfaces
-        .get(id)
-        .map(|face| need(&sources.indices.faces, face, "face"))
-        .transpose()
-        .map(|owner| owner.unwrap_or(1))
-}
-
-fn curve_owner(sources: &Sources<'_>, id: &CurveId) -> Result<u32, CodecError> {
-    sources
-        .owners
-        .curves
-        .get(id)
-        .map(|edge| need(&sources.indices.edges, edge, "edge"))
+fn optional_xmt<K: Ord>(
+    indices: &BTreeMap<K, u32>,
+    id: Option<&K>,
+    label: &str,
+) -> Result<u32, CodecError> {
+    id.map(|id| need(indices, id, label))
         .transpose()
         .map(|owner| owner.unwrap_or(1))
 }
@@ -2898,123 +2918,73 @@ fn metres_vec(value: cadmpeg_ir::math::Point3, profile: &EmitterProfile<'_>) -> 
     ]
 }
 
-fn weighted_metres_vec(
-    value: cadmpeg_ir::math::Point3,
-    weight: f64,
-    profile: &EmitterProfile<'_>,
-) -> [f64; 3] {
-    [value.x, value.y, value.z]
-        .map(|coordinate| super::length::weighted_metres(coordinate, weight, profile.length_scale))
-}
-
 fn unique_knots(knots: &[f64]) -> Result<Vec<(f64, u16)>, CodecError> {
-    let mut unique: Vec<(f64, u16)> = Vec::new();
-    for &knot in knots {
-        if let Some((previous, multiplicity)) = unique.last_mut() {
-            if *previous == knot {
-                *multiplicity = multiplicity
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("XT knot multiplicity overflows"))?;
-                continue;
-            }
-        }
-        unique.push((knot, 1));
-    }
-    Ok(unique)
+    super::length::unique_knots(knots)
+        .into_iter()
+        .map(|(knot, multiplicity)| {
+            Ok((
+                knot,
+                u16::try_from(multiplicity)
+                    .map_err(|_| CodecError::malformed("XT knot multiplicity overflows"))?,
+            ))
+        })
+        .collect()
 }
 
-fn homogeneous_curve_poles(
-    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-    profile: &EmitterProfile<'_>,
-) -> Vec<f64> {
-    use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
-    let mut out = Vec::new();
-    match nurbs.pole_rows() {
-        NurbsPoles3::Polynomial { points } => {
-            for point in points {
-                let point = point.get();
-                out.extend(metres_vec(point, profile));
-            }
-        }
-        NurbsPoles3::Rational { points } => {
-            for pole in points {
-                let point = pole.point.get();
-                let weight = pole.weight.get();
-                out.extend(weighted_metres_vec(point, weight, profile));
-                out.push(weight);
-            }
-        }
-    }
-    out
+fn non_finite_pole() -> CodecError {
+    CodecError::NotImplemented(
+        "XT transmit cannot store a pole that has no finite value in metres times its weight"
+            .into(),
+    )
 }
 
-fn homogeneous_surface_poles(
-    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
-    profile: &EmitterProfile<'_>,
-) -> Vec<f64> {
-    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
-    let mut out = Vec::new();
-    match nurbs.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            for point in rows.iter().flatten() {
-                let point = point.get();
-                out.extend(metres_vec(point, profile));
-            }
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            for pole in rows.iter().flatten() {
-                let point = pole.point.get();
-                let weight = pole.weight.get();
-                out.extend(weighted_metres_vec(point, weight, profile));
-                out.push(weight);
-            }
-        }
-    }
-    out
-}
-
-fn write_real_array(out: &mut Sink, xmt: u32, values: &[f64]) -> Result<(), CodecError> {
+fn write_counted_array<T>(
+    out: &mut Sink,
+    array_kind: u16,
+    xmt: u32,
+    label: &str,
+    values: &[T],
+    mut write_item: impl FnMut(&mut Fields<'_>, &T),
+) -> Result<(), CodecError> {
     let count = u32::try_from(values.len())
-        .map_err(|_| CodecError::malformed("XT real array length does not fit u32"))?;
-    if !values.iter().all(|value| value.is_finite()) {
-        return Err(CodecError::NotImplemented(
-            "XT transmit cannot store a pole that has no finite value in metres times its weight"
-                .into(),
-        ));
-    }
-    node_with_count(out, kind::BSPLINE_VERTICES, Some(count), xmt, |f| {
+        .map_err(|_| CodecError::malformed(format!("XT {label} array length does not fit u32")))?;
+    node_with_count(out, array_kind, Some(count), xmt, |f| {
         for value in values {
-            f.real(*value);
+            write_item(f, value);
         }
         Ok(())
     })
 }
 
+fn write_real_array(out: &mut Sink, xmt: u32, values: &[f64]) -> Result<(), CodecError> {
+    if !values.iter().all(|value| value.is_finite()) {
+        return Err(non_finite_pole());
+    }
+    write_counted_array(out, kind::BSPLINE_VERTICES, xmt, "real", values, |f, v| {
+        f.real(*v);
+    })
+}
+
 fn write_mult_array(out: &mut Sink, xmt: u32, values: &[(f64, u16)]) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len())
-        .map_err(|_| CodecError::malformed("XT multiplicity array length does not fit u32"))?;
     let mut shorts = Vec::with_capacity(values.len());
     for (_, multiplicity) in values {
         shorts.push(i16::try_from(*multiplicity).map_err(|_| {
             CodecError::malformed("XT knot multiplicity exceeds the native short field")
         })?);
     }
-    node_with_count(out, kind::KNOT_MULT, Some(count), xmt, |f| {
-        for multiplicity in &shorts {
-            f.short(*multiplicity);
-        }
-        Ok(())
-    })
+    write_counted_array(
+        out,
+        kind::KNOT_MULT,
+        xmt,
+        "multiplicity",
+        &shorts,
+        |f, m| f.short(*m),
+    )
 }
 
 fn write_knot_array(out: &mut Sink, xmt: u32, values: &[(f64, u16)]) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len())
-        .map_err(|_| CodecError::malformed("XT knot array length does not fit u32"))?;
-    node_with_count(out, kind::KNOT_SET, Some(count), xmt, |f| {
-        for (knot, _) in values {
-            f.real(*knot);
-        }
-        Ok(())
+    write_counted_array(out, kind::KNOT_SET, xmt, "knot", values, |f, (k, _)| {
+        f.real(*k);
     })
 }
 
