@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codec-wide inspect and decode over code-built designs.
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::InspectOptions;
@@ -9,7 +10,10 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_test_support::appearance::{shown_color, stated_color};
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -910,6 +914,43 @@ fn components_occurrences_and_joints_form_the_product_structure() {
     let codes = loss_codes(&bytes);
     assert!(codes.contains(&"solidcraft/assembly.joint-unresolved".to_owned()));
     assert!(codes.contains(&"solidcraft/assembly.links-undecoded".to_owned()));
+}
+
+#[test]
+fn a_definition_outside_the_root_span_does_not_assign_a_component() {
+    let part = ProductDefinitionId::try_from("solidcraft:design:product#other").unwrap();
+    let mut ir = CadIr::empty();
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(part.clone(), Storage::Embedded));
+    ir.design.scopes.push(DesignScope::new(part));
+    let document = json!({
+        "format": "solidcraft/57",
+        "name": "Box",
+        "units": "mm",
+        "params": [],
+        "features": [{
+            "id": 1, "name": "Block", "suppressed": false, "type": "box",
+            "corner": [0, 0, 0], "length": "4", "width": "4", "height": "4",
+            "operation": "new_body"
+        }]
+    });
+    let object = document.as_object().unwrap();
+    crate::test_support::with_context(|ctx| {
+        let mut losses = Vec::new();
+        crate::history::decode(
+            ctx,
+            object,
+            57,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
+    });
+    assert!(ir.model.product_definitions.len() > 1);
+    assert!(ir.design.features[0].component.is_none());
 }
 
 #[test]
