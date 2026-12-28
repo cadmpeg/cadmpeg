@@ -340,22 +340,33 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
     let mut groups = Vec::new();
     let mut omitted = 0u64;
     let mut form = node.assumed;
-    for (event_index, start) in events.iter().copied().enumerate() {
-        let mut rend = events.get(event_index + 1).copied().unwrap_or(hi);
-        if let Some(term) = terminator(file, start, rend) {
-            rend = term;
-        }
-        match decode_record(file, start, rend, width, node) {
-            Some(triangles) if oriented(&triangles) && !triangles.is_empty() => {
-                if file
-                    .get(start)
-                    .is_some_and(|byte| *byte == 0x51 || *byte == 0xb0)
-                {
-                    form = true;
-                }
-                groups.push((event_index, triangles));
+    let mut event_index = 0;
+    while let Some(&start) = events.get(event_index) {
+        let decoded = (event_index + 1..=events.len()).find_map(|next| {
+            let mut rend = events.get(next).copied().unwrap_or(hi);
+            if let Some(term) = terminator(file, start, rend) {
+                rend = term;
             }
-            _ => omitted = omitted.checked_add(1).unwrap_or(omitted),
+            let triangles = decode_record(file, start, rend, width, node)?;
+            oriented(&triangles).then_some((next, triangles))
+        });
+        match decoded {
+            Some((next, triangles)) => {
+                if !triangles.is_empty() {
+                    if file
+                        .get(start)
+                        .is_some_and(|byte| *byte == 0x51 || *byte == 0xb0)
+                    {
+                        form = true;
+                    }
+                    groups.push((event_index, triangles));
+                }
+                event_index = next;
+            }
+            None => {
+                omitted = omitted.checked_add(1).unwrap_or(omitted);
+                event_index += 1;
+            }
         }
     }
     if groups.is_empty() {
@@ -800,12 +811,20 @@ mod tests {
         prefix_with_sag(n_floats, kind, 0.2)
     }
 
-    fn prefix_with_sag(n_floats: u8, kind: u8, sag: f32) -> Vec<u8> {
-        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x02, 0x00, n_floats];
+    fn prefix_with_head(head: &[u8], sag: f32, kind: u8) -> Vec<u8> {
+        let mut bytes = head.to_vec();
         bytes.extend_from_slice(&sag.to_le_bytes());
         bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
         bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, kind]);
         bytes
+    }
+
+    fn prefix_with_sag(n_floats: u8, kind: u8, sag: f32) -> Vec<u8> {
+        prefix_with_head(
+            &[0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x02, 0x00, n_floats],
+            sag,
+            kind,
+        )
     }
 
     fn plane_z(z: f64) -> cadmpeg_ir::geometry::Surface {
@@ -820,12 +839,9 @@ mod tests {
     }
 
     fn prefix_count_first(n_floats: u32, kind: u8) -> Vec<u8> {
-        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 0xff];
-        bytes.extend_from_slice(&n_floats.to_le_bytes());
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
-        bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, kind]);
-        bytes
+        let mut head = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 0xff];
+        head.extend_from_slice(&n_floats.to_le_bytes());
+        prefix_with_head(&head, 0.2, kind)
     }
 
     fn face_51(indices: [u8; 3]) -> Vec<u8> {
@@ -1019,9 +1035,7 @@ mod tests {
 
     #[test]
     fn an_unclosed_record_charges_a_loss_and_emits_no_mesh() {
-        let mut bytes = prefix(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51([0, 1, 2]));
+        let mut bytes = full_triangle();
         bytes.truncate(bytes.len() - 2);
         let mut ir = CadIr::empty();
         let mut report = report();
@@ -1037,10 +1051,7 @@ mod tests {
 
     #[test]
     fn a_count_u8_header_emits_the_same_triangle() {
-        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 9];
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
-        bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, 0x01]);
+        let mut bytes = prefix_with_head(&[0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 9], 0.2, 0x01);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
         bytes.extend_from_slice(&face_51([0, 1, 2]));
         let mut ir = CadIr::empty();
