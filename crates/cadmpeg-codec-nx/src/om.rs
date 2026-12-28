@@ -447,7 +447,11 @@ pub(crate) fn offset_store_named_point<'a>(
             return candidate;
         }
         let old_len = bytes.len();
-        let from = old_len.checked_sub(NAMED_POINT_JOIN_OVERLAP).unwrap_or(0);
+        let from = if old_len > NAMED_POINT_JOIN_OVERLAP {
+            old_len - NAMED_POINT_JOIN_OVERLAP
+        } else {
+            0
+        };
         names.retain(|name| name.offset() < from);
         bytes.extend_from_slice(block);
         names.extend(
@@ -3140,10 +3144,10 @@ pub(crate) fn references(
 fn values_at_marker<T>(
     bytes: &[u8],
     marker: &[u8],
-    mut read: impl FnMut(usize) -> Option<T>,
+    read: impl FnMut(usize) -> Option<T>,
 ) -> Vec<T> {
     scan::prefix_matches(bytes, marker)
-        .filter_map(|offset| read(offset))
+        .filter_map(read)
         .collect()
 }
 
