@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::refs::Evaluated;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::topology::{Body, BodyKind};
 

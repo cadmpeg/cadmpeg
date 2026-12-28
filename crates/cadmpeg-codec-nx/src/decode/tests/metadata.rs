@@ -88,6 +88,7 @@ fn an_empty_preview_placeholder_produces_no_stream_loss() {
                 body: crate::parasolid::StreamBody::Preview,
             },
         ],
+        losses: Vec::new(),
     };
     let mut body =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -128,6 +129,7 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     let scan = super::super::Scan {
         container,
         streams: Vec::new(),
+        losses: Vec::new(),
     };
     let mut decoded = cadmpeg_ir::codec::Decoded {
         ir: cadmpeg_ir::CadIr::empty(),
@@ -225,7 +227,7 @@ fn a_bounded_om_entry_already_retained_is_not_copied_twice() {
     use cadmpeg_ir::annotations::AnnotationBuilder;
     use cadmpeg_ir::hash::digest::Sha256Digest;
     use cadmpeg_ir::ids::UnknownId;
-    use cadmpeg_ir::unknown::UnknownRecord;
+    use cadmpeg_ir::native::unknown::UnknownRecord;
 
     let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
         "/Root/UG_PART/UG_PART",
@@ -248,6 +250,7 @@ fn a_bounded_om_entry_already_retained_is_not_copied_twice() {
     let scan = super::super::Scan {
         container,
         streams: Vec::new(),
+        losses: Vec::new(),
     };
     let id = UnknownId::mint("nx:container-entry:opaque#0").unwrap();
     let mut annotations = AnnotationBuilder::new();

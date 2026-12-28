@@ -137,12 +137,12 @@ fn numerical_audit_pcurve_ranges_keep_active_domain_and_nonzero_intervals() {
         };
         assert_eq!(
             super::super::coedge_pcurve_interval(&c, Some(&edge), Sense::Forward, false),
-            Some([0., d])
+            (Some([0., d]), true)
         );
     }
     let c = PcurveNurbs::from_lanes(1, vec![-1., 0., 1., 2.], points, None, false).unwrap();
     assert_eq!(
         super::super::coedge_pcurve_interval(&c, None, Sense::Forward, false),
-        Some([0., 1.])
+        (Some([0., 1.]), false)
     );
 }

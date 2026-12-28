@@ -4,11 +4,10 @@
 //! the occurrence chain from the root.
 
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::reason::{Category, UnavailableReason};
 use crate::report::{MeasureReport, RowPlacement};
@@ -347,6 +346,38 @@ fn a_body_placed_twice_in_the_subtree_gives_no_rows() {
 }
 
 #[test]
+fn a_subtree_of_doubled_definitions_stops_at_the_limit() {
+    let mut ir = placed_block();
+    let step = |level: usize| {
+        ProductDefinitionId::mint(format!("test:model:product-definition#step{level}"))
+            .expect("identity")
+    };
+    for level in 0..=40 {
+        ir.model
+            .product_definitions
+            .push(definition(step(level), Vec::new()));
+    }
+    for level in 0..40 {
+        for side in ["left", "right"] {
+            place(
+                &mut ir,
+                &step(level),
+                placing(step(level + 1), &format!("{side}{level}"), MOVE_X),
+            );
+        }
+    }
+    place(&mut ir, &assembly_id(), placing(step(0), "ladder", MOVE_X));
+    ir.finalize();
+    let space = crate::occurrence::space(&ir, &[], &occurrence_id("ladder")).expect("occurrence");
+    let unavailable = space.unavailable().expect("too many paths");
+    assert_eq!(
+        unavailable.reason(),
+        UnavailableReason::EvaluationWorkExhausted
+    );
+    assert!(space.report.descendants.is_empty());
+}
+
+#[test]
 fn an_occurrence_with_no_body_in_its_subtree_gives_no_rows() {
     let mut ir = placed_block();
     let hollow =
@@ -450,9 +481,9 @@ fn an_override_of_the_top_level_occurrence_places_its_nested_instance() {
         .find(|occurrence| occurrence.id == occurrence_id("top"))
         .expect("top")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
+        .push(cadmpeg_ir::design::nested_override::NestedOverride {
             transform: Some(moved),
-            ..cadmpeg_ir::products::NestedOverride::new(path_of(&["inner"]))
+            ..cadmpeg_ir::design::nested_override::NestedOverride::new(path_of(&["inner"]))
         });
     for key in ["inner", "top"] {
         let report = in_occurrence(&ir, key);
@@ -507,9 +538,9 @@ fn an_override_of_an_occurrence_below_the_top_places_its_nested_instance() {
         .find(|occurrence| occurrence.id == occurrence_id("top"))
         .expect("top")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
+        .push(cadmpeg_ir::design::nested_override::NestedOverride {
             transform: Some(lifted(0.0, 10.0)),
-            ..cadmpeg_ir::products::NestedOverride::new(path_of(&["inner"]))
+            ..cadmpeg_ir::design::nested_override::NestedOverride::new(path_of(&["inner"]))
         });
     ir.finalize();
     let instances = try_measure(

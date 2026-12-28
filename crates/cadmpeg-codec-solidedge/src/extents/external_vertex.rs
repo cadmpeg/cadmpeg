@@ -11,7 +11,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::{slot, FeatureSlots, DEPTH_AFTER_NAME};
+use super::{slot, FeatureSlots};
 use crate::layout::{external_text, external_vertex_record, key_point_extent};
 use crate::loss::SolidEdgeLossCode;
 use crate::slots::{named, vec3_at};
@@ -53,8 +53,8 @@ fn names(bytes: &[u8]) -> Option<[NonBlankString; 3]> {
     (at == bytes.len()).then_some([document, source, own])
 }
 
-pub(super) fn read(slots: &FeatureSlots<'_, '_>) -> Option<Link> {
-    let (extent, _) = slots.named(DEPTH_AFTER_NAME, "key point extent").ok()?;
+pub(super) fn read(slots: &FeatureSlots<'_, '_>, after: usize) -> Option<Link> {
+    let (extent, _) = slots.named(after, "key point extent").ok()?;
     let vertex = slot(&extent, 0, key_point_extent::VERTEX).ok()?;
     let (vertex, class) = named(slots.cluster, slots.types, vertex, "limiting vertex").ok()?;
     (class == CLASS).then(|| Link(names(vertex.bytes)))
@@ -74,12 +74,15 @@ impl Link {
         ))
     }
 
-    pub(super) fn options(self) -> BTreeMap<CodecName, NativeOption> {
+    pub(super) fn options(self, prefix: &str) -> BTreeMap<CodecName, NativeOption> {
         KEYS.into_iter()
             .zip(self.0.into_iter().flatten())
             .filter_map(|(key, name)| {
                 Some((
-                    CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), key)?,
+                    CodecName::new(
+                        &cadmpeg_ir::codec_id!("solidedge"),
+                        &format!("{prefix}{key}"),
+                    )?,
                     NativeOption::Text(Dimension::Literal(name)),
                 ))
             })

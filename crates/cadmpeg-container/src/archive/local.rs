@@ -151,19 +151,20 @@ fn zip64_sizes(extra: &[u8], record: &mut EntryRecord) -> Result<(), &'static st
     Ok(())
 }
 
+/// High half (`0x80..=0xFF`) of IBM code page 437 in Unicode order.
+const CP437_HIGH: [char; 128] = [
+    'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å', 'É', 'æ', 'Æ',
+    'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ', 'á', 'í', 'ó', 'ú', 'ñ', 'Ñ',
+    'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»', '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕',
+    '╣', '║', '╗', '╝', '╜', '╛', '┐', '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦',
+    '╠', '═', '╬', '╧', '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐',
+    '▀', 'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩', '≡', '±',
+    '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u{a0}',
+];
+
 pub(crate) fn decode_name(bytes: &[u8], utf8: bool) -> String {
     // ZIP's legacy filename encoding is IBM code page 437. ASCII controls keep
     // their byte values, as in the directory parser.
-    const HIGH: [char; 128] = [
-        'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å', 'É', 'æ',
-        'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ', 'á', 'í', 'ó', 'ú',
-        'ñ', 'Ñ', 'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»', '░', '▒', '▓', '│', '┤', '╡',
-        '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐', '└', '┴', '┬', '├', '─', '┼', '╞', '╟',
-        '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧', '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘',
-        '┌', '█', '▄', '▌', '▐', '▀', 'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ',
-        '∞', 'φ', 'ε', '∩', '≡', '±', '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²',
-        '■', '\u{a0}',
-    ];
     if utf8 {
         return String::from_utf8_lossy(bytes).into_owned();
     }
@@ -171,10 +172,32 @@ pub(crate) fn decode_name(bytes: &[u8], utf8: bool) -> String {
         if byte < 128 {
             char::from(byte)
         } else {
-            HIGH[usize::from(byte - 128)]
+            CP437_HIGH[usize::from(byte - 128)]
         }
     };
     bytes.iter().map(|byte| decode(*byte)).collect()
+}
+
+/// Maps characters decoded under IBM code page 437 back to their ISO-8859-1
+/// byte values. Non-ASCII characters outside CP437 remain unchanged.
+#[must_use]
+pub fn cp437_to_latin1(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch.is_ascii() {
+                ch
+            } else if let Some(byte) = CP437_HIGH
+                .iter()
+                .position(|&c| c == ch)
+                .and_then(|offset| u8::try_from(offset).ok())
+                .and_then(|offset| 0x80_u8.checked_add(offset))
+            {
+                char::from(byte)
+            } else {
+                ch
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -68628,7 +68628,7 @@
       ]
     },
     "UnknownId": {
-      "description": "Identifies a passthrough [`crate::unknown::UnknownRecord`].",
+      "description": "Identifies a passthrough [`crate::native::unknown::UnknownRecord`].",
       "$ref": "#/$defs/Identity"
     },
     "UnorderedKind": {

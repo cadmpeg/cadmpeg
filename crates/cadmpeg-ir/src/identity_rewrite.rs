@@ -49,15 +49,75 @@ macro_rules! rewrite_scalar {
     };
 }
 
+macro_rules! rewrite_identity_wrapper {
+    ($name:ty) => {
+        impl crate::schema::rewrite::typed::RewriteIdentities for $name {
+            fn visit_identity_references(
+                &self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(
+                    &self.0, ctx, visitor,
+                )
+            }
+            fn rewrite_identities(
+                self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
+            ) -> Result<Self, cadmpeg_core::CodecError> {
+                crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(
+                    self.0, ctx, map,
+                )
+                .map(Self)
+            }
+        }
+    };
+}
+
+macro_rules! rewrite_local_wrapper {
+    ($name:ty) => {
+        impl crate::schema::rewrite::typed::RewriteIdentities for $name {
+            fn visit_identity_references(
+                &self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(
+                    &self.0, ctx, visitor,
+                )
+            }
+            fn visit_local_members(
+                &self,
+                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                visitor(&self.0)
+            }
+            fn rewrite_identities(
+                self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
+            ) -> Result<Self, cadmpeg_core::CodecError> {
+                let _depth = ctx.enter_nested("typed rewrite tuple")?;
+                crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(
+                    self.0, ctx, map,
+                )
+                .map(Self)
+            }
+        }
+    };
+}
+
 macro_rules! rewrite_record_field {
     (literal, $value:expr, $ctx:expr, $map:expr) => {
         Ok::<_, cadmpeg_core::CodecError>($value)
     };
     (native_options, $value:expr, $ctx:expr, $map:expr) => {
-        crate::design::options::rewrite_options($value, $ctx, $map)
+        crate::schema::rewrite::typed::rewrite_options($value, $ctx, $map)
     };
     (source_settings, $value:expr, $ctx:expr, $map:expr) => {
-        crate::design::options::rewrite_options($value, $ctx, $map)
+        crate::schema::rewrite::typed::rewrite_options($value, $ctx, $map)
     };
     (native_ref, $value:expr, $ctx:expr, $map:expr) => {
         crate::schema::rewrite::typed::native_fields::FullFidelityReference::rewrite($value, $map)

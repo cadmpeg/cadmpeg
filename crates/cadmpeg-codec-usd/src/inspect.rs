@@ -11,7 +11,7 @@ use cadmpeg_core::ContainerEntry;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::detect::Header;
-use crate::text::syntax::{Layer, MetaItem, MetaValue, PrimSpec, Value};
+use crate::text::syntax::{MetaItem, MetaValue, PrimSpec, Value};
 
 const LAYER_ENTRY: &str = "layer";
 const ATTRIBUTE_HEADER: &str = "header";
@@ -62,10 +62,9 @@ pub(crate) fn inspect<'a>(
         attributes,
     }];
     let mut assets = BTreeMap::<String, BTreeSet<&'static str>>::new();
-    collect_layer_assets(&layer, &mut assets);
-    for prim in &layer.prims {
-        prim.visit_metadata(&mut |metadata| collect_meta_assets(metadata, &mut assets));
-    }
+    crate::layers::visit_asset_paths(&layer, |arc, asset| {
+        assets.entry(asset.to_owned()).or_default().insert(arc);
+    });
     let kind = match &source.package {
         Some(package) => {
             let mut members = package.snapshot.container_entries(|name| {
@@ -122,7 +121,7 @@ pub(crate) fn inspect<'a>(
         .collect::<Vec<_>>()
         .join(", ");
     let notes = vec![format!("prim types: {types}")];
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         source.layers,
         kind,
         entries,
@@ -173,37 +172,6 @@ impl Census {
         for set in &body.variant_sets {
             for variant in &set.variants {
                 self.body(&variant.body);
-            }
-        }
-    }
-}
-
-fn collect_layer_assets(layer: &Layer, assets: &mut BTreeMap<String, BTreeSet<&'static str>>) {
-    for item in &layer.metadata {
-        if let MetaValue::SubLayers(layers) = &item.value {
-            for sublayer in layers {
-                assets
-                    .entry(sublayer.asset.clone())
-                    .or_default()
-                    .insert("subLayers");
-            }
-        }
-    }
-}
-
-fn collect_meta_assets(
-    metadata: &[MetaItem],
-    assets: &mut BTreeMap<String, BTreeSet<&'static str>>,
-) {
-    for item in metadata {
-        let (arc, references) = match &item.value {
-            MetaValue::References(references) => ("references", references),
-            MetaValue::Payloads(payloads) => ("payload", payloads),
-            _ => continue,
-        };
-        for reference in references {
-            if let Some(asset) = &reference.asset {
-                assets.entry(asset.clone()).or_default().insert(arc);
             }
         }
     }

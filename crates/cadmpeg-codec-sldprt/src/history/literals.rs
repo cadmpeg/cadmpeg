@@ -7,8 +7,8 @@ use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::Node;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
 
 const EPS_LITERALS_VALID_PLANE_FRAME_E9: f64 = 1.0e-9;
 const EPS_LITERALS_PARSE_LENGTH_MM_E6: f64 = 1.0e-6;
@@ -273,6 +273,12 @@ pub(crate) struct DisplayNumber {
     pub(crate) rounding: f64,
 }
 
+/// Half a unit in the last place of a number shown with `places` decimal places.
+pub(crate) fn half_unit(places: u32) -> Option<f64> {
+    let places = i32::try_from(places).ok()?;
+    Some(0.5 * 10f64.powi(-places))
+}
+
 impl DisplayNumber {
     pub(crate) fn of(text: &str) -> Option<Self> {
         let body = DimensionText::of(text).number;
@@ -284,7 +290,7 @@ impl DisplayNumber {
             0.0
         } else {
             let places = body.split_once('.').map_or(0, |(_, places)| places.len());
-            0.5 * 10f64.powi(-i32::try_from(places).ok()?)
+            half_unit(u32::try_from(places).ok()?)?
         };
         Some(Self { number, rounding })
     }
@@ -298,7 +304,7 @@ impl DisplayNumber {
         let Some(places) = places else {
             return self;
         };
-        let rounding = i32::try_from(places).map_or(0.0, |places| 0.5 * 10f64.powi(-places));
+        let rounding = half_unit(places).unwrap_or(0.0);
         Self {
             rounding: self.rounding.min(rounding),
             ..self
@@ -535,17 +541,17 @@ pub(crate) fn literal(
 #[cfg(test)]
 mod direction_tests {
     use super::{parse_vector3, valid_direction};
-    fn parse_valid_direction(value: &str) -> Option<cadmpeg_ir::units::NonzeroVector3> {
+    fn parse_valid_direction(value: &str) -> Option<cadmpeg_ir::scalar::NonzeroVector3> {
         parse_vector3(value)
             .filter(|value| valid_direction(*value))
-            .and_then(cadmpeg_ir::units::NonzeroVector3::new)
+            .and_then(cadmpeg_ir::scalar::NonzeroVector3::new)
     }
     use cadmpeg_ir::math::Vector3;
 
     #[test]
     fn parsed_direction_retains_codec_threshold_and_components() {
         assert_eq!(
-            parse_valid_direction("2,0,-3").map(cadmpeg_ir::units::NonzeroVector3::get),
+            parse_valid_direction("2,0,-3").map(cadmpeg_ir::scalar::NonzeroVector3::get),
             Some(Vector3::new(2.0, 0.0, -3.0))
         );
         assert!(parse_valid_direction("0,0,0").is_none());

@@ -148,10 +148,11 @@ pub(crate) struct Walk {
     /// Where the suppression flag of each feature stands, by the number of the feature.
     pub(crate) block_flags: WalkedFields,
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
-    pub(crate) macro_meshes: Vec<(u32, u32)>,
+    pub(crate) macro_meshes: Vec<reader::MacroMesh>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
     pub(crate) bend_tables: Vec<String>,
+    pub(crate) helix_ranges: Vec<(Option<u32>, Vec<Vec<f64>>)>,
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
@@ -540,6 +541,7 @@ fn finish(
         layout_assumptions: r.layout_assumptions,
         chamfer_identity_tails: r.chamfer_identity_tails,
         bend_tables: r.bend_tables,
+        helix_ranges: r.helix_ranges,
         fillet_zero_blocks: r.fillet_zero_blocks,
         #[cfg(test)]
         trace: r.trace,

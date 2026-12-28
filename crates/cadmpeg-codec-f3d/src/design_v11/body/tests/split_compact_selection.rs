@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, Ske
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
 fn compact_entity(record: u32, primary_identity: u64) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(crate::design::test_support::entity_selection_draft(

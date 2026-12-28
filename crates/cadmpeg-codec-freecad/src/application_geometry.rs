@@ -6,10 +6,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::SourceObjectAssociation;
 
 pub(crate) mod mesh_placement;
@@ -216,7 +216,7 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
     }
     reader.finish("mesh payload")?;
     Ok(Tessellation::from_parts(
-        cadmpeg_ir::tessellation::TessellationId::mint(format!("{}:mesh", property.id))
+        cadmpeg_ir::ids::TessellationId::mint(format!("{}:mesh", property.id))
             .map_err(|error| CodecError::malformed(error.to_string()))?,
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices,

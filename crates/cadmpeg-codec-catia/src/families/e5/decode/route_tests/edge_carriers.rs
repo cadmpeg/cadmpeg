@@ -301,7 +301,7 @@ fn a_line_of_constant_angle_on_a_revolution_lifts_to_the_turned_profile() {
         KnotVector::new(vec![0.0, 0.0, 2.0, 2.0]).expect("knots"),
         NurbsPoles3::Polynomial {
             points: [Point3::new(4.0, 0.0, 0.0), Point3::new(6.0, 1.0, 3.0)]
-                .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("finite"))
+                .map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).expect("finite"))
                 .to_vec(),
         },
         false,

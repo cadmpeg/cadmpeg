@@ -12,9 +12,7 @@ use super::outputs::{feature_reference_name, sweep_output_kind, sweep_solid};
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
-use crate::decode::operation::{
-    Effect, Extrude, Faces, Operation, Revolve, Thicken, Travel, TreeNode,
-};
+use crate::decode::operation::{Effect, Extrude, Operation, Revolve, Travel, TreeNode};
 use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, feature_recipe, feature_recipe_effect, feature_revolution_extent,
     feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
@@ -304,19 +302,5 @@ fn surface_intersect_operation(
 }
 
 pub(in super::super) fn reference_named_operation(kind: &str) -> Option<Operation> {
-    if numbered_feature_name_has_family(kind, "Boundary Blend") {
-        return Some(Operation::BoundaryBlend);
-    }
-    if numbered_feature_name_has_family(kind, "Thicken") {
-        return Some(Operation::Thicken(Thicken {
-            faces: Faces::Unread,
-            offset: None,
-        }));
-    }
-    if numbered_feature_name_has_family(kind, "Merge") {
-        return Some(Operation::Merge {
-            faces: Faces::Unread,
-        });
-    }
-    None
+    numbered_feature_name_has_family(kind, "Boundary Blend").then_some(Operation::BoundaryBlend)
 }

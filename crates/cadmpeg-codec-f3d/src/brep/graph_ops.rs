@@ -124,9 +124,7 @@ impl Brep {
                 .filter_map(|selector| {
                     let keys = self.asm.body_native_keys.iter();
                     super::resolve_map_selector(keys, *selector, ordinals)
-                        .ok()
-                        .flatten()
-                        .cloned()
+                        .map(|found| found.value.clone())
                 })
                 .collect::<Vec<_>>();
             if past.is_empty() || self.persistent_subentity_tags.is_empty() {
@@ -697,8 +695,8 @@ mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::ids::{BodyId, PointId};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Body, BodyKind, Point};
-    use cadmpeg_ir::units::FinitePoint3;
     use std::collections::HashSet;
 
     fn graph() -> Brep {

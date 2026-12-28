@@ -97,6 +97,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | SolveSpace `.slvs`                                 | L0    |
 | Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
 | Open CASCADE BRep `.brep` and `.brp`               | L3    |
+| Autodesk DWF `.dwf` and `.dwfx`                    | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -191,7 +192,7 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
   - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). A document of schema 4 with an edit that a patch does not write is constructed only where the new file holds its complete design history or, without a history, each of its bodies; otherwise the file keeps the stored content and reports `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
   - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
-  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. Where one feature has no FreeCAD form and the document stores the solid behind it with flat faces only, the file holds that solid as the base of the PartDesign Body, keeps the later features live, and reports `fcstd/writer.history-frozen`. For other unsupported history, including assemblies, configurations, and suppressed features without such a solid, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
+  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. Where one feature has no FreeCAD form and the document stores the solid behind it with flat faces only, the file holds that solid as the base of the PartDesign Body, keeps the later features live, and reports `fcstd/writer.history-frozen`. For other unsupported history, including assemblies, configurations, and suppressed features without such a solid, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it writes an empty document and reports `export:output.empty`. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
 - **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
@@ -687,8 +688,8 @@ See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-cover
 | `step:ap242-e3`               | L3                     | verified |
 | `step:ap242-e4`               | detected               | none     |
 | `step:part28-xml`             | refused                | none     |
-| `step:ap242-bo-model-xml`     | detected               | none     |
-| `step:ap242-domain-model-xml` | detected               | none     |
+| `step:ap242-bo-model-xml`     | detected               | emitted  |
+| `step:ap242-domain-model-xml` | detected               | emitted  |
 | `step:part26-hdf5`            | refused                | none     |
 | `step:unknown`                | unclassified-recovered | none     |
 
@@ -1434,6 +1435,33 @@ Exact B-rep topology, analytic/NURBS/procedural curves and surfaces, parameter-s
 - **Native write (Partial):** Writes `CASCADE Topology V3` text files (`brep:text-v3`) with every shown placed body through the `cadmpeg-codec-freecad` shape writer supplied by `cadmpeg-registry`.
 
 See [`formats/brep.md`](formats/brep.md) and [`formats/brep-open-items.md`](formats/brep-open-items.md).
+
+## Autodesk DWF `.dwf` and `.dwfx`
+
+**Container and kernel:** Autodesk Design Web Format across three container forms: legacy Whip! streams opening with `(DWF V00.xx)` (`dwf:legacy`), DWF v6 ZIP packages with an optional 12-byte `(DWF V06.xx)` header prefix and `manifest.xml` (`dwf:v6`), and DWFx OPC/XPS ZIP packages (`dwf:dwfx`).
+
+<!-- generated: dialects dwf -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `dwf:legacy`  | detected | none  |
+| `dwf:v6`      | detected | none  |
+| `dwf:dwfx`    | detected | none  |
+| `dwf:unknown` | refused  | none  |
+
+<!-- /generated: dialects dwf -->
+
+Content detection distinguishing DWF and DWFx packages from `3DXML`, `F3D`, `FCStd`, `Shapr3D`, `SCDOC`, `PVZ`, and ordinary ZIP/OOXML archives, archive member classification, bounded `manifest.xml`, section `descriptor.xml`, and OPC metadata extraction, embedded `.w2d` and `.w3d` (`;; HSF V...`) header probing, and explicit pending losses establish L0. W2D 2D vector decoding, W3D HOOPS Stream Format 3D geometry decoding, XPS fixed-page vector decoding, and object-definition property transfer block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects legacy `(DWF V00.xx)` streams, DWF v6 ZIP packages (with or without the 12-byte `(DWF V06.xx)` prefix), and DWFx OPC ZIP packages carrying DWFx relationships or `dwf/` manifest/section members, recovering ZIP entries from local headers with `dwf/container.noncanonical` when the central directory is unreadable.
+- **Metadata and stream probes:** Parses legacy ASCII metadata opcodes, `manifest.xml` (`<dwf:Manifest>` version, interfaces, properties, `ePlot`/`eModel` sections, `<dwf:Toc>` resources), section `descriptor.xml` metadata and paper/model units, and DWFx OPC `[Content_Types].xml`, `_rels/.rels`, and `docProps/core.xml` under bounded `DecodeContext::parse_xml` limits. Probes embedded `.w2d` (`(W2D V...)` / `(DWF V...)`) and `.w3d` (`;; HSF V...`) headers and emits explicit pending losses (`dwf/w2d.decode-pending`, `dwf/w3d.decode-pending`, `dwf/xps.decode-pending`, `dwf/object-data.decode-pending`, `dwf/thumbnail.decode-pending`).
+- **Write:** None.
+
+See [`formats/dwf.md`](formats/dwf.md) and [`formats/dwf-open-items.md`](formats/dwf-open-items.md).
 
 
 ## Maintaining these profiles

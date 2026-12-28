@@ -13,6 +13,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -21,7 +22,6 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -39,7 +39,7 @@ use crate::ids::neutral_history_id;
 use crate::math::degrees_to_radians;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
-use crate::native::CatiaNative;
+use crate::native::{member_feature_id, CatiaNative};
 use crate::operation::{
     Operands, Operation, OwnedScalar, Record as OperationRecord, ScalarKind as Kind,
 };
@@ -169,7 +169,7 @@ pub(super) fn read<'n>(
                 .then(left.entity_offset.cmp(&right.entity_offset))
                 .then(left.scalar.id.cmp(&right.scalar.id))
         });
-        let feature = feature_id(tree.graph_offset, entity_id)?;
+        let feature = member_feature_id(tree.graph_offset, entity_id)?;
         let scalars = found.iter().map(|item| &item.scalar);
         let name = named.record(graph, entity_id).and_then(|record| {
             if position < members && !tree.owned.contains(&entity_id) {
@@ -192,7 +192,8 @@ pub(super) fn read<'n>(
         &entities
             .iter()
             .filter(|entity| {
-                feature_id(tree.graph_offset, entity.entity_id).is_ok_and(|id| stated.contains(&id))
+                member_feature_id(tree.graph_offset, entity.entity_id)
+                    .is_ok_and(|id| stated.contains(&id))
             })
             .filter_map(|entity| named.record(graph, entity.entity_id))
             .map(|record| record.object.id.as_str())
@@ -234,7 +235,7 @@ fn relation_owners(
         if let Some(feature) = owning.of(record.entity.entity_id) {
             owners.insert(
                 (*parameter).clone(),
-                feature_id(tree.graph_offset, feature)?,
+                member_feature_id(tree.graph_offset, feature)?,
             );
         }
     }
@@ -305,7 +306,7 @@ fn listed_sketches<'a>(
 ) -> Result<BTreeMap<u32, &'a SketchRecord>, CodecError> {
     let mut found = BTreeMap::new();
     for (entity_id, _) in listed {
-        if let Some(sketch) = sketches.get(&feature_id(graph_offset, *entity_id)?) {
+        if let Some(sketch) = sketches.get(&member_feature_id(graph_offset, *entity_id)?) {
             found.insert(*entity_id, *sketch);
         }
     }
@@ -320,7 +321,7 @@ fn stated_features(
 ) -> Result<Stated, CodecError> {
     let mut stated = Stated::default();
     for (entity_id, _) in listed {
-        let feature = feature_id(tree.graph_offset, *entity_id)?;
+        let feature = member_feature_id(tree.graph_offset, *entity_id)?;
         stated.features.insert(*entity_id, feature);
     }
     let operations = operations
@@ -328,7 +329,7 @@ fn stated_features(
         .map(|record| &record.id)
         .collect::<BTreeSet<_>>();
     for entity in entities.iter().filter(|it| it.compact_class.is_some()) {
-        let feature = feature_id(tree.graph_offset, entity.entity_id)?;
+        let feature = member_feature_id(tree.graph_offset, entity.entity_id)?;
         if operations.contains(&feature) {
             stated.features.insert(entity.entity_id, feature);
         }
@@ -343,7 +344,7 @@ fn stated_features(
                 Item::Set(nested) => open.push(nested),
                 Item::Feature { .. } | Item::Unread { .. } => {
                     if body {
-                        let feature = feature_id(tree.graph_offset, item.entity_id())?;
+                        let feature = member_feature_id(tree.graph_offset, item.entity_id())?;
                         stated.places.insert(feature, (set, position));
                         listed.push(item.entity_id());
                     }
@@ -368,7 +369,7 @@ fn sketched_planes(
     let mut planes = BTreeMap::<u32, Sketched>::new();
     for (entity_id, _) in listed.iter().filter(|(_, class)| classes::is_sketch(class)) {
         let frame = sketches
-            .get(&feature_id(graph_offset, *entity_id)?)
+            .get(&member_feature_id(graph_offset, *entity_id)?)
             .and_then(|sketch| sketch.frame);
         let plane = named
             .record(graph, *entity_id)
@@ -423,7 +424,7 @@ fn collect_nested<'a>(
             || classes::PRINCIPAL_PLANES.contains(&class);
         if nests
             && !known.contains(&entity.entity_id)
-            && operations.contains(&feature_id(graph_offset, entity.entity_id)?)
+            && operations.contains(&member_feature_id(graph_offset, entity.entity_id)?)
         {
             known.insert(entity.entity_id);
             listed.push((entity.entity_id, class));
@@ -551,14 +552,6 @@ fn unique_names(source: &[String]) -> Vec<String> {
         .iter()
         .map(|name| taken.unique(name, "#", 1))
         .collect()
-}
-
-pub(super) fn feature_id(graph_offset: u64, entity_id: u32) -> Result<FeatureId, CodecError> {
-    neutral_history_id(
-        &crate::native::design_object_id(graph_offset, entity_id),
-        &cadmpeg_ir::identity_component!("feature"),
-    )
-    .map(FeatureId::from)
 }
 
 pub(super) fn parameter_id(entity_id: &str) -> Result<ParameterId, CodecError> {

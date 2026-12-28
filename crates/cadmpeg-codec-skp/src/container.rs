@@ -275,7 +275,7 @@ pub(crate) fn summary(
         }
     };
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(dialect, declared),
         container_kind,
         entries,

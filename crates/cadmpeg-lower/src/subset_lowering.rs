@@ -22,7 +22,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, ProceduralCurveId};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
 #[derive(Clone, Copy)]
 struct RootMap {
@@ -192,7 +192,7 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
 }
 
 struct SubsetIndex<'a> {
-    owners: cadmpeg_ir::document::ProceduralOwners<'a, CurveId>,
+    owners: cadmpeg_ir::brep::ProceduralOwners<'a, CurveId>,
     curves: BTreeMap<&'a CurveId, usize>,
     constructions: BTreeMap<&'a ProceduralCurveId, Vec<usize>>,
     edges: BTreeMap<&'a CurveId, Vec<usize>>,

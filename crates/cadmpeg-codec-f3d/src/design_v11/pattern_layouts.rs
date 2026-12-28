@@ -23,8 +23,8 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::body::{input, Source, MM_PER_CM};
 use super::pattern::{insert_compute_option, seed_kind, state_compute_option};
@@ -50,7 +50,7 @@ const NO_MIRROR_PLANE: &str =
     "the mirror states no plane, because its plane selection resolves to none";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
 const COMBINE: &str = "whether each mirrored body merges with its seed";
-const EPS_FULL_TURN: f64 = 1e-9;
+use crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE;
 
 /// The native options and the source settings of a pattern.
 pub(super) type PatternOptions = [NativeOptions; 2];
@@ -482,8 +482,8 @@ fn sense_decides(
         return true;
     }
     let count = f64::from(stored.count.get());
-    let closed =
-        (angle * count - std::f64::consts::TAU * (count - 1.0)).abs() <= EPS_FULL_TURN * count;
+    let closed = (angle * count - std::f64::consts::TAU * (count - 1.0)).abs()
+        <= FULL_CIRCLE_SPAN_TOLERANCE * count;
     let balanced = stored
         .symmetric
         .as_ref()
@@ -509,7 +509,7 @@ fn moves_with_sense(
     index.0.iter().any(|steps| {
         let between = 2.0 * step * f64::from(*steps);
         let turns = (between / std::f64::consts::TAU).round();
-        (between - std::f64::consts::TAU * turns).abs() > EPS_FULL_TURN * count
+        (between - std::f64::consts::TAU * turns).abs() > FULL_CIRCLE_SPAN_TOLERANCE * count
     })
 }
 
@@ -656,7 +656,7 @@ fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
 }
 
 fn full_turn(stored: &DesignCircularPatternConstruction) -> bool {
-    (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN
+    (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SPAN_TOLERANCE
 }
 
 fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
@@ -1090,7 +1090,7 @@ fn solved_plane(plane: DesignPlane) -> PlaneValue {
     PlaneValue {
         origin: plane.origin(),
         normal,
-        x_axis: cadmpeg_ir::units::reference::ReferenceRule::F3D_SOLVED_PLANE.direction(normal),
+        x_axis: cadmpeg_ir::scalar::reference::ReferenceRule::F3D_SOLVED_PLANE.direction(normal),
     }
 }
 

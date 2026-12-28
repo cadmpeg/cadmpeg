@@ -12,7 +12,8 @@
 //! transformation whose steps bind a dependent parameter. An override with
 //! no expression whose value it clears states nothing, so it is removed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::Hash;
 
 use super::Literal;
 use crate::design::configuration::{
@@ -69,15 +70,23 @@ pub(super) fn settle<S, K: Ord + Clone>(
     }
 }
 
-pub(super) fn first_places<K: Ord + Clone, T>(
+pub(super) fn first_by<'a, K: Eq + Hash, T, V>(
+    records: &'a [T],
+    id: impl Fn(&'a T) -> K,
+    value: impl Fn(usize, &'a T) -> V,
+) -> HashMap<K, V> {
+    let mut found = HashMap::with_capacity(records.len());
+    for (at, record) in records.iter().enumerate() {
+        found.entry(id(record)).or_insert_with(|| value(at, record));
+    }
+    found
+}
+
+pub(super) fn first_places<K: Eq + Hash + Clone, T>(
     records: &[T],
     id: impl Fn(&T) -> &K,
-) -> BTreeMap<K, usize> {
-    let mut places = BTreeMap::new();
-    for (at, record) in records.iter().enumerate() {
-        places.entry(id(record).clone()).or_insert(at);
-    }
-    places
+) -> HashMap<K, usize> {
+    first_by(records, |record| id(record).clone(), |at, _| at)
 }
 
 fn references(expression: &Expression) -> Result<Vec<ParameterRef>, EditError> {

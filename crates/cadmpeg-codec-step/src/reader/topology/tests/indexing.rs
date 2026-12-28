@@ -121,7 +121,8 @@ fn terminal_edges_own_one_definition_map_without_cycle_nodes() {
             .expect("bounded edges");
     let policy = DecodePolicy::service();
     crate::test_support::with_policy_context(source.as_bytes(), &policy, |_, ctx| {
-        let edges = super::super::edge_defs(&exchange, ctx).expect("one slot per terminal edge");
+        let (edges, _) =
+            super::super::edge_defs(&exchange, ctx).expect("one slot per terminal edge");
         assert_eq!(edges.len(), 1000);
         assert!(edges.values().all(|edge| matches!(
             edge.as_ref(),
@@ -147,7 +148,7 @@ fn coedges_need_only_their_element_definition_until_used_as_wire_edges() {
                 .expect("bounded coedges");
         let policy = DecodePolicy::service();
         crate::test_support::with_policy_context(source.as_bytes(), &policy, |_, ctx| {
-            let edges = super::super::edge_defs(&exchange, ctx)
+            let (edges, _) = super::super::edge_defs(&exchange, ctx)
                 .expect("only referenced edge definitions allocate");
             assert_eq!(edges.keys().copied().collect::<Vec<_>>(), keys);
             assert_eq!(edges[&3].vertices(), (1, 2));

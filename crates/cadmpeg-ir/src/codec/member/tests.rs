@@ -9,7 +9,6 @@ use serde_json::Value;
 
 use super::rescoped;
 use crate::annotations::{AnnotationBuilder, StreamHandle};
-use crate::codec::loss::DecodeLossCode;
 use crate::codec::{DecodeBody, Decoded};
 use crate::design::names::{NameEntry, NativeName};
 use crate::design::refs::EntityRef;
@@ -17,6 +16,7 @@ use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{BodyId, ProductDefinitionId, UnknownId};
 use crate::report::decode::{DecodeTransfer, TransferOutcome};
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::loss::LossNote;
 use crate::source_fidelity::{RetainedSourceRecord, SourceFidelity};
 use crate::unknown::part::{Cause, DecodeParts, Part};
@@ -388,9 +388,9 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
     );
 
     // Free-text fields sharing the same key names keep identity-shaped text.
-    let ext = crate::products::ExternalDocument {
+    let ext = crate::provenance::ExternalDocument {
         path: Some(cadmpeg_core::text::NonBlankString::new(BODY).unwrap()),
-        ..crate::products::ExternalDocument::new()
+        ..crate::provenance::ExternalDocument::new()
     };
     let ext_moved =
         with_ctx(|ctx| super::rescoped_def(ctx, &ext, "ExternalDocument", &in_part)).unwrap();

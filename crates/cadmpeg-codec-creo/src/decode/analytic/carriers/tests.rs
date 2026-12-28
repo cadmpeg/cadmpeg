@@ -247,8 +247,8 @@ fn duplicate_model_surface_ids_remove_native_carrier() {
         .push(crate::surface::OutlinePlane {
             surface_id: 7,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         });
     let mut ir = CadIr::empty();
@@ -621,8 +621,10 @@ fn topology_bound_cylinder_replaces_an_unknown_visible_carrier() {
             &scan,
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &BTreeSet::new(),
-            &carrier_state,
+            super::TopologicalVertexSource::Solve {
+                carrier_state: &carrier_state,
+                nurbs_endpoint_witnesses: &BTreeSet::new(),
+            },
             &mut carriers,
         )
     })

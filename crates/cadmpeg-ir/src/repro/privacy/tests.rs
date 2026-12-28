@@ -125,12 +125,13 @@ fn projected_record<T: serde::de::DeserializeOwned + serde::Serialize>(record: &
     })
     .unwrap();
     let mut replacements = BTreeMap::from([(id.to_owned(), id.to_owned())]);
+    let empty = RecordFields::default();
     sanitize(
         &mut row,
         "",
         "",
         false,
-        SanitizeTarget::Native(&fields[id]),
+        SanitizeTarget::Native(fields.get(id).unwrap_or(&empty)),
         &mut replacements,
     );
     row
@@ -311,4 +312,154 @@ fn non_private_native_guid_and_digit_strings_are_redacted() {
     let dumped = stripped.to_string();
     assert!(!dumped.contains(guid));
     assert!(!dumped.contains(serial));
+}
+
+#[test]
+fn a_well_formed_guid_is_replaced_and_a_constant_guid_is_kept() {
+    const CLASS_GUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct Wire {
+        id: String,
+        source_asset: String,
+        class_id: String,
+    }
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(try_from = "Wire")]
+    struct GuidRecord {
+        id: String,
+        source_asset: String,
+        class_id: String,
+    }
+    impl TryFrom<Wire> for GuidRecord {
+        type Error = &'static str;
+        fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+            if wire.source_asset == ZERO_GUID || !is_guid_hyphenated(&wire.source_asset) {
+                return Err("source_asset must be a non-zero hyphenated GUID");
+            }
+            if wire.class_id != CLASS_GUID {
+                return Err("class_id must match constant GUID");
+            }
+            Ok(Self {
+                id: wire.id,
+                source_asset: wire.source_asset,
+                class_id: wire.class_id,
+            })
+        }
+    }
+    let asset = "11111111-2222-4333-8444-555555555555";
+    let row = projected_record(&GuidRecord {
+        id: String::new(),
+        source_asset: asset.into(),
+        class_id: CLASS_GUID.into(),
+    });
+    assert_ne!(row["source_asset"], asset);
+    assert_eq!(row["class_id"], CLASS_GUID);
+    let reloaded: GuidRecord = cadmpeg_core::serde_erase::json::from_value(row).unwrap();
+    assert_ne!(reloaded.source_asset, asset);
+    assert_eq!(reloaded.class_id, CLASS_GUID);
+}
+
+#[test]
+fn a_native_path_under_an_unknown_key_is_replaced_even_when_reader_refuses_probes() {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct Wire {
+        id: String,
+        source_file: String,
+        external_ref: String,
+    }
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(try_from = "Wire")]
+    struct ExactPathRecord(Wire);
+    impl TryFrom<Wire> for ExactPathRecord {
+        type Error = &'static str;
+        fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+            if wire.source_file != "/private/secret/project.f3d"
+                || wire.external_ref != "outside.stp"
+            {
+                return Err("expected exact path");
+            }
+            Ok(Self(wire))
+        }
+    }
+    let row = projected_record(&ExactPathRecord(Wire {
+        id: String::new(),
+        source_file: "/private/secret/project.f3d".into(),
+        external_ref: "outside.stp".into(),
+    }));
+    let dumped = row.to_string();
+    assert!(!dumped.contains("secret"));
+    assert!(!dumped.contains("project.f3d"));
+    assert!(!dumped.contains("outside.stp"));
+}
+
+#[test]
+fn guid_variants_are_replaced_and_reload_while_constants_stay() {
+    const CLASS_GUID: &str = "{AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE}";
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct Wire {
+        id: String,
+        braced: String,
+        prefixed: String,
+        upper_v4: String,
+        class_id: String,
+    }
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(try_from = "Wire")]
+    struct VariantRecord {
+        id: String,
+        braced: String,
+        prefixed: String,
+        upper_v4: String,
+        class_id: String,
+    }
+    fn is_v4_upper(guid: &str) -> bool {
+        is_guid_hyphenated(guid)
+            && guid.as_bytes()[14] == b'4'
+            && matches!(guid.as_bytes()[19], b'8' | b'9' | b'A' | b'B')
+            && !guid.bytes().any(|b| b.is_ascii_lowercase())
+    }
+    impl TryFrom<Wire> for VariantRecord {
+        type Error = &'static str;
+        fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+            let braced = wire
+                .braced
+                .strip_prefix('{')
+                .and_then(|s| s.strip_suffix('}'))
+                .ok_or("braced")?;
+            if !is_guid_hyphenated(braced) {
+                return Err("braced");
+            }
+            let prefixed = wire.prefixed.strip_prefix("urn:uuid:").ok_or("prefix")?;
+            if !is_guid_hyphenated(prefixed) {
+                return Err("prefixed");
+            }
+            if !is_v4_upper(&wire.upper_v4) {
+                return Err("upper_v4");
+            }
+            if wire.class_id != CLASS_GUID {
+                return Err("class_id");
+            }
+            Ok(Self {
+                id: wire.id,
+                braced: wire.braced,
+                prefixed: wire.prefixed,
+                upper_v4: wire.upper_v4,
+                class_id: wire.class_id,
+            })
+        }
+    }
+    let row = projected_record(&VariantRecord {
+        id: String::new(),
+        braced: "{11111111-2222-4333-8444-55555555555a}".into(),
+        prefixed: "urn:uuid:11111111-2222-4333-8444-55555555555a".into(),
+        upper_v4: "11111111-2222-4333-8444-55555555555A".into(),
+        class_id: CLASS_GUID.into(),
+    });
+    let dumped = row.to_string();
+    assert!(!dumped.contains("11111111-2222-4333-8444-55555555555a"));
+    assert!(!dumped.contains("11111111-2222-4333-8444-55555555555A"));
+    assert_eq!(row["class_id"], CLASS_GUID);
+    let reloaded: VariantRecord = cadmpeg_core::serde_erase::json::from_value(row).unwrap();
+    assert_eq!(reloaded.class_id, CLASS_GUID);
 }

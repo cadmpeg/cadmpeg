@@ -274,7 +274,7 @@ pub(super) fn read(
 mod tests {
     use super::*;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     fn one(reverse: bool) -> OpenSide {
         OpenSide {
@@ -407,7 +407,7 @@ mod tests {
         let point = |u, v| FinitePoint2::new(Point2 { u, v }).unwrap();
         let ellipse = PlanarCurve::Ellipse {
             center: point(0., 0.),
-            major: cadmpeg_ir::units::UnitVector2::new([1., 0.]).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1., 0.]).unwrap(),
             radii: [
                 PositiveLength::new(2.).unwrap(),
                 PositiveLength::new(1.).unwrap(),

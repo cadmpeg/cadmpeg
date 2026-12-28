@@ -4,6 +4,7 @@ mod missing_readings;
 
 mod construction_curves;
 mod construction_offsets;
+mod lofted_surfaces;
 mod open_protrusions;
 mod part_copies;
 mod reference_planes;
@@ -1361,3 +1362,5 @@ fn sole_roleless_body_targets_all_while_multibody_roleless_stays_construction() 
             && loss.message.contains("treated as a construction body")
     }));
 }
+
+mod pattern_tables;

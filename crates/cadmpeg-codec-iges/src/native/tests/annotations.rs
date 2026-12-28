@@ -236,20 +236,12 @@ fn decode_general_note_accepts_each_standard_form_at_its_minimum_count() {
                 .len(),
             count
         );
-        let expected = if form == 0 {
-            Vec::new()
-        } else {
-            vec![IgesLossCode::NoteStringRelationNotStated.kind()]
-        };
-        assert_eq!(
+        assert!(
             result
                 .report()
                 .losses
                 .iter()
-                .map(|loss| loss.code.clone())
-                .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
-                .collect::<Vec<_>>(),
-            expected,
+                .all(|loss| loss.code == IgesLossCode::NoteWidthNotStated.kind()),
             "form {form}"
         );
     }
@@ -271,15 +263,14 @@ fn decode_general_note_keeps_primary_projection_when_trailing_groups_are_invalid
             .len(),
         1
     );
-    assert_eq!(
+    assert!(
         result
             .report()
             .losses
             .iter()
-            .map(|loss| loss.code.clone())
-            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
-            .collect::<Vec<_>>(),
-        [IgesLossCode::NoteStringRelationNotStated.kind()]
+            .all(|loss| loss.code == IgesLossCode::NoteWidthNotStated.kind()),
+        "{:#?}",
+        result.report().losses
     );
 }
 
