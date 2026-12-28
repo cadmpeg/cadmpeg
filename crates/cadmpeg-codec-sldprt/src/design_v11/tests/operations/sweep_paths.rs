@@ -89,6 +89,41 @@ fn a_walked_path_takes_the_curves_that_its_chain_names() {
     }
 }
 
+#[test]
+fn sweep_does_not_prove_orientation_from_a_different_walked_path() {
+    let (ir, read, native, _) = with_chained_sketch("moSweep_c");
+    let lane = &native.feature_input_lanes[0];
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let sweep = crate::carchive::reader::WalkedSweep {
+        curve: crate::carchive::reader::WalkedSweepCurve::None,
+        options: Some(crate::carchive::reader::WalkedSweepOptions {
+            thin: None,
+            diameter_m: None,
+        }),
+        name: "Last".to_owned(),
+        section: None,
+        path: Some(7),
+        chain: None,
+        partial: false,
+    };
+    walk_of(&mut exact, &lane.id).sweeps = vec![sweep];
+    let mut objects = super::super::objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    objects.sweeps.insert(
+        record_id(&native, "Last"),
+        crate::resolved_features::sweeps::SweepOperands {
+            path: Some(record_id(&native, "Sketch1")),
+            radius: None,
+        },
+    );
+    let (timeline, _, _) =
+        super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Last").definition.operation else {
+        panic!("sweep")
+    };
+    assert_eq!(sweep.controls.orientation, None);
+}
+
 /// A guide of a loft that is one contour of a sketch takes the curves of that
 /// contour. A guide that the walk does not give stays unread.
 #[test]
