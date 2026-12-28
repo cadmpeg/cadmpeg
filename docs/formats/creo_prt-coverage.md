@@ -770,6 +770,15 @@ that gate.
   uniquely identified ordinary segment row from an incomplete segment table.
   Profile chains, model-space placement, and whole-table topology continue to
   require the complete-table proof.
+- Section arcs with `arcorient=0` run counterclockwise from their first point
+  to their second. Solved segments, saved entities, trimmed carriers, midpoint
+  constraints, endpoint references, and profile uses share that order. Other
+  orientation values remain undrawn. Saved-arc `t0` and `t1` read angular
+  literals, replaced-byte forms, and positive scalar forms. A parameter that
+  disagrees with its endpoint angle leaves the saved arc native and reports
+  `geometry.section-segment-unresolved`. Synthetic cases cover a closed rounded
+  corner with a quarter turn, agreeing and conflicting saved angles, incomplete
+  angular tokens, and an undrawn orientation-one arc.
 - A unique ordinary arc row with complete center and endpoint coordinates adds
   its consistent radius to radius solving despite an incomplete segment table;
   active complete equal-radius incidences use that row's radius reference.

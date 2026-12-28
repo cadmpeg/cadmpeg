@@ -5433,6 +5433,46 @@ fn saved_arc_scalar(
     decoded
 }
 
+fn saved_arc_parameter(
+    payload: &[u8],
+    offset: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+) -> (Option<f64>, usize) {
+    let angular = || {
+        let mut view = View::over_retained(payload).child(offset, end)?;
+        let head = view.u8()?;
+        if head == 0x18 {
+            return Some((0.0, offset.checked_add(view.read_len())?));
+        }
+        if let Some(angle) = scalar::sweep::angle(head) {
+            return Some((angle, offset.checked_add(view.read_len())?));
+        }
+        if head <= 2 {
+            let mut image = scalar::sweep::angle(view.u8()?)?.to_be_bytes();
+            let count = usize::from(head).checked_add(1)?;
+            image
+                .get_mut(8_usize.checked_sub(count)?..)?
+                .copy_from_slice(view.take(count)?);
+            return Some((
+                View::f64_be_at(&image, 0)?,
+                offset.checked_add(view.read_len())?,
+            ));
+        }
+        None
+    };
+    if let Some((value, next)) = angular()
+        .or_else(|| {
+            (payload.get(offset) == Some(&0x31)).then(|| scalar::ieee7(payload, offset, 0x40))?
+        })
+        .or_else(|| scalar::decode_positive_dict(payload, offset))
+        .filter(|(_, next)| *next <= end)
+    {
+        return (Some(value), next);
+    }
+    saved_section_scalar(payload, offset, end, cache)
+}
+
 fn saved_generated_scalar_start(payload: &[u8], start: usize, end: usize) -> Option<usize> {
     let payload = payload.get(..end)?;
     match payload.get(start)? {
@@ -5555,7 +5595,17 @@ fn saved_positional_generated_entities(
                 cursor += 1;
                 continue;
             }
-            let (value, next) = saved_arc_scalar(payload, cursor, row_end, cache);
+            let (value, next) =
+                if matches!(segment.kind, FeatureSegmentKind::Arc(_)) && filled >= 10 {
+                    saved_arc_parameter(payload, cursor, row_end, cache)
+                } else if matches!(segment.kind, FeatureSegmentKind::Arc(_))
+                    && matches!(filled, 2 | 6 | 9)
+                    && payload.get(cursor) == Some(&0x18)
+                {
+                    (Some(0.0), cursor.checked_add(1).unwrap_or(row_end))
+                } else {
+                    saved_arc_scalar(payload, cursor, row_end, cache)
+                };
             if next <= cursor {
                 break;
             }
@@ -5682,8 +5732,19 @@ fn saved_circular_entities(
                     .map_or(body_end, |row_start| {
                         saved_positional_body_end(payload, row_start)
                     });
-                let (endpoints, parameters) =
+                let (endpoints, _) =
                     saved_endpoints_and_parameters(payload, body_start, body_end, cache);
+                let parameter = |name| {
+                    saved_named_scalars_span::<1>(
+                        payload,
+                        name,
+                        (body_start, body_end),
+                        cache,
+                        saved_arc_parameter,
+                    )
+                    .and_then(|(values, _)| values.into_iter().next().flatten())
+                };
+                let parameters = [parameter(b"t0"), parameter(b"t1")];
                 let body = payload[body_start..named_body_end].to_vec();
                 entities.push(FeatureSavedEntity::Arc(FeatureSavedArc {
                     entity_id,
