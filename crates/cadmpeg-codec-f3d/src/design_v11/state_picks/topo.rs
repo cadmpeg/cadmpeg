@@ -12,12 +12,14 @@ use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeEnds, Face, Loop, LoopBoundary, Point, Sense, Vertex,
 };
+use cadmpeg_ir::transform::Transform;
 
 use super::{EntityPool, LiveState, PagedBits};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 pub(super) struct BaseGeometry<'a> {
     pub(super) layer: TopoLayer<'a>,
+    pub(super) geometry: &'a Topology,
     pub(super) reach: Reach<'a>,
 }
 
@@ -26,7 +28,11 @@ impl<'a> BaseGeometry<'a> {
         let mut layer = TopoLayer::default();
         layer.record(geometry);
         let reach = Reach::new(geometry);
-        Self { layer, reach }
+        Self {
+            layer,
+            geometry,
+            reach,
+        }
     }
 }
 
@@ -103,6 +109,8 @@ impl<'a> TopoLayer<'a> {
 pub(super) struct TopoIndex<'a> {
     base: &'a TopoLayer<'a>,
     pub(super) changed: TopoLayer<'a>,
+    /// The solved model and the records of each stored state.
+    pub(super) stored: Vec<&'a Topology>,
 }
 
 impl<'a> TopoIndex<'a> {
@@ -110,6 +118,7 @@ impl<'a> TopoIndex<'a> {
         Self {
             base,
             changed: TopoLayer::default(),
+            stored: Vec::new(),
         }
     }
 
@@ -238,6 +247,54 @@ impl<'a> TopoIndex<'a> {
             normal.reversed()
         };
         Some((plane.origin().get(), outward))
+    }
+
+    /// The normal of `face` in each stored state. An operation can turn a face
+    /// that keeps its identity. `None` where the face is not a plane in every
+    /// state, or a transform places its body.
+    pub(super) fn stored_plane_normals(&self, face: &FaceId) -> Option<Vec<UnitVector3>> {
+        let stored = self.stored.as_slice();
+        let mut normals = Vec::new();
+        for face in stored
+            .iter()
+            .flat_map(|state| state.faces.iter())
+            .filter(|row| row.id == *face)
+        {
+            let placed = stored
+                .iter()
+                .flat_map(|state| state.shells.iter())
+                .filter(|shell| shell.id == face.shell)
+                .flat_map(|shell| {
+                    stored
+                        .iter()
+                        .flat_map(|state| state.regions.iter())
+                        .filter(move |region| region.id == shell.region)
+                })
+                .flat_map(|region| {
+                    stored
+                        .iter()
+                        .flat_map(|state| state.bodies.iter())
+                        .filter(move |body| body.id == region.body)
+                })
+                .filter_map(|body| body.transform)
+                .any(|transform| transform != Transform::identity());
+            if placed {
+                return None;
+            }
+            for surface in stored
+                .iter()
+                .flat_map(|state| state.surfaces.iter())
+                .filter(|row| row.id == face.surface)
+            {
+                let InlineSurface::Plane(plane) =
+                    InlineSurface::from_solved(surface.geometry.solved()?)?
+                else {
+                    return None;
+                };
+                normals.push(*plane.frame().axis());
+            }
+        }
+        Some(normals)
     }
 
     pub(super) fn face_loop_info(&self, face: &FaceId) -> Option<(bool, usize)> {

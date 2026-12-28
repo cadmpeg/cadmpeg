@@ -288,6 +288,13 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && side_two_offset_count == 0
                         && !prologue.direction_reversed()
                 }
+                records::feature::extrude::DesignExtrudeExtent::TwoSidedThroughAllDistance => {
+                    along_count == 0
+                        && !has_fixed_along
+                        && has_one_against_carrier
+                        && side_one_offset_count == 0
+                        && side_two_offset_count == 0
+                }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFace
                 | records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne => {
                     along_count == 1
